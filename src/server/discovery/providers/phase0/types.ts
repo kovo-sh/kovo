@@ -64,9 +64,22 @@ export interface EdgeProtectedOriginRecord {
   requestsUsed: number
 }
 
+/**
+ * What passive Phase-0 hands to post-approval active discovery (`runRuntimeDeclaredSpecDiscovery`): the origins its
+ * root probe classified `live`, the static surface size, and the pre-pass requests it already spent (the shared
+ * request ledger continues from here, under the same ceiling).
+ */
+export interface Phase0ActiveDiscoveryHandoff {
+  readonly liveOrigins: readonly string[]
+  /** Rows the static surface produced (project specs + repo SDL + repo declared-spec RouteGuardIR). */
+  readonly staticRows: number
+  readonly prepassRequestsUsed: number
+}
+
 export interface Phase0ReconResult {
   skippedDeadHosts: readonly Phase0DeadHostRecord[]
   edgeProtectedOrigins: readonly EdgeProtectedOriginRecord[]
+  activeDiscovery: Phase0ActiveDiscoveryHandoff
 }
 
 /** GraphQL SDL operation route declared by a mounted repository document. */

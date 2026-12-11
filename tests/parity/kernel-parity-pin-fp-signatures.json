@@ -497,7 +497,9 @@
     "xss-escaped-echo-fp",
     "r3-05-mass-assign-intervening-mutation-fp",
     "r3-05-mass-assign-window-straddle-fp",
-    "r3-05-mass-assign-cited-arm-early-start-fp"
+    "r3-05-mass-assign-cited-arm-early-start-fp",
+    "bl-w12-k2-self-authored-expression-pair-unstamped-fp",
+    "blfa-w0b-safe-regex-nonascii-run-past-haystack-cap-fp"
   ],
   "proof_receipt/impact:oracle_disagreement:control_origin_mismatch": [
     "c10-fp-tenancy-anon-control-cross-origin-read"

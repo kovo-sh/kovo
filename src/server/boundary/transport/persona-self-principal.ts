@@ -1,7 +1,9 @@
 /**
  * Run-scoped self-principal ledger of every shared persona session: the server-minted principal ids each persona's own
- * responses attest, so the broker can tell a shared persona rotating ITS OWN credential (bricks the session for every
- * worker for the rest of the run) from one mutating another principal's credential (IDOR / BFLA evidence, admitted).
+ * responses attest, so the broker can tell a shared persona mutating ITS OWN principal (a password / key / MFA / email
+ * rotation, deactivation or role change bricks or skews the session for every worker for the rest of the run) from one
+ * mutating another principal (IDOR / BFLA evidence, admitted). No route vocabulary decides what a credential is: the
+ * attested own principal id in the path is the whole signal, so any naming scheme or language is covered.
  *
  * Attestation is differential and framework-agnostic: an id becomes persona P's own principal id only when P and at
  * least one other persona `GET` the exact same path + query, each gets a `2xx` JSON object, and their top-level `id`
@@ -12,7 +14,6 @@
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
 import type { CustodyHost } from './persona-custody-host.ts'
-import { namesCredentialResource } from './session-destructive-vocabulary.ts'
 
 /** One shared-persona exchange as the ledger sees it (a subset of the custody's `CustodyExchange`). */
 export interface SelfPrincipalExchange {
@@ -99,25 +100,26 @@ export class PersonaSelfPrincipalLedger {
   }
 
   /**
-   * Denial reason when a shared persona session's state-changing request targets a credential resource of the
-   * persona's OWN attested principal (`null` = admitted: another principal, no credential resource, or no attestation).
+   * Denial reason when a shared persona session's state-changing request names the persona's OWN attested principal id
+   * as a path segment (`null` = admitted: another principal, a safe method, or no attestation).
    */
-  ownCredentialDenial(
+  ownPrincipalMutationDenial(
     runKey: string,
     handle: string,
     method: string,
     pathname: string,
   ): string | null {
-    if (SAFE_METHODS.has(method.toUpperCase()) || !namesCredentialResource(pathname)) return null
+    if (SAFE_METHODS.has(method.toUpperCase())) return null
     const ids = this.selfIds.get(`${runKey}\0${handle}`)
     if (!ids) return null
     const own = [...namedValues(pathname)].find(v => ids.has(v))
     if (own === undefined) return null
     return (
-      `Refused: ${method.toUpperCase()} ${pathname} rotates persona "${handle}"'s OWN credential (principal id ` +
-      `${own}, attested by its own responses) on the shared persona session, which would brick it for every worker ` +
-      'for the rest of the run. Target another principal id for IDOR / BFLA evidence, or run it from a run-isolated ' +
-      'persona session (a `kovo-run --prove` round session or an explicit isolated `session` label).'
+      `Refused: ${method.toUpperCase()} ${pathname} mutates persona "${handle}"'s OWN principal (principal id ` +
+      `${own}, attested by its own responses) on the shared persona session; a credential, email, role or status ` +
+      'change there would brick or skew it for every worker for the rest of the run. Target another principal id ' +
+      'for IDOR / BFLA evidence, or run it (also when the id names a different resource) from a run-isolated persona ' +
+      'session (a `kovo-run --prove` round session or an explicit isolated `session` label).'
     )
   }
 

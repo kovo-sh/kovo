@@ -56,7 +56,6 @@ import {
   classifyRunStatus,
   isActivelyExecutingRunStatus,
   isCanonicalRunStatus,
-  isCanonicalWorkerStatus,
   isNonTerminalRunStatus,
   isTerminalRunStatus,
 } from '../src/server/run-status.ts'
@@ -524,11 +523,6 @@ describe('Matrix 2: Static AST drift audit across src/server, src/components, an
       [...domainWorkerStatuses].sort(),
       'src/server/run-status.ts WORKER_STATUSES must match src/domain.ts WorkerStatus union 1:1',
     )
-    for (const status of domainWorkerStatuses) {
-      assert.equal(isCanonicalWorkerStatus(status), true)
-    }
-    assert.equal(isCanonicalWorkerStatus('waiting'), false)
-    assert.equal(isCanonicalWorkerStatus('stopped'), false)
   })
 
   test('no invalid RunStatus/WorkerStatus comparisons or status-list drift in src/server, src/components, or src/routes (empty allowlist)', () => {

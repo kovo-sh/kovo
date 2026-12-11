@@ -20,7 +20,7 @@ import test from 'node:test'
 import { newProject, newRun } from '../src/domain.ts'
 import type { InlineVerifyFeedback } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { createAppRuntime } from '../src/server/app-runtime.ts'
+import { AppRuntime } from '../src/server/app-runtime.ts'
 import { isTerminalRunStatus, purgeExpiredArtifacts } from '../src/server/storage/artifact-ttl.ts'
 import { exportRunReceiptBundle } from '../src/server/receipt-export.ts'
 import {
@@ -180,7 +180,7 @@ test('R3-H-16: AppRuntime and StorageMaintenanceController disable automatic exc
 
   // Default AppRuntime (no retention env, no maintenance.ttlPolicy) must NOT prune aged transcripts or artifacts!
   const dir = makeTempDir(t, 'kovo-r3-default-rt-')
-  const runtime = createAppRuntime({
+  const runtime = new AppRuntime({
     dataDir: dir,
     autoStartMaintenance: false,
     maintenance: { env: {} },
@@ -499,7 +499,7 @@ test('R3-H-16: TTL pruning and orphan sweeping skip ALL non-terminal runs (runni
   }
 
   const dir = makeTempDir(t, 'kovo-r3-nonterminal-')
-  const runtime = createAppRuntime({
+  const runtime = new AppRuntime({
     dataDir: dir,
     autoStartMaintenance: false,
     maintenance: {

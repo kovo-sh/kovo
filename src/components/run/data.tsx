@@ -123,21 +123,6 @@ export const SSE_REFRESH_DEBOUNCE_MS = 350
 /** Maximum live events retained in browser RAM by default before on-demand pagination. */
 export const MAX_CLIENT_RUN_EVENTS = 2000
 
-/** Iterative maximum over any numeric iterable — safe on 100k+ items without spread stack overflow. */
-export function iterativeMax(values: Iterable<number>, fallback = 0): number {
-  let found = false
-  let best = -Infinity
-  for (const v of values) {
-    if (typeof v === 'number' && Number.isFinite(v)) {
-      if (!found || v > best) {
-        best = v
-        found = true
-      }
-    }
-  }
-  return found ? best : fallback
-}
-
 /** Iterative minimum over any numeric iterable — safe on 100k+ items without spread stack overflow. */
 export function iterativeMin(values: Iterable<number>, fallback = Infinity): number {
   let found = false

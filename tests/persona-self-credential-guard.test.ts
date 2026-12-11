@@ -1,10 +1,12 @@
 /**
- * Rung-1 hermetic guard (in-process broker, fake transport, no network): the shared persona session never rotates its
- * OWN credential, IDOR / BFLA credential mutations of another principal and isolated prove sessions stay admitted, and
+ * Rung-1 hermetic guard (in-process broker, fake transport, no network): the shared persona session never mutates its
+ * OWN attested principal (whatever the route calls the credential: password, api-key, MFA, non-English), IDOR / BFLA
+ * credential mutations of another principal and isolated prove sessions stay admitted, and
  * a previously-healthy persona whose credential dies without a replayable refresh emits the raw `broker.persona_dead`
  * host fact (typed `no_refresh_handler`, never the erased `refresh_failed`) and nothing gates the run.
  *
- * - A: shared owner session `PUT /api/user/2/password` (2 = its differentially attested own id) is refused pre-wire;
+ * - A: shared owner session `PUT /api/user/2/password` (2 = its differentially attested own id) is refused pre-wire,
+ *   and so is every own-principal route that names no English credential word (`api-key`, `mfa`, `kennwort`, email);
  * - B: the same shared session `PUT /api/user/3/password` (another principal) reaches the app;
  * - C: an isolated prove round session `PUT /api/user/2/password` reaches the app;
  * - D: owner 2xx then 401 with a `no_handler` re-auth emits `broker.persona_dead` with the typed recovery.
@@ -128,12 +130,38 @@ test('A: shared persona session rotating its OWN attested principal credential i
     h.send('owner', { method: 'PUT', pathAndQuery: '/api/user/2/password', ...PASSWORD_BODY }),
     (e: unknown) => {
       assert.ok(e instanceof BrokerDenied)
-      assert.match(e.message, /OWN credential \(principal id 2/)
+      assert.match(e.message, /OWN principal \(principal id 2/)
       assert.match(e.message, /kovo-run --prove/)
       return true
     },
   )
   assert.deepEqual(h.wire, [], 'the self-bricking credential rotation never reached the app')
+})
+
+test('A wordlist-free: own-principal secret routes in any naming scheme or language are refused pre-wire', async t => {
+  const h = harness()
+  t.after(h.dispose)
+  await h.readIdentities()
+  const routes: ReadonlyArray<readonly [BrokerHttpRequest['method'], string]> = [
+    ['POST', '/api/user/2/api-key'],
+    ['PUT', '/api/user/2/mfa'],
+    ['PATCH', '/api/benutzer/2/kennwort'],
+    ['POST', '/api/user/2/pin'],
+    ['PUT', '/api/user/2'],
+    ['DELETE', '/api/user/2'],
+  ]
+  for (const [method, pathAndQuery] of routes)
+    await assert.rejects(
+      h.send('owner', { method, pathAndQuery, ...PASSWORD_BODY }),
+      (e: unknown) => e instanceof BrokerDenied && /OWN principal \(principal id 2/.test(e.message),
+      `${method} ${pathAndQuery}`,
+    )
+  assert.deepEqual(h.wire, [], 'no own-principal mutation of the shared session reached the app')
+  // The same routes on another principal stay admitted (IDOR / BFLA evidence).
+  assert.equal(
+    (await h.send('owner', { method: 'POST', pathAndQuery: '/api/user/3/api-key' })).status,
+    200,
+  )
 })
 
 test('B: shared persona session mutating ANOTHER principal credential stays admitted (IDOR / BFLA)', async t => {
@@ -217,21 +245,24 @@ test('ledger: only caller-relative, non-echoed ids of distinct personas are atte
   ledger.observe(x('owner', '/api/settings'), json(9), noTruncation)
   for (const id of ['5', '1', '9'])
     assert.equal(
-      ledger.ownCredentialDenial('r', 'owner', 'PUT', `/api/user/${id}/password`),
+      ledger.ownPrincipalMutationDenial('r', 'owner', 'PUT', `/api/user/${id}/password`),
       null,
       id,
     )
   ledger.observe(x('owner', '/api/user/current'), json('u-2'), noTruncation)
   ledger.observe(x('member', '/api/user/current'), json('u-3'), noTruncation)
-  assert.match(
-    ledger.ownCredentialDenial('r', 'owner', 'POST', '/users/u-2/credentials') ?? '',
-    /u-2/,
-  )
-  assert.equal(ledger.ownCredentialDenial('r', 'owner', 'GET', '/users/u-2/password'), null)
-  assert.equal(ledger.ownCredentialDenial('r', 'owner', 'PUT', '/users/u-2/profile'), null)
-  assert.equal(ledger.ownCredentialDenial('r', 'member', 'PUT', '/users/u-2/password'), null)
+  for (const path of [
+    '/users/u-2/credentials',
+    '/users/u-2/secret',
+    '/users/u-2/totp',
+    '/users/u-2',
+  ])
+    assert.match(ledger.ownPrincipalMutationDenial('r', 'owner', 'POST', path) ?? '', /u-2/, path)
+  assert.equal(ledger.ownPrincipalMutationDenial('r', 'owner', 'GET', '/users/u-2/password'), null)
+  assert.equal(ledger.ownPrincipalMutationDenial('r', 'owner', 'PUT', '/users/u-3/secret'), null)
+  assert.equal(ledger.ownPrincipalMutationDenial('r', 'member', 'PUT', '/users/u-2/password'), null)
   ledger.disposeRun('r')
-  assert.equal(ledger.ownCredentialDenial('r', 'owner', 'PUT', '/users/u-2/password'), null)
+  assert.equal(ledger.ownPrincipalMutationDenial('r', 'owner', 'PUT', '/users/u-2/password'), null)
 })
 
 test('ledger: the registered path budget truncates with telemetry instead of growing unbounded', () => {

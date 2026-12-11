@@ -27,7 +27,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'defaultOobWindowMs',
   'ipInAllowlist',
   'resolveOobRelayProfile',
-  'summarizeOobRelayStatus',
 ]
 
 const CHAIN = [OobRelayState, OobRelayIngest, OobRelayCorrelator, facade.OobRelay]
@@ -69,7 +68,6 @@ describe('oob-relay module split', () => {
       assert.equal(status.immediateMs, 3_000)
       assert.equal(status.windowMs, facade.defaultOobWindowMs)
       assert.equal(relay.directory, null)
-      assert.equal(facade.summarizeOobRelayStatus(status).quotaDropped, 0)
     } finally {
       relay.close()
     }

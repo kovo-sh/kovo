@@ -278,13 +278,6 @@ export const WORKER_STATUSES = [
 const _assertWorkerStatusesExhaustive: AssertExact<typeof WORKER_STATUSES[number], WorkerStatus> = true
 void _assertWorkerStatusesExhaustive
 
-const CANONICAL_WORKER_STATUS_SET: ReadonlySet<string> = /*#__PURE__*/ new Set<string>(WORKER_STATUSES)
-
-/** True when `status` is an exact canonical `WorkerStatus` from `src/domain.ts`. */
-export function isCanonicalWorkerStatus(status: string | null | undefined): status is WorkerStatus {
-  return typeof status === 'string' && CANONICAL_WORKER_STATUS_SET.has(status)
-}
-
 /** True when an assignment is actively live/in-progress in workflow visualizations. */
 export function isLiveWorkerStatus(status: WorkerStatus): boolean {
   switch (status) {

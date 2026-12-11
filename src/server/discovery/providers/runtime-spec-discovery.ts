@@ -1,23 +1,31 @@
 /**
- * Runtime declared-spec projection (Phase-0, Tier >= 1): when the static surface is empty (black-box target, or a stack
- * that builds its OpenAPI / Swagger document at runtime instead of shipping it in the repo), fetch the conventional
- * spec locations on every live origin through the broker and feed each body through the ONE declared-spec codec
- * (`extractDeclaredRouteIR` via `extractRuntimeSpecRoutesDelta`). Non-spec bodies (HTML shells, 404s, arbitrary JSON)
- * fail the structural document test and inject zero rows. The raw `static_coverage` fact (`none` when neither a static
- * nor a runtime declared surface exists) is emitted as `phase0.static_coverage` telemetry: advisory only, no gating.
+ * Runtime declared-spec discovery (post-approval active discovery, Tier >= 1). Runs AFTER passive Phase-0 completes
+ * (Phase-0 sends only one root liveness probe per origin) and only when the static surface is empty (black-box target,
+ * or a stack that builds its OpenAPI / Swagger document at runtime instead of shipping it in the repo): fetch the
+ * conventional spec locations on every live origin through the broker and feed each body through the ONE declared-spec
+ * codec (`extractDeclaredRouteIR` via `extractRuntimeSpecRoutesDelta`). Non-spec bodies (HTML shells, 404s, arbitrary
+ * JSON) fail the structural document test and inject zero rows. The raw `static_coverage` fact (`none` when neither a
+ * static nor a runtime declared surface exists) is emitted as `discovery.static_coverage` telemetry: advisory only.
  *
- * Limits are the registered ones: the shared pre-pass request ledger, the Phase-0 wire deadline, and the declared-spec
- * per-document ceiling clamped by the broker's hard body window (a clipped document is dropped whole and reported).
+ * Limits are the registered ones: the shared pre-pass request ledger (continued from Phase-0's spend under the same
+ * `resolvePrepassRequestCeiling`), the Phase-0 wire deadline, and the declared-spec per-document ceiling clamped by the
+ * broker's hard body window (a clipped document is dropped whole and reported).
  */
-import { BrokerCircuitOpen, BrokerDenied } from '../../../boundary/transport/broker.ts'
-import { hardMaxBodyBytes } from '../../../boundary/transport/broker-types.ts'
-import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../../core/budgets/run-safety-budgets-repo-topology.ts'
-import { extractRuntimeSpecRoutesDelta } from '../code-routes.ts'
-import { persistRuntimeSpecSurface, type Phase0SurfaceFinalizeInput } from '../index.ts'
-import { mapOriginsWithConcurrency } from '../phase0-concurrency.ts'
-import type { SurfaceDelta } from '../../spi.ts'
-import type { Phase0ProbeLedger, Phase0ProbeStopReason } from './root-probe.ts'
-import type { Phase0ReconParams, Phase0TruncationRecord } from './types.ts'
+import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker.ts'
+import { hardMaxBodyBytes } from '../../boundary/transport/broker-types.ts'
+import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
+import { resolvePrepassRequestCeiling } from '../../run-safety-budgets.ts'
+import { extractRuntimeSpecRoutesDelta } from './code-routes.ts'
+import { persistRuntimeSpecSurface } from './index.ts'
+import { mapOriginsWithConcurrency } from './phase0-concurrency.ts'
+import { resolvePhase0RequestTimeoutMs } from './phase0-timeout.ts'
+import type { SurfaceDelta } from '../spi.ts'
+import type { Phase0ProbeLedger, Phase0ProbeStopReason } from './phase0/root-probe.ts'
+import type {
+  Phase0ActiveDiscoveryHandoff,
+  Phase0ReconParams,
+  Phase0TruncationRecord,
+} from './phase0/types.ts'
 
 /**
  * Conventional runtime locations of a served OpenAPI / Swagger document (framework-default spec endpoints, not app
@@ -69,21 +77,28 @@ type RuntimeSpecProjectionSummary = {
   readonly truncations: readonly Phase0TruncationRecord[]
 }
 
+export interface RuntimeSpecDiscoveryParams extends Pick<
+  Phase0ReconParams,
+  | 'storage'
+  | 'runId'
+  | 'scopeRevision'
+  | 'tier'
+  | 'budgetRequests'
+  | 'broker'
+  | 'grant'
+  | 'signal'
+  | 'assignmentId'
+  | 'onExchange'
+  | 'requestTimeoutMs'
+> {
+  /** Passive Phase-0's hand-off (`Phase0ReconResult.activeDiscovery`). */
+  readonly handoff: Phase0ActiveDiscoveryHandoff
+}
+
 interface RuntimeSpecProjectionInput {
-  readonly params: Pick<
-    Phase0ReconParams,
-    'broker' | 'grant' | 'signal' | 'runId' | 'assignmentId' | 'onExchange' | 'tier' | 'storage'
-  >
-  /** Origins whose liveness probe classified them `live` (dead / walled / stopped origins are never probed). */
-  readonly liveOrigins: readonly string[]
-  /** Rows the static surface produced (project specs + repo SDL + repo declared-spec RouteGuardIR). */
-  readonly staticRows: number
+  readonly params: RuntimeSpecDiscoveryParams
   readonly ledger: Phase0ProbeLedger
   readonly timeoutMs: number
-  readonly surface: Pick<
-    Phase0SurfaceFinalizeInput,
-    'runId' | 'grant' | 'storage' | 'scopeRevision' | 'mountedRepos'
-  >
 }
 
 /** Route-IR source path for a fetched document: the walker admits declared specs by extension only. */
@@ -171,7 +186,8 @@ async function probeOrigin(
       params.signal,
     )
     if (delta.endpoints.length === 0) continue
-    const persisted = persistRuntimeSpecSurface(input.surface, delta)
+    const { storage, runId, grant, scopeRevision } = params
+    const persisted = persistRuntimeSpecSurface({ storage, runId, grant, scopeRevision }, delta)
     return {
       kind: 'found',
       hit: { origin, path, ...persisted, truncations: delta.truncations },
@@ -182,17 +198,27 @@ async function probeOrigin(
 }
 
 /**
- * Project runtime-served declared specs when the static surface is empty, then emit `phase0.static_coverage`.
- * Tier 0 (zero live requests) or a non-empty static surface probes nothing.
+ * Post-approval entry point: project runtime-served declared specs when the static surface is empty, then emit
+ * `discovery.static_coverage`. Tier 0 (zero live requests) or a non-empty static surface probes nothing.
  */
-export async function projectRuntimeDeclaredSpecs(
-  input: RuntimeSpecProjectionInput,
+export async function runRuntimeDeclaredSpecDiscovery(
+  params: RuntimeSpecDiscoveryParams,
 ): Promise<void> {
-  const { params, ledger } = input
-  const probe = input.staticRows === 0 && params.tier > 0
-  const origins = probe ? input.liveOrigins : []
-  const requestsBefore = ledger.requestsUsed
-  const truncationsBefore = ledger.truncations.length
+  const { handoff } = params
+  const ledger: Phase0ProbeLedger = {
+    requestsUsed: handoff.prepassRequestsUsed,
+    ceiling:
+      resolvePrepassRequestCeiling({ runBudgetRequests: params.budgetRequests })?.ceiling ??
+      Number.POSITIVE_INFINITY,
+    truncations: [],
+  }
+  const input: RuntimeSpecProjectionInput = {
+    params,
+    ledger,
+    timeoutMs: resolvePhase0RequestTimeoutMs(params.requestTimeoutMs),
+  }
+  const probe = handoff.staticRows === 0 && params.tier > 0
+  const origins = probe ? handoff.liveOrigins : []
   const outcomes = await mapOriginsWithConcurrency(origins, origin => probeOrigin(input, origin), {
     shouldStop: () => params.signal.aborted,
   })
@@ -206,21 +232,21 @@ export async function projectRuntimeDeclaredSpecs(
       stops.push({ origin: origins[i]!, reason: outcome.reason })
   })
   const staticCoverage: StaticCoverage =
-    input.staticRows > 0 ? 'static' : specs.length > 0 ? 'runtime_spec' : 'none'
+    handoff.staticRows > 0 ? 'static' : specs.length > 0 ? 'runtime_spec' : 'none'
   const summary: RuntimeSpecProjectionSummary = {
     static_coverage: staticCoverage,
-    staticRows: input.staticRows,
+    staticRows: handoff.staticRows,
     originsProbed: origins.length,
-    requestsUsed: ledger.requestsUsed - requestsBefore,
+    requestsUsed: ledger.requestsUsed - handoff.prepassRequestsUsed,
     specs,
     transportErrors,
     stops,
-    truncations: ledger.truncations.slice(truncationsBefore),
+    truncations: ledger.truncations,
   }
   params.storage.event(
     params.runId,
-    'phase0.static_coverage',
-    `Phase-0 static coverage: ${staticCoverage}.`,
+    'discovery.static_coverage',
+    `Active discovery static coverage: ${staticCoverage}.`,
     summary,
   )
 }

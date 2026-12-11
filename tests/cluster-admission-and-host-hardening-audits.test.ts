@@ -63,7 +63,6 @@ import {
   parseUnifiedDiff,
   UnifiedDiffError,
   validateDiffPath,
-  validateUnifiedDiff,
 } from '../src/server/unified-diff.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { getReceiptSigningPublicKey, verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
@@ -1257,7 +1256,7 @@ describe('medium-severity audit fixes', () => {
       'LcmZQzU|<0R00031',
       '',
     ].join('\n')
-    assert.equal(validateUnifiedDiff(binaryDiff).ok, false)
+    assert.throws(() => parseUnifiedDiff(binaryDiff), UnifiedDiffError)
 
     // 3. Symlink (mode 120000) rejection
     const symlinkDiff = [
@@ -1269,9 +1268,7 @@ describe('medium-severity audit fixes', () => {
       '+/etc/passwd',
       '',
     ].join('\n')
-    const symRes = validateUnifiedDiff(symlinkDiff)
-    assert.equal(symRes.ok, false)
-    assert.match(symRes.error, /120000|symlink/i)
+    assert.throws(() => parseUnifiedDiff(symlinkDiff), /120000|symlink/i)
 
     // 4. Mismatched hunk line count (header claims 3 old / 3 new, body only has 1 old / 1 new)
     const truncatedHunk = [
@@ -1282,9 +1279,7 @@ describe('medium-severity audit fixes', () => {
       '+const a = 2',
       '',
     ].join('\n')
-    const truncRes = validateUnifiedDiff(truncatedHunk)
-    assert.equal(truncRes.ok, false)
-    assert.match(truncRes.error, /Truncated hunk|mismatch/i)
+    assert.throws(() => parseUnifiedDiff(truncatedHunk), /Truncated hunk|mismatch/i)
 
     // 5. Extra uncounted line after declared hunk end
     const extraLineHunk = [
@@ -1296,9 +1291,7 @@ describe('medium-severity audit fixes', () => {
       '+const extra = 3',
       '',
     ].join('\n')
-    const extraRes = validateUnifiedDiff(extraLineHunk)
-    assert.equal(extraRes.ok, false)
-    assert.match(extraRes.error, /extra uncounted line|mismatch/i)
+    assert.throws(() => parseUnifiedDiff(extraLineHunk), /extra uncounted line|mismatch/i)
 
     // 6. Malformed hunk header
     const malformedHeader = [
@@ -1309,7 +1302,7 @@ describe('medium-severity audit fixes', () => {
       '+b',
       '',
     ].join('\n')
-    assert.equal(validateUnifiedDiff(malformedHeader).ok, false)
+    assert.throws(() => parseUnifiedDiff(malformedHeader), UnifiedDiffError)
 
     // 7. Missing +++ header after ---
     const missingPlus = [
@@ -1319,6 +1312,6 @@ describe('medium-severity audit fixes', () => {
       '+b',
       '',
     ].join('\n')
-    assert.equal(validateUnifiedDiff(missingPlus).ok, false)
+    assert.throws(() => parseUnifiedDiff(missingPlus), UnifiedDiffError)
   })
 })

@@ -384,19 +384,6 @@ export function parseUnifiedDiff(diffText: string, options: ParseUnifiedDiffOpti
 }
 
 /**
- * Non-throwing wrapper around `parseUnifiedDiff`.
- */
-export function validateUnifiedDiff(
-  diffText: string,
-): { ok: true; patches: ParsedFilePatch[] } | { ok: false; error: string } {
-  try {
-    return { ok: true, patches: parseUnifiedDiff(diffText) }
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
-  }
-}
-
-/**
  * Produce the exact inverse unified diff so a previously applied patch can be cleanly reverted.
  * File creations invert to deletions (`/dev/null` target) and file deletions invert to creations.
  */

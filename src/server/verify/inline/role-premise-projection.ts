@@ -2,6 +2,7 @@
  * Role-premise projection (layer `verify`): the ONE authoritative projection from the policy model's `rolePremises` to
  * kernel-bindable `IntraTenantRolePremise` entries, read by the live seam's host premises (`host-tenancy-helpers.ts`).
  */
+import { DEFAULT_EFFECT_FIELD } from '../../core/ports/recorded-exchange.ts'
 import type { IntraTenantRolePremise, RoleDefiningEffectKind } from '../../kernel/index.ts'
 import { intraTenantRoleRank } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
@@ -51,16 +52,6 @@ const SIBLING_LATTICE_EFFECT: Readonly<
  * kernel does not rank bind nothing here and are left to observed dynamic denial premises (no second role table). */
 const isPrivilegedGuardRole = (role: string): boolean =>
   intraTenantRoleRank(role) > intraTenantRoleRank('member')
-export const DEFAULT_EFFECT_FIELD: Readonly<Record<RoleDefiningEffectKind, string>> = Object.freeze(
-  {
-    org_delete: 'deleted',
-    owner_invite_or_remove: 'membership',
-    api_key_rotation: 'keys',
-    role_change: 'role',
-    billing_change: 'plan',
-    sso_config_change: 'sso_config',
-  },
-)
 
 const norm = (s: string): string => s.trim().toLowerCase()
 

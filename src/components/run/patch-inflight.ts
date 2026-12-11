@@ -20,11 +20,6 @@ export function isPatchInFlight(runId: string, findingId: string): boolean {
   return inFlight.get(runId)?.has(findingId) ?? false
 }
 
-/** Number of runs with at least one in-flight patch (test/diagnostic visibility for disposal). */
-export function patchInFlightRunCount(): number {
-  return inFlight.size
-}
-
 /**
  * Run `work` as the single in-flight patch for `(runId, findingId)`. Returns `false` without
  * calling `work` when that finding already has a patch in flight.

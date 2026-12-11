@@ -18,11 +18,10 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
+  chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync,
   writeFileSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 
 import { isTerminalStepStatus } from '../step-status.ts'
 import { redactJsonValue } from './redact.ts'
@@ -754,26 +753,5 @@ export function applyRunSnapshot(input: ApplyRunSnapshotInput): ApplyRunSnapshot
     personaSessionsRebound,
     assignmentsCanceled,
     stepsRequeued,
-  }
-}
-
-/** Read-only helper for tests/operators: owner-only snapshot file modes. */
-export function snapshotFileModes(directory: string): Record<string, number> {
-  const dir = resolve(directory)
-  const out: Record<string, number> = { '.': statSync(dir).mode & 0o777 }
-  for (const name of ['kovo.sqlite', 'snapshot.json', 'target.json']) {
-    const path = join(dir, name)
-    if (existsSync(path)) out[name] = statSync(path).mode & 0o777
-  }
-  return out
-}
-
-/** Escape hatch for tests that need to open the snapshot DB without a Store. */
-export function readSnapshotDatabase<T>(databasePath: string, fn: (db: DatabaseSync) => T): T {
-  const db = new DatabaseSync(databasePath, { readOnly: true })
-  try {
-    return fn(db)
-  } finally {
-    db.close()
   }
 }

@@ -17,7 +17,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { owaspCategoryLabels } from '../src/components/run-state.ts'
 import { CATS, prettyCat } from '../src/components/run/meta.ts'
 import { humanizeCategory } from '../src/components/run/views/finding-proof-model.ts'
 import { owaspCategories, type OwaspCategory } from '../src/domain.ts'
@@ -118,9 +117,8 @@ describe('taxonomy exhaustiveness: OWASP cells and display tables', () => {
     }
   })
 
-  it('report, run-state, run meta, and UI labels all derive from OWASP_CATEGORY_META', () => {
+  it('report, run meta, and UI labels all derive from OWASP_CATEGORY_META', () => {
     assert.deepEqual({ ...owaspCategoryTitles }, { ...OWASP_CATEGORY_LABELS })
-    assert.deepEqual({ ...owaspCategoryLabels }, { ...OWASP_CATEGORY_LABELS })
     assert.deepEqual(CATS.map(c => c[2]), ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'])
     for (const [id, label, letter, short] of CATS) {
       const meta = OWASP_CATEGORY_META[id as OwaspCategory]

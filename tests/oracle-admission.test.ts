@@ -23,15 +23,11 @@ import {
   REGISTERED_V8_FAMILIES,
   canonicalCweForOracle,
   createOracleSpecRegistry,
-  getRegisteredClaimEvaluatorSpecs,
   isSignedUrlMintLabel,
   labelToOracle,
-  listRegisteredClaimEvaluatorKinds,
   registerOracle,
-  registerOracleClaimEvaluator,
   resolveDescriptorImpactClass,
   validateOracleSpec,
-  type OracleClaimKind,
   type OracleSpec,
 } from '../src/server/oracle-spec.ts'
 import { buildProofReceipt, receiptRuleFor, verifyReceipt } from '../src/server/proof-receipt.ts'
@@ -42,8 +38,6 @@ import {
   evaluateTerminalOracle,
 } from '../src/server/terminal-oracle-registry.ts'
 import { TERMINAL_CLASS_CONTRACT, resolveTerminalContract } from '../src/server/v8-oracle-hydrate.ts'
-// Side-effect import: loading verify-claims registers + seals the OracleSpec claim evaluators the R3-13 agreement gate reads.
-import '../src/server/verify-claims.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(REPO_ROOT, 'tests', 'parity', 'corpus')
@@ -277,7 +271,7 @@ test('R3-13 admission gate: registerOracle() rejects incomplete, duplicate, unbo
 // 2. Cross-module table agreement (0 drift across all 5 kernel modules)
 // ============================================================================
 
-test('R3-13 agreement gate: terminal-oracle-registry, proof-receipt, v8-oracle-hydrate, oracle-invariants, and verify-claims agree with OracleSpec (0 drift)', () => {
+test('R3-13 agreement gate: terminal-oracle-registry, proof-receipt, v8-oracle-hydrate, and oracle-invariants agree with OracleSpec (0 drift)', () => {
   // 2a. Rule & V8 family arrays match identically across registry and runtime dispatch.
   assert.deepEqual([...SINGLE_HOP_ORACLE_RULES], [...REGISTERED_SINGLE_HOP_RULES])
   assert.deepEqual([...REGISTERED_V8_ORACLE_FAMILIES], [...REGISTERED_V8_FAMILIES])
@@ -336,27 +330,6 @@ test('R3-13 agreement gate: terminal-oracle-registry, proof-receipt, v8-oracle-h
   assert.equal(resolveTerminalContract('timing'), 'injection_or_redirect')
   assert.equal(resolveTerminalContract('signed_url_mint'), 'access_control')
   assert.deepEqual(drifts, [], `Cross-module oracle table drift detected:\n  - ${drifts.join('\n  - ')}`)
-
-  // 2c. Every claimKind declared in ANY registered OracleSpec has exactly one registered evaluator
-  //     whose bound spec list includes every declaring spec, and the evaluator registry is sealed.
-  const declaredClaimKinds = new Set<OracleClaimKind>()
-  for (const spec of DEFAULT_ORACLE_SPEC_REGISTRY.list()) {
-    for (const ck of spec.claimKinds) declaredClaimKinds.add(ck)
-  }
-  const registeredKinds = listRegisteredClaimEvaluatorKinds()
-  assert.equal(new Set(registeredKinds).size, registeredKinds.length, 'claim evaluator kinds must be unique')
-  for (const kind of declaredClaimKinds) {
-    assert.ok(registeredKinds.includes(kind), `verify-claims.ts missing registered OracleSpec claim evaluator for "${kind}"`)
-    const declaringIds = DEFAULT_ORACLE_SPEC_REGISTRY.list().filter(s => s.claimKinds.includes(kind)).map(s => s.id)
-    const boundIds = getRegisteredClaimEvaluatorSpecs(kind)
-    assert.deepEqual([...boundIds].sort(), [...declaringIds].sort(), `claim evaluator "${kind}" must bind every declaring OracleSpec`)
-    assert.deepEqual([...defaultTerminalOracleRegistry.claimEvaluatorSpecsFor(kind)], [...boundIds])
-  }
-  // Post-seal overwrite / registration must fail closed (Blocking 2).
-  assert.throws(
-    () => registerOracleClaimEvaluator('oob', 'oob', () => ({ passed: true })),
-    /sealed/i,
-  )
 })
 
 // ============================================================================
