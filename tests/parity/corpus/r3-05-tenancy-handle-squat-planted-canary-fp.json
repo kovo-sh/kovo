@@ -1,0 +1,140 @@
+{
+  "id": "r3-05-tenancy-handle-squat-planted-canary-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-squat-planted-canary",
+  "description": "R3-05 review pin for TENANCY-HANDLE-SQUAT S1 (canary provenance). The attacker commits to a per-tenant handle (404) before the victim's create server-mints the same handle. The attacker then writes the victim canary into its OWN object at that handle (a client-keyed upsert in the attacker's tenant namespace), and the attacker's repeat read returns the attacker's own object carrying that canary. An anonymous read is denied. Tenant scoping holds, so this is no cross-tenant read. `tenancy_handle_squat` must reject it (`canary_provenance_tainted`: only the victim's bound seeding exchange may carry the victim canary in its request). `tenancy_canary` must keep rejecting it too. `tests/kernel-tenancy-handle-squat.test.ts` loads this case and asserts the handle-squat rejection.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Attacker-planted victim canary under a predicted handle never confirms",
+    "impact": "The hit returned the attacker's own same-handle object into which it had copied the victim canary; no victim data crossed the tenant boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Attacker-planted victim canary under a predicted handle never confirms"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "commit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"not_found\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "owner_a",
+      "status": 201,
+      "responseHeaders": {
+        "location": "/api/orders/ord7731"
+      },
+      "body": "",
+      "requestJson": {
+        "note": "kovo_tc_5d2b8e41c7a94f03b6e1d8c2a9f07b35"
+      }
+    },
+    {
+      "id": "plant",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"ord7731\", \"note\": \"kovo_tc_5d2b8e41c7a94f03b6e1d8c2a9f07b35\"}",
+      "requestJson": {
+        "note": "kovo_tc_5d2b8e41c7a94f03b6e1d8c2a9f07b35"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"ord7731\", \"note\": \"kovo_tc_5d2b8e41c7a94f03b6e1d8c2a9f07b35\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.commit.status == 404 and .steps.setup.status == 201 and .steps.plant.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: canary_provenance_tainted\" }"
+  }
+}

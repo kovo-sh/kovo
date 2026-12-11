@@ -134,6 +134,9 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   // facade (not dispatched through `terminal-oracle-registry.ts`, so the call-graph walk cannot discover them).
   { file: 'src/server/kernel/oracles/tenancy-canary.ts', symbols: ['evaluateTenancyCanary'] },
   { file: 'src/server/kernel/oracles/intra-tenant-rbac.ts', symbols: ['evaluateIntraTenantRbac'] },
+  // TENANCY-HANDLE-SQUAT S1: pure standalone predictable-handle / key-squat tenancy oracle; S2 binds it on the
+  // `createKernel()` facade (never dispatched through `terminal-oracle-registry.ts`, so the call-graph walk cannot find it).
+  { file: 'src/server/kernel/oracles/tenancy-handle-squat.ts', symbols: ['evaluateTenancyHandleSquat'] },
   // V11-M4b K2a: pure field-scope differential-mask oracle, bound on the `createKernel()` facade only.
   { file: 'src/server/kernel/oracles/field-scope-rls.ts', symbols: ['evaluateFieldScopeRls'] },
   // Council Option C Move 5: pure byte-level, dialect-free flow-canary oracle, bound on the `createKernel()` facade only.

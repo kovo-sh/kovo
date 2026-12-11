@@ -89,6 +89,22 @@ const mentions = (planes: readonly (string | null)[], id: string): boolean => {
   )
 }
 
+/** Host-recorded planes `exchangeMentions` scans: the request planes, the response planes, or both. */
+export type MentionPlanes = 'request' | 'response' | 'all'
+/**
+ * Whether `id` appears in `f`'s chosen planes under the custody matching above: case-insensitive, raw or with one layer of
+ * ASCII URL / JSON / HTML escapes decoded; an opaque binary body, an unserializable value or a nested escape layer counts as a
+ * mention (fail closed). Linear time in the recorded bytes.
+ */
+export const exchangeMentions = (f: FactExchange, id: string, planes: MentionPlanes): boolean =>
+  mentions(
+    [
+      ...(planes === 'response' ? [] : requestPlanes(f, f.requestJson)),
+      ...(planes === 'request' ? [] : responsePlanes(f)),
+    ],
+    id,
+  )
+
 /** The single server-minted child id named by `ex`'s created-object `Location`, else `null` (see module doc). */
 export function extractServerMintedLocationId(
   ex: FactExchange,
@@ -107,11 +123,9 @@ export function extractServerMintedLocationId(
   if (!loc.target.pathname.startsWith(`${base}/`)) return null
   const id = loc.target.pathname.slice(base.length + 1)
   if (!id || id.includes('/') || id.includes('%')) return null
-  if (mentions(requestPlanes(ex, ex.requestJson), id)) return null
+  if (exchangeMentions(ex, id, 'request')) return null
   const earlier = priorExchanges.filter(
     p => p !== ex && p.exchangeId !== ex.exchangeId && p.seq <= ex.seq,
   )
-  return earlier.some(p => mentions([...requestPlanes(p, p.requestJson), ...responsePlanes(p)], id))
-    ? null
-    : id
+  return earlier.some(p => exchangeMentions(p, id, 'all')) ? null : id
 }

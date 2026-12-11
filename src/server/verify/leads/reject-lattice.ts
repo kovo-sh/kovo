@@ -123,6 +123,16 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   // A share/grant / victim-issued handle reached the attacker in the proof window: the proof SETUP was contaminated
   // (re-anchor on a never-shared resource), never a refutation of the target, so it must not poison the lead escrow.
   intervening_share_or_grant: F,
+  // TENANCY-HANDLE-SQUAT: an unstamped fact log, a missing denied control D, an unproven handle publication or a malformed
+  // commitment / mirror write is host-resuppliable evidence; anonymous principal_a is outside the v1 oracle; a batched /
+  // ambiguous witness target is malformed evidence.
+  missing_fact_log_order: F,
+  missing_denied_control: F,
+  handle_predictability_unproven: F,
+  handle_commit_invalid: F,
+  handle_mirror_write_invalid: F,
+  anon_prober_unsupported: T,
+  ambiguous_target: I,
   origin_quiesce_proof_invalid: I,
   origin_quiesce_epoch_mismatch: I,
   graph_integrity: I,
