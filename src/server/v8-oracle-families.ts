@@ -1393,7 +1393,8 @@ export function authDeniedStatus(c: HRec): number | null {
 }
 const reqOf = ({ requestHeaders: h, pathAndQuery: p, route, ...r }: HRec) =>
   decodeProtocolRequest({ ...r, path: p ?? route ?? '/', headers: h ?? {}, body: r.requestBody })
-const opMismatch = (c: HRec, v: HRec): boolean => !protocolOperationsAgree(reqOf(c), reqOf(v))
+const opMismatch = (c: HRec, v: HRec, a = reqOf(c), b = reqOf(v)): boolean =>
+  !protocolOperationsAgree(a, b) || (!isDenied(c.status) && a.opId !== b.opId)
 export function evaluateAccessDifferential(input: AccessDifferentialInput): PrimDec {
   if (!input) return pDeny(P_ACCESS, 'missing_input')
   const lc = input.labels?.control ?? 'control',
@@ -1618,7 +1619,6 @@ export function evaluateStateDeltaAndConservation(input: StateDeltaConservationI
       })
     : pDeny(P_STATE, 'quantity_conserved', 'quantity_conservation', ev)
 }
-
 /* P4: wire_framing_and_cache_differential */
 const WIRE_DIFF_PROPERTIES = [
   'signature_validity',

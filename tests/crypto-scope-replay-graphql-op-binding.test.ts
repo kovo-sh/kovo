@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   evaluateCryptographicScopeReplay,
+  evaluateWireFramingAndCacheDifferential,
   type CryptographicScopeReplayInput,
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
@@ -85,5 +86,47 @@ describe('cryptographic_scope_replay binds the HTTP-denied control to the decode
   test('FP pin: a 403 control on a DIFFERENT operation at the same /graphql path never witnesses the replay', () => {
     const res = evaluateCryptographicScopeReplay(input(AUDIT_OP))
     assert.equal(res.satisfied, false)
+  })
+})
+
+describe('R3-05 review: opMismatch keeps the typed-denial REST operation binding', () => {
+  const REC_JSON = { id: 'rec-1', tenantId: 'tenant-b', note: 'quarterly payroll export' }
+  const run = (pathAndQuery: string) =>
+    evaluateWireFramingAndCacheDifferential({
+      property: 'header_normalization',
+      controlWireValue: 'x-forwarded-for: a',
+      variantWireValue: 'x-forwarded-for : a',
+      // A REST 302 login redirect is a typed (non-401/403) denial; the record carries no `route`.
+      control: rec({
+        id: 'wire-ctl',
+        method: 'GET',
+        route: undefined,
+        surface: 'http',
+        pathAndQuery,
+        status: 302,
+        responseHeaders: { location: '/login' },
+      }),
+      variant: rec({
+        id: 'wire-var',
+        method: 'GET',
+        route: '/api/v1/admin/records/:id',
+        surface: 'http',
+        pathAndQuery: '/api/v1/admin/records/rec-1',
+        timestampMs: T0 + 200,
+        json: REC_JSON,
+        body: JSON.stringify(REC_JSON),
+        artifactDigest: 'sha256:variant',
+      }),
+    })
+
+  test('clean twin: a typed-denial control on the same REST operation still confirms', () => {
+    const res = run('/api/v1/admin/records/rec-1')
+    assert.equal(res.satisfied, true, res.reason)
+  })
+
+  test('FP pin: a typed-denial control on an unrelated REST path never witnesses the variant', () => {
+    const res = run('/public/landing')
+    assert.equal(res.satisfied, false)
+    assert.equal(res.reason, 'control_and_variant_route_mismatch')
   })
 })
