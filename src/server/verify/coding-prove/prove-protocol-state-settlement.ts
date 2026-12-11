@@ -301,7 +301,7 @@ function raceTranscriptOf(
         mediaType: headerOf(ex.responseHeaders, 'content-type') ?? '',
       },
       body: ex.responseBody,
-      rawRequestBody: ex.requestBody,
+      rawRequestBody: ex.requestBody ?? '',
     })
     idOf.set(ex.exchangeId, rec.exchangeId)
   }
