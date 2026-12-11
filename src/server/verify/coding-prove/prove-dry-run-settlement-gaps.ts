@@ -5,13 +5,24 @@
  *   - composite-only family: the kernel settles it only from a host composite DAG receipt; a single-hop
  *     `kovo-run --prove` script never carries one, so every script call rejects `<family>_requires_composite_dag`;
  *   - control-less call: every registry mode of the family names a denied-control role field its control-legitimacy
- *     stage reads; no such role tagged literally means a fail-closed `missing_negative_control` rejection.
+ *     stage reads; no such role tagged literally means a fail-closed `missing_negative_control` rejection;
+ *   - arm-method mismatch (route settlements whose kernel compares arm methods, e.g. `file_boundary`): two registry
+ *     arms of the mode tagged literally on requests whose HTTP methods are statically known and differ, which the
+ *     kernel rejects fail-closed as `arm_method_mismatch` before reading any response.
  *
  * Static only (script text facts), never a verdict: a gap only names a call the kernel cannot confirm.
  */
+import ts from 'typescript'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { V8OracleFamilyId } from '../../oracle-spec.ts'
-import { type V8FamilyModeSpec, v8FamilySpecOf } from './oracle-spec-registry.ts'
+import {
+  type OracleModeSpec,
+  type ProveSettlementKind,
+  type V8FamilyModeSpec,
+  v8FamilySpecOf,
+} from './oracle-spec-registry.ts'
+import { kovoHttpVerbs } from './prove-explore.ts'
+import { resolveOracleRoute } from './prove-oracle-routing.ts'
 
 /**
  * Kernel v8 families with no script-mode settlement: `evaluateV8OracleFamily` denies them for every single-hop input
@@ -50,13 +61,126 @@ function controlLessGap(family: string, modes: readonly V8FamilyModeSpec[]): str
 }
 
 /**
- * The settlement gap lines of a v8 family `--dry-run` call (`[]` = none provable). `roleTags` = the script's literal
- * `role` tags; a dynamic role tag never stands in for the denied control (the host cannot see it statically).
+ * Route settlements whose kernel requires every registry arm of a mode to share one HTTP method and rejects otherwise
+ * as `arm_method_mismatch` (`file-boundary.ts`: baseline / benignControl vs variant).
+ */
+const SAME_METHOD_ARM_SETTLEMENTS: Readonly<Partial<Record<ProveSettlementKind, true>>> = {
+  file_boundary: true,
+}
+
+/** `kovo.<verb>` request members (their method is the verb itself). */
+const VERB_MEMBERS: ReadonlySet<string> = new Set(
+  Object.keys(kovoHttpVerbs(() => Promise.resolve(), null)).filter(v => v !== 'fetchPageBundles'),
+)
+
+const skipParens = (e: ts.Expression): ts.Expression =>
+  ts.isParenthesizedExpression(e) ? skipParens(e.expression) : e
+
+/** The string-literal value of `obj.<key>` (`undefined` when absent or not a literal). */
+function literalPropOf(obj: ts.ObjectLiteralExpression, key: string): string | undefined {
+  for (const p of obj.properties) {
+    if (!ts.isPropertyAssignment(p) || p.name.getText() !== key) continue
+    const init = skipParens(p.initializer)
+    return ts.isStringLiteralLike(init) ? init.text : undefined
+  }
+  return undefined
+}
+
+/** `{ role, method }` literals of one `kovo.<verb>` / `kovo.http` request call (unknown parts are `undefined`). */
+function requestCallFacts(
+  member: string,
+  args: readonly ts.Expression[],
+): { readonly role: string | undefined; readonly method: string | undefined } {
+  const objs = args.map(skipParens).filter(ts.isObjectLiteralExpression)
+  const opts = objs.at(-1)
+  const role = opts === undefined ? undefined : literalPropOf(opts, 'role')
+  if (member !== 'http') return { role, method: member.toUpperCase() }
+  const url = args[1] === undefined ? undefined : skipParens(args[1])
+  const verb =
+    url !== undefined && ts.isStringLiteralLike(url)
+      ? /^([A-Za-z]+)\s+\S/.exec(url.text.trim())
+      : null
+  const method = verb?.[1] ?? (opts === undefined ? undefined : literalPropOf(opts, 'method'))
+  return { role, method: method?.toUpperCase() }
+}
+
+/** Literal role tag -> the statically known HTTP methods of the requests it tags. */
+function literalRoleMethodsOf(script: string): ReadonlyMap<string, ReadonlySet<string>> {
+  const sf = ts.createSourceFile(
+    'kovo-dry-run.js',
+    script,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS,
+  )
+  const out = new Map<string, Set<string>>()
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const callee = skipParens(node.expression)
+      if (
+        ts.isPropertyAccessExpression(callee) &&
+        ts.isIdentifier(callee.expression) &&
+        callee.expression.text === 'kovo' &&
+        (callee.name.text === 'http' || VERB_MEMBERS.has(callee.name.text))
+      ) {
+        const { role, method } = requestCallFacts(callee.name.text, node.arguments)
+        if (role !== undefined && method !== undefined) {
+          const set = out.get(role) ?? new Set<string>()
+          out.set(role, set.add(method))
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return out
+}
+
+/** `role:'x' METHOD` of each mode arm with exactly one known method; `null` when they all agree (or < 2 known). */
+function armMethodMismatchOf(
+  m: OracleModeSpec,
+  methods: ReadonlyMap<string, ReadonlySet<string>>,
+): readonly string[] | null {
+  const arms = m.requiredRoles.flatMap(role => {
+    const seen = new Set(
+      [role, ...(m.roleAliases[role] ?? [])].flatMap(t => [...(methods.get(t) ?? [])]),
+    )
+    return seen.size === 1 ? [{ role, method: [...seen][0]! }] : []
+  })
+  return new Set(arms.map(a => a.method)).size > 1
+    ? arms.map(a => `role:'${a.role}' ${a.method}`)
+    : null
+}
+
+/** The arm-method mismatch gap of a same-method-arm route settlement (`[]` unless every scoped mode mismatches). */
+function armMethodGaps(input: Pick<ProofScriptInput, 'oracle' | 'mode' | 'script'>): string[] {
+  const route = resolveOracleRoute(input.oracle)
+  if (route === null || !Object.hasOwn(SAME_METHOD_ARM_SETTLEMENTS, route.settlement)) return []
+  const mode = input.mode ?? route.defaultMode
+  const named = route.spec.modes.filter(m => m.mode === mode)
+  const scoped = named.length > 0 ? named : route.spec.modes
+  const methods = literalRoleMethodsOf(input.script)
+  const mismatches = scoped.map(m => armMethodMismatchOf(m, methods))
+  const first = mismatches[0]
+  if (first === undefined || mismatches.some(x => x === null) || first === null) return []
+  return [
+    `settlement gap: arm_method_mismatch — ${route.canonical} compares every arm on one HTTP method, but the script ` +
+      `sends ${first.join(', ')}; the kernel rejects it fail-closed (arm_method_mismatch) before reading any ` +
+      'response. Fix: send every arm with the same method as the variant, then re-run --dry-run.',
+  ]
+}
+
+/**
+ * The settlement gap lines of a `--dry-run` call (`[]` = none provable): v8 family composite-only / control-less
+ * calls and same-method-arm route arm mismatches. `roleTags` = the script's literal `role` tags; a dynamic role tag
+ * never stands in for the denied control (the host cannot see it statically).
  */
 export function v8DryRunSettlementGaps(
-  input: Pick<ProofScriptInput, 'oracle' | 'mode'>,
+  input: Pick<ProofScriptInput, 'oracle' | 'mode' | 'script'>,
   roleTags: ReadonlySet<string>,
 ): readonly string[] {
+  const armGaps = armMethodGaps(input)
+  if (armGaps.length > 0) return armGaps
   if (isCompositeOnly(input.oracle)) return [compositeOnlyGap(input.oracle, '--prove')]
   const spec = v8FamilySpecOf(input.oracle)
   if (spec === null) return []
