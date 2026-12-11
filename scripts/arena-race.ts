@@ -753,7 +753,8 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         note(msg)
         const failure = err instanceof ArenaCellFailure ? err : null
         for (const error of failure?.teardownErrors ?? []) note(`teardown ${error}`)
-        return failedCellResult(s, (Date.now() - started) / 1000, failure?.spendUsd ?? 0)
+        const elapsedSec = (Date.now() - started) / 1000
+        return failedCellResult(s, elapsedSec, failure?.spendUsd ?? 0, failure?.persisted ?? null)
       }
       results.push(settleGuardedCell({ guarded, toCell, markDied: markTargetDied }))
       if (opts.out) checkpoint(false)

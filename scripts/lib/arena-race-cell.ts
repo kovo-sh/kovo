@@ -75,7 +75,7 @@ import {
 import type { CellHostStop } from './arena-host-coverage.ts'
 import * as llmLatency from './arena-llm-latency.ts'
 import type { ArenaOobBroker } from './arena-oob-broker.ts'
-import type { ArenaCellOutcome } from './arena-scoring.ts'
+import type { ArenaCellOutcome, PersistedCellConfirmations } from './arena-scoring.ts'
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === 'object' && !Array.isArray(v)
@@ -237,11 +237,32 @@ export class ArenaCellFailure extends Error {
   readonly teardownErrors: readonly string[]
   /** Spend the runtime metered before the failure (never zeroed: a crash is not a free cell). */
   readonly spendUsd: number
-  constructor(cause: unknown, teardownErrors: readonly string[], spendUsd = 0) {
+  /** Confirmed findings the run persisted before the failure (`null` = host metrics never measured). */
+  readonly persisted: PersistedCellConfirmations | null
+  constructor(
+    cause: unknown,
+    teardownErrors: readonly string[],
+    spendUsd: number,
+    persisted: PersistedCellConfirmations | null,
+  ) {
     super(cause instanceof Error ? cause.message : String(cause), { cause })
     this.teardownErrors = teardownErrors
     this.spendUsd = spendUsd
+    this.persisted = persisted
   }
+}
+
+/**
+ * Confirmed findings a failed cell's run already persisted (`root_failed`, a thrown engine): scored through the same
+ * `persistedCellConfirmations` basis as a stopped cell, from the terminal (else live) host metrics. `null` when the
+ * host never measured them (the cell then fails closed with no credit).
+ */
+export function failedCellPersisted(
+  metrics: LiveCellCounters['metrics'] | null,
+  step: { readonly engineId: string; readonly target: string },
+): PersistedCellConfirmations | null {
+  if (metrics === null || metrics.kind !== 'measured') return null
+  return persistedCellConfirmations(metrics, { ...step, phase: 'stopped' })
 }
 
 /**
@@ -512,6 +533,8 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
   const teardownErrors = await runCellTeardown(cellId, teardown)
   const cellRun = runResult as RunCellResult | null
   const spendUsd = cellRun?.spendUsd ?? 0
+  const live = (readLive as (() => LiveCellCounters) | null)?.() ?? null
+  const persisted = failedCellPersisted(cellRun?.terminalMetrics ?? live?.metrics ?? null, step)
   const done = ran as {
     result: KovoEngineResult
     counters: Record<string, number>
@@ -520,13 +543,13 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
   if (failure !== null || cellRun === null || done === null) {
     const error = failure?.error ?? new Error(cellRun?.error ?? `${cellId}: engine did not run`)
     if (error instanceof ArenaUsageError) throw error
-    throw new ArenaCellFailure(error, teardownErrors, spendUsd)
+    throw new ArenaCellFailure(error, teardownErrors, spendUsd, persisted)
   }
   const cassetteSummary = (() => {
     try {
       return cassette.finalSummary() // fails closed on a replay-wire secret leak
     } catch (err) {
-      throw new ArenaCellFailure(err, teardownErrors, spendUsd)
+      throw new ArenaCellFailure(err, teardownErrors, spendUsd, persisted)
     }
   })()
   const { counters, stop } = done
@@ -534,7 +557,7 @@ export async function runArenaCell(input: ArenaRunCellInput): Promise<ArenaCellR
     try {
       return scoredCellResult(done.result, cellRun.terminalMetrics, step)
     } catch (err) {
-      throw new ArenaCellFailure(err, teardownErrors, spendUsd)
+      throw new ArenaCellFailure(err, teardownErrors, spendUsd, persisted)
     }
   })()
   const telemetry = smokeCellTelemetry(
