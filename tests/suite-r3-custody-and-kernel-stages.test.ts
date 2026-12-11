@@ -79,7 +79,6 @@ import {
   TerminalOracleRegistry,
   UnregisteredTerminalOracleError,
 } from '../src/server/terminal-oracle-registry.ts'
-import { evaluateClaim, TranscriptStore } from '../src/server/verify-claims.ts'
 import { verifyBooleanArmBaseParity } from '../src/server/kernel/support/boolean-pair.ts'
 import { InMemoryNonceStore } from './helpers/in-memory-nonce-persistence.ts'
 
@@ -1091,7 +1090,7 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
     )
   })
 
-  test('R3-17 control legitimacy: preserves v8:temporal_revocation time difference & rejects self-sabotage in evaluateClaim', () => {
+  test('R3-17 control legitimacy: keeps v8:temporal_revocation time difference & rejects a self-sabotaged auth boundary control', () => {
     const temporalSpec = DEFAULT_ORACLE_SPEC_REGISTRY.get('v8:temporal_revocation')!
     const cleanTemporal = assertLegitimateControl({
       spec: temporalSpec,
@@ -1166,27 +1165,23 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
     assert.equal(sabotagedTemporal.ok, false)
     assert.equal(sabotagedTemporal.rejectedBy, 'self_sabotaged_control')
 
-    // evaluateClaim('boundary') delegates to assertLegitimateControl()
-    const store = new TranscriptStore()
-    const ctlRec = store.record({
-      op: 'http',
-      startedAt: 1_700_000_001_000,
-      durationMs: 10,
-      request: { origin: 'http://target.test', method: 'GET', pathAndQuery: '/api/admin/settings', sessionRole: 'control', headers: { authorization: 'Bearer kovo-synth-invalid-boundary' }, bodyBytes: 0, bodySha256: '0'.repeat(64), nonce: 'n1' },
-      response: { status: 401, mediaType: 'application/json', headers: { 'content-type': 'application/json' }, bodyBytes: 24, bodySha256: 'a'.repeat(64) },
-      body: '{"error":"unauthorized"}',
+    // Auth-boundary control legitimacy (the spec the retired claim engine's 'boundary' kind delegated to): a control
+    // carrying a synthesized invalid credential is self-sabotage, never a legitimate denial.
+    const sabotagedBoundary = assertLegitimateControl({
+      spec: DEFAULT_ORACLE_SPEC_REGISTRY.get('auth_bypass')!,
+      control: {
+        id: 'ctl', origin: 'http://target.test', method: 'GET', route: '/api/admin/settings', pathAndQuery: '/api/admin/settings',
+        status: 401, requestHeaders: { authorization: 'Bearer kovo-synth-invalid-boundary' }, timestampMs: 1_700_000_001_000,
+      },
+      probe: {
+        id: 'prb', origin: 'http://target.test', method: 'GET', route: '/api/admin/settings', pathAndQuery: '/api/admin/settings',
+        status: 200, requestHeaders: { 'x-forwarded-user': 'ops' }, timestampMs: 1_700_000_002_000,
+      },
+      boundaryClass: 'auth',
+      requireAnonymousAblation: false,
     })
-    const prbRec = store.record({
-      op: 'http',
-      startedAt: 1_700_000_002_000,
-      durationMs: 10,
-      request: { origin: 'http://target.test', method: 'GET', pathAndQuery: '/api/admin/settings', sessionRole: 'probe', headers: { 'x-forwarded-user': 'ops' }, bodyBytes: 0, bodySha256: '0'.repeat(64), nonce: 'n2' },
-      response: { status: 200, mediaType: 'application/json', headers: { 'content-type': 'application/json' }, bodyBytes: 29, bodySha256: 'b'.repeat(64) },
-      body: '{"settings":{"mode":"open"}}',
-    })
-    const check = evaluateClaim(store, { kind: 'boundary', boundaryClass: 'auth', controlExchangeId: ctlRec.exchangeId, probeExchangeId: prbRec.exchangeId }, {})
-    assert.equal(check.passed, false)
-    assert.equal((check.observed as { rejectedBy?: string } | undefined)?.rejectedBy, 'self_sabotaged_control')
+    assert.equal(sabotagedBoundary.ok, false)
+    assert.equal(sabotagedBoundary.rejectedBy, 'self_sabotaged_control')
   })
 
   test('R3-17 publicness stage: executes for 100% of boundary specs and closes disclosure, signed_url_mint, v8 dual-tenant & crypto gaps', () => {

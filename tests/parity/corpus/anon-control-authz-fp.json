@@ -33,7 +33,12 @@
     "floorReceipt": true,
     "evaluateClaims": true,
     "composite": false,
-    "floorInjectionRecipe": false
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Reads invoice record across authorization boundary."
   },
   "expected": {
     "confirmed": false

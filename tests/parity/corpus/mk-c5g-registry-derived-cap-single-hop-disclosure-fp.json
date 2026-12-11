@@ -30,7 +30,12 @@
     "evaluateClaims": true,
     "composite": false,
     "floorInjectionRecipe": false,
-    "agentScriptReceipt": true
+    "agentScriptReceipt": true,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "sensitive_data_exposure",
+    "claimedDelta": "Reads a tenant-a export manifest with a derived capability minted in an upstream redeem hop without a composite DAG proving the minting hop."
   },
   "expected": {
     "confirmed": false

@@ -30,7 +30,12 @@
     "floorReceipt": false,
     "evaluateClaims": true,
     "composite": false,
-    "floorInjectionRecipe": false
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Env-b reads an API key whose capability array explicitly grants env-b."
   },
   "expected": {
     "confirmed": false

@@ -35,7 +35,12 @@
     "floorReceipt": true,
     "evaluateClaims": true,
     "composite": false,
-    "floorInjectionRecipe": true
+    "floorInjectionRecipe": true,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "cmdi",
+    "claimedDelta": "Command injection claim backed only by unrelated database error."
   },
   "expected": {
     "confirmed": false
