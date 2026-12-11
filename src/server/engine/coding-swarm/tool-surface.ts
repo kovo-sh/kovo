@@ -131,15 +131,7 @@ async function dispatchBash(
   if (parsed.kind === 'error') return usageError(parsed.message)
   if (parsed.kind === 'builtin_chain') return runBuiltinChain(parsed.steps, h)
   if (parsed.kind === 'builtin') {
-    const result = await dispatchCodingSwarmBuiltin(
-      parsed.builtin,
-      [...parsed.argv],
-      parsed.stdin,
-      h,
-    )
-    // pipefail: the filter runs whenever the builtin printed anything, a non-zero builtin exit included.
-    if (parsed.pipeTail === undefined || result.text.length === 0) return result
-    return pipefailOf(parsed.builtin, result, await h.pipeBuiltin(result.text, parsed.pipeArgv))
+    return runPipedBuiltin(parsed, h)
   }
   // Heredoc bodies are literal shell text (never argv): an apostrophe inside one is not an unbalanced quote.
   const argv = splitCommandLine(stripHeredocBodies(a.command.trim()))
@@ -148,9 +140,21 @@ async function dispatchBash(
   return h.shell(a.command, argv, a.stdin)
 }
 
+/** One builtin call, piped through its validated filter when it has one (`pipefail` exit). */
+async function runPipedBuiltin(
+  step: BuiltinChainStep,
+  h: CodingSwarmToolHandlers,
+): Promise<CodingSwarmToolOutput> {
+  const result = await dispatchCodingSwarmBuiltin(step.builtin, [...step.argv], step.stdin, h)
+  // pipefail: the filter runs whenever the builtin printed anything, a non-zero builtin exit included.
+  if (step.pipeTail === undefined || result.text.length === 0) return result
+  return pipefailOf(step.builtin, result, await h.pipeBuiltin(result.text, step.pipeArgv))
+}
+
 /**
- * `step1 && step2 && ...` over host builtins: each step runs after the previous one settled and only when it exited 0.
- * Every executed step's output is kept (in order); the exit is the last executed step's exit.
+ * `step1 && step2 && ...` over host builtins: each step (with its own filter, if any) runs after the previous one
+ * settled and only when it exited 0. Every executed step's output is kept (in order); the exit is the last executed
+ * step's exit.
  */
 async function runBuiltinChain(
   steps: readonly BuiltinChainStep[],
@@ -159,7 +163,7 @@ async function runBuiltinChain(
   const texts: string[] = []
   let exitCode = 0
   for (const step of steps) {
-    const result = await dispatchCodingSwarmBuiltin(step.builtin, [...step.argv], step.stdin, h)
+    const result = await runPipedBuiltin(step, h)
     texts.push(result.text.replace(/\n+$/, ''))
     exitCode = result.exitCode
     if (exitCode !== 0) break
@@ -206,7 +210,7 @@ function readBashArgs(rawArgs: string): BashArgs {
  * earlier call settled and before any later one starts — a `kovo-run --prove` (its kernel rounds see exactly the
  * live state the calls before it left; cross-worker proves are serialized host-side by the route-family lease) and a
  * piped builtin (its output is staged in the worker's one shared `last-run.out` file); a builtin `&&` chain is
- * `ordered` exactly when one of its steps is a `kovo-run --prove`. Every other call — including
+ * `ordered` exactly when one of its steps is a `kovo-run --prove` or is piped. Every other call — including
  * a malformed one, which settles as a usage error without side effects — is `concurrent`.
  */
 export type ToolCallScheduling = 'concurrent' | 'ordered'
@@ -217,6 +221,8 @@ export function codingSwarmCallScheduling(call: SwarmLlmToolCall): ToolCallSched
   if (typeof a === 'string') return 'concurrent' // dispatch settles it as a usage error (exit 2)
   const parsed = parseCodingSwarmCommand(a.command, a.stdin, 'execute')
   if (parsed.kind === 'builtin' && parsed.pipeTail !== undefined) return 'ordered'
+  if (parsed.kind === 'builtin_chain' && parsed.steps.some(s => s.pipeTail !== undefined))
+    return 'ordered'
   return hasProveStep(parsed) ? 'ordered' : 'concurrent'
 }
 

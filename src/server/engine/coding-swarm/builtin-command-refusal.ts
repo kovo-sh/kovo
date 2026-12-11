@@ -30,8 +30,8 @@ export type RefusalOperator = '|' | '|&' | '||' | '&&' | ';' | '&' | '\n'
 
 const SUPPORTED =
   'supported: `&&` / `;` chains of host builtins (kovo-run, kovo-board), and one stdin-only jq, rg, grep, wc, ' +
-  "head, tail or sed -n '<N>,<M>p' filter after a single builtin (`2>&1` / `2>/dev/null` before the pipe are " +
-  'accepted and inert); emit any other command as a separate bash call'
+  "head, tail or sed -n '<N>,<M>p' filter after a builtin or after each chain step (`2>&1` / `2>/dev/null` " +
+  'before the pipe are accepted and inert); emit any other command as a separate bash call'
 
 const HEREDOC_TAIL = ' (keep the heredoc body and its closing line after this line)'
 
@@ -116,7 +116,7 @@ function causeAndTry(
     )
     if (pipelines.length > 1) {
       return [
-        'a pipe inside a command list (a chain step is never filtered)',
+        'a pipe inside a command list that is not host builtins each followed by at most one stdin-only filter',
         `${pipelines.map(quoted).join(' and ')} as separate bash calls`,
       ]
     }
