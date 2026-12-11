@@ -101,8 +101,6 @@ function setup(runId: string) {
   const events: { kind: string; detail: Record<string, unknown> }[] = []
   const storage = {
     insertSecondOrderCanary: () => assert.fail('no canary'),
-    markSecondOrderCanarySurfaced: () => undefined,
-    listSecondOrderCanaries: () => [],
     event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
       void events.push({ kind, detail: detail ?? {} }),
   } as unknown as SecondOrderStore

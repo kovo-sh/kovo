@@ -98,7 +98,7 @@ function findingsProvenanceAndGuardsMigration({
 }
 
 /** SQLite extended result code `SQLITE_CONSTRAINT_UNIQUE` (node:sqlite surfaces it on `errcode`). */
-const SQLITE_CONSTRAINT_UNIQUE = 2067
+export const SQLITE_CONSTRAINT_UNIQUE = 2067
 
 /**
  * Create a UNIQUE index that pre-v7 rows may already violate. Only the typed

@@ -417,15 +417,24 @@ export const toBrokerDenied = (rejection: BrokerRejection): BrokerDenied =>
     typeof rejection.meta?.reasonCode === 'string' ? rejection.meta.reasonCode : undefined,
   )
 
+/**
+ * Whether the refused exchange put any bytes on the wire: `unsent` only for an admission refusal before the exchange's
+ * first dispatch (re-admitting the same request is then exact); `sent` once any hop of the exchange was dispatched (a
+ * response-capture / wire-error trip, or a later redirect / re-auth hop refused) — the target may already have acted.
+ */
+export type CircuitOpenWire = 'unsent' | 'sent'
+
 /** `scope: 'route'` = only that (origin, method, route[, Server Action]) is cooling down; siblings stay reachable. */
 export class BrokerCircuitOpen extends Error {
   readonly origin: string
   readonly reason: string
   readonly scope: 'origin' | 'route'
   readonly routeTemplate?: string
+  #wire: CircuitOpenWire
   constructor(
     origin: string,
     reason: string,
+    wire: CircuitOpenWire,
     scope: 'origin' | 'route' = 'origin',
     routeTemplate?: string,
   ) {
@@ -433,8 +442,18 @@ export class BrokerCircuitOpen extends Error {
     this.name = 'BrokerCircuitOpen'
     this.origin = origin
     this.reason = reason
+    this.#wire = wire
     this.scope = scope
     if (routeTemplate !== undefined) this.routeTemplate = routeTemplate
+  }
+
+  get wire(): CircuitOpenWire {
+    return this.#wire
+  }
+
+  /** Monotonic: the exchange that propagates this refusal had already dispatched a hop. */
+  markWireSent(): void {
+    this.#wire = 'sent'
   }
 }
 
@@ -449,7 +468,7 @@ export class BrokerThrottled extends BrokerCircuitOpen {
   readonly retryAfterMs: number
   constructor(origin: string, retryAfterMs: number, detail: string) {
     const waitMs = Number.isFinite(retryAfterMs) ? Math.max(0, Math.ceil(retryAfterMs)) : 0
-    super(origin, `rate-limited, deferred ${Math.ceil(waitMs / 1000)}s (${detail}).`)
+    super(origin, `rate-limited, deferred ${Math.ceil(waitMs / 1000)}s (${detail}).`, 'unsent')
     this.message = `Rate-limit admission deferral for ${origin}: ${this.reason}`
     this.retryAfterMs = waitMs
   }

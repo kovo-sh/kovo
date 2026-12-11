@@ -173,20 +173,6 @@ function createJqBackend(): WorkerBackend {
         rmSync(dir, { recursive: true, force: true })
       }
     },
-    async verifyStaticAst() {
-      return {
-        verified: false,
-        engine: 'opengrep',
-        repo: 'r',
-        file: 'f',
-        startLine: 1,
-        endLine: 1,
-        matchedLines: [],
-        codeExcerpt: '',
-        matchCount: 0,
-        durationMs: 1,
-      }
-    },
     async openSession() {
       throw new Error('Not needed in M2 test.')
     },
@@ -989,7 +975,10 @@ test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers & Zero-LLM telem
     // carrying the marker on another endpoint promotes a row, writes a fact, or creates a finding.
     await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/admin/audit', runId, assignmentId }, grant, sig)
     await browser.visitPage({ origin: fx.origin, pathAndQuery: '/admin/audit', runId, assignmentId }, grant, sig)
-    assert.equal(tmp.storage.listSecondOrderCanaries(runId, 'surfaced').length, 0, 'no gn2o_ scan promotes a row')
+    const surfacedRows = tmp.storage.client
+      .prepare(`SELECT id FROM second_order_canaries WHERE run_id = ? AND status = 'surfaced'`)
+      .all(runId)
+    assert.equal(surfacedRows.length, 0, 'no gn2o_ scan promotes a row')
     const facts = tmp.storage.listFacts(runId, { includeTainted: true, limit: 200 })
     assert.equal(facts.filter(f => String(f.kind).includes('second_order')).length, 0, 'no second-order surface fact')
     assert.equal(tmp.storage.runDetail(runId).findings.length, 0, 'never auto-creates findings')
@@ -999,10 +988,10 @@ test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers & Zero-LLM telem
     mkdirSync(telDir, { recursive: true })
     const forgedId = randomUUID()
     writeFileSync(join(telDir, `${forgedId}.json`), JSON.stringify({ confirmed: true, telemetry: { confirmed: true } }))
-    tmp.storage.insertLabTelemetry({
-      runId, exchangeId: forgedId, traceId: forgedId, routesHit: ['/profile'],
-      newLinesCovered: 10, sinkEventsCount: 1, hasUnhandledException: true, artifactId: forgedId,
-    })
+    tmp.storage.client
+      .prepare(`INSERT INTO lab_telemetry (id, run_id, exchange_id, trace_id, routes_hit, new_lines_covered, sink_events_count, has_unhandled_exception, artifact_id, created_at)
+        VALUES (?, ?, ?, ?, '["/profile"]', 10, 1, 1, ?, ?)`)
+      .run(randomUUID(), runId, forgedId, forgedId, forgedId, Date.now())
     const rv = await verifyReplaySpec({
       spec: {
         version: 1, kind: 'http_chain', origin: fx.origin, title: 'Telemetry isolation',

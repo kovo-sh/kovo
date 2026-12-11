@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import * as facade from '../src/server/runtime/sandbox/worker-backend.ts'
-import { allocateVerifyRootDir } from '../src/server/runtime/sandbox/mount-manifest.ts'
+import { allocatePtcHostDir } from '../src/server/runtime/sandbox/mount-manifest.ts'
 import {
   applyWorkerGroupMode,
   dockerHost,
@@ -234,7 +234,7 @@ describe('4. shared-GID group mode', () => {
   })
 
   it(
-    'RPC mount and verify-root dirs follow a KOVO_WORKER_SHARED_GID override consistently',
+    'RPC mount and PTC dirs follow a KOVO_WORKER_SHARED_GID override consistently',
     { skip },
     () => {
       const env = { KOVO_WORKER_SHARED_GID: String(altGid) }
@@ -252,9 +252,9 @@ describe('4. shared-GID group mode', () => {
         assert.equal(statSync(resolved).mode & 0o777, 0o750)
         assert.equal(statSync(join(resolved, 'token')).gid, altGid)
         assert.equal(statSync(join(resolved, 'token')).mode & 0o777, 0o640)
-        const verifyRoot = allocateVerifyRootDir(host)
-        assert.equal(statSync(verifyRoot).gid, altGid)
-        assert.deepEqual(tracked, [verifyRoot])
+        const ptcDir = allocatePtcHostDir(host, 'gid-override')
+        assert.equal(statSync(ptcDir).gid, altGid)
+        assert.deepEqual(tracked, [ptcDir])
       } finally {
         rmSync(rpcDir, { recursive: true, force: true })
         for (const d of tracked) rmSync(d, { recursive: true, force: true })

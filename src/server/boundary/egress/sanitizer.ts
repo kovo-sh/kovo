@@ -334,8 +334,8 @@ export function createEgressSanitizer(options: EgressSanitizerOptions = {}): Egr
 export { redactHeaders }
 
 /**
- * No product caller; kept only as the last active-engine edge into `protocol/entity-slot.ts`. Retires with
- * `protocol/request-compiler.ts` + `entity-slot.ts` in DEL-LEGACY-W2A3-CASCADE.
+ * No product caller; kept only as the last active-engine edge into `protocol/entity-slot.ts`
+ * (DEL-LEGACY-W2A3-CASCADE).
  */
 export function extractRequestEntityIds(
   args: Record<string, unknown>,

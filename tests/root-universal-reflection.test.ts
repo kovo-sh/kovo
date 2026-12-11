@@ -39,6 +39,7 @@ function orchestrator(f: Facts) {
     confirmed: () => ({ authz: f.confirmed ?? 1, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
+    forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     openFrontier: () => ({
       tier0Open: [
         {

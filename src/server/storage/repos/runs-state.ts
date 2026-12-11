@@ -151,22 +151,6 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
     return this.runActivity(runId).hasLiveWork
   }
 
-  /** Return all run IDs belonging to a project that are currently active. */
-  listActiveRunIdsForProject(projectId: string): string[] {
-    if (this.session.tenantId) this.projects.project(projectId)
-    const rows = this.session.db
-      .select({ id: tables.runs.id })
-      .from(tables.runs)
-      .where(
-        and(
-          eq(tables.runs.projectId, projectId),
-          eq(tables.runs.workspaceId, this.session.workspace.id),
-        ),
-      )
-      .all()
-    return rows.map(r => r.id).filter(runId => this.isRunActive(runId))
-  }
-
   /**
    * Delete a single run and all of its child rows atomically in one SQLite transaction,
    * then remove on-disk run artifacts and worker session files.

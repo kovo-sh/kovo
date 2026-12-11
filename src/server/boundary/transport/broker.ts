@@ -20,7 +20,7 @@ import {
 } from '../../broker-session-isolation.ts'
 import { createCustodyHost, type CustodyHost } from './persona-auth-custody.ts'
 import type { OriginQuiesceLeaseSnapshot } from './origin-quiesce-barrier.ts'
-import { type PersonaAuthCounters, quiesceWorkerId } from './broker-origin-quiesce.ts'
+import type { PersonaAuthCounters } from './broker-origin-quiesce.ts'
 import { type NamedSecret } from '../../redact.ts'
 import {
   type AggregateBucketKind, classifyTargetClass, EXTERNAL_APEX_MAX_RPS_CAP,
@@ -382,7 +382,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     const telemetryRunId = runKey && runKey !== 'default' ? runKey : null
     const state = this.health(origin, readConfiguredRps())
     if (state.openReason && (!state.openUntil || this.now() < state.openUntil)) {
-      throw new BrokerCircuitOpen(origin, state.openReason)
+      throw new BrokerCircuitOpen(origin, state.openReason, 'unsent')
     }
     if (!state.openReason) state.openUntil = undefined
     if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate)
@@ -390,7 +390,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     for (;;) {
       signal.throwIfAborted()
       if (state.openReason && (!state.openUntil || this.now() < state.openUntil)) {
-        throw new BrokerCircuitOpen(origin, state.openReason)
+        throw new BrokerCircuitOpen(origin, state.openReason, 'unsent')
       }
       if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate)
       const now = this.now()
@@ -412,7 +412,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       const ipConcurrencyOk = bypassConcurrency || !ipBucket || ipBucket.inFlight < ipInFlightCap
       if (retryAfterWait <= 0 && concurrencyOk && state.tokens >= 1 && apexTokensOk && ipTokensOk && ipConcurrencyOk) {
         const wire = acquireOriginWirePermit(telemetryRunId, origin, this.options.originBudgetBreaker, this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass))
-        if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`)
+        if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent')
         state.tokens -= 1
         if (apexBucket) apexBucket.tokens -= 1
         if (ipBucket) {
@@ -594,11 +594,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
    * `leaseToken` re-enter the hold; every other worker's mutation on the origin waits until `releaseQuiesceLease`.
    */
   acquireQuiesceLease(
-    scope: { runId: string; assignmentId?: string; origin: string },
+    scope: { runId: string; assignmentId: string; origin: string },
     signal: AbortSignal | null,
   ): Promise<string> {
     const runKey = normalizeRunKey(scope.runId)
-    return this.originQuiesce.acquireLease({ runKey, origin: scope.origin, workerId: quiesceWorkerId(scope), signal })
+    const workerId = scope.assignmentId
+    return this.originQuiesce.acquireLease({ runKey, origin: scope.origin, workerId, signal })
   }
 
   /** Current window of a quiesce lease (own / foreign mutations, `uncertainEpoch` after a stalled drain retirement). */

@@ -151,20 +151,6 @@ function makeDockerStub(onStop?: Map<string, () => void>) {
       const markerPath = entry?.mountDir ? join(entry.mountDir, 'acme', 'app', 'handler.ts') : ''
       const content = markerPath && existsSync(markerPath) ? readFileSync(markerPath, 'utf8') : undefined
       startedSnapshots.push({ name, mountDir: entry?.mountDir, content })
-      if (input && input.includes('"ast_verify"')) {
-        return JSON.stringify({
-          verified: Boolean(content?.includes('VULNERABLE_V1')),
-          engine: 'ast-grep',
-          repo: 'acme/app',
-          file: 'handler.ts',
-          startLine: 1,
-          endLine: 1,
-          matchedLines: content?.includes('VULNERABLE_V1') ? [1] : [],
-          codeExcerpt: content ?? '',
-          matchCount: content?.includes('VULNERABLE_V1') ? 1 : 0,
-          durationMs: 1,
-        })
-      }
       return JSON.stringify({ exitCode: 0, stdout: content ?? 'ok', stderr: '', outputs: {} })
     }
     if (verb === 'rm') {
@@ -230,24 +216,7 @@ test('R4-H-8: overlapping concurrent policies and host re-sync never mount Run A
   // 4. Run A touches setWarmPoolPolicy again so backend-global activeWarmPoolPolicy flips back to Run A.
   backend.setWarmPoolPolicy(policyA, { reposDir })
 
-  // 5. Run B verifyStaticAst MUST mount Run B's FIXED_V2 snapshot (NEVER Run A's stale VULNERABLE_V1!).
-  const astB = await backend.verifyStaticAst(
-    'asgn-ast-b',
-    {
-      repo: 'acme/app',
-      file: 'handler.ts',
-      startLine: 1,
-      endLine: 1,
-      engine: 'ast-grep',
-      ruleOrPattern: 'VULNERABLE_V1',
-    },
-    AbortSignal.timeout(5_000),
-    { reposDir, runId: runB },
-  )
-  assert.equal(astB.verified, false, 'Run B verifyStaticAst must see FIXED_V2 and NOT confirm against Run A stale snapshot')
-  assert.equal(docker.startedSnapshots.at(-1)?.mountDir, runBSnapDir)
-
-  // 6. Run B backend.run() MUST mount Run B's FIXED_V2 snapshot.
+  // 5. Run B backend.run() MUST mount Run B's FIXED_V2 snapshot.
   const runResB = await backend.run(
     { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] },
     AbortSignal.timeout(5_000),
@@ -256,13 +225,13 @@ test('R4-H-8: overlapping concurrent policies and host re-sync never mount Run A
   assert.equal(runResB.stdout, 'export const state = "FIXED_V2"\n')
   assert.equal(docker.startedSnapshots.at(-1)?.mountDir, runBSnapDir)
 
-  // 7. Run B openSession with runId (without warmPoolPolicy) MUST take Run B's warm container, NOT Run A's!
+  // 6. Run B openSession with runId (without warmPoolPolicy) MUST take Run B's warm container, NOT Run A's!
   const sessB = await backend.openSession('asgn-sess-b', AbortSignal.timeout(5_000), { reposDir, runId: runB })
   assert.equal(started.at(-1), runBContainer, 'Run B openSession must use Run B warm container, never Run A')
   assert.notEqual(started.at(-1), runAContainer)
   await sessB.close()
 
-  // 8. Mismatched { runId: runB, warmPoolPolicy: policyA } MUST NOT take Run A's container or snapshot!
+  // 7. Mismatched { runId: runB, warmPoolPolicy: policyA } MUST NOT take Run A's container or snapshot!
   const sessMismatch = await backend.openSession('asgn-mismatch', AbortSignal.timeout(5_000), {
     reposDir,
     runId: runB,
@@ -272,21 +241,13 @@ test('R4-H-8: overlapping concurrent policies and host re-sync never mount Run A
   assert.equal(docker.created.at(-1)?.mountDir, runBSnapDir, 'mismatched call resolves snapshot from explicit runId=runB')
   await sessMismatch.close()
 
-  // 9. Run A verifyStaticAst STILL reads Run A's own immutable VULNERABLE_V1 snapshot.
-  const astA = await backend.verifyStaticAst(
-    'asgn-ast-a',
-    {
-      repo: 'acme/app',
-      file: 'handler.ts',
-      startLine: 1,
-      endLine: 1,
-      engine: 'ast-grep',
-      ruleOrPattern: 'VULNERABLE_V1',
-    },
+  // 8. Run A backend.run() STILL reads Run A's own immutable VULNERABLE_V1 snapshot.
+  const runResA = await backend.run(
+    { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] },
     AbortSignal.timeout(5_000),
     { reposDir, runId: runA },
   )
-  assert.equal(astA.verified, true, 'Run A retains its own immutable V1 snapshot')
+  assert.equal(runResA.stdout, 'export const state = "VULNERABLE_V1"\n', 'Run A retains its own immutable V1 snapshot')
   assert.equal(docker.startedSnapshots.at(-1)?.mountDir, runASnapDir)
 })
 
@@ -319,27 +280,7 @@ test('R4-H-8: omitted runId and warmPoolPolicy fail closed by staging a private 
   // Update host repo to V2 after Run A staged V1.
   writeFileSync(appFile, 'export const state = "FIXED_V2"\n', { mode: 0o644 })
 
-  // 1. verifyStaticAst omitting runId MUST stage a private snapshot of V2 and delete it on exit.
-  const astNoRun = await backend.verifyStaticAst(
-    'asgn-norun-ast',
-    {
-      repo: 'acme/app',
-      file: 'handler.ts',
-      startLine: 1,
-      endLine: 1,
-      engine: 'ast-grep',
-      ruleOrPattern: 'VULNERABLE_V1',
-    },
-    AbortSignal.timeout(5_000),
-    { reposDir },
-  )
-  const astPrivateMount = docker.startedSnapshots.at(-1)?.mountDir!
-  assert.equal(astNoRun.verified, false, 'omitted-runId verifyStaticAst must read fresh V2, never Run A global policy')
-  assert.notEqual(astPrivateMount, runASnapDir)
-  assert.equal(existsSync(astPrivateMount), false, 'private single-call snapshot cleaned up after verifyStaticAst')
-  assert.equal(existsSync(runASnapDir), true, 'Run A snapshot remains intact')
-
-  // 2. backend.run() omitting runId MUST stage a private snapshot of V2 and delete it on exit.
+  // 1. backend.run() omitting runId MUST stage a private snapshot of V2 and delete it on exit.
   const runNoRun = await backend.run(
     { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] },
     AbortSignal.timeout(5_000),
@@ -350,7 +291,7 @@ test('R4-H-8: omitted runId and warmPoolPolicy fail closed by staging a private 
   assert.notEqual(runPrivateMount, runASnapDir)
   assert.equal(existsSync(runPrivateMount), false, 'private single-call snapshot cleaned up after run()')
 
-  // 3. openSession() omitting runId & warmPoolPolicy MUST bypass Run A's warm pool and stage a private V2 snapshot.
+  // 2. openSession() omitting runId & warmPoolPolicy MUST bypass Run A's warm pool and stage a private V2 snapshot.
   const sessNoRun = await backend.openSession('asgn-norun-sess', AbortSignal.timeout(5_000), { reposDir })
   const sessPrivateMount = docker.created.at(-1)?.mountDir!
   assert.notEqual(started.at(-1), runAContainer, 'omitted-runId openSession must never take Run A warm container')

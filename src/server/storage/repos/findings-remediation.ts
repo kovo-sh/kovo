@@ -87,46 +87,6 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
 
   // --- v3 SAST Runs, Surface Probes, Patch Proposals, Open Proof Gaps ---
 
-  recordSastRun(input: {
-    runId: string
-    assignmentId: string
-    repo: string
-    engine: string
-    rawArtifactId?: string | null
-    findingCount: number
-    durationMs: number
-  }): SastRun {
-    const row = this.session.db
-      .insert(tables.sastRuns)
-      .values({
-        id: randomUUID(),
-        runId: input.runId,
-        assignmentId: input.assignmentId,
-        repo: redact(input.repo.slice(0, 200)),
-        engine: input.engine.slice(0, 64),
-        rawArtifactId: input.rawArtifactId ?? null,
-        findingCount: Math.max(0, Math.round(input.findingCount)),
-        durationMs: Math.max(0, Math.round(input.durationMs)),
-        createdAt: Date.now(),
-      })
-      .returning()
-      .get()
-    this.session.event(
-      input.runId,
-      'sast.run',
-      `SAST (${row.engine}) on ${row.repo}: ${row.findingCount} findings (${row.durationMs}ms).`,
-      {
-        sastRunId: row.id,
-        assignmentId: row.assignmentId,
-        repo: row.repo,
-        engine: row.engine,
-        findingCount: row.findingCount,
-        rawArtifactId: row.rawArtifactId,
-      },
-    )
-    return row
-  }
-
   listSastRuns(runId: string): SastRun[] {
     return this.session.db
       .select()
@@ -134,50 +94,6 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
       .where(eq(tables.sastRuns.runId, runId))
       .orderBy(desc(tables.sastRuns.createdAt))
       .all()
-  }
-
-  recordSurfaceProbe(input: {
-    runId: string
-    assignmentId: string
-    scopeRevision: number
-    origin: string
-    probeKind: string
-    requestsSent: number
-    anomaliesFound: number
-    baselineSignature?: string | null
-  }): SurfaceProbe {
-    const row = this.session.db
-      .insert(tables.surfaceProbes)
-      .values({
-        id: randomUUID(),
-        runId: input.runId,
-        assignmentId: input.assignmentId,
-        scopeRevision: input.scopeRevision,
-        origin: input.origin,
-        probeKind: input.probeKind.slice(0, 64),
-        requestsSent: Math.max(0, Math.round(input.requestsSent)),
-        anomaliesFound: Math.max(0, Math.round(input.anomaliesFound)),
-        baselineSignature: input.baselineSignature
-          ? redact(input.baselineSignature.slice(0, 500))
-          : null,
-        createdAt: Date.now(),
-      })
-      .returning()
-      .get()
-    this.session.event(
-      input.runId,
-      'surface.probe',
-      `Surface probe (${row.probeKind}) on ${row.origin}: ${row.requestsSent} reqs, ${row.anomaliesFound} anomalies.`,
-      {
-        surfaceProbeId: row.id,
-        assignmentId: row.assignmentId,
-        origin: row.origin,
-        probeKind: row.probeKind,
-        requestsSent: row.requestsSent,
-        anomaliesFound: row.anomaliesFound,
-      },
-    )
-    return row
   }
 
   listSurfaceProbes(runId: string): SurfaceProbe[] {

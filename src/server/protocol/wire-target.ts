@@ -10,12 +10,13 @@
  * `translateSyntheticWireTarget` is the one shared primitive every wire egress entrypoint runs (option7 `http_send`
  * normalization, the live broker egress, and the verification RPC bridge):
  *   - `#next-action:<id>` -> strip the suffix and inject `Next-Action: <id>` unless the caller set it explicitly;
- *   - `#gql:<kind>:<field>` -> strip the suffix, optionally re-route to the operation's observed transport mount
+ *   - `#gql:<opId>` (codec-minted `<kind>:<fields>`, `persisted:<hash>`, `batch:[...]`) -> strip the suffix, optionally re-route to the operation's observed transport mount
  *     (`graphqlMountIndex`, keyed by opId), and fail closed with `SYNTHETIC_OPKEY_NEEDS_GQL_BODY` when a POST carries no
  *     GraphQL document (the suffix never stands in for one);
  *   - every other canonical opId -> strip the suffix (the transport path / body already selects the operation);
  *   - any other `#fragment` is left untouched so `RequestBroker` admission rejects it fail-closed.
  */
+import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
 import { splitOperationSuffix } from './operation-key.ts'
 import { isPlainObj, parseJsonSafe } from './slot-codec-framings.ts'
 
@@ -75,7 +76,6 @@ export type SyntheticWireTarget =
 const TRAILING_QUERY_RE = /^(?:\?[^#]*)?$/
 /** Next.js Server Action ids: a hex digest (40 chars; newer builds prefix a 2-char hex tag). */
 const NEXT_ACTION_ID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{2})?$/i
-const GQL_OP_ID_RE = /^(?:(?:query|mutation|subscription):)?[_A-Za-z][_0-9A-Za-z]*$/
 const SAFE_MOUNT_RE = /^\/(?!\/)[^\s#?]*$/
 
 const malformed = (message: string, hint: string): WireTargetError => ({
@@ -115,12 +115,6 @@ export function stripSyntheticOperationFragment(path: string): SyntheticFragment
       `Send POST ${clean} with the Server Action id in the Next-Action header (a hex digest from the page bundle).`,
     )
   }
-  if (protocol === 'gql' && !GQL_OP_ID_RE.test(rawOpId)) {
-    return malformed(
-      'The #gql: operation key is not of the form <query|mutation|subscription>:<rootField>.',
-      `Send the GraphQL document in the request body to ${clean}; the #gql: suffix is an operation key, not a path.`,
-    )
-  }
   const opId = protocol === 'next-action' ? rawOpId.toLowerCase() : rawOpId
   return { ok: true, path: clean, suffix: { protocol, opId } }
 }
@@ -132,8 +126,8 @@ const hasHeaderCI = (headers: Readonly<Record<string, string>>, lower: string): 
 function hasGraphqlDocument(body: string | null | undefined): boolean {
   if (typeof body !== 'string' || body.trim().length === 0) return false
   const parsed = parseJsonSafe(body)
-  // Non-JSON bodies (`application/graphql` raw documents) carry the document verbatim.
-  if (!parsed.ok) return true
+  // Non-JSON bodies count only when they parse as a GraphQL executable document (`application/graphql`).
+  if (!parsed.ok) return parseGraphqlExecutableDocument(body, null).ok
   const carries = (v: unknown): boolean =>
     isPlainObj(v) &&
     ((typeof v.query === 'string' && v.query.trim().length > 0) ||
@@ -177,11 +171,6 @@ export function translateSyntheticWireTarget(input: SyntheticWireTargetInput): S
     }
   }
   return { ok: true, path, headers, translated: suffix }
-}
-
-/** Wire egress seam: `translateSyntheticWireTarget`. */
-export function applySyntheticWireTarget(input: SyntheticWireTargetInput): SyntheticWireTarget {
-  return translateSyntheticWireTarget(input)
 }
 
 /** Thrown by egress entrypoints that cannot return a structured tool error; the message carries code + hint. */

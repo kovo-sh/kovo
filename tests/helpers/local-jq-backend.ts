@@ -3,7 +3,7 @@
  *
  * Runs ONLY the exact `jq '<filter>' /evidence/replay-results.json > /work/outcome.json` command shape
  * that `ReplayVerifier` emits, via execFile (no shell), on a temp copy of the evidence. It is replay-only:
- * worker sessions and static AST verification are unsupported. `scripts/benchmark-backend.ts` re-exports
+ * worker sessions are unsupported. `scripts/benchmark-backend.ts` re-exports
  * it for the legacy runner until that runner is retired.
  */
 import { execFile } from 'node:child_process'
@@ -49,9 +49,5 @@ export class LocalJqBackend implements WorkerBackend {
 
   async openSession(): Promise<WorkerSession> {
     throw new Error('LocalJqBackend does not support worker sessions.')
-  }
-
-  async verifyStaticAst(): Promise<never> {
-    throw new Error('LocalJqBackend does not support static AST verification.')
   }
 }

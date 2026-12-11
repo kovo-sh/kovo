@@ -15,7 +15,7 @@ export function brokerQuiesceLeaseMethods(
       quiesce.acquireLease({
         runKey: scope.runId,
         origin: scope.origin,
-        workerId: scope.assignmentId ?? 'default',
+        workerId: scope.assignmentId,
         signal,
       }),
     releaseQuiesceLease: (runId, leaseToken) => quiesce.releaseLease(runId, leaseToken),

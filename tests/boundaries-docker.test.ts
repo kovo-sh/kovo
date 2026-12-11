@@ -156,33 +156,6 @@ test(
     ])
     assert.equal(probeRes.stdout.trim(), 'blocked')
 
-    // NDJSON staging + just-bash exec + read-only /evidence
-    const stagedPath = await session.stage(
-      'bundle.js',
-      [
-        'fetch("/api/v2/admin/users");',
-        'window.addEventListener("message", e => { document.body.innerHTML = e.data; });',
-        'const k = "AKIAIOSFODNN7EXAMPLE";',
-        '//# sourceMappingURL=bundle.js.map',
-      ].join('\n'),
-      AbortSignal.timeout(10_000),
-    )
-    assert.equal(stagedPath, '/evidence/bundle.js')
-
-    const execRes = await session.exec(
-      'rg -o "/api/v2/[a-z/]+" /evidence/bundle.js > /work/found.txt',
-      ['found.txt'],
-      AbortSignal.timeout(10_000),
-    )
-    assert.equal(execRes.exitCode, 0)
-    assert.equal(execRes.outputs['found.txt'].trim(), '/api/v2/admin/users')
-
-    // Read-only /evidence cannot be mutated
-    await assert.rejects(
-      session.exec("printf 'bad' > /evidence/bundle.js", [], AbortSignal.timeout(10_000)),
-      /EROFS|read-only/i,
-    )
-
     // Instant kill on sessionAbort
     sessionAbort.abort(new Error('scope revoked'))
     for (let i = 0; i < 40; i += 1) {
@@ -438,8 +411,10 @@ test(
       'Clone mode must not cram routes into a text blob.',
     )
 
-    // Plant an out-of-tree symlink on host to verify Docker OverlayFs allowSymlinks: false blocks reading it
-    symlinkSync('/etc/passwd', join(reposDir, 'acme', 'demo-app', 'escape-link'))
+    // Plant an out-of-tree symlink to a host-only file: reading it inside the worker must never expose host bytes.
+    const hostOnlySecret = join(workDir, 'host-only-marker.txt')
+    writeFileSync(hostOnlySecret, 'kovo-host-only-marker\n')
+    symlinkSync(hostOnlySecret, join(reposDir, 'acme', 'demo-app', 'escape-link'))
 
     // 5. Mount /repos read-only inside real kovo-worker:local Docker container
     const backend = new LinuxWorkerBackend()
@@ -479,48 +454,54 @@ test(
     assert.equal(repoMount.Type, 'bind')
     assert.equal(repoMount.RW, false, '/repos mount MUST be read-only.')
 
-    // Explore full cloned tree using standard bash tools (find, grep, cat, jq)
-    const findRes = await session.exec(
-      'find /repos/acme/demo-app -type f | wc -l > /work/count.txt && grep -rn "x-internal-bypass" /repos/acme/demo-app > /work/hit.txt && jq -r .dependencies.express /repos/acme/demo-app/package.json > /work/express.txt',
-      ['count.txt', 'hit.txt', 'express.txt'],
+    // Explore full cloned tree using standard bash tools (find, grep, cat, jq) over native shell_exec
+    const shell = session.shellExec!.bind(session)
+    const text = (res: Awaited<ReturnType<typeof shell>>) => (res.truncated ? res.head : res.stdout)
+    const countRes = await shell(
+      { command: 'find /repos/acme/demo-app -type f | wc -l' },
       AbortSignal.timeout(10_000),
     )
-    assert.equal(findRes.exitCode, 0, `find/grep/jq failed: ${findRes.stderr}`)
-    assert.ok(Number(findRes.outputs['count.txt'].trim()) >= 52)
-    assert.match(findRes.outputs['hit.txt'], /apps\/admin\/api\/auth\.ts:1:.*x-internal-bypass/)
-    assert.equal(findRes.outputs['express.txt'].trim(), '^4.19.0')
+    assert.equal(countRes.exitCode, 0, `find failed: ${countRes.stderr}`)
+    assert.ok(Number(text(countRes).trim()) >= 52)
+    const hitRes = await shell(
+      { command: 'grep -rn "x-internal-bypass" /repos/acme/demo-app' },
+      AbortSignal.timeout(10_000),
+    )
+    assert.match(text(hitRes), /apps\/admin\/api\/auth\.ts:1:.*x-internal-bypass/)
+    const expressRes = await shell(
+      { command: 'jq -r .dependencies.express /repos/acme/demo-app/package.json' },
+      AbortSignal.timeout(10_000),
+    )
+    assert.equal(text(expressRes).trim(), '^4.19.0')
 
     // Verify cat works on nested source files
-    const catRes = await session.exec(
-      'cat /repos/acme/demo-app/apps/admin/api/auth.ts',
-      [],
+    const catRes = await shell(
+      { command: 'cat /repos/acme/demo-app/apps/admin/api/auth.ts' },
       AbortSignal.timeout(10_000),
     )
     assert.equal(catRes.exitCode, 0)
-    assert.match(catRes.stdout, /checkAdminHeader/)
+    assert.match(text(catRes), /checkAdminHeader/)
 
     // Verify writes to /repos are strictly rejected (read-only enforced)
-    const touchRes = await session.exec('touch /repos/evil', [], AbortSignal.timeout(10_000))
+    const touchRes = await shell({ command: 'touch /repos/evil' }, AbortSignal.timeout(10_000))
     assert.notEqual(touchRes.exitCode, 0, 'touch /repos/evil must fail.')
-    assert.match(touchRes.stderr, /EROFS|read-only/i)
-
-    await assert.rejects(
-      session.exec('echo x > /repos/acme/demo-app/evil.txt', [], AbortSignal.timeout(10_000)),
-      /EROFS|read-only/i,
+    assert.match(touchRes.truncated ? touchRes.head : touchRes.stderr, /EROFS|read-only/i)
+    const writeRes = await shell(
+      { command: 'echo x > /repos/acme/demo-app/evil.txt' },
+      AbortSignal.timeout(10_000),
     )
+    assert.notEqual(writeRes.exitCode, 0, 'writes into /repos must fail.')
     assert.equal(existsSync(join(reposDir, 'evil')), false)
     assert.equal(existsSync(join(reposDir, 'acme', 'demo-app', 'evil.txt')), false)
 
-    // Verify out-of-tree symlink cannot be read (allowSymlinks: false)
-    const symRes = await session.exec(
-      'cat /repos/acme/demo-app/escape-link',
-      [],
+    // Verify an out-of-tree symlink never exposes host-only bytes
+    const symRes = await shell(
+      { command: 'cat /repos/acme/demo-app/escape-link' },
       AbortSignal.timeout(10_000),
     )
-    assert.notEqual(symRes.exitCode, 0, 'Symlink pointing outside /repos must not be readable.')
     assert.ok(
-      !symRes.stdout.includes('root:x:0:0'),
-      'Host /etc/passwd must never be readable via symlink.',
+      !text(symRes).includes('kovo-host-only-marker'),
+      'Host-only files must never be readable via symlink.',
     )
 
     // Verify one-shot backend.run also mounts /repos read-only

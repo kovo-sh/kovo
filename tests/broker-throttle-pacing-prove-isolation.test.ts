@@ -128,14 +128,14 @@ test('(b) the seam surfaces BrokerThrottled as BROKER_THROTTLED, never as BROKER
 
   // Clean twin: a hard circuit-open stays the structured BROKER_CIRCUIT_OPEN refusal.
   const open = seamState(async () => {
-    throw new BrokerCircuitOpen(ORIGIN, 'Observed 8 HTTP 502 responses within 30s.')
+    throw new BrokerCircuitOpen(ORIGIN, 'Observed 8 HTTP 502 responses within 30s.', 'sent')
   })
   const hard = createSeamSend(open, new Set(), () => {})
   await assert.rejects(
     hard.send('anonymous', { method: 'GET', url: `${ORIGIN}/x` }),
     (err: unknown) => err instanceof SeamBrokerRefusal && err.error === 'BROKER_CIRCUIT_OPEN',
   )
-  assert.equal(brokerThrottleOf(new BrokerCircuitOpen(ORIGIN, 'hard')), null)
+  assert.equal(brokerThrottleOf(new BrokerCircuitOpen(ORIGIN, 'hard', 'sent')), null)
 })
 
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
@@ -176,7 +176,7 @@ test('(c) an EXCLUSIVE_PROVE round waits out a pre-wire throttle; a hard circuit
     personas: [...PERSONAS],
     send: async () => {
       hardCalls += 1
-      throw new BrokerCircuitOpen(ORIGIN, 'Observed 5 HTTP 502 responses within 30s.')
+      throw new BrokerCircuitOpen(ORIGIN, 'Observed 5 HTTP 502 responses within 30s.', 'sent')
     },
   })
   const hard = await hardHost.runProofScript({

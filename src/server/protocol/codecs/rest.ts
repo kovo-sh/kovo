@@ -18,6 +18,7 @@ import {
   isFlightMediaType,
   isAuthRedirectTarget,
   isHttpAuthDeniedStatus,
+  RELATIVE_REF_ORIGIN,
 } from '../../core/http/next-flight.ts'
 import type {
   ArgSlot,
@@ -659,13 +660,14 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
 
 /**
  * Login / SSO / IdP redirect target: the one canonical {@link isAuthRedirectTarget}. Origin-less callers read an absolute
- * or protocol-relative hop on its OWN origin (positional grammar still applies): a non-auth 3xx folds `ok` / `redirect:
- * other` here (PRG, redeem success), so an absolute `Location` to a login page must never escape as non-auth (R3-05).
+ * or network-path (`//`, `\\`) hop on its OWN origin and a relative reference from the root (positional grammar still
+ * applies): a non-auth 3xx folds `ok` / `redirect: other` here (PRG, redeem success), so a `Location` to a login page
+ * must never escape as non-auth in any RFC 9110 reference form (R3-05).
  */
 export function isAuthRedirect(location: string): boolean {
   const loc = location.trim()
   const abs = loc.startsWith('//') ? `http:${loc}` : loc
-  const own = URL.parse(abs)
+  const own = URL.parse(abs, `${RELATIVE_REF_ORIGIN}/`)
   return isAuthRedirectTarget(
     abs,
     own && (own.protocol === 'http:' || own.protocol === 'https:') ? own.origin : null,

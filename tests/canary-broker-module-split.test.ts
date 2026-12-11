@@ -112,8 +112,6 @@ test('a relay fault during hit promotion is reported as canary.stage_degraded, n
   const events: Array<{ runId: string | null; kind: string }> = []
   const storage = {
     insertSecondOrderCanary: () => assert.fail('no second-order mint in this case'),
-    markSecondOrderCanarySurfaced: () => assert.fail('no second-order surface in this case'),
-    listSecondOrderCanaries: () => [],
     event: (runId: string | null, kind: string) => {
       events.push({ runId, kind })
     },

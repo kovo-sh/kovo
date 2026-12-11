@@ -1,15 +1,12 @@
 /**
  * Runs repository, layer 8 of the class chain behind `RunsRepository` (`./runs.ts`): run artifacts —
- * threat models and graph digests — plus the LLM budget gate, worker provisioning, and review-plan
- * commits.
+ * threat models and graph digests — plus the LLM budget gate and worker provisioning.
  */
 import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import {
-  assessmentCheckTitles,
   defaultWorkerMaxTurns,
   type Candidate,
-  type SelectedChecks,
   type ThreatModelSummary,
   type WorkerPhase,
 } from '../../../domain.ts'
@@ -113,83 +110,6 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
           .all()
       : []
     return { digest, facts: coveredFacts as SerializableFact[] }
-  }
-
-  saveDigest(
-    runId: string,
-    input: {
-      roundNo: number
-      level: 'minor' | 'major'
-      signatureHash: string
-      summary: string
-      coveredFactIds: string[]
-      coveredAssignmentIds: string[]
-      supersedeDigestIds?: string[]
-    },
-  ): GraphDigest {
-    const digest = this.session.transaction(
-      () => {
-        const created = this.session.db
-          .insert(tables.graphDigests)
-          .values({
-            id: randomUUID(),
-            runId,
-            roundNo: input.roundNo,
-            level: input.level,
-            signatureHash: input.signatureHash,
-            summary: redact(input.summary),
-            coveredFactIds: [...new Set(input.coveredFactIds)],
-            coveredAssignmentIds: [...new Set(input.coveredAssignmentIds)],
-            active: true,
-            createdAt: Date.now(),
-          })
-          .returning()
-          .get()
-        if (created.coveredFactIds.length) {
-          this.session.db
-            .update(tables.facts)
-            .set({ digestId: created.id })
-            .where(
-              and(eq(tables.facts.runId, runId), inArray(tables.facts.id, created.coveredFactIds)),
-            )
-            .run()
-          for (const fId of created.coveredFactIds) {
-            this.findings.addGraphEdge(runId, {
-              fromKind: 'digest',
-              fromId: created.id,
-              toKind: 'fact',
-              toId: fId,
-              edgeKind: 'covers',
-            })
-          }
-        }
-        if (input.supersedeDigestIds?.length) {
-          this.session.db
-            .update(tables.graphDigests)
-            .set({ active: false })
-            .where(
-              and(
-                eq(tables.graphDigests.runId, runId),
-                inArray(tables.graphDigests.id, input.supersedeDigestIds),
-              ),
-            )
-            .run()
-        }
-        return created
-      },
-      { behavior: 'immediate' },
-    )
-    this.session.event(
-      runId,
-      'graph.compacted',
-      `Created ${digest.level} digest covering ${digest.coveredFactIds.length} facts.`,
-      {
-        digestId: digest.id,
-        level: digest.level,
-        roundNo: digest.roundNo,
-      },
-    )
-    return digest
   }
 
   checkBudgetExceeded(runId: string): boolean {
@@ -299,44 +219,5 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
       'assignment',
     )
     return assignment
-  }
-
-  commitReviewPlan(
-    expected: Pick<Run, 'id' | 'goalRevision' | 'scopeRevision'>,
-    selection: SelectedChecks,
-  ) {
-    this.session.transaction(
-      () => {
-        const run = this.run(expected.id)
-        const plan = run.reviewPlan
-        if (
-          run.status !== 'running' ||
-          plan?.status !== 'pending' ||
-          run.goalRevision !== expected.goalRevision ||
-          run.scopeRevision !== expected.scopeRevision
-        )
-          return
-        this.updateRun(run.id, {
-          reviewPlan: { status: 'ready', goalMessageId: plan.goalMessageId, ...selection },
-        })
-        const titles = selection.checks.map(id => assessmentCheckTitles[id]).join(', ')
-        const planned = selection.source === 'coordinator'
-        this.session.message(
-          run.id,
-          run.coordinatorId,
-          planned ? 'coordinator' : 'kovo',
-          (planned ? 'Baseline checks selected: ' : 'Standard baseline checks selected: ') +
-            titles +
-            '.',
-          plan.goalMessageId,
-        )
-        this.session.event(run.id, 'review.planned', 'Baseline check plan saved.', {
-          goalRevision: run.goalRevision,
-          scopeRevision: run.scopeRevision,
-          ...selection,
-        })
-      },
-      { behavior: 'immediate' },
-    )
   }
 }

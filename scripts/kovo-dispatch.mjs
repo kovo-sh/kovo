@@ -114,6 +114,8 @@ import { recordJobDoneHookFailure } from './lib/merge-queue-silent-failures.mts'
 import { NO_AUTO_ESCALATE_FLAG, OPENCODE_TIER, OPENCODE_WORKER_TIER_ARGS, createAutoEscalation, opencodeModeError } from './lib/kovo-dispatch-escalation.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG, ALLOW_PROACTIVE_CYBER_KEY, PROACTIVE_CYBER_OPT_IN_REQUIRED } from './lib/dispatch-proactive-cyber.mts'
 import { proactiveCyberRefusal } from './lib/dispatch-proactive-cyber.mts'
+import { EXTERNAL_JOB_GATES, EXTERNAL_WORKER_EXEC_FLAG, REPO_FLAG, expandRepoDir, externalPinReason } from './lib/kovo-dispatch-repo.mts'
+import { externalRepoContext, externalRepoLine, externalSalvageSkip, resolveDispatchRepo, wtNewArgs } from './lib/kovo-dispatch-repo.mts'
 
 export const SELF = fileURLToPath(import.meta.url)
 export const SELF_REL = 'scripts/kovo-dispatch.mjs'
@@ -162,10 +164,11 @@ export const USAGE = `Usage:
       [--mode implement|research|review|ops] [--out <path>] [--pool auto|local|remote] [--hold]
       [--kernel-review] [--preflight-review] [--timeout-sec <n>] [--dry-run] [--target-mirror <dir>] [--job-kind <kind>]
       [--lane <lane>] [--no-seam-preamble] [--allow-raw-security-terms] [--title <str>] [--why <str>] [--effort <level>]
+      [--repo <dir>]
   node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote] [--effort <level>]
       [--hold] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>] [--dry-run [--json]]
       [--target-branch <ref> [--promote-main]] [--preflight-review] [--wave-title <str>] [${NO_AUTO_ESCALATE_FLAG}]
-      [${ALLOW_PROACTIVE_CYBER_FLAG}]
+      [${ALLOW_PROACTIVE_CYBER_FLAG}] [--repo <dir>]
 
 One declarative Claude Code dispatcher for the compute pool (local + the headless workers). Every job (a
 single job too) is placed by scripts/pool-scheduler.mjs on the node with the most headroom and runs
@@ -212,6 +215,10 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          dependents (skipped-upstream-failed). --dry-run prints the topological wave plan.
   --batch <jobs.json>    Deprecated alias for --dag. Dry runs retain the JSON worker plan.
   --pool <mode>          auto (default; local under CI / KOVO_POOL_OFF=1) | local | remote.
+  --repo <dir>           Target git repo (default: the cwd's checkout; \`~/\` expands). An external repo (not this guardian
+                         checkout) always holds, runs local only, and refuses guardian-only flags (--auto-merge,
+                         --kernel-review, --allow-kernel, --preflight-review, --promote-main, --merge-priority,
+                         --auto-repair); helper scripts always resolve from this script's checkout.
   (default) auto-merge   implement jobs land successful branches on main through the ONE coalescing merge train
                          (scripts/lib/merge-train-queue.mjs), single jobs and DAGs alike. research / review / ops
                          and --dry-run never merge.
@@ -421,6 +428,7 @@ export function parseDispatchArgs(
     if (flag === '-h' || flag === '--help') opts.help = true
     else if (BOOL_FLAGS[flag]) opts[BOOL_FLAGS[flag]] = true
     else if (flag === '--target-branch') opts.targetBranch = take()
+    else if (flag === REPO_FLAG) opts.repo = expandRepoDir(take(), cwd)
     else if (flag === '--effort') opts.effort = take()
     else if (flag === MERGE_PRIORITY_FLAG) opts.mergePriority = parseMergePriority(take(), flag, KovoDispatchUsageError)
     else if (flag === '--wave-title') opts.waveTitle = normalizeLabels({ title: take() }, '--wave-title').title ?? ''
@@ -603,10 +611,11 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile, labels, eff
  */
 export function buildJobCommand({
   stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null, serviceTier = null, labels = {},
-  effort = null, timeoutSec = null,
+  effort = null, timeoutSec = null, external = false,
 }) {
   const args = [
     'worker-exec',
+    ...(external ? [EXTERNAL_WORKER_EXEC_FLAG] : []),
     '--stream', stream,
     '--mode', mode,
     '--model', model,
@@ -630,7 +639,7 @@ export function buildJobCommand({
     ...(resumeTip ? [`if [ "\${KOVO_POOL_REMOTE:-0}" != 1 ]; then ${RESUME_TIP_ENV}=${resumeTip}; export ${RESUME_TIP_ENV}; fi`] : []),
     'if [ -z "${KOVO_DISPATCH_CLAUDE_BIN:-}" ]; then KOVO_DISPATCH_CLAUDE_BIN="$(command -v claude || echo claude)"; export KOVO_DISPATCH_CLAUDE_BIN; fi',
     ...(localWorktree ? [jobWorktreeShellLine(localWorktree)] : []),
-    `exec node ${SELF_REL} ${args.map((a) => (a === JOB_WORKTREE_ARG ? a : shellQuote(a))).join(' ')}`,
+    `exec node ${external ? shellQuote(SELF) : SELF_REL} ${args.map((a) => (a === JOB_WORKTREE_ARG ? a : shellQuote(a))).join(' ')}`,
   ].join('\n')
 }
 
@@ -640,6 +649,7 @@ export function buildJobCommand({
  * KOVO_POOL_OFF=1, which parseDispatchArgs maps to `local`) pin it. Probes a ctx lacks fail closed.
  */
 export function localPinReason(job, ctx, { pool } = {}) {
+  if (ctx.external) return externalPinReason(ctx.repoRoot)
   if (!ctx.selfInHead) return `${SELF_REL} is not committed in HEAD (remote worktrees would lack it)`
   if (job.targetMirror) return `target mirror ${job.targetMirror} is a local read-only directory`
   if (job.mode === OPS_MODE) return OPS_LOCAL_PIN_REASON
@@ -695,7 +705,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
   const cmd = buildJobCommand({
     stream: job.stream, mode: job.mode, model: job.model, baseSha: ctx.headSha, localWorktree: implement ? localWorktree : null, promptB64,
     resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null, serviceTier: job.serviceTier ?? null, labels,
-    effort, timeoutSec,
+    effort, timeoutSec, external: Boolean(ctx.external),
   })
   return {
     stream: job.stream,
@@ -725,7 +735,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
     resume,
     local: {
       worktree: localWorktree,
-      setup: implement ? ['bash', 'scripts/wt-new.sh', '--reuse', branch, localWorktree, ctx.headSha] : null,
+      setup: implement ? ['bash', ...wtNewArgs(Boolean(ctx.external)), '--reuse', branch, localWorktree, ctx.headSha] : null,
       readOnly: !implement,
     },
     remote: remoteEligible
@@ -827,7 +837,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     if (wideLease) process.stderr.write(`${formatWideLeaseWarning(job.stream, wideLease)}\n`)
     const pre = preflightPrompt(prompt, tracked, countLines, MAX_PROMPT_BYTES - Buffer.byteLength(suffix))
     const seam = withSeamContractPreamble(pre.prompt + suffix, {
-      mode: job.mode, disabled: opts.noSeamPreamble, maxBytes: MAX_PROMPT_BYTES,
+      mode: job.mode, disabled: opts.noSeamPreamble || Boolean(ctx.external), maxBytes: MAX_PROMPT_BYTES,
     })
     const autoMerge = autoMergeByJob.get(job) ?? opts.autoMerge
     const jobOpts = { ...pre, prompt: seam.prompt, pool, autoMerge: !target && autoMerge, ...kernel, seamPreamble: seam }
@@ -846,6 +856,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
   return {
     dryRun: Boolean(opts.dryRun),
     repoRoot: ctx.repoRoot,
+    ...(ctx.external ? { external: true } : {}),
     baseSha: ctx.headSha,
     ...(opts.waveTitle ? { waveTitle: opts.waveTitle } : {}),
     pool: opts.pool,
@@ -920,6 +931,7 @@ function parseWorkerExecArgs(argv) {
     else if (flag === '--prompt-b64') o.promptB64 = val()
     else if (flag === '--resume-tip') o.resumeTip = val()
     else if (flag === '--target-mirror') o.targetMirror = val()
+    else if (flag === EXTERNAL_WORKER_EXEC_FLAG) o.externalRepo = true
     else throw new KovoDispatchUsageError(`worker-exec: unknown option ${flag}`)
   }
   if (!o.stream || !STREAM_RE.test(o.stream) || !o.mode || !o.model || !SHA_RE.test(o.base ?? '') || !o.promptB64) {
@@ -1039,7 +1051,8 @@ export async function runWorkerExec(argv, deps = {}) {
         return 1
       }
     }
-    const setup = spawnSync('bash', ['scripts/wt-new.sh', '--reuse', `${BRANCH_PREFIX}${o.stream}`, worktree, o.base], { cwd, env, encoding: 'utf8' })
+    const wtArgs = [...wtNewArgs(Boolean(o.externalRepo)), '--reuse', `${BRANCH_PREFIX}${o.stream}`, worktree, o.base]
+    const setup = spawnSync('bash', wtArgs, { cwd, env, encoding: 'utf8' })
     if (setup.status !== 0) {
       stderr.write(`[kovo-dispatch] error: worktree setup failed for ${o.stream}: ${(setup.stderr || setup.stdout || '').trim().split('\n').slice(-3).join(' | ')}\n`)
       stdout.write(`${DONE_PREFIX} status=failed exit=1 stream=${o.stream} mode=${o.mode} model=${expectedModel} node=${node} reason=worktree-setup\n`)
@@ -1094,7 +1107,9 @@ export async function runWorkerExec(argv, deps = {}) {
     }
     if (text) lines.push(`${RESULT_MARKER}${Buffer.from(text, 'utf8').toString('base64')}`)
   }
-  if (exitCode === 0 && o.mode === 'implement') {
+  if (exitCode === 0 && o.mode === 'implement' && o.externalRepo) {
+    stderr.write(`[kovo-dispatch] PRE_GATE_OXFMT job=${o.stream} fixed=0 reason=external-repo\n`)
+  } else if (exitCode === 0 && o.mode === 'implement') {
     const say = (l) => stderr.write(`${l}\n`)
     const oxfmtDeps = { stream: o.stream, base: o.base, env, say, git: deps.git ?? defaultGit, spawnSync: deps.spawnSync }
     ;(deps.workerExecOxfmt ?? runWorkerExecOxfmt)(worktree, oxfmtDeps)
@@ -1174,10 +1189,13 @@ export async function runJobDoneWithResume(argv, deps = {}) {
   const env = deps.env ?? process.env
   const stderr = deps.stderr ?? process.stderr
   const i = argv.indexOf('--ctx')
+  let external = false
   if (i >= 0 && argv[i + 1]) {
     let job = null
     try {
-      job = JSON.parse(readFileSync(argv[i + 1], 'utf8')).jobs?.[env.JOB_NAME] ?? null
+      const ctx = JSON.parse(readFileSync(argv[i + 1], 'utf8'))
+      job = ctx.jobs?.[env.JOB_NAME] ?? null
+      external = ctx.external === true
     } catch {
       job = null // runJobDone reports the unreadable ctx itself
     }
@@ -1185,7 +1203,8 @@ export async function runJobDoneWithResume(argv, deps = {}) {
   }
   const runKernelReview = (job, gateDeps) =>
     checkAgentDocsDispatch(job, gateDeps) ?? runKernelGuardedPreMerge(job, gateDeps, runPreMergeChain)
-  return runJobDone(argv, { preGateOxfmt: preGateOxfmtWithScratch, runKernelReview, ...deps })
+  const salvage = external ? { salvageHandoff: externalSalvageSkip } : {} // guardian tsc + sim-gate never verify it
+  return runJobDone(argv, { preGateOxfmt: preGateOxfmtWithScratch, runKernelReview, ...salvage, ...deps })
 }
 
 const labelFieldsOf = (j) => labelLogFields({ title: j.title, why: j.why })
@@ -1221,13 +1240,15 @@ async function executePlan(plan, opts, deps) {
         autoMerge: Boolean(j.autoMerge), postJobPool: plan.pool, // post-job review / gate placement (--pool local pins)
         landsOnTarget: Boolean(j.targetMerge), // B-05: --target-branch landings need the R3-05 lane for kernel diffs too
         deferMerge: Boolean(j.autoMerge && deps.mergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
-        ...kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge)),
+        ...(plan.external ? EXTERNAL_JOB_GATES : kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge))),
         mergePriority: j.mergePriority ?? null,
         startTip: j.branch ? branchStartTip(plan.repoRoot, j.branch, git) : null,
         ...(j.resume?.detachDuringRemote ? { resume: { branch: j.branch, worktree: j.resume.worktree } } : {}) },
     ]),
   )
-  writeFileSync(ctxFile, JSON.stringify({ repoRoot: plan.repoRoot, mergeLockDir: plan.mergeLock, resultsDir, jobs: jobCtx }), { mode: 0o600 })
+  const external = plan.external ? { external: true } : {} // job-done skips the guardian salvage verify
+  const ctxJson = { repoRoot: plan.repoRoot, ...external, mergeLockDir: plan.mergeLock, resultsDir, jobs: jobCtx }
+  writeFileSync(ctxFile, JSON.stringify(ctxJson), { mode: 0o600 })
   const hookCmd = `${shellQuote(process.execPath)} ${shellQuote(SELF)} job-done --ctx ${shellQuote(ctxFile)}`
   logDispatchStart(plan, say)
   try {
@@ -1488,7 +1509,8 @@ export async function runKovoDispatch(argv, deps = {}) {
   const stderr = deps.stderr ?? process.stderr
   const say = (l) => stderr.write(`${l}\n`)
   const cwd = deps.cwd ?? process.cwd()
-  const planFor = planForCwd(cwd, env, deps)
+  let repoDir = cwd // --repo <dir> retargets every git op; omitted keeps the cwd's checkout
+  let planFor = planForCwd(cwd, env, deps)
   let opts
   let plan
   let briefLint
@@ -1507,6 +1529,12 @@ export async function runKovoDispatch(argv, deps = {}) {
     if (opts.help) {
       stdout.write(USAGE)
       return 0
+    }
+    if (opts.repo !== undefined) {
+      const repo = resolveDispatchRepo(opts, argv, { git: deps.git ?? defaultGit, UsageError: KovoDispatchUsageError })
+      say(externalRepoLine(repo))
+      repoDir = repo.root
+      planFor = planForCwd(repoDir, env, deps, repo.external)
     }
     const cyberRefusal = proactiveCyberRefusal(opts.jobs, opts.allowProactiveCyber === true) // before any plan/spawn
     if (cyberRefusal) {
@@ -1568,7 +1596,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     }
     let repoRoot
     try {
-      repoRoot = resolveRepoContext(cwd, { env, git: deps.git }).repoRoot
+      repoRoot = resolveRepoContext(repoDir, { env, git: deps.git }).repoRoot
     } catch (err) {
       if (!(err instanceof KovoDispatchUsageError)) throw err
       stderr.write(`[kovo-dispatch] error: ${err.message}\n`)
@@ -1601,9 +1629,10 @@ function mainMergeTrain(opts, repo, deps, say) {
 }
 
 /** Plan builder at the CURRENT repo state (re-based on the integration branch tip under --target-branch). */
-function planForCwd(cwd, env, deps) {
+function planForCwd(cwd, env, deps, external = false) {
   return (o) => {
-    const ctx = resolveRepoContext(cwd, { env, git: deps.git })
+    const base = resolveRepoContext(cwd, { env, git: deps.git })
+    const ctx = external ? externalRepoContext(base) : base
     const say = (l) => (deps.stderr ?? process.stderr).write(`${l}\n`)
     const claim = (stream) => probeRepairClaim(stream, { env })
     checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git: deps.git ?? defaultGit, excludes: CHECKPOINT_EXCLUDES, claim, say })

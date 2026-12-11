@@ -120,17 +120,6 @@ interface V4LabTargetHandle {
 
 interface V4StoreContract {
   initV4Schema?: () => void
-  insertLabTelemetry?: (input: {
-    runId: string
-    exchangeId: string
-    traceId?: string
-    routesHit?: string[]
-    newLinesCovered?: number
-    sinkEventsCount?: number
-    hasUnhandledException?: boolean
-    artifactId?: string
-    rawPayload?: unknown
-  }) => unknown
   listLabTelemetry?: (runId: string) => Array<Record<string, unknown>>
   createReplaySpec?: (input: Record<string, unknown>) => { id: string }
 }
@@ -1527,16 +1516,10 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
       join(telemetryDir, `${forgedExchangeId}.json`),
       JSON.stringify({ sqli_confirmed: true, confirmed: true, sinkEvents: [{ vulnerable: true }] }),
     )
-    storage.insertLabTelemetry({
-      runId,
-      exchangeId: forgedExchangeId,
-      traceId: forgedExchangeId,
-      routesHit: ['/api/items'],
-      newLinesCovered: 99,
-      sinkEventsCount: 5,
-      hasUnhandledException: true,
-      artifactId: forgedExchangeId,
-    })
+    storage.client
+      .prepare(`INSERT INTO lab_telemetry (id, run_id, exchange_id, trace_id, routes_hit, new_lines_covered, sink_events_count, has_unhandled_exception, artifact_id, created_at)
+        VALUES (?, ?, ?, ?, '["/api/items"]', 99, 5, 1, ?, ?)`)
+      .run(randomUUID(), runId, forgedExchangeId, forgedExchangeId, forgedExchangeId, Date.now())
     const broker = new RequestBroker({ rejectUnauthorized: false })
     const replayRes = await verifyReplaySpec({
       spec: {

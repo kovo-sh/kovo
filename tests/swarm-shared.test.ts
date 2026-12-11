@@ -74,6 +74,7 @@ function fakeRt(opts: {
 const ledger = (): SwarmFloorLedger => ({
   sends: 0,
   sends2xx: 0,
+  sends403: 0,
   ok2xxOps: new Set(),
   confirmedByOracle: {},
 })
@@ -234,7 +235,7 @@ describe('runSwarmDeterministicFloor broker/kernel throw handling', () => {
       receiptId: 'rcpt',
       proveThrow: op =>
         op === 'GET /b'
-          ? new BrokerCircuitOpen('http://127.0.0.1:9', 'pre-dial origin_quarantined')
+          ? new BrokerCircuitOpen('http://127.0.0.1:9', 'pre-dial origin_quarantined', 'unsent')
           : undefined,
     })
     const r = await run(f.rt)

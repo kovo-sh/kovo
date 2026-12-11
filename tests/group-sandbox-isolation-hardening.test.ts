@@ -330,7 +330,7 @@ describe('non-root Docker worker repos mount under umask 0077 (formerly v8-repos
     }
   })
 
-  test('LinuxWorkerBackend run() and verifyStaticAst() mount staged readable /repos and clean up afterwards', async () => {
+  test('LinuxWorkerBackend run() mounts staged readable /repos and cleans up afterwards, also on start failure', async () => {
     const scratch = mkdtempSync(join(tmpdir(), 'kovo-repos-backend-'))
     try {
       await withUmask077Async(async () => {
@@ -374,7 +374,7 @@ describe('non-root Docker worker repos mount under umask 0077 (formerly v8-repos
         assert.equal(existsSync(observedMountDir), false, 'staged mount dir must be cleaned up after run()')
         assert.equal(statSync(secretFile).mode & 0o777, 0o600, 'original secret file mode must remain 0o600')
 
-        // Verify cleanup also runs on container start failure during verifyStaticAst().
+        // Verify cleanup also runs on container start failure during run().
         let astMountDir = ''
         const failingRunner = async (args: string[]) => {
           if (args[0] === 'container' && args[1] === 'ls') return ''
@@ -391,16 +391,15 @@ describe('non-root Docker worker repos mount under umask 0077 (formerly v8-repos
         }
         const failingBackend = new LinuxWorkerBackend({ dockerRunner: failingRunner })
         await assert.rejects(
-          () => failingBackend.verifyStaticAst(
-            randomUUID(),
-            { repo: 'bench/app', file: 'app.ts', startLine: 1, endLine: 1, engine: 'ast-grep', ruleOrPattern: 'const $X = 42' },
+          () => failingBackend.run(
+            { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] },
             AbortSignal.timeout(5_000),
             { reposDir },
           ),
           /simulated start failure/,
         )
         assert.ok(astMountDir)
-        assert.equal(existsSync(astMountDir), false, 'staged mount dir must be cleaned up on verifyStaticAst() failure')
+        assert.equal(existsSync(astMountDir), false, 'staged mount dir must be cleaned up on run() failure')
       })
     } finally {
       rmSync(scratch, { recursive: true, force: true })

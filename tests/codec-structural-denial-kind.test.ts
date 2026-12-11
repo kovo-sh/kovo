@@ -22,6 +22,7 @@ import {
   parseJsonLoose,
 } from '../src/server/protocol/codecs/rest.ts'
 import { decodeWsResponse } from '../src/server/protocol/codecs/jsonrpc-ws.ts'
+import { decodeSocketIoResponse } from '../src/server/protocol/codecs/socketio.ts'
 import {
   decodeProtocolResponse,
   isUnauthenticatedDenialReason,
@@ -360,11 +361,57 @@ describe('one auth-redirect target + one denial-code table (BL-UNIFY-FLIGHT-REST
   test('origin-less REST reads an absolute / protocol-relative hop positionally on its own origin (R3-05 review)', () => {
     // REST folds a non-auth 3xx to `ok` (PRG / redeem success), so a login `Location` may never escape as non-auth there;
     // Next folds a non-auth redirect to fail-closed `rsc_error`, so it keeps the stricter same-origin rule.
-    for (const t of ['//idp.test/login', `${ORIGIN}/login?next=/x`, `${ORIGIN}/#!/signin`])
+    for (const t of [
+      '//idp.test/login',
+      '\\\\idp.test/login',
+      `${ORIGIN}/login?next=/x`,
+      `${ORIGIN}/#!/signin`,
+    ])
       assert.equal(isAuthRedirect(t), true, t)
     for (const t of [`${ORIGIN}/docs/auth/overview`, '//idp.test/products/sso', 'mailto:x@y.test'])
       assert.equal(isAuthRedirect(t), false, t)
     assert.equal(nextRedirect('//idp.test/login'), false)
+    assert.equal(nextRedirect('\\\\idp.test/login'), false)
+  })
+
+  test('relative / path-absolute Location (RFC 9110) resolves from the root: a login hop never folds to non-auth ok', () => {
+    const cases: ReadonlyArray<readonly [string, boolean]> = [
+      ['login', true],
+      ['./login', true],
+      ['../login?next=/x', true],
+      ['../../en/login', true],
+      ['signin.php', true],
+      ['#/login', true],
+      ['#!/signin?r=1', true],
+      ['authorize?response_type=code&client_id=c', true],
+      // Path-absolute dot segments, `%2e`, and tabs resolve like a client would (R3-05 review): no hidden or forged hop.
+      ['/x/../login', true],
+      ['/workspaces/../login?next=%2Fx', true],
+      ['/./login', true],
+      ['/%2e%2e/login', true],
+      ['/x/%2e%2e/login', true],
+      ['/en/../login', true],
+      ['/log\tin', true],
+      ['/login/../dashboard', false],
+      ['login/../dashboard', false],
+      ['dashboard/login', false],
+      ['./docs/auth/overview', false],
+      ['../products/sso', false],
+      ['?page=2', false],
+      ['dashboard', false],
+    ]
+    for (const [target, want] of cases) {
+      assert.equal(isAuthRedirect(target), want, `rest ${target}`)
+      assert.equal(nextRedirect(target), want, `next ${target}`)
+      assert.equal(nextFlight.isAuthRedirectTarget(target), want, `canonical ${target}`)
+      const res = { status: 302, headers: { Location: target } }
+      assert.equal(decodeRestResponse(res).outcome, want ? 'denied' : 'ok', `rest 3xx ${target}`)
+      for (const [name, d] of [
+        ['jsonrpc-ws', decodeWsResponse(res)],
+        ['socketio', decodeSocketIoResponse(res)],
+      ] as const)
+        assert.equal(d.denialReason === 'auth_redirect', want, `${name} ${target}`)
+    }
   })
 
   test('absolute targets: same-origin path with an origin; cross-origin only by OAuth / SAML grammar', () => {

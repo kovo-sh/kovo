@@ -44,7 +44,6 @@ import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { EgressGateway } from '../src/server/boundary/egress/gateway.ts'
 import {
   exportRunReceiptBundle,
-  verifyProofReceiptBundle,
 } from '../src/server/receipt-export.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import {
@@ -65,6 +64,7 @@ import { buildSarifLog, exportReportSarif } from '../src/server/sarif-export.ts'
 import { StorageMaintenanceController } from '../src/server/storage/storage-maintenance.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const SERVER_DIR = join(REPO_ROOT, 'src', 'server')

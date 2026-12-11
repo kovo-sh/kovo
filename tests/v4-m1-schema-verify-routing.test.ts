@@ -135,47 +135,8 @@ function createJqBackend(onRun?: () => void): WorkerBackend {
         rmSync(dir, { recursive: true, force: true })
       }
     },
-    async verifyStaticAst(_assignmentId, req) {
-      const missing = req.ruleOrPattern.includes('MISSING_PATTERN')
-      return {
-        verified: !missing,
-        engine: req.engine,
-        repo: req.repo,
-        file: req.file,
-        startLine: req.startLine,
-        endLine: req.endLine,
-        matchedLines: missing ? [] : [req.startLine],
-        codeExcerpt: '',
-        matchCount: missing ? 0 : 1,
-        durationMs: 1,
-        reason: missing ? 'Pattern not matched' : undefined,
-      }
-    },
     async openSession() {
       return {
-        async stage(name) { return `/evidence/${name}` },
-        async exec() { return { exitCode: 0, stdout: '', stderr: '', outputs: {} as Record<string, string> } },
-        async analyze() { return {} },
-        async sast() {
-          return { repo: 'repo', enginesRun: [], engineStatus: {}, findings: [], totalFindings: 0, truncated: false, durationMs: 1 }
-        },
-        async runScript() {
-          return { runtime: 'node', exitCode: 0, stdout: '', stderr: '', durationMs: 1, timedOut: false }
-        },
-        async verifyStaticAst(req) {
-          return {
-            verified: true,
-            engine: req.engine,
-            repo: req.repo,
-            file: req.file,
-            startLine: req.startLine,
-            endLine: req.endLine,
-            matchedLines: [req.startLine],
-            codeExcerpt: '',
-            matchCount: 1,
-            durationMs: 1,
-          }
-        },
         async close() {},
       }
     },
@@ -391,7 +352,7 @@ test('M1.1 Lossless v3->v4 (and v2->v4) SQLite auto-migration, idempotency, inde
   assert.equal(p1Updated.isCsrf, true)
   assert.equal(storage.listEndpointParams('run-1', ep1.id).length, 1)
 
-  // 6-8: recordApiDependency, listApiDependencies, markApiDependencyTestedBola
+  // 6-7: recordApiDependency, listApiDependencies
   const dep = storage.recordApiDependency({
     runId: 'run-1',
     producerEndpointId: ep2.id,
@@ -412,34 +373,13 @@ test('M1.1 Lossless v3->v4 (and v2->v4) SQLite auto-migration, idempotency, inde
   assert.equal(dep2.id, dep.id)
   assert.deepEqual(dep2.observedTransitions.sort(), ['draft->paid', 'paid->refunded'])
   assert.equal(storage.listApiDependencies('run-1').length, 1)
-  const testedDep = storage.markApiDependencyTestedBola(dep.id)
-  assert.equal(testedDep.testedBola, true)
 
-  // 9-11: insertSecondOrderCanary, markSecondOrderCanarySurfaced, listSecondOrderCanaries
+  // 9: insertSecondOrderCanary
   const canary = storage.insertSecondOrderCanary({
     runId: 'run-1', assignmentId: 'assign-1', marker: 'gn2o_deadbeef',
     injectedOrigin: appOrigin, injectedEndpoint: '/profile', injectedParam: 'bio', injectedPersona: 'persona_a',
   })
   assert.equal(canary.status, 'planted')
-  const surfaced = storage.markSecondOrderCanarySurfaced(canary.id, {
-    surfacedOrigin: appOrigin, surfacedEndpoint: '/admin/users', surfacedPersona: 'admin', surfacedExchangeId: 'ex-99',
-  })
-  assert.equal(surfaced.status, 'surfaced')
-  assert.equal(storage.listSecondOrderCanaries('run-1', 'surfaced').length, 1)
-
-  // 12-13: insertLabTelemetry, listLabTelemetry
-  const tel = storage.insertLabTelemetry({
-    runId: 'run-1',
-    exchangeId: 'ex-1',
-    traceId: 'trace-1',
-    routesHit: ['/api/orders?token=Bearer super-secret-jwt-12345678'],
-    newLinesCovered: 14,
-    sinkEventsCount: 2,
-    hasUnhandledException: true,
-    artifactId: 'art-tel-1',
-  })
-  assert.ok(!JSON.stringify(tel.routesHit).includes('super-secret-jwt-12345678'))
-  assert.equal(storage.listLabTelemetry('run-1').length, 1)
 
   // 14-16: insertBenchmarkRun, listBenchmarkRuns, getLatestBenchmarkRun
   storage.insertBenchmarkRun({
@@ -478,23 +418,6 @@ test('M1.1 Lossless v3->v4 (and v2->v4) SQLite auto-migration, idempotency, inde
   const rBudget = storage.updateRunDynamicStepBudget('run-1', 500)
   assert.equal(rBudget.dynamicStepBudget, 300, 'dynamicStepBudget must clamp to 300 ceiling')
 
-  // 19: incrementReplaySpecAttempt with secret scrubbing
-  const rawSecret = 'ULTRA_SECRET_COOKIE_TOKEN_VALUE_999'
-  const feedback: InlineVerifyFeedback = {
-    verdict: 'inconclusive',
-    failedStepId: 'probe',
-    controlPassed: true,
-    jqError: `Cookie: sid=${rawSecret} failed`,
-    assertionSummary: { observed: `Bearer ${rawSecret}`, expected: 'true' },
-    stepStatuses: [{ id: 'probe', role: 'probe', status: 403, bodyLen: 12 }],
-    retriesRemaining: 1,
-  }
-  const incSpec = storage.incrementReplaySpecAttempt('spec-1', feedback, {
-    secrets: [{ value: rawSecret, placeholder: '[persona:a:secret]' }],
-  })
-  assert.equal(incSpec.attemptCount, 2)
-  assert.equal(incSpec.verifiedInline, false)
-  assert.ok(!JSON.stringify(incSpec.lastVerificationDiff).includes(rawSecret))
 })
 
 // ============================================================================
@@ -1413,7 +1336,7 @@ test('M1.9 Regression: base64/base64url secret scrubbing, credentialPatterns sec
   const cleanJson = redactJsonValue({ sessionKey: 'opaque-session-key-val' })
   assert.equal(cleanJson.sessionKey, '[redacted]')
 
-  // NaN numeric guards on upsertEndpoint & insertLabTelemetry
+  // NaN numeric guards on upsertEndpoint
   const { id: projectId } = storage.createProject({
     requestId: randomUUID(), name: 'NaN Guard', seeds: [appOrigin], environment: 'public',
   })
@@ -1427,13 +1350,6 @@ test('M1.9 Regression: base64/base64url secret scrubbing, credentialPatterns sec
   })
   assert.equal(ep.riskScore, 50)
   assert.equal(ep.coveragePct, null)
-  const tel = storage.insertLabTelemetry({
-    runId, exchangeId: 'ex-nan', traceId: 'trace-nan',
-    routesHit: ['/nan-test'], newLinesCovered: Number.NaN, sinkEventsCount: Number.NaN,
-    hasUnhandledException: false, artifactId: 'art-nan',
-  })
-  assert.equal(tel.newLinesCovered, 0)
-  assert.equal(tel.sinkEventsCount, 0)
 })
 
 test('M1.10 Regression: browser_chain control -> setup/cleanup -> probe rejects omitted pathAndQuery in Zod', async t => {

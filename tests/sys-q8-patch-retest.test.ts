@@ -44,12 +44,12 @@ import {
   buildPortableCompositeReceiptRecord,
   exportRunReceiptBundle,
   extractStoreCompositeReceipts,
-  verifyProofReceiptBundle,
 } from '../src/server/receipt-export.ts'
 import { findings as findingsTable, replaySpecs, retestRuns } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -127,9 +127,6 @@ function stubBackend(): WorkerBackend {
       return { exitCode: 0, stdout: 'syntax-ok\n', stderr: '', outputs: {}, durationMs: 1, timedOut: false }
     },
     async openSession() { throw new Error('unused') },
-    async verifyStaticAst() {
-      return { verified: true, engine: 'ast-grep', repo: 'svc', file: 'src/export.ts', startLine: 1, endLine: 1, matchedLines: [], codeExcerpt: '', matchCount: 0, durationMs: 1 }
-    },
   }
 }
 

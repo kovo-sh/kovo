@@ -697,9 +697,6 @@ describe('root-hop quotient wiring', () => {
 
   const dummyBackend: WorkerBackend = {
     async run() { return { exitCode: 0, stdout: '', stderr: '', outputs: {}, durationMs: 1, timedOut: false } },
-    async verifyStaticAst() {
-      return { verified: false, engine: 'ast-grep', repo: 'app', file: 'src/a.ts', startLine: 1, endLine: 1, matchedLines: [], codeExcerpt: '', matchCount: 0, durationMs: 1 }
-    },
     async openSession() { throw new Error('openSession is not used by persistence tests') },
   }
 

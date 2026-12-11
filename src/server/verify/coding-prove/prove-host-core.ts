@@ -223,6 +223,8 @@ export interface ProveHostCore {
   readonly originQuiesce: ProveOriginQuiescePort
   /** Live round leases: round session -> origin -> hold (entries dropped at round end, so bounded by live rounds). */
   readonly roundLeases: Map<string, Map<string, RoundQuiesceHold>>
+  /** Round sessions whose window settled `foreign_mutations_in_window` (taken at round end, bounded by live rounds). */
+  readonly quietWindowRaces: Set<string>
   readonly fsSentinels: ProveFsSentinelPort
   /** Live round sentinel-lock holds: round session -> pending release (dropped at round end, bounded by live rounds). */
   readonly fsSentinelHolds: Map<string, Promise<() => void>>
@@ -263,6 +265,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     onCounter: opts.onCounter,
     originQuiesce: opts.originQuiesce,
     roundLeases: new Map(),
+    quietWindowRaces: new Set(),
     fsSentinels: opts.fsSentinels,
     fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,

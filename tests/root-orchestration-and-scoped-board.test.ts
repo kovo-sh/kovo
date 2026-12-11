@@ -42,6 +42,7 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
+    forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 0.25,

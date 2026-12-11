@@ -221,6 +221,7 @@
     "xss-escaped-echo-fp"
   ],
   "claims/impact+race": [
+    "bl-w4-k1-race-untyped-alias-readback-roles-opus-bypass-fp",
     "k1-retired-race-burst-divergent-conserved-opus-bypass-fp",
     "race-claim-tighten-bare-cwe362-divergent-opus-bypass-fp"
   ],
@@ -505,6 +506,8 @@
     "r305-c32-review-ticket-create-self-userid-fp",
     "r305-c32-w1-k2-reviewer-bypass-fp",
     "r305-fp-peer-truncated-baseline",
+    "r305-bl-del-k4-dual-principal-retired-fp",
+    "r305-bl-del-k4-actor-probe-addressed-invite-fp",
     "r305-k4-bogus-token-accepted-fp",
     "r305-k4-grantor-consent-in-window-fp",
     "r305-k4-invite-addressed-to-attacker-fp",
@@ -516,7 +519,10 @@
     "r305-bh42-rbac-marker-substring-sibling-fp",
     "r305-bh42-rbac-marker-unrelated-field-fp",
     "r305-k4-redeem-absolute-login-bounce-fp",
-    "c13-fp-protocol-bh41-mass-assign-readback-query-unbound"
+    "c13-fp-protocol-bh41-mass-assign-readback-query-unbound",
+    "r305-k4-redeem-relative-login-bounce-fp",
+    "r305-k4-redeem-dot-segment-login-bounce-fp",
+    "r305-k4-redeem-backslash-dot-segment-login-bounce-fp"
   ],
   "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven": [
     "r305-bl-del-rar-full-shape-self-read-bola-fp",
@@ -698,6 +704,8 @@
     "v10-tenancy-canary-utf8-zero-width-split-reflection-fp"
   ],
   "tenancy_canary/intervening_mutation": [
+    "bh45-fp-tenancy-sibling-ws-conversation-in-window",
+    "bh45-review-fp-tenancy-sibling-ws-unknown-upgrade-in-window",
     "c47-fp-tenancy-cross-worker-delete-cascade"
   ],
   "tenancy_canary/intervening_share_or_grant": [

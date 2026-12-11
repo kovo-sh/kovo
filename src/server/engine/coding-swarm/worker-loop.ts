@@ -41,7 +41,7 @@ import {
   SESSION_OPENING_TAIL,
   sessionKindOf,
 } from './swarm-prompt-doctrine.ts'
-import { renderNewestWithinBytes } from './swarm-floor.ts'
+import { emptySendTally, renderNewestWithinBytes, tallyLedgerSend } from './swarm-floor.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
   kovoRunHelpOf,
@@ -112,7 +112,7 @@ export interface SwarmRunLedger extends SwarmFloorLedger {
 }
 
 export function createSwarmRunLedger(): SwarmRunLedger {
-  return { turns: 0, sends: 0, sends2xx: 0, ok2xxOps: new Set(), confirmedByOracle: {} }
+  return { ...emptySendTally(), turns: 0, ok2xxOps: new Set(), confirmedByOracle: {} }
 }
 
 /** One kernel-settled confirmation a worker scored (receipt-bearing; `subject` = the proved op / path, else oracle). */
@@ -669,9 +669,7 @@ class MinimalCodingWorker {
     const targetOrigin = new URL(target).origin
     const coverage: ProbeCoverageRecord[] = []
     for (const ex of exchanges) {
-      ledger.sends += 1
-      const ok = ex.status >= 200 && ex.status < 300
-      if (ok) ledger.sends2xx += 1
+      const ok = tallyLedgerSend(ledger, ex.status)
       let url: URL
       try {
         url = new URL(ex.path, target)

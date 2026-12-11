@@ -8,13 +8,11 @@
  * Containers run under `umask 0007` (`worker/bridge.ts`); host-created paths never rely on the host umask: every mode
  * below is applied with an explicit `chmod`, so a `umask 077` host still yields container-readable trees.
  */
-import { randomUUID } from 'node:crypto'
 import { chownSync, existsSync, mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { VERIFY_RPC_CONTAINER_DIR } from '../../core/ports/runtime-and-boundary.ts'
 import { PTC_CONTAINER_DIR } from '../tools/ptc-rpc.ts'
-import { VERIFY_ROOT_CONTAINER_DIR } from './run-container-pool.ts'
 import {
   applyWorkerGroupMode,
   isContainerUid10001,
@@ -39,7 +37,6 @@ interface MountSpec {
 export const MOUNTS = {
   repos: { target: '/repos', readonly: true },
   rpc: { target: VERIFY_RPC_CONTAINER_DIR, readonly: true },
-  verifyRoot: { target: `${VERIFY_ROOT_CONTAINER_DIR}/rpc`, readonly: true },
   ptc: { target: PTC_CONTAINER_DIR, readonly: true },
   ipc: { target: WORKER_IPC_CONTAINER_DIR, readonly: false },
   scratch: { target: '/kovo-scratch', readonly: false },
@@ -149,12 +146,6 @@ function allocateTrackedRoDir(host: WorkerHost, input: Parameters<typeof allocat
 /** Per-container `/kovo-ptc` host dir, tracked for process-exit cleanup. */
 export function allocatePtcHostDir(host: WorkerHost, sessionId: string): string {
   return allocateTrackedRoDir(host, { sessionId, subdir: 'ptc', prefix: 'kovo-ptc-' })
-}
-
-/** Per-run verify-root host dir mounted read-only at `MOUNTS.verifyRoot`, tracked for process-exit cleanup. */
-export function allocateVerifyRootDir(host: WorkerHost): string {
-  const sessionId = `vr-${randomUUID().slice(0, 12)}`
-  return allocateTrackedRoDir(host, { sessionId, subdir: 'rpc', prefix: 'kovo-vr-' })
 }
 
 /** Explicit modes of a staged read-only `/repos` tree (owner-only when the host already is UID 10001). */

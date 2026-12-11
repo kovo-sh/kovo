@@ -44,6 +44,7 @@ import {
 import { PrincipalScopeDeniedError } from '../proxy-grid.ts'
 import type { RuntimeCoverageBinding } from '../runtime-coverage-binding.ts'
 import { SeamBrokerRefusal } from './broker-refusal.ts'
+import { resolveOriginRecoveryPolicy, sendThroughOriginRecovery } from './seam-circuit-recovery.ts'
 import {
   assertNever,
   runWorkspaceCounter,
@@ -199,6 +200,7 @@ export function createSeamSend(
   observe: (exchange: ResponseExchange) => void,
 ): { send: SeamSend; proveSend: SeamProveSend } {
   const transport = st.seam.v9Transport!
+  const recovery = resolveOriginRecoveryPolicy()
   const refuse = (refusal: SeamBrokerRefusal): never => {
     st.refusals.set(refusal.error, (st.refusals.get(refusal.error) ?? 0) + 1)
     st.bump(`broker.refused.${refusal.error}`)
@@ -245,7 +247,11 @@ export function createSeamSend(
     }
     let res: EngineHttpResponse
     try {
-      res = await transport(wire)
+      // A prove hop (round signal) waits out a transient origin breaker open instead of failing its round.
+      const bump = () => st.bump('broker.circuit_open_wait')
+      res = await (signal === undefined
+        ? transport(wire)
+        : sendThroughOriginRecovery(() => transport(wire), signal, recovery, bump))
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) refuse(refusal)

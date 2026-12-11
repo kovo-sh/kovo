@@ -22,30 +22,41 @@ function capList(list, max) {
 
 // --- Redaction ------------------------------------------------------------------------------------
 
-const SENSITIVE_HEADER_NAMES = new Set([
-  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key', 'api-key', 'apikey',
-  'x-auth-token', 'x-access-token', 'x-refresh-token', 'x-csrf-token', 'x-xsrf-token', 'x-amz-security-token',
-  'x-goog-signature', 'x-amz-signature', 'x-session-token', 'x-session-id',
+// One sensitive header set (mirrors the host `INLINE_TOKEN_HEADER_RE` names plus the cookie headers in
+// `src/secret-redaction.ts`); it drives both `redactHeaders` and the free-text `HEADER_LINE_RE` below.
+const SENSITIVE_HEADER_NAMES = Object.freeze([
+  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key', 'api-key', 'apikey', 'x-auth-token',
+  'x-access-token', 'x-refresh-token', 'x-session-token', 'x-session-id', 'x-csrf-token', 'x-xsrf-token',
+  'x-amz-security-token', 'x-amz-signature', 'x-amz-credential', 'x-goog-signature', 'x-goog-credential',
 ])
-const SENSITIVE_NAME_SEGMENTS = new Set([
-  'token', 'key', 'apikey', 'secret', 'signature', 'sig', 'password', 'passwd', 'pwd', 'auth', 'session',
-  'sessionid', 'sid', 'credential', 'credentials', 'jwt', 'bearer', 'cookie', 'otp', 'code', 'accesstoken',
-  'refreshtoken', 'clientsecret', 'privatekey',
+// Whole secret parameter names (mirrors host `SECRET_QUERY_PARAM_RE`): the name must match in full, so `key_count`,
+// `primary_key`, `signature_algorithm`, `status_code`, `session_count` and `auth_method` stay readable.
+const SECRET_PARAM_NAMES = Object.freeze([
+  'x-amz-signature', 'x-amz-credential', 'x-amz-security-token', 'x-goog-signature', 'x-goog-credential', 'signature',
+  'sig', 'token', 'access_token', 'id_token', 'refresh_token', 'api_key', 'apikey', 'api-key', 'key', 'secret',
+  'client_secret', 'password', 'passwd', 'session', 'sessionid', 'session_id', 'auth',
 ])
+const SENSITIVE_WHOLE_NAMES = new Set([...SENSITIVE_HEADER_NAMES, ...SECRET_PARAM_NAMES])
+// Credential-named fields (mirrors host `SECRET_JSON_FIELD_RE`): the whole name must END in a credential noun, so
+// `client_secret` / `new_password` match while `api_key_id` and `primary_key` do not.
+const SECRET_FIELD_NAME_RE =
+  /^[a-z0-9_-]{0,48}(?:passw(?:or)?d|secret|token|(?:api|private|access)[_-]?key|session[_-]?id|credentials?|authorization|cookie)$/
 
-/** True for header / query / JSON key names that conventionally carry credentials or signatures. */
+/** True for header / query / JSON key names that carry credentials or signatures (whole-name match, never segments). */
 export function isSensitiveName(name) {
   const lower = String(name ?? '').trim().toLowerCase()
   if (!lower) return false
-  if (SENSITIVE_HEADER_NAMES.has(lower)) return true
-  if (SENSITIVE_NAME_SEGMENTS.has(lower.replace(/[^a-z0-9]/g, ''))) return true
-  return lower.split(/[^a-z0-9]+/).some(segment => SENSITIVE_NAME_SEGMENTS.has(segment))
+  return SENSITIVE_WHOLE_NAMES.has(lower) || SECRET_FIELD_NAME_RE.test(lower)
 }
 
 // Header `Name: value` anywhere in text (line start or after a delimiter); the value runs to end of line or a closing delimiter.
-const HEADER_LINE_RE = /((?:^|[\s(\[{"',;])(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|apikey|x-auth-token|x-access-token|x-refresh-token|x-csrf-token|x-xsrf-token|x-amz-security-token|x-amz-signature|x-amz-credential|x-goog-signature|x-goog-credential|x-session-token|x-session-id)\s*:\s*)[^\r\n"'<>)\]}]+/gim
+const HEADER_LINE_RE = new RegExp(
+  `((?:^|[\\s(\\[{"',;])(?:${SENSITIVE_HEADER_NAMES.join('|')})\\s*:\\s*)[^\\r\\n"'<>)\\]}]+`,
+  'gim',
+)
 const AUTH_SCHEME_RE = /\b(Bearer|Basic|Token|Digest)\s+[A-Za-z0-9._~+/=-]{6,}/gi
-const JWT_RE = /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g
+// Mirrors host `JWT_RE` in `src/secret-redaction.ts` (compact JWS/JWT; the signature segment is optional).
+const JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g
 // `name=value` pairs in URLs and free text (after `?`, `&`, `;`, whitespace, or an opening delimiter).
 const QUERY_PARAM_RE = /(^|[?&;\s(\[{,])([^=&#\s"'<>()[\]{},;]{1,64})=([^&#\s"'<>)\]}]*)/gm
 const JSON_SECRET_RE = /("([A-Za-z0-9_.-]{1,64})"\s*:\s*")((?:[^"\\]|\\.)*)"/g

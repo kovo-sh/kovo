@@ -4,7 +4,7 @@
  * - `boundary/custody/principal.ts` classifies persona privilege through the boundary-owned
  *   `persona-privilege.ts`, never the orchestration `assignment-brief.ts` re-export.
  * - The sandbox runtime mounts the `kovo_verify` RPC root via the wire names hosted in
- *   `core/ports/runtime-and-boundary.ts`; `run-container-pool.ts` imports no kernel/verify value.
+ *   `core/ports/runtime-and-boundary.ts`.
  */
 import assert from 'node:assert/strict'
 import { join, resolve } from 'node:path'
@@ -52,18 +52,8 @@ describe('boundary/runtime downward DAG', () => {
     assert.deepEqual(upward, [])
   })
 
-  test('run-container-pool.ts takes no kernel/verify value import', () => {
-    assert.deepEqual(
-      valueEdgesTo('src/server/runtime/sandbox/run-container-pool.ts', ['kernel', 'verify']),
-      [],
-    )
-  })
-
   test('sandbox runtime mounts the verify RPC root via the core wire names', () => {
-    for (const file of [
-      'src/server/runtime/sandbox/run-container-pool.ts',
-      'src/server/runtime/sandbox/worker-backend.ts',
-    ]) {
+    for (const file of ['src/server/runtime/sandbox/worker-backend.ts']) {
       const core = valueEdgesTo(file, ['core']).map(e => e.to)
       assert.ok(core.includes(WIRE_FILE), `${file} must import ${WIRE_FILE}`)
     }

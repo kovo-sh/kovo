@@ -22,13 +22,14 @@ import type { InlineVerifyFeedback } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { createAppRuntime } from '../src/server/app-runtime.ts'
 import { isTerminalRunStatus, purgeExpiredArtifacts } from '../src/server/storage/artifact-ttl.ts'
-import { exportRunReceiptBundle, verifyProofReceiptBundle } from '../src/server/receipt-export.ts'
+import { exportRunReceiptBundle } from '../src/server/receipt-export.ts'
 import {
   DEFAULT_MAINTENANCE_TTL_POLICY,
   resolveStorageMaintenancePolicy,
   StorageMaintenanceController,
 } from '../src/server/storage/storage-maintenance.ts'
 import { Store } from '../src/server/store.ts'
+import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 const ORIGIN = 'https://retention.example.test'
 const HOUR_MS = 60 * 60_000

@@ -1,0 +1,150 @@
+/**
+ * Reflex #19 (< 5s, $0): a seam prove hop that meets the origin breaker OPEN (a transient target restart) waits out the
+ * recovery window and re-admits, inside ONE registered restart-grace window and the round's abort signal; a
+ * route-scoped open and a throttle are never waited here, and past the window the typed refusal propagates.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  BrokerCircuitOpen,
+  BrokerThrottled,
+} from '../src/server/boundary/transport/broker-types.ts'
+import { HostQuarantinedError } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
+import {
+  isTransientOriginOpen,
+  sendThroughOriginRecovery,
+  type OriginRecoveryPolicy,
+} from '../src/server/engine/coding-swarm/seam-circuit-recovery.ts'
+import {
+  createSeamSend,
+  type SeamBridgeState,
+} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+const ORIGIN = 'http://127.0.0.1:9'
+const policy = (graceMs: number): OriginRecoveryPolicy => ({ graceMs, pollMs: 5, now: Date.now })
+const originOpen = () =>
+  new BrokerCircuitOpen(ORIGIN, 'Observed 5 HTTP 502 responses within 30s.', 'unsent')
+
+/** `send` failing with `errs` in order, then answering `ok`. */
+function scripted(errs: readonly Error[]) {
+  let calls = 0
+  const send = async (): Promise<string> => {
+    const err = errs[calls]
+    calls += 1
+    if (err !== undefined) throw err
+    return 'ok'
+  }
+  return { send, calls: () => calls }
+}
+
+describe('sendThroughOriginRecovery', () => {
+  it('re-admits through origin opens and quarantines until the origin answers', async () => {
+    const s = scripted([originOpen(), new HostQuarantinedError(ORIGIN, 'timeouts'), originOpen()])
+    let waits = 0
+    const out = await sendThroughOriginRecovery(
+      s.send,
+      AbortSignal.timeout(2_000),
+      policy(1_000),
+      () => {
+        waits += 1
+      },
+    )
+    assert.equal(out, 'ok')
+    assert.equal(s.calls(), 4)
+    assert.equal(waits, 3)
+  })
+
+  it('never waits on a route-scoped open, a throttle, or any other failure', async () => {
+    const route = new BrokerCircuitOpen(ORIGIN, 'route 5xx', 'unsent', 'route', '/api/x')
+    const throttle = new BrokerThrottled(ORIGIN, 10, 'cooldown')
+    for (const err of [route, throttle, new Error('ECONNRESET')]) {
+      assert.equal(isTransientOriginOpen(err), false)
+      const s = scripted([err])
+      await assert.rejects(
+        sendThroughOriginRecovery(s.send, AbortSignal.timeout(2_000), policy(1_000), () => {
+          assert.fail('no wait')
+        }),
+        e => e === err,
+      )
+      assert.equal(s.calls(), 1)
+    }
+  })
+
+  it('past the shared grace window the last refusal propagates (fail closed)', async () => {
+    const errs = Array.from({ length: 1_000 }, originOpen)
+    const s = scripted(errs)
+    const started = Date.now()
+    await assert.rejects(
+      sendThroughOriginRecovery(s.send, AbortSignal.timeout(2_000), policy(30), () => {}),
+      e => e instanceof BrokerCircuitOpen,
+    )
+    assert.ok(Date.now() - started < 1_000)
+    assert.ok(s.calls() >= 2 && s.calls() < 50, `${s.calls()} attempts within a 30ms window`)
+  })
+
+  it('the round abort signal ends a wait at once with the refusal', async () => {
+    const s = scripted(Array.from({ length: 10 }, originOpen))
+    const ac = new AbortController()
+    const pending = sendThroughOriginRecovery(
+      s.send,
+      ac.signal,
+      { graceMs: 60_000, pollMs: 60_000, now: Date.now },
+      () => ac.abort(),
+    )
+    await assert.rejects(pending, e => e instanceof BrokerCircuitOpen)
+    assert.equal(s.calls(), 1)
+  })
+})
+
+describe('createSeamSend: the prove hop waits, the explore send stays immediate', () => {
+  function seamState(transport: () => Promise<never>): SeamBridgeState {
+    const counters = new Map<string, number>()
+    return {
+      runId: 'run-r19',
+      seam: { v9Transport: transport } as unknown as V9Option7ExecutionSeam,
+      counters,
+      refusals: new Map(),
+      visited: new Set(),
+      bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    }
+  }
+
+  it('a prove hop re-admits within KOVO_ORIGIN_RESTART_GRACE_MS, then refuses typed', async () => {
+    let calls = 0
+    const st = seamState(async () => {
+      calls += 1
+      throw originOpen()
+    })
+    const restore = withEnv({ KOVO_ORIGIN_RESTART_GRACE_MS: '20' })
+    let sends: ReturnType<typeof createSeamSend>
+    try {
+      sends = createSeamSend(st, new Set(), () => {})
+    } finally {
+      restore[Symbol.dispose]()
+    }
+    const req = { method: 'GET', url: `${ORIGIN}/x` }
+    await assert.rejects(
+      sends.proveSend('anonymous', req, AbortSignal.timeout(2_000)),
+      e => e instanceof SeamBrokerRefusal && e.error === 'BROKER_CIRCUIT_OPEN',
+    )
+    // The 20ms grace polls at the breaker's 1s backoff: one capped wait (timer jitter may split it in two).
+    assert.ok(
+      calls >= 2 && calls <= 3,
+      `${calls} admissions inside the 20ms grace, then the refusal`,
+    )
+    assert.equal(
+      st.counters.get('broker.circuit_open_wait'),
+      calls - 1,
+      'one wait per re-admission',
+    )
+    calls = 0
+    await assert.rejects(
+      sends.send('anonymous', req),
+      e => e instanceof SeamBrokerRefusal && e.error === 'BROKER_CIRCUIT_OPEN',
+    )
+    assert.equal(calls, 1, 'an explore send carries no round signal: never waited')
+  })
+})

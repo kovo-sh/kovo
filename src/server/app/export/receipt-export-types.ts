@@ -28,12 +28,6 @@ export type ReceiptBundleSignOptions =
   | { algorithm: 'hmac-sha256'; secret: string | Buffer; keyId?: string }
   | { algorithm: 'ed25519'; privateKey: KeyLike | string | Buffer; keyId?: string }
 
-export interface ReceiptBundleVerifyOptions {
-  algorithm?: ReceiptBundleAlgorithm
-  secret?: string | Buffer
-  publicKey?: KeyLike | string | Buffer
-}
-
 export interface PortableTranscriptSlice {
   exchangeId: string
   origin: string
@@ -238,13 +232,6 @@ export interface ExportRunReceiptOptions {
   /** Optional multi-hop CompositeProofReceipt records to bundle alongside single-hop receipts. */
   compositeReceipts?: readonly CompositeReceiptExportInput[]
   now?: number
-}
-
-export interface VerifyProofReceiptBundleResult {
-  valid: boolean
-  reason?: string
-  verifiedRecords: number
-  verifiedCompositeRecords?: number
 }
 
 export interface ReceiptSigningKeyPair {

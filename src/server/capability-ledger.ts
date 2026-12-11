@@ -14,7 +14,7 @@
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { scrubProofDraftPersonaCarryover } from './core/proof-draft-sanitize.ts'; import { scanSecrets } from './redact.ts'
+import { scrubProofDraftPersonaCarryover } from './core/proof-draft-sanitize.ts'; import { redact, scanSecrets } from './redact.ts'
 import {
   canonicalPreconditionKey, DERIVED_HANDLE_GLOBAL_RE, fail, NEGATIVE_REASON_SET,
 } from './storage/capability-ledger-types.ts'
@@ -93,6 +93,9 @@ function assertNoRawSecretsInString(text: string, fieldPath: string): void {
   const masked = text.replace(DERIVED_HANDLE_GLOBAL_RE, '[cap_handle]')
   const redactHits = scanSecrets(masked, { jsonPaths: false, maxMatches: 1 })
   if (redactHits.length > 0) fail('RAW_SECRET_REJECTED', `Raw secret (${redactHits[0]!.kind}) rejected in ${fieldPath}; use cap:hop_<id>:<slot> + SHA-256 digest.`)
+  // Fail closed on every shape core redaction scrubs, not only the fingerprintable subset `scanSecrets` reports.
+  if (redact(masked) !== masked)
+    fail('RAW_SECRET_REJECTED', `Raw secret (redacted) rejected in ${fieldPath}; use cap:hop_<id>:<slot> + SHA-256 digest.`)
   for (const { kind, pattern } of EXTRA_SECRET_PATTERNS) {
     if (pattern.test(masked)) fail('RAW_SECRET_REJECTED', `Raw secret (${kind}) rejected in ${fieldPath}; use cap:hop_<id>:<slot> + SHA-256 digest.`)
   }

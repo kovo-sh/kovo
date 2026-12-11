@@ -77,8 +77,26 @@ export function personaAdmitsUrl(persona: SwarmFloorPersona, url: string): boole
 export interface SwarmFloorLedger {
   sends: number
   sends2xx: number
+  /** Sends the target answered HTTP 403 (the Root's `status_403` share). */
+  sends403: number
   readonly ok2xxOps: Set<string>
   readonly confirmedByOracle: Record<string, number>
+}
+
+/** A fresh run ledger's send tallies. */
+export const emptySendTally = (): Pick<SwarmFloorLedger, 'sends' | 'sends2xx' | 'sends403'> => ({
+  sends: 0,
+  sends2xx: 0,
+  sends403: 0,
+})
+
+/** Fold one brokered send's status into the run ledger's send tallies; true when it was a 2xx. */
+export function tallyLedgerSend(ledger: SwarmFloorLedger, status: number): boolean {
+  ledger.sends += 1
+  if (status === 403) ledger.sends403 += 1
+  const ok = is2xx(status)
+  if (ok) ledger.sends2xx += 1
+  return ok
 }
 
 export interface SwarmFloorConfirmation {
@@ -241,10 +259,8 @@ export async function runSwarmDeterministicFloor(
         if (absorb('send', err)) break ops
         continue
       }
-      ledger.sends += 1
       counter('sends')
-      if (!is2xx(res.status)) continue
-      ledger.sends2xx += 1
+      if (!tallyLedgerSend(ledger, res.status)) continue
       ledger.ok2xxOps.add(opId)
       const exchangeId = res.headers[EXCHANGE_ID_HEADER]
       if (exchangeId) ok.push({ persona: p.id, authenticated: p.authenticated, exchangeId })

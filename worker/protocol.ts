@@ -8,8 +8,7 @@
  * Naming convention:
  *  - Unprefixed types are the wire shapes the worker consumes / emits.
  *  - `Host*` types are the host's Zod-validated views where they intentionally differ from the wire
- *    (host-only request fields such as `title`, host-injected wire fields such as `clientCode` /
- *    `sdkFiles`, and worker-emitted fields the host result schema strips).
+ *    (host-only request fields and worker-emitted fields the host result schema strips).
  *
  * `worker/bridge.ts` must only `import type` from this module so the worker image (which copies
  * `bridge.ts` + `shell-exec.ts` only) keeps booting under Node type stripping. Host ↔ protocol
@@ -34,14 +33,7 @@ export type ProtocolParity<A, B> = MutuallyAssignable<A, B> extends true ? SameK
 export type AssertProtocolParity<T extends readonly true[]> = T
 
 // ---------------------------------------------------------------------------
-// Shared enums
-// ---------------------------------------------------------------------------
-
-export type AstEngine = 'opengrep' | 'ast-grep'
-export type ScriptRuntime = 'python' | 'node'
-
-// ---------------------------------------------------------------------------
-// Sandboxed command execution (one-shot job / session `exec`)
+// Sandboxed command execution (one-shot just-bash job)
 // ---------------------------------------------------------------------------
 
 export interface WorkerJobFile {
@@ -58,7 +50,7 @@ export interface WorkerJob {
   timeoutMs?: number
 }
 
-/** Sandboxed command result (one-shot stdout or session `exec` result). */
+/** Sandboxed one-shot command result. */
 export interface WorkerResult {
   exitCode: number
   stdout: string
@@ -128,124 +120,21 @@ export interface ShellExecSpilledResult extends ShellExecResultBase {
 export type ShellExecResult = ShellExecInlineResult | ShellExecSpilledResult
 
 // ---------------------------------------------------------------------------
-// Offline scripts
-// ---------------------------------------------------------------------------
-
-export interface OfflineScriptRequest {
-  runtime: ScriptRuntime
-  code: string
-  timeoutMs?: number
-}
-
-/**
- * Runner stream contract (offline script / verify): `stdout` / `stderr` are secret-masked and bounded by the
- * worker's inline budget. Truncation is never silent: a cut stream ends with a
- * `[kovo: <stream> truncated — showing <n> of <total> bytes; full masked output: <outputPath>]` notice, where
- * `outputPath` is the worker-scratch spill of the full masked capture (readable via `shell_exec`).
- */
-export interface OfflineScriptResult {
-  runtime: ScriptRuntime
-  exitCode: number
-  stdout: string
-  stderr: string
-  durationMs: number
-  timedOut: boolean
-}
-
-// ---------------------------------------------------------------------------
-// kovo_verify scripts (Layer-3 SDK staged into the sandbox at call time)
-// ---------------------------------------------------------------------------
-
-/** Host-validated verify request (agent-facing; `title` is folded into the prepared script). */
-export interface HostVerifyScriptRequest {
-  runtime: 'ts'
-  code: string
-  nonce: string
-  title?: string
-  timeoutMs?: number
-}
-
-export interface VerifySdkFile {
-  name: string
-  content: string
-}
-
-/** Verify request as sent over the wire to the worker. */
-export interface VerifyScriptRequest {
-  runtime: 'ts'
-  code: string
-  nonce: string
-  /** SDK source files (zero-dep TypeScript) written next to the script. */
-  sdkFiles?: VerifySdkFile[]
-  timeoutMs?: number
-  /** Optional per-attempt RPC paths (used inside per-run warm verify containers). */
-  rpcSocket?: string
-  rpcTokenFile?: string
-  rpcContextFile?: string
-}
-
-export interface VerifyScriptResult {
-  runtime: 'ts'
-  exitCode: number
-  /** Parsed proof document (claims only; stdout is never evidence). */
-  result: unknown
-  stdout: string
-  stderr: string
-  durationMs: number
-  timedOut: boolean
-}
-
-// ---------------------------------------------------------------------------
-// Static AST verification
-// ---------------------------------------------------------------------------
-
-export interface AstVerifyRequest {
-  repo: string
-  file: string
-  startLine: number
-  endLine: number
-  engine: AstEngine
-  ruleOrPattern: string
-  timeoutMs?: number
-}
-
-export interface AstVerifyResult {
-  verified: boolean
-  engine: AstEngine
-  repo: string
-  file: string
-  startLine: number
-  endLine: number
-  matchedLines: number[]
-  codeExcerpt: string
-  matchCount: number
-  durationMs: number
-  reason?: string
-}
-
-// ---------------------------------------------------------------------------
 // Message envelopes
 // ---------------------------------------------------------------------------
 
 /** One-shot stdin input (`node bridge.ts`). */
-export type OneShotInput =
-  | ({ op?: 'exec' } & WorkerJob)
-  | ({ op: 'ast_verify' } & AstVerifyRequest)
+export type OneShotInput = WorkerJob
 
 /** Session NDJSON request (`node bridge.ts --session`), one per line. */
 export type SessionMessage =
-  | { id: string; op: 'stage'; name: string; content: string }
-  | { id: string; op: 'exec'; command: string; outputs: string[]; timeoutMs?: number }
   | ({ id: string; op: 'shell_exec' } & ShellExecRequest)
-  | ({ id: string; op: 'script' } & OfflineScriptRequest)
-  | ({ id: string; op: 'verify' } & VerifyScriptRequest)
-  | ({ id: string; op: 'ast_verify' } & AstVerifyRequest)
-  | { id: string; op: 'shutdown' }
+  | { id: string; op: 'shutdown'; resetScratch?: boolean }
 
 export type SessionOp = SessionMessage['op']
 
 /** Session NDJSON response line. Oversized payloads arrive as `resultRef` spill pointers. */
 export type SessionResponse =
-  | { id: string; ok: true; result?: unknown; path?: string }
+  | { id: string; ok: true; result?: unknown }
   | { id: string; ok: boolean; resultRef: WorkerResultRef }
   | { id: string; ok: false; error: string }

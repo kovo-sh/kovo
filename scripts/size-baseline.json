@@ -7,17 +7,16 @@
   "files": {
     "src/server/composite-receipt.ts": 3958,
     "src/server/oracle-invariants.ts": 5163,
-    "src/server/proof-receipt.ts": 6066,
+    "src/server/proof-receipt.ts": 5321,
     "src/server/public-suffix-list.ts": 9049,
     "src/server/v8-oracle-families.ts": 3670,
     "src/server/v8-oracle-hydrate.ts": 3840,
-    "src/server/verify-claims.ts": 2837
+    "src/server/verify-claims.ts": 2835
   },
   "functions": {
     "src/server/composite-receipt.ts::verifyAttackerProvenance": 619,
     "src/server/composite-receipt.ts::verifyTerminalImpactGate": 603,
     "src/server/kernel/oracles/tenancy-canary.ts::canaryCore": 634,
-    "src/server/proof-receipt.ts::buildAgentScriptReceipt": 792,
     "src/server/proof-receipt.ts::verifyReceipt": 1468
   }
 }

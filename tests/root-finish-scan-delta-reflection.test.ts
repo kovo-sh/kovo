@@ -48,6 +48,7 @@ function harness(init: Partial<State> = {}) {
     confirmed: () => ({ authz: state.confirmed, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => state.transportErrors,
     repeatedRejectClasses: () => [],
+    forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 0,

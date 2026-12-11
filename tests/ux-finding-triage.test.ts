@@ -205,7 +205,7 @@ test('triageFinding persists operator triage cleanly across reopen without viola
   assert.equal(triageEvents.length, 4)
 
   // Confirmation-consistency invariant still demotes confirmed finding on inconclusive diff while preserving triage.
-  reopened.incrementReplaySpecAttempt(confirmedSpec.id, feedback('inconclusive', 'probe returned 403'))
+  reopened.recordReplaySpecVerification(confirmedSpec.runId, confirmedSpec.id, feedback('inconclusive', 'probe returned 403'), 'fixture retest')
   const demotedRow = reopened.db.select().from(findings).where(eq(findings.id, confirmedId)).get()!
   assert.equal(demotedRow.finding.status, 'inconclusive')
   assert.equal(demotedRow.verificationClass, 'open_proof_gap')

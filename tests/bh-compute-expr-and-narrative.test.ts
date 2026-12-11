@@ -17,7 +17,6 @@ import {
   type ComputeExprInput,
 } from '../src/server/kernel/oracles/compute-expr.ts'
 import {
-  buildAgentScriptReceipt,
   defaultHostMintedOracle,
   HostMintedOracle,
   verifyReceipt,
@@ -25,6 +24,7 @@ import {
   type ReceiptTranscriptEntry,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import {
   authDeniedStatus,
   evaluateUniversalPrimitive,

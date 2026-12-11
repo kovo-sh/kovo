@@ -33,6 +33,7 @@ import {
   resolveCodingSwarmSeamContract,
   type CodingSwarmSeamContract,
 } from '../engine/coding-swarm/seam-contracts.ts'
+import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 import { isLoopbackLiteral } from '../core/ports/floor-and-load.ts'
 import type { RuntimeWireTemplate } from '../core/ports/kovo-scan-runtime.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
@@ -394,8 +395,6 @@ function cellFsSentinel(opts: InProcessExecutionSeamOptions): SeamFsSentinelBind
   return opts.fsSentinel ?? { kind: 'host_local_tmp', reason: 'in_process_cell_host_colocated' }
 }
 
-const PASSIVE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
-
 /** Seed templates as non-authoritative session routes on the target origin (fail fast on a malformed template). */
 function seedTemplateRoutes(
   templates: readonly RuntimeWireTemplate[],
@@ -413,7 +412,7 @@ function seedTemplateRoutes(
       method,
       pathTemplate: t.pathTemplate,
       authSchemes: [],
-      isMutation: !PASSIVE_METHODS.has(method),
+      isMutation: !isReplaySafeReadMethod(method),
       isAuthInfra: false,
       authoritative: false,
       ...(t.opId !== undefined ? { operationKey: t.opId } : {}),

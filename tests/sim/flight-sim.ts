@@ -9,21 +9,12 @@ import type { WorkerBackend, WorkerSession } from '../../src/server/runtime/sand
 
 /** In-process no-op worker backend: Execution's HTTP tools go through the real broker; sandbox calls are inert. */
 export function createStubWorkerBackend(): WorkerBackend {
-  const staticAst = (req: { engine: string; repo: string; file: string; startLine: number; endLine: number }) => ({
-    verified: false, engine: req.engine, repo: req.repo, file: req.file, startLine: req.startLine, endLine: req.endLine,
-    matchedLines: [], codeExcerpt: '', matchCount: 0, durationMs: 1,
-  })
   return {
     async run() { return { exitCode: 0, stdout: '{}', stderr: '', outputs: {} } },
     async openSession(): Promise<WorkerSession> {
       return {
-        stage: async name => `/evidence/${name}`,
-        exec: async () => ({ exitCode: 0, stdout: '', stderr: '', outputs: {} }),
-        runScript: async req => ({ runtime: req.runtime, exitCode: 0, stdout: '', stderr: '', durationMs: 1, timedOut: false }),
-        verifyStaticAst: async req => staticAst(req) as Awaited<ReturnType<WorkerSession['verifyStaticAst']>>,
         close: async () => undefined,
       }
     },
-    async verifyStaticAst(_aid, req) { return staticAst(req) as Awaited<ReturnType<WorkerBackend['verifyStaticAst']>> },
   }
 }

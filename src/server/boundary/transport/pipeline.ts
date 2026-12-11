@@ -9,11 +9,15 @@
  * `RedactionCapacityError`, aborts, kill-switch trips) propagates unchanged. `onError` hooks of the
  * entered exchange interceptors run in reverse order and may only REPLACE the error by throwing
  * (the kill-switch scope translates errors raised while bound into the trip reason); `finalize`
- * hooks then run on every exit path. Nothing is swallowed.
+ * hooks then run on every exit path. Nothing is swallowed. A `BrokerCircuitOpen` leaving an
+ * exchange that already dispatched a hop is stamped `wire: 'sent'` (a redirect / re-auth hop
+ * refused at admission still follows bytes the target received): only a first-dispatch refusal
+ * stays `unsent`, the sole state a caller may re-admit verbatim.
  *
  * Binding contract (fail closed): an applicable bound stage without a hook, or a hook supplied for
  * a stage that does not apply to the protocol, throws before any stage runs.
  */
+import { BrokerCircuitOpen } from './broker-types.ts'
 import {
   EXCHANGE_PIPELINE,
   HOP_PIPELINE,
@@ -247,7 +251,9 @@ export async function runExchangePipeline(ctx: ExchangeCtx): Promise<ExchangeCtx
     await runProjectors(ctx, projectors)
     return ctx
   } catch (error) {
-    throw await unwindOnError(ctx, entered, error)
+    const out = await unwindOnError(ctx, entered, error)
+    if (out instanceof BrokerCircuitOpen && ctx.hop.origins.length > 0) out.markWireSent()
+    throw out
   } finally {
     await finalizeEntered(ctx, entered)
   }

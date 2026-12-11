@@ -78,7 +78,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "2467f3f574db94057b6634246020f8e6a2427e443bfb594c5a8fd24eaeeef0ff"
+      "astFingerprint": "f5732bd89f471e67ed58eac24c203bd7c41128b3225a531fa82b91f3a6b36e03"
     },
     {
       "from": "src/server/scoped-browser.ts",
@@ -217,13 +217,6 @@
       "kind": "move"
     },
     {
-      "from": "src/server/run-container-pool.ts",
-      "to": "src/server/runtime/sandbox/run-container-pool.ts",
-      "wave": "W1",
-      "shimExpiresWave": "W4-D",
-      "kind": "move"
-    },
-    {
       "from": "src/server/phase0-recon.ts",
       "to": "src/server/discovery/providers/phase0-recon.ts",
       "wave": "W2",
@@ -250,7 +243,7 @@
       "wave": "W2",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "f383c10bc1e7ed21072aa274de2fe0363141f527b4e55115f9117d39f853e830"
+      "astFingerprint": "473a889eb397a78f0faaeafcc4892a74e68d44f3079f12d96a78935dae813e94"
     },
     {
       "from": "src/server/request-admission.ts",

@@ -21,11 +21,14 @@
  *   - `kovo-run --prove ... --compact` (standalone call, no explicit pipe) renders the verdict as one compact JSON
  *     line through the builtin pipe (`COMPACT_PROVE_PIPE`); non-JSON output passes through unchanged.
  *   - A heredoc together with a non-empty `stdin` argument is refused (`exit=2`): the script source is ambiguous.
+ *   - A builtin heredoc's closing delimiter may be indented, and a `"$(cat <<'EOF' ... EOF)"` script argument is lifted
+ *     to the builtin's own heredoc (`builtin-heredoc-lift.ts`) and re-parsed by this same grammar.
  *
  * Non-builtin commands are classified `shell` and passed through untouched (the real shell parses them). A refused
  * compound call gets a cause-specific message with one runnable `try:` line (`builtin-command-refusal.ts`).
  */
 import { builtinRefusalMessage, type RefusalSegment } from './builtin-command-refusal.ts'
+import { liftCatHeredocArgument } from './builtin-heredoc-lift.ts'
 
 /** Host builtins served by the coding swarm host (never by the sandbox shell). */
 export const CODING_SWARM_HOST_BUILTINS: ReadonlySet<string> = new Set(['kovo-run', 'kovo-board'])
@@ -84,6 +87,8 @@ interface PendingHeredoc {
   delimiter: string
   stripTabs: boolean
   segment: Segment
+  /** A host builtin's heredoc: its closing delimiter line may be indented (no shell reads the body). */
+  builtin: boolean
 }
 
 const usage = (message: string): ParsedCodingSwarmCommand => ({ kind: 'error', exit: 2, message })
@@ -207,7 +212,8 @@ function lex(
         const raw = nl < 0 ? command.slice(i) : command.slice(i, nl)
         i = nl < 0 ? command.length : nl + 1
         const line = h.stripTabs ? raw.replace(/^\t+/, '') : raw
-        if (line.replace(/[ \t\r]+$/, '') === h.delimiter) {
+        const close = line.replace(/[ \t\r]+$/, '')
+        if (close === h.delimiter || (h.builtin && close.trimStart() === h.delimiter)) {
           closed = true
           break
         }
@@ -265,7 +271,8 @@ function lex(
       const delimiter = readWord()
       if (delimiter === null)
         return { error: "bash: malformed heredoc operator (expected <<'EOF')" }
-      pending.push({ delimiter, stripTabs, segment: seg() })
+      const builtin = builtins.has(unwrapCommandPrefix(seg().words)[0] ?? '')
+      pending.push({ delimiter, stripTabs, segment: seg(), builtin })
     } else if (
       cur === '2' &&
       command[i - 1] === '2' &&
@@ -613,6 +620,17 @@ export function parseCodingSwarmCommand(
   command: string,
   stdin: string | undefined,
   mode: 'transcript' | 'execute' = 'transcript',
+): ParsedCodingSwarmCommand {
+  const parsed = parseCommandLine(command, stdin, mode)
+  // A refused builtin call whose script rides a `"$(cat <<'EOF' ...)"` word re-parses with it lifted to a heredoc.
+  const lifted = parsed.kind === 'error' ? liftCatHeredocArgument(command.trim()) : null
+  return lifted === null ? parsed : parseCodingSwarmCommand(lifted, stdin, mode)
+}
+
+function parseCommandLine(
+  command: string,
+  stdin: string | undefined,
+  mode: 'transcript' | 'execute',
 ): ParsedCodingSwarmCommand {
   const trimmed = command.trim()
   if (!trimmed) return usage('bash: empty command')
