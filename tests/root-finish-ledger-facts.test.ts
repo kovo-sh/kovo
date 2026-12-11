@@ -172,6 +172,7 @@ function harness(
     repeatedRejectClasses: () => repeated,
     forbiddenShare: () => share,
     authenticatedPersonaSends: () => [],
+    personaExchanges: () => [],
     openFrontier: () => ({ tier0Open: tier0.map((attempts, i) => lead(i, attempts)) }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 4,
