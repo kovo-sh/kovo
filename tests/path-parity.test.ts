@@ -39,7 +39,7 @@ import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-auto
 import { evaluatePolicyJudge } from '../src/server/policy-judge.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
 import { inspectCompositeHostOrigin, type HostRecordedExchangeView } from '../src/server/verify/inline/exec-verify.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
 import { classifyBoundaryClaim, classifyImpactDescriptor, type BoundaryClass, type ImpactClass, type ImpactStep, type InjectionFamily, type RoleName } from '../src/server/oracle-invariants.ts'
@@ -97,6 +97,8 @@ interface ParityExchange {
   booleanPairArm?: 'baseline' | 'true' | 'false'
   booleanPairRound?: number
   raceBatchId?: string
+  /** Broker-observed wire credential provenance (H-14) the host would sign onto this exchange. */
+  wireCredentialProvenance?: WireCredentialProvenance
   durationMs?: number
   timestampMs?: number
   startedAtOffsetMs?: number
@@ -620,6 +622,7 @@ function populateTranscriptStore(
         actorRoleLabel: capIdentity ? capIdentity.actorRoleLabel : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
         ...(capIdentity ? { actorTenant: capIdentity.actorTenant } : opts.typedPersonaTenant && persona ? { actorTenant: persona.tenant } : {}),
         ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
+        ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
         nonce: 'parity-nonce',
       },
       response: {
@@ -1608,6 +1611,7 @@ test('path parity [verifyReceipt]: verifies all manifest receipt classes offline
         carrierText,
         ...(ex.evidenceRole ? { evidenceRole: ex.evidenceRole } : {}),
         ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
+        ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
         ...(entryTimingChallenge ? { hostTimingChallenge: entryTimingChallenge } : {}),
         ...(hostBooleanPair ? { hostBooleanPair } : {}),
         ...(hostRedirectCanaryHost && ex.arm === 'probe' ? { hostRedirectCanaryHost, ...(hostRedirectCanary ? { hostRedirectCanary } : {}) } : {}),

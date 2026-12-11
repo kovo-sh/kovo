@@ -15,11 +15,12 @@
  *   4. persisted mutation evidence: the anonymous 2xx response carries a freshly minted resource identifier that is
  *      distinct from the control's id under the same key, absent from the probe request, and absent from every
  *      exchange recorded before the probe (a static `{ok:true}` or an echoed id is not persistence);
- *   5. non-public premise: a host-recorded credential-free 401/403 (or a 302/303/307/308 login/SSO bounce that an
- *      authenticated caller is not bounced by on that same route) on another plain (no dot segment / escape) route
- *      inside the probe's parent namespace (at least two non-version segments), never a sub-route of the probed route
- *      itself: a same-verb direct sibling, or (only when no probed route segment names a public intake surface) an
- *      any-verb sub-route nested deeper than the probed route, which proves that
+ *   5. non-public premise: a host-recorded credential-free 401/403 or 302/303/307/308 login/SSO bounce that is
+ *      auth-dependent (a wire-authenticated replay of that same request apart from host-attested credentials is
+ *      served a non-soft-denied 2xx; a 403 that blocks every caller proves nothing) on another plain (no dot
+ *      segment / escape) route inside the probe's parent namespace (at least two non-version segments), never a
+ *      sub-route of the probed route itself: a same-verb direct sibling, or (only when no probed route segment names a
+ *      public intake surface) an any-verb sub-route nested deeper than the probed route, which proves that
  *      namespace enforces authentication, plus the shared `must_be_non_public` stage (any other anonymous same-verb
  *      2xx on the operation proves it public).
  * R3-05 review: "credential-free" is structural, never header-name based. The probe has no query, URL userinfo or
@@ -450,16 +451,16 @@ function sameRequestModuloCredentials(
 }
 
 /**
- * Guard denial of `e`: a 401/403, or an auth-sink bounce that is auth-dependent: a wire-authenticated caller was
- * served a non-soft-denied 2xx on the same request apart from host-attested credentials (a logout-style request
- * bouncing everyone, or a query / body / header / route spelling dispatched to another handler, proves nothing).
+ * Guard denial of `e`: a 401/403 or an auth-sink bounce that is auth-dependent: a wire-authenticated caller was
+ * served a non-soft-denied 2xx on the same request apart from host-attested credentials (a 403 that also blocks the
+ * authenticated caller, a logout-style request bouncing everyone, or a query / body / header / route spelling
+ * dispatched to another handler, proves nothing).
  */
 function isGuardDenial(
   e: ReceiptTranscriptEntry,
   entries: readonly ReceiptTranscriptEntry[],
 ): boolean {
-  if (isHttpAuthDenied(e.step.status)) return true
-  if (!isAuthSinkBounce(e)) return false
+  if (!isHttpAuthDenied(e.step.status) && !isAuthSinkBounce(e)) return false
   return entries.some(
     a =>
       a !== e &&
@@ -612,7 +613,8 @@ export function assessMissingAuthenticationDifferential(
   if (!guard) {
     return reject(
       'missing_non_public_premise',
-      'no host-recorded credential-free 401/403 or auth-dependent login redirect on another route under ' +
+      'no host-recorded credential-free 401/403 or login redirect, proven auth-dependent by an authenticated 2xx ' +
+        'replay of that same request, on another route under ' +
         `${parentOf(route)} (a namespace of at least ` +
         'two non-version segments; a same-verb sibling, or a deeper any-verb sub-route of a non-intake route) proves it is guarded.',
       { ...base, mintedIdKey: minted[0] },

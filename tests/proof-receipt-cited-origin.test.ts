@@ -12,6 +12,7 @@ import {
   verifyReceipt,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { RoleName } from '../src/server/oracle-invariants.ts'
 
 const TARGET = 'http://127.0.0.1:4400'
@@ -29,6 +30,7 @@ interface CorpusExchange {
   op?: string
   evidenceRole?: string
   raceBatchId?: string
+  wireCredentialProvenance?: WireCredentialProvenance
   startedAtOffsetMs?: number
   endedAtOffsetMs?: number
   requestHeaders?: Record<string, string>
@@ -84,6 +86,7 @@ function verify(c: CorpusCase, originOf: (ex: CorpusExchange) => string) {
       endedAt: ex.endedAtOffsetMs !== undefined ? BASE_TS + ex.endedAtOffsetMs : startedAt + 12,
       ...(ex.evidenceRole ? { evidenceRole: ex.evidenceRole } : {}),
       ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
+      ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
       step: {
         id: ex.id,
         arm: ex.arm,

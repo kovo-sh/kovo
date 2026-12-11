@@ -28,7 +28,7 @@ import { evaluateIntraTenantRbac, type IntraTenantRbacExchange, type IntraTenant
 import { evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle, verifyReceipt, type ProofReceipt, type ReceiptOobEvent, type ReceiptTranscriptEntry,
@@ -53,6 +53,8 @@ interface Exchange {
   startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
   consumedCapabilities?: string[]; actorCapability?: string
   actorCapabilitySourcePersona?: string; oobToken?: string; oobHit?: boolean; executedSentinels?: string[]
+  /** Broker-observed wire credential provenance (H-14) the host would sign onto this exchange. */
+  wireCredentialProvenance?: WireCredentialProvenance
 }
 interface Comp {
   chainId: string; terminalVulnClass: string; oracleFamily?: string
@@ -152,6 +154,7 @@ function buildStore(c: Case, vars: Readonly<Record<string, string>>): { store: T
         actorRoleLabel: cap ? cap.role : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
         ...(cap ? { actorTenant: cap.tenant } : {}),
         ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
+        ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
         nonce: 'parity-nonce',
       },
       response: {
@@ -1087,6 +1090,7 @@ function proofReceiptVerdict(c: Case, oobOverride?: readonly CorpusOobEvent[]): 
     const json = parseJson(ex.body)
     return {
       exchangeId: ex.id, seq: idx + 1, origin: ex.originOverride ?? ORIGIN, timestampMs: baseTs + idx * 100,
+      ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
       step: {
         id: ex.id, arm: ex.arm, method: ex.method, route: ex.pathAndQuery.split('?')[0] ?? '/', pathAndQuery: ex.pathAndQuery,
         status: ex.status, actor: { handle: p?.handle ?? null, role: p?.role ?? null, tenant: p?.tenant ?? null,
