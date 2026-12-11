@@ -5,7 +5,6 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
-import { createHash } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import {
@@ -23,6 +22,12 @@ import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { type GlobalKillSwitch, KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { ExchangeCtx } from './spi.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
+import {
+  emitBinaryCustodyEvents,
+  headersExceedCeiling,
+  projectResponseBodyCustody,
+} from './broker-response-custody.ts'
+import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { computeCredentialFingerprint } from './origin-budget-breaker.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { observed, parseSetCookies, preferredPinnedAddress } from './broker-helpers.ts'
@@ -42,7 +47,6 @@ import {
   BrokerDenied,
   type BrokerExchangeResult,
   type BrokerHttpRequest,
-  type BrokerRequestBodyProjection,
   collectExchangeSecretMatches,
   computeWireCredentialFingerprint,
   defaultMaxBodyBytes,
@@ -75,31 +79,9 @@ import { getPrincipalCustodyStore } from '../custody/principal.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 
 export { SOFT200_RPC_REAUTH_CHECKED_EVENT } from './persona-auth-custody.ts'
+export { projectRequestBody }
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
-
-/**
- * Redacted request-body projection: scrub registered/persona secrets (and secret-shaped values) from the whole body
- * first, then clip to the exchange's existing body ceiling so a secret straddling the cut can never leak a prefix.
- * An absent or empty body projects to `null`.
- */
-export function projectRequestBody(
-  body: string | Buffer | null,
-  secrets: readonly NamedSecret[],
-  maxBytes: number,
-): BrokerRequestBodyProjection | null {
-  if (body === null || body.length === 0) return null
-  const wireBytes = typeof body === 'string' ? Buffer.byteLength(body) : body.byteLength
-  const scrubbed = Buffer.from(
-    redact(typeof body === 'string' ? body : body.toString('utf8'), secrets),
-  )
-  const truncated = scrubbed.byteLength > maxBytes
-  return {
-    text: (truncated ? scrubbed.subarray(0, maxBytes) : scrubbed).toString('utf8'),
-    wireBytes,
-    truncated,
-  }
-}
 
 /**
  * Mutable state of one brokered H1/H2 exchange, written stage by stage (`session-binding` binds
@@ -701,9 +683,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     },
   ): BrokerExchangeResult {
     const { response, rawBody, url, personaHandle, outboundHeaders, obs } = s
+    const runKey = this.resolveScopeRunKey(req, grant)
     const effectiveSecrets: NamedSecret[] = [
       ...s.secrets,
-      ...this.getRegisteredSecrets(this.resolveScopeRunKey(req, grant)),
+      ...this.getRegisteredSecrets(runKey),
       ...s.extraSecrets,
     ]
     const rawResponseHeaders = normalizeHeaders(response.headers)
@@ -732,7 +715,20 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       effectiveSecrets,
     )
     const safeBody = redact(rawBody, effectiveSecrets)
-    const bodySha256 = createHash('sha256').update(safeBody).digest('hex')
+    const bodyBytes = response.bodyBytes ?? Buffer.byteLength(rawBody)
+    const custody = projectResponseBodyCustody(response.rawBytes, {
+      rawBody,
+      safeBody,
+      effectiveSecrets,
+    })
+    const store = this.options.storage ?? grant.storage
+    emitBinaryCustodyEvents(store, runKey, custody, bodyBytes)
+    const wire = attestWireCustody(store, runKey, {
+      outboundHeaders,
+      attestedHeaderNames: s.wireCredentialProvenance.vaultHeaderNames,
+      rawResponseHeaders: response.headers,
+      rawBody,
+    })
     const scrubbedReqHeaders = redactHeaders(normalizeHeaders(outboundHeaders), effectiveSecrets)
     if (hops.injectedCsrfHeaderName && hops.injectedCsrfHeaderName in scrubbedReqHeaders) {
       scrubbedReqHeaders[hops.injectedCsrfHeaderName] = '[redacted]'
@@ -753,9 +749,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       setCookies: parseSetCookies(response.headers),
       bodyPreview: safeBody.slice(0, bodyPreviewLimit),
       body: safeBody,
-      bodySha256,
-      bodyBytes: response.bodyBytes ?? Buffer.byteLength(rawBody),
+      bodySha256: custody.bodySha256,
+      bodyBytes,
       bodyTruncated: Boolean(response.bodyTruncated),
+      ...(custody.outcome === 'preserved'
+        ? { rawResponseBodyBase64: custody.rawResponseBodyBase64 }
+        : {}),
+      ...(response.locationCount !== undefined ? { locationCount: response.locationCount } : {}),
+      headerTruncated: response.headerTruncated === true || headersExceedCeiling(response.headers),
       reqBody: projectRequestBody(
         s.wireRequestBody,
         effectiveSecrets,
@@ -778,6 +779,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       observation: obs,
       ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
       ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
+      ...wire,
     }
   }
 

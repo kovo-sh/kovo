@@ -19,7 +19,8 @@ import type { CanaryBroker, SecondOrderStore } from './boundary/transport/canary
 import { defaultMaxBodyBytes } from './boundary/transport/broker-types.ts'
 import { request as httpRequest } from 'node:http'
 import { parseRawHeadersNullProto } from './boundary/egress/gateway.ts'
-import { readCappedResponseBody } from './boundary/egress/gateway-http1.ts'
+import { rawHeaderCustody, readCappedResponseBody } from './boundary/egress/gateway-http1.ts'
+import type { ResponseWireCustody } from './boundary/egress/gateway-types.ts'
 import { getOrCreatePrincipalCustodyStore, mergeRunSecretsWithCustody } from './boundary/custody/principal.ts'
 import { deferRunCleanup, disposeRunScope, type RunScopeDisposeResult } from './run-disposers.ts'
 import { clearRunLivenessState } from './orchestration/execution-liveness.ts'
@@ -96,11 +97,11 @@ import {
 } from './orchestration/execution-patch-workflow.ts'
 type CoordinatorTask = ExecCoordinatorTask
 
-/** One loopback fixture exchange read by the shared capped reader (identical body handling to the live transports). */
+/** One loopback fixture exchange read by the shared lossless capped reader (identical body + header custody to live). */
 function dialFixture(
   fixture: URL, signal: AbortSignal,
   o: { method: string; headers: Record<string, string>; body: string | undefined; readBody: boolean; cap: number },
-): Promise<RawHttpResponse> {
+): Promise<RawHttpResponse & ResponseWireCustody> {
   return new Promise((resolve, reject) => {
     let done = false
     const fail = (err: unknown) => {
@@ -112,10 +113,10 @@ function dialFixture(
     const req = httpRequest(fixture, { method: o.method, headers: o.headers, signal, agent: false }, res => {
       try {
         const headers = parseRawHeadersNullProto(res.rawHeaders)
-        const status = res.statusCode ?? 0
+        const base = { status: res.statusCode ?? 0, ...rawHeaderCustody(res.rawHeaders, headers) }
         if (!o.readBody || o.method === 'HEAD') {
           done = true
-          resolve({ status, headers, body: '', bodyBytes: 0, bodyTruncated: false })
+          resolve({ ...base, headers, body: '', rawBytes: Buffer.alloc(0), bodyBytes: 0, bodyTruncated: false })
           res.destroy()
           return
         }
@@ -124,7 +125,7 @@ function dialFixture(
           wireComplete: () => res.complete, cancelWire: () => res.destroy(), fail,
           settle: read => {
             done = true
-            resolve({ status, ...read })
+            resolve({ ...base, ...read })
           },
         })
       } catch (err) {

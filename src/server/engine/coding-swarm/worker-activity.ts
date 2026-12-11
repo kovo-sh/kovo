@@ -46,11 +46,13 @@ export type TextOnlyTurn =
   /** The retries are spent: settle as `empty_response` (or yield to the host coverage barrier when bound). */
   | { readonly kind: 'exhausted' }
 
-/** The outstanding kernel rejection streak: `count` consecutive rejects with this oracle + reason code. */
+/** The outstanding kernel rejection streak: `count` consecutive rejects with this oracle + reason code + path. */
 export interface WorkerLastReject {
   readonly oracle: string
   /** The kernel's attested `reasonCode`; `null` when the outcome carried none. */
   readonly reasonCode: string | null
+  /** The rejected attempt's kernel path template (absent when the outcome carried none); part of the streak key. */
+  readonly pathTemplate?: string
   readonly count: number
 }
 
@@ -141,8 +143,18 @@ export class WorkerActivity {
     }
     const reasonCode = outcome.reasonCode ?? null
     const prev = this.lastReject
-    const same = prev !== null && prev.oracle === outcome.oracle && prev.reasonCode === reasonCode
-    this.lastReject = { oracle: outcome.oracle, reasonCode, count: same ? prev.count + 1 : 1 }
+    const { pathTemplate } = outcome
+    const same =
+      prev !== null &&
+      prev.oracle === outcome.oracle &&
+      prev.reasonCode === reasonCode &&
+      prev.pathTemplate === pathTemplate
+    this.lastReject = {
+      oracle: outcome.oracle,
+      reasonCode,
+      ...(pathTemplate !== undefined ? { pathTemplate } : {}),
+      count: same ? prev.count + 1 : 1,
+    }
   }
 
   /** Route keys with a live 2xx/5xx flip or 2xx byte delta that no prove attempt targeted (sorted). */

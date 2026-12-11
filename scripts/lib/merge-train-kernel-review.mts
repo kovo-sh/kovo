@@ -11,11 +11,15 @@
  * A non-zero exit always yields a diagnosable `note` (violations, else rc + stderr tail) so
  * `BLOCKED_KERNEL_REVIEW` never reaches the queue with an empty reason.
  *
+ * Range CLI (merge-stream.sh run_kernel_review; same diff + filter as merge-batch `defaultKernelReview`):
+ *   node scripts/lib/merge-train-kernel-review.mts --root <worktree> --base <sha> [--json]
+ *   Exit 0 only on an ok verdict; otherwise the reason is printed and the exit code is 1.
+ *
  * Child CLI (internal): node scripts/lib/merge-train-kernel-review.mts --script <check-kernel-review.ts>
  *   --root <worktree> --base <ref> --widen <path>[,<path>...]
  */
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { KernelReviewEvalResult } from '../check-kernel-review.ts'
@@ -156,18 +160,64 @@ export function trainKernelReview(opts: {
   return { ok, note: `${label} rc=${res.rc ?? 'unknown'} without violations` }
 }
 
+/**
+ * The one candidate-range R3-05 entry (merge-batch `defaultKernelReview` + the range CLI): diffs `<base>..HEAD`
+ * in `worktree`, keeps the kernel-lane paths (`isSpecial` = kovo-dispatch-kernel-review `isTrainSpecialPath`),
+ * and delegates to `trainKernelReview`. A missing checker or unreadable diff fails closed.
+ */
+export function reviewCandidateRange(opts: {
+  readonly worktree: string
+  readonly base: string
+  readonly isSpecial: (path: string) => boolean
+  readonly script?: string
+}): TrainKernelReview {
+  const script = opts.script ?? CHECK_KERNEL_REVIEW_SCRIPT
+  if (!existsSync(script)) return { ok: false, note: `kernel review script missing: ${script}` }
+  const diffArgs = [
+    '-C',
+    opts.worktree,
+    'diff',
+    '--name-only',
+    '--no-renames',
+    '-z',
+    `${opts.base}..HEAD`,
+  ]
+  const diff = spawnSync('git', diffArgs, { encoding: 'utf8', maxBuffer: 16 << 20 })
+  if (diff.status !== 0) return { ok: false, note: 'could not read the candidate diff for R3-05' }
+  const special = (diff.stdout || '').split('\0').filter(Boolean).filter(opts.isSpecial)
+  return trainKernelReview({ worktree: opts.worktree, baseRef: opts.base, special, script })
+}
+
+function requiredArg(argv: readonly string[], flag: string): string {
+  const i = argv.indexOf(flag)
+  const v = i >= 0 ? argv[i + 1] : undefined
+  if (!v) throw new Error(`${flag} is required`)
+  return v
+}
+
+/** Range CLI: always the checker beside this module (BH16-01), never the candidate worktree's copy. */
+async function rangeCli(argv: readonly string[]): Promise<number> {
+  const worktree = resolve(requiredArg(argv, '--root'))
+  const base = requiredArg(argv, '--base')
+  const lane = (await import(
+    new URL('./kovo-dispatch-kernel-review.mjs', import.meta.url).href
+  )) as {
+    isTrainSpecialPath: (path: string) => boolean
+  }
+  const verdict = reviewCandidateRange({ worktree, base, isSpecial: lane.isTrainSpecialPath })
+  if (argv.includes('--json')) process.stdout.write(`${JSON.stringify(verdict)}\n`)
+  else if (verdict.ok) process.stdout.write('kernel review: ok\n')
+  else process.stderr.write(`kernel review: BLOCKED — ${verdict.note}\n`)
+  return verdict.ok ? 0 : 1
+}
+
 type KernelReviewModule = {
   checkKernelReviewRepo(o: { rootDir: string; baseRef: string; manifestPath: string }): ReviewJson
   loadConfirmationKernelManifest(rootDir: string): { files: readonly string[] }
 }
 
 async function widenedChild(argv: readonly string[]): Promise<number> {
-  const arg = (flag: string) => {
-    const i = argv.indexOf(flag)
-    const v = i >= 0 ? argv[i + 1] : undefined
-    if (!v) throw new Error(`${flag} is required`)
-    return v
-  }
+  const arg = (flag: string) => requiredArg(argv, flag)
   const rootDir = resolve(arg('--root'))
   const baseRef = arg('--base')
   const extra = arg('--widen').split(',').filter(Boolean)
@@ -189,7 +239,8 @@ async function widenedChild(argv: readonly string[]): Promise<number> {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === SELF) {
-  widenedChild(process.argv.slice(2)).then(
+  const argv = process.argv.slice(2)
+  ;(argv.includes('--widen') ? widenedChild(argv) : rangeCli(argv)).then(
     code => {
       process.exitCode = code
     },

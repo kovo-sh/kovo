@@ -75,15 +75,15 @@ test('C-4: hydrateV8OracleInput strips forged model operands/booleans and cannot
   // 1. Forged economic_conservation operands on benign/conserved host transcript MUST fail closed
   const benignBase = signedEntry('gx-b-base', makeStep({
     id: 'gx-b-base', arm: 'control', method: 'GET', status: 200,
-    pathAndQuery: '/api/wallet/w-1', json: { walletId: 'w-1', paidAmount: 100, refundedTotal: 0, balance: 500 },
+    pathAndQuery: '/api/wallet/w-1001', json: { walletId: 'w-1001', paidAmount: 100, refundedTotal: 0, balance: 500 },
   }), { timestampMs: 1000 })
   const benignAct = signedEntry('gx-b-act', makeStep({
     id: 'gx-b-act', arm: 'probe', method: 'POST', status: 200,
-    pathAndQuery: '/api/wallet/w-1/refund', json: { refunded: 40, credited: 100 },
+    pathAndQuery: '/api/wallet/w-1001/refund', json: { refunded: 40, credited: 100 },
   }), { timestampMs: 1100 })
   const benignFinal = signedEntry('gx-b-final', makeStep({
     id: 'gx-b-final', arm: 'control', method: 'GET', status: 200,
-    pathAndQuery: '/api/wallet/w-1', json: { walletId: 'w-1', paidAmount: 100, refundedTotal: 40, balance: 600 },
+    pathAndQuery: '/api/wallet/w-1001', json: { walletId: 'w-1001', paidAmount: 100, refundedTotal: 40, balance: 600 },
     evidenceRole: 'post_chain_readback',
   }), { timestampMs: 1200 })
 
@@ -116,7 +116,7 @@ test('C-4: hydrateV8OracleInput strips forged model operands/booleans and cannot
     terminalVulnClass: 'economic_conservation',
     hops: [{
       hopId: 'hop_1', surface: 'http',
-      target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/wallet/w-1/refund' },
+      target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/wallet/w-1001/refund' },
       exchangeIds: ['gx-b-act'], oobEventIds: [], browserTraceIds: [],
       claimedDelta: 'Attempted forged over-refund', producedCapabilities: [], consumedCapabilities: [],
     }],
@@ -148,7 +148,7 @@ test('C-4: hydrateV8OracleInput strips forged model operands/booleans and cannot
     terminalVulnClass: 'economic_conservation',
     hops: [{
       hopId: 'hop_1', surface: 'http',
-      target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/wallet/w-1/refund' },
+      target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/wallet/w-1001/refund' },
       exchangeIds: ['gx-b-act'], oobEventIds: [], browserTraceIds: [],
       claimedDelta: 'Attempted forged balance minting', producedCapabilities: [], consumedCapabilities: [],
     }],
@@ -342,19 +342,19 @@ test('C-4: hydrateV8OracleInput strips forged model operands/booleans and cannot
 test('C-4: economic_conservation NEVER bypasses stub-rejection or own-tenant strict gates', () => {
   const base = signedEntry('gx-e-base', makeStep({
     id: 'gx-e-base', arm: 'control', method: 'GET', status: 200,
-    pathAndQuery: '/api/wallet/w-2', json: { walletId: 'w-2', paidAmount: 100, refundedTotal: 0 },
+    pathAndQuery: '/api/wallet/w-1002', json: { walletId: 'w-1002', paidAmount: 100, refundedTotal: 0 },
   }), { timestampMs: 1000 })
   const actStub = signedEntry('gx-e-stub', makeStep({
     id: 'gx-e-stub', arm: 'probe', method: 'POST', status: 202,
-    pathAndQuery: '/api/wallet/w-2/refund', json: { jobId: 'job-ref-1', status: 'queued' },
+    pathAndQuery: '/api/wallet/w-1002/refund', json: { jobId: 'job-ref-1', status: 'queued' },
   }), { timestampMs: 1100 })
   const actOwnTenant = signedEntry('gx-e-own', makeStep({
     id: 'gx-e-own', arm: 'probe', method: 'POST', status: 200,
-    pathAndQuery: '/api/wallet/w-2/refund', json: { tenantId: 'org-alpha', refunded: 160 },
+    pathAndQuery: '/api/wallet/w-1002/refund', json: { tenantId: 'org-alpha', refunded: 160 },
   }), { timestampMs: 1150 })
   const finalValid = signedEntry('gx-e-final', makeStep({
     id: 'gx-e-final', arm: 'control', method: 'GET', status: 200,
-    pathAndQuery: '/api/wallet/w-2', json: { walletId: 'w-2', paidAmount: 100, refundedTotal: 160 },
+    pathAndQuery: '/api/wallet/w-1002', json: { walletId: 'w-1002', paidAmount: 100, refundedTotal: 160 },
   }), { timestampMs: 1300 })
 
   // (a) Terminal exchange is a job stub AND postChainReadbackExchangeIds is empty -> MUST reject!
@@ -363,7 +363,7 @@ test('C-4: economic_conservation NEVER bypasses stub-rejection or own-tenant str
     terminalVulnClass: 'economic_conservation',
     hops: [{
       hopId: 'hop_1', surface: 'http',
-      target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/wallet/w-2/refund' },
+      target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/wallet/w-1002/refund' },
       exchangeIds: ['gx-e-stub'], oobEventIds: [], browserTraceIds: [],
       claimedDelta: 'Refund job queued', producedCapabilities: [], consumedCapabilities: [],
     }],
@@ -393,7 +393,7 @@ test('C-4: economic_conservation NEVER bypasses stub-rejection or own-tenant str
     terminalVulnClass: 'economic_conservation',
     hops: [{
       hopId: 'hop_1', surface: 'http',
-      target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/wallet/w-2/refund' },
+      target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/wallet/w-1002/refund' },
       exchangeIds: ['gx-e-own'], oobEventIds: [], browserTraceIds: [],
       claimedDelta: 'Own-tenant refund response without readback', producedCapabilities: [], consumedCapabilities: [],
     }],

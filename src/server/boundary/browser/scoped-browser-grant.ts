@@ -9,6 +9,8 @@ import { availableParallelism } from 'node:os'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { resolveHostComputePoolConcurrency } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type {
+  RuntimeBrowserDocumentHop,
+  RuntimeBrowserDocumentLoad,
   RuntimeBrowserScratch,
   RuntimeBrowserStep,
   RuntimeBrowserVisitOptions,
@@ -183,6 +185,68 @@ function exchangesOmittedOf(r: BrowserVisitResult, offScope: number): number {
   return offScope + (w ? Math.max(0, w.total - w.shown) : 0)
 }
 
+/** Seam Edge E7: one per verified C-8 callback whose executing-context origin was read host-side. */
+const RUNTIME_ORIGIN_ATTESTED_COUNTER = 'scoped_browser.runtime_origin_attested'
+
+/**
+ * Verified C-8 callbacks past the attestor's registered tuple ceiling (`HOST_EXECUTION_ATTESTATION_BUDGETS`): counted
+ * in `callbackCount` but carrying no tuple. Emitted as {@link ATTESTATION_CALLBACKS_TRUNCATED_COUNTER}, never silent.
+ */
+const ATTESTATION_CALLBACKS_TRUNCATED_COUNTER = 'scoped_browser.attestation_callbacks_truncated'
+
+/**
+ * Verified C-8 callbacks whose new sink tag arrived past the attestor's registered tag ceiling and was dropped from
+ * `attestedSinks` (and so from the verified `trace.sinks`). Emitted as {@link ATTESTATION_SINK_TAGS_TRUNCATED_COUNTER}.
+ */
+const ATTESTATION_SINK_TAGS_TRUNCATED_COUNTER = 'scoped_browser.attestation_sink_tags_truncated'
+
+function attestationCallbacksOmitted(r: BrowserVisitResult): number {
+  const a = r.attestation
+  return a?.callbacks ? Math.max(0, a.callbackCount - a.callbacks.length) : 0
+}
+
+/** A brokered document hop's `Location` target (resolved like the WireTap's 3xx passthrough), else `null`. */
+function locationOf(hop: BrokerExchangeResult, hopUrl: URL): URL | null {
+  const raw = Object.entries(hop.respHeaders).find(([k]) => k.toLowerCase() === 'location')?.[1]
+  if (!raw || !URL.canParse(raw, hopUrl)) return null
+  return new URL(raw, hopUrl)
+}
+
+/**
+ * The visit's top-level document load from its brokered exchanges: the WireTap keeps document 3xx responses so
+ * Chromium follows each `Location` as a fresh brokered GET; the chain is walked hop by hop from the requested URL
+ * (each hop consumes one distinct exchange, so it is bounded by the visit's exchange list). `undefined` when the
+ * requested URL itself was never brokered.
+ */
+function documentLoadOf(
+  exchanges: readonly BrokerExchangeResult[],
+  requested: URL,
+  scrub: (text: string) => string,
+): RuntimeBrowserDocumentLoad | undefined {
+  const used = new Set<BrokerExchangeResult>()
+  const hops: RuntimeBrowserDocumentHop[] = []
+  let target: URL | null = requested
+  while (target !== null) {
+    const pathAndQuery: string = `${target.pathname}${target.search}`
+    const origin: string = target.origin
+    const hop: BrokerExchangeResult | undefined = exchanges.find(
+      e =>
+        !used.has(e) &&
+        e.method === 'GET' &&
+        e.origin === origin &&
+        e.pathAndQuery === pathAndQuery,
+    )
+    if (!hop) break
+    used.add(hop)
+    hops.push({ url: scrub(`${hop.origin}${hop.pathAndQuery}`), status: hop.status })
+    target = hop.status >= 300 && hop.status < 400 ? locationOf(hop, target) : null
+  }
+  const first = hops[0]
+  const last = hops.at(-1)
+  if (!first || !last) return undefined
+  return { url: first.url, finalUrl: last.url, status: last.status, hops }
+}
+
 export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): ScopedBrowserRuntime {
   if (options.allowedOrigins.length === 0 || !options.allowedOrigins.every(isCanonicalHttpOrigin)) {
     throw new TypeError(
@@ -202,12 +266,29 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
 
   const project = (
     r: BrowserVisitResult,
+    requested: URL,
     scratch: BrowserScratchVisit | null,
     stepKinds: readonly RuntimeBrowserStep['kind'][],
+    onCounter: RuntimeBrowserScratch['onCounter'],
   ): RuntimeBrowserVisitResult => {
     const xhr = r.xhrRequests.filter(isXhrRecord)
     const inScope = xhr.filter(x => allowed.has(x.origin))
     const domHtml = scrub(r.domSnippet)
+    const callbacks = (r.attestation?.callbacks ?? []).map(c => ({
+      frameUrl: scrub(c.frameUrl),
+      runtimeOrigin: c.runtimeOrigin,
+      attestedAtMs: c.attestedAt,
+    }))
+    const runtimeAttested = callbacks.filter(c => c.runtimeOrigin !== null).length
+    if (runtimeAttested > 0) onCounter?.(RUNTIME_ORIGIN_ATTESTED_COUNTER, runtimeAttested)
+    const callbacksOmitted = attestationCallbacksOmitted(r)
+    if (callbacksOmitted > 0) onCounter?.(ATTESTATION_CALLBACKS_TRUNCATED_COUNTER, callbacksOmitted)
+    const sinkTagsOmitted = r.attestation?.sinkTagsOmitted ?? 0
+    if (sinkTagsOmitted > 0) onCounter?.(ATTESTATION_SINK_TAGS_TRUNCATED_COUNTER, sinkTagsOmitted)
+    // Hand-built visit results (port doubles) may carry no exchange list: no brokered document = no `documentLoad`.
+    const documentLoad = Array.isArray(r.exchanges)
+      ? documentLoadOf(r.exchanges, requested, scrub)
+      : undefined
     return {
       status: r.status,
       finalUrl: scrub(r.finalUrl),
@@ -251,8 +332,10 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
             rejectedAttempts: r.attestation.rejectedAttempts,
             frameOrigin: r.attestation.frameOrigin,
             attestedAtMs: r.attestation.attestedAt,
+            callbacks,
           }
         : null,
+      ...(documentLoad ? { documentLoad } : {}),
       ...(scratch ? { har: scratch.close() } : {}),
     }
   }
@@ -305,8 +388,10 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
       chunks?.settle()
       return project(
         result,
+        url,
         scratch,
         steps.map(st => st.kind),
+        opts.scratch?.onCounter,
       )
     } finally {
       // Releases the JSONL fd on the error path too (no-op once `project` closed it); never masks the visit error.

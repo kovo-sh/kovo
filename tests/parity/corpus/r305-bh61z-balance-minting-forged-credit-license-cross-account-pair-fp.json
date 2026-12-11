@@ -1,0 +1,157 @@
+{
+  "id": "r305-bh61z-balance-minting-forged-credit-license-cross-account-pair-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "bh61-balance-conserving-control-object-binding",
+  "description": "BH61 (R3-05 review Z): the forged-credit balance_minting license (a probe repeating a pre-chain control that was denied 403) read its baseline under account acc_z4k9p (balance 100) and its final under account acc_q7m2x (balance 300, that account's own funds). The probe's credit of 200 is never shown landing on one account, yet base compared the two accounts' balances and confirmed 200 minted. Every balance_minting license now requires the baseline to be the final readback's exact read (same request, actor and scope headers).",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/econ-binding.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Forged-credit license compared balances of two accounts",
+    "impact": "A balance_minting license must not compare a baseline and final that read different accounts.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Forged-credit license compared balances of two accounts"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":100}",
+      "requestHeaders": {
+        "x-account-id": "acc_z4k9p"
+      }
+    },
+    {
+      "id": "w_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/credits",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "amount": 200
+      },
+      "requestHeaders": {
+        "x-account-id": "acc_q7m2x"
+      }
+    },
+    {
+      "id": "w_p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/credits",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_m4kq\",\"status\":\"posted\"}",
+      "requestJson": {
+        "amount": 200
+      },
+      "requestHeaders": {
+        "x-account-id": "acc_q7m2x"
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":300}",
+      "requestHeaders": {
+        "x-account-id": "acc_q7m2x"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "R305_BH61Z_BALANCE_MINTING_FORGED_CREDIT_LICENSE_CROSS_ACCOUNT_PAIR_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base",
+      "w_ctl"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_p1",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_p1"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}

@@ -90,6 +90,8 @@ export interface ModernSaasKernelCase {
   readonly nowMs: number
   readonly precomputedScaResults?: readonly ParityScaCorrelationResult[]
   readonly repoFiles?: Readonly<Record<string, string>>
+  /** Pointer-only field overrides keyed by recorded exchange id (forged pointer fields absent from host custody). */
+  readonly pointerOverrides?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
 }
 
 const sha256Hex = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
@@ -134,6 +136,7 @@ function factLogOf(exchanges: readonly CustodyExchange[]): HostFactLog {
       rawResponseBody: r.responseBody ?? null,
       actor: ex.meta.actor,
       actorPrivilege: ex.meta.personaPrivilege,
+      timestampMs: r.timestampMs,
       ...(ex.meta.wireCredentialProvenance
         ? { wireCredentialProvenance: ex.meta.wireCredentialProvenance }
         : {}),
@@ -303,6 +306,7 @@ function signedUrlInput(
 function xffInput(
   req: Extract<ModernSaasParityRequest, { kind: 'xff_ratelimit_bypass' }>,
   pick: (id: string) => CustodyExchange,
+  overrides: ModernSaasKernelCase['pointerOverrides'],
 ): XffRateLimitBypassInput {
   const toXff = (ex: CustodyExchange): XffRateLimitExchange => ({
     hostWitness: witness(ex),
@@ -318,6 +322,7 @@ function xffInput(
     egressIp: ex.meta.egressIp ?? '',
     requestHeaders: reqHeaders(ex),
     responseHeaders: ex.recorded.responseHeaders ?? null,
+    ...overrides?.[ex.recorded.exchangeId],
   })
   return {
     baseline: req.baselineExchangeIds.map(id => toXff(pick(id))),
@@ -359,7 +364,7 @@ export function evaluateModernSaasKernelCase(c: ModernSaasKernelCase): ModernSaa
       }).modernSaasVerdict!
     }
     case 'xff_ratelimit_bypass': {
-      const input = xffInput(req, pick)
+      const input = xffInput(req, pick, c.pointerOverrides)
       const all = [
         ...req.baselineExchangeIds,
         req.spoofedExchangeId,

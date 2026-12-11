@@ -179,7 +179,10 @@ test('economic_conservation auto-hydrates omitted baseline/actions/finalReadback
       signedEntry('gx-ctrl-403', { arm: 'control', method: 'POST', pathAndQuery: '/v1/orders/ord-2/refund', status: 403, timestampMs: 900, json: { error: 'denied' } }),
       signedEntry('gx-base-200', { arm: 'control', method: 'GET', pathAndQuery: '/v1/orders/ord-2', status: 200, timestampMs: 1000, json: { paid: 100, refunds: [] } }),
       signedEntry('gx-act-200', { arm: 'probe', method: 'POST', pathAndQuery: '/v1/orders/ord-2/refund', status: 200, timestampMs: 1200, json: { refunded: 150 } }),
-      signedEntry('gx-stub-202', { arm: 'control', method: 'GET', pathAndQuery: '/v1/jobs/j-1', status: 202, timestampMs: 1250, json: { jobId: 'j-1', status: 'queued' } }),
+      signedEntry('gx-stub-202', {
+        arm: 'control', method: 'GET', pathAndQuery: '/v1/jobs/j-1', status: 202, timestampMs: 1450,
+        json: { jobId: 'j-1', status: 'queued' },
+      }),
       signedEntry('gx-final-200', { arm: 'control', method: 'GET', pathAndQuery: '/v1/orders/ord-2', status: 200, timestampMs: 1400, json: { paid: 100, refunded: 150, status: 'settled' } }),
       signedEntry('gx-late-base', { arm: 'control', method: 'GET', pathAndQuery: '/v1/orders/ord-2', status: 200, timestampMs: 1500, json: { paid: 100, refunded: 0 } }),
     ],

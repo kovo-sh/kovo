@@ -20,6 +20,7 @@ import {
   type HostBreakerHooks,
   type OriginBudgetBreaker,
 } from '../boundary/transport/origin-budget-breaker.ts'
+import { responseHeaderCustodyOf } from '../boundary/transport/broker-response-custody.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
 import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
@@ -86,6 +87,8 @@ export type V9CsrfMode = 'auto' | 'omit'
 export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly csrfMode?: V9CsrfMode
   readonly followRedirects?: boolean
+  /** Prove-host post-revocation hop: the broker returns an expired-session response without re-auth + retry. */
+  readonly disableAutoReauth?: boolean
   /** Host custody stamper (prove-host minted challenges), bound to the recorded exchange id in the fact log. */
   readonly hostCustody?: ProveExchangeStamper
   /** C47-MWPI W1-S5: the prove round's held `EXCLUSIVE_PROVE` quiesce lease (its hops re-enter it on the broker). */
@@ -312,6 +315,7 @@ export function toBrokerRequest(
       ...(isAuthMutation && !omitCsrf ? { csrfBind: true } : {}),
       ...(timeoutMs !== undefined && timeoutMs > 0 ? { timeoutMs } : {}),
       ...(typeof req.followRedirects === 'boolean' ? { followRedirects: req.followRedirects } : {}),
+      ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       runId: e.run.id,
       // A held lease's hops present its worker (the barrier rejects a token under another worker) and its token.
       ...(req.quiesce
@@ -710,6 +714,7 @@ function recordV9Exchange(
         headers: res.respHeaders,
         bodyText: stripNamedSecrets(res.body, secrets),
         bodyTruncated: res.bodyTruncated,
+        ...responseHeaderCustodyOf(res),
         durationMs: res.durationMs,
         stateMutated:
           MUTATION_METHODS.has(res.method.toUpperCase()) && res.status >= 200 && res.status < 300,

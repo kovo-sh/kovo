@@ -31,7 +31,8 @@ import {
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { ambiguousProbeTagOf, type AmbiguousProbeTag } from './prove-probe-tag.ts'
 import {
-  prgLocationDocument,
+  createdLocationDocument,
+  createdLocationReadbackOf,
   redirectCreatedSetupOf,
   redirectedSetupLine,
 } from './prove-redirect-create.ts'
@@ -356,7 +357,8 @@ export function adoptedVictimBinding<E extends RecordedProveExchange>(
     const source = exchanges.find(e => e.exchangeId === a.exchangeId && isTenantAttributedActor(e))
     const ownerPersona = source ? toAuthenticatedPersona(source.actorPersona) : null
     // A PRG answer's `Location` names the created object (`kovo.adopt(res, '/location/path/<i>')`).
-    const answered = source && (isHttp2xx(source.status) || prgLocationDocument(source) !== null)
+    const answered =
+      source && (isHttp2xx(source.status) || createdLocationDocument(source) !== null)
     if (!source || ownerPersona === null || !answered) continue
     if (probe.seq <= source.seq || norm(probe.actorTenant) === norm(source.actorTenant)) continue
     if (!targets.has(a.value)) continue
@@ -390,8 +392,9 @@ export function adoptGetFallbackBinding<E extends RecordedProveExchange>(
 /**
  * The kernel's baseline anchor is a read: an id adopted from a write (create, or PRG `Location`) response re-anchors
  * on the same persona + credential's latest explicit `role: 'beforeRead'` / `'victimSetup'` 2xx read operation
- * between that write and the probe whose response echoes the id verbatim; a read source (or no such readback)
- * anchors on the source itself.
+ * between that write and the probe whose response echoes the id verbatim, else (a `201` / PRG create naming its object
+ * only in `Location`, empty body included) on the owner's untagged `GET` of that exact Location path echoing it
+ * ({@link createdLocationReadbackOf}); a read source (or no such readback) anchors on the source itself.
  */
 function readAnchorOf<E extends RecordedProveExchange>(
   exchanges: readonly E[],
@@ -411,7 +414,9 @@ function readAnchorOf<E extends RecordedProveExchange>(
         isHttp2xx(e.status) &&
         decodedRequestOf(e).isReadOperation &&
         e.responseBody.includes(value),
-    ) ?? source
+    ) ??
+    createdLocationReadbackOf(exchanges, source, probe, value) ??
+    source
   )
 }
 
