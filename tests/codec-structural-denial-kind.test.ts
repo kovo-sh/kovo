@@ -263,7 +263,6 @@ describe('one auth-redirect target + one denial-code table (BL-UNIFY-FLIGHT-REST
       ['/products/sso', false],
       ['/dashboard/login', false],
       ['/dashboard', false],
-      ['//idp.test/login', false],
       ['/login', true],
       ['/en/login', true],
       ['/oidc/start', true],
@@ -283,6 +282,16 @@ describe('one auth-redirect target + one denial-code table (BL-UNIFY-FLIGHT-REST
       assert.equal(nextRedirect(target), want, `next ${target}`)
       assert.equal(nextFlight.isAuthRedirectTarget(target), want, `canonical ${target}`)
     }
+  })
+
+  test('origin-less REST reads an absolute / protocol-relative hop positionally on its own origin (R3-05 review)', () => {
+    // REST folds a non-auth 3xx to `ok` (PRG / redeem success), so a login `Location` may never escape as non-auth there;
+    // Next folds a non-auth redirect to fail-closed `rsc_error`, so it keeps the stricter same-origin rule.
+    for (const t of ['//idp.test/login', `${ORIGIN}/login?next=/x`, `${ORIGIN}/#!/signin`])
+      assert.equal(isAuthRedirect(t), true, t)
+    for (const t of [`${ORIGIN}/docs/auth/overview`, '//idp.test/products/sso', 'mailto:x@y.test'])
+      assert.equal(isAuthRedirect(t), false, t)
+    assert.equal(nextRedirect('//idp.test/login'), false)
   })
 
   test('absolute targets: same-origin path with an origin; cross-origin only by OAuth / SAML grammar', () => {

@@ -60,3 +60,18 @@
   - Cross-origin IdP grammar is accepted and authorization responses are not.
   - The Flight 200 `INSUFFICIENT_PERMISSIONS` row is `rsc_auth_denial`.
   - Every table key is a denial in both Flight and REST, and `DENIAL_CODES` equals the table keys.
+
+## R3-05 review (claude-opus-5-5, 2026-12-10)
+
+- **Defect fixed:** origin-less REST `isAuthRedirect` (used by `typed-outcome::classifyRedirect`) read every absolute
+  `Location` without OAuth/SAML grammar as non-auth. An absolute same-origin login bounce (`https://app/login?next=…`,
+  common from servers that emit absolute `Location` headers) then folded `redirect:other`, so it counted as
+  `exchangeIsPostRedirectGet` and as `dual-principal-binding::isActionSuccess`. That is the permissive direction, not
+  fail-safe. `rest.ts::isAuthRedirect` now reads absolute and protocol-relative hops positionally on their own origin.
+  Deep pages (`/docs/auth/…`, `/products/sso`) stay non-auth at any origin. Next keeps the stricter same-origin rule,
+  because its non-auth fold is a fail-closed `rsc_error`.
+- **Pin:** `tests/parity/corpus/r305-k4-redeem-absolute-login-bounce-fp.json` rejects with `redeem_not_successful`.
+  It confirmed on the pre-review branch.
+- **Open follow-up (not blocking; paired controls still required):** a relative deep `/admin/login`-style bounce still
+  folds `redirect:other`, so it reads as a success to `isActionSuccess` / PRG. The tri-state redirect fold in
+  `typed-outcome.ts` closes this.

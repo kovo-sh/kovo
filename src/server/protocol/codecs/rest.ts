@@ -581,9 +581,19 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
   }
 }
 
-/** Login / SSO / IdP redirect target: the one canonical {@link isAuthRedirectTarget} (origin-less: path-only + grammar). */
+/**
+ * Login / SSO / IdP redirect target: the one canonical {@link isAuthRedirectTarget}. Origin-less callers read an absolute
+ * or protocol-relative hop on its OWN origin (positional grammar still applies): a non-auth 3xx folds `ok` / `redirect:
+ * other` here (PRG, redeem success), so an absolute `Location` to a login page must never escape as non-auth (R3-05).
+ */
 export function isAuthRedirect(location: string): boolean {
-  return isAuthRedirectTarget(location)
+  const loc = location.trim()
+  const abs = loc.startsWith('//') ? `http:${loc}` : loc
+  const own = URL.parse(abs)
+  return isAuthRedirectTarget(
+    abs,
+    own && (own.protocol === 'http:' || own.protocol === 'https:') ? own.origin : null,
+  )
 }
 
 /**

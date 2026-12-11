@@ -61,8 +61,10 @@ describe('TypedOutcome wire fold', () => {
       foldOutcome({ status: 302, method: 'GET', pathAndQuery, responseHeaders: { Location: location } }) as Extract<TypedOutcome, { kind: 'redirect' }>
     assert.equal(r('/login?next=/app/items').redirect, 'auth_sink')
     assert.equal(r('https://idp.example.test/oauth2/authorize?response_type=code&client_id=c').redirect, 'auth_sink')
-    // BL-UNIFY-FLIGHT-REST-AUTH-DENIAL: an origin-less cross-origin hop is an auth sink only by OAuth / SAML grammar.
-    assert.equal(r('https://idp.example.test/oauth2/authorize').redirect, 'other')
+    // R3-05 bl-w3-k1 review: an absolute hop is read positionally on its own origin (never a non-auth PRG / success).
+    assert.equal(r('https://idp.example.test/oauth2/authorize').redirect, 'auth_sink')
+    assert.equal(r('https://app.example.test/login?next=/app/items').redirect, 'auth_sink')
+    assert.equal(r('https://app.example.test/docs/auth/overview').redirect, 'other')
     assert.equal(r('/app/items/').redirect, 'canonical')
     assert.equal(r('https://app.example.test/app/items').redirect, 'canonical')
     assert.equal(r('/app/other').redirect, 'other')
