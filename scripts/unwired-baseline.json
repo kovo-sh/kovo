@@ -53,6 +53,7 @@
     "src/server/remediation/patch-workflow.ts::verifyCompositePatchRetestProofIntegrity",
     "src/server/retest-health.ts::isFixedEligibleFailureReason",
     "src/server/retest-health.ts::observeRetestArm",
+    "src/server/run-safety-budgets.ts::MAX_ZIP_EOCD_SCAN_BYTES",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
@@ -172,6 +173,12 @@
       "owner": "bl-w8-k2",
       "ticket": "BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE-CASCADE",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/run-safety-budgets.ts::MAX_ZIP_EOCD_SCAN_BYTES",
+      "owner": "c54-w0-zip-tax",
+      "ticket": "C54-K4-ZIP-EOCD-WIRING",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
