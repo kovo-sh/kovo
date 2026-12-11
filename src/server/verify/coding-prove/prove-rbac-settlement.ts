@@ -7,11 +7,13 @@
  *     it and the declared roles do not order them the other way.
  * The probe is the `probe` slot (`role:` tag / `kovo.bind`), else the first same-tenant authenticated exchange some
  * configured persona outranks; the privileged control is the bound `privilegedControl` slot, else `control`, else the
- * latest earlier same-tenant 2xx call of the probe's own operation + path whose persona outranks the probe's. `--guard-anchor` (or the round's `kovo.bind({ guardAnchor })`)
- * binds a host-verified source guard premise per round; with neither and no live-ledger premise, a mounted source repo
- * auto-resolves the probe operation's verified route guard, or the verified guard of the same-file sibling handlers the
- * policy model attests the unguarded route against (same AST verification: a resolved deny-exit body only). The
- * untouched kernel judges premise, control and probe.
+ * latest earlier same-tenant 2xx call of the probe's own operation + path whose persona outranks the probe's. Exactly one
+ * host-verified premise reaches the kernel, in cascade order: a live-ledger wire denial witness, else the ADVISORY
+ * `--guard-anchor` / `kovo.bind({ guardAnchor })` (one failing host AST verification falls through, its
+ * `guard_anchor_<reason>` stage kept as telemetry), else the mounted source repo's auto-resolved route guard of the
+ * probe operation, or the verified guard of the same-file sibling handlers the policy model attests the unguarded route
+ * against (same AST verification: a resolved deny-exit body only). The untouched kernel judges premise, control and
+ * probe.
  */
 import { createPersonaRankPort } from '../../core/auth/persona-rank.ts'
 import type {
@@ -196,10 +198,10 @@ type GuardAnchorBinding =
   | { readonly kind: 'rejected'; readonly failedStage: string; readonly hint: string }
 
 /**
- * Every host guard-anchor binding rejection (unverifiable / conflicting / unavailable anchor, including the verifier's
- * open-ended `reason` suffixes) settles under the reject-lattice-registered malformed whitebox-guard citation code
- * (`premise_gap`): a bad citation says nothing about the security claim, so it must never fall through the lattice's
- * unknown-code `refuted` fallback and poison a live lead. The dynamic reason rides `failedStage` and the hint.
+ * A CLI `--guard-anchor` that contradicts the round's `kovo.bind({ guardAnchor })` (the one anchor rejection that still
+ * aborts the round: the worker named two premises) settles under the reject-lattice-registered malformed whitebox-guard
+ * citation code (`premise_gap`), never the lattice's unknown-code `refuted` fallback. An anchor that merely fails host
+ * verification is advisory (`adviseNamedAnchor`). The dynamic stage rides `failedStage` and the hint.
  */
 const GUARD_ANCHOR_REJECT_CODE = 'invalid_whitebox_guard_premise'
 
@@ -223,7 +225,7 @@ const pathSegs = (p: string): string[] => (p.split(/[?#]/, 1)[0] ?? '').split('/
  * kernel's own operation key of the probe. `target` binds the guard to the probe operation; `sibling` hydrates the
  * per-round lattice fields the kernel re-validates (`tenant_resource_admin`, the probe's last templated non-actor
  * path subject, its router template, the probe persona as actor subject). A read probe, a probe whose only templated
- * subject is the actor, or an unverified anchor binds nothing (fail closed, never a fallback premise).
+ * subject is the actor, or an unverified anchor binds nothing (its `guard_anchor_<reason>` stage is advisory).
  */
 function bindProveGuardAnchor(
   port: ProveGuardAnchorPort,
@@ -309,7 +311,7 @@ type AutoGuardResolution =
   | { readonly kind: 'unbound'; readonly reason: string | null }
 
 /**
- * No `--guard-anchor` / `kovo.bind({ guardAnchor })` and no live-ledger premise: the mounted repo auto-resolves the
+ * No live-ledger premise and no verified `--guard-anchor` / `kovo.bind({ guardAnchor })`: the mounted repo auto-resolves the
  * probe operation's verified route guard (`guardAnchors.resolve`: the route's own policy-model site, or for a route
  * the model attests as an unguarded sibling of guarded same-file handlers the sibling's guard, either re-verified by
  * the AST verifier so only a resolved deny-exit body binds; a polyglot guard may resolve through an exactly linked,
@@ -339,6 +341,28 @@ function autoResolvedGuardPremise(
 
 /** Missing-premise suffix: why the mounted repo auto-bound no route guard (the resolver's unresolved reason). */
 const autoGuardMissNote = (reason: string): string => ` auto_guard_anchor_unresolved=${reason}`
+
+/**
+ * The worker-named `--guard-anchor` / `kovo.bind({ guardAnchor })` as an ADVISORY premise candidate, consulted only when
+ * no live wire witness bound one: a verified anchor binds; one that fails host AST verification (stale line, vacuous
+ * guard, no mounted repo, …) never aborts the round — its `guard_anchor_<reason>` stage rides the verdict as telemetry
+ * and settlement falls through to host auto-resolution. `null` = no anchor was named.
+ */
+function adviseNamedAnchor(
+  deps: ProveRbacSettlementDeps,
+  anchor: ProofScriptGuardAnchor | null,
+  probe: RecordedProveExchange,
+): GuardAnchorBinding | null {
+  if (!anchor) return null
+  const anchored = bindProveGuardAnchor(deps.guardAnchors, anchor, probe)
+  if (anchored.kind === 'rejected')
+    deps.onCounter(`coding_prove.rbac.guard_anchor_fallthrough.${anchored.failedStage}`)
+  return anchored
+}
+
+/** Verdict suffix naming the rejected advisory anchor the round fell through (`guard_anchor_<reason>` + its hint). */
+const anchorFallthroughNote = (miss: Extract<GuardAnchorBinding, { kind: 'rejected' }>): string =>
+  ` guard_anchor_fallthrough=${miss.failedStage} (${miss.hint})`
 
 /** The settled probe as the missing-premise hint reports it (method, path template, recorded status). */
 export interface PremiseHintProbe {
@@ -486,16 +510,6 @@ export async function settleProveIntraTenantRbac(
     )
   }
   const namedAnchor = cliAnchor ?? scriptAnchor
-  if (!premise && namedAnchor) {
-    const anchored = bindProveGuardAnchor(deps.guardAnchors, namedAnchor, probe)
-    if (anchored.kind === 'rejected')
-      return guardAnchorRejection(
-        anchored.failedStage,
-        normalizePathTemplate(probe.path),
-        anchored.hint,
-      )
-    premise = anchored.premise
-  }
   const extraTranscript: IntraTenantRbacExchange[] = []
   // Host-recorded same-tenant denial witnesses consulted for the premise (surfaced on a missing-premise rejection).
   let denialWitnessCount = 0
@@ -566,8 +580,12 @@ export async function settleProveIntraTenantRbac(
     }
   }
 
-  // White-box parity with a named anchor: the probe operation's verified route guard, only when nothing else bound.
-  const auto = premise || namedAnchor ? null : autoResolvedGuardPremise(deps, probe)
+  // Exactly one host-verified premise reaches the kernel: live wire witness > advisory named anchor > auto-resolution.
+  const named = premise ? null : adviseNamedAnchor(deps, namedAnchor, probe)
+  if (named?.kind === 'bound') premise = named.premise
+  else if (premise && namedAnchor) deps.onCounter('coding_prove.rbac.guard_anchor_superseded')
+  const advisory = named?.kind === 'rejected' ? named : null
+  const auto = premise ? null : autoResolvedGuardPremise(deps, probe)
   if (auto?.kind === 'bound') premise = auto.premise
   const toKernel = (ex: RecordedProveExchange) => toRbacExchange(ex, extraTranscript.length)
   // The field the host-recorded afterRead carries the minted marker in (never a script-supplied name).
@@ -614,7 +632,7 @@ export async function settleProveIntraTenantRbac(
     return {
       confirmed: false,
       pathTemplate: resolvedPath,
-      failedStage: code,
+      failedStage: code === MISSING_ROLE_PREMISE_CODE && advisory ? advisory.failedStage : code,
       reasonCode: code,
       hint:
         (code === MISSING_ROLE_PREMISE_CODE
@@ -625,12 +643,14 @@ export async function settleProveIntraTenantRbac(
               unresolved,
             ) + (auto?.kind === 'unbound' && auto.reason ? autoGuardMissNote(auto.reason) : '')
           : `${verdict.reason}${auto?.kind === 'bound' ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`) +
-        (inverted ? ` ${inverted}` : ''),
+        (inverted ? ` ${inverted}` : '') +
+        (advisory ? anchorFallthroughNote(advisory) : ''),
     }
   }
   return {
     confirmed: verdict.confirmed,
     pathTemplate: resolvedPath,
+    ...(advisory ? { hint: anchorFallthroughNote(advisory).trim() } : {}),
     reasonCode: machineCode('kernel_confirmed', verdict.reason),
     receipt: {
       oracle: verdict.oracleId,
