@@ -108,12 +108,29 @@ test('static guard: one R3-05 entry point (no train-only reviewer, no plain-mani
   const batch = readFileSync(join(scripts, 'merge-batch.mjs'), 'utf8')
   assert.match(
     batch,
-    /return trainKernelReview\(/,
-    'defaultKernelReview must delegate to trainKernelReview',
+    /return reviewCandidateRange\(/,
+    'defaultKernelReview must delegate to the shared reviewCandidateRange entry',
   )
   assert.doesNotMatch(
     batch,
     /\[script, '--root'/,
     'merge-batch must not spawn check-kernel-review.ts directly',
+  )
+  const lib = readFileSync(join(scripts, 'lib', 'merge-train-kernel-review.mts'), 'utf8')
+  assert.match(
+    lib,
+    /return trainKernelReview\(/,
+    'reviewCandidateRange must delegate to trainKernelReview',
+  )
+  const stream = readFileSync(join(scripts, 'merge-stream.sh'), 'utf8')
+  assert.match(
+    stream,
+    /reviewer="\$\{SCRIPT_DIR\}\/lib\/merge-train-kernel-review\.mts"/,
+    'merge-stream.sh run_kernel_review must route through the trusted shared entry point',
+  )
+  assert.doesNotMatch(
+    stream,
+    /^[^#\n]*check-kernel-review\.ts/m,
+    'merge-stream.sh must not invoke check-kernel-review.ts directly (plain manifest skips new kernel files)',
   )
 })

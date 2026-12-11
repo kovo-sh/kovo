@@ -1,7 +1,8 @@
 /**
  * scripts/merge-stream.sh run_kernel_review: the independent kernel review lane must ALWAYS run the
- * trusted checker beside merge-stream.sh, never the candidate worktree's own (possibly weakened) copy.
- * Hermetic: the function body is extracted from the script and run against stub checkers.
+ * trusted reviewer entry beside merge-stream.sh (lib/merge-train-kernel-review.mts), never the candidate
+ * worktree's own (possibly weakened) copy.
+ * Hermetic: the function body is extracted from the script and run against stub reviewers.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -26,26 +27,27 @@ test('run_kernel_review uses the trusted checker and ignores a weakened candidat
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const trusted = join(root, 'trusted')
   const candidate = join(root, 'candidate')
-  mkdirSync(trusted, { recursive: true })
-  mkdirSync(join(candidate, 'scripts'), { recursive: true })
+  mkdirSync(join(trusted, 'lib'), { recursive: true })
+  mkdirSync(join(candidate, 'scripts', 'lib'), { recursive: true })
   const log = join(root, 'calls.log')
-  // Candidate's own copy self-approves; the trusted checker rejects and records its argv.
+  // Candidate's own copy self-approves; the trusted reviewer rejects and records its argv.
   writeFileSync(
-    join(candidate, 'scripts', 'check-kernel-review.ts'),
-    `require('fs').appendFileSync(${JSON.stringify(log)}, 'candidate\\n'); process.exit(0)\n`,
+    join(candidate, 'scripts', 'lib', 'merge-train-kernel-review.mts'),
+    `import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(log)}, 'candidate\\n'); process.exit(0)\n`,
   )
   writeFileSync(
-    join(trusted, 'check-kernel-review.ts'),
-    `require('fs').appendFileSync(${JSON.stringify(log)}, 'trusted ' + process.argv.slice(2).join(' ') + '\\n'); process.exit(7)\n`,
+    join(trusted, 'lib', 'merge-train-kernel-review.mts'),
+    `import { appendFileSync } from 'node:fs'; ` +
+      `appendFileSync(${JSON.stringify(log)}, 'trusted ' + process.argv.slice(2).join(' ') + '\\n'); process.exit(7)\n`,
   )
   const script = `set -euo pipefail\nSCRIPT_DIR=${JSON.stringify(trusted)}\nJSON_OUT=0\n${extractFn('run_kernel_review')}\nrc=0; run_kernel_review ${JSON.stringify(candidate)} abc123 || rc=$?\necho "rc=$rc"\n`
   const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', cwd: candidate })
   assert.match(r.stdout, /rc=7/)
   assert.equal(readFileSync(log, 'utf8'), `trusted --root ${candidate} --base abc123\n`)
 
-  // Missing trusted checker fails closed (never silently passes).
-  rmSync(join(trusted, 'check-kernel-review.ts'))
+  // Missing trusted reviewer fails closed (never silently passes).
+  rmSync(join(trusted, 'lib', 'merge-train-kernel-review.mts'))
   const r2 = spawnSync('bash', ['-c', script], { encoding: 'utf8', cwd: candidate })
   assert.match(r2.stdout, /rc=1/)
-  assert.match(r2.stderr, /trusted kernel review checker missing/)
+  assert.match(r2.stderr, /trusted kernel review entry missing/)
 })
