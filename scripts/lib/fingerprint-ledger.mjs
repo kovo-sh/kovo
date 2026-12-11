@@ -12,6 +12,7 @@
  * - `markAudited`: append one audited run (retention-capped) and advance `lastAuditedSha`.
  * - `git` / `isReachable` / `jsonObject` / `intFlag`: the gate CLIs' shared git + flag primitives.
  * - `detectClassFlushAlerts`: `$0` class-flush trigger shared by bug-hunt + shift-left gate output.
+ * - `isP0OrP1` / `fixedSiblingSweeps`: P0/P1 severity predicate and the bug-hunt first-hit sibling-sweep list.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -171,6 +172,47 @@ export function intFlag(raw, flag, min) {
 const FLUSH_SEVERITIES = Object.freeze(['P0', 'P1'])
 const HOUR_MS = 3_600_000
 
+/** `severity` normalizes (trim + upper-case) to `P0` or `P1`. */
+export const isP0OrP1 = severity =>
+  FLUSH_SEVERITIES.includes(
+    String(severity ?? '')
+      .trim()
+      .toUpperCase(),
+  )
+
+/**
+ * When a currently `fixed` finding last transitioned into `fixed`: the latest `fixed` history entry, else
+ * `updatedAt` (pre-history ledgers). `NaN` when the finding is not fixed or no timestamp parses.
+ */
+function fixedAtMs(f) {
+  if (f.status !== 'fixed') return Number.NaN
+  const history = Array.isArray(f.history) ? f.history : []
+  const times = history.filter(h => isObj(h) && h.status === 'fixed').map(h => Date.parse(h.at))
+  const parsed = times.filter(Number.isFinite)
+  return parsed.length ? Math.max(...parsed) : Date.parse(f.updatedAt)
+}
+
+/**
+ * First-hit sibling sweeps: every P0/P1 finding whose status became `fixed` strictly after `sinceMs`
+ * (the previous audit run's timestamp; `null` = no prior audit, so every fixed P0/P1 qualifies).
+ * Sorted by `fixedAt`, then fingerprint.
+ */
+export function fixedSiblingSweeps(ledger, { sinceMs }) {
+  if (sinceMs !== null && !Number.isFinite(sinceMs))
+    throw fail('fixedSiblingSweeps: sinceMs must be a finite epoch ms or null')
+  const sweeps = []
+  for (const [fp, f] of Object.entries(ledger.findings)) {
+    if (!isObj(f) || !isP0OrP1(f.severity)) continue
+    const fixedMs = fixedAtMs(f)
+    if (!Number.isFinite(fixedMs) || (sinceMs !== null && fixedMs <= sinceMs)) continue
+    const fixedAt = new Date(fixedMs).toISOString()
+    sweeps.push({ fingerprint: fp, file: f.file ?? null, class: f.class ?? null, fixedAt })
+  }
+  return sweeps.sort(
+    (a, b) => a.fixedAt.localeCompare(b.fixedAt) || a.fingerprint.localeCompare(b.fingerprint),
+  )
+}
+
 /**
  * Latest time a finding entered the ledger as live work: `firstSeenAt`, any `history` transition into
  * an open status, or (open findings without either) `updatedAt`. `NaN` when no timestamp parses.
@@ -197,14 +239,7 @@ export function detectClassFlushAlerts(ledger, { nowMs, windowHours = 24, thresh
   const byClass = new Map()
   for (const [fp, f] of Object.entries(ledger.findings)) {
     if (!isObj(f) || typeof f.class !== 'string' || !f.class.trim()) continue
-    if (
-      !FLUSH_SEVERITIES.includes(
-        String(f.severity ?? '')
-          .trim()
-          .toUpperCase(),
-      )
-    )
-      continue
+    if (!isP0OrP1(f.severity)) continue
     const opened = lastOpenedMs(f)
     if (!(opened >= since && opened <= nowMs)) continue
     const cls = f.class.trim().toLowerCase()
