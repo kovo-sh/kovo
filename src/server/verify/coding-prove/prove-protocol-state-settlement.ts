@@ -23,7 +23,6 @@ import {
   decodeOp,
   type RestrictedFieldPremise,
 } from '../../kernel/oracles/protocol-state-mass-premise.ts'
-import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { assertNever } from '../../run-status.ts'
 import { TranscriptStore } from '../../verify-claims.ts'
 import {
@@ -40,6 +39,12 @@ import {
   isPlainRecord,
   requestJsonOf,
 } from './prove-csrf-token-carrier.ts'
+import {
+  FORGED_ARM_CUSTODY_GAP,
+  isCredentialFreeForgedArm,
+  protocolWireCredentialsOf,
+  roundJarMayAttach,
+} from './prove-protocol-wire-credentials.ts'
 import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -197,19 +202,30 @@ function protocolPrincipalOf(
   return handle && fromPersonaStore && personaInfoOf(core, handle).authenticated ? handle : null
 }
 
+/** Host custody of one exchange: its fact-log record, registered principal and wire-credential split. */
+function armCustodyOf(core: ProveHostCore, ex: RecordedRoundExchange) {
+  const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
+  const wire = fact?.wireCredentialProvenance
+  return {
+    fact,
+    principal: protocolPrincipalOf(core, ex, wire),
+    creds: protocolWireCredentialsOf(ex.requestHeaders, fact),
+  }
+}
+
 /**
- * Kernel protocol arm of one recorded exchange. Principal = `protocolPrincipalOf`; the credential
- * fingerprint digests any credential the SCRIPT presented on the wire (forged / garbage tokens), else the persona's
- * host credential identity; the `Origin` and credential carrier are the broker's recorded wire facts (never inferred).
+ * Kernel protocol arm of one recorded exchange. Principal = `protocolPrincipalOf`; the credential fingerprint is the
+ * principal's host credential identity, extended with every credential the script presented and, for a principal-less
+ * arm, every credential the broker attached (`protocolWireCredentialsOf`), so an anonymous arm riding a session-jar
+ * cookie never reads as credential-free. The `Origin` and credential carrier are the broker's recorded wire facts.
  */
 function protocolArmOf(core: ProveHostCore, ex: RecordedRoundExchange): ProtocolReadArm {
-  const presented = Object.entries(ex.requestHeaders)
-    .filter(([k]) => AUTH_OR_BYPASS_HEADER_RE.test(k))
-    .map(([k, v]) => `${k.toLowerCase()}:${v}`)
-    .sort()
-  const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
-  const principal = protocolPrincipalOf(core, ex, fact?.wireCredentialProvenance)
+  const { fact, principal, creds } = armCustodyOf(core, ex)
   const personaFingerprint = credentialFingerprintOf(core, principal ?? ex.actorPersona)
+  const wireCreds = [
+    ...(principal ? [`persona:${personaFingerprint}`] : (creds.attached ?? [])),
+    ...creds.presented,
+  ]
   // Broker-attested ambient auth of the wire request: only a cookie session is browser-ambient (CSRF-reachable).
   const carrier =
     fact?.ambientAuth === 'cookie'
@@ -229,10 +245,8 @@ function protocolArmOf(core: ProveHostCore, ex: RecordedRoundExchange): Protocol
     principalId: principal,
     // A registered principal's identity stays bound into the digest of any extra credential it presented.
     credentialFingerprint:
-      presented.length > 0
-        ? sha256(
-            [...(principal ? [`persona:${personaFingerprint}`] : []), ...presented].join('\n'),
-          ).slice(0, 24)
+      creds.presented.length > 0 || (!principal && wireCreds.length > 0)
+        ? sha256(wireCreds.join('\n')).slice(0, 24)
         : personaFingerprint,
     requestOrigin: headerOf(fact?.requestHeaders ?? ex.requestHeaders, 'origin'),
     credentialCarrier: carrier,
@@ -309,6 +323,15 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
   switch (oracle) {
     case 'jwt_oauth_bypass': {
       const [baseline, control, probe] = [first('baseline'), first('control'), first('probe')]
+      // The forged arms must be provably credential-free apart from the token the script presented.
+      const anonRound = state.exchanges.filter(ex => armCustodyOf(core, ex).principal === null)
+      const forgedUnproven = [control, probe].some(ex => {
+        if (!ex) return false
+        const { principal, creds } = armCustodyOf(core, ex)
+        return !isCredentialFreeForgedArm(principal, creds, roundJarMayAttach(anonRound, ex))
+      })
+      if (forgedUnproven)
+        return { reasonCode: 'missing_protocol_state_custody', gap: FORGED_ARM_CUSTODY_GAP }
       const tamperKind = stringParam(state, 'tamperKind') as JwtTamperKind
       const request = wrap({
         oracle,
