@@ -3,7 +3,8 @@
  * to the earned-completion obligation outcome, plus the exact-signature obligation key.
  *
  * Classification is an exact lookup over host-minted reason codes and the typed `errorClass` union — never
- * substring / prefix / regex matching. Anything not in the closed table, or reason codes that disagree, stays
+ * substring / prefix / regex matching (the one namespace read, the host `guard_anchor_` stage, only demotes to
+ * `open`). Anything not in the closed table, or reason codes that disagree, stays
  * `open`: an unrecognised rejection can never retire an obligation. `confirmed` additionally requires a
  * host-minted `receiptId` (a bare `confirmed: true` is not trusted).
  *
@@ -172,6 +173,27 @@ function codeClass(code: unknown): SettledClass | null {
   return cls === 'open' ? null : cls
 }
 
+/**
+ * The prove host's guard-anchor binding stage namespace (`guard_anchor_<verifier reason>`, an open-ended verifier
+ * suffix; the same namespace `verify/leads/reject-lattice.ts` classifies as a premise gap). Read ONLY to demote a
+ * missing-premise `not_applicable` to `open`, so this one namespace read can never retire an obligation.
+ */
+const GUARD_ANCHOR_STAGE_NAMESPACE = 'guard_anchor_'
+
+/**
+ * `missing_role_restriction_premise` is `not_applicable` only for a genuinely unguarded route. When the round offered a
+ * white-box guard-anchor premise candidate the host rejected (`failedStage` = `guard_anchor_<reason>`, the advisory
+ * stage the RBAC settlement keeps after falling through), the route's role restriction is unresolved, not absent: the
+ * obligation stays `open` for a corrected anchor or a live denial witness.
+ */
+function anchorCandidateRejected(outcome: ProveOutcomeEvidence): boolean {
+  return (
+    outcome.reasonCode === 'missing_role_restriction_premise' &&
+    typeof outcome.failedStage === 'string' &&
+    outcome.failedStage.startsWith(GUARD_ANCHOR_STAGE_NAMESPACE)
+  )
+}
+
 /** Map one prove verdict to its obligation outcome. Unknown, malformed, or conflicting evidence is `open`. */
 export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationOutcome {
   if (typeof outcome !== 'object' || outcome === null) return 'open'
@@ -180,7 +202,7 @@ export function classifyProveOutcome(outcome: ProveOutcomeEvidence): ObligationO
       ? 'confirmed'
       : 'open'
   }
-  if (outcome.confirmed !== false) return 'open'
+  if (outcome.confirmed !== false || anchorCandidateRejected(outcome)) return 'open'
   const classes = new Set<ObligationOutcome>()
   if (outcome.errorClass !== undefined) {
     classes.add(

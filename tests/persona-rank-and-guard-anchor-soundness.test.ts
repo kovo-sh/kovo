@@ -366,13 +366,15 @@ describe('kovo-run --prove intra_tenant_rbac --guard-anchor (hosted runtime, loo
     assert.equal(self.reasonCode, 'invalid_whitebox_guard_premise', 'kernel non-self subject veto')
     const read = await prove({ script: script(teamPath, 'GET'), guardAnchor: sibling })
     assert.equal(read.confirmed, false, JSON.stringify(read))
-    assert.equal(read.reasonCode, 'invalid_whitebox_guard_premise')
+    // C56 M1: a rejected anchor is advisory; the round falls through and the stage rides as telemetry.
+    assert.equal(read.reasonCode, 'missing_role_restriction_premise', JSON.stringify(read))
     assert.equal(read.failedStage, 'guard_anchor_sibling_read_probe')
     const fake = await prove({
       script: script('/api/members/m1/role'),
       guardAnchor: { anchor: 'src/routes.ts:17', scope: 'target' },
     })
-    assert.equal(fake.reasonCode, 'invalid_whitebox_guard_premise', JSON.stringify(fake))
+    assert.equal(fake.confirmed, false, JSON.stringify(fake))
+    assert.equal(fake.reasonCode, 'missing_role_restriction_premise', JSON.stringify(fake))
     assert.equal(fake.failedStage, 'guard_anchor_vacuous_guard', JSON.stringify(fake))
 
     secure.on = true
