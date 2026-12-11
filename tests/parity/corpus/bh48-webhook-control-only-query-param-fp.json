@@ -1,0 +1,95 @@
+{
+  "id": "bh48-webhook-control-only-query-param-fp",
+  "side": "fp",
+  "archetype": "bh48-webhook-control-request-plane-binding",
+  "description": "BH48-RECEIPT-PROVENANCE-BINDING: an inline-key webhook receiver. The tampered-signature control is sent with an extra query parameter (?strict=1) that the accepted delivery does not carry, so that parameter, not the signature, can explain the 400. Pre-BH48 the webhook rule compared method and routeOf, which drops the query, and never compared request headers. The control and the accepted delivery must be request-plane equal (bidirectional BH39 query and header parity). Clean twin: tests/anon-control-guard-principal-binding.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/support/signed-url-exchange.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a caller-supplied key",
+    "impact": "A forged delivery signed with an attacker-supplied inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound?strict=1",
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"bad signature\"}",
+      "requestJson": {
+        "event": {
+          "id": "evt_bh48_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"received\":true}",
+      "requestJson": {
+        "event": {
+          "id": "evt_bh48_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "6a8548bbe05b85320f1479421d34e521b85530e7d9534fb5b5d7dfe66227a514"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery signed with an attacker-supplied inline key was accepted while a tampered signature was rejected."
+  }
+}

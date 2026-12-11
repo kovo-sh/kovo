@@ -317,7 +317,6 @@
     "src/server/evidence-citations.ts": "storage",
     "src/server/evidence-provenance.ts": "kernel",
     "src/server/execution.ts": "orchestration",
-    "src/server/frontier-scheduler.ts": "orchestration",
     "src/server/github-auth.ts": "remediation",
     "src/server/host-fact-log.ts": "kernel",
     "src/server/kill-switch.ts": "core",

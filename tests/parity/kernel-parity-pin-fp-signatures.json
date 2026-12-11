@@ -425,6 +425,8 @@
   ],
   "proof_receipt/impact:-": [
     "bh39-signed-url-control-only-api-key-header-fp",
+    "bh55-review-signed-url-cross-field-prefix-reassignment-fp",
+    "bh55-signed-url-sibling-prefix-unbound-control-fp",
     "blk-p0-signed-url-decoy-control-mint-fp",
     "r305-bh39-signed-url-duplicate-header-order-swap-fp",
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp"
@@ -533,7 +535,13 @@
     "c13-fp-protocol-bh41-mass-assign-readback-query-unbound",
     "r305-k4-redeem-relative-login-bounce-fp",
     "r305-k4-redeem-dot-segment-login-bounce-fp",
-    "r305-k4-redeem-backslash-dot-segment-login-bounce-fp"
+    "r305-k4-redeem-backslash-dot-segment-login-bounce-fp",
+    "bh48-authz-own-delete-unrelated-tenant-readback-fp",
+    "bh48-disclosure-own-principal-bogus-child-denial-fp",
+    "r305-bh48-disclosure-unattested-api-key-401-peer-fp",
+    "r305-bh48-disclosure-unattested-bearer-401-peer-fp",
+    "r305-bh48-disclosure-shared-bearer-superset-peer-fp",
+    "r305-bh48-authz-own-delete-post-delete-peer-404-fp"
   ],
   "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven": [
     "r305-bl-del-rar-full-shape-self-read-bola-fp",
@@ -652,7 +660,9 @@
     "r305-c23-fp-revocation-downgrade-control-other-principal",
     "r305-c23-fp-revocation-scoped-403-effect-decoy",
     "r305-fp02-calculator-json-escaped-whitespace",
-    "r305-c23-fp-next-action-nojs-ambiguous-action-id"
+    "r305-c23-fp-next-action-nojs-ambiguous-action-id",
+    "c13-fp-compute-query-bh55-cross-op-control",
+    "c23-fp-revocation-effect-after-replay"
   ],
   "proof_receipt/oob:oracle_disagreement": [
     "c10-fp-abuse-oob-cross-run-oob-token",
@@ -860,6 +870,7 @@
     "bh44-review-refused-write-before-own-write-readback-fp",
     "bh50-gql-readback-other-operation-baseline-fp",
     "bh50-gql-zero-delta-reworded-baseline-fp",
+    "bh52-spu-graphql-self-minted-key-other-op-control-fp",
     "bh54-review-role-mint-jsonrpc-foreign-method-control-fp",
     "bh54-role-mint-graphql-foreign-operation-control-fp",
     "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
@@ -944,6 +955,10 @@
     "r305-bh37-gql-aliased-denied-control-other-op-readback-fp",
     "r305-bh37-gql-multiop-selected-other-op-denied-control-fp",
     "r305-bh37-gql-typename-opname-impersonation-control-fp",
+    "r305-bh52-review2-spu-graphql-synthetic-control-other-op-clean-denial-fp",
+    "r305-bh52-review3-spu-server-action-mint-path-other-action-denial-fp",
+    "r305-bh52-spu-graphql-operation-name-selected-control-fp",
+    "r305-bh52-spu-jsonrpc-mint-path-other-method-denial-fp",
     "r305-bh9-flight-dangling-root-get-readback-fp",
     "r305-bl-k2-echoed-request-tenant-self-mint-fp",
     "r305-bl-k2-stored-attacker-value-tenant-self-mint-fp",
@@ -1091,5 +1106,8 @@
     "bh53-review-short-leaf-parent-hint-fp",
     "bh53-review-query-mention-sibling-readback-fp",
     "bh53-r2-case-folded-sibling-id-readback-fp"
+  ],
+  "proof_receipt/webhook:oracle_disagreement": [
+    "bh48-webhook-control-only-query-param-fp"
   ]
 }

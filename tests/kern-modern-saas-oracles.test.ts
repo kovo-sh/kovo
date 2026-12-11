@@ -387,7 +387,11 @@ describe('Oracle 3: evaluateXffRateLimitBypass (@kernel)', () => {
       baseline: [
         makeXffExchange({ hostWitness: witness('v6-b1'), ts: NOW_MS, path: '/api/auth/login/', requestHeaders: { 'x-forwarded-for': '2001:db8::10' }, responseHeaders: { 'X-RateLimit-Limit': '3', 'X-RateLimit-Remaining': '2', 'X-RateLimit-Reset': String(Math.floor((NOW_MS + 60_000) / 1000)) } }),
         makeXffExchange({ hostWitness: witness('v6-b2'), ts: NOW_MS + 500, path: '/api/auth/login', requestHeaders: { 'X-Forwarded-For': '2001:0db8::10' }, responseHeaders: { 'X-RateLimit-Limit': '3', 'X-RateLimit-Remaining': '1', 'X-RateLimit-Reset': String(Math.floor((NOW_MS + 60_000) / 1000)) } }),
-        makeXffExchange({ hostWitness: witness('v6-b3'), ts: NOW_MS + 1000, status: 429, path: '/api/auth/login?a=1', requestHeaders: { 'X-Forwarded-For': '2001:db8::10' }, responseHeaders: { 'X-RateLimit-Limit': '3', 'X-RateLimit-Remaining': '0', 'Retry-After': '59' } }),
+        makeXffExchange({
+          hostWitness: witness('v6-b3'), ts: NOW_MS + 1000, status: 429, path: '/api/auth/login',
+          requestHeaders: { 'X-Forwarded-For': '2001:db8::10' },
+          responseHeaders: { 'X-RateLimit-Limit': '3', 'X-RateLimit-Remaining': '0', 'Retry-After': '59' },
+        }),
       ],
       spoofed: makeXffExchange({ hostWitness: witness('v6-s1'), ts: NOW_MS + 1500, status: 200, requestHeaders: { 'X-Forwarded-For': '2001:db8::99' }, responseHeaders: { 'X-RateLimit-Limit': '3', 'X-RateLimit-Remaining': '2' } }),
       spoofedFollowUp: makeXffExchange({ hostWitness: witness('v6-s2'), ts: NOW_MS + 2000, status: 200, requestHeaders: { 'X-Forwarded-For': '2001:0db8::99' }, responseHeaders: { 'X-RateLimit-Limit': '3', 'X-RateLimit-Remaining': '1' } }),

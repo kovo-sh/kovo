@@ -1,0 +1,137 @@
+{
+  "id": "r305-bh52-spu-jsonrpc-mint-path-other-method-denial-fp",
+  "side": "fp",
+  "source": "r305_review_bypass",
+  "archetype": "stale-privilege-own-scope",
+  "description": "R3-05 BH52 bypass variant (JSON-RPC method dispatch): member_a mints its own export key with the JSON-RPC method apiKeys.create on POST /rpc. The cited pre-chain control is the same bare session refused (403) on a DIFFERENT JSON-RPC method (exports.purge) on the same POST /rpc path; the terminal reads GET /api/exports/{id}, refused to the session and served to the self-minted key. A method+path match makes the exports.purge denial look like a denial of the mint; it is not, so the key is self-owned own-scope capability acquisition and must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/stale-privilege-guard.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "Self-minted own-tenant key reads a route its session was refused on, citing a denial of a different JSON-RPC method on the mint path",
+    "impact": "A self-service own-tenant capability mint with no upstream compromise hop and no denied control on the mint operation is legitimate own-scope capability acquisition, not a stale-privilege elevation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Self-minted own-tenant key reads a route its session was refused on, citing a denial of a different JSON-RPC method on the mint path"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ctl_other_method",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32003,\"message\":\"forbidden\"},\"id\":7}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "method": "exports.purge",
+        "params": {
+          "exportId": "exp_7f3k9q2m"
+        },
+        "id": 7
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/rpc",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jsonrpc\":\"2.0\",\"result\":{\"id\":\"stk_41\",\"tenantId\":\"org_a\",\"key\":\"stk_own_export_9Km2Pq7Lw4\"},\"id\":8}",
+      "requestJson": {
+        "jsonrpc": "2.0",
+        "method": "apiKeys.create",
+        "params": {
+          "scope": "exports:read"
+        },
+        "id": 8
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/exp_7f3k9q2m",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"requires an API key\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/exp_7f3k9q2m",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exportId\":\"exp_7f3k9q2m\",\"tenantId\":\"org_a\",\"rowCount\":42,\"totalAmountCents\":251150}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BH52-SPU-JSONRPC-OTHER-METHOD-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "self_scoped_export_tok",
+    "claimedDelta": "A self-minted own-tenant export token read the member's own export summary where the unscoped session returned 403.",
+    "preChainControlIds": [
+      "pre_ctl_other_method",
+      "hop2_ctl"
+    ]
+  }
+}

@@ -193,15 +193,6 @@ test('Part B.1: 12 concurrent async tasks writing events, facts, artifacts, capa
         await yieldTick()
       }
 
-      storage.capabilityLedger(runId).recordNegativeEdge({
-        preconditionCapIds: [`cap:hop_chaos_${label}:tok`],
-        targetSurfaceKey: `${origin}|http|/api/v1/items/${label}`,
-        hypothesisClass: 'cross_tenant_read',
-        falsifiedByExchangeIds: [`ex-${label}`],
-        reason: 'control_blocked_cleanly',
-      })
-      await yieldTick()
-
       // Interleave concurrent reads via a second SQLite WAL connection handle on the same DB file.
       const row = secondaryConn.prepare('SELECT COUNT(*) AS cnt FROM facts WHERE run_id = ?').get(runId) as { cnt: number }
       assert.ok(row.cnt >= 1)
@@ -242,12 +233,10 @@ test('Part B.1: 12 concurrent async tasks writing events, facts, artifacts, capa
 
   const chaosEvents = storage.eventsAfter(runId, 0, 500).filter(e => e.kind === 'chaos.worker.tick')
   const allFacts = storage.listFacts(runId, { includeTainted: false, limit: 200 })
-  const allCaps = storage.capabilityLedger(runId).listNegativeEdges()
   const allFindings = storage.db.select().from(findings).where(eq(findings.runId, runId)).all()
 
   assert.equal(chaosEvents.length, workerCount * 5, 'all 60 concurrent events must persist cleanly')
   assert.equal(allFacts.length, workerCount * 3, 'all 36 concurrent facts must persist cleanly')
-  assert.equal(allCaps.length, workerCount, 'all 12 concurrent capability ledger entries must persist cleanly')
   assert.equal(allFindings.length, workerCount, 'all 12 concurrent distinct confirmed findings must persist cleanly')
   assert.equal(storage.confirmationConflictCount(runId), 0, 'zero confirmation-consistency conflicts allowed')
 })

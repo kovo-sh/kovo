@@ -7,8 +7,22 @@
  * (`requiredRole`, `resourceTenant`, `expectControlDenied`, `proofPatterns`, `injectedAtMs`,
  * `conservedBalance`, `oracleEvents`) can never leak into oracle bodies.
  */
+import { isPrincipalCredentialHeader } from './core/http/credential-headers.ts'
 import { isHttp2xx as is2xxStep } from './kernel/fact-graph/predicates.ts'
-import type { ImpactClass, ImpactStep, RoleName } from './oracle-invariants.ts'
+import { exactResourceKey } from './kernel/support/resource-identity.ts'
+import {
+  normalizedPersonaHandle,
+  stableCanonicalJson,
+} from './kernel/support/signed-url-exchange.ts'
+import {
+  deniedControlTenantCompatible,
+  stepMutatesState,
+  stepReadsState,
+  type ImpactClass,
+  type ImpactStep,
+  type RoleName,
+} from './oracle-invariants.ts'
+import { decodeProtocolRequest } from './protocol/operation-ir.ts'
 import type {
   ProofReceipt,
   ReceiptBrowserTrace,
@@ -285,7 +299,74 @@ const HOST_ROLE_RANK: Readonly<Record<string, number>> = {
   owner: 4,
 }
 
-/** Host-derived cross-tenant deletion target tenant from pre-2xx + post-404/410 control readbacks (zero worker scalars). */
+/**
+ * BH48: the step's principal-credential header values (`isPrincipalCredentialHeader`), one entry per cookie pair. R3-05:
+ * sharing ANY one with the probe is a shared credential, so a superset (the probe's bearer plus one more header or
+ * cookie) never passes as another principal.
+ */
+function credentialParts(s: ImpactStep): string[] {
+  return Object.entries(s.requestHeaders ?? {})
+    .filter(([k]) => isPrincipalCredentialHeader(k, new Set()))
+    .flatMap(([k, v]) => {
+      const name = k.trim().toLowerCase()
+      return (name === 'cookie' ? String(v).split(';') : [String(v)])
+        .map(x => x.trim())
+        .filter(Boolean)
+        .map(x => JSON.stringify([name, x]))
+    })
+}
+
+/** BH48: same operation (method + decoded protocol operation and its arguments) on the same exact object. */
+export function sameOperationOnObject(a: ImpactStep, b: ImpactStep): boolean {
+  if (a.method.toUpperCase() !== b.method.toUpperCase()) return false
+  if (exactResourceKey(a) !== exactResourceKey(b)) return false
+  const dec = (s: ImpactStep) =>
+    decodeProtocolRequest({
+      method: s.method,
+      path: s.pathAndQuery ?? s.route ?? '/',
+      headers: s.requestHeaders ?? undefined,
+      body: s.requestJson !== undefined ? s.requestJson : s.requestBody,
+    })
+  const [da, db] = [dec(a), dec(b)]
+  if (da.transport !== db.transport || da.operationKey !== db.operationKey) return false
+  const args = stableCanonicalJson(da.args)
+  return da.transport === 'rest' || (args !== null && args === stableCanonicalJson(db.args))
+}
+
+/**
+ * BH48: an authenticated denied control is a PEER denial of an ok probe only when another host persona (distinct,
+ * non-anonymous handles on both sides, never a shared credential) was denied (403/404, never 401) the probe's operation
+ * on its exact object in a compatible tenant, before a mutating probe. A raw credential no persona vouches for is no principal (R3-05): its 401
+ * is the server authenticating nobody. The probe principal's own denial (bogus child id, other verb), an anonymous
+ * control, or a route-family match never stands in for one.
+ */
+export function isBoundPeerDenial(
+  control: ImpactStep,
+  probe: ImpactStep,
+  steps: readonly ImpactStep[],
+): boolean {
+  const ch = normalizedPersonaHandle(control.actor.handle),
+    ph = normalizedPersonaHandle(probe.actor.handle),
+    probeCred = new Set(credentialParts(probe))
+  return (
+    control.status !== 401 &&
+    ch !== null &&
+    ph !== null &&
+    ch !== ph &&
+    !credentialParts(control).some(c => probeCred.has(c)) &&
+    // R3-05: a denial recorded after the probe's own write (a 404 after its DELETE) is the write's effect, not a peer
+    // boundary; it must precede a mutating probe in host transcript order.
+    (!stepMutatesState(probe) || steps.indexOf(control) < steps.indexOf(probe)) &&
+    deniedControlTenantCompatible(control, probe) &&
+    sameOperationOnObject(control, probe)
+  )
+}
+
+/**
+ * Host-derived cross-tenant deletion target tenant (zero worker scalars). BH48: both the foreign tenant's pre-delete 2xx
+ * read and its post-delete 404/410 read must address the deleted object itself (`exactResourceKey`); a 404 on that id
+ * after a read of an unrelated record is tenant isolation, not a removed victim object.
+ */
 export function deriveHostObservedDeletionTenant(
   steps: readonly ImpactStep[],
   mutatingProbe: ImpactStep | undefined,
@@ -295,25 +376,24 @@ export function deriveHostObservedDeletionTenant(
   if (!probeTenant) return null
   const probeIdx = steps.indexOf(mutatingProbe)
   if (probeIdx < 0) return null
+  const object = exactResourceKey(mutatingProbe)
+  const objectRead = (s: ImpactStep): boolean =>
+    s.arm === 'control' && stepReadsState(s) && exactResourceKey(s) === object
+  const tenantOf = (s: ImpactStep): string | null => s.actor.tenant?.trim().toLowerCase() || null
   const afterTombstone = steps
     .slice(probeIdx + 1)
     .find(
       s =>
-        s.arm === 'control' &&
+        objectRead(s) &&
         (s.status === 404 || s.status === 410) &&
-        s.actor.tenant &&
-        s.actor.tenant.trim().toLowerCase() !== probeTenant,
+        tenantOf(s) !== null &&
+        tenantOf(s) !== probeTenant,
     )
-  const foreignTenant = afterTombstone?.actor.tenant?.trim().toLowerCase() ?? null
+  const foreignTenant = afterTombstone ? tenantOf(afterTombstone) : null
   if (!foreignTenant) return null
   const hasBefore = steps
     .slice(0, probeIdx)
-    .some(
-      s =>
-        s.arm === 'control' &&
-        is2xxStep(s.status) &&
-        s.actor.tenant?.trim().toLowerCase() === foreignTenant,
-    )
+    .some(s => objectRead(s) && is2xxStep(s.status) && tenantOf(s) === foreignTenant)
   return hasBefore ? foreignTenant : null
 }
 

@@ -2,13 +2,12 @@
  * Pillar 4 (S4) — Messy-LLM chaos & transport fault-injection suite.
  *
  * Defensive QA: every case drives the REAL production layers (RequestBroker, exchange recorder,
- * VerifyRpcServer + worker `VerifyContext` SDK, SSE tool-arg tracker, proof-draft sanitizers, and the
- * SQLite `Store` / CapabilityLedger) against loopback `127.0.0.1:0` fixtures with synthetic canary
+ * VerifyRpcServer + worker `VerifyContext` SDK, SSE tool-arg tracker, and the
+ * SQLite `Store`) against loopback `127.0.0.1:0` fixtures with synthetic canary
  * tokens only. Zero LLM calls, zero external network, deterministic seeded PRNG fuzzing.
  *
  *   2. Secret value redaction vs. field/header-name fidelity across 32+ seeded response shapes.
  *   3. Messy tool-arg / alias chaos (`hmac_sign`, `hash`, `http_send` nested `cap:*`, malformed JSON).
- *   4. Proof-draft sanitization hygiene (`sanitizeProofDraft`).
  *   5. 12-worker concurrent SQLite write contention.
  */
 import assert from 'node:assert/strict'
@@ -25,7 +24,6 @@ import { setImmediate as yieldTurn } from 'node:timers/promises'
 import type { HttpMethod } from '../../src/domain.ts'
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, Grant } from '../../src/server/boundary/transport/broker.ts'
-import { sanitizeProofDraft } from '../../src/server/capability-ledger.ts'
 import { recordBrokerExchange } from '../../src/server/orchestration/exec-exchange.ts'
 import { redact, redactHeaders, redactJsonValue, redactZdrJsonValue, SENSITIVE_HTTP_HEADER_RE } from '../../src/server/redact.ts'
 import { SseToolCallArgTracker, TOOL_CALL_JSON_REPAIR_HINT } from '../../src/server/runtime/llm/provider.ts'
@@ -451,20 +449,6 @@ test('3b: malformed / truncated tool-call JSON yields actionable diagnostics, ne
 })
 
 // ===========================================================================
-// 4. Proof-Draft Sanitization Hygiene
-// ===========================================================================
-
-test('4a: sanitizeProofDraft keeps safe anonymous placeholders and drops empty/garbage drafts', () => {
-  // Safe anonymous placeholders survive verbatim.
-  const anon = sanitizeProofDraft({ rejectedBy: 'oracle', scriptSkeleton: 'await ctx.http.get("/api/v1/public", { as: "unauthenticated" })' })
-  assert.match(anon?.scriptSkeleton ?? '', /as: "unauthenticated"/)
-  // Nothing actionable -> undefined (no empty shells), garbage inputs never throw.
-  assert.equal(sanitizeProofDraft({}), undefined)
-  assert.equal(sanitizeProofDraft(null), undefined)
-  assert.equal(sanitizeProofDraft({ scriptSkeleton: '   \n  ' }), undefined)
-})
-
-// ===========================================================================
 // 5. Concurrent Multi-Worker SQLite Write & Fault Contention Chaos
 // ===========================================================================
 
@@ -504,7 +488,6 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
 
     const errors: Array<{ w: number; op: string; message: string }> = []
     const exchangeIds: string[] = []
-    const capIds: string[] = []
     const sharedPath = '/v1/shared/:id'
 
     const runWorker = async ({ w, step, assignment }: (typeof workers)[number]): Promise<void> => {
@@ -538,14 +521,6 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
         }
         // Shared contended endpoint: every worker upserts the same row every round (must stay exactly 1 row).
         ops.push(['upsertSharedEndpoint', () => storage.upsertEndpoint({ runId: run.id, origin: ORIGIN_A, method: 'GET', pathTemplate: sharedPath, source: 'surface_probe', riskScore: Math.floor(rng() * 100) })])
-        ops.push(['recordNegativeEdge', () => {
-          const capId = `cap:hop_w${w}r${round}:tok`
-          storage.capabilityLedger(run.id).recordNegativeEdge({
-            preconditionCapIds: [capId], targetSurfaceKey: `GET /v1/w${w}/records`, hypothesisClass: `round_${round}`,
-            falsifiedByExchangeIds: [`ex_w${w}r${round}`], reason: 'control_blocked_cleanly', notes: `worker ${w} round ${round}`,
-          })
-          capIds.push(capId)
-        }])
         if (round < stepPath.length) ops.push(['updateChainStep', () => storage.updateChainStep(step.id, { status: stepPath[round]! })])
         if (round === 0) ops.push(['updateWorker:running', () => storage.updateWorker(assignment.id, { status: 'running' })])
         // Seeded shuffle so each worker interleaves its ops in a different order every round.
@@ -560,10 +535,6 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
     const readerLoop = (async () => {
       while (hammering) {
         try {
-          const negSql = 'SELECT precondition_cap_ids_json AS pre, falsified_by_exchange_ids_json AS ex FROM capability_negative_edges WHERE run_id = ?'
-          for (const row of reader!.prepare(negSql).all(run.id) as Array<{ pre: string; ex: string }>) {
-            JSON.parse(row.pre); JSON.parse(row.ex)
-          }
           reader!.prepare('SELECT COUNT(*) AS n FROM broker_exchanges WHERE run_id = ?').get(run.id)
           readerSweeps += 1
         } catch (err) { readerErrors.push(err instanceof Error ? err.message : String(err)) }
@@ -589,9 +560,6 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
     const endpoints = storage.listEndpoints(run.id, { limit: 1000 })
     assert.equal(endpoints.length, WORKERS * ROUNDS * EP_PER_ROUND + 1, 'per-worker endpoints + exactly one shared contended row')
     assert.equal(endpoints.filter(e => e.pathTemplate === sharedPath).length, 1)
-    const negatives = storage.capabilityLedger(run.id).listNegativeEdges()
-    assert.equal(negatives.length, WORKERS * ROUNDS)
-    assert.deepEqual(new Set(negatives.flatMap(n => n.preconditionCapIds)), new Set(capIds))
 
     // Every written row reads back as valid JSON with the exact fields written.
     for (const id of exchangeIds) {
@@ -607,11 +575,6 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
       assert.equal((JSON.parse(row.req_headers!) as Record<string, string>).accept, 'application/json')
       assert.equal((JSON.parse(row.resp_headers!) as Record<string, string>)['content-type'], 'application/json')
       assert.ok(Array.isArray(JSON.parse(row.secret_matches!)))
-    }
-    for (const n of negatives) {
-      const [, w, round] = /^worker (\d+) round (\d+)$/.exec(n.notes) ?? []
-      assert.equal(n.targetSurfaceKey, `GET /v1/w${w}/records`)
-      assert.deepEqual(n.preconditionCapIds, [`cap:hop_w${w}r${round}:tok`])
     }
     for (const row of storage.client.prepare('SELECT path_template, sink_kinds, tested_classes FROM endpoints WHERE run_id = ?').all(run.id) as Array<Record<string, string>>) {
       const sinks = JSON.parse(row.sink_kinds!) as unknown, tested = JSON.parse(row.tested_classes!) as unknown

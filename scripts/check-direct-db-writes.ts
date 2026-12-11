@@ -59,7 +59,7 @@ export const BASELINE_DIRECT_DB_WRITES: Readonly<Record<string, number>> = Objec
  * statement) outside store-owned files, measured on `main` at W0-A landing. Counts may only go DOWN.
  */
 export const BASELINE_RAW_SQL_WRITES: Readonly<Record<string, number>> = Object.freeze({
-  'src/server/capability-ledger.ts': 7,
+  'src/server/capability-ledger.ts': 1,
   'src/server/discovery/providers/phase0-recon.ts': 1,
   'src/server/kill-switch.ts': 3,
   'src/server/lifecycle.ts': 22,
