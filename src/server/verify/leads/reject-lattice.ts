@@ -84,6 +84,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   oob_missing_inert_control: F,
   xss_missing_clean_twin: F,
   missing_capability_unlock_pair: F,
+  // Mass-assign benign readback path the caller never named (request body shape != readback shape): suppliable.
+  benign_read_path_unresolved: F,
   missing_state_readback: F,
   pre_binding_control_missing: F,
   missing_spoof_followup: F,

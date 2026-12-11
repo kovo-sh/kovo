@@ -517,6 +517,7 @@
     "r3-05-disposable-twin-rbac-delete-fp",
     "r3-05-mass-assign-elevated-editable-boolean-fp",
     "r3-05-mass-assign-elevated-role-dependent-fp",
+    "r3-05-mass-assign-opus-benign-read-path-fp",
     "r3-05-mass-assign-lowpriv-editable-enum-fp",
     "r3-05-mass-assign-opus-foreign-ref-coercion-fp",
     "r3-05-mass-assign-opus-multiplexed-op-alias-fp",
