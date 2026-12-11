@@ -950,20 +950,10 @@ function responseScopeHasShare(scope: readonly unknown[], res: Nouns): boolean {
 }
 
 /**
- * C26: unsent 'pos' audience, or a caller-relation tail (`link_role`) with a non-public value whose key and ancestor
- * keys carry no strong share stem or public-ish token (`sharing.role`, `anyone_role` stay share signals).
+ * C26: only an unsent 'pos' audience key is a strippable server default. Key names never decide role or grant
+ * semantics here: the live-control gate cannot exclude a grant aimed at the probing tenant (pmr-6a621b81fdb4).
  */
-const defaultableKey = (k: string, v: string, anc: readonly string[]): boolean => {
-  if (visibilityKeyPolarity(k, undefined) === 'pos') return true
-  const tail = sing(splitKeyTokens(k).at(-1) ?? '')
-  return (
-    (tail === 'role' || tail === 'permission') &&
-    [...anc, k].every(
-      x => !STRONG_SHARE_STEMS.some(stem => nk(x).includes(stem)) && !publicishScalar(x),
-    ) &&
-    !publicishScalar(v)
-  )
-}
+const defaultableKey = (k: string): boolean => visibilityKeyPolarity(k, undefined) === 'pos'
 /**
  * C26: enum pairs server-DEFAULTED on victim create (unsent); `null` unless share-free non-read create, anon
  * 401/403 + authed outsider denied on probe target (B10a), no anon/outsider success. Booleans kept.

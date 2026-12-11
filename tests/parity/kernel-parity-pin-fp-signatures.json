@@ -898,12 +898,18 @@
     "v10-w7-secfk-split-object-spoof-fp"
   ],
   "tenancy_canary/victim_anchor_public_or_shared": [
+    "c26-fp-access-level-external-default-strip",
+    "c26-fp-audience-spelling-twin-share-container-pair-strip",
     "c26-fp-degraded-credential-outsider-decoy",
+    "c26-fp-link-access-default-share-container-pair-strip",
     "c26-fp-link-role-default-reach-authenticated",
     "c26-fp-link-role-default-reach-public",
     "c26-fp-link-role-no-controls",
     "c26-fp-link-role-sent-by-owner",
+    "c26-fp-member-map-grantee-default-strip",
+    "c26-fp-nested-permission-tail-default-grant-to-prober",
     "c26-fp-org-audience-broader-than-tenant",
+    "c26-fp-partner-role-default-grant-to-prober",
     "c26-fp-public-visibility-cross-tenant",
     "c26-fp-role-default-shared-container-pair-strip",
     "c26-fp-team-visibility-same-tenant-or-anon-ok",
