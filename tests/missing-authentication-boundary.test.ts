@@ -79,7 +79,8 @@ const witness = (extra: Partial<Ex> = {}): Ex =>
     ...extra,
   })
 /** The witness replaying `g`'s exact request (method, path, origin) with host-attested credentials. */
-const mirror = (g: Ex): Ex => witness({ method: g.method, pathAndQuery: g.pathAndQuery, origin: g.origin })
+const mirror = (g: Ex): Ex =>
+  witness({ method: g.method, pathAndQuery: g.pathAndQuery, origin: g.origin })
 
 function verdict(exchanges: Ex[], vulnClass = 'missing_authentication') {
   const built = buildAgentScriptReceipt({
@@ -235,7 +236,9 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
     ])
     assert.equal(otherVerb.evidence?.rejectedBy, 'missing_non_public_premise')
     const shallow = { pathAndQuery: '/api/comments' }
-    const postsGuard = anon('ex-guard', 401, '{"error":"Unauthorized"}', { pathAndQuery: '/api/posts' })
+    const postsGuard = anon('ex-guard', 401, '{"error":"Unauthorized"}', {
+      pathAndQuery: '/api/posts',
+    })
     const v = verdict([
       postsGuard,
       mirror(postsGuard),

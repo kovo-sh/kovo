@@ -65,7 +65,15 @@ const attest = (e: ReturnType<typeof entry>, wire: Record<string, unknown> = {})
 const guard401 = () => entry('g', 'setup', 401, '{"error":"no"}', { pathAndQuery: SIBLING })
 /** Host-attested authenticated replay of the guard's request: proves the sibling denial is auth-dependent. */
 const witness = (pathAndQuery = SIBLING, status = 200, extra: Record<string, unknown> = {}) =>
-  attest(entry('gw', 'setup', status, '{"url":"https://s.example.invalid/u"}', authed({ pathAndQuery, ...extra })))
+  attest(
+    entry(
+      'gw',
+      'setup',
+      status,
+      '{"url":"https://s.example.invalid/u"}',
+      authed({ pathAndQuery, ...extra }),
+    ),
+  )
 const bounce = (status: number, location: string) =>
   entry('g', 'setup', status, '', {
     pathAndQuery: SIBLING,
@@ -472,7 +480,11 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
       route: `/api/v1/${seg}/env_A/items`,
       sibling: `/api/v1/${seg}/env_A/settings`,
     })
-    const run = (seg: string, authedStatus: number | null, witnessExtra: Record<string, unknown> = {}) => {
+    const run = (
+      seg: string,
+      authedStatus: number | null,
+      witnessExtra: Record<string, unknown> = {},
+    ) => {
       const { route, sibling } = at(seg)
       const anon403 = entry('g', 'setup', 403, '{"error":"forbidden"}', { pathAndQuery: sibling })
       const replay =
@@ -534,7 +546,11 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
       for (const seg of ['client', 'forms']) {
         const clean = run(seg, 403),
           tp = run(seg, 200)
-        assert.deepEqual([clean.confirmed, clean.rejectedBy], [ref.clean.confirmed, ref.clean.rejectedBy], seg)
+        assert.deepEqual(
+          [clean.confirmed, clean.rejectedBy],
+          [ref.clean.confirmed, ref.clean.rejectedBy],
+          seg,
+        )
         assert.deepEqual([tp.confirmed, tp.rejectedBy], [ref.tp.confirmed, ref.tp.rejectedBy], seg)
       }
       // `/public/` is the pre-existing share-link surface gate, which runs before (and never reaches) the premise.

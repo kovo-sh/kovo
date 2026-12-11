@@ -86,7 +86,9 @@ function verify(c: CorpusCase, originOf: (ex: CorpusExchange) => string) {
       endedAt: ex.endedAtOffsetMs !== undefined ? BASE_TS + ex.endedAtOffsetMs : startedAt + 12,
       ...(ex.evidenceRole ? { evidenceRole: ex.evidenceRole } : {}),
       ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
-      ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
+      ...(ex.wireCredentialProvenance
+        ? { wireCredentialProvenance: ex.wireCredentialProvenance }
+        : {}),
       step: {
         id: ex.id,
         arm: ex.arm,

@@ -5,7 +5,7 @@
 
 ## Failure class
 
-The non-public premise (module rule 5) accepted *any* credential-free `401`/`403` on a sibling route as proof that
+The non-public premise (module rule 5) accepted _any_ credential-free `401`/`403` on a sibling route as proof that
 the namespace enforces authentication. A `403` that also blocks authenticated callers (license, feature flag,
 closed-state, plan limits) is not an authentication guard. On the `formbricks-clean` benchmark, four intentionally
 anonymous respondent intake endpoints (`POST …/client/:env/{responses,displays}`) confirmed as `CWE-306` from such a
