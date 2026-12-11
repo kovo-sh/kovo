@@ -45,6 +45,7 @@ import { dispatchExchange, runProveWebsocket } from './prove-host-dispatch.ts'
 import { mintMathChallenge, roundMintApi } from './prove-host-mints.ts'
 import { activeStoredComputePhase, kovoStoredComputeApi } from './prove-stored-compute.ts'
 import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
+import { assertNoStringifiedPathSegment } from './prove-url-literal-segments.ts'
 
 const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({})
 
@@ -101,6 +102,7 @@ export function openRoundSandbox(
   const http = (...args: unknown[]) =>
     callGate(async () => {
       const call = normalize(...args)
+      assertNoStringifiedPathSegment(call.req.url, state.exchanges)
       // Inside a `kovo.storedCompute` phase: the phase's role tag wins and the exchange is recorded on the phase.
       const phase = activeStoredComputePhase()
       const req = phase?.role ? { ...call.req, role: phase.role } : call.req
