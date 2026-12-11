@@ -67,6 +67,7 @@ import {
   type RejectClassCount,
   type RunwayMark,
 } from './root-finish-runway.ts'
+import { renderPersonaAuth401Rate, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   DEFAULT_ROOT_WORKER_MODE,
@@ -141,6 +142,8 @@ export interface RootOrchestrationHost {
   repeatedRejectClasses(): readonly RejectClassCount[]
   /** The run ledger's brokered sends and their HTTP 403 answers (`status_403` in `hostFacts`). */
   forbiddenShare(): ForbiddenShare
+  /** Host-attested authenticated personas' brokered sends and HTTP 401 answers (`persona_auth_401_rate`). */
+  authenticatedPersonaSends(): readonly PersonaSendTally[]
   /** Coverage obligations still owed an attempt (`open` / `transient_error`), in the ledger's frontier order. */
   openFrontier(): RootOpenFrontier
   /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
@@ -696,7 +699,7 @@ export class RootOrchestrator {
     ].join('\n')
   }
 
-  /** Unexploited runway: unclaimed board leads, tier-0 rejected only agent-side, repeated reject codes. */
+  /** Unexploited runway (unclaimed leads, agent-side tier-0 rejects, repeated codes) + mostly-401 personas. */
   private ledgerFacts(events: readonly SwarmBoardEvent[], frontier: RootOpenFrontier): string {
     const { host } = this.o
     const unclaimed = unclaimedBoardLeads(events).map(l => l.seq)
@@ -705,7 +708,9 @@ export class RootOrchestrator {
       tier0Open: frontier.tier0Open,
       repeated: host.repeatedRejectClasses(),
     }
-    return renderFinishLedgerFacts(facts, name => host.counter(name))
+    const auth401 = renderPersonaAuth401Rate(host.authenticatedPersonaSends())
+    const ledger = renderFinishLedgerFacts(facts, name => host.counter(name))
+    return auth401 === null ? ledger : `${ledger}\n${auth401}`
   }
 
   /** When the next `finish_scan` is applied, given the unattempted tier-0 frontier. */

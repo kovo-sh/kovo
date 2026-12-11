@@ -100,6 +100,7 @@ describe('host logout custody guard', () => {
       sends: 0,
       sends2xx: 0,
       sends403: 0,
+      sendsByPersona: new Map(),
       ok2xxOps: new Set(),
       confirmedByOracle: {},
     }

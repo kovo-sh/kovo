@@ -171,6 +171,7 @@ function harness(
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => repeated,
     forbiddenShare: () => share,
+    authenticatedPersonaSends: () => [],
     openFrontier: () => ({ tier0Open: tier0.map((attempts, i) => lead(i, attempts)) }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 4,
@@ -233,7 +234,7 @@ describe('(d) Reflex #19: hostFacts carries the raw HTTP 403 share of the run le
 
   it('the run ledger tallies 403 answers on the shared send fold (floor and worker explore alike)', () => {
     const ledger = createSwarmRunLedger()
-    for (const status of [200, 403, 403, 404, 201]) tallyLedgerSend(ledger, status)
+    for (const status of [200, 403, 403, 404, 201]) tallyLedgerSend(ledger, 'alice', status)
     assert.deepEqual(
       { sends: ledger.sends, sends2xx: ledger.sends2xx, sends403: ledger.sends403 },
       { sends: 5, sends2xx: 2, sends403: 2 },
