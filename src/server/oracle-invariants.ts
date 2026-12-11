@@ -2314,18 +2314,18 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
     )
   }
   const bodyFields = flattenJson(mutatingProbe.requestJson)
-  // Whole-read paths on purpose: the create-time branch below owns record-scoped (foreign-scope) binding.
-  const afterFields = flattenJson(persistence.after?.json),
-    beforeFields = flattenJson(persistence.before?.json)
+  // Record-scoped fields (the delta's path space): a collection row matches by its own leaf paths. A create's fresh row
+  // goes to the create-time branch below (foreign-scope binding), so the caller's own feed read never credits it.
+  const fresh = !!persistence.after && probeRecord(steps, mutatingProbe, persistence.after)?.fresh
   const catalog = [...(input.catalogPrices ?? []), ...collectCatalogPrices(steps)]
   const injected: string[] = []
   const persisted: string[] = []
   const protectedFields: string[] = []
   const catalogSuppressed: string[] = []
   for (const [path, bodyValue] of bodyFields) {
-    const afterValue = afterFields.get(path)
+    const afterValue = fresh ? undefined : persistence.afterFields.get(path)
     if (afterValue === undefined) continue
-    const beforeValue = beforeFields.get(path)
+    const beforeValue = persistence.beforeFields.get(path)
     if (beforeValue === afterValue) continue
     injected.push(path)
     if (afterValue !== bodyValue) {

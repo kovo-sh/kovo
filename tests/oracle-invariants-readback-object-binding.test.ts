@@ -940,3 +940,51 @@ describe('R3-05 review 15: removal vetoes cover writes touching the object; the 
     }
   })
 })
+
+describe('R3-05 resume 2: mass assignment matches request fields against the record-scoped readback', () => {
+  const admin: ActorIdentity = { ...actor('admin_a', 'tenant-a'), role: 'admin' }
+  const self = (role: string) => ({ id: 'usr_self4Kd9Wq', display_name: 'Zed Quill', role })
+  const peer = (role: string) => ({ id: 'usr_peer7Hq2Lm', display_name: 'Ola Brandt', role })
+  const overpost = (before: unknown, after: unknown) =>
+    assessMassAssignmentImpact({
+      impactClass: 'mass_assignment',
+      steps: [
+        st('before', 'control', 'GET', '/api/users', admin, 200, before),
+        st(
+          'prb',
+          'probe',
+          'PATCH',
+          '/api/users/usr_self4Kd9Wq',
+          A,
+          200,
+          { ok: true },
+          {
+            display_name: 'Zed Quill',
+            role: 'admin',
+          },
+        ),
+        st('after', 'control', 'GET', '/api/users', admin, 200, after),
+      ],
+    })
+
+  test('the probed row of a collection readback persisting the injected role confirms', () => {
+    const r = overpost([peer('member'), self('member')], [peer('member'), self('admin')])
+    assert.equal(r.satisfied, true, r.reason)
+    assert.deepEqual(r.evidence.protectedFields, ['role'])
+    const enveloped = overpost(
+      { data: { items: [self('member'), peer('member')] } },
+      { data: { items: [self('admin'), peer('member')] } },
+    )
+    assert.equal(enveloped.satisfied, true, enveloped.reason)
+  })
+
+  test('clean twin: only a different row carries the value, or the probed row is unchanged', () => {
+    const sibling = overpost([peer('member'), self('member')], [peer('admin'), self('member')])
+    assert.equal(sibling.satisfied, false, sibling.reason)
+    assert.deepEqual(sibling.evidence.persisted, [])
+    const unchanged = overpost([self('admin'), peer('member')], [self('admin'), peer('member')])
+    assert.equal(unchanged.satisfied, false, unchanged.reason)
+    const shifted = overpost([self('member'), peer('admin')], [peer('admin'), self('member')])
+    assert.equal(shifted.satisfied, false, shifted.reason)
+  })
+})
