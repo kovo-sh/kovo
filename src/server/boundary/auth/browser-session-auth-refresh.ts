@@ -262,7 +262,9 @@ export async function refreshBrowserSessionWith(
     })
     const verifyEpoch = navigationEpoch
     const landedUrl = page.url()
-    const isSameDocument = () => !tracksDocuments || latestDocument === navResponse
+    // Attested only with main-frame document tracking: no newer document response replaced the verified one.
+    const isTrackedSameDocument = () => tracksDocuments && latestDocument === navResponse
+    const isSameDocument = () => !tracksDocuments || isTrackedSameDocument()
     const isNavigationCurrent = () =>
       navigationEpoch === verifyEpoch && verifyPage.url() === landedUrl && isSameDocument()
     throwIfRefreshAborted(signal, 'during navigation')
@@ -282,6 +284,7 @@ export async function refreshBrowserSessionWith(
       verifyPath,
       isRevoked: options.isRevoked,
       isNavigationCurrent,
+      isSameDocument: isTrackedSameDocument,
       signature: {
         ...calibrationForRequest(livenessCalibration, 'GET', verifyUrl),
         requestOrigin: livenessEvidenceOrigin(
@@ -299,8 +302,11 @@ export async function refreshBrowserSessionWith(
     // query params via `replaceState`) keeps the verified document; any new document or route change refuses.
     // Without main-frame document tracking the same document cannot be attested, so only an unchanged URL passes.
     const settledUrl = verifyPage.url()
+    // Anchored on the verified document's own response URL (the tracked document IS `navResponse` here).
     const sameDocumentHistoryUpdate =
-      tracksDocuments && isSameDocument() && sameOriginPath(settledUrl, landedUrl)
+      isTrackedSameDocument() &&
+      latestDocument !== undefined &&
+      sameOriginPath(settledUrl, latestDocument.url())
     if (!isNavigationCurrent() && !sameDocumentHistoryUpdate) {
       throw new SessionLivenessError(
         { status: 'inconclusive', reason: 'unexpected_status' },
