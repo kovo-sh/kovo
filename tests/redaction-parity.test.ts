@@ -34,7 +34,9 @@ import {
   redactSecretText,
 } from '../src/components/run/views/finding-proof-model.ts'
 import { reportHighlights } from '../src/report-summary.ts'
-import { redactCredentialHeaders, redactCredentialText, SECRET_QUERY_PARAM_RE } from '../src/secret-redaction.ts'
+import {
+  redactCredentialHeaders, redactCredentialText, SECRET_QUERY_PARAM_RE, SENSITIVE_HTTP_HEADER_RE,
+} from '../src/secret-redaction.ts'
 import {
   redact, redactForExport, redactHeaders, redactJsonValue, redactJsonValueForExport, redactProofReceiptDisplayText, redactSignedUrlQueryParams,
 } from '../src/server/redact.ts'
@@ -305,5 +307,41 @@ describe('redaction parity: one adversarial vector, every surface', () => {
       assert.equal(redactFn(`jwt ${twoSegment} end`).includes(twoSegment), false, `${surface} kept a two-segment JWT`)
       assert.ok(redactFn(`id ${glued} end`).includes(glued), `${surface} redacted an identifier-glued eyJ run`)
     }
+  })
+})
+
+describe('write-time redact() header lines follow the canonical SENSITIVE_HTTP_HEADER_RE', () => {
+  // Literal names of the canonical alternation (the trailing `x-…(key|secret|salt|token)` family is covered below).
+  const literalNames = SENSITIVE_HTTP_HEADER_RE.source
+    .replace(/^\^\(\?:/, '')
+    .split('|x-(?=')[0]!
+    .split('|')
+    .filter(name => /^[a-z0-9-]+$/.test(name))
+
+  it('scrubs the whole value of every canonical header name, including set-cookie2', () => {
+    for (const pinned of ['authorization', 'set-cookie2', 'www-authenticate', 'x-vault-token']) {
+      assert.ok(literalNames.includes(pinned), `${pinned} missing from ${literalNames.join(',')}`)
+    }
+    for (const name of literalNames) {
+      for (const spelled of [name, name.toUpperCase(), name.replace(/(^|-)([a-z])/g, (_m, d: string, c: string) => d + c.toUpperCase())]) {
+        const line = `${spelled}: ${T}hdr0a1b2c3 second word`
+        const out = redact(`GET / HTTP/1.1\n${line}\nAccept: */*`)
+        assertNoSecrets(`redact header ${spelled}`, out)
+        assert.equal(out.includes('second word'), false, `redact header ${spelled} leaked trailing words: ${out}`)
+        assert.ok(out.includes('Accept: */*'), `redact header ${spelled} over-redacted the next line`)
+      }
+    }
+  })
+
+  it('scrubs multi-word values of the x-…(secret|key|token|salt) family and keeps benign headers readable', () => {
+    for (const name of ['X-Internal-Secret', 'X-Webhook-Signing-Key', 'X-Service-Token']) {
+      const out = redact(`${name}: ${T}two words`)
+      assertNoSecrets(`redact header ${name}`, out)
+      assert.equal(out.includes('words'), false, `${name} leaked a trailing word: ${out}`)
+    }
+    assert.equal(redact('Content-Type: text/plain; charset=utf-8'), 'Content-Type: text/plain; charset=utf-8')
+    const mixed = redact(`Content-Type: text/plain Authorization: ${T}abc0a1b2c3 tail`)
+    assertNoSecrets('redact mixed header line', mixed)
+    assert.ok(mixed.startsWith('Content-Type: text/plain '), mixed)
   })
 })

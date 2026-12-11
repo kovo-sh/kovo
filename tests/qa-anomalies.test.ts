@@ -174,4 +174,25 @@ describe('Move 4 — Opt-In QA Anomaly Recorder (src/server/qa-anomalies.ts)', (
     assert.equal((rec.detail?.nested as Record<string, unknown>)?.safeStatus, 502)
     assert.equal((rec.detail?.nested as Record<string, unknown>)?.self, '[circular]')
   })
+
+  it('scrubs canonical SECRET_QUERY_PARAM_RE params plus the anomaly-only code/ticket/jwt/bootstrap params', () => {
+    using _env = withEnv({ KOVO_QA_ANOMALIES: '1' })
+    const params = {
+      'X-Amz-Signature': 'amzsigvalue', 'x-goog-signature': 'googsigvalue', client_secret: 'clientsecretvalue',
+      code: 'oauthcodevalue', ticket: 'casticketvalue', jwt: 'jwtparamvalue', bootstrap: 'bootstrapvalue',
+    }
+    const query = Object.entries(params).map(([k, v]) => `${k}=${v}`).join('&')
+    const rec = recordQaAnomaly({
+      kind: 'ui_console_error',
+      routeOrOrigin: '/files',
+      summary: `GET https://app.example.test/f?${query} failed with page=2`,
+    })
+    assert.ok(rec)
+    for (const value of Object.values(params)) assert.equal(rec.summary.includes(value), false, `${value} leaked: ${rec.summary}`)
+    // `client_secret=…` is already fully scrubbed upstream by `redact()`'s key/value rule; the rest keep their names.
+    for (const name of Object.keys(params).filter(n => n !== 'client_secret')) {
+      assert.ok(rec.summary.includes(`${name}=[redacted]`), rec.summary)
+    }
+    assert.ok(rec.summary.includes('page=2'), rec.summary)
+  })
 })
