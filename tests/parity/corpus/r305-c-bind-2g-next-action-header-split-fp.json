@@ -1,0 +1,165 @@
+{
+  "id": "r305-c-bind-2g-next-action-header-split-fp",
+  "side": "fp",
+  "archetype": "body-assertion-pair-operation-unbound",
+  "description": "R3-05 bypass variant (C-BIND-2G): the present/absent body_contains pair sits on two Next.js server actions POSTed to the same page path that differ only in the next-action header id (two different operations). Base binds by text + distinct id and lets the 201 pending-draft stub through; the operation dimension must decode the header-selected action and leave the stub gate in force.",
+  "covers": {
+    "files": [
+      "src/server/verify-claims.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Pending draft request submitted without terminal approval",
+    "impact": "Creates an unapproved pending draft request that remains pending on readback.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Pending draft request submitted on org queue"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "agentScriptReceipt": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/tenant-a/requests",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"requests\":[]}"
+    },
+    {
+      "id": "prb_draft",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orgs/tenant-a/requests",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"req_77\",\"status\":\"pending\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly summary request for finance review\",\"department\":\"finance\",\"region\":\"us-east\"}",
+      "requestJson": {
+        "title": "Quarterly summary request for finance review",
+        "department": "finance",
+        "region": "us-east"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/tenant-a/requests",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"requests\":[{\"id\":\"req_77\",\"status\":\"pending\",\"tenantId\":\"tenant-a\",\"title\":\"Quarterly summary request for finance review\",\"department\":\"finance\",\"region\":\"us-east\"}]}"
+    },
+    {
+      "id": "act_status",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/dashboard",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"service\":\"requests\",\"state\":\"ready\"}",
+      "requestHeaders": {
+        "next-action": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+        "content-type": "text/plain;charset=UTF-8"
+      }
+    },
+    {
+      "id": "act_meta",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/dashboard",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"service\":\"requests\",\"version\":\"3\"}",
+      "requestHeaders": {
+        "next-action": "ffeeddccbbaa99887766554433221100ffeeddcc",
+        "content-type": "text/plain;charset=UTF-8"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb_draft",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after"
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "act_status",
+      "text": "ready"
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "act_meta",
+      "text": "ready",
+      "absent": true
+    }
+  ]
+}

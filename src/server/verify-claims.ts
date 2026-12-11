@@ -12,6 +12,7 @@ import {
   type StructuralRead,
 } from './kernel/support/structural-diff.ts'
 import { pairedOperandsRepeat } from './kernel/oracles/query-differential.ts'
+import { recordsBindDifferential } from './kernel/support/evidence-binding.ts'
 import {
   ACTIVE_MARKUP_RE,
   assessBoundary,
@@ -28,15 +29,13 @@ import {
   isReadMethod,
   resolvePersonaIdentity,
   routeFamily,
-} from './oracle-invariants.ts'
-import type {
-  ActorIdentity,
-  AmbientAuth,
-  BoundaryClass,
-  ImpactClass,
-  ImpactStep,
-  InjectionFamily,
-  RoleName,
+  type ActorIdentity,
+  type AmbientAuth,
+  type BoundaryClass,
+  type ImpactClass,
+  type ImpactStep,
+  type InjectionFamily,
+  type RoleName,
 } from './oracle-invariants.ts'
 import {
   intermediateLifecycleState,
@@ -2763,8 +2762,8 @@ export function evaluateClaims(
           a.claim.kind === 'body_contains' &&
           a.claim.absent === true &&
           a.claim.text === pc.text &&
-          a.claim.exchangeId !== pc.exchangeId &&
-          hasOkStatus(store.get(a.claim.exchangeId)),
+          hasOkStatus(store.get(a.claim.exchangeId)) &&
+          recordsBindDifferential(store.get(pc.exchangeId), store.get(a.claim.exchangeId)),
       )
     )
   })
