@@ -79,6 +79,7 @@
     "src/server/kernel/support/boolean-pair.ts",
     "src/server/kernel/support/bounded-json-walk.ts",
     "src/server/kernel/support/capability-lattice.ts",
+    "src/server/kernel/support/conserved-balance-window.ts",
     "src/server/kernel/support/conversion-guards.ts",
     "src/server/kernel/support/evidence-binding.ts",
     "src/server/kernel/support/json-leaves.ts",
@@ -1021,7 +1022,8 @@
         "assessArmCustody"
       ],
       "reachableFrom": [
-        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1360,6 +1362,16 @@
       ],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/conserved-balance-window.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {

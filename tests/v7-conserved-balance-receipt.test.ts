@@ -19,6 +19,7 @@ import {
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { withHostCarrier } from './helpers/host-carrier.ts'
 
 const ORIGIN = 'https://app.example.invalid'
 
@@ -50,7 +51,7 @@ const RACE_BATCH_ID = 'race_batch_v7_1'
 function hostStamp(entries: ReceiptTranscriptEntry[]): ReceiptTranscriptEntry[] {
   let clock = 1_000
   let burstStart: number | null = null
-  return entries.map((entry, index) => {
+  return entries.map(withHostCarrier).map((entry, index) => {
     const isBurst = /^burst/i.test(entry.evidenceRole ?? '')
     if (isBurst) {
       burstStart ??= clock
