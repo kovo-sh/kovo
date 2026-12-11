@@ -67,6 +67,11 @@ export interface SwarmFloorPersona {
    * enforces); absent = unscoped. A send outside it is refused pre-broker (`origin_not_in_persona_allowlist`).
    */
   readonly originAllowlist?: readonly string[]
+  /**
+   * Operator-registered canary markers of the persona's pre-seeded records (the grant's `canaryMarkers`, non-secret
+   * metadata; any marker overlapping the persona's credential is withheld); absent = none registered.
+   */
+  readonly canaryMarkers?: readonly string[]
 }
 
 /** True when the broker admits `persona` on `url`'s origin (same predicate the pre-broker admission gate applies). */
