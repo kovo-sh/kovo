@@ -547,6 +547,146 @@ describe('closeLandedFixes parses Fixes-post-merge lines from the whole message'
   })
 })
 
+const DEFER_TICKET = 'OOB-UNIFIED-CUSTODY-REFACTOR'
+function writeDeferRules(env: Env, body: unknown) {
+  writeFileSync(
+    p0.p0DeferPath(env.stateDir),
+    typeof body === 'string' ? body : JSON.stringify(body),
+  )
+}
+const deferRule = (extra: Record<string, unknown> = {}) => ({
+  rules: [
+    { ticket: DEFER_TICKET, pathPrefixes: ['src/feature'], reason: 'folded into c55 M3', ...extra },
+  ],
+})
+
+describe('post-merge P0 deferral under a structural ticket', () => {
+  test('a matching rule defers: no claim, no dispatch, ledgered once, and the P0 stays open', async t => {
+    const env = setup(t)
+    writeDeferRules(env, deferRule())
+    const sp = fakeSpawn({ marker: true })
+    const said: string[] = []
+    const deps = {
+      env: ON_ENV,
+      spawn: sp.fn,
+      isAlive: () => true,
+      pollMs: 5,
+      say: (m: string) => said.push(m),
+    }
+    await review(env, [P0], deps)
+    const id = openP0Id(env)
+    const again = await p0.dispatchOpenP0s(
+      {
+        repo: env.repo,
+        stateDir: env.stateDir,
+        findings: ledger.foldLedger(records(env)).findings,
+      },
+      deps,
+    )
+    assert.equal(sp.calls.length, 0, 'never dispatched')
+    assert.deepEqual(
+      again.map(r => r.status),
+      ['deferred'],
+    )
+    assert.deepEqual(ownerKinds(env), ['p0_deferred'], 'ledgered once per id, never claimed')
+    const deferred = records(env).find(r => r.kind === 'p0_deferred')
+    assert.deepEqual(
+      { ...deferred, ts: '' },
+      { kind: 'p0_deferred', id, ticket: DEFER_TICKET, reason: 'folded into c55 M3', ts: '' },
+    )
+    assert.equal(existsSync(p0.p0ClaimPaths(env.stateDir, id).pidFile), false, 'no claim file')
+    const line = `POST_MERGE_P0_DEFERRED id=${id} ticket=${DEFER_TICKET} file=src/feature.ts`
+    assert.equal(said.filter(l => l === line).length, 2, 'printed on every pass')
+    assert.ok(ledger.foldLedger(records(env)).findings.some(ledger.isOpenP0), 'still open')
+    const [st] = p0.collectP0Status(env.stateDir)
+    assert.deepEqual([st!.claim, st!.deferredTicket], ['deferred', DEFER_TICKET])
+  })
+
+  test('a non-matching rule leaves dispatch as before', async t => {
+    const env = setup(t)
+    writeDeferRules(env, {
+      rules: [{ ticket: DEFER_TICKET, pathPrefixes: ['src/server/'], reason: 'x' }],
+    })
+    const sp = fakeSpawn({ marker: true })
+    await review(env, [P0], { env: ON_ENV, spawn: sp.fn, isAlive: () => true, pollMs: 5 })
+    assert.equal(sp.calls.length, 1)
+    assert.deepEqual(ownerKinds(env), ['p0_claimed', 'p0_dispatched'])
+  })
+
+  test('a malformed rules file fails closed to no deferrals with one warning', async t => {
+    for (const bad of ['{not json', { rules: [{ ticket: DEFER_TICKET, pathPrefixes: 'src/' }] }]) {
+      const env = setup(t)
+      writeDeferRules(env, bad)
+      const sp = fakeSpawn({ marker: true })
+      const said: string[] = []
+      await review(env, [P0], {
+        env: ON_ENV,
+        spawn: sp.fn,
+        isAlive: () => true,
+        pollMs: 5,
+        say: m => said.push(m),
+      })
+      assert.equal(sp.calls.length, 1, 'dispatched despite the rules file')
+      assert.deepEqual(ownerKinds(env), ['p0_claimed', 'p0_dispatched'])
+      const warnings = said.filter(l => l.startsWith('POST_MERGE_P0_DEFER_RULES_INVALID'))
+      assert.equal(warnings.length, 1, said.join('\n'))
+    }
+  })
+
+  test('an expired rule does not apply; a future until still defers', async t => {
+    const expired = setup(t)
+    writeDeferRules(expired, deferRule({ until: '2000-01-01T00:00:00Z' }))
+    const sp = fakeSpawn({ marker: true })
+    await review(expired, [P0], { env: ON_ENV, spawn: sp.fn, isAlive: () => true, pollMs: 5 })
+    assert.equal(sp.calls.length, 1)
+    assert.deepEqual(ownerKinds(expired), ['p0_claimed', 'p0_dispatched'])
+    const live = setup(t)
+    writeDeferRules(live, deferRule({ until: '2999-01-01' }))
+    await review(live, [P0], {
+      env: ON_ENV,
+      spawn: sp.fn,
+      isAlive: () => true,
+      pollMs: 5,
+      say: () => {},
+    })
+    assert.equal(sp.calls.length, 1)
+    assert.deepEqual(ownerKinds(live), ['p0_deferred'])
+  })
+
+  test('real process: --dispatch-open defers, --list-open marks it, --fail-on-open still blocks', async t => {
+    const env = setup(t)
+    writeFileSync(join(env.repo, 'scripts', 'kovo-dispatch.mjs'), 'process.exit(3)\n')
+    writeDeferRules(env, deferRule())
+    await review(env, [P0], { env: { [p0.AUTODISPATCH_ENV]: '0' } })
+    const id = openP0Id(env)
+    const hermetic = Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !/^KOVO_(?:GATE_)?STATE_DIR$/.test(k)),
+    )
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [CHECK, ...args, '--state-dir', env.stateDir], {
+        cwd: env.repo,
+        encoding: 'utf8',
+        env: { ...hermetic, [p0.AUTODISPATCH_ENV]: '1' },
+        timeout: 10_000,
+      })
+    const dispatch = run('--dispatch-open', '--root', env.repo)
+    assert.equal(dispatch.status, 0, dispatch.stderr)
+    assert.equal(dispatch.stdout.trim(), `DEFERRED ${id} fix-p0-${id}`)
+    assert.ok(dispatch.stderr.includes(`POST_MERGE_P0_DEFERRED id=${id} ticket=${DEFER_TICKET}`))
+    const list = run('--list-open')
+    assert.equal(list.status, 0, list.stderr)
+    assert.match(
+      list.stdout,
+      new RegExp(`OPEN P0 ${id} R6 .*src/feature.ts:1 deferred=${DEFER_TICKET}`),
+    )
+    const json = run('--list-open', '--json')
+    assert.equal(JSON.parse(json.stdout).openP0[0].deferred.ticket, DEFER_TICKET)
+    const fail = run('--fail-on-open', '--json')
+    assert.equal(fail.status, 1, 'a deferred P0 still blocks flips/releases')
+    assert.equal(JSON.parse(fail.stdout).openP0Count, 1)
+  })
+})
+
 describe('P0 dispatch + status (real processes)', () => {
   test('check-post-merge-review --dispatch-open runs the repo dispatcher; daemon --status reports the owner', async t => {
     const env = setup(t)

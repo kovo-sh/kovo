@@ -21,6 +21,12 @@
  * Landing (`closeLandedFixes`, called by startPostMergeReview for every merge-batch landing) closes each open finding
  * named by a `Fixes-post-merge: <id>` trailer in the landed range (`--by` = the trailer commit) or whose owner stream
  * `agents/fix-p0-<id>` is in the train's landed branch set (`--by` = that branch's landed sha), through the ledger close path. `KOVO_POST_MERGE_P0_AUTODISPATCH=0` disables dispatch (tests/offline only; default ON).
+ *
+ * Deferral (AGENTS.md rule 6: findings folded into a structural ticket): `<state>/post-merge-p0-defer.json`
+ * `{ "rules": [{ "ticket", "pathPrefixes": [...], "reason", "until"? }] }`. An open P0 whose repo-relative file starts
+ * with a live rule's prefix is never claimed or dispatched: `p0_deferred` is ledgered once per id + ticket and
+ * `POST_MERGE_P0_DEFERRED` printed. The finding stays OPEN (still blocks `--fail-on-open`). Absent file = no rules; a
+ * malformed file fails closed to no rules with one warning; a rule past its `until` does not apply.
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
@@ -36,6 +42,7 @@ import { dirname, join } from 'node:path'
 import { type BatchBranch } from './merge-batch-blame.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import {
+  type FoldedDeferral,
   type FoldedFinding,
   type FoldedOwner,
   type P0OwnerRecord,
@@ -88,7 +95,7 @@ export interface P0DispatchDeps {
 export interface P0DispatchOutcome {
   id: string
   stream: string
-  status: 'dispatched' | 'owned' | 'progressed' | 'error' | 'disabled'
+  status: 'dispatched' | 'owned' | 'progressed' | 'error' | 'disabled' | 'deferred'
   pid?: number
   reason?: string
   argv?: string[]
@@ -362,6 +369,96 @@ async function dispatchOne(
   return { id: f.id, stream, status: 'dispatched', pid, argv }
 }
 
+export const P0_DEFER_FILE = 'post-merge-p0-defer.json'
+export const p0DeferPath = (stateDir: string): string => join(stateDir, P0_DEFER_FILE)
+export interface P0DeferRule {
+  ticket: string
+  pathPrefixes: string[]
+  reason: string
+  /** Expiry instant (epoch ms); null = no expiry. */
+  untilMs: number | null
+}
+export type P0DeferRules =
+  | { kind: 'absent' }
+  | { kind: 'loaded'; rules: P0DeferRule[] }
+  | { kind: 'malformed'; error: string }
+
+const nonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
+
+function parseDeferRule(raw: unknown, i: number): P0DeferRule {
+  const r = (raw ?? {}) as Record<string, unknown>
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+    throw new Error(`rules[${i}] is not an object`)
+  if (!nonEmptyString(r.ticket)) throw new Error(`rules[${i}].ticket must be a non-empty string`)
+  const prefixes = r.pathPrefixes
+  if (!Array.isArray(prefixes) || !prefixes.length || !prefixes.every(nonEmptyString))
+    throw new Error(`rules[${i}].pathPrefixes must be a non-empty string array`)
+  if (typeof r.reason !== 'string') throw new Error(`rules[${i}].reason must be a string`)
+  let untilMs: number | null = null
+  if (r.until !== undefined) {
+    untilMs = typeof r.until === 'string' ? Date.parse(r.until) : Number.NaN
+    if (!Number.isFinite(untilMs)) throw new Error(`rules[${i}].until must be an ISO date`)
+  }
+  return { ticket: r.ticket, pathPrefixes: prefixes, reason: r.reason, untilMs }
+}
+
+/** Read + validate the deferral rules file (whole-file: one bad rule makes the file malformed). */
+export function readP0DeferRules(stateDir: string): P0DeferRules {
+  let text: string
+  try {
+    text = readFileSync(p0DeferPath(stateDir), 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { kind: 'absent' }
+    return { kind: 'malformed', error: `unreadable: ${message(err)}` }
+  }
+  try {
+    const doc = JSON.parse(text) as { rules?: unknown }
+    if (!doc || typeof doc !== 'object' || !Array.isArray(doc.rules))
+      throw new Error('top level must be { "rules": [...] }')
+    return { kind: 'loaded', rules: doc.rules.map(parseDeferRule) }
+  } catch (err) {
+    return { kind: 'malformed', error: message(err) }
+  }
+}
+
+const repoRelative = (file: string): string => file.replace(/^(?:\.\/)+/, '')
+
+/** The first live (unexpired) rule whose prefix covers `file`, or null. */
+export function matchP0DeferRule(
+  rules: readonly P0DeferRule[],
+  file: string,
+  nowMs: number,
+): P0DeferRule | null {
+  const rel = repoRelative(file)
+  for (const r of rules) {
+    if (r.untilMs !== null && r.untilMs <= nowMs) continue
+    if (r.pathPrefixes.some(p => rel.startsWith(repoRelative(p)))) return r
+  }
+  return null
+}
+
+/** Withhold auto-own for a P0 under a structural ticket: ledger once per id + ticket, print every pass. */
+function deferOne(
+  f: P0Finding,
+  rule: P0DeferRule,
+  prior: FoldedDeferral | undefined,
+  { stateDir, say }: { stateDir: string; say: (m: string) => void },
+): P0DispatchOutcome {
+  if (prior?.ticket !== rule.ticket)
+    appendLedger(ledgerPath(stateDir), [
+      { kind: 'p0_deferred', id: f.id, ticket: rule.ticket, reason: rule.reason, ts: nowIso() },
+    ])
+  const line = `POST_MERGE_P0_DEFERRED id=${f.id} ticket=${rule.ticket} file=${f.file}`
+  appendP0Log(stateDir, line)
+  say(line)
+  return {
+    id: f.id,
+    stream: p0Stream(f.id),
+    status: 'deferred',
+    reason: `${rule.ticket}: ${rule.reason}`,
+  }
+}
+
 /** Dispatch one fix-forward worker per still-open P0 in `findings` (sequential; per-finding failures are ledgered). */
 export async function dispatchOpenP0s(
   { repo, stateDir, findings }: { repo: string; stateDir: string; findings: readonly P0Finding[] },
@@ -377,10 +474,22 @@ export async function dispatchOpenP0s(
     pollMs: deps.pollMs ?? P0_START_POLL_MS,
     say: deps.say ?? ((m: string) => process.stdout.write(`${m}\n`)),
   }
+  const defer = readP0DeferRules(stateDir)
+  if (defer.kind === 'malformed')
+    full.say(
+      `POST_MERGE_P0_DEFER_RULES_INVALID file=${p0DeferPath(stateDir)} error=${oneLine(defer.error)} ` +
+        '(ignoring all deferral rules; every open P0 is dispatched)',
+    )
+  const rules = defer.kind === 'loaded' ? defer.rules : []
   const out: P0DispatchOutcome[] = []
   for (const f of findings) {
     const folded = foldLedger(readLedger(ledgerPath(stateDir)).records)
     if (!folded.findings.some(x => x.id === f.id && isOpenP0(x))) continue
+    const rule = matchP0DeferRule(rules, f.file, Date.now())
+    if (rule) {
+      out.push(deferOne(f, rule, folded.deferrals.get(f.id), { stateDir, say: full.say }))
+      continue
+    }
     out.push(await dispatchOne(f, folded.owners.get(f.id), { repo, stateDir, deps: full, env }))
   }
   return out
@@ -482,9 +591,11 @@ export interface P0Status {
   branch: string | null
   ageSec: number
   owner: string | null
-  claim: 'unclaimed' | 'claimed' | 'live' | 'dead' | 'unowned'
+  claim: 'unclaimed' | 'claimed' | 'live' | 'dead' | 'unowned' | 'deferred'
   pid: number | null
   lastDispatchError: { reason: string; ts: string } | null
+  /** Structural ticket the P0 is deferred under (latest p0_deferred not superseded by a claim), else null. */
+  deferredTicket: string | null
 }
 
 /** Per open P0: age, owner stream, claim state, last dispatch error (merge-queue-daemon --status). */
@@ -492,18 +603,21 @@ export function collectP0Status(
   stateDir: string,
   { isAlive = pidAlive, now = Date.now() }: { isAlive?: IsAlive; now?: number } = {},
 ): P0Status[] {
-  const { findings, owners } = foldLedger(readLedger(ledgerPath(stateDir)).records)
+  const { findings, owners, deferrals } = foldLedger(readLedger(ledgerPath(stateDir)).records)
   return findings.filter(isOpenP0).map(f => {
     const o = owners.get(f.id)
-    const claim: P0Status['claim'] = !o
-      ? 'unclaimed'
-      : o.state === 'error'
-        ? 'unowned'
-        : o.pid !== null && isAlive(o.pid)
-          ? o.state === 'dispatched'
-            ? 'live'
-            : 'claimed'
-          : 'dead'
+    const deferred = deferrals.get(f.id)
+    const claim: P0Status['claim'] = deferred
+      ? 'deferred'
+      : !o
+        ? 'unclaimed'
+        : o.state === 'error'
+          ? 'unowned'
+          : o.pid !== null && isAlive(o.pid)
+            ? o.state === 'dispatched'
+              ? 'live'
+              : 'claimed'
+            : 'dead'
     return {
       id: f.id,
       ruleId: f.ruleId,
@@ -515,6 +629,7 @@ export function collectP0Status(
       claim,
       pid: o?.pid ?? null,
       lastDispatchError: o?.lastError ?? null,
+      deferredTicket: deferred?.ticket ?? null,
     }
   })
 }
@@ -525,6 +640,7 @@ export function p0StatusLines(rows: readonly P0Status[]): string[] {
   return rows.map(
     p =>
       `  post_merge_p0:       ${p.id} ${p.file}:${p.line ?? '-'} age=${Math.round(p.ageSec / 60)}m ` +
-      `owner=${p.owner ?? '-'} claim=${p.claim}${p.lastDispatchError ? ` last_error=${p.lastDispatchError.reason}` : ''}`,
+      `owner=${p.owner ?? '-'} claim=${p.claim}${p.deferredTicket ? ` ticket=${p.deferredTicket}` : ''}` +
+      `${p.lastDispatchError ? ` last_error=${p.lastDispatchError.reason}` : ''}`,
   )
 }

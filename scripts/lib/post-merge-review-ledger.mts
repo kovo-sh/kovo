@@ -19,6 +19,8 @@
  *   p0_claimed        { id, stream, pid, reclaim }    (exclusive fix-forward claim, before the dispatcher spawns)
  *   p0_dispatched     { id, stream, pid, log }        (dispatcher printed its start marker; pid owns the claim)
  *   p0_dispatch_error { id, stream, reason }          (brief lint, dispatcher exit, spawn error: P0 left unowned)
+ *   p0_deferred       { id, ticket, reason }          (file under a post-merge-p0-defer.json rule: not claimed, the
+ *                                                     finding stays open; a later p0_claimed supersedes it)
  * `foldLedger()` folds the events into current state; a started review without done/error is reported `pending`.
  * `recordOrphanedReviews()` (every reader: `--status`, `--replay-errors`) ledgers each orphaned start once as a
  * `review_error { errorClass: 'review_orphaned' }`, so a silently killed review child is a replayable error.
@@ -115,13 +117,23 @@ export type P0OwnerRecord =
   | { kind: 'p0_claimed'; id: string; stream: string; pid: number; reclaim: boolean; ts: string }
   | { kind: 'p0_dispatched'; id: string; stream: string; pid: number; log: string; ts: string }
   | { kind: 'p0_dispatch_error'; id: string; stream: string; reason: string; ts: string }
+/** Auto-own withheld: the finding's file is under a structural ticket's deferral rule (it stays open). */
+export interface P0DeferredRecord {
+  kind: 'p0_deferred'
+  id: string
+  ticket: string
+  reason: string
+  ts: string
+}
 export type LedgerRecord =
   | FindingRecord
   | CloseRecord
   | ReviewEventRecord
   | ReviewSkippedRecord
   | P0OwnerRecord
-const isOwnerRecord = (r: LedgerRecord): r is P0OwnerRecord => r.kind.startsWith('p0_')
+  | P0DeferredRecord
+const isOwnerRecord = (r: LedgerRecord): r is P0OwnerRecord =>
+  r.kind === 'p0_claimed' || r.kind === 'p0_dispatched' || r.kind === 'p0_dispatch_error'
 
 /**
  * Gate state dir: KOVO_GATE_STATE_DIR, else ~/.config/kovo -- never KOVO_STATE_DIR, the same precedence the ledger
@@ -233,17 +245,30 @@ function foldOwner(owners: Map<string, FoldedOwner>, r: P0OwnerRecord): void {
   owners.set(r.id, cur)
 }
 
-/** Fold the event log into the current state of every finding, review and P0 owner. */
+/** Current deferral of one P0 (latest p0_deferred not superseded by a later p0_claimed). */
+export interface FoldedDeferral {
+  ticket: string
+  reason: string
+  ts: string
+}
+
+/** Fold the event log into the current state of every finding, review, P0 owner and P0 deferral. */
 export function foldLedger(records: readonly LedgerRecord[]): {
   findings: FoldedFinding[]
   reviews: FoldedReview[]
   owners: Map<string, FoldedOwner>
+  deferrals: Map<string, FoldedDeferral>
 } {
   const findings = new Map<string, FoldedFinding>()
   const reviews = new Map<string, FoldedReview>()
   const owners = new Map<string, FoldedOwner>()
+  const deferrals = new Map<string, FoldedDeferral>()
   for (const r of records) {
-    if (isOwnerRecord(r)) foldOwner(owners, r)
+    if (isOwnerRecord(r)) {
+      foldOwner(owners, r)
+      if (r.kind === 'p0_claimed') deferrals.delete(r.id)
+    } else if (r.kind === 'p0_deferred')
+      deferrals.set(r.id, { ticket: r.ticket, reason: r.reason, ts: r.ts })
     else if (r.kind === 'finding') {
       const prev = findings.get(r.id)
       if (!prev || prev.status !== 'closed') findings.set(r.id, { ...r })
@@ -276,7 +301,7 @@ export function foldLedger(records: readonly LedgerRecord[]): {
       reviews.set(r.reviewId, cur)
     }
   }
-  return { findings: [...findings.values()], reviews: [...reviews.values()], owners }
+  return { findings: [...findings.values()], reviews: [...reviews.values()], owners, deferrals }
 }
 
 /** Consecutive newest review outcomes that are all `review_error` before the alarm fires. */
