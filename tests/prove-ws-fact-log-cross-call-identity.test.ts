@@ -43,6 +43,7 @@ function wsResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
+    requestHeaders: { ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) },
     connected: true,
     upgradeStatus: 101,
     upgradeHeaders: {},

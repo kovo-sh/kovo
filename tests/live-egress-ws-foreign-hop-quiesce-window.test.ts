@@ -45,6 +45,7 @@ function result(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
+    requestHeaders: { ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) },
     connected: true,
     upgradeStatus: 101,
     upgradeHeaders: {},
@@ -61,7 +62,14 @@ function result(req: BrokerWebsocketRequest): BrokerWebsocketResult {
   }
 }
 
-function siblingTransport(factLog: HostFactLog, step: BrokerStep) {
+interface SiblingPlan {
+  readonly persona: string | null
+  readonly headers: Readonly<Record<string, string>>
+}
+
+const ANON_PLAN: SiblingPlan = { persona: null, headers: { 'x-ref': `r-${SECRET}` } }
+
+function siblingTransport(factLog: HostFactLog, step: BrokerStep, plan: SiblingPlan = ANON_PLAN) {
   const egress = {
     host: {
       broker: { executeWebSocket: step },
@@ -70,7 +78,13 @@ function siblingTransport(factLog: HostFactLog, step: BrokerStep) {
     },
     run: { id: 'run-ws-sibling', scopeRevision: 1 },
     assignmentId: 'asg-sibling',
-    grant: { origin: ORIGIN, tier: 2, personas: new Map(), canRead: () => true, audit: () => {} },
+    grant: {
+      origin: ORIGIN,
+      tier: 2,
+      personas: new Map([['alice', { tenantRef: 't1', privilege: 'member' }]]),
+      canRead: () => true,
+      audit: () => {},
+    },
     secrets: [{ value: SECRET, placeholder: '[redacted]' }],
     metrics: { terminationReason: 'completed', probesSent: 0 },
     recordedExchanges: [],
@@ -84,12 +98,12 @@ function siblingTransport(factLog: HostFactLog, step: BrokerStep) {
   assert.ok(transport)
   return (id: string) =>
     transport(
-      null,
+      plan.persona,
       {
         origin: ORIGIN,
         pathAndQuery: '/ws/objects',
         originHeader: ORIGIN,
-        headers: { 'x-ref': `r-${SECRET}` },
+        headers: { ...plan.headers },
       },
       { kind: 'hop_lease' },
       id,
@@ -180,6 +194,39 @@ describe('live-egress kovo.ws hops bound by dispatch order', () => {
       w.kind === 'run_window' && originQuiesceReject(w.proof, 'write'),
       'foreign_mutations_in_window',
     )
+  })
+
+  test('the fact records the upgrade headers the broker put on the wire, never the planned request', async () => {
+    const log = new HostFactLog()
+    const received: BrokerWebsocketRequest[] = []
+    // The broker double injects the persona's host-owned credential (redacted in its result), as the real broker does.
+    const send = siblingTransport(
+      log,
+      async req => {
+        received.push(req)
+        req.onQuiesceAdmitted?.()
+        const res = result(req)
+        return req.persona
+          ? { ...res, requestHeaders: { ...res.requestHeaders, cookie: '[REDACTED]' } }
+          : res
+      },
+      { persona: 'alice', headers: { cookie: 'sid=planned-by-script', 'x-ref': 'r-wire' } },
+    )
+    await send('run-ws-sibling:ws:6')
+    assert.equal(
+      received[0]?.headers?.['cookie'],
+      undefined,
+      'the egress drops persona-owned headers',
+    )
+    const fact = log.getExchange('run-ws-sibling:ws:6')
+    assert.equal(
+      fact?.requestHeaders?.['cookie'],
+      '[REDACTED]',
+      'the wire credential, not the planned one',
+    )
+    assert.equal(fact?.requestHeaders?.['x-ref'], 'r-wire')
+    assert.equal(fact?.actorTenant, 't1')
+    assert.ok(!JSON.stringify(fact).includes('planned-by-script'))
   })
 
   test('an admitted sibling WS conversation still in flight at mint time counts', async () => {

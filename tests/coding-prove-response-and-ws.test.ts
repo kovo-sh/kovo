@@ -282,6 +282,10 @@ function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest
           pathAndQuery: req.pathAndQuery,
           personaHandle: persona,
           originHeader: req.originHeader ?? null,
+          requestHeaders: {
+            ...req.headers,
+            ...(req.originHeader ? { origin: req.originHeader } : {}),
+          },
           connected: true,
           upgradeStatus: 101,
           upgradeHeaders: {},

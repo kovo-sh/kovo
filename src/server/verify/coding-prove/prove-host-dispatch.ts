@@ -524,13 +524,14 @@ function recordWebsocketExchange(
     pathAndQuery: req.pathAndQuery,
     query: queryRecordOf(url),
     rawRequestUrl: input.url,
-    // The script's upgrade headers (handles unresolved) and the headers the host put on the wire (handles resolved).
+    // The script's upgrade headers (handles unresolved) and the headers the broker put on the wire (handles resolved,
+    // persona credentials redacted): never the planned request, which the egress and broker rewrite.
     rawRequestHeaders: wsUpgradeRequestHeaders({
       headers: Object.fromEntries(rawHeaders),
       ...(req.originHeader ? { originHeader: req.originHeader } : {}),
     }),
     rawRequestBody: sent || undefined,
-    requestHeaders: wsUpgradeRequestHeaders(req),
+    requestHeaders: res.requestHeaders,
     requestBody: sent || undefined,
     requestJson: encodeWsFramesJson(sentFrames),
     status,

@@ -3,9 +3,11 @@
  * and the live egress (the run fact log). The broker's one-shot WebSocket wire has no recording transport (unlike
  * `kovo.http`, whose hops the run transport stamps with a fact-log id), so the egress records the conversation here:
  *
- * - **Full request.** The upgrade request view is the pinned same-origin `Origin` plus every caller header the planner
- *   put on the wire (handles resolved), so the tenancy kernel's anti-reflection / handle-redemption checks see every
- *   request part the probe carried ({@link wsUpgradeRequestHeaders}).
+ * - **Wire request.** The upgrade request view is the header set the broker actually put on the wire
+ *   (`BrokerWebsocketResult.requestHeaders`: canonicalized caller headers with handles resolved, the pinned `Origin`,
+ *   redacted persona credentials), never the planned request, whose persona-owned headers the egress drops and whose
+ *   caller headers the broker re-canonicalizes; the tenancy kernel's anti-reflection / handle-redemption checks see
+ *   exactly the request parts the probe carried.
  * - **Dispatch order.** The conversation opens a `WS` dispatch on the run's origin dispatch ledger BEFORE the broker call,
  *   is admitted by the broker's origin quiesce barrier hook, closes on its recorded fact and always settles, exactly as
  *   the broker barrier gates it (a mutating `WS` hop). A sibling conversation admitted inside a proof window therefore
@@ -29,7 +31,10 @@ export const WS_EXCHANGE_METHOD = 'WS'
 /** Host-stamped fact-log id header; on a WS upgrade response it is target-authored and dropped. */
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 
-/** The upgrade request headers a `kovo.ws` conversation put on the wire: the caller headers plus the pinned `Origin`. */
+/**
+ * A `kovo.ws` conversation's planned upgrade headers (the caller headers plus the pinned `Origin`): the script-facing
+ * raw view only. The recorded wire view is the broker's `BrokerWebsocketResult.requestHeaders`.
+ */
 export function wsUpgradeRequestHeaders(
   req: Pick<BrokerWebsocketRequest, 'headers' | 'originHeader'>,
 ): Record<string, string> {
@@ -78,7 +83,7 @@ export async function sendRecordedWsConversation(
   try {
     const sentAtMs = Date.now()
     const res = await send({ ...req, onQuiesceAdmitted: dispatch.admitted })
-    const fact = factLog.recordExchange(wsFactInput(custody, req, res, sentAtMs))
+    const fact = factLog.recordExchange(wsFactInput(custody, res, sentAtMs))
     if (dispatch.recorded(fact) === 'recorded_unadmitted') custody.onRecordedUnadmitted(fact)
     return res
   } finally {
@@ -88,7 +93,6 @@ export async function sendRecordedWsConversation(
 
 function wsFactInput(
   c: WsConversationCustody,
-  req: BrokerWebsocketRequest,
   res: BrokerWebsocketResult,
   sentAtMs: number,
 ): Parameters<HostFactLog['recordExchange']>[0] {
@@ -104,7 +108,7 @@ function wsFactInput(
     pathAndQuery: res.pathAndQuery,
     // No upgrade status is unknown (the dial may still have committed): never a recorded `0`.
     status: res.upgradeStatus !== null && res.upgradeStatus > 0 ? res.upgradeStatus : null,
-    requestHeaders: cleanAll(wsUpgradeRequestHeaders(req)),
+    requestHeaders: cleanAll(res.requestHeaders),
     rawRequestBody: c.clean(joinWsFrameTexts(wsFrameTexts(res, 'sent'))),
     responseHeaders: cleanAll(wsUpgradeResponseHeaders(res)),
     rawResponseBody: c.clean(joinWsFrameTexts(wsFrameTexts(res, 'received'))),

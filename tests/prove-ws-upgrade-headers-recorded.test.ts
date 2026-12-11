@@ -1,5 +1,5 @@
 /**
- * A `kovo.ws` round exchange records the upgrade headers the host actually sent (handles resolved), so the tenancy
+ * A `kovo.ws` round exchange records the upgrade headers the broker actually put on the wire (handles resolved), so the tenancy
  * kernel's anti-reflection / handle-redemption checks see every request part the probe carried. Before the fix the
  * round view stored `requestHeaders: {}` while the planner put the script's headers on the wire, so a value the
  * attacker echoed through an upgrade header was invisible to `hasReflectionInRequest`.
@@ -33,6 +33,7 @@ function echoResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
+    requestHeaders: { ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) },
     connected: true,
     upgradeStatus: 101,
     upgradeHeaders: {},
@@ -58,7 +59,7 @@ function kernelFact(ex: RecordedProveExchange) {
   return fact
 }
 
-function proofRound() {
+function proofRound(broker: (req: BrokerWebsocketRequest) => BrokerWebsocketResult = echoResult) {
   const sent: BrokerWebsocketRequest[] = []
   const core = buildProveHostCore({
     ...proveHostTestPorts(),
@@ -68,7 +69,7 @@ function proofRound() {
     personas: [{ id: 'bob', tenant: 't2', role: 'member', authenticated: true }],
     sendWebsocket: {
       kind: 'bound',
-      send: async (_persona, req) => (sent.push(req), echoResult(req)),
+      send: async (_persona, req) => (sent.push(req), broker(req)),
     },
   })
   const { state } = openRoundSandbox(
@@ -107,6 +108,34 @@ describe('kovo.ws round exchanges keep the sent upgrade headers', () => {
     assert.equal(probe.requestHeaders['origin'], ORIGIN, 'the pinned same-origin Origin header')
     assert.equal(toTenancyExchange(probe).requestHeaders?.['x-client-ref'], SENT_REF)
     assert.equal(hasReflectionInRequest(kernelFact(probe), SENT_REF), true)
+  })
+
+  test('the recorded request is the broker wire view: a planned header the broker dropped is not recorded', async () => {
+    const { core, state } = proofRound(req => {
+      const res = echoResult(req)
+      const { 'x-client-ref': _dropped, ...wire } = res.requestHeaders
+      return { ...res, requestHeaders: { ...wire, cookie: '[REDACTED]' } }
+    })
+    await runProveWebsocket(
+      core,
+      [
+        {
+          url: '/ws/objects',
+          persona: 'bob',
+          headers: { 'x-client-ref': SENT_REF },
+          role: 'probe',
+        },
+      ],
+      state,
+    )
+    const probe = state.exchanges[0]!
+    assert.equal(probe.requestHeaders['x-client-ref'], undefined, 'never the planned request')
+    assert.equal(
+      probe.requestHeaders['cookie'],
+      '[REDACTED]',
+      'the broker-injected persona credential',
+    )
+    assert.equal(probe.rawRequestHeaders['x-client-ref'], SENT_REF, 'the script view keeps it')
   })
 
   test('clean twin: a value the probe never sent is not a reflection', async () => {

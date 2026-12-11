@@ -75,6 +75,7 @@ async function recordWsConversation(log: HostFactLog, ex: RecordedProveExchange)
       pathAndQuery: sent.pathAndQuery,
       personaHandle: null,
       originHeader: ORIGIN,
+      requestHeaders: { origin: ORIGIN },
       connected: true,
       upgradeStatus: 101,
       upgradeHeaders: {},
