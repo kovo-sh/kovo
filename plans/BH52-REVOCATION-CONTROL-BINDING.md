@@ -49,6 +49,19 @@
   `bh52-spu-graphql-same-op-clean-denial-tp` (the session is refused on the terminal operation itself) confirms on both.
 - The reviewer accepted both residuals below as follow-up tickets; the opaque-opId one has priority.
 
+## R3-05 review round 3 (claude-opus-5-5, fresh session): APPROVE
+
+- Both kernel edits only add conjuncts: `e.after.seq < replay.seq` in `revocationEffectWitnessed`, and
+  `protocolOperationsAgree` in `sameOperation`. Every accept site (`allDeniedFor` inside `nonSelfOwnedElevation`,
+  and `splitOp` inside `secReplaysRevoked`) only tightens.
+- Rule A narrowing lifts a veto only when no denied control of the terminal operation remains (no terminal control,
+  no primary denial). Rule C then cannot accept (both proofs need a denied control in that set), so only the
+  foreign-data early return is reachable. That matches the existing REST behaviour for off-path controls.
+- Reviewer bypass pin `r305-bh52-review3-spu-server-action-mint-path-other-action-denial-fp` covers the Next-Action leg
+  of `sameOperation`. The refused control is another server action on the mint's `POST` path, with an identical body.
+  The case confirms with the pre-fix guard and rejects after the fix. Clean twin:
+  `bh52-review3-spu-server-action-mint-action-denied-elevation-tp` (the session is refused on the mint's own action) confirms.
+
 ## Residuals (out of lease; follow-up streams)
 
 - **Opaque operation keys agree (shared primitive).** Every GraphQL document past the decoder bound decodes to the same
