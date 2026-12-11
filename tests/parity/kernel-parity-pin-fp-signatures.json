@@ -294,7 +294,9 @@
     "v10-kern-enum-role-no-escalation-fp"
   ],
   "intra_tenant_rbac_bfla/graphql_null_delete_unproven": [
-    "v10-w7-org-delete-graphql-error-null-fp"
+    "v10-w7-org-delete-graphql-error-null-fp",
+    "bh53-r2-gql-nested-subject-sibling-readback-fp",
+    "bh53-r2-gql-variable-mention-sibling-readback-fp"
   ],
   "intra_tenant_rbac_bfla/intervening_role_mutation": [
     "mk-c4a-rbac-303-intervening-delete-fp"
@@ -1065,5 +1067,12 @@
   ],
   "claims/confirmation": [
     "r305-k3-prose-only-sqli-search-miss-body-diff-fp"
+  ],
+  "intra_tenant_rbac_bfla/missing_readback_field": [
+    "bh53-rbac-delete-sibling-readback-fp",
+    "bh53-review-slug-leaf-sibling-readback-fp",
+    "bh53-review-short-leaf-parent-hint-fp",
+    "bh53-review-query-mention-sibling-readback-fp",
+    "bh53-r2-case-folded-sibling-id-readback-fp"
   ]
 }

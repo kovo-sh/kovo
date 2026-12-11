@@ -755,6 +755,65 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
     },
     seq: { org_del_priv: 1, before: 2, anon_between: 3, prb: 4, owner_303_delete: 5, after: 6 },
   },
+  // BH53: owner before/after readbacks of sibling mem_43 never prove the member probe's delete of mem_42.
+  'bh53-rbac-delete-sibling-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/org-a/members/mem_42',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  // BH53 R3-05 review bypasses: slug leaf sibling, 1-char leaf (parent-id hint), target id only in the query.
+  'bh53-review-slug-leaf-sibling-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/acme/members/alice',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  'bh53-review-short-leaf-parent-hint-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/:id/members/:id',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  'bh53-review-query-mention-sibling-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/org-a/members/mem_42',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  // BH53 R3-05 re-review bypasses: GraphQL nested / filter-only subject, case-folded sibling id.
+  'bh53-r2-gql-nested-subject-sibling-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'POST /graphql#gql:mutation:removeMember',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  'bh53-r2-case-folded-sibling-id-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/org-a/members/mbr_Q7xK',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  'bh53-r2-gql-variable-mention-sibling-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'POST /graphql#gql:mutation:removeMember',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
   'v10-kern-enum-role-no-escalation-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
     premise: {
