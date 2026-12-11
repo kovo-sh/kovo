@@ -24,6 +24,7 @@ import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { createProveHostKernel } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import { agentProofAttribution } from '../../verify/inline/exec-verify-finding-identity.ts'
+import { resolveConfirmedOpId } from '../../verify/confirmed-finding-identity.ts'
 
 /** One host-confirmed prove receipt, as the seam kernel port hands it over (host facts only, no worker prose). */
 export interface HostConfirmedProofReceipt {
@@ -159,11 +160,14 @@ function persistHostConfirmedReceipt(
     remediation: attribution.remediation,
     recheckInstructions: copy.recheck,
   })
+  // Host-stamped operation identity (shared decoder): distinct operations on one multiplexed URL never collapse.
+  const opId = resolveConfirmedOpId({ endpoint: target.operation.operationKey })
   return deps.sink.confirm({
     kind: 'kernel',
     origin,
     method,
     path: pathAndQuery,
+    ...(opId ? { opId } : {}),
     vulnClass: r.vulnClass,
     sourceOrigins: [...new Set([origin, ...recorded.map(f => f.origin)])],
     receipt,

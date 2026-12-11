@@ -416,3 +416,32 @@ test('every final seam verdict emits one structured verify_result event (codes +
   )
   assert.equal(forged.reasonCode, 'evidence_not_in_fact_log')
 })
+
+test('a host-confirmed multiplexed operation carries its host-stamped protocol opId to the sink; REST omits it', async t => {
+  stubHost(t, confirmed('cross_tenant_read'))
+  const h = harness({ record: false })
+  const gql = (exchangeId: string, field: string) =>
+    h.factLog.recordExchange({
+      exchangeId,
+      origin,
+      method: 'POST',
+      pathAndQuery: '/graphql',
+      status: 200,
+      actor: 'alice',
+      requestHeaders: { 'content-type': 'application/json' },
+      rawRequestBody: JSON.stringify({ query: `query { ${field}(id: "p1") { id } }` }),
+    })
+  gql('r1-control', 'project')
+  gql('r1-probe', 'project')
+  gql('r2-control', 'project')
+  gql('r2-probe', 'project')
+  const out = await h.kernel.runProofScript(proof('cross_tenant_read'))
+  assert.equal(out.confirmed, true)
+  assert.equal(h.confirms[0]!.opId, 'gql:query:project')
+  assert.equal(h.confirms[0]!.path, '/graphql')
+
+  // Clean twin: the REST harness never invents an opId (REST fingerprints stay byte-identical).
+  const rest = harness()
+  await rest.kernel.runProofScript(proof('cross_tenant_read'))
+  assert.equal(rest.confirms[0]!.opId, undefined)
+})
