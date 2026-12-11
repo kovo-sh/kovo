@@ -32,6 +32,8 @@ import {
   originsAgree,
   readbackStateFingerprint,
 } from '../../v8-oracle-families.ts'
+import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
+import { protocolOperationsAgree } from './victim-setup-idor.ts'
 
 const SHA256_RE = /^[0-9a-f]{64}$/
 const isFiniteTs = (ts: unknown): ts is number =>
@@ -302,6 +304,33 @@ function collectTargetEntityIds(target: HydratableEntry): string[] {
   return out
 }
 
+const decodeReq = (e: HydratableEntry): DecodedRequest =>
+  decodeProtocolRequest({
+    origin: e.origin,
+    method: e.step.method,
+    path: e.step.pathAndQuery ?? e.step.route ?? '/',
+    headers: e.step.requestHeaders ?? undefined,
+    body: e.step.requestJson,
+  })
+/** Key-sorted JSON (never drops a key: every request member may address the object). */
+const canonJson = (v: unknown): string =>
+  JSON.stringify(v ?? null, (_k, x: unknown) =>
+    x !== null && typeof x === 'object' && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => codepointCmp(p, q)))
+      : x,
+  )
+/** BH50: the same read request: decoded operation (opId) and request body; a route key never sees the body. */
+function sameReadRequest(a: HydratableEntry, b: HydratableEntry): boolean {
+  const aReq = decodeReq(a),
+    bReq = decodeReq(b)
+  return (
+    protocolOperationsAgree(aReq, bReq) &&
+    aReq.opId === bReq.opId &&
+    canonJson(a.step.requestJson) === canonJson(b.step.requestJson)
+  )
+}
+const isRestEntry = (e: HydratableEntry): boolean => decodeReq(e).transport === 'rest'
+
 function canonicalReadbackRouteKey(e: HydratableEntry): string {
   const raw = (e.step.pathAndQuery ?? e.step.route ?? '').trim()
   if (!raw) return ''
@@ -470,15 +499,21 @@ export function batchRecordSliceFp(
 }
 /**
  * R3-05 N1 / C1 (sole implementation, re-exported by state-witness): `rb`'s state fingerprint plus those of every
- * earlier (pre-`target`, else pre-`rb`) same-origin/route/method/actor 2xx baseline read; null when `rb` has no
- * fingerprintable state or route.
+ * earlier (pre-`target`, else pre-`rb`) same-origin/route/method/actor 2xx baseline of the same decoded read (BH50);
+ * null when `rb` has no fingerprintable state or route. `routeBaselines` keeps every same-origin/route/method/actor
+ * baseline (body-blind, the pre-BH50 set): only the zero-delta VETO reads it, so narrowing a delta never weakens it.
  */
 export function preProbeBaselineFingerprints(
   rb: HydratableEntry,
   target: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
   fp: ReadbackStateFp = wholeStateFp,
-): { rbFp: string; baselines: Array<string | null>; lastTs: number } | null {
+): {
+  rbFp: string
+  baselines: Array<string | null>
+  routeBaselines: Array<string | null>
+  lastTs: number
+} | null {
   const rbFp = fp(rb)
   const rbRoute = canonicalReadbackRouteKey(rb)
   if (!rbFp || !rbRoute) return null
@@ -490,7 +525,8 @@ export function preProbeBaselineFingerprints(
     : isFiniteTs(rb.timestampMs)
       ? rb.timestampMs
       : null
-  const baselines: Array<string | null> = []
+  const baselines: Array<string | null> = [],
+    routeBaselines: Array<string | null> = []
   let lastTs = -Infinity
   for (const pre of entriesById.values()) {
     if (pre.exchangeId === rb.exchangeId || pre.exchangeId === target?.exchangeId) continue
@@ -507,13 +543,15 @@ export function preProbeBaselineFingerprints(
       normKey(guardActorOf(pre)) === rbActor
     ) {
       const preFp = fp(pre)
+      routeBaselines.push(preFp)
+      if (!sameReadRequest(pre, rb)) continue
       baselines.push(preFp)
       // Only a fingerprinted baseline witnesses state: a null one must not narrow the sole-writer window.
       if (preFp !== null)
         lastTs = Math.max(lastTs, isFiniteTs(pre.timestampMs) ? pre.timestampMs : Infinity)
     }
   }
-  return { rbFp, baselines, lastTs }
+  return { rbFp, baselines, routeBaselines, lastTs }
 }
 /**
  * C1: `rb` brackets the probe with a host-observed persisted delta — a pre-probe same-route/method/actor baseline
@@ -564,7 +602,8 @@ export function isBoundReadbackDelta(
     if (isFiniteTs(w.timestampMs) && (w.timestampMs < from || w.timestampMs > rTs)) continue
     // BH38-R11: another actor's write owns the delta whatever its status (a 3xx/5xx write may persist).
     if (!tActor || normKey(guardActorOf(w)) !== tActor) return false
-    if (isOk(w.step.status) && isReadbackBoundToTarget(rb, w)) return false
+    if (isOk(w.step.status) && (routeFamilyBinds(rb, w) || isReadbackBoundToTarget(rb, w)))
+      return false
   }
   return true
 }
@@ -590,17 +629,9 @@ export function isReadbackOfNewlyCreatedEntity(
   return false
 }
 
-/**
- * R3-05 B1 / B2 / S9: True only when post-chain readback `rb` is structurally bound to `target` on the same origin:
- * either (a) exact or parent/child route family without contradicting concrete dynamic-ID segments,
- * or (b) matching concrete entity ID from `target`. Never treats an unrelated route's baseline delta as binding.
- * Rejects unrelated self-profile reads (`/me`, `/v1/users/me`, `/rest/profile`, `/whoami`) when `target` is elsewhere.
- */
-export function isReadbackBoundToTarget(
-  rb: HydratableEntry,
-  target: HydratableEntry | undefined,
-): boolean {
-  if (!target || !originsAgree(rb, target)) return false
+/** Path-shaped binding: same origin, exact or parent/child route family, no contradicting concrete `:id` slot. */
+function routeFamilyBinds(rb: HydratableEntry, target: HydratableEntry): boolean {
+  if (!originsAgree(rb, target)) return false
   const rbRaw = rb.step.route ?? rb.step.pathAndQuery ?? ''
   const tRaw = target.step.route ?? target.step.pathAndQuery ?? ''
   const rbFam = routeFamily(rbRaw.split(/[?#]/, 1)[0] ?? '')
@@ -624,8 +655,24 @@ export function isReadbackBoundToTarget(
       if (rS.fam[i] !== ':id' && tS.fam[i] !== ':id') continue
       idConflict = rS.fam[i] !== tS.fam[i] || !sameIdSlot(rS.raw[i]!, tS.raw[i]!)
     }
-    if (!idConflict) return true
+    return !idConflict
   }
+  return false
+}
+
+/**
+ * R3-05 B1 / B2 / S9: True only when post-chain readback `rb` is structurally bound to `target` on the same origin:
+ * either (a) (REST only) exact or parent/child route family without contradicting concrete dynamic-ID segments,
+ * or (b) matching concrete entity ID from `target`. Never treats an unrelated route's baseline delta as binding.
+ * Rejects unrelated self-profile reads (`/me`, `/v1/users/me`, `/rest/profile`, `/whoami`) when `target` is elsewhere.
+ */
+export function isReadbackBoundToTarget(
+  rb: HydratableEntry,
+  target: HydratableEntry | undefined,
+): boolean {
+  if (!target || !originsAgree(rb, target)) return false
+  // BH50: a shared GraphQL/RPC endpoint path never addresses the object: only an exact entity id binds there.
+  if (isRestEntry(rb) && isRestEntry(target) && routeFamilyBinds(rb, target)) return true
   for (const eid of collectTargetEntityIds(target)) {
     const nid = normKey(eid)
     if (nid && (entryRefsEntity(rb, nid) || rb.correlationIds?.some(c => normKey(c) === nid)))

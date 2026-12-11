@@ -70,13 +70,8 @@ import type { WorkerBackend } from './runtime/sandbox/worker-backend.ts'
 export { extractResourceRefsFromExchange as extractPersonaResourcesFromExchange } from './store.ts'
 import {
   resolvePhaseRequestBudgets,
-  STRANDED_READY_STOP_REASONS,
-  permanentlyBlockedStepIds,
-  dispatchableReadySteps,
-  evaluateDispatchStop,
   RunOrchestrationStateStore,
   type PhaseRequestBudgets,
-  type DispatchStopReason,
   type AssignmentThroughputMetrics,
   type RunOobDrainSummary,
 } from './orchestration/assignments/exec-dispatch.ts'
@@ -229,13 +224,6 @@ export class Execution extends ExecutionWake {
   protected readonly coordinator = this.runState.mapView('coordinatorTask')
   protected readonly threatModeling = this.runState.mapView('threatModelingTask')
   protected readonly plannerTasks = this.runState.mapView('plannerTask')
-  private readonly plannerDoneRound = this.runState.mapView('plannerDoneRound')
-  protected readonly dryStreakObserved = this.runState.mapView('dryStreakObserved')
-  protected readonly deferredAuditSuspects = this.runState.mapView('deferredAuditSuspects')
-  /** Phase-0 ranked probe plans (probe breadth hint; the endpoint store stays lossless). */
-  protected readonly dispatchFunnels = this.runState.mapView('dispatchFunnel')
-  protected readonly strandedReadyEvents = this.runState.mapView('strandedReadyEvents')
-  protected readonly reinvestigationGuards = this.runState.mapView('reinvestigationGuard')
   protected readonly circuitNotified = this.runState.prefixedSetView('circuitNotified', ':')
   protected readonly runAuthStarted = this.runState.mapView('runAuthStarted')
   protected readonly runAuthInFlight = this.runState.mapView('runAuthInFlight')
@@ -244,8 +232,6 @@ export class Execution extends ExecutionWake {
   protected readonly stateChangeApprovals = new StateChangeApprovalLedger()
   protected readonly burstApprovalInstances = new Map<string, { remaining: number; expiresAt: number }>()
   protected readonly deterministicOnly: boolean
-  /** Host-level default wall-clock (explicit option > `KOVO_MAX_DURATION_MS` > base); per-run readers use `runMaxDurationMs(run)`. */
-  private readonly maxDurationMs: number
   /** C2-B: per-run workload-scaled wall-clock budget, resolved + persisted once (`run.wall_clock_budget`). */
   protected readonly wallClock: RunWallClockBudgets
   protected readonly agenticLaneJobs = this.runState.mapView('agenticLaneJob')
@@ -324,7 +310,6 @@ export class Execution extends ExecutionWake {
     this.storage = storage
     this.deterministicOnly = options.deterministicOnly === true
     this.wallClock = new RunWallClockBudgets({ storage, approvedHostCount: run => this.approvedOriginsSet(run).size, mountedRepoCount: projectId => this.projectReposMount(projectId).mountedRepos.length, event: (id, k, m, d) => this.safeEvent(id, k, m, d) }, options.maxDurationMs, options.requestedMaxDurationMs)
-    this.maxDurationMs = this.wallClock.defaultMs
     this.onCheckpoint = options.onCheckpoint
     if (options.turnTimeouts) this.turnTimeouts = { ...options.turnTimeouts }
     const concOverride = Number(options.workerConcurrencyOverride)
@@ -402,19 +387,10 @@ export class Execution extends ExecutionWake {
       capabilityVaultFor: runId => this.capabilityVaultFor(runId),
     })
     this.reconPlanner = new ExecReconPlanner({
-      ...core, runState: this.runState, maxDurationMs: this.maxDurationMs,
-      runMaxDurationMs: run => this.runMaxDurationMs(run),
-      active: this.active, coordinator: this.coordinator,
-      plannerDoneRound: this.plannerDoneRound,
-      dispatchFunnels: this.dispatchFunnels, detLeadConsumed: this.detLeadConsumed,
+      ...core, runState: this.runState, active: this.active, coordinator: this.coordinator,
       approvedOriginsSet, buildGrant, projectReposMount, completeWorker,
       authorize: job => this.authorize(job),
       currentCoordinator: (runId, task) => this.currentCoordinator(runId, task),
-      baselineFinding: (r, a, rev) => this.baselineFinding(r, a, rev),
-      saveBaselineFinding: (r, a, rev, st, reason, eIds, exId) => this.verifier.saveBaselineFinding(r, a, rev, st, reason, eIds, exId),
-      reinvestigationGuardFor: runId => this.reinvestigationGuardFor(runId),
-      recordDispatchFunnel: (runId, f) => this.recordDispatchFunnel(runId, f),
-      noteStrandedReadySteps: (runId, d) => this.noteStrandedReadySteps(runId, d),
       shouldCoordinatorAnswer: content => this.shouldCoordinatorAnswer(content),
       resetBoardHops: run => this.board.resetBoardHops(run),
       spawnRunTask: (runId, label, fn, opts) => this.spawnRunTask(runId, label, fn, opts),
@@ -610,60 +586,6 @@ export class Execution extends ExecutionWake {
       }
     }, { controller })
     if (!spawned.started) this.threatModeling.delete(run.id)
-  }
-
-  // --- Phase 2: Closed-Loop Investigation & Debounced Stateless Planner ---
-
-  /**
-   * Run-meta emission: the structured dispatch funnel for the whole run, plus the stranded-ready
-   * invariant verdict. `stopReason` comes from the persisted run status so a wall-clock/budget stop
-   * is reported as such (and therefore never counted as a violation).
-   */
-  protected recordDispatchFunnelSummary(runId: string): void {
-    const funnel = this.dispatchFunnels.get(runId)
-    if (!funnel) return
-    let currentRun: Run
-    try { currentRun = this.storage.run(runId) } catch { return }
-    const status = currentRun.status
-    const stopReason: DispatchStopReason = status === 'paused'
-      ? 'run_paused'
-      : status === 'stopped' ? 'run_stopped' : funnel.stopReason
-    const latestSteps = this.storage.listChainSteps(runId)
-    const knownFacts = new Set(this.reconPlanner.pageAll((offset, limit) =>
-      this.storage.listFacts(runId, { includeTainted: true, limit, offset })).map(fact => fact.id))
-    const unavailableOrigins = this.reconPlanner.unavailableOriginsForRun(currentRun)
-    const remainingReady = dispatchableReadySteps(latestSteps, knownFacts, unavailableOrigins).length
-    const dispatched = latestSteps.filter(step => step.assignedWorkerId !== null).length
-    const blocked = permanentlyBlockedStepIds(latestSteps, knownFacts, unavailableOrigins).length
-    const evaluation = evaluateDispatchStop({
-      decision: STRANDED_READY_STOP_REASONS.includes(stopReason) ? 'stop' : 'continue',
-      reason: stopReason,
-      remainingReady,
-      freeSlots: 0,
-      inFlight: latestSteps.filter(step => step.status === 'running').length,
-      budgetExhausted: stopReason === 'budget_exhausted',
-      requestExhausted: stopReason === 'requests_exhausted',
-      wallExhausted: stopReason === 'wallclock_exhausted' || stopReason === 'run_stopped',
-    })
-    const strandedEventsBefore = this.strandedReadyEvents.get(runId) ?? 0
-    if (evaluation.stranded) {
-      this.noteStrandedReadySteps(runId, {
-        roundNo: funnel.roundNo, stopReason, remainingReady, dispatched, planned: funnel.planned,
-      })
-    }
-    const strandedEvents = this.strandedReadyEvents.get(runId) ?? 0
-    try {
-      this.storage.event(
-        runId,
-        'planner.funnel.summary',
-        `Dispatch funnel: planned ${funnel.planned}, enqueued ${funnel.enqueued}, dispatched ${dispatched}, ready ${remainingReady}, blocked ${blocked}, stop ${stopReason}, stranded events ${strandedEvents}.`,
-        {
-          ...funnel, stopReason, remainingReadyAtStop: status === 'running' ? 0 : remainingReady,
-          dispatched, filteredDep: blocked, strandedEvents,
-          stranded: evaluation.stranded || strandedEventsBefore > 0,
-        },
-      )
-    } catch { /* metrics are best-effort */ }
   }
 
   // --- On-Demand / Opt-In Air-Gapped Verified Patch Workflow (§4.6) ---

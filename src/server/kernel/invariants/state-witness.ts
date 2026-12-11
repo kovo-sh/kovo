@@ -30,6 +30,7 @@ import {
   originsAgree,
 } from '../../v8-oracle-families.ts'
 import { hasBracketingBaselineDelta, preProbeBaselineFingerprints } from './crypto-forgery.ts'
+import { decodeEntryRequest, protocolOperationsAgree } from './victim-setup-idor.ts'
 /** Single pre-probe baseline-delta implementation (shared with v8-oracle-hydrate via crypto-forgery). */
 export { hasBracketingBaselineDelta }
 import {
@@ -213,6 +214,16 @@ export function verifyStateTransitionWitness(
       )
       continue
     }
+    // BH50: the ablation is the toHop's own operation (method, non-auth query, decoded op), as in selectAblationControls.
+    if (
+      ab.step.method.toUpperCase() !== pair.to.step.method.toUpperCase() ||
+      canonicalNonAuthQuery(ab.step.pathAndQuery ?? ab.step.route) !==
+        canonicalNonAuthQuery(pair.to.step.pathAndQuery ?? pair.to.step.route) ||
+      !protocolOperationsAgree(decodeEntryRequest(ab), decodeEntryRequest(pair.to), ab, pair.to)
+    ) {
+      diags.push(`${abId}: operation_mismatch (method/query/decoded operation differ from toHop)`)
+      continue
+    }
     if (!labeled) {
       // unlabeled clean-session denial: sound only before Hop i ran or on a host-bound untouched sibling; never 2xx/dirty/mutated
       const before = isFiniteTs(ab.timestampMs) && ab.timestampMs < pair.from.timestampMs!
@@ -253,9 +264,7 @@ export function verifyStateTransitionWitness(
     if (
       !toUsesNewCap &&
       toAuth &&
-      (logicalFallback
-        ? !sameCredIdentity(ab, pair.to)
-        : abRaw !== null && !sameCredIdentity(ab, pair.to))
+      !sameCredIdentity(ab, pair.to) // BH50: no unlabeled exemption; an anon 401 is no principal denial
     )
       return witnessFail(
         `Ablation "${abId}" actor "${abRaw ?? 'anon'}" mismatches toHop actor "${toRawActor}" [actor_mismatch].`,
@@ -355,14 +364,15 @@ export function verifyReadOnlyStateTransitionGuard(
 
 // --- Pre-mutation baseline vs. post-mutation readback -------------------------------------------------------------
 
-/** True when an earlier same-route/method/actor 2xx readback has IDENTICAL normalized state (zero persisted delta). */
+/** True when an earlier same-route/method/actor 2xx readback (any request body) has IDENTICAL normalized state (zero persisted delta). */
 export function isZeroDeltaPostMutationReadback(
   rb: HydratableEntry,
   termEx: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
 ): boolean {
   const b = preProbeBaselineFingerprints(rb, termEx, entriesById)
-  return Boolean(b && b.baselines.includes(b.rbFp))
+  // BH50 review: a veto reads the body-blind route set; a cosmetically re-worded same read still proves zero delta.
+  return Boolean(b && b.routeBaselines.includes(b.rbFp))
 }
 const resourcePathOf = (e: HydratableEntry): string =>
   normalizeGuardPath(e.step.pathAndQuery ?? e.step.route)
@@ -452,7 +462,8 @@ export interface ReadbackEntryLike {
 }
 const ROUTE_PREFIX_SEG_RE =
   /^(?:api|v\d{1,3}(?:[._-]\d{1,3})?(?:[-_]?(?:alpha|beta|rc)\d*)?|rest|public|internal|external|edge|gateway|graphql|scim)$/
-const TENANT_SCOPE_PREFIX_NOUN_RE =
+/** Exact path segment naming a tenant-scope collection; single home for the kernel and composite terminal. */
+export const TENANT_SCOPE_PATH_NOUN_RE =
   /^(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?)$/
 const EXPORT_SEG_RE =
   /^(?:exports?|downloads?|archives?|dumps?|backups?|bundles?|snapshots?|tarballs?|zipballs?)$/
@@ -484,7 +495,7 @@ function resourceRootOf(segs: readonly string[]): string {
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i]!
     if (ROUTE_PREFIX_SEG_RE.test(s)) continue
-    if (TENANT_SCOPE_PREFIX_NOUN_RE.test(s) && i + 2 < segs.length) {
+    if (TENANT_SCOPE_PATH_NOUN_RE.test(s) && i + 2 < segs.length) {
       i += 1
       continue
     }

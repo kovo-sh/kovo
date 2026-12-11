@@ -14,7 +14,7 @@ import {
   isLocalLabAutoApprovalOrigin,
 } from '../boundary/transport/approval-judge.ts'
 import { consumeBurstInstance } from '../tier3-approval.ts'
-import { circuitBreakAction, type FrontierWaveController } from './assignments/exec-dispatch.ts'
+import { circuitBreakAction } from './assignments/exec-dispatch.ts'
 import { ExecBoardManager } from './frontier/exec-board.ts'
 import { ExecVerifier } from '../verify/inline/exec-verify.ts'
 import type { DerivedCapabilityVault } from '../boundary/custody/derived.ts'
@@ -356,20 +356,12 @@ export abstract class ExecutionGrants extends ExecutionRunLifecycle {
   protected verifyReplaySpecJob(...a: Parameters<ExecVerifier['verifyReplaySpecJob']>) {
     return this.verifier.verifyReplaySpecJob(...a)
   }
-  protected baselineFinding(...a: Parameters<ExecVerifier['baselineFinding']>) {
-    return this.verifier.baselineFinding(...a)
-  }
 
   /** Return (or lazily create) the single run-scoped Layer-1 DerivedCapabilityVault shared across all workers. */
   capabilityVaultFor(runId: string): DerivedCapabilityVault {
     const custody = getOrCreatePrincipalCustodyStore(runId, { persistDir: this.storage.directory })
     if (!this.capabilityVaults.has(runId)) this.capabilityVaults.set(runId, custody.vault)
     return custody.vault
-  }
-
-  /** Return the run-scoped v8 FrontierWaveController bound to Store's CapabilityLedger. */
-  frontierControllerFor(runId: string): FrontierWaveController {
-    return this.reconPlanner.frontierControllerFor(runId)
   }
 
   /** Persist real per-endpoint coverage for one exercised request. */

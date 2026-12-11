@@ -325,6 +325,7 @@ const DA2_K1_PIN = 'r3-05-da2-k1-auth-control-post-transition-fp'
 const ENCODED_PIN = 'r305-auth-sm-encoded-param-fp'
 const MFA_TWIN_PIN = 'r305-auth-sm-mfa-clean-twin-fp'
 const GET_LINK_PIN = 'r305-auth-sm-get-action-link-fp'
+const ABSENT_BASE_PIN = 'r305-auth-sm-absent-baseline-fp'
 for (const pin of [
   'r3-05-auth-state-machine-fp',
   OPUS_PIN,
@@ -332,6 +333,7 @@ for (const pin of [
   ENCODED_PIN,
   MFA_TWIN_PIN,
   GET_LINK_PIN,
+  ABSENT_BASE_PIN,
 ])
   test(`parity corpus ${pin}: rejecting pins reject, TP twins confirm`, () => {
     const doc = JSON.parse(readFileSync(resolve(corpusDir, `${pin}.json`), 'utf8')) as {

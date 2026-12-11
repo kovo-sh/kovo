@@ -419,8 +419,8 @@ it('the seam CLI rejects declaration-only wiring', () => {
       orphanSkills: [],
       phantomSkillToolRefs: [],
     }),
-    'src/server/execution.ts': `function evaluateDispatchStop() {}\n// evaluateDispatchStop('comment')`,
     'src/server/store.ts': `class Store { enforceConfirmationEvidence() {} }
+// enforceConfirmationEvidence('comment')
 const trigger = ['invariant.confirmation_evidence', 'findings_confirmation_evidence_insert']`,
   }
   for (const [rel, source] of Object.entries(files)) {
@@ -440,7 +440,7 @@ const trigger = ['invariant.confirmation_evidence', 'findings_confirmation_evide
   const violations = JSON.parse(r.stdout).violations as Rec[]
   assert.deepEqual(
     violations.filter(v => v.rule === 'missing_seam_call').map(v => v.file),
-    ['src/server/execution.ts', 'src/server/store.ts'],
+    ['src/server/store.ts'],
   )
 })
 

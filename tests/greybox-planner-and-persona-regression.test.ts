@@ -13,7 +13,7 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { validateCallerHeaders } from '../src/server/boundary/transport/request-admission.ts'
-import { collectOpenChainHypotheses } from '../src/server/discovery/graph/world-graph.ts'
+import { deriveOpenChainHypotheses } from '../src/server/discovery/graph/world-graph.ts'
 import { computeDynamicStepBudget } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import { classifyPersonaMetadata, isDefaultLowPrivPersona, rankPersonasLowestPrivFirst } from '../src/server/persona-privilege.ts'
 import type { Fact } from '../src/server/store.ts'
@@ -128,8 +128,10 @@ describe('grey-box multi-hop chain hypotheses', () => {
       sourceOrigins: [ORIGIN_API, ORIGIN_SVC],
     })
 
-    const openForHold = collectOpenChainHypotheses(storage, run)
-    assert.ok(openForHold.some(c => c.id === chainFact.id && c.declaredHops === 3), 'collectOpenChainHypotheses includes chain_hypothesis')
+    const open = deriveOpenChainHypotheses({
+      suspects: storage.listFacts(run.id, { includeTainted: false, kind: 'chain_hypothesis' }),
+    })
+    assert.ok(open.some(c => c.id === chainFact.id && c.declaredHops === 3), 'chain_hypothesis facts derive open chains')
   })
 })
 

@@ -32,7 +32,6 @@
     "src/server/orchestration/assignments/oob-drain.ts:FinalizeHost.onError",
     "src/server/orchestration/assignments/oob-drain.ts:FinalizeHost.onFinalized",
     "src/server/orchestration/assignments/oob-drain.ts:FinalizeHost.spawn",
-    "src/server/orchestration/planner/exec-recon-planner-state.ts:ExecReconPlannerHost.runMaxDurationMs",
     "src/server/orchestration/planner/exec-recon-planner-state.ts:ExecReconPlannerHost.spawnRunTask",
     "src/server/orchestration/run-actor-types.ts:Tier3ApprovalCoordinatorHost.registerTimer"
   ]

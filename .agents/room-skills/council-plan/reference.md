@@ -105,7 +105,7 @@ Include **3–6 verbatim 5–15 line code snippets** copied directly from `main`
 
 - **Verbatim only:** never paraphrase, invent pseudo-code, or approximate line ranges; verify exact lines at `HEAD`.
 - **Filter-hygiene compliant:** zero secrets, zero raw probe strings or debug dumps; preserve anonymized fixture labels for Claude/Astra briefs.
-- **End-to-end thread:** Brief (Step 1, all 3–6 snippets) → Blueprint artifact **"Smoking-Gun Code Evidence"** section (Step 4, all 3–6 snippets) → Chat Delivery (Step 5, brief inline verbatim highlights of the sharpest 2–3 snippets with `file://...#L...` links).
+- **End-to-end thread:** Brief (Step 1, all 3–6 snippets) → Blueprint artifact **"Smoking-Gun Code Evidence"** section (Step 4, all 3–6 snippets keyed to move IDs) → Chat Delivery (Step 5, per-change `<= 8`-line verbatim snippets with `file://…#L…` links attached under `## Why each change`).
 
 ### 3. Seat-Level Bitter-Lesson Sniff Test (opening of every 6-section contract)
 
@@ -133,7 +133,7 @@ Write `<artifactDir>/scratch/council-brief-<slug>.md` (**<= 120 lines** core fra
    - **Opening — Bitter-Lesson Sniff Test (mandatory preamble before §1):** explicitly classify every proposed move as either _deleting_ a wordlist/heuristic/cage via a real host custody or runtime invariant, OR _expanding_ a list/threshold (flagged as `Residual Heuristic (Debt)` and challenged).
    1. Root structural diagnosis (`file:line` evidence tied to the verbatim smoking-gun snippets)
    2. Core paradigm shift & replacement architecture (with diagram)
-   3. Top 5–6 boldest moves ranked by impact ÷ effort (**with exact legacy modules/wordlists/cages to DELETE**)
+   3. Top 5–6 boldest moves ranked by impact ÷ effort (**with exact legacy modules/wordlists/cages to DELETE**); end every proposed move with `Evidence:` (one real example, one number, one `file:line` snippet or `none`)
    4. Aggressive All-At-Once Dependency DAG (Wave 0 = all disjoint streams; Wave 1+ = hard lease/import/cutover deps only; every stream declares `Landing: main | cutover`)
    5. Falsifiable milestone gates & held-out evaluation criteria
    6. Seam-Edge Table + Legacy Dual Paths Deleted in Same Cutover (paste exact table header)
@@ -191,13 +191,17 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
 
 Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary: ... }`. Synthesize aggressively (never concatenate 5 essays). Step 4 writes the **Draft Blueprint**, which MUST clear **Step 4b** before Step 5 user delivery:
 
-1. **Provenance Header & Bitter-Lesson Re-Audit Verdict:** link all 5 `scratch/` proposals + Step 4b red-team output, exact models from `[kovo-dispatch] DONE` + swarm `model=`, any fallback/retry/missing seat, AND a compact **`Bitter-Lesson Re-Audit Verdict`** line populated in Step 4b.
+1. **Provenance Header & Bitter-Lesson Re-Audit Verdict:** link all 5 `scratch/` proposals + Step 4b red-team output, exact models from `[kovo-dispatch] DONE` + swarm `model=`, any fallback/retry, explicitly list dropped seats and why (`exit 42`, quota, timeout) so `n of m` counts are honest, AND include a compact **`Bitter-Lesson Re-Audit Verdict`** line populated in Step 4b.
 2. **Executive Diagnosis:** convergent root causes with verified `file:line` evidence.
-3. **Smoking-Gun Code Evidence (mandatory dedicated section):** **3–6 verbatim 5–15 line fenced code snippets** from `main` with clickable `file://...#L...` line links showing the actual brittle code, wordlists, or cages being replaced.
-4. **Triangulation Matrix:** rows = pillars; columns = 5 seats + Triangulated Decision (unanimous vs unique catches, same-family vs cross-family agreement, tension resolutions).
+3. **Smoking-Gun Code Evidence (mandatory dedicated section):** **3–6 verbatim 5–15 line fenced code snippets** from `main` with clickable `file://...#L...` line links showing the actual brittle code, wordlists, or cages being replaced, with each snippet keyed to a move ID (`M1…Mn`).
+4. **Triangulation Matrix:** rows keyed to numbered moves `M1…Mn`; columns = 5 seats (one cell per seat: `for`, `against: <their alternative>`, `silent`, or `dropped`) + Triangulated Decision (unanimous vs unique catches, same-family vs cross-family agreement, tension resolutions).
 5. **Empirical / Ground-Truth Cross-Check:** map real bugs/traces/benchmark failures against proposed moves to catch blind spots all 5 seats missed.
 6. **Architecture Diagram (`mermaid`):** one clean `flowchart LR`.
-7. **Top 5–6 Ranked Concrete Moves:** modules to create/edit, exact legacy wordlists/cages/paths to delete, Bitter-Lesson disposition (`Deletes Heuristic/Cage` vs `Residual Heuristic (Debt)`), and safety/review gates.
+7. **Top 5–6 Ranked Concrete Moves (`M1…Mn`):** number moves `M1…Mn`; for each move include modules to create/edit, exact legacy wordlists/cages/paths to delete, Bitter-Lesson disposition (`Deletes Heuristic/Cage` vs `Residual Heuristic (Debt)`), safety/review gates, plus:
+   - `Example:` one real case;
+   - `Data:` measured number citing the Empirical Cross-Check row or the seat file it came from;
+   - `Snippet:` Smoking-Gun ref or `none`;
+   - `Confidence: high|medium|low — <one-line reason>`.
 8. **Generalization & Anti-Overfitting Check:** held-out evaluation set beyond one language/framework/app.
 9. **Aggressive All-At-Once Dependency DAG & Falsifiable Gates:** Wave 0 = all disjoint `<= 4–5` file / `<= 12m` leased streams; Wave 1+ = hard lease/import/cutover deps only; explicit `Landing: main | cutover` per stream; no invented numeric caps ([`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)).
 10. **Merged Seam-Edge Table + Legacy Dual Paths Deleted:** deduplicated, single owner per edge, passing the completeness check.
@@ -222,18 +226,34 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
   2. **Schema or key-name guessing** (hardcoded JSON field names, cookie/header/route wordlists, regex sniffers),
   3. **Invented thresholds or micro-caps** (magic numbers outside [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)),
   4. **Model cages** (host-side restrictions or crutches narrowing universal primitives/LLM reasoning instead of surfacing raw host facts or custody).
-- **Mandatory resolution & verdict:** for every red-team hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Record the final one-line verdict in the blueprint:
+- **Mandatory resolution & verdict:** key every red-team hit to its move ID: `M3: <attack> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every red-team hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Record the final one-line verdict in the blueprint:
   ```text
   Bitter-Lesson Re-Audit Verdict: <PASS | REVISED> (<reviewer model(s)>; <N> moves tightened to custody/runtime invariants, <M> Residual Heuristic (Debt) flagged)
   ```
 
-### Step 5 — Concise User Delivery
+### Step 5 — Deliver the council report
 
-- **Pre-delivery gate:** verify Step 4b is complete and `<artifactDir>/<slug>-architecture.md` contains both the dedicated **"Smoking-Gun Code Evidence"** section (3–6 verbatim `file://...#L...` snippets) AND the finalized **"Bitter-Lesson Re-Audit Verdict"** line.
+- **Pre-delivery gate:** verify Step 4b is complete and `<artifactDir>/<slug>-architecture.md` contains both the dedicated **"Smoking-Gun Code Evidence"** section (3–6 verbatim `file://...#L...` snippets keyed to move IDs) AND the finalized **"Bitter-Lesson Re-Audit Verdict"** line.
 - **One message per topic:** never mix merge/status updates into the council report message.
-- **First line:** crisp one-line TL;DR (no heading above it).
-- **Fixed section names in order:** `Verdict` · `Findings` · `Plan` · `Decision` (card under `Decision`).
-- **Plain-text numbers:** write counts/percentages as plain text (5 seats, 12 streams, 0 FP), not backticks.
-- **Inline smoking-gun highlights + re-audit verdict:** surface the compact **Bitter-Lesson Re-Audit Verdict** line under `Verdict`, and include brief inline verbatim smoking-gun code snippets (highlighting the sharpest 2–3 with clickable `file://...#L...` links) under `Findings` so the user immediately sees the real brittle code being replaced.
-- Link blueprint (`file://`) + 5 raw proposals (`scratch/`) + Step 4b red-team output (`scratch/council-<slug>-bl-redteam*.md`); highlight only 2–3 sharpest insights + Wave 0 launch/cutover plan (do not re-summarize the artifact).
-- **One cohesive `<pino-action>` card:** Option `a` (`recommended`) = **"Execute the entire blueprint all at once"** (full parallel DAG + auto-chained cutover) — EXCEPT whenever [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) requires omitting `recommended`. Use only `tag` / `question` / optional `supersedes` and `<option key="…" [recommended]>` (~12-word option titles; see [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md)).
+- **Reader & fidelity rule:** the reader is the user, reading for 60 seconds. Write three top layers in exact order, then the execution layer, then the links, then the card. Take every fact from the blueprint, the seat proposals, or the red-team output, and never invent anything. If a change has no example, data, or snippet, write `Gap: <what is missing>` — do not fill the space with prose.
+
+1. `## Summary`: 2–4 plain sentences. Say what is broken, in user terms and with the one number that shows it; what the council proposes; and how far the seats agree. No IDs, no flags, no file names.
+2. `## Changes`:
+   - Header line above the change list: `<k> of 5 seats answered (<Seats>) · <Dropped> dropped: <reason> · red-team: <verdict>` (omit the dropped clause if all 5 answered; e.g. `3 of 5 seats answered (Carbon, Neon, Astra) · Opus, Fable dropped: safety stop (exit 42) · red-team: REVISED → PASS, 10 hits closed`).
+   - One numbered line per change, in execution order:
+     `N. **<change in plain words>** — <n> of <m> seats · for: <Seat, Seat> · against: <Seat> · confidence: high|medium|low`
+     (add `· needs your sign-off` when [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) applies; `m` counts only the seats that answered).
+3. `## Why each change`: one item per change, numbered the same. Each item has these labelled paragraphs, omitting any it has no material for:
+   - `**Why.**` one or two sentences on the mechanism;
+   - `**Example.**` one real case from the run (a request, a page, a log line);
+   - `**Data.**` the measured number(s), with where they came from (run, cell, seat file);
+   - a short verbatim snippet (`<= 8` lines, fenced, with a `file://…#L…` link) when the change replaces code;
+   - `**Caveat.**` red-team hits on this change, residual-heuristic debt, preconditions;
+   - `**Dissent (<Seat>).**` what a seat proposed instead;
+   - `**Gap.**` the missing material, said plainly.
+4. `## Execution`: streams, waves, gates, DAG, file tables, and seam edges. Pino folds this section ("for the agents"), so it can stay as dense as it is today.
+5. **Links:** one line linking the blueprint (`file://`), the 5 raw seat proposals (`scratch/`), and the Step 4b red-team output (`scratch/council-<slug>-bl-redteam*.md`).
+6. **One cohesive `<pino-action>` card, last:** Option `a` (`recommended`) = **"Execute the entire blueprint all at once"** (full parallel DAG + auto-chained cutover) — EXCEPT whenever [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) requires omitting `recommended`. Use only `tag` / `question` / optional `supersedes` and `<option key="…" [recommended]>` (~12-word option titles; see [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md)).
+
+- **Drop from the top layers:** redundant `TL;DR:` lines that repeat `## Summary`; backticked Verdict callouts; and findings that are not attached to a change (fold each finding into the change that fixes it; if no change fixes it, it is a caveat or an open question, not a top-level section).
+- **Keep:** the Bitter-Lesson Re-Audit Verdict moves into the `## Changes` header line (`red-team: <verdict>`), and its per-change hits become `**Caveat.**` paragraphs under `## Why each change`.
