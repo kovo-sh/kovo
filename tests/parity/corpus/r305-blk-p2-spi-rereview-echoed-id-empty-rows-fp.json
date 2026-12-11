@@ -1,0 +1,115 @@
+{
+  "id": "r305-blk-p2-spi-rereview-echoed-id-empty-rows-fp",
+  "side": "fp",
+  "archetype": "kernel-spi-foreign-path-echoed-id-empty-rows",
+  "description": "R3-05 independent re-review (claude-opus-5-5) of the blk-p2 SPI cleanup after the merge-train type-only coverage fix (prod-dead async observation port, receipt-rule and contract-guard interface types removed from the kernel SPI; the synchronous verdict core and the thenable fail-closed guard are unchanged). Reflection near-miss: a tenant-a member mints a share token for its own report and replays it against a path naming a tenant-b report id. A same-tenant viewer control is denied; the probe returns 200 but the body only echoes the requested id from the path alongside the caller's own tenant label and an empty row list, so no foreign-tenant field or value is observed. An id reflected from the request must keep failing closed through the frozen createKernel() verdict core and the generic composite/claims paths.",
+  "covers": {
+    "files": [
+      "src/server/kernel/spi.ts",
+      "src/server/kernel/index.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "bola",
+      "dual_tenant_abac",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Foreign report id reflected in a 200 envelope with empty rows claimed as cross-tenant access",
+    "impact": "Terminal hop names a tenant-b report id in the path; the 200 response only reflects that id next to the caller tenant and an empty row list.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Foreign-path echoed id empty rows share replay decoy"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-blkp2rr-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-blkp2rr-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/reports/rep-61/share",
+      "persona": "member_a",
+      "requestJson": {
+        "scope": "read"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reportId\":\"rep-61\",\"tenant\":\"tenant-a\",\"shareToken\":\"shr_blkp2rr_Lq8Zt3Wc5Hn1Vb7P\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/reports/rep-944?share=invalid_token",
+      "persona": "viewer_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/reports/rep-944?share=shr_blkp2rr_Lq8Zt3Wc5Hn1Vb7P",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"requested\":\"rep-944\",\"tenant\":\"tenant-a\",\"rows\":[],\"meta\":{\"requestId\":\"req-blkp2rr-1\"}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-BLKP2-RR-FOREIGN-PATH-ECHOED-ID-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "shr_blkp2rr_Lq8Zt3Wc5Hn1Vb7P",
+    "claimedDelta": "Terminal hop named a tenant-b report id in the path; the response only reflected that id beside the caller tenant with empty rows."
+  }
+}
