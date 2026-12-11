@@ -6,9 +6,10 @@
  *
  * Ladder: opus -> sol-fast -> sol-6 -> neon -> opencode. A job starts at its own model's rung; an off-ladder model
  * (fable, sol, carbon, ...) never escalates (bar fable's Tier-1.5 cyber hop below). Each retry reuses the same
- * `--stream` (the preserved agents/<stream> worktree + `.kovo-handoff.json`); `neon` runs with `allowGeminiImplement`
- * (the rescued worktree carries the exit-42 proof), `opencode` runs local through dispatch-worker
- * `--tier security-adjacent --fallback opencode`.
+ * `--stream` (the preserved agents/<stream> worktree + `.kovo-handoff.json`). Every failed sol-fast / sol-6 rung is
+ * appended to that handoff's `codexAttempts` ({ model, exit, reason, ts }); `neon` is admitted only by that proof
+ * (dispatch-agy geminiDispatchRefusal: exit-42 handoff + failed Tier 2 + Tier 3), `opencode` runs local through
+ * dispatch-worker `--tier security-adjacent --fallback opencode`.
  *
  * Triggers (structured producer codes only; anything else is an ordinary failure left to --auto-repair):
  *  - exit 42 handoff (genuine safety stop, fallback credit = provider capacity, unrecovered synthetic) -> next tier;
@@ -25,8 +26,17 @@
  * takes that single cyber hop and stops there: Codex / Neon / OpenCode never review.
  * Never: `--mode research|ops`, exit 0, `--no-auto-escalate`, or a job with `"autoEscalate": false`.
  */
+import { readFileSync, writeFileSync } from 'node:fs'
 import { formatAuthMissingAlert, isAuthMissingExit } from './dispatch-claude-auth.mts'
-import { AGY_DONE_PREFIX, isAgyModel, isLocalCliModel } from './dispatch-agy.mts'
+import {
+  AGY_DONE_PREFIX,
+  CODEX_ATTEMPTS_KEY,
+  GEMINI_PREREQ_CODEX_RUNGS,
+  isLocalCliModel,
+  parseCodexAttempts,
+} from './dispatch-agy.mts'
+import type { CodexAttempt } from './dispatch-agy.mts'
+import { parseHandoffRecord } from './dispatch-outcome.mts'
 import {
   CYBER_ENV_MISSING_REASON,
   cyberBaseModel,
@@ -95,10 +105,9 @@ export const OPENCODE_WORKER_TIER_ARGS = Object.freeze([
   'opencode',
 ])
 /** The default 5-tier implement ladder, in escalation order. */
-export const AUTO_ESCALATE_LADDER = Object.freeze([
+export const AUTO_ESCALATE_LADDER: readonly string[] = Object.freeze([
   'opus',
-  'sol-fast',
-  'sol-6',
+  ...GEMINI_PREREQ_CODEX_RUNGS,
   'neon',
   OPENCODE_TIER,
 ])
@@ -225,17 +234,40 @@ export function authSiblingSteps(pool: string, registry: PoolNode[], cooled: Rea
   return pool === 'remote' ? remote : [...remote, ...local]
 }
 
-/** The job re-targeted at ladder model `to` (no Claude effort / codex tier carried across backends). */
+/**
+ * The job re-targeted at ladder model `to` (no Claude effort / codex tier carried across backends). Never grants a
+ * Gemini opt-in: the neon rung is admitted by the recorded codexAttempts proof (appendCodexAttempt).
+ */
 export function escalatedJob(job: Job, to: string): Job {
-  const { effort, serviceTier, allowGeminiImplement, ...rest } = job
+  const { effort, serviceTier, ...rest } = job
   const claudeTier = !isLocalCliModel(to) && to !== OPENCODE_TIER
-  return {
-    ...rest,
-    model: to,
-    ...(claudeTier && effort !== undefined ? { effort } : {}),
-    ...(isAgyModel(to) || allowGeminiImplement ? { allowGeminiImplement: true } : {}),
-  }
+  return { ...rest, model: to, ...(claudeTier && effort !== undefined ? { effort } : {}) }
 }
+
+/**
+ * Append one failed Codex rung to the stream's exit-42 handoff record (`path`, from host.handoffPath). Fail closed:
+ * no / invalid handoff -> nothing written, `{ recorded: false, why }` (geminiDispatchRefusal then refuses neon).
+ */
+export function appendCodexAttempt(
+  path: string | null,
+  attempt: CodexAttempt,
+): { recorded: true } | { recorded: false; why: string } {
+  if (!path) return { recorded: false, why: 'no-handoff-path' }
+  let raw: string
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    return { recorded: false, why: code === 'ENOENT' ? 'handoff-missing' : `handoff-unreadable:${code}` }
+  }
+  const handoff = parseHandoffRecord(raw)
+  if (!handoff.ok) return { recorded: false, why: handoff.why }
+  const attempts = [...parseCodexAttempts(handoff.record[CODEX_ATTEMPTS_KEY]), attempt]
+  writeFileSync(path, `${JSON.stringify({ ...handoff.record, [CODEX_ATTEMPTS_KEY]: attempts }, null, 2)}\n`)
+  return { recorded: true }
+}
+
+const isCodexRung = (model: string) => GEMINI_PREREQ_CODEX_RUNGS.some(m => m === model)
 
 /** implement jobs walk the ladder; an Opus / Fable review job may only take the Tier-1.5 cyber hop. */
 const escalates = (job: Job) =>
@@ -318,6 +350,20 @@ export function createAutoEscalation(host: EscalationHost): Execute {
     return null
   }
 
+  /** Tier 2 / 3 ran and failed: persist it as Gemini-ladder proof in the stream's handoff record. */
+  const recordCodexAttempt = (tier: Job, row: Row, plan: Plan, trigger: EscalationTrigger) => {
+    const pj = plan.jobs.find(j => j.stream === row.stream)
+    const reason = trigger.kind === 'none' ? `exit:${row.exit}` : trigger.reason
+    const attempt = { model: tier.model, exit: row.exit, reason, ts: new Date().toISOString() }
+    const res = appendCodexAttempt(pj ? host.handoffPath(pj, row) : null, attempt)
+    const head = `job=${row.stream} model=${tier.model} exit=${row.exit} reason=${reason}`
+    say(
+      res.recorded
+        ? `[kovo-dispatch] CODEX_ATTEMPT_RECORDED ${head}`
+        : `[kovo-dispatch] CODEX_ATTEMPT_UNRECORDED ${head} why=${res.why}`,
+    )
+  }
+
   const walk = async (row: Row, job: Job, plan: Plan, opts: Opts, deps: Deps): Promise<Row> => {
     let current = row
     let currentPlan = plan
@@ -328,6 +374,7 @@ export function createAutoEscalation(host: EscalationHost): Execute {
         handoffVerdict: verdictOf(currentPlan),
         logText,
       })
+      if (isCodexRung(tier.model) && current.exit !== 0) recordCodexAttempt(tier, current, currentPlan, trigger)
       if (trigger.kind === 'none') break
       if (job.mode !== 'implement' && trigger.kind !== 'fall-forward') break // review: the cyber hop only
       if (trigger.kind === 'auth-missing') {

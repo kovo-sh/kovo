@@ -15,6 +15,11 @@ const AGENT_DOCS_NEON_ONLY =
   'AGENT_DOCS_NEON_ONLY: AGENTS.md, CLAUDE.md, and .agents/** may only be edited by Gemini Neon ' +
   '(include trailer "Agent-docs-author: gemini-4-neon").'
 
+/** True for a resolved model id that may author agent docs (Gemini Neon). */
+export function isAgentDocsAuthorModel(modelId: string): boolean {
+  return NEON_AUTHORS.has(modelId)
+}
+
 export function isAgentDocPath(relPath: string): boolean {
   return AGENT_DOC_FILES.includes(relPath) || relPath.startsWith(AGENT_DOC_DIR)
 }
@@ -47,14 +52,16 @@ export function checkAgentDocsCommitRange({
     .filter(change => change.files.length > 0)
 }
 
+/** Reject non-Neon implement leases over agent docs (`isDocsAuthor(job.model)`: the job's model may edit them). */
 export function assertAgentDocsDispatchLeases(
-  nodes: readonly { job?: { mode: string; stream: string }; lease?: readonly string[] }[],
+  nodes: readonly { job?: { mode: string; stream: string; model: string }; lease?: readonly string[] }[],
   overlaps: (left: string, right: string) => boolean,
   UsageError: new (message: string) => Error,
+  isDocsAuthor: (model: string) => boolean,
 ): void {
   const protectedGlobs = [...AGENT_DOC_FILES, `${AGENT_DOC_DIR}**/*`]
   for (const { job, lease } of nodes) {
-    if (job?.mode !== 'implement' || !lease) continue
+    if (job?.mode !== 'implement' || !lease || isDocsAuthor(job.model)) continue
     const conflicts = lease.filter(glob => protectedGlobs.some(path => overlaps(glob, path)))
     if (conflicts.length) {
       throw new UsageError(`${AGENT_DOCS_NEON_ONLY} ${job.stream} lease=${conflicts.join(', ')}`)

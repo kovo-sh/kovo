@@ -25,6 +25,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { formatAuthMissingAlert } from '../scripts/lib/dispatch-claude-auth.mts'
+import * as agy from '../scripts/lib/dispatch-agy.mts'
 import * as esc from '../scripts/lib/kovo-dispatch-escalation.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -187,7 +188,9 @@ describe('real-process kovo-dispatch auto-escalation', () => {
     assert.equal(r.code, 0, r.all)
     assertInOrder(r.stderr, [
       /AUTO_ESCALATE job=esc-a from=opus to=sol-fast reason=genuine-safety-stop/,
+      /CODEX_ATTEMPT_RECORDED job=esc-a model=sol-fast exit=1 reason=provider-turn-failed:codex-turn-failed/,
       /AUTO_ESCALATE job=esc-a from=sol-fast to=sol-6 reason=provider-turn-failed:codex-turn-failed/,
+      /CODEX_ATTEMPT_RECORDED job=esc-a model=sol-6 exit=1 reason=provider-turn-failed:codex-turn-failed/,
       /AUTO_ESCALATE job=esc-a from=sol-6 to=neon reason=provider-turn-failed:codex-turn-failed/,
       /DAG_DONE id=esc-a exit=0/,
       /DAG_START id=after-a after=esc-a/,
@@ -206,6 +209,16 @@ describe('real-process kovo-dispatch auto-escalation', () => {
     assert.deepEqual(
       calls('agy').map(c => c.cwd),
       [worktree],
+    )
+    const handoff = JSON.parse(readFileSync(join(worktree, '.kovo-handoff.json'), 'utf8'))
+    assert.equal(handoff.stopKind, 'safety_stop', 'the Opus exit-42 record is kept')
+    assert.deepEqual(
+      handoff.codexAttempts.map((a: { model: string; exit: number }) => [a.model, a.exit]),
+      [
+        ['sol-fast', 1],
+        ['sol-6', 1],
+      ],
+      'Tier 2 + Tier 3 failures recorded as the Gemini ladder proof',
     )
     assert.equal(git(repo, 'show', '--format=', '--name-only', 'agents/esc-a'), 'agy-edit.txt')
     assert.equal(git(repo, 'rev-parse', 'HEAD'), git(repo, 'rev-parse', 'main'), 'main untouched')
@@ -238,19 +251,21 @@ describe('real-process kovo-dispatch auto-escalation', () => {
     assert.equal(git(repo, 'show', '--format=', '--name-only', 'agents/esc-b'), 'codex-edit.txt')
   })
 
-  it('c: a codex hardware-key gate alerts CODEX_HW_KEY_ALERT and falls forward to neon', () => {
+  it('c: a codex hardware-key gate alerts CODEX_HW_KEY_ALERT; without an Opus exit-42 handoff neon is refused', () => {
     const { repo, env, brief, calls } = makeRepo({ claude: 'clean', codex: 'hw-key' })
     const args = ['--stream', 'esc-c', '--prompt-file', brief, '--model', 'sol-fast']
     const r = cli([...args, '--pool', 'local', '--hold'], repo, env)
-    assert.equal(r.code, 0, r.all)
+    assert.notEqual(r.code, 0, r.all)
     assertInOrder(r.stderr, [
+      /CODEX_ATTEMPT_UNRECORDED job=esc-c model=sol-fast exit=1 reason=hardware-key-gate why=handoff-missing/,
       /CODEX_HW_KEY_ALERT node=local model=sol-fast action=reauth_local/,
       /AUTO_ESCALATE job=esc-c from=sol-fast to=sol-6 reason=hardware-key-gate/,
       /CODEX_HW_KEY_ALERT node=local model=sol-6 action=reauth_local/,
       /AUTO_ESCALATE job=esc-c from=sol-6 to=neon reason=hardware-key-gate/,
+      /AUTO_ESCALATE_STOP job=esc-c model=neon reason=plan-failed \(GEMINI_LADDER_SKIP_REFUSED: esc-c: /,
     ])
     assert.equal(calls('claude').length, 0, 'a sol-fast job starts at its own rung, never Opus')
-    assert.match(r.stdout, /esc-c \| implement \| neon \| local \| 0 \| clean/)
+    assert.equal(calls('agy').length, 0, 'Gemini never ran without the exit-42 + Codex proof')
   })
 
   it('d: an ordinary worker failure (exit 1 no-commits) never escalates and still skips its dependents', () => {
@@ -436,7 +451,56 @@ describe('escalation walker (in-process, scripted executor)', () => {
     assert.equal(
       esc.escalatedJob({ stream: 's', model: 'sol-6', mode: 'implement' }, 'neon')
         .allowGeminiImplement,
-      true,
+      undefined,
+      'escalation never grants the Gemini opt-in: the recorded Codex proof admits neon',
     )
+    assert.deepEqual(esc.AUTO_ESCALATE_LADDER, ['opus', 'sol-fast', 'sol-6', 'neon', 'opencode'])
+  })
+
+  it('the opus -> sol-fast -> sol-6 -> neon walk appends each failed Codex rung to the exit-42 handoff', async () => {
+    const wt = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-esc-proof-')))
+    tmpRoots.push(wt)
+    const path = join(wt, '.kovo-handoff.json')
+    const stop = { schemaVersion: 2, stopKind: 'safety_stop', safetyStops: 1, modelMismatch: 0 }
+    writeFileSync(path, JSON.stringify(stop))
+    const lines: string[] = []
+    const seen: string[] = []
+    const failed = '[dispatch-codex] DONE status=error exit=1 backend=codex reason=codex-turn-failed'
+    const run = esc.createAutoEscalation({
+      execute: async (_plan, opts) => {
+        const job = opts.jobs[0]
+        seen.push(job.model)
+        if (job.model === 'neon') {
+          const refusal = agy.geminiDispatchRefusal(job, wt, null)
+          assert.equal(refusal, null, 'neon admitted by the recorded proof')
+        }
+        const exit = job.model === 'opus' ? 42 : job.model === 'neon' ? 0 : 1
+        const log = join(wt, `${job.model}.log`)
+        writeFileSync(log, exit === 1 ? failed : '')
+        return { exitCode: exit, rows: [{ stream: job.stream, model: job.model, exit, log }] }
+      },
+      planFor: opts => ({ jobs: opts.jobs.map(j => ({ stream: j.stream })) }),
+      registry: () => [{ name: 'local', local: true }],
+      handoffPath: () => path,
+      cyberReady: () => false,
+      say: l => lines.push(l),
+    })
+    const neon = { stream: 's', mode: 'implement', model: 'neon' }
+    assert.match(String(agy.geminiDispatchRefusal(neon, wt, null)), /codex-attempts-missing/)
+    const job = { stream: 's', model: 'opus', mode: 'implement', promptFile: '/dev/null' }
+    const res = await run({ jobs: [] }, { jobs: [job], pool: 'local' }, {})
+    assert.equal(res.exitCode, 0)
+    assert.deepEqual(seen, ['opus', 'sol-fast', 'sol-6', 'neon'])
+    const record = JSON.parse(readFileSync(path, 'utf8'))
+    assert.equal(record.stopKind, 'safety_stop')
+    assert.deepEqual(
+      record.codexAttempts.map((a: Record<string, unknown>) => [a.model, a.exit, a.reason]),
+      [
+        ['sol-fast', 1, 'provider-turn-failed:codex-turn-failed'],
+        ['sol-6', 1, 'provider-turn-failed:codex-turn-failed'],
+      ],
+    )
+    assert.ok(record.codexAttempts.every((a: { ts: string }) => !Number.isNaN(Date.parse(a.ts))))
+    assert.equal(lines.filter(l => l.includes('CODEX_ATTEMPT_RECORDED')).length, 2)
   })
 })

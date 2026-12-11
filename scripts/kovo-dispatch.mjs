@@ -99,8 +99,9 @@ import { QUOTA_LANES, defaultQuotaLane, quotaAdmission, readUsageQuota } from '.
 import { MirrorSpecError, resolveTargetMirror } from './lib/oss-mirror-cache.mjs'
 import { OPS_LOCAL_PIN_REASON, OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsFlagConflict, opsJobPlanFields } from './lib/dispatch-ops-mode.mjs'
 import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, isCodexModel } from './lib/dispatch-codex.mjs'
-import { AGY_BACKEND, AGY_MODEL_ALIASES, GEMINI_IMPLEMENT_FLAG, agyJobPlanFields, formatAgyDone, geminiImplementRefusal } from './lib/dispatch-agy.mts'
-import { isAgyModel, isLocalCliModel, LOCAL_CLI_BACKENDS, localCliModeError, localCliPin, resolveAgyModel, runAgyWorker, splitLocalCliPlan } from './lib/dispatch-agy.mts'
+import { AGY_BACKEND, AGY_MODEL_ALIASES, GEMINI_OPT_IN_KEYS, agyJobPlanFields, formatAgyDone, geminiDispatchRefusal } from './lib/dispatch-agy.mts'
+import { applyGeminiOptIns, isGeminiAgentDocsAuthor, pickGeminiOptIns } from './lib/dispatch-agy.mts'
+import { isLocalCliModel, LOCAL_CLI_BACKENDS, localCliModeError, localCliPin, resolveAgyModel, runAgyWorker, splitLocalCliPlan } from './lib/dispatch-agy.mts'
 import { WORKTREE_CHECKPOINT_EXCLUDES } from './lib/dispatch-codex.mjs'
 import { deadlineEnvShellLine, formatWideLeaseWarning, wideLeaseWarning } from './lib/dispatch-safeguards.mts'
 import { formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispatch-codex.mjs'
@@ -148,8 +149,8 @@ const SHA_RE = /^[0-9a-f]{40}$/
 /** Local-only resume tip handoff (older worker-exec versions ignore unknown env, unlike unknown flags). */
 const RESUME_TIP_ENV = 'KOVO_RESUME_TIP'
 const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'allowKernel', 'targetMirror', 'jobKind', 'lane'])
-JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort').add('mergePriority').add('allowGeminiImplement')
-JOB_KEYS.add('autoEscalate')
+JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort').add('mergePriority').add('autoEscalate')
+for (const key of Object.values(GEMINI_OPT_IN_KEYS)) JOB_KEYS.add(key)
 
 export const USAGE = `Usage:
   node scripts/kovo-dispatch.mjs --stream <name> --prompt-file <path> [--model opus|fable|<codex>|<agy>] [--service-tier <t>]
@@ -173,8 +174,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          sol -> gpt-6.2-sol ultrafast (rush Tier 1); sol-fast -> gpt-6.2-sol fast (Tier 2); sol-6 -> gpt-6-sol
                          fast + daybreak (Tier 3); sol-61 -> gpt-6.1-sol; astra -> gpt-6.2-astra; never --mode review (R3-05 Opus).
   --model neon|neon-xhigh|carbon  AgY/Gemini backend (scripts/lib/dispatch-agy.mts; LOCAL only): gemini-4-neon high|xhigh,
-                         gemini-4-carbon high (or a gemini-* id); research/ops free, implement needs ${GEMINI_IMPLEMENT_FLAG}
-                         ("allowGeminiImplement": true) or an exit-42 .kovo-handoff.json in the worktree; never --mode review.
+                         gemini-4-carbon high (or a gemini-* id); research/ops need --allow-gemini-research|ops (DAG allowGemini*);
+                         implement needs failed sol-fast + sol-6 codexAttempts in an exit-42 .kovo-handoff.json, or a Neon
+                         agent-docs-only DAG lease + --allow-gemini-implement (scripts/lib/dispatch-agy.mts); never --mode review.
   --service-tier <t>     Codex only: override the default tier (fast|ultrafast|priority; always passed as -c service_tier).
   --effort <level>       Claude only: ${CLAUDE_EFFORT_LEVELS.join('|')} reasoning effort forwarded as dispatch-worker --effort
                          (omitted: dispatch-worker's per-mode default). With --dag it is the default for Claude jobs;
@@ -308,7 +310,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     if (typeof raw.out !== 'string' || !raw.out.trim()) throw new KovoDispatchUsageError(`${where} (${stream}): out must be a non-empty path`)
     if (!READ_ONLY_MODES.includes(mode)) throw new KovoDispatchUsageError(`${where} (${stream}): out only applies to research/review/ops (implement results land on agents/${stream})`)
   }
-  for (const key of ['kernelReview', 'allowKernel', 'allowGeminiImplement', 'autoEscalate']) {
+  for (const key of ['kernelReview', 'allowKernel', ...Object.values(GEMINI_OPT_IN_KEYS), 'autoEscalate']) {
     if (raw[key] === undefined || typeof raw[key] === 'boolean') continue
     throw new KovoDispatchUsageError(`${where} (${stream}): ${key} must be a boolean`)
   }
@@ -337,7 +339,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(raw.out !== undefined ? { out: resolve(baseDir, raw.out) } : {}),
     ...(raw.kernelReview !== undefined ? { kernelReview: raw.kernelReview } : {}),
     ...(raw.allowKernel !== undefined ? { allowKernel: raw.allowKernel } : {}),
-    ...(raw.allowGeminiImplement !== undefined ? { allowGeminiImplement: raw.allowGeminiImplement } : {}),
+    ...pickGeminiOptIns(raw),
     ...(raw.autoEscalate !== undefined ? { autoEscalate: raw.autoEscalate } : {}),
     ...(allowRaw !== undefined ? { allowRawSecurityTerms: allowRaw } : {}),
     ...(raw.serviceTier !== undefined ? { serviceTier: raw.serviceTier } : {}),
@@ -371,7 +373,7 @@ const BOOL_FLAGS = { '--dry-run': 'dryRun', '--auto-merge': 'autoMerge', '--kern
 Object.assign(BOOL_FLAGS, { '--promote-main': 'promoteMain', '--no-seam-preamble': 'noSeamPreamble', '--json': 'jsonPlan' }, PREMERGE_FLAGS)
 BOOL_FLAGS['--no-pre-enqueue-check'] = 'noPreEnqueueCheck'
 BOOL_FLAGS[HOLD_FLAG] = 'hold'
-BOOL_FLAGS[GEMINI_IMPLEMENT_FLAG] = 'allowGeminiImplement'
+Object.assign(BOOL_FLAGS, GEMINI_OPT_IN_KEYS)
 BOOL_FLAGS[NO_AUTO_ESCALATE_FLAG] = 'noAutoEscalate'
 BOOL_FLAGS[ALLOW_RAW_SECURITY_TERMS_FLAG] = 'allowRawSecurityTerms'
 
@@ -437,7 +439,7 @@ export function parseDispatchArgs(
     const { path, list, waveTitle } = readDispatchManifest(manifest, { readFile, cwd, UsageError: KovoDispatchUsageError })
     opts.waveTitle ||= waveTitle
     opts.dag = parseDagManifest(list, { baseDir: dirname(path), normalizeJob, UsageError: KovoDispatchUsageError })
-    assertAgentDocsDispatchLeases(opts.dag, leaseGlobsOverlap, KovoDispatchUsageError)
+    assertAgentDocsDispatchLeases(opts.dag, leaseGlobsOverlap, KovoDispatchUsageError, isGeminiAgentDocsAuthor)
     opts.jobs = opts.dag.filter((n) => n.job).map((n) => n.job)
   } else {
     if (!single.stream || !single.promptFile) throw new KovoDispatchUsageError('need --stream <name> --prompt-file <path>, or --dag <file>')
@@ -446,8 +448,7 @@ export function parseDispatchArgs(
   if (opts.effort !== undefined && opts.jobs.length && opts.jobs.every((j) => isLocalCliModel(j.model))) {
     throw new KovoDispatchUsageError('--effort only applies to Claude jobs (every job here is codex/agy)')
   }
-  // --allow-gemini-implement rides each agy job (the DAG repair redispatch reads it back from the plan job).
-  for (const j of opts.allowGeminiImplement ? opts.jobs : []) if (isAgyModel(j.model)) j.allowGeminiImplement = true
+  applyGeminiOptIns(opts) // --allow-gemini-* rides each agy job (the DAG repair redispatch reads it back)
   opts.pool ??= poolOffByEnv(env) ? 'local' : 'auto'
   // AUTO-MERGE-DEFAULT: implement jobs land unless --hold; ops conflicts only fire on an explicit --auto-merge.
   const explicitAutoMerge = opts.autoMerge
@@ -672,7 +673,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
   if (jobPool === 'remote' && pin) throw new KovoDispatchUsageError(`${job.stream}: --pool remote impossible: ${pin}`)
   const readOnlyDir = job.targetMirror ?? ctx.repoRoot
   const localWorktree = implement ? ctx.worktreeByBranch.get(branch) ?? join(ctx.worktreesDir, job.stream) : readOnlyDir
-  const geminiRefusal = geminiImplementRefusal(job, localWorktree)
+  const geminiRefusal = geminiDispatchRefusal(job, localWorktree, opts.lease ?? null)
   if (geminiRefusal) throw new KovoDispatchUsageError(geminiRefusal)
   const kind = job.jobKind ?? (job.targetMirror ? 'code-audit' : codexPin ? 'codex-worker' : JOB_KIND)
   const remoteEligible = jobPool !== 'local' && !pin
@@ -820,6 +821,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     const autoMerge = autoMergeByJob.get(job) ?? opts.autoMerge
     const jobOpts = { ...pre, prompt: seam.prompt, pool, autoMerge: !target && autoMerge, ...kernel, seamPreamble: seam }
     jobOpts.mergePriority = opts.mergePriority
+    jobOpts.lease = leaseByStream.get(job.stream) ?? null // the Gemini agent-docs-only implement opt-in reads it
     const built = buildJobPlan(job, ctx, { ...jobOpts, effort: opts.effort, timeoutSec: opts.timeoutSec ?? null })
     const lease = leaseByStream.get(job.stream) // S-P1-01: gated again before landing (refuseOutOfLeaseLanding)
     const leased = lease ? { ...built, lease, allowLedgers: allowLedgersByStream.get(job.stream) } : built

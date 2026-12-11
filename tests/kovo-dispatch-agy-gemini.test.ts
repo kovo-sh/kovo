@@ -39,11 +39,18 @@ const git = (cwd: string, ...args: string[]) =>
     encoding: 'utf8',
   }).trim()
 
-const VALID_HANDOFF = JSON.stringify({
-  schemaVersion: 2,
-  stopKind: 'safety_stop',
-  safetyStops: 1,
-  modelMismatch: 0,
+const HANDOFF = { schemaVersion: 2, stopKind: 'safety_stop', safetyStops: 1, modelMismatch: 0 }
+const VALID_HANDOFF = JSON.stringify(HANDOFF)
+const attempt = (model: string, exit = 1) => ({
+  model,
+  exit,
+  reason: 'provider-turn-failed:codex-turn-failed',
+  ts: '2026-12-10T00:00:00.000Z',
+})
+/** Exit-42 handoff carrying the escalation walker's failed Tier 2 + Tier 3 Codex attempts. */
+const LADDER_PROOF = JSON.stringify({
+  ...HANDOFF,
+  codexAttempts: [attempt('sol-fast'), attempt('sol-6')],
 })
 
 /**
@@ -221,10 +228,10 @@ describe('agy model resolution + argv', () => {
 
   it('parseAgyJsonOutput: result document, event array, is_error, unparseable / empty output fail closed', () => {
     const ok = agy.parseAgyJsonOutput('{"type":"result","result":"A","usage":{"input_tokens":1}}\n')
-    assert.deepEqual(ok, { text: 'A', usage: { input_tokens: 1 }, error: null })
+    assert.deepEqual(ok, { text: 'A', tokens: { in: 1, out: null }, error: null })
     assert.equal(agy.parseAgyJsonOutput('[{"type":"init"},{"result":"B"}]').text, 'B')
     const failed = agy.parseAgyJsonOutput('{"is_error":true,"result":"quota exceeded\\nmore"}')
-    assert.deepEqual(failed, { text: null, usage: null, error: 'quota exceeded' })
+    assert.deepEqual(failed, { text: null, tokens: { in: null, out: null }, error: 'quota exceeded' })
     assert.equal(agy.parseAgyJsonOutput('not json').error, 'agy-unparseable-output')
     assert.equal(agy.parseAgyJsonOutput('').error, 'agy-empty-output')
   })
@@ -251,29 +258,103 @@ describe('agy model resolution + argv', () => {
   })
 })
 
-describe('Gemini implement guardrail', () => {
+describe('agy token telemetry', () => {
+  it('tokens_in / tokens_out come from usage, usageMetadata or per-model stats; absent counts print -', () => {
+    const tokens = (doc: unknown) => agy.parseAgyJsonOutput(JSON.stringify(doc)).tokens
+    assert.deepEqual(tokens({ result: 'x', usage: { input_tokens: 7, output_tokens: 3 } }), {
+      in: 7,
+      out: 3,
+    })
+    const meta = { response: 'x', usageMetadata: { promptTokenCount: 11, candidatesTokenCount: 5 } }
+    assert.deepEqual(tokens(meta), { in: 11, out: 5 })
+    const stats = {
+      response: 'x',
+      stats: {
+        models: {
+          'gemini-4-neon': { tokens: { prompt: 10, candidates: 4 } },
+          'gemini-4-carbon': { tokens: { prompt: 2, candidates: 1 } },
+        },
+      },
+    }
+    assert.deepEqual(tokens(stats), { in: 12, out: 5 })
+    assert.deepEqual(tokens({ result: 'x' }), { in: null, out: null })
+    assert.deepEqual(tokens({ result: 'x', usage: { input_tokens: -1, output_tokens: 'n' } }), {
+      in: null,
+      out: null,
+    })
+    const res = {
+      exitCode: 0,
+      reason: null,
+      text: 'x',
+      tokens: { in: 12, out: 5 },
+      error: null,
+      committed: false,
+      logPath: null,
+      bin: 'agy',
+      argv: [],
+      model: 'gemini-4-neon',
+      reasoningEffort: 'high',
+    }
+    assert.match(agy.formatAgyDone(res, { mode: 'research' }), / tokens_in=12 tokens_out=5 /)
+    const none = agy.formatAgyDone({ ...res, tokens: { in: null, out: null } }, { mode: 'ops' })
+    assert.match(none, / tokens_in=- tokens_out=- /)
+  })
+})
+
+describe('Gemini ladder guardrail (geminiDispatchRefusal)', () => {
   const job = { stream: 'g', mode: 'implement', model: 'neon' }
-  it('refuses without opt-in, accepts allowGeminiImplement or a valid exit-42 handoff; research / Claude unaffected', () => {
+  const refuse = (j: Record<string, unknown>, wt: string, lease: string[] | null = null) =>
+    agy.geminiDispatchRefusal({ ...job, ...j }, wt, lease)
+
+  it('Opus exit-42 handoff WITHOUT Codex attempts is refused; WITH failed sol-fast + sol-6 it is allowed', () => {
     const wt = tmp()
-    assert.match(
-      String(agy.geminiImplementRefusal(job, wt)),
-      /--allow-gemini-implement .*handoff-missing/,
-    )
-    assert.equal(agy.geminiImplementRefusal({ ...job, allowGeminiImplement: true }, wt), null)
-    assert.equal(agy.geminiImplementRefusal({ ...job, mode: 'research' }, wt), null)
-    assert.equal(agy.geminiImplementRefusal({ ...job, model: 'opus' }, wt), null)
+    assert.match(String(refuse({}, wt)), /^GEMINI_LADDER_SKIP_REFUSED: g: .*handoff-missing/)
     writeFileSync(join(wt, '.kovo-handoff.json'), JSON.stringify({ stopKind: 'safety_stop' }))
-    assert.match(
-      String(agy.geminiImplementRefusal(job, wt)),
-      /handoff-legacy-v1/,
-      'a corrupt proof is no proof',
-    )
+    assert.match(String(refuse({}, wt)), /handoff-legacy-v1/, 'a corrupt proof is no proof')
     writeFileSync(join(wt, '.kovo-handoff.json'), VALID_HANDOFF)
-    assert.equal(agy.geminiImplementRefusal(job, wt), null)
+    assert.match(String(refuse({}, wt)), /codex-attempts-missing:sol-fast,sol-6/)
+    const partial = { ...HANDOFF, codexAttempts: [attempt('sol-fast'), attempt('sol-6', 0)] }
+    writeFileSync(join(wt, '.kovo-handoff.json'), JSON.stringify(partial))
+    assert.match(String(refuse({}, wt)), /codex-attempts-missing:sol-6/, 'a clean rung is no failure')
+    const forged = { ...HANDOFF, codexAttempts: [{ model: 'sol-fast' }, attempt('sol-6')] }
+    writeFileSync(join(wt, '.kovo-handoff.json'), JSON.stringify(forged))
+    assert.match(String(refuse({}, wt)), /codex-attempts-missing:sol-fast/, 'malformed entries drop')
+    writeFileSync(join(wt, '.kovo-handoff.json'), LADDER_PROOF)
+    assert.equal(refuse({}, wt), null)
+    assert.equal(refuse({ model: 'carbon' }, wt), null)
   })
 
-  it('CLI: implement without opt-in exits 2 before any spawn; --allow-gemini-implement plans the normal branch/merge path', () => {
-    const { repo, brief, env, calls } = makeRepo()
+  it('--allow-gemini-implement admits only a Neon agent-docs-only lease; any other lease needs the Codex proof', () => {
+    const wt = tmp()
+    const allow = { allowGeminiImplement: true }
+    assert.equal(refuse(allow, wt, ['AGENTS.md', 'CLAUDE.md', '.agents/**']), null)
+    assert.equal(refuse({ ...allow, model: 'neon-xhigh' }, wt, ['.agents/skills/x/SKILL.md']), null)
+    for (const lease of [['src/**'], ['AGENTS.md', 'scripts/x.mjs'], ['**/AGENTS.md'], null]) {
+      assert.match(String(refuse(allow, wt, lease)), /^GEMINI_LADDER_SKIP_REFUSED/, String(lease))
+    }
+    assert.match(String(refuse({}, wt, ['AGENTS.md'])), /GEMINI_LADDER_SKIP_REFUSED/, 'no opt-in')
+    const carbon = refuse({ ...allow, model: 'carbon' }, wt, ['AGENTS.md'])
+    assert.match(String(carbon), /GEMINI_LADDER_SKIP_REFUSED/, 'only Neon authors agent docs')
+    writeFileSync(join(wt, '.kovo-handoff.json'), LADDER_PROOF)
+    assert.equal(refuse(allow, wt, ['src/**']), null, 'the Codex proof admits any lease')
+  })
+
+  it('research / ops need their explicit opt-in; review stays AGY_REVIEW_FORBIDDEN; Claude jobs unaffected', () => {
+    const wt = tmp()
+    const research = refuse({ mode: 'research' }, wt)
+    assert.match(String(research), /^GEMINI_RESEARCH_OPT_IN_REQUIRED: g: .*--allow-gemini-research/)
+    assert.match(String(research), /--model opus \| fable \| sol/)
+    assert.equal(refuse({ mode: 'research', allowGeminiResearch: true }, wt), null)
+    assert.match(String(refuse({ mode: 'ops' }, wt)), /^GEMINI_OPS_OPT_IN_REQUIRED: .*--allow-gemini-ops/)
+    assert.match(String(refuse({ mode: 'ops', allowGeminiResearch: true }, wt)), /GEMINI_OPS_OPT/)
+    assert.equal(refuse({ mode: 'ops', allowGeminiOps: true }, wt), null)
+    assert.equal(agy.localCliModeError('neon', 'review'), agy.AGY_REVIEW_FORBIDDEN)
+    for (const mode of ['implement', 'research', 'ops', 'review'])
+      assert.equal(refuse({ mode, model: 'opus' }, wt), null)
+  })
+
+  it('CLI: implement is refused before any spawn unless docs-only (DAG lease) or Codex-proven', () => {
+    const { root, repo, brief, env, calls } = makeRepo()
     const args = [
       '--stream',
       'gem-impl',
@@ -286,14 +367,18 @@ describe('Gemini implement guardrail', () => {
     ]
     const refused = cli([...args, '--dry-run'], repo, env)
     assert.equal(refused.code, 2, refused.stdout)
-    assert.match(
-      refused.stderr,
-      /gem-impl: --mode implement --model neon needs --allow-gemini-implement/,
-    )
+    assert.match(refused.stderr, /GEMINI_LADDER_SKIP_REFUSED: gem-impl: --mode implement --model neon/)
     const live = cli(args, repo, env)
     assert.equal(live.code, 2, live.stdout)
+    const flagOnly = cli([...args, '--allow-gemini-implement', '--dry-run'], repo, env)
+    assert.equal(flagOnly.code, 2, 'the flag alone (no agent-docs lease) never skips the ladder')
+    assert.match(flagOnly.stderr, /GEMINI_LADDER_SKIP_REFUSED: .*lease=-/)
     assert.equal(calls().length, 0, 'agy never spawned')
-    const ok = cli([...args, '--allow-gemini-implement', '--dry-run'], repo, env)
+    const dag = join(root, 'docs.json')
+    const node = { stream: 'gem-impl', promptFile: brief, model: 'neon', mode: 'implement' }
+    const docs = { ...node, allowGeminiImplement: true, lease: ['AGENTS.md', '.agents/**'] }
+    writeFileSync(dag, JSON.stringify([docs]))
+    const ok = cli(['--dag', dag, '--dry-run', '--json'], repo, env)
     assert.equal(ok.code, 0, ok.stderr)
     const [j] = planOf(ok.stdout)
     assert.equal(j.backend, 'agy')
@@ -303,29 +388,44 @@ describe('Gemini implement guardrail', () => {
     assert.equal(flagValue(j.agyArgv, '--mode'), 'auto')
     assert.ok(j.agyArgv.includes('--dangerously-skip-permissions'))
     assert.equal(j.worker.commit, 'host checkpoint commit after a clean exit')
+    writeFileSync(dag, JSON.stringify([{ ...docs, lease: ['AGENTS.md', 'src/**'] }]))
+    const mixed = cli(['--dag', dag, '--dry-run', '--json'], repo, env)
+    assert.equal(mixed.code, 2, mixed.stdout)
+    assert.match(mixed.stderr, /GEMINI_LADDER_SKIP_REFUSED: .*lease=AGENTS\.md,src\/\*\*/)
   })
 
-  it('CLI: a valid .kovo-handoff.json in the stream worktree (or DAG allowGeminiImplement) admits implement', () => {
+  it('CLI: an exit-42 .kovo-handoff.json admits implement only once it records failed sol-fast + sol-6', () => {
     const { root, repo, brief, env } = makeRepo()
     const wt = join(root, 'wts', 'gem-h')
     git(repo, 'worktree', 'add', '-q', '-b', 'agents/gem-h', wt, 'main')
     writeFileSync(join(wt, '.kovo-handoff.json'), VALID_HANDOFF)
-    const r = cli(
-      ['--stream', 'gem-h', '--prompt-file', brief, '--model', 'carbon', '--dry-run'],
-      repo,
-      env,
-    )
+    const args = ['--stream', 'gem-h', '--prompt-file', brief, '--model', 'carbon', '--dry-run']
+    const bare = cli(args, repo, env)
+    assert.equal(bare.code, 2, bare.stdout)
+    assert.match(bare.stderr, /GEMINI_LADDER_SKIP_REFUSED: .*codex-attempts-missing:sol-fast,sol-6/)
+    writeFileSync(join(wt, '.kovo-handoff.json'), LADDER_PROOF)
+    const r = cli(args, repo, env)
     assert.equal(r.code, 0, r.stderr)
     assert.equal(planOf(r.stdout)[0].local.worktree, wt)
-    const dag = join(root, 'dag.json')
-    const node = { stream: 'gem-d', promptFile: brief, model: 'neon-xhigh', mode: 'implement' }
-    writeFileSync(dag, JSON.stringify([node]))
-    const no = cli(['--dag', dag, '--dry-run', '--json'], repo, env)
-    assert.equal(no.code, 2, no.stdout)
-    writeFileSync(dag, JSON.stringify([{ ...node, allowGeminiImplement: true }]))
-    const yes = cli(['--dag', dag, '--dry-run', '--json'], repo, env)
-    assert.equal(yes.code, 0, yes.stderr)
-    assert.equal(flagValue(planOf(yes.stdout)[0].agyArgv, '--effort'), 'xhigh')
+  })
+
+  it('CLI: --mode research / ops on agy need --allow-gemini-research / --allow-gemini-ops; review stays forbidden', () => {
+    const { repo, brief, env } = makeRepo()
+    const base = ['--stream', 'dry-check', '--prompt-file', brief, '--model', 'neon', '--dry-run']
+    const research = cli([...base, '--mode', 'research'], repo, env)
+    assert.equal(research.code, 2, research.stdout)
+    assert.match(research.stderr, /GEMINI_RESEARCH_OPT_IN_REQUIRED: dry-check: .*--allow-gemini-research/)
+    const researchOk = cli([...base, '--mode', 'research', '--allow-gemini-research'], repo, env)
+    assert.equal(researchOk.code, 0, researchOk.stderr)
+    const ops = cli([...base, '--mode', 'ops', '--allow-gemini-research'], repo, env)
+    assert.equal(ops.code, 2, ops.stdout)
+    assert.match(ops.stderr, /GEMINI_OPS_OPT_IN_REQUIRED: dry-check: .*--allow-gemini-ops/)
+    assert.equal(cli([...base, '--mode', 'ops', '--allow-gemini-ops'], repo, env).code, 0)
+    const review = cli([...base, '--mode', 'review', '--allow-gemini-research'], repo, env)
+    assert.equal(review.code, 2, review.stdout)
+    assert.ok(review.stderr.includes(agy.AGY_REVIEW_FORBIDDEN), review.stderr)
+    const opus = ['--stream', 'dry-check', '--prompt-file', brief, '--mode', 'research', '--dry-run']
+    assert.equal(cli(opus, repo, env).code, 0, 'Claude research needs no opt-in')
   })
 })
 
@@ -342,7 +442,8 @@ describe('AGY-LOCAL-ONLY placement (dry-run)', () => {
       '--mode',
       'research',
     ]
-    const r = cli([...args, '--pool', 'remote', '--out', 'o.md', '--dry-run'], repo, env)
+    const optIn = ['--allow-gemini-research', '--pool', 'remote', '--out', 'o.md', '--dry-run']
+    const r = cli([...args, ...optIn], repo, env)
     assert.equal(r.code, 0, r.stderr)
     const [j] = planOf(r.stdout)
     assert.equal(j.backend, 'agy')
@@ -374,7 +475,14 @@ describe('AGY-LOCAL-ONLY placement (dry-run)', () => {
       dag,
       JSON.stringify([
         { stream: 'mx-opus', promptFile: brief, mode: 'research', out: 'opus.md' },
-        { stream: 'mx-neon', promptFile: brief, model: 'neon', mode: 'research', out: 'neon.md' },
+        {
+          stream: 'mx-neon',
+          promptFile: brief,
+          model: 'neon',
+          mode: 'research',
+          out: 'neon.md',
+          allowGeminiResearch: true,
+        },
       ]),
     )
     const r = cli(['--dag', dag, '--pool', 'remote', '--dry-run', '--json'], repo, env)
@@ -417,9 +525,11 @@ describe('real-process kovo-dispatch + stub agy', () => {
       '--mode',
       'ops',
     ]
-    const r = cli([...args, '--out', out, '--pool', 'local'], repo, env)
+    const r = cli([...args, '--allow-gemini-ops', '--out', out, '--pool', 'local'], repo, env)
     assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`)
     assert.equal(readFileSync(out, 'utf8').trim(), 'GEMINI OK')
+    const jobLog = String(/gem-ops \| .* \| (\S+\.log)$/m.exec(r.stdout)?.[1])
+    assert.match(readFileSync(jobLog, 'utf8'), /\[dispatch-agy\] DONE .* tokens_in=7 tokens_out=3 /)
     const [call] = calls()
     assert.equal(call.cwd, repo)
     assert.equal(flagValue(call.argv, '--model'), 'gemini-4-carbon')
@@ -449,7 +559,7 @@ describe('real-process kovo-dispatch + stub agy', () => {
       'research',
     ]
     const remoteEnv = { ...env, KOVO_COMPUTE_POOL: 'local,kw-a', KOVO_SSH_BIN: ssh }
-    const r = cli([...args, '--out', out, '--pool', 'remote'], repo, remoteEnv)
+    const r = cli([...args, '--allow-gemini-research', '--out', out, '--pool', 'remote'], repo, remoteEnv)
     assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`)
     assert.match(r.stderr, /AGY_LOCAL_ONLY job=gem-rr model=neon requested_pool=remote node=local/)
     assert.equal(flagValue(calls()[0].argv, '--mode'), 'plan')
@@ -457,17 +567,12 @@ describe('real-process kovo-dispatch + stub agy', () => {
     assert.equal(existsSync(sshLog), false)
   })
 
-  it('--mode implement --allow-gemini-implement --hold: edits land as one host commit on agents/<stream>', () => {
-    const { repo, brief, env, calls } = makeRepo()
-    const args = [
-      '--stream',
-      'gem-i',
-      '--prompt-file',
-      brief,
-      '--model',
-      'neon',
-      '--allow-gemini-implement',
-    ]
+  it('--mode implement with a Codex-proven handoff --hold: edits land as one host commit on agents/<stream>', () => {
+    const { root, repo, brief, env, calls } = makeRepo()
+    const wt = join(root, 'wts', 'gem-i')
+    git(repo, 'worktree', 'add', '-q', '-b', 'agents/gem-i', wt, 'main')
+    writeFileSync(join(wt, '.kovo-handoff.json'), LADDER_PROOF)
+    const args = ['--stream', 'gem-i', '--prompt-file', brief, '--model', 'neon']
     const r = cli([...args, '--pool', 'local', '--hold'], repo, env)
     assert.equal(r.code, 0, `${r.stdout}\n${r.stderr}`)
     assert.match(r.stdout, /gem-i \| implement \| neon \| local \| 0 \| clean/)
