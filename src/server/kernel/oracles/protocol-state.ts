@@ -166,8 +166,8 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   const op = controlOp([valid, unauth], probe)
   if (op) return fail(op)
   const rb = arms.beforeReadback
-  if (!H.isGet(rb) || !H.sameTarget(rb, arms.afterReadback) || rb.origin !== t.origin)
-    return fail('readback_mismatch')
+  const twin = H.sameTarget(rb, arms.afterReadback) && H.sameRequest(before, after)
+  if (!H.isGet(rb) || !twin || rb.origin !== t.origin) return fail('readback_mismatch')
   const victim = H.principal(probe)
   const readers = [H.principal(before), H.principal(after)]
   if (!victim || !H.principal(valid) || readers.some(r => r !== victim))
@@ -191,7 +191,7 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   if (!H.isAccepted(probe)) return fail('probe_rejected', ev)
   const probeCanaryPaths = H.leafPathsEqual(probe.requestJson, canary)
   if (probeCanaryPaths.length === 0) return fail('probe_missing_canary', ev)
-  if ([valid, unauth].some(c => H.canonicalJson(c.requestJson).includes(canary)))
+  if ([valid, unauth].some(c => H.requestCarries(c, canary)))
     return fail('control_carries_canary', ev)
   if (!H.isAccepted(before) || !H.isAccepted(after) || !H.isSubstantiveObject(after.responseJson)) {
     return fail('readback_failed', ev)
@@ -199,7 +199,9 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   const beforeJson = H.canonicalJson(before.responseJson)
   if (beforeJson.includes(canary)) return fail('canary_preexisting', ev)
   const afterCanaryPaths = H.leafPathsEqual(after.responseJson, canary)
-  if (afterCanaryPaths.length === 0 || beforeJson === H.canonicalJson(after.responseJson)) {
+  // R3-05: a readback echoing the canary from its own request is reflection, not persistence.
+  const echo = [before, after].some(r => H.requestCarries(r, canary))
+  if (echo || !afterCanaryPaths.length || beforeJson === H.canonicalJson(after.responseJson)) {
     return fail('state_not_persisted', ev)
   }
   if (probe.credentialCarrier !== 'cookie') return fail('credential_not_ambient', ev)
@@ -587,10 +589,6 @@ const isExplicitDenial = (ex: H.ProtocolExchange): boolean => {
 
 const filled = (v: unknown): v is string | number =>
   (typeof v === 'string' && v.trim() !== '') || Number.isFinite(v)
-/** Leaf or raw-body substring. */
-const carries = (v: string | number, root: unknown, raw?: string): boolean =>
-  H.leafPathsEqual(root, v).length > 0 || (typeof v === 'string' && !!raw?.includes(v))
-
 /** Effect: flag off; gone; rotation = fresh probe-returned leaf; rebind = probe-sent leaf absent before. */
 function stepUpPersisted(
   input: StepUpFactorBypassInput,
@@ -611,18 +609,18 @@ function stepUpPersisted(
       return 'state_not_persisted'
     // R3-05: reflected after-readback vetoes; numbers bind at statePath.
     const sends = (x: StepUpArm) =>
-      carries(v, x.requestJson) ||
+      H.carries(v, x.requestJson) ||
       (typeof v === 'string' && x.pathAndQuery.includes(encodeURIComponent(v)))
     if (sends(after)) return 'state_not_persisted'
     if (!rot)
-      return typeof v === 'string' && sends(probe) && !carries(v, data[0], before.responseBody)
+      return typeof v === 'string' && sends(probe) && !H.carries(v, data[0], before.responseBody)
         ? null
         : 'state_not_persisted'
     const minted =
       typeof v === 'string'
-        ? carries(v, probe.responseJson, probe.responseBody)
+        ? H.carries(v, probe.responseJson, probe.responseBody)
         : H.readPath(probe.responseJson, sp).value === v
-    return !minted || sends(probe) || prior.some(x => carries(v, x.responseJson, x.responseBody))
+    return !minted || sends(probe) || prior.some(x => H.carries(v, x.responseJson, x.responseBody))
       ? 'rotation_not_fresh'
       : null
   }
