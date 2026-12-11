@@ -24,19 +24,24 @@
  * binding, context window / max tokens / thinking level, and the cost columns; a missing row is inserted whole),
  * matching rows by id then name. Pin ledgers and
  * their HMAC keys stay node-local. Credentials named `*.pat` / `github*`, or under ~/.config/guardian-git, are
- * structurally refused on both sides; (5) a final re-query reports the verified post-sync state.
+ * structurally refused on both sides; `--with-creds` also mirrors the coordinator's Tier-1.5 opus-cyber env file
+ * (`~/.config/kovo/anthropic-cyber.env`) to the same remote path the same way: SHA-256 digest + mode check first, the
+ * bytes base64 over ssh STDIN only on drift, atomic 0600 write (`creds.cyberEnv`; `skip` when not provisioned
+ * locally); (5) a final re-query reports the verified post-sync state.
  *
  * `--check` never writes to a node (it reads, plus the product load check). Remote stderr and raw output are
  * never echoed; only structured state codes are reported.
  * Exit: 0 every node converged/synced, 1 drift or node error, 2 usage/config error.
  */
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs as parseCliArgs } from 'node:util'
 import { findRemoteNode, remoteLayoutDir } from './lib/kovo-paths.mts'
+import { cyberEnvFile } from './dispatch-worker.mjs'
 import {
   PoolConfigError,
   REMOTE_PATH_PREFIX,
@@ -303,6 +308,64 @@ export function buildCredsScript({ repoDir, dataDir, mode }) {
   ].join('\n')
 }
 
+const REMOTE_CYBER_DIR = '"$HOME/.config/kovo"'
+const CYBER_ENV_LINE_RE = /^CYBER_ENV=(?:missing|([0-9a-f]{64}) ([0-7]{3,4}))$/m
+
+/** Coordinator opus-cyber env file for `--with-creds`; null when not provisioned (a no-op, never an error). */
+export function readLocalCyberEnv(env, readFile = p => readFileSync(p)) {
+  let bytes
+  try {
+    bytes = readFile(cyberEnvFile(env))
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null
+    throw new PoolSyncError(
+      'cyber_env_unreadable',
+      `cannot read the cyber env file (${err?.code ?? 'error'})`,
+    )
+  }
+  if (!bytes.length) return null
+  return { b64: bytes.toString('base64'), digest: createHash('sha256').update(bytes).digest('hex') }
+}
+
+/** Remote cyber env file: key-free digest probe (`check`), or atomic 0600 write of base64 STDIN, then the probe. */
+export function buildCyberEnvScript(mode) {
+  if (mode !== 'check' && mode !== 'apply') throw new PoolSyncError('invalid_cyber_env_mode')
+  const probe =
+    `f=${REMOTE_CYBER_DIR}/anthropic-cyber.env; if [ -f "$f" ]; then ` +
+    `printf 'CYBER_ENV=%s %s\\n' "$(sha256sum <"$f" | cut -d' ' -f1)" "$(stat -c %a "$f")"; else echo CYBER_ENV=missing; fi`
+  const write = [
+    `d=${REMOTE_CYBER_DIR}; mkdir -p -m 700 "$d" || exit 3`,
+    't=$(mktemp "$d/.anthropic-cyber.env.XXXXXX") || exit 3',
+    'if base64 -d >"$t" && chmod 600 "$t"; then mv -f "$t" "$d/anthropic-cyber.env"; else rm -f "$t"; exit 3; fi',
+  ]
+  return ['umask 077', ...(mode === 'apply' ? write : []), probe].join('\n')
+}
+
+/** Parse the probe line: `{ digest, mode }` (`digest: null` when the remote file is missing / unreadable). */
+export function parseCyberEnvState(stdout) {
+  const m = CYBER_ENV_LINE_RE.exec(String(stdout ?? ''))
+  if (!m) return { digest: null, mode: null, error: 'no_probe_line' }
+  return { digest: m[1] ?? null, mode: m[2] ?? null, error: null }
+}
+
+async function syncNodeCyberEnv(node, ctx) {
+  const local = ctx.local.cyberEnv
+  if (!local) return { state: 'skip', detail: 'not_provisioned' }
+  const probe = async (mode, input) =>
+    parseCyberEnvState((await ctx.ssh(node, buildCyberEnvScript(mode), { input })).stdout)
+  const first = await probe('check')
+  if (first.error) return { state: 'error', detail: first.error }
+  const synced = st => st.digest === local.digest && st.mode === '600'
+  if (synced(first)) return { state: 'ok', detail: null }
+  const why = !first.digest ? 'missing' : first.digest === local.digest ? 'mode' : 'digest'
+  if (ctx.check) return { state: why === 'missing' ? 'missing' : 'drift', detail: why }
+  // Key bytes travel ONLY on drift, base64 on ssh STDIN (never argv, never echoed back: the probe is digest-only).
+  const after = await probe('apply', local.b64)
+  return synced(after)
+    ? { state: 'synced', detail: why }
+    : { state: 'error', detail: after.error ?? 'apply_unverified' }
+}
+
 // --------------------------------------------------------------------------------------------- per-node sync
 
 const short = sha => (sha ? sha.slice(0, 8) : '-')
@@ -424,8 +487,14 @@ export async function syncNode(node, ctx) {
   const imageState = img.state === 'ok' && rebuilt ? 'rebuilt' : img.state
   const detail = imageDetail ?? img.detail
   result.image = { state: imageState, remoteHash: img.remoteHash, detail }
-  if (ctx.local.creds) result.creds = await syncNodeCreds(node, ctx)
-  const states = [result.guardian, result.foundry, result.image, result.creds].map(c => c.state)
+  if (ctx.local.creds) {
+    result.creds = {
+      ...(await syncNodeCreds(node, ctx)),
+      cyberEnv: await syncNodeCyberEnv(node, ctx),
+    }
+  }
+  const cells = [result.guardian, result.foundry, result.image, result.creds, result.creds.cyberEnv]
+  const states = cells.filter(Boolean).map(c => c.state)
   const ladder = [
     [ERROR_STATES, 'error'],
     [DRIFT_STATES, 'drifted'],
@@ -486,6 +555,7 @@ export async function poolSync(opts, deps = {}) {
     foundry: foundryRoot ? await localRepo(run, foundryRoot, opts.branch) : null,
     image: { name: image, sourceHash: await gitSha(run, guardian.root, `${guardian.sha}:worker`) },
     creds: opts.withCreds ? readLocalProfiles(dataDir, { home }) : null,
+    cyberEnv: opts.withCreds ? readLocalCyberEnv(env) : null,
   }
   const connectSec = DEFAULT_CONNECT_TIMEOUT_SEC
   const sshBase = sshOptions([`ConnectTimeout=${connectSec}`, 'BatchMode=yes'])
@@ -532,7 +602,11 @@ export async function poolSync(opts, deps = {}) {
       guardian: { sha: guardian.sha },
       foundry: local.foundry ? { sha: local.foundry.sha } : null,
       image: local.image,
-      creds: local.creds && { profiles: local.creds.profiles.length, skipped: local.creds.skipped },
+      creds: local.creds && {
+        profiles: local.creds.profiles.length,
+        skipped: local.creds.skipped,
+        cyberEnv: local.cyberEnv ? 'present' : 'absent',
+      },
     },
     nodes: results,
   }
@@ -546,6 +620,7 @@ export function formatTable(res) {
       (c.remoteHead ?? c.remoteHash) && short(c.remoteHead ?? c.remoteHash),
       c.load && `${c.load.loaded}/${c.load.enabledRows}`,
       c.detail ?? c.error,
+      c.cyberEnv && `cyber=${c.cyberEnv.state}`,
     )
   const rows = [['NODE', 'GUARDIAN', 'FOUNDRY', 'CREDS', 'IMAGE', 'STATUS']]
   for (const n of res.nodes)

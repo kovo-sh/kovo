@@ -16,7 +16,12 @@
  *    `requires_<cap>`) -> next tier; `codex-turn-failed:hardware_key_gate` also emits CODEX_HW_KEY_ALERT;
  *  - exit 77 AUTH_MISSING -> AUTH_MISSING_ALERT, the node is cooled for the rest of this dispatch run, the SAME tier
  *    retries on the healthy sibling nodes `--pool` allows; only when none is left does the job fall forward.
- * Never: `--mode review|research|ops`, exit 0, `--no-auto-escalate`, or a job with `"autoEscalate": false`.
+ * Tier 1.5 (`opus-cyber`, the cyber-verified Opus proxy): ONLY an `opus` genuine safety stop (exit 42) while the
+ * coordinator's cyber env file is provisioned hops opus -> opus-cyber; quota-gated, capacity, AUTH_MISSING and every
+ * other trigger skip it. Any opus-cyber trigger (429 / capacity handoff, quota, safety stop, `cyber-env-missing`, a
+ * rejected proxy key) falls through to sol-fast and never cools the node. `--mode review` (the R3-05 Opus reviewer)
+ * takes that single opus -> opus-cyber hop and stops there: Codex / Neon / OpenCode never review.
+ * Never: `--mode research|ops`, exit 0, `--no-auto-escalate`, or a job with `"autoEscalate": false`.
  */
 import { formatAuthMissingAlert, isAuthMissingExit } from './dispatch-claude-auth.mts'
 import { AGY_DONE_PREFIX, isAgyModel, isLocalCliModel } from './dispatch-agy.mts'
@@ -56,10 +61,12 @@ type CodexLib = { CODEX_DONE_PREFIX: string; CODEX_HARDWARE_KEY_GATE_REASON: str
 type RunBatchLib = { HANDOFF_EXIT_CODE: number; POOL_UNAVAILABLE_EXIT_CODE: number }
 type SchedulerLib = { WAIT_EXIT_CODE: number }
 type ResultsLib = {
+  DONE_PREFIX: string
   KovoDispatchUsageError: new (...a: never[]) => Error
   finalExitCode(exits: number[]): number
   readOr(path: string | null | undefined, fallback: string): string
 }
+type WorkerLib = { OPUS_CYBER_MODEL: string; CYBER_ENV_MISSING_REASON: string }
 type HelpersLib = {
   classifySyntheticHandoff(record: unknown): { retry: boolean; verdict: string }
   readFreshHandoff(path: string | null): unknown
@@ -71,6 +78,7 @@ const runBatch = (await lib('../run-batch.mjs')) as RunBatchLib
 const scheduler = (await lib('../pool-scheduler.mjs')) as SchedulerLib
 const results = (await lib('./kovo-dispatch-results.mjs')) as ResultsLib
 const helpers = (await lib('./kovo-dispatch-helpers.mjs')) as HelpersLib
+const worker = (await lib('../dispatch-worker.mjs')) as WorkerLib
 
 /** Tier 5: OpenCode via dispatch-worker (never spawns claude). */
 export const OPENCODE_TIER = 'opencode'
@@ -99,6 +107,10 @@ const PROVIDER_TURN_CODES = Object.freeze([
   'agy-no-result',
 ])
 const CAPABILITY_CODE_PREFIX = 'requires_'
+/** Tier 1.5 (dispatch-worker `--model opus-cyber`); kept off AUTO_ESCALATE_LADDER so only a safety stop reaches it. */
+const OPUS_CYBER_TIER = worker.OPUS_CYBER_MODEL
+const CYBER_ENV_MISSING_REASON = worker.CYBER_ENV_MISSING_REASON
+const CYBER_HOP_REASON = 'genuine-safety-stop'
 
 export type EscalationTrigger =
   | { readonly kind: 'none' }
@@ -120,6 +132,28 @@ export function nextLadderModel(model: string): string | null {
   return i < 0 ? null : (AUTO_ESCALATE_LADDER[i + 1] ?? null)
 }
 
+/**
+ * The model a `trigger.reason` on `model` escalates to (null = stop). `--mode review` only ever takes the Tier-1.5
+ * hop; `cyberReady` is consulted only for that hop (an opus genuine safety stop).
+ */
+export function nextEscalationModel(
+  model: string,
+  reason: string,
+  { mode, cyberReady }: { mode: string; cyberReady(): boolean },
+): string | null {
+  if (model === 'opus' && reason === CYBER_HOP_REASON && cyberReady()) return OPUS_CYBER_TIER
+  if (mode !== 'implement') return null
+  return model === OPUS_CYBER_TIER ? nextLadderModel('opus') : nextLadderModel(model)
+}
+
+/** True when the last kovo-dispatch DONE line of a job log carries the opus-cyber custody miss. */
+function cyberEnvMissing(logText: string): boolean {
+  const done = String(logText ?? '')
+    .split('\n')
+    .findLast(l => l.startsWith(results.DONE_PREFIX))
+  return Boolean(done?.split(/\s+/).includes(`reason=${CYBER_ENV_MISSING_REASON}`))
+}
+
 /** The `reason=` code of the last local-CLI DONE line in a job log whose status is not clean, else null. */
 export function localCliFailureCode(logText: string): string | null {
   const prefixes = [codex.CODEX_DONE_PREFIX, AGY_DONE_PREFIX]
@@ -139,6 +173,12 @@ export function classifyEscalationTrigger(
   { handoffVerdict, logText }: { handoffVerdict(row: Row): string; logText(row: Row): string },
 ): EscalationTrigger {
   if (row.exit === 0) return NONE
+  if (row.model === OPUS_CYBER_TIER) {
+    // A rejected proxy key says nothing about the node's own Claude login: fall through, never cool the node.
+    if (isAuthMissingExit(row.exit)) return { kind: 'fall-forward', reason: 'cyber-auth-missing' }
+    if (cyberEnvMissing(logText(row)))
+      return { kind: 'fall-forward', reason: CYBER_ENV_MISSING_REASON }
+  }
   if (isAuthMissingExit(row.exit)) return { kind: 'auth-missing', reason: 'auth-missing' }
   if (row.exit === runBatch.HANDOFF_EXIT_CODE) {
     const verdict = handoffVerdict(row)
@@ -192,6 +232,10 @@ export function escalatedJob(job: Job, to: string): Job {
   }
 }
 
+/** implement jobs walk the ladder; an Opus review job may only take the Tier-1.5 cyber hop. */
+const escalates = (job: Job) =>
+  job.mode === 'implement' || (job.mode === 'review' && job.model === 'opus')
+
 export type EscalationHost = {
   /** Quota gate + run + synthetic retry + landing for one plan (kovo-dispatch executeDispatch). */
   execute: Execute
@@ -201,6 +245,8 @@ export type EscalationHost = {
   registry(): PoolNode[]
   /** Local path of the job's exit-42 handoff record (null when none was relayed). */
   handoffPath(planJob: PlanJob, row: Row): string | null
+  /** The coordinator's cyber env file is provisioned (gates the Tier-1.5 opus -> opus-cyber hop). */
+  cyberReady(): boolean
   say(line: string): void
 }
 
@@ -278,6 +324,7 @@ export function createAutoEscalation(host: EscalationHost): Execute {
         logText,
       })
       if (trigger.kind === 'none') break
+      if (job.mode !== 'implement' && trigger.kind !== 'fall-forward') break // review: the cyber hop only
       if (trigger.kind === 'auth-missing') {
         const node = String(current.node ?? 'local')
         say(formatAuthMissingAlert({ node, model: tier.model }))
@@ -291,11 +338,17 @@ export function createAutoEscalation(host: EscalationHost): Execute {
       if (trigger.kind === 'hardware-key-gate') {
         say(`[kovo-dispatch] CODEX_HW_KEY_ALERT node=local model=${tier.model} action=reauth_local`)
       }
-      const to = nextLadderModel(tier.model)
+      const to = nextEscalationModel(tier.model, trigger.reason, {
+        mode: job.mode,
+        cyberReady: host.cyberReady,
+      })
       if (!to) {
-        const why = AUTO_ESCALATE_LADDER.includes(tier.model)
-          ? 'ladder-exhausted'
-          : 'off-ladder-model'
+        const why =
+          job.mode !== 'implement'
+            ? 'review-opus-only'
+            : AUTO_ESCALATE_LADDER.includes(tier.model)
+              ? 'ladder-exhausted'
+              : 'off-ladder-model'
         say(
           `[kovo-dispatch] AUTO_ESCALATE_STOP job=${job.stream} model=${tier.model} reason=${trigger.reason} (${why})`,
         )
@@ -333,7 +386,7 @@ export function createAutoEscalation(host: EscalationHost): Execute {
     let changed = false
     for (const [i, row] of rows.entries()) {
       const job = opts.jobs.find(j => j.stream === row.stream)
-      if (!job || job.mode !== 'implement' || job.autoEscalate === false) continue
+      if (!job || job.autoEscalate === false || !escalates(job)) continue
       const next = await walk(row, job, plan, opts, deps)
       if (next !== row) {
         rows[i] = next

@@ -126,6 +126,8 @@ function makeRepo(behavior: { claude: string; codex: string }) {
     FAKE_CODEX_LOG: join(root, 'codex.log'),
     FAKE_AGY_LOG: join(root, 'agy.log'),
     KOVO_COMPUTE_POOL: 'local',
+    // Hermetic Tier 1.5: an operator-provisioned ~/.config/kovo/anthropic-cyber.env must not add the opus-cyber hop.
+    KOVO_CYBER_ENV_FILE: join(root, 'no-cyber.env'),
     // --test-isolation=none sets no NODE_TEST_CONTEXT: never share the operator's pool-leases ledger (a saturated
     // host's live leases + each hop's own POOL_COOLDOWN lease would stall every escalation hop at POOL_FLOOR).
     KOVO_POOL_LEASES_OFF: '1',
@@ -321,6 +323,7 @@ function scripted(
     }),
     registry: () => registry,
     handoffPath: () => null,
+    cyberReady: () => false,
     say: l => lines.push(l),
   })
   const job = (model: string, extra = {}) => ({

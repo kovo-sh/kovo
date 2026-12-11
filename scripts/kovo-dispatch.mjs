@@ -57,6 +57,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HANDOFF_DIRNAME } from './dispatch-worker.mjs'
 import { registerWorkerExit, registerWorkerStart, runDispatch } from './dispatch-worker.mjs'
+import { CYBER_ENV_MISSING_REASON, OPUS_CYBER_MODEL, cyberEnvPresent } from './dispatch-worker.mjs'
 import { CLAUDE_EFFORT_LEVELS, effortChoiceError } from './lib/dispatch-velocity-preamble.mts'
 import { WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
 import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalizeLabels } from './lib/dispatch-title-why.mjs'
@@ -116,6 +117,8 @@ export const USAGE_EXIT_CODE = 2
 export const MODEL_MAP = Object.freeze({
   opus: Object.freeze({ alias: 'opus', expectedModel: 'claude-opus-5-5' }),
   fable: Object.freeze({ alias: 'fable', expectedModel: 'claude-fable-5-2' }),
+  // Tier 1.5: dispatch-worker `--model opus-cyber` loads the cyber env file on the node (KOVO_CYBER_OPUS_MODEL pins it).
+  [OPUS_CYBER_MODEL]: Object.freeze({ alias: OPUS_CYBER_MODEL, expectedModel: 'claude-opus-5-5', workerModel: OPUS_CYBER_MODEL }),
 })
 export const DEFAULT_MODEL = 'opus'
 export const DISPATCH_MODES = Object.freeze(['implement', 'research', 'review', OPS_MODE])
@@ -161,7 +164,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
 
   --stream <name>        Stream name ([A-Za-z0-9._-], max 64). implement writes branch agents/<name>.
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
-  --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2; ${OPENCODE_TIER}: Tier-5 implement fallback.
+  --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2; ${OPENCODE_TIER}: Tier-5 implement fallback;
+                         ${OPUS_CYBER_MODEL}: Tier-1.5 cyber-verified Opus proxy (~/.config/kovo/anthropic-cyber.env on the node).
   --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; LOCAL machine only, even --pool auto|remote):
                          sol -> gpt-6.2-sol ultrafast (rush Tier 1); sol-fast -> gpt-6.2-sol fast (Tier 2); sol-6 -> gpt-6-sol
                          fast + daybreak (Tier 3); sol-61 -> gpt-6.1-sol; astra -> gpt-6.2-astra; never --mode review (R3-05 Opus).
@@ -564,12 +568,12 @@ export function detachResumeWorktree({ worktree, branchTipSha = null, git = defa
 
 /** The dispatch-worker argv a node runs (the prompt file is materialized on that node). */
 export function buildWorkerArgv({ mode, model, worktree, promptFile, labels, effort = null }) {
-  const { expectedModel, workerTierArgs } = resolveModel(model)
+  const { expectedModel, workerTierArgs, workerModel } = resolveModel(model)
   // Opus-first ladder: exit 42 escalates tier by tier in kovo-dispatch (kovo-dispatch-escalation.mts), never straight to OpenCode.
   return [
     ...(workerTierArgs ?? ['--tier', 'standard', '--fallback', 'handoff', '--auto-fallback', 'none']),
     '--mode', mode,
-    '--expected-model', expectedModel,
+    ...(workerModel ? ['--model', workerModel] : ['--expected-model', expectedModel]),
     '--worktree', worktree,
     '--prompt-file', promptFile,
     ...(effort ? ['--effort', effort] : []),
@@ -994,10 +998,12 @@ export async function runWorkerExec(argv, deps = {}) {
   const labels = labelsFromEnv(env) // display-only title / why exported by buildJobCommand
   const remote = env.KOVO_POOL_REMOTE === '1'
   const node = env.KOVO_POOL_NODE || (remote ? env.KOVO_POOL_HOST || 'remote' : 'local')
-  const { alias, expectedModel, backend } = resolveModel(o.model, o.serviceTier)
+  const { alias, expectedModel, backend, workerModel } = resolveModel(o.model, o.serviceTier)
+  // opus-cyber pins its model inside dispatch-worker (`--model`); the claude spawn keeps the plain Opus seam.
+  const spawnAlias = workerModel ? 'opus' : alias
 
   // Fail fast if dispatch-worker stops pinning `--model opus` (the fable seam would silently no-op).
-  if (alias !== 'opus' && !backend) {
+  if (spawnAlias !== 'opus' && !backend) {
     const probe = buildClaudeInvocation({ mode: o.mode, worktree: cwd, prompt: '', baseEnv: {} }).args
     if (rewriteClaudeModelArgs(probe, alias) === probe) {
       stderr.write(`[kovo-dispatch] error: dispatch-worker claude args no longer carry --model opus; cannot pin ${alias}\n`)
@@ -1049,7 +1055,7 @@ export async function runWorkerExec(argv, deps = {}) {
       stdout: capture,
       stderr,
       signal: controller.signal,
-      spawnImpl: createModelSpawn(alias, deps.spawnImpl),
+      spawnImpl: createModelSpawn(spawnAlias, deps.spawnImpl),
       onWorkerStart: (info) => {
         handle = (deps.registerWorkerStart ?? registerWorkerStart)(info)
       },
@@ -1088,9 +1094,14 @@ export async function runWorkerExec(argv, deps = {}) {
   if (researchHandoff) stdout.write(`${RESEARCH_HANDOFF_MARKER}${Buffer.from(researchHandoff, 'utf8').toString('base64')}\n`)
   stdout.write(capture.text())
   for (const l of lines) stdout.write(`${l}\n`)
-  stdout.write(`${DONE_PREFIX} status=${statusForExit(exitCode)} exit=${exitCode} stream=${o.stream} mode=${o.mode} model=${expectedModel} node=${node}${lines.some((l) => l.startsWith(RESCUE_MARKER)) ? ' rescued=1' : ''}\n`)
+  const rescued = lines.some((l) => l.startsWith(RESCUE_MARKER)) ? ' rescued=1' : ''
+  const where = `stream=${o.stream} mode=${o.mode} model=${expectedModel} node=${node}`
+  stdout.write(`${DONE_PREFIX} status=${statusForExit(exitCode)} exit=${exitCode} ${where}${rescued}${doneReason(res)}\n`)
   return transportExit
 }
+
+/** Typed DONE `reason=` the escalation walker reads (only the opus-cyber custody miss today). */
+const doneReason = (res) => (res.reason === CYBER_ENV_MISSING_REASON ? ` reason=${CYBER_ENV_MISSING_REASON}` : '')
 
 // ---------------------------------------------------------------------------------------------
 // Dispatcher main
@@ -1382,7 +1393,8 @@ async function landRowsOnTarget(res, plan, deps, { env, say }) {
 export function applyQuotaGate(plan, opts, { env, say, planFor, readQuota = readUsageQuota }) {
   const quota = readQuota({ env })
   // Codex / agy jobs spend no Claude quota: never gated by the Claude usage lanes.
-  const claudeQuota = (j) => !LOCAL_CLI_BACKENDS.includes(j.backend) && j.model !== OPENCODE_TIER
+  // opus-cyber spends the cyber proxy key, never the Claude subscription windows these lanes meter.
+  const claudeQuota = (j) => !LOCAL_CLI_BACKENDS.includes(j.backend) && ![OPENCODE_TIER, OPUS_CYBER_MODEL].includes(j.model)
   const refused = plan.jobs.filter((j) => claudeQuota(j) && !quotaAdmission({ jobKind: j.kind, lane: j.lane, quota }).ok)
   if (refused.length === 0) return { plan, opts, rows: [] }
   const pct = (v) => (v == null ? '-' : `${v}%`)
@@ -1509,7 +1521,8 @@ export async function runKovoDispatch(argv, deps = {}) {
   // 5-tier auto-escalation (single job + every DAG node); one AUTH_MISSING node cooldown set per dispatch run.
   const registry = () => poolRegistry(deps, env)
   const handoffPath = (pj, row) => handoffPathFor(pj, row, env)
-  const executeRecorded = createAutoEscalation({ execute, planFor, registry, handoffPath, say })
+  const cyberReady = () => cyberEnvPresent(env) // stat only: the coordinator never reads the cyber credentials
+  const executeRecorded = createAutoEscalation({ execute, planFor, registry, handoffPath, cyberReady, say })
   if (opts.dag) {
     // BH7-03: every eager DAG node shares ONE inflight ledger (cross-node load + a single POOL_FLOOR token).
     const dagDeps = { ...deps, inflightLedger: deps.inflightLedger ?? createInflightLedger({ env, stderr }) }
