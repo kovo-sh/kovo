@@ -64,6 +64,7 @@ import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalize
 import { formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispatch-lease-rules.mts'
 import { readDispatchManifest, waveTitleLogField, withoutLabelEnv } from './lib/dispatch-title-why.mjs'
 import { DEFAULT_AUTO_REPAIR, MAX_AUTO_REPAIR, parseDagManifest, repairMergeFailedRow, runDagDispatch } from './lib/kovo-dispatch-dag.mjs'
+import { APPEND_FLAG, APPEND_WINDOW_SEC, openDagRun, runDagAppend } from './lib/kovo-dispatch-dag-inbox.mts'
 import { claimStreamJobs, probeRepairClaim, settleAndRepairRows } from './lib/kovo-dispatch-repair-claim.mts'
 import { detachForRemoteResume, gitFailure, landedRepairSkip } from './lib/kovo-dispatch-resume-placement.mts'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './check-agent-docs-author.mts'
@@ -168,6 +169,9 @@ export const USAGE = `Usage:
   node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote] [--effort <level>]
       [--hold] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>] [--dry-run [--json]]
       [--target-branch <ref> [--promote-main]] [--preflight-review] [--wave-title <str>] [${NO_AUTO_ESCALATE_FLAG}]
+      [--append-window-sec <n>]   (prints run_id=<id>; --append accepted for n s, default ${APPEND_WINDOW_SEC}, 0 = off)
+  node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
+      --mode ...] [--lease <globs>] [--depends-on <ids>] | --dag <extra.json>) [--no-auto-chain] [--dry-run]
       [${ALLOW_PROACTIVE_CYBER_FLAG}] [--repo <dir>]
 
 One declarative Claude Code dispatcher for the compute pool (local + the headless workers). Every job (a
@@ -444,6 +448,7 @@ export function parseDispatchArgs(
     } else if (flag === '--pool') opts.pool = choice('--pool', take(), POOL_CHOICES)
     else if (flag === '--timeout-sec') opts.timeoutSec = intFlag('--timeout-sec', take(), 1, MAX_JOB_TIMEOUT_SEC)
     else if (flag === '--auto-repair') opts.autoRepair = intFlag('--auto-repair', take(), 0, MAX_AUTO_REPAIR)
+    else if (flag === '--append-window-sec') opts.appendWindowSec = intFlag(flag, take(), 0, MAX_JOB_TIMEOUT_SEC)
     else if (flag === '--red-lock-wait-sec') opts.redLockWaitSec = intFlag('--red-lock-wait-sec', take(), 0, MAX_RED_LOCK_WAIT_SEC)
     else throw new KovoDispatchUsageError(flag.startsWith('-') ? `unknown option ${flag}` : `unexpected argument ${JSON.stringify(flag)}`)
   }
@@ -1512,6 +1517,11 @@ export async function runKovoDispatch(argv, deps = {}) {
   const say = (l) => stderr.write(`${l}\n`)
   const cwd = deps.cwd ?? process.cwd()
   let repoDir = cwd // --repo <dir> retargets every git op; omitted keeps the cwd's checkout
+  if (argv.some((a) => a === APPEND_FLAG || a.startsWith(`${APPEND_FLAG}=`))) {
+    const repoCtx = (dir) => resolveRepoContext(dir, { env, git: deps.git })
+    const host = { env, cwd, stdout, stderr, normalizeJob, resolveRepoContext: repoCtx, UsageError: KovoDispatchUsageError }
+    return runDagAppend(argv, { ...host, branchPrefix: BRANCH_PREFIX })
+  }
   let planFor = planForCwd(cwd, env, deps)
   let opts
   let plan
@@ -1596,15 +1606,18 @@ export async function runKovoDispatch(argv, deps = {}) {
       }
       return code || dryRunExit
     }
-    let repoRoot
+    let repoRoot, mainRepo
     try {
-      repoRoot = resolveRepoContext(repoDir, { env, git: deps.git }).repoRoot
+      ;({ repoRoot, mainRepo } = resolveRepoContext(repoDir, { env, git: deps.git }))
     } catch (err) {
       if (!(err instanceof KovoDispatchUsageError)) throw err
       stderr.write(`[kovo-dispatch] error: ${err.message}\n`)
       return rejected('repo_context', { message: err.message })
     }
     if (!ensureTarget(opts, repoRoot, deps, say)) return rejected('target_branch')
+    const appendWindowSec = opts.appendWindowSec ?? APPEND_WINDOW_SEC
+    const live = { env, repo: mainRepo, waveTitle: opts.waveTitle ?? '', appendWindowSec, normalizeJob, UsageError: KovoDispatchUsageError, say }
+    host.openLiveRun = (p) => openDagRun({ ...live, baseRef: p.baseSha })
     dagDeps.mergeTrain = mainMergeTrain(opts, repoRoot, deps, say)
     host.remerge = (branch) => dagDeps.mergeTrain?.resume(branch)
       ?? runMergeStream(branch, { repoRoot, env, spawnSync: deps.mergeSpawnSync, say })
