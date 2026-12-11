@@ -18,7 +18,7 @@
  * State: atomic JSON ledger `${KOVO_STATE_DIR:-~/.config/kovo}/next-council-ledger.json` (`--ledger`).
  * Bitter-Lesson feeder (`AUTO_BL_AUDIT`): `signals.blAuditCandidates` ranks unaudited/stale
  * `src/server/<subdir>` debt hotspots (`scripts/lib/bl-audit-debt.mts`, ledger `--bl-audit-ledger`); a
- * full pipeline with headroom >= 30% routes the top one to its read-only Research room instead of YIELD.
+ * full pipeline with headroom >= 30% routes the top one to `@coordinator` (ephemeral Gemini audit subagent) instead of YIELD.
  * Usage: [--json] [--ledger p] [--red-lock p] [--priorities p] [--death-map-json p | --runs-dir d]
  *   [--pool-json p] [--pulse-json p] [--now iso] [--skip-telemetry-probe] [--plateau-councils n]
  *   [signal overrides...]
@@ -87,7 +87,7 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   maxNetLocDelta: 3000,
   /** Consecutive completed councils with non-increasing recallPct that recommend a trajectory audit. */
   plateauCouncils: 2,
-  /** Headless headroom (%) at which a full council pipeline backfills Research rooms (`AUTO_BL_AUDIT`). */
+  /** Headless headroom (%) at which a full council pipeline backfills BL audits (`AUTO_BL_AUDIT`). */
   minBlAuditHeadroomPct: 30,
 })
 export const TRAJECTORY_AUDIT_SKILL = '.agents/skills/trajectory-audit/SKILL.md'
