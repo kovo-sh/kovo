@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { NamedSecret } from '../redact.ts'
-import type { CrownJewelAsset, ExecutableLeadInput, SecurityInvariantKind } from './engine-types.ts'
+import type { CrownJewelAsset, SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
 import type { PrincipalScopePolicy } from './proxy-grid.ts'
 import type { SwarmRunResult } from './swarm-wind-down.ts'
@@ -77,15 +77,6 @@ export interface EngineHttpResponse {
 
 export type Option7HttpTransport = (req: EngineHttpRequest) => Promise<EngineHttpResponse>
 
-export interface EngineRaceBurstRequest extends EngineHttpRequest {
-  readonly count: number
-  readonly timeoutMs?: number
-}
-
-export type Option7RaceTransport = (
-  req: EngineRaceBurstRequest,
-) => Promise<readonly EngineHttpResponse[]>
-
 export type RawResponseCapture = {
   readonly body: string
   readonly headers: Readonly<Record<string, string>>
@@ -107,131 +98,6 @@ export function readRawCapture(res: EngineHttpResponse): RawResponseCapture | nu
   return RAW_CAPTURES.get(res) ?? null
 }
 
-/**
- * Why a pre-swarm sweep/replay stopped before exhausting its slots: the host run stop (`aborted` / `timed_out`) or a
- * stage ceiling (stage deadline, wall-clock ceiling, pre-investigator request share, confirmation reserve).
- */
-export type MatrixSweepStopReason =
-  | 'aborted'
-  | 'timed_out'
-  | 'pre_swarm_stage_deadline'
-  | 'pre_swarm_wallclock_ceiling'
-  | 'prepass_request_ceiling'
-  | 'confirm_grace_reserved'
-
-/** How a pre-swarm sweep settled: it ran every planned slot, or a named stop cut it short. */
-export type MatrixSweepStop =
-  | { readonly kind: 'completed' }
-  | { readonly kind: 'aborted'; readonly reason: MatrixSweepStopReason }
-
-/** Pre-swarm `$0` stage summary (projected from the unified Plane-1 Autorize stage). */
-export interface MatrixSweepResult {
-  readonly sweepId: string
-  readonly slotsPlanned: number
-  readonly slotsExecuted: number
-  readonly anomaliesFound: number
-  readonly leadsProduced: readonly ExecutableLeadInput[]
-  readonly anomalies?: readonly {
-    readonly origin: string
-    readonly method: string
-    readonly slot: { readonly request: { readonly pathTemplate: string } }
-  }[]
-  readonly confirmedCount?: number
-  readonly seededObjectsCount?: number
-  readonly elapsedMs: number
-  readonly stop: MatrixSweepStop
-}
-
-/**
- * One kernel-confirmed Plane-1 outcome (host-adjudicated through `adjudicateTranscriptWithChoreography` and persisted):
- * the secret-free attribution the engine ingests (`ingestPreSwarmConfirmed`).
- */
-export interface PreSwarmConfirmedOutcome {
-  readonly oracleId: string
-  readonly vulnClass: string
-  readonly origin: string
-  readonly method: string
-  readonly path: string
-  readonly title: string
-  readonly reason: string
-  readonly operationKey: string | null
-  readonly exchangeIds: readonly string[]
-}
-
-export interface MatrixSweepConfirmResult {
-  readonly confirmed: readonly PreSwarmConfirmedOutcome[]
-  readonly findingIds: readonly string[]
-  readonly remainingLeads: readonly ExecutableLeadInput[]
-  readonly attempted: number
-  readonly rejected: number
-  readonly rejectedReasons: readonly string[]
-  readonly elapsedMs: number
-}
-
-export interface MatrixSweepTelemetry {
-  readonly note: string
-  readonly fact: {
-    readonly kind: 'note'
-    readonly origin: string
-    readonly summary: string
-    readonly data: Record<string, unknown>
-  }
-}
-
-/**
- * C25: the shared `$0` pre-swarm stage summary and its kernel-confirmed outcomes (already persisted; `findingId` from
- * the run `FindingSink`).
- */
-export interface Option7PreSwarmHandoff {
-  readonly matrixSweep: MatrixSweepResult | null
-  readonly confirmed: readonly {
-    readonly outcome: PreSwarmConfirmedOutcome
-    readonly findingId: string | null
-  }[]
-}
-
-/** One kernel-confirmed (already persisted) pre-swarm outcome. */
-export interface PreSwarmConfirmed {
-  readonly outcome: PreSwarmConfirmedOutcome
-  readonly findingId: string | null
-}
-
-export type PreSwarmOutcome =
-  | { readonly ok: true; readonly handoff: Option7PreSwarmHandoff }
-  | { readonly ok: false; readonly error: unknown }
-
-export interface PreSwarmSettlement {
-  readonly handoff: Option7PreSwarmHandoff | null
-}
-
-/**
- * C32 W1: the typed live handle of the agentic pre-swarm stage that streams CONCURRENTLY with the T=0 swarm
- * (`startAsyncPreSwarmStream`), handed to the engine as the seam's `preSwarm` (no side channel). Unconfirmed
- * dossiers ride the settled handoff; kernel-confirmed outcomes reach the engine live through
- * `subscribeConfirmed` (buffered until it subscribes); `settle` holds the drained run open until the stage settles,
- * emits `swarm.pre_swarm_async_settled` and rethrows a crashed stage. `settled` never rejects.
- */
-export interface PreSwarmHandle {
-  readonly kind: 'stream'
-  settled(): Promise<PreSwarmOutcome>
-  subscribeConfirmed(sink: (confirmed: PreSwarmConfirmed) => void): () => void
-  settle(
-    onEvent: (kind: string, message: string, detail: Record<string, unknown>) => void,
-  ): Promise<PreSwarmSettlement>
-}
-
-/** Narrow the seam's `preSwarm` to the live concurrent-stage handle (vs a frozen handoff). */
-export const isPreSwarmHandle = (
-  p: Option7PreSwarmHandoff | PreSwarmHandle | null | undefined,
-): p is PreSwarmHandle => p != null && 'kind' in p && p.kind === 'stream'
-
-export interface Option7FactRecord {
-  readonly kind: 'auth' | 'endpoint' | 'note' | 'policy_gap'
-  readonly origin: string
-  readonly summary: string
-  readonly data?: Record<string, unknown>
-}
-
 export interface Option7TurnRequest {
   readonly asset: CrownJewelAsset
   readonly branchId: string
@@ -248,14 +114,6 @@ export interface Option7TurnRequest {
 export type Option7TurnDriver = (
   request: Option7TurnRequest,
 ) => Promise<readonly InvestigatorAction[]>
-
-export interface Option7Wave2Stats {
-  readonly rounds: number
-  readonly slices: number
-  readonly turns: number
-  readonly turnCap: number | null
-  readonly skippedReason?: string
-}
 
 export interface Option7ConfirmedFinding {
   readonly findingId: string
@@ -298,7 +156,5 @@ export interface Option7RunResult {
   readonly circuitBreakerSnapshot: ProviderCircuitRouterSnapshot
   readonly turnsExecuted: number
   readonly notes: readonly string[]
-  readonly matrixSweep?: MatrixSweepResult
   readonly swarm: SwarmRunResult
-  readonly wave2?: Option7Wave2Stats
 }

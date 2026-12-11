@@ -200,14 +200,6 @@ export const effectiveV9DurationMs = (run: Run, fallbackMaxMs: number): number =
       ? fallbackMaxMs
       : 30 * 60_000
 }
-export const computeV9MaxTurnsPerBranch = (
-  run: Pick<Run, 'workerMaxTurns'>,
-): number | undefined => {
-  const raw = Number(
-    (run as { config?: { workerMaxTurns?: number } }).config?.workerMaxTurns ?? run.workerMaxTurns,
-  )
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : undefined
-}
 /**
  * Swarm deadline = start + duration - wrap-up reserve. The reserve scales smoothly at 10% of the duration up to 15s
  * (unchanged for runs >= 150s), so short runs never hit the old 30s cliff that halved a 30s run's working window.

@@ -377,7 +377,6 @@
   "tests/flip-gates-runner.test.ts": 8400,
   "tests/floor-recipe-restore.test.ts": 1600,
   "tests/flow-canary-dialect-chaos-noncollapse.test.ts": 300,
-  "tests/flow-canary-finding-narrative.test.ts": 100,
   "tests/funnel-and-canary-readers.test.ts": 400,
   "tests/funnel-ledger-attribution.test.ts": 300,
   "tests/fused-root-agent-cutover.test.ts": 500,

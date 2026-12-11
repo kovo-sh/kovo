@@ -237,10 +237,6 @@ export const ACTIVE_ENGINE_PRODUCT_SCRIPTS: readonly string[] = ['scripts/cli.ts
  * (or deleted) the check prints a prune NOTE — remove it here in the same change.
  */
 export const ACTIVE_ENGINE_UNREACHABLE_BASELINE: readonly string[] = [
-  // DEL-LEGACY-VERIFY-52K Wave 0B retired the `$0` Autorize pre-swarm stage from both turn sources (`--no-llm` runs the
-  // coding-prove `disabled_no_llm` floor); Wave 1A deleted the `run-session-pre-swarm.ts` + `autorize-*` cluster, its
-  // verify bridges and `script-proof-finding.ts`; Wave 1B (DEL-LEGACY-VERIFY-52K-W1B) deletes the orphaned narrative below.
-  'src/server/engine/finding-narrative.ts',
   // DEL-LEGACY Wave 2A-2 deleted `verify/compiler/**` (trace-witness replayer), the only product importer of the
   // template compiler; ticket DEL-LEGACY-W2A3-CASCADE deletes it with its remaining codec tests.
   'src/server/protocol/request-compiler.ts',

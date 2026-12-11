@@ -1,4 +1,3 @@
-import type { ExtractedRolePremise } from '../discovery/audit/policy-model-extractor.ts'
 import type { FrontierStoreOptions } from '../storage/repos/frontier-store.ts'
 import type { GridPrincipal, GridRoute } from './proxy-grid.ts'
 
@@ -45,39 +44,6 @@ export interface CodeAuditHypothesis {
   readonly leadSignal?: HighSignalLeadKind
 }
 
-export type HypothesisEvidenceSource =
-  | 'static_matrix'
-  | 'sibling_diff'
-  | 'sca_config'
-  | 'llm_audit'
-  | 'data_access_obligation'
-export type CodeGuidedAuthState = 'anon' | 'self_register' | 'user' | 'cross_tenant' | 'admin'
-
-/** Defensive QA verification guidance attached to a code-guided dossier (zero exploit payloads). */
-export interface VerificationHint {
-  readonly requiredHeaders?: readonly string[]
-  readonly actionId?: string
-  readonly selfRegisterEndpoint?: string
-  readonly controlVsVariant?: string
-  readonly inspectSignal?: string
-}
-/** Backwards-compatible extension of `CodeAuditHypothesis` carrying rich code-guided dossier fields. */
-export interface CodeGuidedHypothesis extends CodeAuditHypothesis {
-  readonly appId?: string
-  readonly basePath?: string
-  readonly anomalyKind?: string
-  readonly authStrength?: string
-  readonly relatedFiles?: readonly string[]
-  readonly evidenceSource: HypothesisEvidenceSource
-  readonly authState?: CodeGuidedAuthState
-  readonly verificationHint?: VerificationHint
-  /** sca_config only (advisory package name). */
-  readonly packageName?: string
-  readonly advisoryId?: string
-  /** Explicit role-restriction premise (`intra_tenant_rbac_bfla` sibling RBAC divergence dossiers only). */
-  readonly rolePremise?: ExtractedRolePremise
-}
-
 export interface CrownJewelAsset {
   readonly assetId: string
   readonly category: string
@@ -92,37 +58,6 @@ export interface CrownJewelAsset {
   readonly score: number
 }
 
-export type LeadOracleKind =
-  | 'authz'
-  | 'injection'
-  | 'oob_ssrf'
-  | 'browser_xss'
-  | 'race_conservation'
-  | 'crypto_replay'
-  | 'sca_corroborated'
-  | 'workflow_logic'
-
-export interface ExecutableLeadInput {
-  readonly id?: string
-  readonly operationKey: string
-  readonly origin: string
-  readonly method?: string
-  readonly pathTemplate?: string
-  readonly vulnClass: string
-  readonly targetOracle: LeadOracleKind
-  readonly expectedValue?: number
-  readonly expectedCostUsd?: number
-  readonly evidenceStrength?: number
-  readonly requiredPersonas?: readonly string[]
-  readonly handlerFileLine?: string
-  readonly obligationKind?: string
-  readonly missingCheck?: string
-  readonly summary: string
-  readonly source?: string
-  readonly specialistId?: string
-  readonly parentLeadId?: string
-}
-
 export type EntityPurpose = 'victim_seed' | 'attacker_mutation' | 'control' | 'parent_fk'
 export type EntityHandleScope = 'proof_plan' | 'world_seed'
 export type EntityRecipeSource =
@@ -130,17 +65,6 @@ export type EntityRecipeSource =
   | 'observed_create'
   | 'flash_mint_spec'
   | 'explicit'
-
-export interface ProofOperationRef {
-  readonly origin: string
-  readonly method: string
-  readonly path: string
-  readonly headers?: Readonly<Record<string, string>>
-  readonly body?: unknown
-  readonly query?: Readonly<Record<string, string>>
-  readonly slotPath?: string
-  readonly operationKey?: string
-}
 
 export interface EntityRecipe {
   readonly entityKind: string
@@ -167,36 +91,6 @@ export interface BoundEntityHandle {
   readonly purpose: EntityPurpose
   readonly scope: EntityHandleScope
   readonly planId: string
-}
-
-export interface BaselineHandle {
-  readonly victimListExchangeId: string
-  readonly attackerListExchangeId: string
-  readonly victimBaselineId: string
-  readonly entityKind: string
-}
-
-export interface ScopedProofLedger {
-  readonly planId: string
-  readonly handles: readonly BoundEntityHandle[]
-  readonly baselines: readonly BaselineHandle[]
-  readonly referencedWorldSeeds: readonly BoundEntityHandle[]
-}
-
-export interface CanaryDagNode {
-  readonly nodeId?: string
-  readonly parentNodeId?: string | null
-  readonly depth?: number
-  readonly resourceId: string
-  readonly entity: string
-  readonly canary?: string
-  readonly tenancyCanary: string
-  readonly createdExchangeId: string
-  readonly attestExchangeId?: string
-  readonly tenantId: string
-  readonly ownerPrincipalId: string
-  readonly parentEntityId?: string
-  readonly scope?: EntityHandleScope
 }
 
 export interface WorldSetupResponse {

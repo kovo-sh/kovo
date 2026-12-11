@@ -21,13 +21,13 @@ function isReplayCredentialHeader(name: string): boolean {
 }
 
 /** Anonymous hop = no persona handle at all, or the explicit `anon` / `anonymous` label (mirrors the broker's anon set). */
-export function isAnonReplayPersona(personaId: string | undefined): boolean {
+function isAnonReplayPersona(personaId: string | undefined): boolean {
   const norm = (personaId ?? '').trim().toLowerCase()
   return norm === '' || norm === 'anon' || norm === 'anonymous'
 }
 
 /** True ONLY for an `Authorization` header whose value is exactly the synthetic sentinel (persona-independent). */
-export function isSyntheticSentinelAuthorizationHeader(name: string, value: string): boolean {
+function isSyntheticSentinelAuthorizationHeader(name: string, value: string): boolean {
   return AUTHORIZATION_NAME_RE.test(name) && typeof value === 'string' && EXACT_SYNTHETIC_SENTINEL_AUTH_RE.test(value)
 }
 
