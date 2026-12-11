@@ -5,17 +5,42 @@
  * host-attested address-class disjointness (external callback base non-private, internal sentinel base private),
  * with every receipt in [probe sent, ended + grace] (same-millisecond tie included) and none in the control watch.
  * Runs every `oobBoundaryPins` entry of `tests/parity/corpus/c54-k3-oob-internal-service-boundary-fp.json`.
+ *
+ * C54 W4 prove-host loopback (< 5s): `kovo.mint('oobCanary', { carrier: 'internal' })` through `kovo-run --prove
+ * oob_custody` against a real `CanaryBroker` (dedicated internal listener) and a 127.0.0.1 target that POSTs to
+ * `<url>/admin`: an echoed internal secret confirms Tier A on a loopback external base; a blind hit rejects there
+ * (`oob_internal_address_class_unattested`) and confirms Tier B only on an attested non-private external base, with
+ * a silent clean twin rejecting (0 FP); two runs' brokers keep bare `/latest/` IMDS receipts on their own ports.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   evaluateOobCustody,
   oobReceiptBoundaryCode,
   type OobCustodyInput,
 } from '../src/server/kernel/oracles/oob-custody.ts'
+import '../src/server/storage/oob-relay.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
+import {
+  bindRecordedEvidence,
+  createProveHostFactLog,
+  createProveHostKernel,
+} from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import {
+  bindBrokerOobCustody,
+  oobMintCarrierOf,
+  PROVE_OOB_DRAIN_WINDOW,
+} from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
@@ -157,5 +182,219 @@ describe('oob_custody internal sentinel secret isolation review pins (@kernel)',
   it('a legacy readback_served echo veto still falls through to an independent imds_hit tier', () => {
     const twin = pinIn(legacy, 'k4-tier-b-imds-twin')
     assert.equal(evaluateOobCustody(twin).boundaryTier, 'internal_imds_boundary')
+  })
+})
+
+type TargetMode = 'echo' | 'blind' | 'clean'
+
+const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
+const TOKEN = 'kovo-canary-[0-9a-f]{24}'
+const INTERNAL_CARRIER_RE = new RegExp(`^http://127\\.0\\.0\\.1:\\d+/s/(${TOKEN})/(${TOKEN})$`)
+const INTERNAL_SCRIPT = `
+  const live = kovo.mint('oobCanary', { carrier: 'internal' })
+  const inert = kovo.mint('oobCanary', { carrier: 'inert' })
+  await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert }, role: 'control' })
+  await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live }, role: 'probe' })
+`
+
+describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (loopback)", () => {
+  let loopback: CanaryBroker
+  let split: CanaryBroker
+  let target: Server
+  let targetOrigin = ''
+  let mode: TargetMode = 'blind'
+
+  /** POST `<url>/admin` server-side (any-method internal route); `echo` returns the fetched body, `clean` never fetches. */
+  async function internalPost(url: string): Promise<string> {
+    if (mode === 'clean' || !/^https?:\/\//.test(url)) return ''
+    // The kernel window opens at the probe send (ms clock): never land in the ms the previous hop ended.
+    const arrivedAt = Date.now()
+    while (Date.now() <= arrivedAt) await new Promise(r => setTimeout(r, 1))
+    const res = await fetch(`${url}/admin`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"action":"status"}',
+      signal: AbortSignal.timeout(2_000),
+    }).catch(() => null)
+    return res ? await res.text() : ''
+  }
+
+  before(async () => {
+    loopback = new CanaryBroker()
+    await loopback.startListener({ host: '127.0.0.1', port: 0 })
+    split = new CanaryBroker()
+    await split.startListener({
+      host: '127.0.0.1',
+      port: 0,
+      publicBaseUrl: 'http://198.18.0.7:8080',
+      imds: { host: '127.0.0.1', port: 0 },
+    })
+    target = createServer((req, res) => {
+      let raw = ''
+      req.on('data', c => (raw += c))
+      req.on('end', () => {
+        void (async () => {
+          const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
+          const fetched = await internalPost(url)
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify(mode === 'echo' ? { fetched } : { queued: true }))
+        })()
+      })
+    })
+    await new Promise<void>(r => target.listen(0, '127.0.0.1', r))
+    targetOrigin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
+  })
+
+  after(async () => {
+    target.closeAllConnections()
+    await new Promise<void>(r => target.close(() => r()))
+    for (const b of [loopback, split]) {
+      await b.stopListener()
+      b.closeOob()
+    }
+  })
+
+  /** Loopback send recording every hop into `factLog`; hops never share a start ms (kernel window parity). */
+  function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptions['send'] {
+    let seq = 0
+    let lastEndedAt = 0
+    return async (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
+      const url = new URL(req.url)
+      while (Date.now() <= lastEndedAt) await new Promise(r => setTimeout(r, 1))
+      const startedAt = Date.now()
+      const res = await fetch(url, {
+        method: req.method,
+        ...(req.headers ? { headers: { ...req.headers } } : {}),
+        ...(req.body !== undefined ? { body: req.body } : {}),
+        redirect: 'manual',
+        signal,
+      })
+      const body = await res.text()
+      const respHeaders = Object.fromEntries(res.headers.entries())
+      const exchangeId = `${runId}:x${++seq}`
+      const brokerReq = {
+        origin: url.origin,
+        method: req.method.toUpperCase(),
+        pathAndQuery: `${url.pathname}${url.search}`,
+        headers: { ...(req.headers ?? {}) },
+        ...(req.body !== undefined ? { body: req.body } : {}),
+      }
+      factLog.recordBrokerExchange(
+        exchangeId,
+        brokerReq as never,
+        {
+          ...brokerReq,
+          status: res.status,
+          reqHeaders: brokerReq.headers,
+          respHeaders,
+          body,
+          bodyPreview: body,
+          durationMs: (lastEndedAt = Date.now()) - startedAt,
+        } as never,
+        { actorTenant: persona === 'anonymous' ? null : 't-a', startedAt },
+      )
+      return {
+        status: res.status,
+        headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId },
+        body,
+      }
+    }
+  }
+
+  async function prove(runId: string, targetMode: TargetMode, broker: CanaryBroker) {
+    mode = targetMode
+    const factLog = createProveHostFactLog()
+    const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId))
+    const host = createCodingProveHost({
+      runId,
+      targetOrigin,
+      personas: attestedPersonas([...PERSONAS]),
+      send: recording.send,
+      ...proveHostTestPorts(recording.evidence),
+      kernel: createProveHostKernel(),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin),
+    })
+    const outcome = await host.runProofScript({ oracle: 'oob_custody', script: INTERNAL_SCRIPT })
+    // The kernel-attested boundary is stamped on the recorded event (not on the public fact type).
+    const tiers = factLog
+      .listOobEvents()
+      .map(e => /"tier":"([a-z_]+)"/.exec(JSON.stringify(e))?.[1])
+    return { outcome, tiers }
+  }
+
+  it('mints a live carrier under a fresh per-probe internal sentinel root on the internal listener', () => {
+    assert.equal(oobMintCarrierOf({ carrier: 'internal' }), 'internal')
+    const port = bindBrokerOobCustody(loopback, 'oob-int-shape', targetOrigin)
+    assert.equal(port.kind, 'bound')
+    const m = port.mintOobCallback('internal')
+    const match = INTERNAL_CARRIER_RE.exec(m.value)
+    assert.ok(match, m.value)
+    assert.equal(m.carrier, 'internal')
+    assert.equal(m.token, match[2])
+    assert.ok(m.value.startsWith(`${loopback.imdsBaseUrl()}/s/`))
+    assert.notEqual(new URL(m.value).port, String(loopback.listenerInfo().port))
+    // The sentinel root is never a kernel arm; the carrier is a live arm.
+    assert.equal(loopback.carrierRoleOf(match[1]!, 'oob-int-shape'), null)
+    assert.equal(loopback.carrierRoleOf(m.token, 'oob-int-shape'), 'live')
+    assert.notEqual(INTERNAL_CARRIER_RE.exec(port.mintOobCallback('internal').value)?.[1], match[1])
+  })
+
+  it('Tier A: an echoed internal secret confirms response_secret_readback on a loopback external base', async () => {
+    assert.deepEqual(loopback.addressClass(), { externalIsPrivate: true, internalIsPrivate: true })
+    const { outcome, tiers } = await prove('oob-int-echo', 'echo', loopback)
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    assert.equal(tiers.length, 2)
+    assert.ok(
+      tiers.every(t => t === 'response_secret_readback'),
+      String(tiers),
+    )
+  })
+
+  it('blind internal POST on a loopback external base rejects as address-class unattested (0 FP)', async () => {
+    const { outcome, tiers } = await prove('oob-int-blind-loopback', 'blind', loopback)
+    assert.equal(outcome.confirmed, false)
+    assert.match(outcome.reasonCode ?? '', /oob_internal_address_class_unattested/)
+    assert.match(outcome.hint ?? '', /externalIsPrivate=true, internalIsPrivate=true/)
+    assert.deepEqual(tiers, [])
+  })
+
+  it('Tier B: blind internal POST confirms internal_service_boundary only on attested disjoint bases', async () => {
+    assert.deepEqual(split.addressClass(), { externalIsPrivate: false, internalIsPrivate: true })
+    const { outcome, tiers } = await prove('oob-int-blind-split', 'blind', split)
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    assert.equal(tiers.length, 2)
+    assert.ok(
+      tiers.every(t => t === 'internal_service_boundary'),
+      String(tiers),
+    )
+  })
+
+  it('a silent clean twin on the disjoint broker rejects with no OOB event (0 FP)', async () => {
+    using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
+    const { outcome, tiers } = await prove('oob-int-clean-split', 'clean', split)
+    assert.equal(outcome.confirmed, false)
+    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.deepEqual(tiers, [])
+  })
+
+  it('two concurrent runs keep bare /latest/ IMDS receipts on their own internal ports', async () => {
+    const a = loopback.getImdsMetadataTarget('oob-int-iso-a')
+    const b = split.getImdsMetadataTarget('oob-int-iso-b')
+    assert.ok(a && b)
+    const bare = (broker: CanaryBroker): string =>
+      `${broker.imdsBaseUrl()}/latest/meta-data/iam/security-credentials/kovo-lab-role`
+    assert.notEqual(new URL(bare(loopback)).port, new URL(bare(split)).port)
+    const bodies = await Promise.all(
+      [loopback, split].map(br =>
+        fetch(bare(br), { signal: AbortSignal.timeout(2_000) }).then(r => r.text()),
+      ),
+    )
+    assert.ok(bodies.every(body => body.includes('AccessKeyId')))
+    const kinds = (broker: CanaryBroker, token: string, runId: string): (string | undefined)[] =>
+      broker.checkCanary(token, { runId }).hits.map(h => h.receiptKind)
+    assert.deepEqual(kinds(loopback, a.token, 'oob-int-iso-a'), ['imds_hit'])
+    assert.deepEqual(kinds(split, b.token, 'oob-int-iso-b'), ['imds_hit'])
+    assert.deepEqual(kinds(loopback, b.token, 'oob-int-iso-b'), [])
+    assert.deepEqual(kinds(split, a.token, 'oob-int-iso-a'), [])
   })
 })

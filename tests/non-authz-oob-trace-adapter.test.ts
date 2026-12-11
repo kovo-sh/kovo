@@ -42,6 +42,7 @@ function broker(
       if (runOf[token] !== runId) return null
       return token === CONTROL ? 'inert' : 'live'
     },
+    addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: null }),
   }
 }
 
@@ -49,10 +50,13 @@ describe('oob_custody Mode A/B settles over the live host OOB collector (canary 
   test('host signing key is stable per broker and never reaches the kernel input as worker prose', () => {
     const b = broker({})
     const log = new HostFactLog()
-    const a = hostOobCollectorFromBroker(b, RUN, () => log.orderedExchanges())
-    const c = hostOobCollectorFromBroker(b, RUN, () => log.orderedExchanges())
+    const a = hostOobCollectorFromBroker(b, RUN, () => log.orderedExchanges(), new Set())
+    const c = hostOobCollectorFromBroker(b, RUN, () => log.orderedExchanges(), new Set())
     assert.equal(a.hmacKey, c.hmacKey)
     assert.ok(a.hmacKey.length >= 32)
-    assert.notEqual(hostOobCollectorFromBroker(broker({}), RUN, () => []).hmacKey, a.hmacKey)
+    assert.notEqual(
+      hostOobCollectorFromBroker(broker({}), RUN, () => [], new Set()).hmacKey,
+      a.hmacKey,
+    )
   })
 })

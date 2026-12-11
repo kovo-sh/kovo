@@ -132,6 +132,8 @@ function noImdsBroker(): ProveOobBroker {
     issueInertToken: (runId, label, origin) => broker.issueInertToken(runId, label, origin),
     imdsBaseUrl: () => null,
     issueImdsCarrierSentinel: () => null,
+    issueInternalSentinel: () => null,
+    addressClass: () => broker.addressClass(),
   }
 }
 
@@ -223,7 +225,7 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
     assert.equal(broker.carrierRoleOf(m.token, 'oob-imds-shape'), 'live')
 
     // The collector extracts both carriers from the composite URL; one fetch hits the live token too (early drain).
-    const collector = hostOobCollectorFromBroker(broker, 'oob-imds-shape', () => [])
+    const collector = hostOobCollectorFromBroker(broker, 'oob-imds-shape', () => [], new Set())
     assert.deepEqual(collector.carriersIn(m.value), [imdsToken, liveToken])
     const res = await fetch(m.value, { signal: AbortSignal.timeout(2_000) })
     assert.equal(res.status, 200)
