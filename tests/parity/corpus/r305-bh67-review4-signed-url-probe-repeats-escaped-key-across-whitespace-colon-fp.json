@@ -1,0 +1,80 @@
+{
+  "id": "r305-bh67-review4-signed-url-probe-repeats-escaped-key-across-whitespace-colon-fp",
+  "side": "fp",
+  "archetype": "signed-url-control-repeated-json-key",
+  "description": "R3-05 BH67 review-4 pin. The 2xx anonymous probe repeats the selector key: the first copy (a public upload kind) is followed by tab and newline whitespace before its colon, and the second copy (the private kind) spells the same key with a unicode escape and a space before its colon. The anonymous 401 control sends a single private kind. JSON.parse folds both copies last-wins, so the bodies would canonicalise equal while a first-wins server serves the public kind, which is public by design. The repeated-key scan must skip JSON whitespace between a key and its colon and compare decoded key spellings, so the same-body control guard still fails closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/json-leaves.ts",
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Public presign route reached through a repeated selector key split by whitespace before the colon and an escaped key spelling",
+    "impact": "Anonymous upload-URL mint confirmed against a 401 control that denied a different (private) upload request.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "r305_bh67_rv4_wscolon_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\", \"kind\": \"private\"}",
+      "body": "{\"error\": \"unauthorized\"}"
+    },
+    {
+      "id": "r305_bh67_rv4_wscolon_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\", \"kind\"\t\n: \"public\", \"\\u006bind\" : \"private\"}",
+      "body": "{\"url\":\"https://kovobh67rv4wscolon.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Qm7tR2vXy9KpL4nWc8ZaB3dFh6JsE1gU5oIr0TbNkYe\"}"
+    }
+  ]
+}

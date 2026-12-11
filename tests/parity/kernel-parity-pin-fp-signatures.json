@@ -497,6 +497,7 @@
     "r305-bh67-review2-signed-url-probe-repeats-key-after-nested-scope-fp",
     "r305-bh67-review3-signed-url-probe-repeat-after-structural-chars-in-string-fp",
     "r305-bh67-review3-signed-url-probe-repeats-object-valued-key-fp",
+    "r305-bh67-review4-signed-url-probe-repeats-escaped-key-across-whitespace-colon-fp",
     "r305-bh59-signed-url-header-id-folder-fp",
     "r305-bh59-signed-url-steered-subdir-under-fresh-folder-fp",
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp"

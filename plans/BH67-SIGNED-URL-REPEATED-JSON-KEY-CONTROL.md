@@ -30,7 +30,13 @@
   `r305-bh67-review2-signed-url-probe-repeats-key-after-nested-scope-fp`,
   `r305-bh67-review2-signed-url-batch-solidus-escaped-key-fp`,
   `r305-bh67-review3-signed-url-probe-repeat-after-structural-chars-in-string-fp`,
-  `r305-bh67-review3-signed-url-probe-repeats-object-valued-key-fp`.
+  `r305-bh67-review3-signed-url-probe-repeats-object-valued-key-fp`,
+  `r305-bh67-review4-signed-url-probe-repeats-escaped-key-across-whitespace-colon-fp`.
+- R3-05 review round 4 (claude-opus-5-5, fresh session): no defect. `repeatsJsonKey` agreed with a reference
+  duplicate-key parser on 200k generated valid JSON bodies (whitespace before colons, escaped keys, structural
+  characters in strings, nested arrays). Readers that newly see the step-level `requestBody` only compare it for
+  equality, add vetoes, or read it after `requestJson`; none gains an accept path. A byte-order-mark prefixed
+  repeat is already rejected earlier by the carrier normalizer (`malformed_json_body`).
 - Recall trade-off (accepted, fail closed as the BH67 direction requires): two arms that send the byte-identical
   repeated-key body no longer confirm `unauth_write_mint`.
 - Follow-ups (out of scope; all of these failure classes predate BH67):
