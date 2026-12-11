@@ -445,9 +445,9 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
           meta.workspace_id,
           runId,
           'phase0.stage',
-          'Crawling SPA state graph on https://api.acme-cloud.example (2/3).',
+          'Probed origin liveness for https://api.acme-cloud.example.',
           JSON.stringify({
-            stage: 'crawl_state_graph',
+            stage: 'host_fingerprint',
             origin: origins[1],
             hostsDone: 2,
             hostsTotal: 3,

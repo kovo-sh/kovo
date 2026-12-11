@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { useRunModel } from './data.tsx'
 import { host, short } from './format.ts'
 import { Icon } from './icons.tsx'
-import { stLabel } from './meta.ts'
+import { stepLabel, stLabel } from './meta.ts'
 import { useLinks, useNav } from './nav.tsx'
 import { cn, runBtn } from './tw.ts'
 
@@ -132,7 +132,7 @@ export function RefDetail({ kind, id }: { kind: RefKind; id: string }) {
           Step #{s.seq} · {s.title}
         </b>
         <p className="m-0 mt-0.5 text-fg-muted">
-          {stLabel(s.status)} · {s.hypothesis}
+          {stepLabel(s.status, 'step')} · {s.hypothesis}
         </p>
         <button
           type="button"
