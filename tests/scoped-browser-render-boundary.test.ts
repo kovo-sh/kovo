@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
+import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
 import { createHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import type {
@@ -190,8 +191,8 @@ describe('C-8 attestation settles on the executing-context runtime origin', () =
     for (let i = 0; i < 40; i++) await call({ frame: main }, attestor.nonce, `s${i}`)
     const snap = attestor.snapshot()
     assert.equal(snap.callbackCount, 40)
-    assert.equal(snap.callbacks?.length, 32)
-    assert.equal(snap.attestedSinks.length, 32)
+    assert.equal(snap.callbacks?.length, HOST_EXECUTION_ATTESTATION_BUDGETS.maxCallbackTuples)
+    assert.equal(snap.attestedSinks.length, HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags)
   })
 })
 
@@ -265,6 +266,40 @@ describe('scoped-browser grant projection', () => {
     assert.deepEqual(
       counters.filter(([n]) => n === 'scoped_browser.runtime_origin_attested'),
       [['scoped_browser.runtime_origin_attested', 1]],
+    )
+  })
+
+  test('tuple overflow past the registered ceiling emits the truncation counter', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-render-boundary-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const ceiling = HOST_EXECUTION_ATTESTATION_BUDGETS.maxCallbackTuples
+    const attestor = createHostExecutionAttestor({ expectedOrigin: APP })
+    for (let i = 0; i < ceiling + 5; i++) {
+      attestor.handleBindingCall({ frame: frame(`${APP}/`, APP) }, attestor.nonce, 'x', {
+        kind: 'attested',
+        origin: APP,
+      })
+    }
+    const counters: Array<[string, number | undefined]> = []
+    const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
+    const r = await grantRuntime({ attestation: attestor.snapshot() }).visitPage(
+      'owner',
+      `${APP}/`,
+      {
+        scratch: {
+          dir: join(root, 'browser'),
+          containerDir: '/kovo-scratch/browser',
+          shared,
+          bundles: openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined }),
+          onCounter: (name, delta) => counters.push([name, delta]),
+        },
+      },
+    )
+    assert.equal(r.c8Attestation?.callbackCount, ceiling + 5)
+    assert.equal(r.c8Attestation?.callbacks.length, ceiling)
+    assert.deepEqual(
+      counters.filter(([n]) => n === 'scoped_browser.attestation_callbacks_truncated'),
+      [['scoped_browser.attestation_callbacks_truncated', 5]],
     )
   })
 
