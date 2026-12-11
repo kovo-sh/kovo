@@ -6,42 +6,38 @@ import { canonicalPathAndQuery, routePatternForPath } from './policy-origins.ts'
 import type { ScopePolicy, ScopeRequest } from './policy-origins.ts'
 import { headerValue } from './policy-text-scan.ts'
 import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-override.ts'
+import { hasDestructiveActionToken } from '../../../domain/approval.ts'
 
 /** Host-injected tracing/tagging headers that must NEVER serve as standalone isolation proof. */
 export const HOST_INJECTED_TENANT_HEADERS = new Set(['x-kovo-tenant-tag', 'x-kovo-run-id'])
 
 const STATIC_ASSET_PATH_RE = /\.(?:css|js|mjs|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf)$/i
-const PRIVILEGED_SIDE_EFFECT_TOKENS = new Set([
-  'logout',
-  'signout',
-  'logoff',
-  'delete',
-  'remove',
-  'revoke',
-  'reset',
-  'impersonate',
-  'impersonation',
-])
 export type ReadOnlyPrivilegedReason = 'privileged_mutation' | 'privileged_side_effect_get'
 
-/** True when a path/query names a session- or state-destroying action (`/logout`, `?action=delete`, `revokeToken`). */
+/**
+ * Session-end family (`logout`, `signOut`, `log-out`, `sign_off`, `-all` variants), matched against a WHOLE
+ * path/query component. Layer mirror of `SESSION_END_RE` in `boundary/transport/session-destructive-vocabulary.ts`
+ * (core cannot import boundary); `tests/read-only-privileged-side-effect-get.test.ts` pins parity with it.
+ */
+const SESSION_END_COMPONENT_RE = /^(?:log|sign)[-_.\s]?(?:out|off)(?:[-_.\s]?all)?$/i
+
+/**
+ * True when a path/query names a session- or state-destroying action (`/logout`, `?action=delete`, `revokeToken`,
+ * `/api/keys/regenerate`, glued `deleteuser`): destructive verbs are judged ONLY by the shared domain predicate.
+ */
 function hasPrivilegedSideEffectToken(pathAndQuery: string): boolean {
   let decoded = pathAndQuery
   try {
     decoded = decodeURIComponent(pathAndQuery)
   } catch {
-    /* keep raw */
+    /* malformed percent-encoding: judge the raw spelling */
   }
   if (STATIC_ASSET_PATH_RE.test(decoded.split(/[?#]/, 1)[0]!)) return false
-  const tokens = decoded
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-  return tokens.some(
-    (t, i) =>
-      PRIVILEGED_SIDE_EFFECT_TOKENS.has(t) ||
-      ((t === 'log' || t === 'sign') && tokens[i + 1] === 'out'),
+  const components = decoded.split(/[/?&=#;,+]+/).filter(Boolean)
+  return (
+    components.some(
+      c => SESSION_END_COMPONENT_RE.test(c) || SESSION_END_COMPONENT_RE.test(c.split('.', 1)[0]!),
+    ) || hasDestructiveActionToken(decoded)
   )
 }
 
