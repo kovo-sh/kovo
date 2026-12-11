@@ -9,7 +9,7 @@ import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/s
 import { rejectionFamilyOf } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
-import { settleFileBoundary } from '../src/server/verify/coding-prove/prove-nonauthz-extra-settlement.ts'
+import { settleFileBoundary } from '../src/server/verify/coding-prove/prove-file-boundary-settlement.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { settleProtocolState } from '../src/server/verify/coding-prove/prove-protocol-state-settlement.ts'
