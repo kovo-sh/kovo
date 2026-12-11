@@ -1073,6 +1073,7 @@
     "bh49-review-fp-tenancy-delete-readback-cookie-selector-swap",
     "bh49-review-fp-tenancy-delete-readback-case-variant-duplicate-selector",
     "bh49-review-fp-tenancy-delete-readback-host-selector-drift",
-    "bh49-review2-fp-tenancy-delete-readback-accept-version-drift"
+    "bh49-review2-fp-tenancy-delete-readback-accept-version-drift",
+    "bh49-review3-fp-tenancy-delete-readback-accept-language-drift"
   ]
 }

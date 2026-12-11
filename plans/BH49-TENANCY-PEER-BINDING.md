@@ -42,6 +42,12 @@ squashed commit and pinned with the reviewer's bypass cases:
   next to Host on both arms (afterRead vs before-read, peer baseline vs probe). The author's clean-twin unit test that
   pinned Accept drift as harmless now keeps Accept equal and drifts only `user-agent`. Pin:
   `bh49-review2-fp-tenancy-delete-readback-accept-version-drift`.
+- R3-05 review round 3 (fresh `claude-opus-5-5` session): `Accept-Language` is the sibling BH39 transport-plane
+  negotiation header and stayed exempt after round 2. A delete afterRead negotiating another content language, for which
+  a locale-scoped app holds no translation of the object, answered 404 and confirmed a delete that never happened.
+  `sameRequestPlane` now binds the raw `Accept-Language` next to Host and Accept on both arms. Pin:
+  `bh49-review3-fp-tenancy-delete-readback-accept-language-drift`. Residual (fail closed): an arm pair whose locale header
+  drifts between a browser-driven and a scripted read no longer matches.
 
 ## Notes
 

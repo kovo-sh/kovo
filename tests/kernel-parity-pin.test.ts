@@ -507,6 +507,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'bh49-review2-fp-tenancy-delete-readback-accept-version-drift': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
   },
+  // BH49 R3-05 review 3: a readback negotiating another content language (Accept-Language) is not the before-read's plane.
+  'bh49-review3-fp-tenancy-delete-readback-accept-language-drift': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+  },
   'bh49-review-fp-tenancy-peer-baseline-sibling-ancestor': {
     mode: 'read', anchor: 'setup', attackerBaseline: 'peer_list', peerIsolation: true, anon: ['anon_same_object'],
   },
