@@ -283,6 +283,15 @@ const HOST_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   throttled_503: G,
   tier3_approval_required: S,
   tier3_redirect_approval_required: S,
+  // `protocol_state` settlement custody gaps (unnamed sub-oracle, malformed / omitted contract param, an untagged race
+  // burst, an unbound fresh-state twin, an unresolved mass-assign benign READ path): the caller resupplies, never a
+  // refutation (AST totality over the settlement's codes pinned in tests/protocol-state-settlement-reject-lattice).
+  missing_protocol_state_oracle: F,
+  protocol_state_param_malformed: F,
+  missing_protocol_state_custody: F,
+  protocol_state_benign_read_path_unresolved: F,
+  race_burst_missing: F,
+  race_fresh_state_unbound: F,
   // The static policy model extracted the probed operation with NO restricting guard: a role premise cannot apply (final).
   premise_not_applicable: 'refuted',
 })
