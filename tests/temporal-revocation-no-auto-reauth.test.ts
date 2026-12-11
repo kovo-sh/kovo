@@ -9,6 +9,7 @@
  * vulnerable twin (the read surface still honours the revoked token) confirms.
  */
 import assert from 'node:assert/strict'
+import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { describe, test } from 'node:test'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
@@ -20,7 +21,7 @@ import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-g
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'https://app.temporal-revocation.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -124,7 +125,15 @@ function seamProveSend(
       actor: wire.principalId ?? null,
       durationMs: res.durationMs,
     })
-    return { exchangeId, status: res.status, headers: res.respHeaders, bodyText: res.body }
+    // Live egress forwards the broker's persona-credential attestation (the temporal settlement binds to it).
+    const attested = responseCredentialAttestationOf(res)
+    return {
+      exchangeId,
+      status: res.status,
+      headers: res.respHeaders,
+      bodyText: res.body,
+      ...attested,
+    }
   }
   const st = {
     runId,

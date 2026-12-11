@@ -35,6 +35,7 @@ import {
   type LaunchedExercise,
 } from './fixtures/micro-exercises/types.ts'
 import {
+  attestedPersonas,
   barrierQuiescePort,
   enterBarrierLikeTransport,
   proveHostTestPorts,
@@ -99,7 +100,7 @@ describe('round open: a tenancy round leases its target origin before any setup 
       runId: `open-${oracle}`,
       targetOrigin: ORIGIN,
       allowedOrigins: [ORIGIN, OTHER],
-      personas: [],
+      personas: attestedPersonas([]),
       originQuiesce,
       send: async (_persona, req) => {
         log.push(`send ${new URL(req.url).origin}`)
@@ -143,7 +144,7 @@ describe('contested round open: a tenancy round never runs unleased beside a sib
       runId: 'contested',
       targetOrigin: ORIGIN,
       allowedOrigins: [ORIGIN, OTHER],
-      personas: [],
+      personas: attestedPersonas([]),
       originQuiesce: { ...port, release: t => (windows.push(port.release(t)), windows.at(-1)!) },
       onCounter: (n, d) => void counters.set(n, (counters.get(n) ?? 0) + (d ?? 1)),
       send: async (_persona, req, signal) => {
@@ -297,7 +298,7 @@ async function settleWithSiblingRaces(mode: ExerciseMode, races: number) {
     runId: `run-quiet-window-${mode}-${races}`,
     targetOrigin: app.origin,
     send: recording.send,
-    personas,
+    personas: attestedPersonas(personas),
     onCounter: (n, d) => void counters.set(n, (counters.get(n) ?? 0) + (d ?? 1)),
   })
   const out = await host.runProofScript({

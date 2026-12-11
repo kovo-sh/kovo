@@ -32,7 +32,7 @@ import {
   ProveWsRequestError,
 } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const BEARER = 'tok-bearer-c38-9d1e7a4f2b'
@@ -186,7 +186,7 @@ function hostFor(
     runId: 'run-c38',
     targetOrigin: origin,
     send,
-    personas: [{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }],
+    personas: attestedPersonas([{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }]),
     ...extra,
   })
 }
@@ -283,6 +283,8 @@ test('the in-process seam wires kovo.ws end to end; off-scope, malformed and por
     const outcome = await rt.kernel.runProofScript({
       oracle: 'tenancy_canary',
       script: `
+        // The broker attests alice's wire credential on an HTTP hop; the WS upgrade carries none of its own.
+        await kovo.http('alice', '/attest')
         const r = await kovo.ws({
           url: '/graphql',
           persona: 'alice',

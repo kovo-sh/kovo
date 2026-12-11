@@ -16,7 +16,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { adoptedVictimBinding } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://app.test'
 const TENANTS: Readonly<Record<string, string>> = { org_a: 'tenant-a', org_b: 'tenant-b' }
@@ -239,7 +239,9 @@ describe('send-port header custody reaches the recorded exchange (post-merge rev
       ...proveHostTestPorts(),
       runId: `adopt-location-custody-${headerCustody?.locationCount ?? 'unattested'}`,
       targetOrigin: ORIGIN,
-      personas: [{ id: 'org_a', tenant: 'tenant-a', role: 'owner', authenticated: true }],
+      personas: attestedPersonas([
+        { id: 'org_a', tenant: 'tenant-a', role: 'owner', authenticated: true },
+      ]),
       send: async () => ({
         status: 201,
         headers: { location: '/api/resources/9f8e7d6c5b4a' },

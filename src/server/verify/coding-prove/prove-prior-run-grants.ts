@@ -35,6 +35,10 @@ export interface ProvePriorRunGrantPersonas {
     readonly tenant: string | null
     readonly role: string | null
   }
+  /**
+   * Broker-attested persona credential identity (`null` = unauthenticated / unattested; never host-synthesized): a
+   * sibling-only persona's grant still binds the prober by `actorPersona`, so an absent fingerprint lifts no veto.
+   */
   readonly credentialFingerprintOf: (persona: string) => string | null
 }
 

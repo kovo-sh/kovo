@@ -24,6 +24,7 @@ import {
   createSignedUrlHandlerRepo,
   SIGNED_URL_HANDLER_REF,
 } from './helpers/signed-url-handler-repo.ts'
+import { attestedPersonas, fakeBrokerPersonaAttestation } from './helpers/prove-host-test-ports.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -51,6 +52,7 @@ const broker = {
       finalOrigin: req.origin,
       redirectOrigins: [],
       personaHandle: 'alice',
+      ...fakeBrokerPersonaAttestation('alice'),
       status: 200,
       mediaType: 'application/json',
       reqHeaders: { authorization: TOKEN },

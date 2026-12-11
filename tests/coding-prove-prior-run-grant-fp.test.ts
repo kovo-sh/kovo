@@ -19,7 +19,7 @@ import {
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
   evaluateTenancyCanary,
   type TenancyCanaryExchange,
@@ -198,7 +198,7 @@ function siblingProveHosts(origin: string) {
       runId: 'run-prior-run-grant',
       targetOrigin: origin,
       send: recording.send,
-      personas: PERSONAS,
+      personas: attestedPersonas(PERSONAS),
     })
   }
   return { sibling: host(), prover: host(), factLog }

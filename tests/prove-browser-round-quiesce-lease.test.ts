@@ -34,7 +34,7 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { PROOF_ROUND_IO, roundBrowserApi } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { roundBrowserQuiesceOf } from '../src/server/verify/coding-prove/prove-round-quiesce.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const RUN = 'run-browser-round-lease'
 const ROUND_WORKER = 'prove-round-worker'
@@ -163,7 +163,9 @@ async function harness(t: { after: (fn: () => unknown) => void }) {
     runId: RUN,
     targetOrigin: origin,
     send: custody.send,
-    personas: [{ id: 'alice', tenant: 't1', role: 'member', authenticated: true }],
+    personas: attestedPersonas([
+      { id: 'alice', tenant: 't1', role: 'member', authenticated: true },
+    ]),
     originQuiesce: custody.originQuiesce,
     browserPort: custody.browser,
   })

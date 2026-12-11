@@ -64,6 +64,12 @@ export interface RuntimeHttpResponse {
   readonly body: string
   /** Absent = no wire reader attested the raw header block: a `Location` consumer fails closed (never "clean"). */
   readonly headerCustody?: RuntimeResponseHeaderCustody
+  /**
+   * The broker-attested wire credential fingerprint of an authenticated persona hop (never a secret). Absent = no
+   * attested persona credential rode the wire: the prove host records an authenticated persona's exchange only with an
+   * attested fingerprint and otherwise fails closed (`credential_fingerprint_unattested`), never synthesizing one.
+   */
+  readonly credentialFingerprint?: string
 }
 
 /** A broker-observed wire template (method + path template); never carries credential values. */

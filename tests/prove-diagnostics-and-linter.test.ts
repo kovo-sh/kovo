@@ -15,7 +15,7 @@ import {
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/index.ts'
 import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-preflight-linter.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true },
@@ -37,7 +37,7 @@ function countingHost(runId: string) {
     ...proveHostTestPorts(),
     runId,
     targetOrigin: 'http://127.0.0.1:9',
-    personas: PERSONAS,
+    personas: attestedPersonas(PERSONAS),
     send: async (_persona, req) => {
       sent.push(`${req.method} ${req.url}`)
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true}' }

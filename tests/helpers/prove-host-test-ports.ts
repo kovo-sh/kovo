@@ -4,13 +4,17 @@
  * `unavailable` role-denial ledger / rendered browser / WebSocket ports (a test binds one by overriding the field), and
  * a fresh in-memory origin quiesce barrier (proof rounds hold real exclusive leases on it).
  */
+import { createHash } from 'node:crypto'
 import {
   OriginQuiesceBarrierRegistry,
   type OriginQuiesceBarrier,
 } from '../../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { RuntimeHttpRequest } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
-import type { ProveOriginQuiescePort } from '../../src/server/verify/coding-prove/prove-host-core.ts'
+import type {
+  CodingProvePersonaInfo,
+  ProveOriginQuiescePort,
+} from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   NO_ROLE_DENIAL_WITNESSES,
   NO_SESSION_JARS,
@@ -66,6 +70,49 @@ export function proveHostTestPorts(
     ),
     fsSentinels: { kind: 'host_local_tmp', reason: 'test_loopback_colocated_target' },
   }
+}
+
+/** A fake transport's deterministic, secret-free credential attestation of `persona` (the broker hashes the wire). */
+export function testCredentialFingerprint(persona: string): string {
+  return createHash('sha256').update(`kovo.test-credential\0${persona}`).digest('hex')
+}
+
+/**
+ * A fake `RequestBroker.executeHttp` result's persona-credential attestation (what the real broker stamps on a vault-
+ * credentialed persona hop): authenticated wire provenance plus the persona's `testCredentialFingerprint`.
+ */
+export function fakeBrokerPersonaAttestation(persona: string, headerName = 'authorization') {
+  return {
+    credentialFingerprint: testCredentialFingerprint(persona),
+    wireCredentialProvenance: {
+      authenticated: true,
+      source: 'persona_vault' as const,
+      sources: ['persona_vault' as const],
+      personaHandle: persona,
+      session: null,
+      headerNames: [headerName],
+      cookieNames: [],
+      vaultCookieNames: [],
+      jarCookieNames: [],
+      vaultHeaderNames: [headerName],
+      callerAuthHeaderNames: [],
+      authMutated: false,
+    },
+  }
+}
+
+/**
+ * `personas` with every authenticated, unattested entry given its `testCredentialFingerprint`: a fake transport attests
+ * no wire credential, and the prove host never synthesizes one (`credential_fingerprint_unattested`).
+ */
+export function attestedPersonas(
+  personas: readonly CodingProvePersonaInfo[],
+): CodingProvePersonaInfo[] {
+  return personas.map(p =>
+    p.authenticated && !p.credentialFingerprint
+      ? { ...p, credentialFingerprint: testCredentialFingerprint(p.id) }
+      : p,
+  )
 }
 
 const PASSIVE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])

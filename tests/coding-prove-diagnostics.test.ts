@@ -26,6 +26,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { machineCode } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import {
+  attestedPersonas,
   barrierQuiescePort,
   enterBarrierLikeTransport,
   proveHostTestPorts,
@@ -51,7 +52,7 @@ describe('zero-custody explore', () => {
       ...proveHostTestPorts(),
       runId: 'c40-explore-custody',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: PERSONAS,
+      personas: attestedPersonas(PERSONAS),
       send: async (_persona, req, _signal, custody) => {
         stampers.push(custody)
         bodies.push(req.body ?? '')
@@ -102,7 +103,7 @@ describe('zero-custody explore', () => {
       ...proveHostTestPorts(),
       runId: 'c40-follow',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: PERSONAS,
+      personas: attestedPersonas(PERSONAS),
       send: async (_p, req) => {
         seen.push(req)
         return { status: 200, headers: {}, body: '{}' }
@@ -130,7 +131,7 @@ describe('per-hop origin quiesce admission', () => {
       ...proveHostTestPorts(),
       runId: 'c40-concurrency',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: PERSONAS,
+      personas: attestedPersonas(PERSONAS),
       send: async () => {
         await sleep(150)
         return { status: 200, headers: {}, body: '{}' }
@@ -161,7 +162,7 @@ describe('per-hop origin quiesce admission', () => {
       ...proveHostTestPorts(),
       runId: 'c40-yield',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: PERSONAS,
+      personas: attestedPersonas(PERSONAS),
       originQuiesce: barrierQuiescePort(barrier, 'test:prove'),
       send: async (_p, req, signal) => {
         const leave = await enterBarrierLikeTransport(barrier, req, signal, 'test:prove')
@@ -300,7 +301,7 @@ describe('structured rejection diagnostics', () => {
       ...proveHostTestPorts(),
       runId: 'c40-roles',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: PERSONAS,
+      personas: attestedPersonas(PERSONAS),
       send: async () => ({ status: 200, headers: {}, body: '{"ok":true}' }),
     })
     const missing = await host.runProofScript({
@@ -413,7 +414,7 @@ describe('protocol-faithful ensureAnonControl', () => {
       ...proveHostTestPorts(),
       runId: 'c40-anon-blank',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: PERSONAS,
+      personas: attestedPersonas(PERSONAS),
       send: async (persona, req) => {
         sent.push({ persona, req })
         // The probe must succeed: a target-denied probe settles as probe_denied_by_target before any anon replay.
@@ -518,7 +519,7 @@ describe('structured reasonCode / failedStage (never prose)', () => {
       ...proveHostTestPorts(),
       runId: 'c40-codes',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: PERSONAS,
+      personas: attestedPersonas(PERSONAS),
       send: async () => ({
         status: 200,
         headers: { 'content-type': 'application/json' },

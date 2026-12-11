@@ -21,7 +21,7 @@ import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import type { ProveHopQuiesce } from '../src/server/verify/coding-prove/prove-round-quiesce.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'https://app.prove-ws-lease.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -72,7 +72,9 @@ function harness(round: 0 | 1) {
       httpLeases.push(req.leaseToken)
       return { status: 200, headers: {}, body: '{}' }
     },
-    personas: [{ id: 'alice', tenant: 't1', role: 'member', authenticated: true }],
+    personas: attestedPersonas([
+      { id: 'alice', tenant: 't1', role: 'member', authenticated: true },
+    ]),
     originQuiesce: {
       kind: 'bound',
       acquire: (origin, signal) =>

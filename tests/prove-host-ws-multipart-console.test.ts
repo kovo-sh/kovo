@@ -39,7 +39,7 @@ import {
 } from '../src/server/verify/coding-prove/index.ts'
 import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove-io-budgets.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const BEARER = 'tok-bearer-run-7f3a9c2e51'
 // Target-returned values the agent MUST be able to read (synthetic fixture strings).
@@ -162,7 +162,7 @@ function hostFor(origin: string, extra: Partial<CodingProveHostOptions> = {}) {
     runId: 'run-kovo-run',
     targetOrigin: origin,
     send: loopbackSend,
-    personas: [{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }],
+    personas: attestedPersonas([{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }]),
     ...extra,
   })
 }
@@ -697,7 +697,9 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
       runId: 'run-seam-ws',
       targetOrigin: lb.origin,
       send: loopbackSend,
-      personas: [{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }],
+      personas: attestedPersonas([
+        { id: 'alice', tenant: 't1', role: 'user', authenticated: true },
+      ]),
       sendWebsocket: {
         kind: 'bound',
         send: (persona, req, quiesce, exchangeId) => {

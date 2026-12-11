@@ -5,7 +5,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
 
@@ -16,7 +16,7 @@ describe('BH28 round timeout: cleanup signal isolation and microtask starvation'
       ...proveHostTestPorts(),
       runId: 'bh28-timeout',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: [...PERSONAS],
+      personas: attestedPersonas([...PERSONAS]),
       send: async (_persona, req, signal) => {
         sent.push(`${req.method} ${new URL(req.url).pathname}`)
         if (new URL(req.url).pathname === '/api/slow') {
@@ -51,7 +51,7 @@ describe('BH28 round timeout: cleanup signal isolation and microtask starvation'
       ...proveHostTestPorts(),
       runId: 'bh28-spin',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: [...PERSONAS],
+      personas: attestedPersonas([...PERSONAS]),
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
     })
     const started = Date.now()
@@ -89,7 +89,7 @@ function spyHost(statusOf: (path: string) => number) {
     }),
     runId: 'bh28-terminal',
     targetOrigin: 'http://127.0.0.1:9',
-    personas: [...PERSONAS],
+    personas: attestedPersonas([...PERSONAS]),
     kernel,
     send: async (_persona, req) => {
       const id = `bh28-terminal:x${++seq}`
@@ -177,7 +177,7 @@ describe('BH28 sandbox ergonomics', () => {
       ...proveHostTestPorts(),
       runId: 'bh28-note',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: [...PERSONAS],
+      personas: attestedPersonas([...PERSONAS]),
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
     })
     const out = await host.runProofScript({
@@ -202,7 +202,7 @@ describe('BH28 sandbox ergonomics', () => {
       ...proveHostTestPorts(),
       runId: 'bh28-note-contract',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: [...PERSONAS],
+      personas: attestedPersonas([...PERSONAS]),
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
     })
     const out = await host.runProofScript({

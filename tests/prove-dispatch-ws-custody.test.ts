@@ -20,7 +20,7 @@ import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4310'
 
@@ -83,7 +83,9 @@ function harness(reply: (call: WsCall) => BrokerWebsocketResult) {
       httpCalls.push(req)
       return { status: 200, headers: {}, body: '{}' }
     },
-    personas: [{ id: 'alice', tenant: 't1', role: 'member', authenticated: true }],
+    personas: attestedPersonas([
+      { id: 'alice', tenant: 't1', role: 'member', authenticated: true },
+    ]),
     onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
     sendWebsocket: {
       kind: 'bound',

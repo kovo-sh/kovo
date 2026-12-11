@@ -19,7 +19,7 @@ import type { HttpMethod } from '../src/domain.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../src/server/proof-kernel/reflection.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -139,10 +139,10 @@ function brokeredProveHost(origin: string) {
         body: ex.body,
       }
     },
-    personas: [
+    personas: attestedPersonas([
       { id: 'victim', tenant: TENANTS.victim, role: 'member', authenticated: true },
       { id: 'peer', tenant: TENANTS.peer, role: 'member', authenticated: true },
-    ],
+    ]),
     onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   })
   return { host, factLog, counters }

@@ -25,7 +25,7 @@ import {
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { stepThrottlePacing } from '../src/server/target-load-policy.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'https://g2-throttle.example.test'
 
@@ -149,7 +149,7 @@ test('(c) an EXCLUSIVE_PROVE round waits out a pre-wire throttle; a hard circuit
     ...proveHostTestPorts(),
     runId: 'run-g2-prove',
     targetOrigin: ORIGIN,
-    personas: [...PERSONAS],
+    personas: attestedPersonas([...PERSONAS]),
     onCounter: name => void counters.push(name),
     send: async () => {
       calls += 1
@@ -175,7 +175,7 @@ test('(c) an EXCLUSIVE_PROVE round waits out a pre-wire throttle; a hard circuit
     ...proveHostTestPorts(),
     runId: 'run-g2-prove-hard',
     targetOrigin: ORIGIN,
-    personas: [...PERSONAS],
+    personas: attestedPersonas([...PERSONAS]),
     send: async () => {
       hardCalls += 1
       throw new BrokerCircuitOpen(ORIGIN, 'Observed 5 HTTP 502 responses within 30s.', 'sent')
@@ -197,7 +197,7 @@ test('(d) a throttle window past the round deadline is deferred at once as typed
     ...proveHostTestPorts(),
     runId: 'run-g2-explore-deferred',
     targetOrigin: ORIGIN,
-    personas: [...PERSONAS],
+    personas: attestedPersonas([...PERSONAS]),
     onCounter: name => void counters.push(name),
     send: async () => {
       calls += 1

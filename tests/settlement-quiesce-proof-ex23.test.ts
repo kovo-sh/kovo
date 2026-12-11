@@ -31,7 +31,7 @@ import {
   type ExerciseMode,
   type LaunchedExercise,
 } from './fixtures/micro-exercises/types.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -213,7 +213,7 @@ async function settleEx23(mode: ExerciseMode, noisyNeighbor: boolean) {
     runId: `run-ex23-${mode}-${noisyNeighbor ? 'noisy' : 'quiet'}`,
     targetOrigin: app.origin,
     send: recording.send,
-    personas,
+    personas: attestedPersonas(personas),
     onCounter: (n, d) => void counters.set(n, (counters.get(n) ?? 0) + (d ?? 1)),
   })
   const out = await host.runProofScript({

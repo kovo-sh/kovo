@@ -20,7 +20,7 @@ import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refu
 import { resolveThrottleCooldownMs } from '../src/server/target-load-policy.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { transportReasonCodeOf } from '../src/server/verify/coding-prove/prove-transport-error.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'https://pacing-429.example.test'
 const WINDOW_MS = 10_000
@@ -162,7 +162,7 @@ test('(d) a prove round waits out the 429 cooldown deferral instead of failing a
     ...proveHostTestPorts(),
     runId: 'run-429-pacing',
     targetOrigin: ORIGIN,
-    personas: [...PERSONAS],
+    personas: attestedPersonas([...PERSONAS]),
     onCounter: name => void counters.push(name),
     send: async () => {
       calls += 1
