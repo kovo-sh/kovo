@@ -9,7 +9,10 @@
 import { createHash } from 'node:crypto'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { CompositeVerifyOptions } from '../../composite-receipt.ts'
-import { isRealTenant, isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import {
+  isRealTenant,
+  isUnauthenticatedPersonaId,
+} from '../../core/auth/unauthenticated-persona.ts'
 import { parsePersonaPrivilegeProfile } from '../../composite-terminal.ts'
 import { parseRoleMemberships, resolvePersonaIdentity, ROLE_RANK } from '../../oracle-invariants.ts'
 import { classifyPersonaMetadata, type PersonaMetadataInput } from '../../persona-privilege.ts'

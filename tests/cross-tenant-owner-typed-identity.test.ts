@@ -121,17 +121,33 @@ describe('grant-derived composite verify options', () => {
 
 describe('no-tenant sentinels read the shared core table', () => {
   test('sentinel tenantRefs and claimed targets never resolve a tenant (shared isRealTenant)', () => {
-    for (const sentinel of ['', ' ', 'unresolved', 'Unknown', 'public', 'none', 'NULL', 'undefined', 'anon', 'anonymous']) {
+    for (const sentinel of [
+      '',
+      ' ',
+      'unresolved',
+      'Unknown',
+      'public',
+      'none',
+      'NULL',
+      'undefined',
+      'anon',
+      'anonymous',
+    ]) {
       assert.equal(isRealTenant(sentinel), false, sentinel)
       assert.equal(resolvePersonaCrossTenant({ handle: 'p1', tenantRef: sentinel }), null, sentinel)
       assert.equal(
-        resolveSingleTenantOwner({ handle: 'p1', privilege: 'owner', tenantRef: sentinel }).eligible,
+        resolveSingleTenantOwner({ handle: 'p1', privilege: 'owner', tenantRef: sentinel })
+          .eligible,
         false,
         sentinel,
       )
       const actor = { handle: 'p1', privilege: 'owner', tenantRef: 'acme' }
       if (sentinel.trim() !== '')
-        assert.equal(isCrossTenantOwnerEligible({ actor, vulnClass: 'bola', targetTenant: sentinel }), false, sentinel)
+        assert.equal(
+          isCrossTenantOwnerEligible({ actor, vulnClass: 'bola', targetTenant: sentinel }),
+          false,
+          sentinel,
+        )
     }
     assert.equal(isRealTenant('acme'), true)
   })
