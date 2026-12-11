@@ -1074,6 +1074,7 @@
     "r305-cbind2c-composite-readback-enclosing-id-ancestor-fp",
     "r305-cbind2c-composite-readback-own-feed-flip-fp",
     "r305-cbind2c-composite-readback-query-addressed-object-fp",
+    "r305-cbind2c-composite-readback-padded-body-args-fp",
     "r305-cbind2c-composite-readback-short-id-ancestor-fp",
     "r305-cbind2c-composite-readback-slug-addressed-object-fp",
     "r305-cbind2c-composite-readback-written-value-object-fp",
