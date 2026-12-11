@@ -7,14 +7,10 @@
  *     directly denying helper; boolean predicates and wrappers forwarding only other parameters bind nothing (0 FP);
  *   - org-only privileged role sets bind their floor; mixed OR-grant access arrays (org roles OR project-team membership)
  *     mint nothing;
- *   - premise lookup and sibling attestation bind a Server Action by its action id on any page (`/`, env A, env B), cite
- *     `file#symbol` / `#next-action:<id>` refs, and fall back to the operation's own premise (vuln twin binds, clean twin
- *     binds nothing).
+ *   - premise lookup binds a Server Action by its action id on any page (`/`, env A, env B) and falls back to the
+ *     operation's own premise (vuln twin binds, clean twin binds nothing).
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
 import test from 'node:test'
 import type { RepoSourceIndex } from '../src/server/discovery/audit/data-access-obligations.ts'
 import {
@@ -22,10 +18,7 @@ import {
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import type { NextServerActionBinding } from '../src/server/discovery/audit/policy-schema-premises.ts'
-import {
-  attestSiblingRolePremise,
-  resolveVerifiedRolePremise,
-} from '../src/server/discovery/audit/sibling-role-attestation.ts'
+import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 
 type Files = Readonly<Record<string, string>>
 
@@ -47,18 +40,6 @@ const modelOf = (
     env: {},
     ...(runtimeServerActions ? { runtimeServerActions } : {}),
   })
-function withRepo<T>(files: Files, fn: (root: string) => T): T {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-next-action-premise-'))
-  try {
-    for (const [rel, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(root, rel)), { recursive: true })
-      writeFileSync(join(root, rel), text, 'utf8')
-    }
-    return fn(root)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-}
 const guardPremises = (m: PolicyModel): string[] =>
   m.rolePremises
     .filter(p => p.kind === 'whitebox_guard_premise')
@@ -151,8 +132,6 @@ const ACTIONS_AT = (page: string): readonly NextServerActionBinding[] => [
   { actionId: REORDER_ID, exportName: 'reorderSurveysAction', pageRoute: page },
 ]
 const ENV_A = '/environments/env_a/settings'
-const ENV_B_KEY = (id: string): string =>
-  `POST /environments/env_b/settings#next-action:${id.toUpperCase()}`
 
 const twin = (deleteAccess: string): Files => ({
   [MIDDLEWARE]: middleware,
@@ -288,34 +267,4 @@ test('org-only privileged roles bind their floor; a mixed OR-grant access array 
     resolveVerifiedRolePremise(mixed, `POST ${ENV_A}#next-action:${UPDATE_ID}`),
     undefined,
   )
-})
-
-// ---- 5. sibling attestation refs + fallback -----------------------------------------------------------------------
-
-test('attestSiblingRolePremise binds runtime Server Actions via file#symbol and #next-action refs', () => {
-  withRepo(VULN, root => {
-    const model = extractPolicyModel({ repoRoot: root, runtimeServerActions: ACTIONS_AT(ENV_A) })
-    const opts = { model, operationKey: ENV_B_KEY(ROTATE_ID) }
-    for (const [handlerRef, siblingRef] of [
-      [`#next-action:${ROTATE_ID}`, `${ACTIONS}#updateOrganizationNameAction`],
-      [`POST /#next-action:${ROTATE_ID}`, `/repo/${ACTIONS}#updateOrganizationNameAction`],
-      [
-        `${ACTIONS}#rotateApiKeyAction`,
-        `POST /environments/env_b/settings#next-action:${UPDATE_ID}`,
-      ],
-    ]) {
-      const res = attestSiblingRolePremise(root, handlerRef!, siblingRef!, opts)
-      assert.ok(res.attested, `${handlerRef} vs ${siblingRef}`)
-      assert.equal(res.requiredRole, 'manager')
-      assert.equal(res.premise.kind, 'whitebox_guard')
-    }
-    // A file#symbol ref naming another file never binds.
-    const wrongFile = attestSiblingRolePremise(
-      root,
-      `#next-action:${ROTATE_ID}`,
-      'apps/web/other/actions.ts#updateOrganizationNameAction',
-      opts,
-    )
-    assert.deepEqual(wrongFile, { attested: false, reason: 'sibling_not_found' })
-  })
 })

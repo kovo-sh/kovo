@@ -1,0 +1,86 @@
+{
+  "id": "bh39-signed-url-control-only-api-key-header-fp",
+  "side": "fp",
+  "archetype": "signed-url-control-only-credential-header",
+  "description": "BH39 pin. The anonymous 401 control of unauth_write_mint sends an invalid API key header that the 2xx probe does not send; the request body, route and query are identical. The 401 is explained by the bad key the control carried, not by missing authentication, and the presign endpoint is public by design. Request-plane parity compared only probe headers against the control, so the control-only header passed and the mint confirmed. Parity must hold in both directions.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Public presign endpoint whose 401 control carried a control-only invalid API key header",
+    "impact": "Anonymous upload-URL mint confirmed against a 401 control that the control's own invalid key header explains.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "bh39_su_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "requestHeaders": {
+        "x-api-key": "bh39-invalid-key"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"error\": \"invalid api key\"}"
+    },
+    {
+      "id": "bh39_su_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "report.json"
+      },
+      "body": "{\"url\": \"https://kovobh39parity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Q2k7Xv9pLm3RtYb8NcW5hJ0fDsA4uE6iKoZ1gTqVnBy\"}"
+    }
+  ]
+}

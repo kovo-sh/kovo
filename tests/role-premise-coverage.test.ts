@@ -1,7 +1,6 @@
 /**
  * Structural role-premise coverage (`role-premise-coverage.ts`): the GraphQL placeholder binder, the policy operation index
- * (`op_guarded | op_guarded_unbindable | op_unguarded | op_unbound`), and the reject lattice's final `premise_not_applicable`
- * code for an RBAC premise miss on an operation the policy model extracted without a restricting guard.
+ * (`op_guarded | op_guarded_unbindable | op_unguarded | op_unbound`).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -16,10 +15,6 @@ import {
   operationKeyMatchesProbe,
 } from '../src/server/verify/inline/role-premise-coverage.ts'
 import type { PolicyRolePremiseInput } from '../src/server/verify/inline/role-premise-projection.ts'
-import {
-  classifyKernelRejectCode,
-  finalRbacPremiseRejectCode,
-} from '../src/server/verify/leads/reject-lattice.ts'
 
 const ORIGIN = 'https://app.example.test'
 const HDRS = { 'content-type': 'application/json' }
@@ -140,29 +135,6 @@ test('policy operation index: unguardedOperations (plain reads, generic-name RES
   assert.equal(
     classifyPremiseCoverage(rest('GET', '/api/views/4021'), buildPolicyOperationIndex(MODEL)),
     'op_unbound',
-  )
-})
-
-test('lattice: only an op_unguarded missing premise settles final premise_not_applicable', () => {
-  assert.equal(
-    finalRbacPremiseRejectCode('missing_role_restriction_premise', 'op_unguarded'),
-    'premise_not_applicable',
-  )
-  assert.equal(classifyKernelRejectCode('premise_not_applicable'), 'refuted')
-  for (const cov of ['op_guarded', 'op_guarded_unbindable', 'op_unbound', undefined]) {
-    assert.equal(
-      finalRbacPremiseRejectCode('missing_role_restriction_premise', cov),
-      'missing_role_restriction_premise',
-    )
-  }
-  // A malformed premise citation or a non-premise code is never re-coded.
-  assert.equal(
-    finalRbacPremiseRejectCode('invalid_whitebox_guard_premise', 'op_unguarded'),
-    'invalid_whitebox_guard_premise',
-  )
-  assert.equal(
-    finalRbacPremiseRejectCode('missing_privileged_control', 'op_unguarded'),
-    'missing_privileged_control',
   )
 })
 

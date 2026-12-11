@@ -15,7 +15,6 @@ import test, { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { type CompositeProofReceipt, type HostSignedTranscript, type HostTranscriptEntry, sha256Hex, signHostRecord, singleReceiptToComposite, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
-import { evaluateV8OracleFamily } from '../src/server/oracle-invariants.ts'
 import { buildProofReceipt, verifyReceipt } from '../src/server/proof-receipt.ts'
 import { type CompositeReceiptExportInput, exportRunReceiptBundle, verifyProofReceiptBundle } from '../src/server/receipt-export.ts'
 import { exportReportMarkdown, formatCompositeChainMarkdown } from '../src/server/report-export.ts'
@@ -23,7 +22,7 @@ import { buildSarifLog, compositeReceiptsToSarifCodeFlows, exportReportSarif, ty
 import { findings as findingsTable, replaySpecs, reports, retestRuns } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import '../src/server/terminal-oracle-registry.ts'
-import { evaluateDualTenantAbac, evaluateParserCacheDifferential, type HostSignedRecord, isJobOrHandleStub } from '../src/server/v8-oracle-families.ts'
+import { evaluateDualTenantAbac, evaluateParserCacheDifferential, evaluateV8OracleFamily, type HostSignedRecord, isJobOrHandleStub } from '../src/server/v8-oracle-families.ts'
 import { formatContaminationReport, INTERNAL_PROVIDER_RULES, scanSourceTreeForContamination, scanSourceTreeForInternalProviders, scanTextForContamination, TEMPORARY_STRUCTURAL_ALLOWLIST } from '../scripts/check-v8-contamination.ts'
 import { validateSarif21 } from './v3-fullstack-lab/sarif-validate.ts'
 
@@ -1822,7 +1821,7 @@ describe('v8-wire-l1', async () => {
     assert.equal(v8.hopCount, 1)
   })
 
-  test('oracle-invariants.ts re-exports evaluateV8OracleFamily for all 6 v8 families', () => {
+  test('evaluateV8OracleFamily dispatches all 6 v8 families', () => {
     const rec = (id: string, ts: number, status: number, extra: Partial<HostSignedRecord> = {}): HostSignedRecord => ({
       id,
       hostSignature: 'sig-1234567890abcdef',
@@ -1852,6 +1851,7 @@ describe('v8-wire-l1', async () => {
       credentialHandle: 'cap:hop_1:pat',
       primarySurface: 'http',
       secondarySurface: 'sse',
+      preRevocationBaseline: rec('r0', 900, 200, { capabilityHandle: 'cap:hop_1:pat', route: '/api/me' }),
       revocationEvent: rec('r1', 1000, 200),
       primaryDeniedCheck: rec('r2', 1100, 401, { capabilityHandle: 'cap:hop_1:pat', route: '/api/me' }),
       secondarySuccess: rec('r3', 1200, 200, { capabilityHandle: 'cap:hop_1:pat', route: '/events/stream', json: { secretEvent: 'x' } }),

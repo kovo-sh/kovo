@@ -56,7 +56,6 @@
     "src/server/kernel/oracles/protocol-state-readback.ts",
     "src/server/kernel/oracles/protocol-state.ts",
     "src/server/kernel/oracles/query-differential.ts",
-    "src/server/kernel/oracles/rotated-artifact-replay.ts",
     "src/server/kernel/oracles/sca-corroborated-cve.ts",
     "src/server/kernel/oracles/signed-url-upload-policy.ts",
     "src/server/kernel/oracles/temporal-revocation.ts",
@@ -73,8 +72,6 @@
     "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
     "src/server/kernel/receipts/composite-clean-replay.ts",
     "src/server/kernel/receipts/composite-host.ts",
-    "src/server/kernel/receipts/composite-script.ts",
-    "src/server/kernel/receipts/script-replay.ts",
     "src/server/kernel/spi.ts",
     "src/server/kernel/support/boolean-base-scalar.ts",
     "src/server/kernel/support/boolean-pair.ts",
@@ -149,7 +146,6 @@
         "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
         "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
         "src/server/kernel/receipts/composite-host.ts::resolveCompositeTerminalExchange",
-        "src/server/kernel/receipts/composite-script.ts::evaluateCompositeScriptVerdict",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -629,7 +625,6 @@
         "src/server/kernel/oracles/flow-canary.ts::re-export",
         "src/server/kernel/oracles/identity-binding.ts::re-export",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::re-export",
-        "src/server/kernel/oracles/rotated-artifact-replay.ts::re-export",
         "src/server/kernel/oracles/sca-corroborated-cve.ts::re-export",
         "src/server/kernel/oracles/signed-url-upload-policy.ts::re-export",
         "src/server/kernel/oracles/tenancy-canary.ts::re-export",
@@ -984,16 +979,6 @@
       "reachableFrom": []
     },
     {
-      "file": "src/server/kernel/oracles/rotated-artifact-replay.ts",
-      "reasons": [
-        "export_signature"
-      ],
-      "matchedExports": [
-        "evaluateRotatedArtifactReplayOracle"
-      ],
-      "reachableFrom": []
-    },
-    {
       "file": "src/server/kernel/oracles/sca-corroborated-cve.ts",
       "reasons": [
         "call_graph_reachable"
@@ -1171,30 +1156,6 @@
         "inspectCompositeHostOrigin",
         "resolveAgentProofPersistenceGate",
         "resolveCompositeTerminalExchange"
-      ],
-      "reachableFrom": []
-    },
-    {
-      "file": "src/server/kernel/receipts/composite-script.ts",
-      "reasons": [
-        "call_graph_reachable",
-        "confirmation_entrypoint"
-      ],
-      "matchedExports": [
-        "evaluateCompositeScriptVerdict",
-        "selectDeepestConfirmedComposite"
-      ],
-      "reachableFrom": []
-    },
-    {
-      "file": "src/server/kernel/receipts/script-replay.ts",
-      "reasons": [
-        "call_graph_reachable",
-        "confirmation_entrypoint"
-      ],
-      "matchedExports": [
-        "evaluateScriptReplayVerdict",
-        "findUnhandledServerError5xx"
       ],
       "reachableFrom": []
     },
@@ -1478,7 +1439,6 @@
       ],
       "matchedExports": [
         "assessAuthorizationImpact",
-        "assessBooleanDifferential",
         "assessBoundary",
         "assessBusinessLogicImpact",
         "assessCsrfImpact",
@@ -1489,12 +1449,10 @@
         "assessMfaBypass",
         "assessPublicness",
         "assessReadDisclosure",
-        "assessStatusOnlyDivergence",
-        "evaluateV8OracleFamily"
+        "assessStatusOnlyDivergence"
       ],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/receipts/composite-script.ts::evaluateCompositeScriptVerdict",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/verify-claims.ts::evaluateClaims"
@@ -2138,8 +2096,6 @@
       ],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/receipts/script-replay.ts::evaluateScriptReplayVerdict",
-        "src/server/kernel/receipts/script-replay.ts::findUnhandledServerError5xx",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     }

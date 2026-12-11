@@ -14,13 +14,7 @@ import type {
   PlaywrightFormContext,
   PlaywrightFormPage,
 } from './persona-auth-types.ts'
-import {
-  CAPTCHA_PATTERN,
-  captchaAbortMessage,
-  decodeJwtPayload,
-  generateTotp,
-  normalizeTotpSeed,
-} from './persona-auth-tokens.ts'
+import { decodeJwtPayload, generateTotp, normalizeTotpSeed } from './persona-auth-tokens.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
@@ -50,34 +44,6 @@ import { newHardenedBrowserContext } from '../browser/launch.ts'
 const OTP_INPUT = 'input[autocomplete="one-time-code"], input[name*="otp" i]'
 /** OAuth authorization-request link (RFC 6749 §4.1.1 required parameters) or an explicit operator marker. */
 const SSO_HANDOFF_LINK = '[data-kovo-sso], a[href*="client_id="][href*="response_type="]'
-
-/** Challenge probe: a blocked challenge route, a challenge frame, or a rendered challenge widget. */
-async function captchaChallengeVisible(
-  p: PlaywrightFormPage,
-  captchaRouteHit: boolean,
-): Promise<boolean> {
-  if (captchaRouteHit) return true
-  const frameUrls = p.frames?.().map(f => f.url()) ?? []
-  if (frameUrls.some(u => CAPTCHA_PATTERN.test(u))) return true
-  const dom = (await p.evaluate(() => {
-    // A visible-text match ties detection to one UI language; only structural widget markers count.
-    const selectors = [
-      'iframe[src*="challenges.cloudflare.com"]',
-      'iframe[src*="turnstile"]',
-      'iframe[src*="recaptcha"]',
-      'iframe[src*="hcaptcha"]',
-      'iframe[src*="arkoselabs"]',
-      'input[name="cf-turnstile-response"]',
-      '.cf-turnstile',
-      '.g-recaptcha',
-      '.h-captcha',
-      '[data-captcha-provider]',
-    ]
-    return { captcha: selectors.some(selector => document.querySelector(selector)) }
-  })) as unknown as { captcha?: boolean } | boolean
-  if (typeof dom === 'boolean') return dom
-  return Boolean(dom && typeof dom === 'object' && dom.captcha)
-}
 
 /** Present in the DOM and, when the driver can tell, visible (a hidden autofill decoy is not the next step). */
 async function isRenderedInput(
@@ -162,12 +128,9 @@ export async function browserLoginStrategy(
   let context: PlaywrightFormContext | undefined
   let page: PlaywrightFormPage | undefined
   let loopbackProxy: EgressLoopbackProxy | undefined
-  let captchaRouteHit = false
   const interceptedBearer = new Set<string>()
   const wireBearers = new Map<string, Record<string, string>>()
 
-  const captchaVisible = (p: PlaywrightFormPage): Promise<boolean> =>
-    captchaChallengeVisible(p, captchaRouteHit)
   const otpVisible = async (p: PlaywrightFormPage): Promise<boolean> =>
     (await p.locator(OTP_INPUT).first().count()) > 0
   const submit = async (p: PlaywrightFormPage, fallbackSelector: string): Promise<void> => {
@@ -198,20 +161,11 @@ export async function browserLoginStrategy(
       pinnedHosts,
       wireBearers,
       interceptedBearer,
-      onCaptchaRoute: () => {
-        captchaRouteHit = true
-      },
     })
 
     page = await context.newPage()
     await page.goto(validatedLoginUrl, { waitUntil: 'domcontentloaded', timeout: deps.timeoutMs })
     await page.waitForTimeout(400)
-
-    // A script tag alone is never proof of a challenge. Only a rendered widget/challenge
-    // endpoint is; and after submission, only an actual challenge failure blocks the login.
-    if (await captchaVisible(page)) {
-      throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(validatedLoginUrl))
-    }
 
     const emailSelector = LOGIN_AFFORDANCES.identifier
     const passwordSelector = LOGIN_AFFORDANCES.password
@@ -266,13 +220,11 @@ export async function browserLoginStrategy(
     await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
     await page.waitForTimeout(500)
 
-    // Post-submit: a challenge that actually blocked the login is terminal; otherwise proceed.
-    if (await captchaVisible(page)) {
-      throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(validatedLoginUrl))
-    }
     if (await otpVisible(page)) {
       throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
     }
+    // Structural completion check (vendor-agnostic): still on the login origin with a password field rendered means
+    // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
     const finalUrl = page.url()
     if (
       new URL(finalUrl).origin === loginTarget.url.origin &&
@@ -280,7 +232,8 @@ export async function browserLoginStrategy(
     ) {
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
-        `Browser login on ${validatedLoginUrl} did not complete.`,
+        `Browser login on ${validatedLoginUrl} did not complete (credentials rejected or an interactive challenge ` +
+          'blocked the submit; Kovo never bypasses CAPTCHA / anti-bot challenges — use a Session Cookie / Bearer persona).',
       )
     }
 

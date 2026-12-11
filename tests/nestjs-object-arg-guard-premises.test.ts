@@ -3,17 +3,12 @@
  * (`svc.userHasWorkspaceSettingPermission({ userWorkspaceId, setting, workspaceId, apiKeyId })`) are privilege checks: the body
  * classifier reads the object's property values like positional arguments, so static permission-flag guard factories
  * (`SettingsPermissionGuard(PermissionFlagType.WORKSPACE)`) bind admin premises instead of being stripped as non-role guards.
- * A `#gql:` ref cited on any transport mount (`/metadata`) matches its `/graphql` handler, and a failed sibling citation on an
- * RBAC oracle falls back to the operation's own verified premise (kernel re-validates every premise).
  *
  * 0-FP clean twins: auth-only guards, opt-out guards, a guard body not on disk, auth-only object-arg probes
  * (`isSessionValid({ req })`, spread `{ ...ctx }`), a check with no deny exit, reads / non-RBAC oracles, and an operation that
  * already carries a premise all bind nothing.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { classifyGuardBody } from '../src/server/discovery/audit/guard-body-liveness.ts'
 import { nestGuardShape } from '../src/server/discovery/audit/policy-callee-guards.ts'
@@ -21,10 +16,7 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import {
-  attestSiblingRolePremise,
-  resolveVerifiedRolePremise,
-} from '../src/server/discovery/audit/sibling-role-attestation.ts'
+import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 
 type Files = Readonly<Record<string, string>>
 
@@ -253,29 +245,4 @@ test('negative (0 FP): opt-out guards and a guard body not on disk bind nothing'
   const { 'packages/server/src/engine/guards/settings-permission.guard.ts': _guard, ...noBody } =
     ON_DISK
   assert.deepEqual(adminHints(modelOf(noBody)), [], 'unresolved guard body never restricts (C6-P1)')
-})
-
-function withRepo<T>(fn: (root: string) => T): T {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-nest-objarg-'))
-  try {
-    for (const [rel, text] of Object.entries(ON_DISK)) {
-      mkdirSync(dirname(join(root, rel)), { recursive: true })
-      writeFileSync(join(root, rel), text, 'utf8')
-    }
-    return fn(root)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-}
-
-test('a /metadata#gql: handler ref matches the /graphql handler in sibling attestation', () => {
-  withRepo(root => {
-    const res = attestSiblingRolePremise(
-      root,
-      'POST /metadata#gql:mutation:createApiKey',
-      'NoSuchSiblingResolver',
-    )
-    assert.equal(res.attested, false)
-    assert.notEqual(res.attested ? '' : res.reason, 'handler_not_found')
-  })
 })

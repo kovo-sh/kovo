@@ -156,49 +156,6 @@ test('a repeated 429 on ONE route never escalates origin-wide, it backs off that
   assert.equal(st.errors429, 4, 'route 429s stay visible in origin telemetry')
 })
 
-test('self-induced exclusive-holder 429 honors Retry-After on that route without a global RPS cliff', async () => {
-  const { broker, events, send } = makeBroker({ '/burst': '60', '/x': '0' }, 2)
-  const burstReq = {
-    origin: ORIGIN,
-    method: 'GET' as const,
-    pathAndQuery: '/burst',
-    runId: 'run-w0s4',
-    timeoutMs: 2_000,
-  }
-  const burst = await broker.executeBatch(
-    [burstReq, burstReq],
-    grantFor(ORIGIN),
-    AbortSignal.timeout(2_500),
-  )
-  assert.deepEqual(
-    burst.map(r => r.status),
-    [429, 429],
-  )
-  const st = broker.getCircuitState(ORIGIN)
-  assert.equal(
-    st.adaptiveRps,
-    null,
-    'exclusive-holder 429 must not halve the shared origin adaptiveRps',
-  )
-  assert.equal(st.errors429, 0, 'self-induced 429 never feeds the origin 429 window')
-  assert.match(
-    events.find(e => e.kind === 'broker.target_throttled')?.reason ?? '',
-    /exclusive burst holder/,
-  )
-  assert.equal((await send('/other')).status, 200, 'unrelated routes keep flowing')
-  await assert.rejects(
-    send('/burst'),
-    (err: unknown) => err instanceof BrokerThrottled,
-    'Retry-After honored on that route',
-  )
-  assert.equal((await send('/x')).status, 429)
-  assert.equal(
-    broker.getCircuitState(ORIGIN).adaptiveRps,
-    null,
-    'the self-induced template never counts toward escalation',
-  )
-})
-
 test('tarpit quarantine recovers via half-open cooldown 30s -> 60s -> 120s, and a probe completion heals it', () => {
   let now = 1_000_000
   const b = new OriginBudgetBreaker({ tarpitConsecutiveTimeouts: 2, now: () => now })

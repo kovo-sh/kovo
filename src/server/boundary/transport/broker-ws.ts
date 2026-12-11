@@ -17,9 +17,9 @@ import { boundSignal, requireWebsocketResult, websocketResponse } from './pipeli
 import type { ExchangeHooks, WebsocketWireResult } from './spi.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { canonicalizeCallerHeaders, preferredPinnedAddress } from './broker-helpers.ts'
-import { BrokerRaceBase } from './broker-race.ts'
+import { BrokerHttpBase } from './broker-http.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
-import type { Grant } from './broker.ts'
+import type { Grant, RequestBroker } from './broker.ts'
 import { FrameLog, WebSocketSession, type WsEgress } from './transport-websocket.ts'
 import {
   type GraphqlWsConversationSummary,
@@ -281,7 +281,12 @@ function canonicalizeHostCredentialHeaders(
 }
 
 /** WebSocket layer of `RequestBroker`. */
-export abstract class BrokerWsBase extends BrokerRaceBase {
+export abstract class BrokerWsBase extends BrokerHttpBase {
+  // Implemented by a later layer (ultimately `RequestBroker` in ./broker.ts); signature derived from it.
+  protected abstract acquireSlot(
+    ...args: Parameters<RequestBroker['acquireSlot']>
+  ): ReturnType<RequestBroker['acquireSlot']>
+
   async probeWebsocket(
     req: BrokerWebsocketRequest,
     grant: Grant,

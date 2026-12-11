@@ -28,6 +28,7 @@ import type {
   ProofScriptGuardAnchor,
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { PROVE_DRY_RUN_STAGE } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -460,7 +461,7 @@ export function renderProveRun(
     return { text, confirmed: out.confirmed, diagnostics: false, exitCode: 0 }
   }
   const recipe = cards.firstMiss(req.oracle, req.mode, out)
-  if (req.dryRun && out.failedStage === DRY_RUN_STAGE) {
+  if (req.dryRun && out.failedStage === PROVE_DRY_RUN_STAGE) {
     const ready = out.reasonCode === DRY_RUN_READY
     const view = {
       dryRun: true,
@@ -497,8 +498,7 @@ export function renderProveRun(
   return { text, confirmed: false, diagnostics, exitCode: out.preflightRefused ? 2 : 1, recipe }
 }
 
-/** The prove host's `dryRun` outcome stage and its ready / gaps reason codes (`CodingProveHost.dryRunProofScript`). */
-const DRY_RUN_STAGE = 'dry_run'
+/** The prove host's `dryRun` outcome ready / gaps reason codes (`CodingProveHost.dryRunProofScript`). */
 const DRY_RUN_READY = 'dry_run_ready'
 const DRY_RUN_GAPS = 'dry_run_contract_gaps'
 

@@ -42,7 +42,6 @@ import {
   assessCsrfImpact,
   assessMarkupImpact,
   assessMassAssignmentImpact,
-  classifyBoundaryClaim,
   classifyImpactDescriptor,
   evidenceClassLabel,
   parseRoleLabel,
@@ -163,8 +162,8 @@ describe('v6-auth', () => {
     cookies?: Array<{ name: string; value: string; domain: string; path?: string; httpOnly?: boolean; secure?: boolean; sameSite?: 'Strict' | 'Lax' | 'None'; expires?: number }>
     storage?: { localStorage?: Record<string, string>; sessionStorage?: Record<string, string> }
     otp?: boolean
-    captchaWidget?: boolean
-    captchaAfterSubmit?: boolean
+    /** An interactive challenge swallows the submit: the page stays on the login form (vendor-agnostic). */
+    challengeBlocksSubmit?: boolean
     /** SSO hand-off page: only an SSO link renders until it is clicked, then the IdP credential form appears. */
     ssoButton?: boolean
     /** A page that renders neither a credential input nor an SSO link. */
@@ -210,12 +209,13 @@ describe('v6-auth', () => {
       },
       click: async () => {
         if (selector.includes('data-kovo-sso')) ssoClicked = true
-        if (selector.includes('type="submit"')) {
+        if (selector.includes('type="submit"') && !options.challengeBlocksSubmit) {
           phase = 'submitted'
           currentUrl = options.finalUrl
         }
       },
       press: async () => {
+        if (options.challengeBlocksSubmit) return
         phase = 'submitted'
         currentUrl = options.finalUrl
       },
@@ -229,12 +229,9 @@ describe('v6-auth', () => {
       waitForTimeout: async () => undefined,
       waitForLoadState: async () => undefined,
       url: () => currentUrl,
-      frames: () => (options.captchaAfterSubmit && phase === 'submitted'
-        ? [{ url: () => 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile' }]
-        : [{ url: () => options.finalUrl }]),
+      frames: () => [{ url: () => options.finalUrl }],
       evaluate: async (fn: () => unknown) => {
         const source = fn.toString()
-        if (source.includes('cf-turnstile-response')) return { captcha: options.captchaWidget ?? false, mfa: false }
         if (source.includes('looksJwt') || source.includes('JWT_SHAPE') || source.includes('shape.test')) return []
         if (source.includes('localStorage') || source.includes('sessionStorage')) return options.storage ?? {}
         return null
@@ -496,8 +493,8 @@ describe('v6-auth', () => {
     assert.throws(() => generateTotp('bad seed!'), (err: unknown) => err instanceof PersonaAuthError)
   })
 
-  test('CAPTCHA: a script tag alone never blocks, a rendered widget does, and a post-submit challenge is terminal', async t => {
-    // 1. Script-tag-only page: login succeeds.
+  test('challenges are vendor-agnostic: challenge-named app routes are never aborted; a blocked submit fails closed', async t => {
+    // 1. A login page whose app fetches `/api/turnstile-config` logs in; that in-scope route is never aborted by name.
     {
       const storage = makeStorage(t)
       const loginUrl = `${appOrigin}/login`
@@ -506,44 +503,29 @@ describe('v6-auth', () => {
         finalUrl: `${appOrigin}/dashboard`,
         cookies: [{ name: 'sid', value: 'script-only-cookie-value-123456', domain: 'app.example.com', path: '/' }],
       })
-      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser })
+      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser, resolveHost: async () => ['93.184.216.34'] })
       const result = await manager.authenticatePersona(storage, projectId, persona.id)
       assert.equal(result.headerType, 'cookie')
       assert.ok(mock.filled.some(entry => entry.value === 'bundle@example.com'))
+      for (const path of ['/api/turnstile-config', '/api/recaptcha/settings']) {
+        const decision = await mock.route({ url: `${appOrigin}${path}`, method: 'GET', resourceType: 'fetch' })
+        assert.equal(decision, 'continued', `${path} must not be aborted by vendor name`)
+      }
     }
 
-    // 2. Rendered challenge widget: aborts before any interaction.
+    // 2. Any challenge that swallows the submit (still on the login origin, password field rendered) fails closed.
     {
       const storage = makeStorage(t)
-      const { projectId, persona } = makeLoginPersona(storage, { origins: [appOrigin], loginUrl: `${appOrigin}/login` })
-      const mock = makeInteractiveBrowser({ finalUrl: `${appOrigin}/login`, captchaWidget: true })
-      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser })
+      const loginUrl = `${appOrigin}/login`
+      const { projectId, persona } = makeLoginPersona(storage, { origins: [appOrigin], loginUrl })
+      const mock = makeInteractiveBrowser({ finalUrl: loginUrl, challengeBlocksSubmit: true })
+      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser, resolveHost: async () => ['93.184.216.34'] })
       await assert.rejects(
         manager.authenticatePersona(storage, projectId, persona.id),
-        (err: unknown) => err instanceof PersonaAuthError && err.code === 'CAPTCHA_DETECTED',
+        (err: unknown) =>
+          err instanceof PersonaAuthError && err.code === 'INVALID_CREDENTIALS' && /interactive challenge/.test(err.message),
       )
-      assert.equal(mock.filled.length, 0, 'must never type credentials into a challenge page')
-    }
-
-    // 3. Cross-origin IdP login: credentials submitted, then the challenge blocks the session.
-    {
-      const storage = makeStorage(t)
-      const { projectId, persona } = makeLoginPersona(storage, {
-        origins: [appOrigin, idpOrigin],
-        loginUrl: `${idpOrigin}/oauth2/authorize`,
-        adapter: 'browser_session',
-      })
-      const mock = makeInteractiveBrowser({
-        finalUrl: `${appOrigin}/dashboard`,
-        cookies: [{ name: 'sid', value: 'blocked-cookie-value-123456', domain: 'app.example.com', path: '/' }],
-        captchaAfterSubmit: true,
-      })
-      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser })
-      await assert.rejects(
-        manager.authenticatePersona(storage, projectId, persona.id),
-        (err: unknown) => err instanceof PersonaAuthError && err.code === 'CAPTCHA_DETECTED',
-      )
-      assert.ok(mock.filled.some(entry => entry.value === 'bundle@example.com'))
+      assert.equal(resolvedPersona(storage, projectId, persona.id).session ?? null, null, 'no session is written')
     }
   })
 
@@ -1054,27 +1036,22 @@ describe('v6-verifier-harden', () => {
   // 9. Shared-validator units + transcript-oracle parity
   // ---------------------------------------------------------------------------
 
-  test('units: impact classification and role hierarchy are mechanical', () => {
-    assert.equal(classifyImpactDescriptor({ title: 'Vertical BFLA on the admin route' }), 'bfla')
-    assert.equal(classifyImpactDescriptor({ title: 'Mass assignment on PATCH plan' }), 'mass_assignment')
-    assert.equal(classifyImpactDescriptor({ title: 'CSRF: cross-origin form POST' }), 'csrf')
-    assert.equal(classifyImpactDescriptor({ title: 'Cross-tenant invoice read' }), 'authorization')
-    assert.equal(classifyImpactDescriptor({ title: 'Boolean SQL injection' }), 'other')
-    assert.equal(classifyImpactDescriptor({ title: 'Cache poisoning' }), 'other')
-    // Unmodelled classes are now gated by their own evidence model instead of falling to 'other'.
-    assert.equal(classifyImpactDescriptor({ title: 'Stored XSS on the card' }), 'markup')
-    assert.equal(classifyImpactDescriptor({ title: 'Stored HTML injection via report name' }), 'markup')
+  test('units: impact classification is typed-only and role hierarchy is mechanical', () => {
+    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-285' }), 'bfla')
+    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-915' }), 'mass_assignment')
+    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-352' }), 'csrf')
+    assert.equal(classifyImpactDescriptor({ vulnClass: 'bola' }), 'authorization')
+    assert.equal(classifyImpactDescriptor({}), 'other')
     assert.equal(classifyImpactDescriptor({ cwe: 'CWE-79' }), 'markup')
-    assert.equal(classifyImpactDescriptor({ title: 'Invoice workflow step-skip: draft -> paid' }), 'business_logic')
     assert.equal(classifyImpactDescriptor({ cwe: 'CWE-841' }), 'business_logic')
-    assert.equal(classifyImpactDescriptor({ title: 'Unauthenticated report disclosure via /public' }), 'disclosure')
     assert.equal(classifyImpactDescriptor({ cwe: 'CWE-200', category: 'information-disclosure' }), 'disclosure')
     // R2-15 typed-first classification: a typed CWE is authoritative and the free-text category no
     // longer rebrands it. CWE-200 stays disclosure; an authz CWE (or an untyped authz category)
     // classifies as authorization.
     assert.equal(classifyImpactDescriptor({ cwe: 'CWE-200', category: 'broken-access-control' }), 'disclosure')
     assert.equal(classifyImpactDescriptor({ cwe: 'CWE-639', category: 'information-disclosure' }), 'authorization')
-    assert.equal(classifyImpactDescriptor({ category: 'broken-access-control' }), 'authorization')
+    // An untyped prose category never classifies; the structural signal classifier decides instead.
+    assert.equal(classifyImpactDescriptor({ category: 'broken-access-control' }), 'other')
     assert.deepEqual(parseRoleLabel('admin (globex)'), { role: 'admin', tenant: 'globex' })
   })
 
@@ -1118,15 +1095,7 @@ describe('v6-verifier-harden', () => {
     assert.deepEqual(assessment.evidence.protectedFields, ['role'])
   })
 
-  test('units: boundary classification and the control-denied gate are mechanical', () => {
-    assert.equal(classifyBoundaryClaim({ title: '2FA bypass on OTP verification' }), 'mfa')
-    assert.equal(classifyBoundaryClaim({ title: 'MFA step-up bypass' }), 'mfa')
-    assert.equal(classifyBoundaryClaim({ title: 'SSO confusion between tenants' }), 'auth')
-    assert.equal(classifyBoundaryClaim({ cwe: 'CWE-287', title: 'Authentication bypass' }), 'auth')
-    assert.equal(classifyBoundaryClaim({ title: 'IDOR on invoice read' }), 'access')
-    assert.equal(classifyBoundaryClaim({ title: 'Privilege escalation to admin' }), 'access')
-    assert.equal(classifyBoundaryClaim({ title: 'SQL injection in search' }), 'other')
-
+  test('units: the control-denied gate is mechanical', () => {
     const actor = (handle: string, role: 'viewer' | 'owner') => ({ handle, role, tenant: 'acme', auth: 'cookie' as const, sameSite: null })
     const steps = [
       { id: 'ctrl', arm: 'control' as const, method: 'POST', route: '/api/auth/2fa/verify', pathAndQuery: '/api/auth/2fa/verify', status: 401, actor: actor('persona_a', 'owner'), responseHeaders: { 'www-authenticate': 'OTP' }, body: '{"error":"mfa_required"}' },

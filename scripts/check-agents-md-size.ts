@@ -6,7 +6,7 @@
  * bottom sections (*UI visual & geometry QA gate*, *User decision prompts*) for every agent. This check
  * fails closed when `AGENTS.md` exceeds `MAX_AGENTS_MD_BYTES` (22 KB = 22528 bytes, UTF-8 on-disk size),
  * leaving ~2 KB of headroom below the truncation point. Orchestrator-only guidance belongs in
- * `.agents/skills/room-manager/SKILL.md` (or `.agents/skills/coordinator/SKILL.md`), not `AGENTS.md`.
+ * `.agents/room-skills/room-manager/SKILL.md` (or `.agents/room-skills/coordinator/SKILL.md`), not `AGENTS.md`.
  *
  * Exit 0 within the cap, 1 over the cap or when the file cannot be read.
  *   node scripts/check-agents-md-size.ts [--json] [--file <path>] [--max-bytes <n>]
@@ -50,7 +50,7 @@ export function checkAgentsMdSize(filePath: string = DEFAULT_AGENTS_MD_PATH, max
       `AGENTS.md is ${bytes} bytes, over the hard cap of ${maxBytes} bytes (${formatKb(maxBytes)}) by ${bytes - maxBytes} bytes. ` +
       'agy truncates AGENTS.md near ~24 KB, silently dropping the bottom sections for every agent. ' +
       'Move orchestrator-only guidance (room hosting, swarm/stream mechanics, consult cadence) to ' +
-      '.agents/skills/room-manager/SKILL.md (or .agents/skills/coordinator/SKILL.md) and leave a short pointer.',
+      '.agents/room-skills/room-manager/SKILL.md (or .agents/room-skills/coordinator/SKILL.md) and leave a short pointer.',
   }
 }
 

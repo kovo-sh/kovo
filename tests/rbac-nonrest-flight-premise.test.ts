@@ -1,15 +1,11 @@
 /**
  * Non-REST intra-tenant RBAC premise seams (control vs. variant, clean twins at 0 FP):
- *  - structural sibling lattice premises (policy model + split-file router AST attestation);
+ *  - structural sibling lattice premises (policy model);
  *  - the shared Next.js Flight (`text/x-component`) payload decoder and its Next-Action codec wiring.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import test from 'node:test'
 import { decodeNextFlightPayload } from '../src/server/core/http/next-flight.ts'
-import { attestSiblingRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import { decodeProtocolResponse } from '../src/server/protocol/operation-ir.ts'
 import {
   buildHostRolePremisesFromPolicy,
@@ -69,85 +65,6 @@ test('policy sibling premises map through the typed role-defining -> lattice eff
   ]) {
     assert.deepEqual(effects(hint, 'users', 'updateProfile'), [], hint)
   }
-})
-
-test('split-file router sibling attestation: same router dir + admin guard scopes; sibling guards advisory; cross-dir out of scope', t => {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-sibling-dir-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const dir = join(root, 'src/server/routers/team')
-  mkdirSync(dir, { recursive: true })
-  mkdirSync(join(root, 'src/server/routers/billing'), { recursive: true })
-  writeFileSync(
-    join(root, 'src/server/trpc.ts'),
-    [
-      'export const protectedProcedure = t.procedure.use(enforceUserIsAuthed)',
-      'export const adminProcedure = protectedProcedure.use(({ ctx, next }) => {',
-      "  if (ctx.user.role !== 'ADMIN') throw new TRPCError({ code: 'FORBIDDEN' })",
-      '  return next()',
-      '})',
-    ].join('\n'),
-  )
-  const proc = (file: string, name: string, base: string, body: string): void =>
-    writeFileSync(
-      join(root, file),
-      [
-        `import { ${base} } from '../../trpc'`,
-        `export const ${name} = ${base}.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {`,
-        `  ${body}`,
-        '})',
-      ].join('\n'),
-    )
-  proc(
-    'src/server/routers/team/delete-team.ts',
-    'deleteTeam',
-    'adminProcedure',
-    'return ctx.db.team.delete({ where: { id: input.id } })',
-  )
-  proc(
-    'src/server/routers/team/update-team.ts',
-    'updateMemberRole',
-    'protectedProcedure',
-    "return ctx.db.member.update({ where: { id: input.id }, data: { role: 'ADMIN' } })",
-  )
-  proc(
-    'src/server/routers/team/reset-member-mfa.ts',
-    'resetMemberMfa',
-    'protectedProcedure',
-    'return ctx.db.factor.deleteMany({ where: { userId: input.id } })',
-  )
-  proc(
-    'src/server/routers/team/update-profile.ts',
-    'updateProfile',
-    'protectedProcedure',
-    "return ctx.db.user.update({ where: { id: ctx.user.id }, data: { name: 'n' } })",
-  )
-  proc(
-    'src/server/routers/billing/update-plan.ts',
-    'updatePlan',
-    'protectedProcedure',
-    "return ctx.db.plan.update({ where: { id: input.id }, data: { tier: 'pro' } })",
-  )
-  const role = attestSiblingRolePremise(root, 'updateMemberRole', 'deleteTeam')
-  assert.ok(
-    role.attested && role.kernelBindable && role.premise.kind === 'role_defining_mutation',
-    JSON.stringify(role),
-  )
-  // A split-file sibling guard is attested in scope but stays advisory (the live verifier binds lattice subjects).
-  const mfa = attestSiblingRolePremise(root, 'resetMemberMfa', 'deleteTeam')
-  assert.ok(mfa.attested && !mfa.kernelBindable, JSON.stringify(mfa))
-  assert.deepEqual(
-    mfa.attested && mfa.premise.kind === 'whitebox_guard'
-      ? [mfa.premise.scope, mfa.premise.requiredRole]
-      : [],
-    ['sibling', 'admin'],
-  )
-  const self = attestSiblingRolePremise(root, 'updateProfile', 'deleteTeam')
-  assert.ok(self.attested && !self.kernelBindable, JSON.stringify(self))
-  // A sibling in another router directory is out of scope.
-  assert.deepEqual(attestSiblingRolePremise(root, 'updatePlan', 'deleteTeam'), {
-    attested: false,
-    reason: 'not_same_scope',
-  })
 })
 
 test('decodeNextFlightPayload: clean Flight rows decode to JSON; error / denial / truncated / non-Flight do not', () => {

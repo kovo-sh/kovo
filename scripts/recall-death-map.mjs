@@ -18,8 +18,9 @@
  *
  * Ceilings join by EXACT target label only (no substring guessing): `--ub-json` per-app upper bound and
  * `--ground-truth` `kovo.ground-truth/v2` confirmed records (`scripts/lib/ground-truth-schema.mjs`).
- * `--corpus-manifest` (`scripts/lib/oss-corpus-manifest.mjs`) tags each target's cohort; held-out targets
- * are firewalled (score counters only, never triggers / rejection detail / RANKED_BOTTLENECK).
+ * `--corpus-manifest` (`scripts/lib/oss-corpus-manifest.mjs` `resolveLabelCohort`) tags each target's cohort and
+ * `heldOut`; held-out targets — including unmatched / ambiguous labels and clean twins of held-out repos (fail
+ * closed) — are firewalled (score counters only, never triggers / rejection detail / RANKED_BOTTLENECK).
  *
  * Pair roles (`scripts/lib/arena-pair-eligibility.mts`): only `target` cells carry triggers and RANKED_BOTTLENECK
  * candidacy; `clean_twin` cells are negative controls reported in `fp_safety` (`control_cells`), `unknown` cells are
@@ -28,7 +29,7 @@
  * `toolCallsByTool` counts tool CALLS (event `tool` fields + coding-swarm `*.tool.*` counters); `turnsTotal` counts
  * turns only (`null` when no turn source exists) — the two units are never substituted for each other.
  *
- * Objective Recall-Council triggers (see `.agents/skills/council-plan/SKILL.md`):
+ * Objective Recall-Council triggers (see `.agents/room-skills/council-plan/SKILL.md`):
  *   FUNNEL_CLIFF      confirmed === 0 AND (agentic2xxRate < 0.25 OR any single rejection reason
  *                     count >= 10)
  *   LOW_CONVERSION    max(ubCeiling, groundTruthCeiling) > confirmed (needs --ub-json from
@@ -41,7 +42,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { groundTruthCeilingsByLabel, loadGroundTruthLedger } from './lib/ground-truth-schema.mjs'
 import { classifyPairMember, PAIR_ROLES } from './lib/arena-pair-eligibility.mts'
-import { cohortForLabel, isHeldOut, loadManifest } from './lib/oss-corpus-manifest.mjs'
+import { loadManifest, resolveLabelCohort } from './lib/oss-corpus-manifest.mjs'
 import {
   readAgentSessions,
   readFunnel,
@@ -131,6 +132,7 @@ export async function extractTarget(target, path) {
     ubCeiling: null,
     groundTruthCeiling: null,
     cohort: null,
+    heldOut: false,
     pairRole: PAIR_ROLES.unknown,
   }
 }
@@ -171,7 +173,7 @@ const ceilingOf = m =>
  * (no triggers, cliff reasons, rejection or tool detail, and no RANKED_BOTTLENECK candidacy).
  */
 function firewallHeldOut(t) {
-  if (!isHeldOut(t.cohort)) return t
+  if (!t.heldOut) return t
   const lifecycle = {
     ...t.lifecycle,
     terminationReason: null,
@@ -406,7 +408,7 @@ export async function buildReport({
     const m = await extractTarget(input.target, input.path)
     m.ubCeiling = exactJoin(m.target, ub)
     m.groundTruthCeiling = exactJoin(m.target, gt)
-    if (manifest) m.cohort = cohortForLabel(manifest, m.target)
+    if (manifest) Object.assign(m, resolveLabelCohort(manifest, m.target))
     m.pairRole = classifyPairMember({ target: m.target, cohort: m.cohort })
     targets.push(firewallHeldOut({ ...m, ...evaluateTriggers(m) }))
   }

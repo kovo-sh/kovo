@@ -6,36 +6,10 @@
  * fixtures scoped inside the block so the merged suites share no symbols.
  */
 import assert from 'node:assert/strict'
-import { dirname, join, resolve } from 'node:path'
 import test, { describe } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { causalFingerprints, normalizeDynamic, TranscriptStore, type VerifyClaim, type VerifyClaimCheck } from '../src/server/verify-claims.ts'
-import { type VerifyReason } from '../src/server/kernel/receipts/script-replay.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-
-describe('v8-q27-fix-runner', async () => {
-  /**
-   * Regression suite for v8 Q27 Defect #1 (`verify-runner.ts`):
-   *  1. Clean exit (0) with 0 claims + host-recorded capability/crypto/async-poll ops
-   *     returns `confirmed: false`, `reason: 'checkpoint_only'`, `rejectedBy: 'checkpoint'`,
-   *     `missingEvidence: ['composite_receipt']`, and an actionable next-step hint listing
-   *     the sealed capability handles (both unit and end-to-end via `VerifyRpcServer`).
-   *  2. Non-zero exit or `result.error` maps `rejectedBy` to `'execution'` (never `'claims'`)
-   *     with the real execution/RPC error detail (even if a capability was sealed earlier).
-   *  3. Failed `latestCompositeVerification` ALWAYS takes precedence over checkpoint/execution/claims.
-   *  4. Plain zero-claim runs (and forged stdout/result claims without host transcript ops)
-   *     still fail closed as `claims_missing` + `rejectedBy: 'claims'`.
-   */
-
-  const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-  const SDK_DIR = join(REPO_ROOT, 'worker/kovo_verify')
-
-  test('VerifyReason union includes checkpoint_only', () => {
-    const r: VerifyReason = 'checkpoint_only'
-    assert.equal(r, 'checkpoint_only')
-  })
-})
 
 describe('v8-q28-fingerprint-fix', async () => {
   /**

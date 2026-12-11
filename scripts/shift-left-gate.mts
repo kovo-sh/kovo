@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Shift-left factory `$0` diff-gate. Decides, with zero LLM calls, whether the recurring 12–16 lens
- * read-only shift-left verification audit (`.agents/skills/room-manager/rules/audit-fanout.md`) runs a sweep now
+ * read-only shift-left verification audit (`.agents/room-skills/room-manager/rules/audit-fanout.md`) runs a sweep now
  * (`RUN_SWEEP`) or yields (`YIELD` + `reason`), and keeps the cross-run finding-fingerprint ledger.
  *
  * Shared primitives only (one authoritative path, no copies):

@@ -1,51 +1,18 @@
 import type { AdmissionRequest } from './request-admission-types.ts'
+import { isLogoutPath, isSessionDestructiveRequest } from './session-destructive-vocabulary.ts'
 
 /**
- * Single authoritative self-credential lifecycle shield (logout / signout + self-credential rotation).
+ * Single authoritative self-credential lifecycle shield (session end + credential / account teardown) over the shared
+ * `session-destructive-vocabulary.ts` the browser `safe_interactive` guard also reads.
  *
- * A shared test persona's credential is the scan's custody: an authenticated request that logs it out, rotates /
- * revokes its token or key, changes its password, or deletes its account bricks that persona for every worker for the
- * rest of the run. Passive discovery skips logout paths for personas, and `RequestAdmissionEngine` denies every
- * session-destructive request unless the caller explicitly isolated / opted in (`allowSessionDestructive`, or a
- * deliberate `authMutation` probe) for revocation testing.
+ * A shared test persona's credential is the scan's custody: an authenticated request that logs it out, deletes its
+ * session, rotates / revokes its token or key, resets its password / MFA, tears down its account / org, cancels its
+ * plan or transfers ownership bricks that persona for every worker for the rest of the run. Passive discovery skips
+ * logout paths for personas (`isLogoutPath`), and `RequestAdmissionEngine` denies every session-destructive request
+ * unless the caller explicitly isolated / opted in (`allowSessionDestructive`, or a deliberate `authMutation` probe)
+ * for revocation testing.
  */
-const LOGOUT_SEGMENT_RE = /(?:^|\/)(?:log[-_]?out|sign[-_]?out)(?:[/.;]|$)/i
-const SELF_CREDENTIAL_ROTATION_SEGMENT_RE =
-  /(?:^|\/)(?:reset[-_]?token|revoke[-_]?token|rotate[-_]?(?:key|token)|change[-_]?password|delete[-_]?account)(?:[/.;]|$)/i
-/** RFC 9110 safe methods never rotate a credential; every other method is treated as state-changing. */
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE'])
-
-/** Path (query / fragment ignored) tested raw AND percent-decoded so an encoded segment cannot slip past `re`. */
-function pathMatches(re: RegExp, pathOrPathAndQuery: string | null | undefined): boolean {
-  if (!pathOrPathAndQuery) return false
-  const path = pathOrPathAndQuery.split(/[?#]/, 1)[0] ?? ''
-  if (re.test(path)) return true
-  try {
-    return re.test(decodeURIComponent(path))
-  } catch {
-    // Malformed percent-encoding: the raw path was already checked above.
-    return false
-  }
-}
-
-/** True when the path names a logout / signout route (passive discovery never sends a persona there). */
-export function isLogoutPath(pathOrPathAndQuery: string | null | undefined): boolean {
-  return pathMatches(LOGOUT_SEGMENT_RE, pathOrPathAndQuery)
-}
-
-/**
- * True when `method` on the path would destroy the requesting persona's own credential: logout / signout on ANY method
- * (a `GET /logout` revokes too), or a state-changing request to a self-credential rotation route (reset / revoke /
- * rotate token or key, change password, delete account). `method` absent = `GET` (the HTTP default).
- */
-export function isSessionDestructivePath(
-  pathOrPathAndQuery: string | null | undefined,
-  method: string | undefined,
-): boolean {
-  if (isLogoutPath(pathOrPathAndQuery)) return true
-  if (SAFE_METHODS.has((method ?? 'GET').toUpperCase())) return false
-  return pathMatches(SELF_CREDENTIAL_ROTATION_SEGMENT_RE, pathOrPathAndQuery)
-}
+export { isLogoutPath } from './session-destructive-vocabulary.ts'
 
 /**
  * Shared session-destructive predicate: true when a persona-authenticated request (or same-origin redirect hop still
@@ -61,7 +28,7 @@ export function shouldBlockSessionDestructiveLogout(input: {
   readonly hasAuthMutation: boolean
 }): boolean {
   if (!input.hasPersona || input.hasAuthMutation || input.allowSessionDestructive) return false
-  return isSessionDestructivePath(input.pathname, input.method)
+  return isSessionDestructiveRequest(input.pathname, input.method)
 }
 
 /** Structured admission denial for an unmarked persona-authenticated session-destructive request (null => no denial). */
@@ -92,8 +59,9 @@ export function sessionDestructiveLogoutDenial(
   return {
     matchedRule: 'session_guard:self_credential_rotation',
     reason:
-      'Authenticated self-credential rotation (reset/revoke/rotate token or key, change password, ' +
-      'delete account) by a shared persona would brick its session for the whole run; use an isolated ' +
+      'Authenticated self-credential rotation or account teardown (session deletion, reset/revoke/rotate token or ' +
+      'key, password / MFA reset, account / org teardown, plan cancellation, ownership transfer) by a shared persona ' +
+      'would brick its session for the whole run; use an isolated ' +
       'session or ctx.prove.revocation / ctx.prove.authTakeover for deliberate rotation testing.',
   }
 }

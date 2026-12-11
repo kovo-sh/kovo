@@ -10,6 +10,7 @@
  * Required roles, role synonyms, host mints and params of each sub-oracle come from `ORACLE_SPEC_REGISTRY`.
  */
 import { createHash } from 'node:crypto'
+import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type {
@@ -19,7 +20,6 @@ import type {
   StepUpFactorBypassInput,
 } from '../../kernel/oracles/protocol-state.ts'
 import type { RestrictedFieldPremise } from '../../kernel/oracles/protocol-state-mass-premise.ts'
-import { roleRank } from '../../oracle-invariants.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { assertNever } from '../../run-status.ts'
 import { TranscriptStore } from '../../verify-claims.ts'
@@ -32,6 +32,7 @@ import {
 import { decodeFormBody, requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -48,7 +49,6 @@ import { resolveBenignReadPath } from './prove-mass-assign-read-path.ts'
 type SubOracle = ProtocolStateOracleRequest['oracle']
 type JsonPath = readonly string[]
 
-const PRIVILEGED_ROLE_FLOOR = roleRank('admin') ?? 2
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
 /** The `protocol_state` route's registry mode contracts, keyed by sub-oracle (= mode name). */
@@ -191,7 +191,22 @@ const headerOf = (headers: Readonly<Record<string, string>>, name: string): stri
   Object.entries(headers).find(([k]) => k.toLowerCase() === name)?.[1] ?? null
 
 /**
- * Kernel protocol arm of one recorded exchange. Principal = the authenticated persona that sent it; the credential
+ * The registered principal behind one exchange: the authenticated actor persona, else the persona whose vault /
+ * session-jar credential the broker attests it transmitted (an anonymous actor replaying a registered session).
+ */
+function protocolPrincipalOf(
+  core: ProveHostCore,
+  ex: RecordedRoundExchange,
+  wire: Readonly<WireCredentialProvenance> | undefined,
+): string | null {
+  if (personaInfoOf(core, ex.actorPersona).authenticated) return ex.actorPersona
+  const handle = wire?.personaHandle ?? null
+  const fromPersonaStore = wire?.sources.some(s => s === 'persona_vault' || s === 'session_jar')
+  return handle && fromPersonaStore && personaInfoOf(core, handle).authenticated ? handle : null
+}
+
+/**
+ * Kernel protocol arm of one recorded exchange. Principal = `protocolPrincipalOf`; the credential
  * fingerprint digests any credential the SCRIPT presented on the wire (forged / garbage tokens), else the persona's
  * host credential identity; the `Origin` and credential carrier are the broker's recorded wire facts (never inferred).
  */
@@ -200,8 +215,9 @@ function protocolArmOf(core: ProveHostCore, ex: RecordedRoundExchange): Protocol
     .filter(([k]) => AUTH_OR_BYPASS_HEADER_RE.test(k))
     .map(([k, v]) => `${k.toLowerCase()}:${v}`)
     .sort()
-  const authenticated = personaInfoOf(core, ex.actorPersona).authenticated
   const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
+  const principal = protocolPrincipalOf(core, ex, fact?.wireCredentialProvenance)
+  const personaFingerprint = credentialFingerprintOf(core, principal ?? ex.actorPersona)
   // Broker-attested ambient auth of the wire request: only a cookie session is browser-ambient (CSRF-reachable).
   const carrier =
     fact?.ambientAuth === 'cookie'
@@ -218,11 +234,14 @@ function protocolArmOf(core: ProveHostCore, ex: RecordedRoundExchange): Protocol
     status: ex.status,
     requestJson: requestJsonOf(ex),
     responseJson: ex.responseJson,
-    principalId: authenticated ? ex.actorPersona : null,
+    principalId: principal,
+    // A registered principal's identity stays bound into the digest of any extra credential it presented.
     credentialFingerprint:
       presented.length > 0
-        ? sha256(presented.join('\n')).slice(0, 24)
-        : credentialFingerprintOf(core, ex.actorPersona),
+        ? sha256(
+            [...(principal ? [`persona:${personaFingerprint}`] : []), ...presented].join('\n'),
+          ).slice(0, 24)
+        : personaFingerprint,
     requestOrigin: headerOf(fact?.requestHeaders ?? ex.requestHeaders, 'origin'),
     credentialCarrier: carrier,
     requestHeaders: ex.requestHeaders,
@@ -541,10 +560,7 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
             ? {
                 hostVerified: true,
                 principalId: probe.actorPersona,
-                privilege:
-                  (roleRank(writer.role ?? '') ?? 0) >= PRIVILEGED_ROLE_FLOOR
-                    ? 'elevated'
-                    : 'low_priv',
+                privilege: writerAuthorityPrivilege(writer),
                 tenant: writer.tenant,
               }
             : null,

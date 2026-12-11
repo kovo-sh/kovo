@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
- * `.agents/skills/**` + `.agents/rules/**` single-read hard gate (<10ms, hermetic, read-only).
+ * `.agents/{skills,room-skills,rules}/**` single-read hard gate (<10ms, hermetic, read-only).
  *
  * The `read_file` tool silently truncates any file over its platform single-read boundary (46,080 bytes OR
  * 800 lines), so an oversized skill or auto-injected rule loses its bottom sections for every agent that loads
  * it — the same failure class `scripts/check-agents-md-size.ts` guards for `AGENTS.md`. This check walks every
- * `*.md` file under `.agents/skills/` and `.agents/rules/` and fails closed when any one exceeds either boundary,
- * or when a tree cannot be read. `.agents/skills/` is required; `.agents/rules/` is scanned whenever it exists.
+ * `*.md` file under `.agents/skills/`, `.agents/room-skills/` (room-host-only skills), and `.agents/rules/` and
+ * fails closed when any one exceeds either boundary, or when a tree cannot be read. `.agents/skills/` is required;
+ * `.agents/room-skills/` and `.agents/rules/` are scanned whenever they exist.
  * Fix an over-limit skill by moving a topic into an on-demand reference doc beside its `SKILL.md`
- * (e.g. `.agents/skills/room-manager/rules/routing-ladder.md`) behind a one-line relative link; fix an
+ * (e.g. `.agents/room-skills/room-manager/rules/routing-ladder.md`) behind a one-line relative link; fix an
  * over-limit rule by splitting it into narrower single-topic rule files.
  *
  * Exit 0 when every file fits, 1 otherwise.
@@ -28,6 +29,8 @@ export const MAX_SKILL_READ_BYTES = 46_080 // kovo-cap: physical:READ_FILE_SINGL
 export const MAX_SKILL_READ_LINES = 800 // kovo-cap: physical:READ_FILE_SINGLE_READ_LINES
 
 export const SKILLS_DIR = join('.agents', 'skills')
+/** Room-host-only skills; optional, but fails closed when present and empty/unreadable (same as RULES_DIR). */
+export const ROOM_SKILLS_DIR = join('.agents', 'room-skills')
 export const RULES_DIR = join('.agents', 'rules')
 
 /** Scanned doc trees: `required` trees fail closed when missing; every tree fails closed when unreadable. */
@@ -35,6 +38,11 @@ const DOC_TREES: readonly { dir: string; required: boolean; fix: string }[] = [
   {
     dir: SKILLS_DIR,
     required: true,
+    fix: 'Move a topic into an on-demand reference doc beside its SKILL.md behind a one-line relative link.',
+  },
+  {
+    dir: ROOM_SKILLS_DIR,
+    required: false,
     fix: 'Move a topic into an on-demand reference doc beside its SKILL.md behind a one-line relative link.',
   },
   {
@@ -96,7 +104,7 @@ function checkFile(
   )
 }
 
-/** Pure check over `<root>/.agents/{skills,rules}/**\/*.md`. Never throws. */
+/** Pure check over `<root>/.agents/{skills,room-skills,rules}/**\/*.md`. Never throws. */
 export function checkSkillReadLimits(
   root: string = REPO_ROOT,
   maxBytes: number = MAX_SKILL_READ_BYTES,

@@ -16,6 +16,10 @@
  *
  * Fail closed: a missing record, or a stored request body whose digest differs from the recorded `bodySha256`
  * (unreadable / truncated), yields `null`, and the adapter then forwards no valid arm.
+ *
+ * Conserved-state readbacks use the same identity plus origin, method and path (a path segment equal to the twin's
+ * own token is abstracted too), so every bracketing readback of both twins must name one resource: the twin's own
+ * fresh object, or one shared resource that carries no twin token.
  */
 import { createHash } from 'node:crypto'
 import type { TranscriptStore } from '../../verify-claims.ts'
@@ -88,4 +92,27 @@ export function raceArmRequestIdentity(
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   const mediaType = requestMediaTypeOf(req.headers)
   return { query, mediaType, body: decodeBody(raw, mediaType, abstract) }
+}
+
+/**
+ * Resource identity of one host-recorded readback (origin + method + path + request identity, the twin's own
+ * fresh-state token abstracted in path segments, query and body), or `null` when its request custody is incomplete.
+ */
+export function raceReadbackTargetIdentity(
+  transcript: TranscriptStore,
+  exchangeId: string,
+  freshToken: string | null,
+): string | null {
+  const req = transcript.get(exchangeId)?.request
+  const identity = raceArmRequestIdentity(transcript, exchangeId, freshToken)
+  if (!req || !identity) return null
+  const q = req.pathAndQuery.indexOf('?')
+  const path = (q >= 0 ? req.pathAndQuery.slice(0, q) : req.pathAndQuery)
+    .split('/')
+    .map(seg =>
+      freshToken && (seg === freshToken || seg === encodeURIComponent(freshToken))
+        ? FRESH_STATE
+        : seg,
+    )
+  return JSON.stringify({ origin: req.origin, method: req.method.toUpperCase(), path, ...identity })
 }

@@ -419,6 +419,10 @@ test('host hydration works across dual_tenant_abac, temporal_revocation, cryptog
   assert.equal(tempRes.confirmed, false, 'preChainControl route family differs from /graphql unless control is on /graphql')
   // Confirm when clean control is on /graphql (proving temporal_revocation oracle itself hydrated and satisfied!)
   const gxGqlDeny = signedEntry('gx-gql-deny', { arm: 'control', method: 'POST', pathAndQuery: '/graphql', status: 403, timestampMs: 850, requestJson: GQL_READ, json: { error: 'denied' } })
+  const gxPreOk = signedEntry('gx-pre-ok', {
+    arm: 'probe', method: 'GET', pathAndQuery: '/v1/rest/profile', status: 200, timestampMs: 950,
+    consumedCapabilities: [cap], json: { profile: 'p-1' },
+  })
   const tempPass = verifyCompositeReceipt({
     chainId: 'q33-temp-hydrate-ok',
     terminalVulnClass: 'temporal_revocation',
@@ -437,13 +441,14 @@ test('host hydration works across dual_tenant_abac, temporal_revocation, cryptog
         credentialHandle: cap,
         primarySurface: 'http',
         secondarySurface: 'graphql',
+        preRevocationBaselineExchangeId: 'gx-pre-ok',
         revocationEventExchangeId: 'gx-rev',
         primaryDeniedCheckExchangeId: 'gx-prim-deny',
         secondarySuccessExchangeId: 'gx-sec-ok',
       },
     },
     replayMode: 'fresh_clean_replay',
-  }, { entries: [...transcript.entries!, gxGqlDeny] }, { attackerPersonas: ['dual_member'], signingKey: SIGNING_KEY })
+  }, { entries: [...transcript.entries!, gxGqlDeny, gxPreOk] }, { attackerPersonas: ['dual_member'], signingKey: SIGNING_KEY })
   assert.equal(tempPass.confirmed, true, tempPass.reason)
 
   // 3. cryptographic_scope_replay via { exchangeId } stubs

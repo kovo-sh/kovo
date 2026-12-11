@@ -36,6 +36,7 @@ import {
   type StoreOptions,
 } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { canaryRelayCounters } from './helpers/broker-run-state.ts'
 
 describe('store scale and data integrity (formerly v6-store-scale)', () => {
   /**
@@ -1081,10 +1082,9 @@ describe('async public OOB relay (formerly v6-oob)', () => {
         assert.equal(await response.text(), 'kovo-canary-ok')
         assert.equal(broker.checkCanary(canary.token).hit, true)
 
-        const status = broker.relayStatus()
+        const status = canaryRelayCounters(broker)
         assert.equal(status.mode, 'loopback')
         assert.equal(status.delivered, 1)
-        assert.deepEqual(Object.keys(status.listener).sort(), ['dns', 'http'])
       } finally {
         await broker.stopListener()
         broker.closeOob()

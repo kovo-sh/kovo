@@ -1334,9 +1334,8 @@ export function evaluateVictimSetupIdorQualification(
     allEntries = [...entriesById.values()]
   const termReq = decodeEntryRequest(termEx),
     termRes = decodeEntryResponse(termEx, termReq)
-  const sameExplicitTenant = Boolean(
-    victimTenant && attackerTenant && victimTenant === attackerTenant,
-  )
+  // BH39: an unknown (null) tenant is possibly the same tenant; an anon 401 then proves only that authentication is required.
+  const distinctTenants = Boolean(victimTenant && attackerTenant && victimTenant !== attackerTenant)
 
   // 1. Global public-route veto scoped to overlapping structured operations or normalized REST route templates.
   for (const e of allEntries) {
@@ -1395,7 +1394,7 @@ export function evaluateVictimSetupIdorQualification(
     }
   }
 
-  // 2. Clean bound denied control (requireSighting=true on 404/NOT_FOUND; same-tenant teammates require attacker ACL denial).
+  // 2. Clean bound denied control (requireSighting=true on 404/NOT_FOUND; same- or unknown-tenant principals require attacker ACL denial).
   const termHop = receipt.hops.find(h => h.hopId === receipt.terminalImpact.terminalHopId)!
   const ctrlCandidates = [...new Set([...preChainControlExchangeIds, ...termHop.exchangeIds])].map(
     id => entriesById.get(id),
@@ -1466,7 +1465,7 @@ export function evaluateVictimSetupIdorQualification(
         isHttpAuthDenied(st) ||
         nextDenial ||
         (st === 404 && !isSibling && isStrictlyBefore(setupEx, c))
-      return !sameExplicitTenant && isUnauthenticatedEntry(c) && okAnonStatus
+      return distinctTenants && isUnauthenticatedEntry(c) && okAnonStatus
     }
     return helpers.sameCredIdentity(c, termEx) || helpers.sameAccount(c, termEx)
   })
@@ -1474,8 +1473,8 @@ export function evaluateVictimSetupIdorQualification(
     return {
       qualified: false,
       candidate,
-      reason: sameExplicitTenant
-        ? 'victim_setup_idor_missing_denied_control: same-tenant victim and attacker require an attacker-actor 401/403 (or sighted 404 / typed denial) control.'
+      reason: !distinctTenants
+        ? 'victim_setup_idor_missing_denied_control: same-tenant or tenant-unknown victim and attacker require an attacker-actor 401/403 (or sighted 404 / typed denial) control.'
         : 'victim_setup_idor_missing_denied_control: requires a clean bound 401/403 (or sighted 404 / typed denial) control on the terminal operation.',
     }
   }

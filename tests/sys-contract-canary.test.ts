@@ -11,8 +11,8 @@
  *        clean strict TypeScript typecheck against `worker/kovo_verify/kovo_verify.ts` (including
  *        normalization through `prepareVerifyScript`).
  *   2. RunSafetyBudgets Policy + Finite Custody Ceilings:
- *      - Verifies default/scaled/env-configured budgets and strict CAPACITY_EXCEEDED enforcement on the
- *        per-run seal / composite-verify budgets and `DerivedCapabilityVault`.
+ *      - Verifies default/scaled/env-configured budgets and strict CAPACITY_EXCEEDED enforcement on
+ *        `DerivedCapabilityVault`.
  *   3. Isolated Multi-Cell Credential Preflight Smoke:
  *      - Runs `prepareIsolatedDataDir` + `acquireCredentialsDirEnv` concurrently across 3 temp
  *        cells, asserting real `0700` dirs (never symlinks), zero copied keys, and strict M-15
@@ -58,10 +58,6 @@ import { coverageClosureStatuses } from '../src/domain.ts'
 import {
   DerivedCapabilityVault,
   DerivedCustodyError,
-  consumeRunCompositeVerifyBudget,
-  consumeRunSealBudget,
-  getRunCustodyBudgetUsage,
-  resetRunCustodyBudgets,
 } from '../src/server/boundary/custody/derived.ts'
 import {
   CREDENTIALS_DIR_ENV,
@@ -69,8 +65,6 @@ import {
   resolveCredentialsDir,
 } from '../src/server/runtime/llm/model-settings.ts'
 import {
-  DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN,
-  DEFAULT_MAX_SEALS_PER_ENDPOINT,
   RUN_SAFETY_BUDGET_DEFAULTS,
   RUN_SAFETY_BUDGET_ENV_KEYS,
   RUN_SAFETY_BUDGET_HARD_CEILINGS,
@@ -523,7 +517,7 @@ test('Check 1: Prompt & skill fenced snippets obey SDK contract, strict TS types
 // ---------------------------------------------------------------------------
 // Check 2 — RunSafetyBudgets Policy + Finite Custody Ceilings
 // ---------------------------------------------------------------------------
-test('Check 2: default RunSafetyBudgets scale with assignments and custody budgets still enforce finite caps', t => {
+test('Check 2: default RunSafetyBudgets scale with assignments and the custody vault still enforces finite caps', () => {
   // 2a) Verify RunSafetyBudgets defaults, scaling, env parsing, and strict finite OOM ceilings.
   const defaults = resolveRunSafetyBudgets({ env: {} })
   assert.deepEqual(defaults, RUN_SAFETY_BUDGET_DEFAULTS)
@@ -559,24 +553,8 @@ test('Check 2: default RunSafetyBudgets scale with assignments and custody budge
   assert.equal(envConfigured.maxSealsPerRun, 6000)
   assert.equal(envConfigured.maxSealsPerEndpoint, 512)
 
-  // 2b) Finite per-run custody ceilings fail with CAPACITY_EXCEEDED once exceeded.
+  // 2b) Finite vault capacity enforcement.
   const runId = `run-canary-budgets-${randomUUID().slice(0, 8)}`
-  resetRunCustodyBudgets(runId)
-  t.after(() => resetRunCustodyBudgets(runId))
-  const endpointKey = 'http://127.0.0.1:9|/login|'
-  for (let i = 0; i < DEFAULT_MAX_SEALS_PER_ENDPOINT; i += 1) consumeRunSealBudget(runId, endpointKey)
-  assert.equal(getRunCustodyBudgetUsage(runId).sealByEndpoint[endpointKey], DEFAULT_MAX_SEALS_PER_ENDPOINT)
-  assert.throws(
-    () => consumeRunSealBudget(runId, endpointKey),
-    (err: unknown) => err instanceof DerivedCustodyError && err.code === 'CAPACITY_EXCEEDED' && /max 256 per endpoint per run/.test(err.message),
-  )
-  for (let i = 0; i < DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN; i += 1) consumeRunCompositeVerifyBudget(runId)
-  assert.throws(
-    () => consumeRunCompositeVerifyBudget(runId),
-    (err: unknown) => err instanceof DerivedCustodyError && err.code === 'CAPACITY_EXCEEDED' && /max 1024 per run/.test(err.message),
-  )
-
-  // 2c) Finite vault capacity enforcement.
   const boundedVault = new DerivedCapabilityVault({ runId: `${runId}-bounded`, maxEntries: 2, maxSealAttempts: 3 })
   boundedVault.seal({ hopReceiptId: 'h1', slot: 'a', rawValue: 'canary_secret_value_0001' })
   boundedVault.seal({ hopReceiptId: 'h2', slot: 'b', rawValue: 'canary_secret_value_0002' })
@@ -1125,11 +1103,9 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
 test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchange host stamps', () => {
   const proofReceiptPath = join(REPO_ROOT, 'src/server/proof-receipt.ts')
   const verifyClaimsPath = join(REPO_ROOT, 'src/server/verify-claims.ts')
-  const oracleInvariantsPath = join(REPO_ROOT, 'src/server/oracle-invariants.ts')
 
   const proofReceiptSf = ts.createSourceFile(proofReceiptPath, readFileSync(proofReceiptPath, 'utf8'), ts.ScriptTarget.Latest, true)
   const verifyClaimsSf = ts.createSourceFile(verifyClaimsPath, readFileSync(verifyClaimsPath, 'utf8'), ts.ScriptTarget.Latest, true)
-  const oracleInvariantsSf = ts.createSourceFile(oracleInvariantsPath, readFileSync(oracleInvariantsPath, 'utf8'), ts.ScriptTarget.Latest, true)
 
   // 6a) AST inspection: ReceiptTranscriptEntry interface declares every per-exchange host stamp field.
   let entryInterface: ts.InterfaceDeclaration | undefined
@@ -1176,12 +1152,10 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
   const statusAst = collectAstCallsAndProps(ruleIfBranches.get('status_differential')!, proofReceiptSf)
   const timingAst = collectAstCallsAndProps(ruleIfBranches.get('timing')!, proofReceiptSf)
   const redirectAst = collectAstCallsAndProps(ruleIfBranches.get('redirect')!, proofReceiptSf)
-  const oracleInvAst = collectAstCallsAndProps(oracleInvariantsSf, oracleInvariantsSf)
 
   //     (1) boolean & status_differential -> verifyStampedBooleanPairRound + canonicalPredicateSkeleton
   assert.ok(booleanAst.callees.has('verifyStampedBooleanPairRound'), 'boolean rule AST branch must call verifyStampedBooleanPairRound')
   assert.ok(statusAst.callees.has('verifyStampedBooleanPairRound'), 'status_differential rule AST branch must call verifyStampedBooleanPairRound')
-  assert.ok(oracleInvAst.callees.has('canonicalPredicateSkeleton'), 'oracle-invariants.ts must call canonicalPredicateSkeleton')
 
   //     (2) evaluated-expression -> full AST of verifyEvaluatedExpression + evaluateClaim case 'host_evaluated_expression'
   assert.ok(verifyEvalExprFn, 'verifyEvaluatedExpression function declaration must exist in proof-receipt.ts')

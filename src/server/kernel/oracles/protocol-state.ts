@@ -43,6 +43,8 @@ const JWT_REJECTS = {
   target_mismatch: ['same_target_all_arms', 'Arms hit different targets.'],
   credential_custody: ['distinct_presented_credentials', 'Arms must present distinct credentials.'],
   baseline_anonymous: ['authenticated_baseline', 'Baseline has no bound principal.'],
+  probe_registered_principal: ['anonymous_forged_probe', 'Probe has a principal.'],
+  control_registered_principal: ['anonymous_invalid_control', 'Control has a principal.'],
   open_endpoint: ['invalid_control_auth_denied', 'Invalid credential accepted: route is open.'],
   invalid_control_not_auth_denied: ['invalid_control_auth_denied', 'Control not auth-denied.'],
   baseline_not_substantive: ['substantive_baseline', 'Baseline response not substantive.'],
@@ -68,6 +70,9 @@ export function evaluateJwtOauthBypass(input: JwtOauthBypassInput): H.ProtocolSt
   if (fps.some(f => !f) || new Set(fps).size !== fps.length) return fail('credential_custody')
   if (!H.principal(base)) return fail('baseline_anonymous')
   const ev = { baseline: base.exchangeId, control: ctrl.exchangeId, probe: probe.exchangeId }
+  // A registered session is genuine auth, not a forged credential: both forged arms must be principal-free.
+  if (H.principal(probe)) return fail('probe_registered_principal', ev)
+  if (H.principal(ctrl)) return fail('control_registered_principal', ev)
   if (H.isAccepted(ctrl)) return fail('open_endpoint', ev)
   if (!H.isAuthDenied(ctrl.status)) return fail('invalid_control_not_auth_denied', ev)
   if (!H.isAccepted(base) || !H.isSubstantiveObject(base.responseJson))

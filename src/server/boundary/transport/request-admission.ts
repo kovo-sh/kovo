@@ -8,7 +8,7 @@
  *   b. Method + GraphQL + JSON-RPC mutation/destructive classification (strict parser from H-3,
  *      never regex-only);
  *   c. Tier (`offline` / `passive` / `supervised` / `autonomous`) + approval policy + `Grant` /
- *      `sandboxWriteAllowlist` / durable lease matching (including H-4 per-target batch validation);
+ *      `sandboxWriteAllowlist` / durable lease matching;
  *   d. Request budget & rate-limit admission hooks.
  */
 import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
@@ -17,17 +17,12 @@ import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { admitRequest } from './request-admission-admit.ts'
 import type { AdmitInternalOptions } from './request-admission-admit-stages.ts'
-import { admitBatch, admitOrigin, admitScopeHop } from './request-admission-engine-base.ts'
-import type {
-  AdmissionEngineCore,
-  BatchAdmitOptions,
-  ScopeHopOptions,
-} from './request-admission-engine-base.ts'
+import { admitScopeHop } from './request-admission-engine-base.ts'
+import type { AdmissionEngineCore, ScopeHopOptions } from './request-admission-engine-base.ts'
 import type {
   AdmissionDecision,
   AdmissionRequest,
   AdmissionTier,
-  BatchAdmissionDecision,
   RequestAdmissionEngineOptions,
 } from './request-admission-types.ts'
 import type { StateChangeApprovalContext } from './approval-judge.ts'
@@ -45,7 +40,6 @@ export type {
   AdmissionRequestKind,
   AdmissionScopeHopValidator,
   AdmissionTier,
-  BatchAdmissionDecision,
   BrokerAuthMutation,
   GrantApprovalContext,
   GrantApprovalDegradation,
@@ -147,7 +141,7 @@ export class RequestAdmissionEngine {
   /**
    * Canonical single-request admission decision.
    *
-   * Set `evaluateConsumingHooks: false` internally (during batch pre-flight) to run all static
+   * Set `evaluateConsumingHooks: false` internally (static pre-flight) to run all static
    * checks without consuming single-use approval grants or incrementing lease counters.
    */
   admit(
@@ -158,23 +152,9 @@ export class RequestAdmissionEngine {
     return admitRequest(this.core, request, grantArg, internalOptions)
   }
 
-  /** Origin-level admission (VerifyRpcServer `scopeOrigin` & capability URL injection). */
-  admitOrigin(rawOrigin: string, grantArg?: AdmissionGrant): AdmissionDecision {
-    return admitOrigin(this.core.options, rawOrigin, grantArg)
-  }
-
   /** Non-consuming URL & scope check for redirect hops and passive root hops. */
   admitScopeHop(url: URL, grant: AdmissionGrant, options?: ScopeHopOptions): AdmissionDecision {
     return admitScopeHop(this.core, url, grant, options)
-  }
-
-  /** H-4 per-target batch / race-burst admission (non-consuming pre-flight, then per-target consuming pass). */
-  admitBatch(
-    requests: readonly AdmissionRequest[],
-    grantArg?: AdmissionGrant,
-    options?: BatchAdmitOptions,
-  ): BatchAdmissionDecision {
-    return admitBatch(this.core, (r, g, o) => this.admit(r, g, o), requests, grantArg, options)
   }
 }
 

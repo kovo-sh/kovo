@@ -14,6 +14,7 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { canaryRelayCounters } from './helpers/broker-run-state.ts'
 import { OobRelay } from '../src/server/storage/oob-relay.ts'
 import { RUN_SAFETY_BUDGET_DEFAULTS } from '../src/server/run-safety-budgets.ts'
 
@@ -277,7 +278,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
     assert.equal(okCount, 10)
     assert.equal(limitedCount, 5)
     assert.equal(broker.oobQuotaTelemetry().droppedPerIp, 5)
-    assert.equal(broker.relayStatus().delivered, 10)
+    assert.equal(canaryRelayCounters(broker).delivered, 10)
 
     // Advance past ipRateLimitWindowMs: requests from the same IP are accepted again.
     now += 10_001
@@ -285,7 +286,7 @@ describe('R4-H-20: OOB callback quota-first ingest, protected budget, amortized 
       signal: AbortSignal.timeout(5_000),
     })
     assert.equal(afterWindow.status, 200)
-    assert.equal(broker.relayStatus().delivered, 11)
+    assert.equal(canaryRelayCounters(broker).delivered, 11)
   })
 
   test('Guard 3b: bounded LRU per-IP tracker never grows past maxTrackedSourceIps under spoofed-IP flood', (t: TestContext) => {

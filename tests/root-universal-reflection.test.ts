@@ -38,6 +38,7 @@ function orchestrator(f: Facts) {
     provesRun: () => ({ authz: 3 + landed, nonAuthz: 2 }),
     confirmed: () => ({ authz: f.confirmed ?? 1, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
+    repeatedRejectClasses: () => [],
     openFrontier: () => ({
       tier0Open: [
         {
@@ -46,6 +47,7 @@ function orchestrator(f: Facts) {
           oracleFamily: 'idor',
           handlerRef: null,
           attempts: landed > 0 ? 1 : 0,
+          outcome: 'open',
         },
       ],
     }),

@@ -3,8 +3,56 @@
   "description": "Per-file semantic-regex / semantic-wordlist counts for src/server (scripts/check-no-semantic-regex.ts). Counts only move down: lower with --update-baseline; new files must be 0. Tombstones are retired identifiers that may never return.",
   "tombstones": [
     {
+      "identifier": "TEMPORAL_REV_SEG_RE",
+      "reason": "v8-oracle-families route-verb / header-name wordlist retired (BL-KILL-V8-ORACLE-FAMILIES-WORDLISTS): revocation is proven structurally by a same-actor 2xx baseline on the denied resource and credential headers come from core/http/credential-headers.ts; do not resurrect"
+    },
+    {
+      "identifier": "TEMPORAL_CRED_SEG_RE",
+      "reason": "v8-oracle-families route-verb / header-name wordlist retired (BL-KILL-V8-ORACLE-FAMILIES-WORDLISTS): revocation is proven structurally by a same-actor 2xx baseline on the denied resource and credential headers come from core/http/credential-headers.ts; do not resurrect"
+    },
+    {
+      "identifier": "TEMPORAL_GRANT_SEG_RE",
+      "reason": "v8-oracle-families route-verb / header-name wordlist retired (BL-KILL-V8-ORACLE-FAMILIES-WORDLISTS): revocation is proven structurally by a same-actor 2xx baseline on the denied resource and credential headers come from core/http/credential-headers.ts; do not resurrect"
+    },
+    {
+      "identifier": "isRevShaped",
+      "reason": "v8-oracle-families route-verb / header-name wordlist retired (BL-KILL-V8-ORACLE-FAMILIES-WORDLISTS): revocation is proven structurally by a same-actor 2xx baseline on the denied resource and credential headers come from core/http/credential-headers.ts; do not resurrect"
+    },
+    {
+      "identifier": "CRED_HEADER_RE",
+      "reason": "v8-oracle-families route-verb / header-name wordlist retired (BL-KILL-V8-ORACLE-FAMILIES-WORDLISTS): revocation is proven structurally by a same-actor 2xx baseline on the denied resource and credential headers come from core/http/credential-headers.ts; do not resurrect"
+    },
+    {
       "identifier": "sessionCookieNameRegex",
       "reason": "name-regex session-cookie classification retired (identity cookies are classified structurally); do not resurrect the name-based shortcut"
+    },
+    {
+      "identifier": "resolveEffectiveLoadPolicy",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "getRunStateCounts",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "getTransportSummary",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "revokeOrigin",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "relayStatus",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "executeCleanupHttp",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "getPersonaScopeMismatches",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
     }
   ],
   "files": {
@@ -66,7 +114,7 @@
     "runtime/llm/provider.ts": {"NO-SEMANTIC-REGEX": 1},
     "surface-engine.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 2},
     "trace-proof-compiler.ts": {"NO-SEMANTIC-REGEX": 4, "NO-SEMANTIC-WORDLIST-MATCHER": 2},
-    "v8-oracle-families.ts": {"NO-SEMANTIC-REGEX": 7},
+    "v8-oracle-families.ts": {"NO-SEMANTIC-REGEX": 5},
     "v8-oracle-hydrate.ts": {"NO-SEMANTIC-REGEX": 12},
     "verify-claims.ts": {"NO-SEMANTIC-REGEX": 1},
     "verify-fix-predicate.ts": {"NO-SEMANTIC-REGEX": 1},

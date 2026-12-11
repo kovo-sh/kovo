@@ -78,7 +78,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "279a987c2731c3a84587e0e98141150e0c937c007dabc00cdb836bce1cfbf1e9"
+      "astFingerprint": "2467f3f574db94057b6634246020f8e6a2427e443bfb594c5a8fd24eaeeef0ff"
     },
     {
       "from": "src/server/scoped-browser.ts",
@@ -250,7 +250,7 @@
       "wave": "W2",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "6a57342131042e231516bab055c8f47eeeb7ef4b93f53a0f0c65a0946ed6bd89"
+      "astFingerprint": "f383c10bc1e7ed21072aa274de2fe0363141f527b4e55115f9117d39f853e830"
     },
     {
       "from": "src/server/request-admission.ts",

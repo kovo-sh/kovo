@@ -47,7 +47,6 @@ import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/serv
 import {
   DerivedCapabilityVault,
   DerivedCustodyError,
-  scrubDerivedSecrets,
   vaultScrubDescriptors,
 } from '../src/server/boundary/custody/derived.ts'
 import {
@@ -57,10 +56,7 @@ import {
   egressHttp2,
   resolveAndValidateHost,
 } from '../src/server/boundary/egress/gateway.ts'
-import {
-  createEgressSanitizer,
-  validateCapabilitySealValue,
-} from '../src/server/boundary/egress/sanitizer.ts'
+import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
 import {
   checkModelConnection,
   privateModelProfiles,
@@ -1076,11 +1072,6 @@ describe('H8: EgressSanitizer, derived-custody.ts, and redact.ts hardening', () 
     assert.equal(scrubbed.includes('tok987'), false)
     assert.equal(scrubbed.includes('xK9mP2a'), false)
     assert.ok(scrubbed.includes('"status":"pending"'), 'common JSON words must stay intact')
-
-    const directScrub = scrubDerivedSecrets('leaked 482910 and tok987 with status', vault)
-    assert.equal(directScrub.includes('482910'), false)
-    assert.equal(directScrub.includes('tok987'), false)
-    assert.ok(directScrub.includes('status'))
   })
 
   test('redact.ts strips expanded sensitive headers and generates hex, double-URL, \\uXXXX, and cookie value-only variants', () => {
@@ -1108,10 +1099,7 @@ describe('H8: EgressSanitizer, derived-custody.ts, and redact.ts hardening', () 
     assert.ok(variants.includes('s3cr3t+val/99'), 'cookie value-only stripped variant must be included')
   })
 
-  test('capability.seal rejects low-entropy extracted values and caps per-session seal attempts', () => {
-    // Low-entropy alternating value rejected by validateCapabilitySealValue
-    assert.throws(() => validateCapabilitySealValue('ababababab', 'regex'), /low-entropy|distinct/i)
-
+  test('DerivedCapabilityVault caps per-session seal attempts', () => {
     // Per-session seal attempt cap & symlink persistence refusal in DerivedCapabilityVault
     const cappedVault = new DerivedCapabilityVault({ runId: 'run-h8-cap', maxSealAttempts: 2 })
     cappedVault.seal({ hopReceiptId: '1', slot: 's1', rawValue: 'val_one_123456' })

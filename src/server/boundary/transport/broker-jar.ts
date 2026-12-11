@@ -310,23 +310,6 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     return resolveJarKey(req, grant)
   }
 
-  revokeOrigin(origin: string, scopeRevision?: number, runId?: string) {
-    let normalized: string
-    try {
-      normalized = new URL(origin).origin
-    } catch {
-      normalized = origin
-    }
-    if (scopeRevision !== undefined) {
-      const key = normalizeRunKey(runId)
-      const prev = this.latestScopeRevisionByRun.get(key) ?? 0
-      if (scopeRevision > prev) {
-        this.latestScopeRevisionByRun.set(key, scopeRevision)
-      }
-    }
-    this.purgeSessionJars(runId, normalized)
-  }
-
   revokeScope(scopeRevision: number): void
   revokeScope(runId: string, scopeRevision: number): void
   revokeScope(runIdOrRevision: string | number, maybeRevision?: number): void {

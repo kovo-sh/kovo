@@ -111,6 +111,35 @@ export interface CaseCanaryListener {
   readonly advertiseHost?: string
   readonly port?: number
   readonly publicBaseUrl?: string
+  /** Tier-B internal metadata (IMDS) listener: set on relayed leases, whose public relay base never serves `/i/`. */
+  readonly imds?: { readonly host: string; readonly advertiseHost?: string; readonly port: number }
+}
+
+/** Operator Tier-B IMDS pins (`canaryImdsBaseUrl` / `canaryImdsListenerConfig`): when any is set the env governs. */
+export const OOB_IMDS_ENV_KEYS = [
+  'KOVO_OOB_IMDS_BASE_URL',
+  'KOVO_OOB_IMDS_HOST',
+  'KOVO_OOB_IMDS_PORT',
+  'KOVO_OOB_IMDS_ADVERTISE_HOST',
+] as const
+
+/**
+ * The relayed case's Tier-B IMDS listener. The relay's public base (RFC 2544 `198.18/15`) is never private, so the run's
+ * broker would serve no metadata route at all and every blind sink without a Tier-A readback could only settle as
+ * `oob_external_blind_webhook_only`. Bound where the case's non-relayed listener would bind (the docker-host
+ * `fallback`, else loopback) so the target reaches it as it would the canary; `null` when the operator pinned IMDS.
+ */
+export function relayImdsListener(
+  fallback: CaseCanaryListener | null,
+  env: Readonly<Record<string, string | undefined>>,
+): CaseCanaryListener['imds'] | null {
+  if (OOB_IMDS_ENV_KEYS.some(k => Boolean(env[k]?.trim()))) return null
+  const host = fallback?.host ?? '127.0.0.1'
+  return {
+    host,
+    ...(fallback?.advertiseHost ? { advertiseHost: fallback.advertiseHost } : {}),
+    port: 0,
+  }
 }
 
 /**
@@ -268,12 +297,14 @@ export interface CaseCanaryLease {
 }
 
 /**
- * Bridge `relay` for one case (its listener wins), else the case's docker-host `fallback`; zero env mutation. Leases on
- * one socket path are exclusive in this process: a second lease waits until the first `release()`.
+ * Bridge `relay` for one case (its listener wins, plus a Tier-B IMDS listener: {@link relayImdsListener}), else the
+ * case's docker-host `fallback`; zero env mutation. Leases on one socket path are exclusive in this process: a second
+ * lease waits until the first `release()`.
  */
 export async function leaseCaseCanary(
   relay: FarmOobRelay | undefined,
   fallback: CaseCanaryListener | null,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<CaseCanaryLease> {
   if (!relay) return { relayed: false, listener: fallback, release: async () => undefined }
   const unlock = await acquireRelayPath(relay.socketPath)
@@ -284,9 +315,10 @@ export async function leaseCaseCanary(
     unlock()
     throw err
   }
+  const imds = relayImdsListener(fallback, env)
   return {
     relayed: true,
-    listener: bridge.listener,
+    listener: imds ? { ...bridge.listener, imds } : bridge.listener,
     release: async () => {
       try {
         await bridge.stop()

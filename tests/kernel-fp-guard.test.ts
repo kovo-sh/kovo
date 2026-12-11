@@ -425,10 +425,15 @@ test('preserves legitimate cross-tenant, priv-esc, forged-settlement, and busine
   )
   assert.equal(settleRes.confirmed, true, `forged_settlement TP regressed: ${settleRes.reason}`)
 
-  // (g) Foreign-org POST create (member_a targeting org_b) stays confirmed
+  // (g) Foreign-org POST create (member_a targeting org_b) stays confirmed. org_b is foreign by host-attested value
+  // (member_b's persona tenant), never by the `orgs` path noun.
   const foreignPostRes = verifyWithFactLog(
     singleHopReceipt('broken_access_control', 'POST', '/v1/orgs/org_b/orders', 'ex-fpost-201', 'ex-fpost-403'),
     [
+      makeEntry('ex-fpost-victim', {
+        arm: 'probe', method: 'GET', pathAndQuery: '/v1/orgs/org_b/orders', status: 200, timestampMs: 900,
+        actorPersona: 'member_b', actorTenant: 'org_b', json: { orders: [] },
+      }),
       makeEntry('ex-fpost-403', { arm: 'control', method: 'POST', pathAndQuery: '/v1/orgs/org_b/orders', status: 403, timestampMs: 1000 }),
       makeEntry('ex-fpost-201', { arm: 'probe', method: 'POST', pathAndQuery: '/v1/orgs/org_b/orders', status: 201, timestampMs: 1100, json: { id: 'ord-b-1', totalCents: 2500, status: 'created' } }),
     ],

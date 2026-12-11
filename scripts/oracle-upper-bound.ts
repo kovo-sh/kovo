@@ -8,6 +8,7 @@
  *   npx tsx scripts/oracle-upper-bound.ts --mode loopback [--pilot] [--case <id>] [--out <json>]
  *   npx tsx scripts/oracle-upper-bound.ts --farm-dir ~/warm-farm [--pilot] [--app <app>] [--case <id>] [--out <json>]
  *     [--verifier stub|docker] [--suite authz|non-authz|all] [--no-whitebox]
+ *     (`stub` skips sandbox trace modes B/D and `browser_exec` routes; `docker` = worker image + real Chromium)
  *     [--guard-anchor <relPath:line> [--guard-scope target|sibling]]
  *   npx tsx scripts/oracle-upper-bound.ts --target-url <origin> --personas <personas.json> --case <id>
  *   npx tsx scripts/oracle-upper-bound.ts --external-case <gt-case.json> [--external-case ...] [--concurrency <n>]
@@ -67,6 +68,7 @@ import type {
 import { idealOraclePolicy } from './lib/synth-llm/policies.ts'
 import { createSynthLlmServer, type SynthLlmServer } from './lib/synth-llm/server.ts'
 import { startLoopbackNotesTwin } from './lib/upper-bound-loopback-twin.ts'
+import { verifierCapabilitySkip } from './lib/upper-bound-runtime-capabilities.ts'
 import {
   SANDBOX_TRACE_MODES,
   selectUpperBoundCases,
@@ -536,6 +538,8 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
   const runCase = async (spec: UpperBoundCaseSpec, i: number): Promise<UpperBoundCaseResult> => {
     if (verifier === 'stub' && SANDBOX_TRACE_MODES.has(spec.mode))
       return skipped(spec, 'sandbox_backend_required')
+    const capabilitySkip = verifierCapabilitySkip(spec.oracleFamily, verifier)
+    if (capabilitySkip) return skipped(spec, capabilitySkip)
     const ext = external[i]
     const target: ResolvedUpperBoundTarget | { skip: string } = ext
       ? await resolveExternalTarget(ext, opts.farmDir, opts.noWhitebox === true)

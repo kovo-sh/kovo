@@ -6,9 +6,7 @@ import { describe, test } from 'node:test'
 import { normalizeConfirmedRouteTemplate } from '../src/server/orchestration/planner/exec-recon-planner.ts'
 import {
   assessAuthorizationImpact,
-  clearRegisteredCanaryMarkers,
   hasForeignTenantOrOwnerDisclosure,
-  registerCanaryMarker,
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
@@ -102,7 +100,7 @@ describe('Wave A #2b: oracle-invariants canary cleanup & generic marker matching
     assert.equal(/rb\[cs\]_|rbc_|rbs_|CANARY_VALUE_RE/.test(src), false)
   })
 
-  test('runtime-registered canary markers drive foreign-tenant disclosure and owner-bound checks', () => {
+  test('per-call canary markers drive foreign-tenant disclosure and owner-bound checks', () => {
     const stepBase = (overrides: Partial<ImpactStep>): ImpactStep => ({
       id: 's1',
       arm: 'probe',
@@ -113,23 +111,18 @@ describe('Wave A #2b: oracle-invariants canary cleanup & generic marker matching
       ...overrides,
     })
 
-    clearRegisteredCanaryMarkers()
-    try {
-      const marker = 'canary_tok_alpha_9911aa22'
-      const probe = stepBase({ json: { items: [{ id: '1', note: `ref=${marker}` }] } })
-      assert.equal(hasForeignTenantOrOwnerDisclosure([probe], probe), false)
+    const marker = 'canary_tok_alpha_9911aa22'
+    const canaryMarkers = [{ value: marker, tenant: 'tenant_a' }]
+    const probe = stepBase({ json: { items: [{ id: '1', note: `ref=${marker}` }] } })
+    assert.equal(hasForeignTenantOrOwnerDisclosure([probe], probe), false)
+    assert.equal(hasForeignTenantOrOwnerDisclosure([probe], probe, null, canaryMarkers), true)
 
-      registerCanaryMarker({ value: marker, tenant: 'tenant_a' })
-      assert.equal(hasForeignTenantOrOwnerDisclosure([probe], probe), true)
-
-      const assessment = assessAuthorizationImpact({
-        impactClass: 'authorization',
-        steps: [probe],
-      })
-      assert.equal(assessment.satisfied, true, assessment.reason)
-    } finally {
-      clearRegisteredCanaryMarkers()
-    }
+    const assessment = assessAuthorizationImpact({
+      impactClass: 'authorization',
+      steps: [probe],
+      canaryMarkers,
+    })
+    assert.equal(assessment.satisfied, true, assessment.reason)
   })
 
   test('ModelProfileSheet.tsx contains no hardcoded DeepSeek V4.1 Flash copy', () => {

@@ -24,21 +24,23 @@ import { resolve } from 'node:path'
 import { describe, test } from 'node:test'
 
 import {
-  assessBooleanDifferential,
   assessBusinessLogicImpact,
   assessInjectionImpact,
-  canonicalPredicateSkeleton,
   checkCitedWindowCompleteness,
-  normalizeCarrierForAntiReflection,
-  parseBooleanPredicate,
-  verifyBooleanTriangleBinding,
   verifyRepeatedTransitionControl,
   type ActorIdentity,
-  type BooleanDifferentialArm,
-  type BooleanDifferentialRound,
   type ImpactStep,
   type InjectionFamily,
 } from '../src/server/oracle-invariants.ts'
+import {
+  assessBooleanDifferential,
+  canonicalPredicateSkeleton,
+  parseBooleanPredicate,
+  verifyBooleanTriangleBinding,
+  type BooleanDifferentialArm,
+  type BooleanDifferentialRound,
+} from '../src/server/proof-kernel/boolean-differential.ts'
+import { normalizeRequestCarrier as normalizeCarrierForAntiReflection } from '../src/server/proof-kernel/reflection.ts'
 
 const REPO_ROOT = resolve(new URL('..', import.meta.url).pathname)
 const memberAcme: ActorIdentity = { handle: 'member_a', role: 'member', tenant: 'acme', auth: 'cookie', sameSite: 'Lax' }

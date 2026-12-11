@@ -34,17 +34,11 @@ const FACADE_RUNTIME_EXPORTS = [
   'DISCOVERY_PARSE_CEILINGS',
   'DEFAULT_MAX_ASYNC_POLL_ATTEMPTS_PER_RUN',
   'DEFAULT_MAX_ASYNC_POLL_CALLS_PER_RUN',
-  'DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN',
-  'DEFAULT_MAX_SEALS_PER_ENDPOINT',
-  'DEFAULT_MAX_SEALS_PER_RUN',
   'DEFAULT_MAX_SEAL_ATTEMPTS',
   'DEFAULT_MAX_TUNNEL_LIFETIME_MS',
   'DEFAULT_MAX_VAULT_ENTRIES',
   'HARD_MAX_ASYNC_POLL_ATTEMPTS_PER_RUN',
   'HARD_MAX_ASYNC_POLL_CALLS_PER_RUN',
-  'HARD_MAX_COMPOSITE_VERIFIES_PER_RUN',
-  'HARD_MAX_SEALS_PER_ENDPOINT',
-  'HARD_MAX_SEALS_PER_RUN',
   'HARD_MAX_SEAL_ATTEMPTS',
   'HARD_MAX_VAULT_ENTRIES',
   'LLM_TURN_TIMEOUT_BOUNDS',
@@ -192,9 +186,14 @@ test('sub-modules own their tables and resolvers; the facade re-exports the same
     'BRANCH_ECONOMY_DEFAULTS',
     'withPrepassRequestCeiling',
     'resolveMatrixSweepConfirmReserveMs',
+    'DEFAULT_MAX_SEALS_PER_RUN',
+    'HARD_MAX_COMPOSITE_VERIFIES_PER_RUN',
   ])
     assert.ok(!(retired in budgets), `${retired}: dead surface stays deleted`)
-  assert.equal(budgets.DEFAULT_MAX_SEALS_PER_RUN, budgets.RUN_SAFETY_BUDGET_DEFAULTS.maxSealsPerRun)
+  assert.equal(
+    budgets.DEFAULT_MAX_SEAL_ATTEMPTS,
+    budgets.RUN_SAFETY_BUDGET_DEFAULTS.maxSealAttempts,
+  )
   assert.equal(
     budgets.HARD_MAX_SEAL_ATTEMPTS,
     budgets.RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealAttempts,
@@ -223,7 +222,7 @@ test('moved resolvers default to the live process env when no env is passed', ()
     assert.equal(resolveCapPrimitive(undefined, sealsKey, 1, 1_000), 77)
     assert.equal(
       budgets.resolveRunSafetyBudgets({ env: {} }).maxSealsPerRun,
-      budgets.DEFAULT_MAX_SEALS_PER_RUN,
+      budgets.RUN_SAFETY_BUDGET_DEFAULTS.maxSealsPerRun,
     )
   })
 })

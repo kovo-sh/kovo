@@ -29,7 +29,6 @@ import {
 import type { HostEvidence } from '../src/server/evidence-provenance.ts'
 import { HostFactLog, resolveCanonicalArmWithProvenance } from '../src/server/host-fact-log.ts'
 import { NON_NONCE_ORACLE_BINDING_KINDS, NonceLedger } from '../src/server/nonce-ledger.ts'
-import { normalizeCarrierForAntiReflection } from '../src/server/oracle-invariants.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import type { OracleSpec } from '../src/server/oracle-spec.ts'
@@ -893,7 +892,6 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
     assert.deepEqual(carrierNormalizerDecls, ['src/server/proof-kernel/reflection.ts::normalizeRequestCarrier'])
     assert.deepEqual(echoPredicatesOutsideReflection, [])
     assert.deepEqual(booleanArmAdapters, ['src/server/proof-kernel/boolean-differential.ts::stepToBooleanArm'])
-    assert.equal(normalizeCarrierForAntiReflection, normalizeRequestCarrier, 'oracle-invariants alias must point directly to single canonical normalizer')
   })
 
   test('R3-17 reflection: single fail-closed carrier normalizer rejects malformed URL/JSON/unicode inputs', () => {

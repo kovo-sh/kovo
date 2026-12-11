@@ -168,6 +168,17 @@ describe('fail closed: a 302 with no readback proving the created canary never b
         const out = await prove(t, twin, 'write', failedSetupScript(setup, reads))
         assert.equal(out.confirmed, false, `${twin}: ${JSON.stringify(out)}`)
         assert.equal(out.reasonCode, code, `${twin}: ${JSON.stringify(out)}`)
+        if (code !== 'victim_anchor_unverified') continue
+        // The inline anchor facts ride the rejection hint: step + status, actor, canary sent / echoed.
+        const hint = out.hint ?? ''
+        assert.match(
+          hint,
+          /\nvictim_anchor_unverified_facts: anchor=#\d+ \[[\w-]+\] HTTP \d+ org_a \(tenant /,
+        )
+        assert.match(
+          hint,
+          /_facts: anchor=[^\n]* sentCanary=(?:true|false) echoedCanary=(?:true|false) /,
+        )
       }
     })
   }

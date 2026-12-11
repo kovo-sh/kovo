@@ -59,8 +59,8 @@ import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { renderRootBrief } from './coordinator-prompts.ts'
 import { absorbRootProviderOutages } from './root-provider-outage.ts'
+import { ProveRejectTally, ProveTransportErrorLedger } from './root-finish-runway.ts'
 import {
-  ProveTransportErrorLedger,
   RootOrchestrator,
   type OracleClassSplit,
   type RootOrchestrationHost,
@@ -372,6 +372,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     // split by the same non-AuthZ classifier as the result's `nonAuthzConfirmedCount`.
     const { provesRun } = ctx
     const transportErrors = new ProveTransportErrorLedger()
+    const rejectClasses = new ProveRejectTally()
     const kernel: MinimalSwarmRuntime['kernel'] = {
       ...srt.kernel,
       runProofScript: async input => {
@@ -381,6 +382,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         else provesRun.authz += 1
         const outcome = ctx.liveness.classifyProve(await srt.kernel.runProofScript(input))
         transportErrors.settle(input, outcome)
+        rejectClasses.settle(outcome)
         return outcome
       },
     }
@@ -423,6 +425,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         // The ledger's per-oracle tally equals the board's receipts (`reconcile` fails the run otherwise).
         confirmed: () => oracleClassSplit(ctx.ledger.confirmedByOracle),
         unresolvedTransportErrorProves: () => transportErrors.unresolved(),
+        repeatedRejectClasses: () => rejectClasses.repeated(),
         ...(ctx.coverageFacts ?? untrackedCoverageFacts(counter)),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),

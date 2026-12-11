@@ -18,6 +18,7 @@ import { isErr, isOk, RunScope as NativeRunScope } from '../src/server/core/fx/i
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { TaskSupervisor } from '../src/server/run-actor.ts'
 import { RunContext } from '../src/server/run-context.ts'
+import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
 
@@ -282,7 +283,7 @@ test('broker tryCheckGrantScope: tier 0, session handle shape, and stale scope r
   const advance = broker.tryCheckGrantScope({ runId: 'fx5-run', scopeRevision: 3 }, makeGrant())
   assert.ok(isOk(advance))
   assert.deepEqual(advance.value, { scopeRunId: 'fx5-run', advanceToRevision: 3 })
-  assert.equal(broker.getRunStateCounts('fx5-run').hasScopeRevision, false, 'the seam itself never mutates broker state')
+  assert.equal(brokerRunStateCounts(broker, 'fx5-run').hasScopeRevision, false, 'the seam itself never mutates broker state')
 
   broker.revokeScope('fx5-run', 3)
   const stale = broker.tryCheckGrantScope({ runId: 'fx5-run', scopeRevision: 2 }, makeGrant())

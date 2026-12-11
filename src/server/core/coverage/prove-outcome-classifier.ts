@@ -9,10 +9,11 @@
  *
  * Pure, synchronous, zero I/O, zero module-level mutable state.
  */
-import type {
-  CoverageObligationSignature,
-  ObligationOutcome,
-  ProofScriptErrorClass,
+import {
+  PROVE_DRY_RUN_STAGE,
+  type CoverageObligationSignature,
+  type ObligationOutcome,
+  type ProofScriptErrorClass,
 } from '../ports/kovo-scan-runtime.ts'
 import { isRejectReasonCode, type RejectReasonCode } from '../ports/reject-reason-codes.ts'
 
@@ -23,6 +24,17 @@ export interface ProveOutcomeEvidence {
   readonly reasonCode?: string | undefined
   readonly failedStage?: string | undefined
   readonly errorClass?: ProofScriptErrorClass | undefined
+  /** The prove host's preflight refusal: no round ran and zero requests were sent. */
+  readonly preflightRefused?: true | undefined
+}
+
+/**
+ * A verdict no kernel round produced — a `dryRun` contract checklist (`PROVE_DRY_RUN_STAGE`: `dry_run_ready` /
+ * `dry_run_contract_gaps`) or a preflight refusal — is never an obligation attempt: settling one would count an
+ * `attempts` the kernel never ran and retire the obligation from the unattempted tier-0 frontier.
+ */
+export function reachedNoProveRound(evidence: ProveOutcomeEvidence): boolean {
+  return evidence.preflightRefused === true || evidence.failedStage === PROVE_DRY_RUN_STAGE
 }
 
 type SettledClass = Exclude<ObligationOutcome, 'confirmed' | 'open'>

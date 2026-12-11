@@ -152,6 +152,9 @@ export interface ProofScriptInput {
   readonly stateSnapshot?: Readonly<Record<string, unknown>>
 }
 
+/** `failedStage` of a `dryRun` outcome: the static preflight checklist only (no round, never a coverage attempt). */
+export const PROVE_DRY_RUN_STAGE = 'dry_run'
+
 export interface ProofScriptOutcome {
   readonly confirmed: boolean
   readonly oracle: string

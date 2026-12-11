@@ -152,7 +152,7 @@ test('refuted / glue / no-witness rejections never persist a lead (refuted poiso
   tap.observe({
     family: 'privilege_escalation',
     oracle: 'x',
-    reasonCode: 'v9_no_matched_host_exchanges',
+    reasonCode: 'fact_log_unbound',
     exchangeIds: ['prb'],
   })
   tap.observe({

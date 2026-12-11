@@ -1,5 +1,6 @@
 import { BrokerDenied } from '../transport/broker.ts'
 import { isGrantedLoopbackOrigin } from '../transport/request-admission-scope.ts'
+import { isSessionDestructiveOperationText } from '../transport/session-destructive-vocabulary.ts'
 import type { Grant } from '../transport/broker.ts'
 import type { WireTapDeps } from './wire-tap.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -285,25 +286,6 @@ export function isReadOnlyProtocolPost(input: {
 // Session-destructive guard (`safe_interactive` harvest mode)
 // ---------------------------------------------------------------------------------------------
 
-/**
- * Body operation names that end or irreversibly alter the test account's session (logout, account/org teardown, credential
- * or MFA reset, plan cancellation, ownership transfer). Split into narrow families so no single pattern mixes
- * vocabulary; {@link isSessionDestructiveText} is the one predicate every caller uses.
- */
-export const SESSION_DESTRUCTIVE_PATTERNS: readonly RegExp[] = [
-  /log.?out|sign.?out/i,
-  /(?:delete|deactivate|close|destroy).?(?:account|org|team|workspace)/i,
-  /change.?password|reset.?(?:password|mfa|2fa|totp)|revoke.?all/i,
-  /cancel.?(?:subscription|plan)/i,
-  /transfer.?ownership/i,
-]
-
-/** True when an operation name or control label (never a URL path) names a session-destructive operation. */
-export function isSessionDestructiveText(text: string | null | undefined): boolean {
-  if (!text) return false
-  return SESSION_DESTRUCTIVE_PATTERNS.some(re => re.test(text))
-}
-
 /** Operation names carried in a body (GraphQL `operationName` + root mutation fields, JSON-RPC `method`). */
 function bodyOperationNames(body: string | null | undefined): string[] {
   if (!body || !body.trim()) return []
@@ -334,7 +316,8 @@ function bodyOperationNames(body: string | null | undefined): string[] {
  * Hard-abort reason for a `safe_interactive` request: every request whose effective verb is `DELETE` (the literal
  * verb or any method-override carrier — header, `_method` query/form/JSON/multipart field, resolved by the
  * canonical {@link detectMethodOverride}), any body the override scan cannot fully classify, and any body operation
- * name that is session-destructive. URL paths are never matched against vocabulary. `null` = not destructive.
+ * name that is session-destructive (the shared `session-destructive-vocabulary.ts` the broker path shield reads). URL
+ * paths are never matched against vocabulary here. `null` = not destructive.
  */
 export function harvestDestructiveReason(input: {
   method: string
@@ -350,7 +333,7 @@ export function harvestDestructiveReason(input: {
   })
   if (override.effectiveMethod === 'DELETE') return 'harvest_delete_blocked'
   if (override.hasOverrideRisk && !override.hasOverride) return 'harvest_override_unscannable'
-  if (bodyOperationNames(input.body).some(isSessionDestructiveText))
+  if (bodyOperationNames(input.body).some(isSessionDestructiveOperationText))
     return 'harvest_session_destructive'
   return null
 }
