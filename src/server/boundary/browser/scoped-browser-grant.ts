@@ -188,6 +188,17 @@ function exchangesOmittedOf(r: BrowserVisitResult, offScope: number): number {
 /** Seam Edge E7: one per verified C-8 callback whose executing-context origin was read host-side. */
 const RUNTIME_ORIGIN_ATTESTED_COUNTER = 'scoped_browser.runtime_origin_attested'
 
+/**
+ * Verified C-8 callbacks past the attestor's registered tuple ceiling (`HOST_EXECUTION_ATTESTATION_BUDGETS`): counted
+ * in `callbackCount` but carrying no tuple. Emitted as {@link ATTESTATION_CALLBACKS_TRUNCATED_COUNTER}, never silent.
+ */
+const ATTESTATION_CALLBACKS_TRUNCATED_COUNTER = 'scoped_browser.attestation_callbacks_truncated'
+
+function attestationCallbacksOmitted(r: BrowserVisitResult): number {
+  const a = r.attestation
+  return a?.callbacks ? Math.max(0, a.callbackCount - a.callbacks.length) : 0
+}
+
 /** A brokered document hop's `Location` target (resolved like the WireTap's 3xx passthrough), else `null`. */
 function locationOf(hop: BrokerExchangeResult, hopUrl: URL): URL | null {
   const raw = Object.entries(hop.respHeaders).find(([k]) => k.toLowerCase() === 'location')?.[1]
@@ -264,6 +275,8 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
     }))
     const runtimeAttested = callbacks.filter(c => c.runtimeOrigin !== null).length
     if (runtimeAttested > 0) onCounter?.(RUNTIME_ORIGIN_ATTESTED_COUNTER, runtimeAttested)
+    const callbacksOmitted = attestationCallbacksOmitted(r)
+    if (callbacksOmitted > 0) onCounter?.(ATTESTATION_CALLBACKS_TRUNCATED_COUNTER, callbacksOmitted)
     // Hand-built visit results (port doubles) may carry no exchange list: no brokered document = no `documentLoad`.
     const documentLoad = Array.isArray(r.exchanges)
       ? documentLoadOf(r.exchanges, requested, scrub)

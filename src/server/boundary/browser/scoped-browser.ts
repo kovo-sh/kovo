@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { containsDestructivePayload } from '../../../replay-spec.ts'
 import { constantTimeStringEqual } from '../../safety-primitives.ts'
+import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../../core/budgets/run-safety-budgets-witness.ts'
 import type { Grant, RequestBroker } from '../transport/broker.ts'
 import {
   formatChromiumSandboxError,
@@ -97,12 +98,6 @@ export interface BrowserSeedCookie {
 export const KOVO_EXECUTION_ATTESTATION_BINDING = '__kovoAttestExecution'
 
 const ATTESTATION_SINK_TAG_RE = /^[A-Za-z0-9_.:-]{1,64}$/
-
-/**
- * Per-visit ceiling on recorded attested sink tags AND verified callback tuples (the attestor's sink ceiling); overflow
- * is surfaced as `callbackCount > callbacks.length`, never dropped silently.
- */
-const ATTESTATION_SINK_CEILING = 32
 
 /** `url()` of a Playwright frame / page handle, or `''` when the handle exposes none. */
 function handleUrl(handle: unknown): string {
@@ -284,13 +279,14 @@ export function createHostExecutionAttestor(options: {
       attestedAt = at
     }
     attestedAt ??= at
-    if (callbacks.length < ATTESTATION_SINK_CEILING) {
+    if (callbacks.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxCallbackTuples) {
       callbacks.push({ frameUrl: handleUrl(source?.frame), runtimeOrigin: origin.runtimeOrigin, attestedAt: at })
     }
     const sinkTag = typeof rawSink === 'string' && ATTESTATION_SINK_TAG_RE.test(rawSink)
       ? rawSink
       : 'binding:attested'
-    if (attestedSinks.length < ATTESTATION_SINK_CEILING && !attestedSinks.includes(sinkTag)) {
+    const sinkRoom = attestedSinks.length < HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags
+    if (sinkRoom && !attestedSinks.includes(sinkTag)) {
       attestedSinks.push(sinkTag)
     }
     return { attested: true }
