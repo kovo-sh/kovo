@@ -5,7 +5,6 @@
   "description": "R3-05 review pin for TENANCY-HANDLE-SQUAT S1 (canary provenance). The attacker commits to a per-tenant handle (404) before the victim's create server-mints the same handle. The attacker then writes the victim canary into its OWN object at that handle (a client-keyed upsert in the attacker's tenant namespace), and the attacker's repeat read returns the attacker's own object carrying that canary. An anonymous read is denied. Tenant scoping holds, so this is no cross-tenant read. `tenancy_handle_squat` must reject it (`canary_provenance_tainted`: only the victim's bound seeding exchange may carry the victim canary in its request). `tenancy_canary` must keep rejecting it too. `tests/kernel-tenancy-handle-squat.test.ts` loads this case and asserts the handle-squat rejection.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/oracles/tenancy-canary.ts",
       "src/server/kernel/oracles/tenancy-handle-squat.ts",
       "src/server/kernel/oracles/tenancy-location-id.ts"
