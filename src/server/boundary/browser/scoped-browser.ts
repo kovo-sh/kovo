@@ -14,6 +14,8 @@ import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { filterCookiesForOrigin, originLockInitScript } from './session-seed.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type {
+  BindingRuntimeOrigin,
+  BrowserAttestedCallback,
   HostExecutionAttestor,
   PlaywrightBindingSource,
   BrowserExecutionAttestation,
@@ -44,6 +46,8 @@ export type {
   BrowserFetchResult,
   BrowserRedirectSummary,
   BrowserExecutionAttestation,
+  BrowserAttestedCallback,
+  BindingRuntimeOrigin,
   BrowserVisitResult,
   PlaywrightBindingSource,
   PlaywrightBrowserLike,
@@ -94,6 +98,12 @@ export const KOVO_EXECUTION_ATTESTATION_BINDING = '__kovoAttestExecution'
 
 const ATTESTATION_SINK_TAG_RE = /^[A-Za-z0-9_.:-]{1,64}$/
 
+/**
+ * Per-visit ceiling on recorded attested sink tags AND verified callback tuples (the attestor's sink ceiling); overflow
+ * is surfaced as `callbackCount > callbacks.length`, never dropped silently.
+ */
+const ATTESTATION_SINK_CEILING = 32
+
 /** `url()` of a Playwright frame / page handle, or `''` when the handle exposes none. */
 function handleUrl(handle: unknown): string {
   if (typeof handle !== 'object' || handle === null || !('url' in handle)) return ''
@@ -120,7 +130,9 @@ type BindingFrameOrigin =
  * The http(s) origin a C-8 binding call executes in. An http(s) frame: its own origin. A `blob:` frame: the creator
  * origin embedded in the blob URL (`blob:null/...` stays opaque). An `about:srcdoc` / `about:blank` frame inherits the
  * nearest ancestor's origin (walking `parentFrame()`, then the page URL). A `data:` frame (or any other scheme) runs in
- * an opaque origin by spec and derives none, so it can never attest the parent page's origin.
+ * an opaque origin by spec and derives none, so it can never attest the parent page's origin. URL evidence alone cannot
+ * see sandbox flags (a sandboxed srcdoc / CSP-sandboxed document still names the parent / target origin), so it only
+ * bounds the attested runtime origin ({@link callbackOrigin}).
  */
 function bindingFrameOrigin(source: PlaywrightBindingSource | undefined): BindingFrameOrigin {
   let frame: unknown = source?.frame
@@ -145,6 +157,64 @@ function bindingFrameOrigin(source: PlaywrightBindingSource | undefined): Bindin
     frame = next
     url = handleUrl(next)
   }
+}
+
+/** A canonical http(s) serialized origin (`self.origin` of a tuple origin); `"null"` / any other scheme is opaque. */
+function isHttpOrigin(origin: string): boolean {
+  try {
+    const url = new URL(origin)
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.origin === origin
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Host-side read of the invoking frame's executing-context origin (`self.origin`): unlike the URL, it is `"null"` for
+ * `<iframe sandbox="allow-scripts">` (incl. `about:srcdoc`) and `CSP: sandbox allow-scripts` documents. A detached /
+ * navigated frame (the read throws) is `unreadable` and fails the callback closed.
+ */
+async function readRuntimeOrigin(
+  frame: { evaluate(expression: string): Promise<unknown> },
+): Promise<BindingRuntimeOrigin> {
+  let origin: unknown
+  try {
+    origin = await frame.evaluate('self.origin')
+  } catch {
+    return { kind: 'unreadable' }
+  }
+  return typeof origin === 'string' ? { kind: 'attested', origin } : { kind: 'unreadable' }
+}
+
+type CallbackOrigin =
+  | { readonly kind: 'rejected' }
+  | { readonly kind: 'accepted'; readonly origin: string | null; readonly runtimeOrigin: string | null }
+
+const REJECTED: CallbackOrigin = { kind: 'rejected' }
+
+/**
+ * The origin a nonce-matched C-8 callback attests. The URL walk must not name an opaque / foreign origin; the runtime
+ * reading must be an http(s) origin agreeing with it (`"null"` = sandboxed/opaque execution never attests). A source
+ * frame exposing `evaluate` (every real Playwright frame) without a reading fails closed; only a structural handle
+ * with no `evaluate` settles on URL evidence alone (`runtimeOrigin: null`).
+ */
+function callbackOrigin(
+  source: PlaywrightBindingSource | undefined,
+  runtime: BindingRuntimeOrigin | undefined,
+  expectedOrigin: string | null,
+): CallbackOrigin {
+  const structural = bindingFrameOrigin(source)
+  if (structural.kind === 'opaque') return REJECTED
+  if (runtime === undefined && typeof source?.frame?.evaluate === 'function') return REJECTED
+  if (runtime?.kind === 'unreadable') return REJECTED
+  const runtimeOrigin = runtime?.kind === 'attested' ? runtime.origin : null
+  if (runtimeOrigin !== null && !isHttpOrigin(runtimeOrigin)) return REJECTED
+  if (runtimeOrigin !== null && structural.kind === 'origin' && structural.origin !== runtimeOrigin) {
+    return REJECTED
+  }
+  const origin = runtimeOrigin ?? (structural.kind === 'origin' ? structural.origin : null)
+  if (origin !== null && expectedOrigin !== null && origin !== expectedOrigin) return REJECTED
+  return { kind: 'accepted', origin, runtimeOrigin }
 }
 
 /** Mint a cryptographically random per-probe nonce on the host (never deterministic). */
@@ -184,34 +254,43 @@ export function createHostExecutionAttestor(options: {
   let frameOrigin: string | null = null
   let attestedAt: number | null = null
   const attestedSinks: string[] = []
+  const callbacks: BrowserAttestedCallback[] = []
+
+  const nonceMatches = (rawNonce: unknown): boolean =>
+    typeof rawNonce === 'string' && rawNonce.length > 0 && constantTimeStringEqual(rawNonce, nonce)
 
   const handleBindingCall = (
     source: PlaywrightBindingSource | undefined,
     rawNonce: unknown,
     rawSink?: unknown,
+    runtime?: BindingRuntimeOrigin,
   ): { attested: boolean } => {
-    if (typeof rawNonce !== 'string' || !rawNonce || !constantTimeStringEqual(rawNonce, nonce)) {
+    if (!nonceMatches(rawNonce)) {
       rejectedAttempts += 1
       return { attested: false }
     }
-    const frame = bindingFrameOrigin(source)
-    // A named frame with no derivable http(s) origin (opaque `data:` / `blob:null`) or a foreign one never attests.
-    if (
-      frame.kind === 'opaque' ||
-      (frame.kind === 'origin' && expectedOrigin !== null && frame.origin !== expectedOrigin)
-    ) {
+    // Opaque (sandboxed `"null"`, `data:`, `blob:null`), unreadable, disagreeing, or foreign execution never attests.
+    const origin = callbackOrigin(source, runtime, expectedOrigin)
+    if (origin.kind === 'rejected') {
       rejectedAttempts += 1
       return { attested: false }
     }
-    const observedOrigin = frame.kind === 'origin' ? frame.origin : null
+    const at = Date.now()
     verified = true
     callbackCount += 1
-    attestedAt ??= Date.now()
-    if (observedOrigin) frameOrigin = observedOrigin
+    // `frameOrigin` and `attestedAt` always name the SAME callback (no first-timestamp / last-origin drift).
+    if (frameOrigin === null && origin.origin !== null) {
+      frameOrigin = origin.origin
+      attestedAt = at
+    }
+    attestedAt ??= at
+    if (callbacks.length < ATTESTATION_SINK_CEILING) {
+      callbacks.push({ frameUrl: handleUrl(source?.frame), runtimeOrigin: origin.runtimeOrigin, attestedAt: at })
+    }
     const sinkTag = typeof rawSink === 'string' && ATTESTATION_SINK_TAG_RE.test(rawSink)
       ? rawSink
       : 'binding:attested'
-    if (attestedSinks.length < 32 && !attestedSinks.includes(sinkTag)) {
+    if (attestedSinks.length < ATTESTATION_SINK_CEILING && !attestedSinks.includes(sinkTag)) {
       attestedSinks.push(sinkTag)
     }
     return { attested: true }
@@ -226,6 +305,7 @@ export function createHostExecutionAttestor(options: {
     attestedSinks: [...attestedSinks],
     frameOrigin,
     attestedAt,
+    callbacks: callbacks.map(c => ({ ...c })),
   })
 
   return {
@@ -234,8 +314,16 @@ export function createHostExecutionAttestor(options: {
     handleBindingCall,
     async attachToPage(page: PlaywrightPage): Promise<boolean> {
       if (typeof page.exposeBinding !== 'function') return false
-      await page.exposeBinding(bindingName, (source, rawNonce, rawSink) =>
-        handleBindingCall(source, rawNonce, rawSink))
+      await page.exposeBinding(bindingName, (source, rawNonce, rawSink) => {
+        const frame = source?.frame
+        // A wrong nonce rejects before any frame read; a structural handle with no `evaluate` settles synchronously.
+        if (!nonceMatches(rawNonce) || typeof frame?.evaluate !== 'function') {
+          return handleBindingCall(source, rawNonce, rawSink)
+        }
+        const evaluate = frame.evaluate.bind(frame)
+        return readRuntimeOrigin({ evaluate }).then(runtime =>
+          handleBindingCall(source, rawNonce, rawSink, runtime))
+      })
       return true
     },
     snapshot,
