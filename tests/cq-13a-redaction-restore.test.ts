@@ -32,6 +32,7 @@ import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { Store } from '../src/server/store.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { setupApprovedRun, stopExecution } from './v4-tier-helpers.ts'
+import { brokerRunStateCounts, brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
 
 const APP_ORIGIN = 'https://app.example.test'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -342,7 +343,7 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
   await populateRun(runB)
 
   // Confirm all per-run buckets are populated BEFORE disposal
-  const beforeA = broker.getRunStateCounts(runA)
+  const beforeA = brokerRunStateCounts(broker, runA)
   assert.ok(beforeA.sessionJars > 0, 'runA sessionJars populated')
   assert.equal(beforeA.hasScopeRevision, true, 'runA latestScopeRevisionByRun populated')
   assert.ok(beforeA.personaSessionOwners > 0, 'runA personaSessionOwners populated')
@@ -354,7 +355,7 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
   await engine.disposeRun(runA, { terminalState: 'completed', reason: 'test cleanup' })
 
   // Assert EVERY broker per-run bucket for runA is strictly empty
-  assert.deepEqual(broker.getRunStateCounts(runA), {
+  assert.deepEqual(brokerRunStateCounts(broker, runA), {
     sessionJars: 0,
     hasScopeRevision: false,
     personaSessionOwners: 0,
@@ -363,10 +364,10 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while 
     redactedSecrets: 0,
   })
   assert.deepEqual(broker.getRegisteredSecrets(runA), [])
-  assert.deepEqual(broker.getPersonaScopeMismatches(runA), [])
+  assert.deepEqual(brokerPersonaScopeMismatches(broker, runA), [])
 
   // Sibling runB must remain completely untouched
-  const siblingB = broker.getRunStateCounts(runB)
+  const siblingB = brokerRunStateCounts(broker, runB)
   assert.ok(siblingB.sessionJars > 0)
   assert.equal(siblingB.hasScopeRevision, true)
   assert.ok(siblingB.personaSessionOwners > 0)

@@ -89,7 +89,6 @@ interface V4Grant extends Grant {
 }
 
 interface V4BrokerContract {
-  revokeOrigin?: (origin: string) => void
   revokeScope?: (scopeRevision: number) => void
 }
 
@@ -510,8 +509,8 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
     // 6. Scope revocation purges session jar cookies for revoked origin (and scopeRevision 1 -> 2)
     const v4Broker = broker as unknown as V4BrokerContract
     assert.ok(
-      typeof v4Broker.revokeOrigin === 'function' || typeof v4Broker.revokeScope === 'function',
-      'RequestBroker v4 must expose revokeOrigin or revokeScope',
+      typeof v4Broker.revokeScope === 'function',
+      'RequestBroker v4 must expose revokeScope',
     )
     allowOrigin1 = false
     const revGrant = makeLabGrant(server1.origin, {
@@ -520,9 +519,6 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
       personas,
       canRead: origin => (origin === server1.origin ? allowOrigin1 : allowedOrigins.has(origin)),
     })
-    if (typeof v4Broker.revokeOrigin === 'function') {
-      v4Broker.revokeOrigin(server1.origin)
-    }
     if (typeof v4Broker.revokeScope === 'function') {
       v4Broker.revokeScope(2)
     }

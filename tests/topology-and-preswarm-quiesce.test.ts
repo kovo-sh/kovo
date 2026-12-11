@@ -30,6 +30,7 @@ import { sessionSeamRunFields } from '../src/server/orchestration/run-session-tu
 import type { RunSession } from '../src/server/orchestration/run-session.ts'
 import type { Run } from '../src/server/store.ts'
 import type { ProveExchangeStamper } from '../src/server/verify/coding-prove/prove-exchange-custody.ts'
+import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 
 const ORIGIN = 'https://app.topology-quiesce.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -166,7 +167,7 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
   assert.equal(first?.leaseToken, leaseToken, 'the proof hop carries its explicit lease token')
   assert.equal(second?.leaseToken, leaseToken)
   assert.equal(first.assignmentId, ASSIGNMENT)
-  assert.ok(broker.getRunStateCounts(RUN).sessionJars >= 1, 'the round minted its session jar')
+  assert.ok(brokerRunStateCounts(broker, RUN).sessionJars >= 1, 'the round minted its session jar')
 
   // A foreign worker's mutation waits out the round's exclusive hold.
   const foreign = broker.executeHttp(foreignPatch('w-foreign'), grant, AbortSignal.timeout(4_000))
@@ -181,13 +182,13 @@ test('prove rounds hold + re-enter an exclusive lease; release closes it, endSes
   await foreign
   assert.equal(wire.filter(w => w.startsWith('PATCH')).length, 1)
   assert.equal(st.counters.get('kernel.round_session_jars_released'), 1)
-  assert.equal(broker.getRunStateCounts(RUN).sessionJars, 0, 'round jar disposed at round end')
+  assert.equal(brokerRunStateCounts(broker, RUN).sessionJars, 0, 'round jar disposed at round end')
 
   // Explore hops carry no custody: no hold, no lease token.
   await rounds.send('anonymous', { ...post, session: 'explore:2' }, signal)
   assert.equal(sentReqs.at(-1)?.leaseToken, undefined)
   rounds.endSession('explore:2')
-  assert.equal(broker.getRunStateCounts(RUN).sessionJars, 0)
+  assert.equal(brokerRunStateCounts(broker, RUN).sessionJars, 0)
 })
 
 test('a seam without the round broker port is counted, never a silent hold', () => {

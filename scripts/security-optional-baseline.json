@@ -24,8 +24,6 @@
     "src/server/boundary/transport/broker.ts::Grant::scopePolicy",
     "src/server/boundary/transport/broker.ts::JarKeyScope::scopePolicy",
     "src/server/boundary/transport/broker.ts::RequestBroker.acquireSlot::bypassConcurrency",
-    "src/server/boundary/transport/broker.ts::RequestBroker.executeCleanupHttp.param:options::bypassConcurrency",
-    "src/server/boundary/transport/broker.ts::RequestBroker.executeHttpInternal::bypassConcurrency",
     "src/server/boundary/transport/broker.ts::RequestBroker.executePreparedHttp.param:options::bypassConcurrency",
     "src/server/boundary/transport/broker.ts::RequestBroker.resolveScopeRunKey.param:req::scopePolicy",
     "src/server/boundary/transport/broker.ts::Transport.param:options::killSwitch",

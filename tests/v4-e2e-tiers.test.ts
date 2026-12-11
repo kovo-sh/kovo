@@ -216,7 +216,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
         () => broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'rev-jar' }, grant, AbortSignal.timeout(5000)),
         /denied|revoked|scope/i,
       )
-      if (typeof broker.revokeOrigin === 'function') broker.revokeOrigin(fx.origin)
+      broker.purgeSessionJars?.(undefined, fx.origin)
       allow = true
       await broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: '/me', session: 'rev-jar' }, grant, AbortSignal.timeout(5000))
       assert.equal(fx.requests.at(-1)?.headers.cookie ?? undefined, undefined, 'Revoked origin cookie was not purged')
@@ -4569,7 +4569,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       storage.command({
         requestId: randomUUID(), runId, action: 'scope', expectedScopeRevision: 1, assetIds: [], consent: true,
       })
-      if (typeof broker.revokeOrigin === 'function') broker.revokeOrigin(fx.origin, 2)
+      broker.purgeSessionJars?.(undefined, fx.origin)
 
       const storm = Array.from({ length: 10 }, (_, i) =>
         broker.executeHttp({ origin: fx.origin, method: 'GET', pathAndQuery: `/probe/${i}`, session: 'storm-jar', runId }, grant, AbortSignal.timeout(5000))

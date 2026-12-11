@@ -742,7 +742,7 @@ describe('W2-A transport and broker pipeline', () => {
     assert.equal(broker.getOriginInFlight(origin), 0, 'every hop lease released')
   })
 
-  test('W2-A RequestBroker H1: denial, wire failure and cleanup requests stay on the pipeline contract', async () => {
+  test('W2-A RequestBroker H1: denial and wire failure stay on the pipeline contract', async () => {
     const origin = 'https://app.w2a.example'
     const wireError = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
     const recorder = traceRecorder()
@@ -765,9 +765,6 @@ describe('W2-A transport and broker pipeline', () => {
     await assert.rejects(broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/boom' }, grant, AbortSignal.timeout(5_000)), err => err === wireError)
     assert.equal(broker.getOriginInFlight(origin), 0)
     assert.equal(recorder.traces.at(-1)?.trace.executedHopInterceptors.includes('wire'), false)
-
-    const cleanup = await broker.executeCleanupHttp({ origin, method: 'GET', pathAndQuery: '/restore' }, grant)
-    assert.equal(cleanup.status, 200)
     assert.equal(recorder.traces.at(-1)?.protocol, 'h1')
   })
 
