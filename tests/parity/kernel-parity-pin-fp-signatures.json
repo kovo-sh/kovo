@@ -122,6 +122,7 @@
     "c-bind-2a-review14-owner-delete-last-row-collection-fp",
     "c-bind-2a-review15-owner-bulk-delete-names-id-fp",
     "c-bind-2a-review16-acted-on-item-sibling-action-confounder-fp",
+    "c-bind-2a-review17-late-query-named-bulk-action-fp",
     "c21-r305-opir-args-gql-array-past-item-cap-fp",
     "c21-r305-opir-args-gql-inline-list-past-item-cap-fp",
     "c21-r305-tenancy-baseline-pre-anchor-fp",

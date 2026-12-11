@@ -198,6 +198,16 @@
   call site in `findPersistence` (vetoes only). Pin: reviewer corpus
   `c-bind-2a-review16-acted-on-item-sibling-action-confounder-fp` (confirms on base and on round-15 HEAD, rejects
   now; the clean twin without the owner write still confirms).
+- R3-05 review round 17 (`claude-opus-5-5`, fresh session) **APPROVE**, no code change. All three kernel-lane files
+  were re-audited. The manifest only adds entries. `readback-record-binding.ts` is pure, and every binder there only
+  narrows (exact target, acted-on item, own-id row, fresh create row). In `oracle-invariants.ts`, the verbatim base
+  floor covers every persisted exit, and the boundary change only narrows. The only base rejection that can flip is
+  still the idempotent no-op on an unrelated pair. The closest bypass reproduced is the documented shared-with-base
+  residual: a later, non-first control write that changes the probe object through a route naming neither its id nor
+  a changed value (`POST /api/orders/bulk-ship` with an unrelated body) still confirms on HEAD, as on base. Reviewer
+  corpus: `c-bind-2a-review17-late-query-named-bulk-action-fp` pins the near-miss the late-write veto must keep
+  rejecting. The same owner bulk action, sent after the probe, names the order only in its query string and carries
+  no changed value. It confirms on base and rejects on HEAD, and its clean twin without the owner write confirms.
 - Owning-gate moves (verdicts unchanged, still rejected):
   - `boundary-same-persona-sibling-object-403-fp` and `r305-rt-authz-review-bypass-fp` are now rejected first by the
     boundary gate, ahead of R3-17 control legitimacy (`tests/kernel-redteam-authz-fp-pins.test.ts`).
