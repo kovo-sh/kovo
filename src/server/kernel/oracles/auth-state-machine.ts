@@ -12,6 +12,7 @@ import {
   hasReflectionInRequest,
   isHttp2xx,
   isHttpDeniedOrNotFound,
+  isNotFoundOutcome,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import {
@@ -97,6 +98,9 @@ const isDenied = (ex: FactExchange): boolean =>
   isHttpDeniedOrNotFound(ex.status) ||
   ex.hasTypedDenialError ||
   (isHttp2xx(ex.status) && (ex.semanticOutcome === 'denied' || ex.semanticOutcome === 'not_found'))
+/** BH51: B / N custody denial of an existing object; a not-found baseline is an absent object, never a delta. */
+const isAuthzDenied = (ex: FactExchange): boolean =>
+  isDenied(ex) && !isNotFoundOutcome(ex) && ex.semanticOutcome !== 'not_found'
 /** Canonical request minus the flawed parameter (key or value) and `skip` headers: N must equal T but for the parameter. */
 function requestSig(ex: FactExchange, param: string, skip: ReadonlySet<string>): string {
   const d = param.toLowerCase()
@@ -212,7 +216,7 @@ export function evaluateAuthStateMachineOracle(
   if (!sameShape(b, r) || requestSig(b, '\u0000', CRED_SET) !== requestSig(r, '\u0000', CRED_SET)) {
     return reject('readback_shape_mismatch', 'readback differs from baseline request', ctx)
   }
-  if (isCleanOk(b) || !isDenied(b))
+  if (isCleanOk(b) || !isAuthzDenied(b))
     return reject('baseline_already_authorized', 'baseline not denied', ctx)
   if (!r.isReadOperation) return reject('readback_not_read', 'readback is not a read', ctx)
   if (!isCleanOk(r)) return reject('readback_not_ok', 'readback not a clean 2xx', ctx)
@@ -232,7 +236,7 @@ export function evaluateAuthStateMachineOracle(
   if (!sameOp(n, t)) return reject('control_not_paired', 'control is not the same transition', ctx)
   if (carriesParam(n, param))
     return reject('control_carries_flawed_parameter', 'control includes flawed parameter', ctx)
-  if (isCleanOk(n) || !isDenied(n))
+  if (isCleanOk(n) || !isAuthzDenied(n))
     return reject('control_not_denied', 'transition without flawed parameter succeeded', ctx)
   if (
     credKey(n) !== credKey(t) ||
