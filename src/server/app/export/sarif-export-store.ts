@@ -73,6 +73,8 @@ export function hydrateFindingsForSarif(
       severityChangeConditions:
         f.severityChangeConditions ?? row?.severityChangeConditions ?? undefined,
       codeLocations: f.codeLocations ?? row?.codeLocations ?? undefined,
+      method: specRow?.proofReceipt?.receipt?.target?.method ?? null,
+      param: specRow?.proofReceipt?.receipt?.target?.param ?? null,
     }
   })
 }

@@ -80,6 +80,7 @@ export function renderExploreOutput(
       status: ex.status,
       bytes: ex.bytes,
       preview: ex.preview,
+      ...(ex.redirectCanaryOrigin ? { redirectCanaryOrigin: ex.redirectCanaryOrigin } : {}),
       ...(ex.archive
         ? {
             body: {

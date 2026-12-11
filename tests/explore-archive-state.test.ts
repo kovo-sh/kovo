@@ -117,6 +117,7 @@ function openRound() {
       notes: new Map(),
       exchanges,
       consoleSnapshot: () => [],
+      redirectCanaryOrigins: () => new Set<string>(),
       scrub: (t: string) => t,
     }
   }

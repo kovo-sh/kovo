@@ -82,6 +82,7 @@ import type { ProveBrowserBinding } from './prove-host-core.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import { assertNever } from '../../run-status.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
+import { redirectCanaryOriginOf } from './prove-explore-redirect-canary.ts'
 
 /** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
 export const PROVE_SCRIPT_LINE_OFFSET = 1
@@ -338,11 +339,13 @@ export function summarizeExploreExchange(
   scrub: (text: string) => string,
   onClipped?: () => void,
   target?: ExploreExchangeArchiveTarget,
+  redirectCanaryOrigins: ReadonlySet<string> = new Set(),
 ): ProveExploreExchange {
   const x = exactScrubberOf(ex, scrub)
   const body = x.text(ex.responseBody)
   const preview = clipUtf8(body, PROVE_SCRIPT_IO_BUDGETS.previewBytes)
   if (preview.clippedBytes > 0) onClipped?.()
+  const canaryOrigin = redirectCanaryOriginOf(ex, redirectCanaryOrigins)
   let archived: Pick<ProveExploreExchange, 'archive' | 'archiveError'> = {}
   if (target) {
     try {
@@ -363,6 +366,7 @@ export function summarizeExploreExchange(
     preview:
       preview.clippedBytes > 0 ? `${preview.text}… [+${preview.clippedBytes} bytes]` : preview.text,
     ...(ex.requestBody !== undefined ? { requestBody: bodyDigestOf(ex.requestBody) } : {}),
+    ...(canaryOrigin ? { redirectCanaryOrigin: canaryOrigin } : {}),
     ...archived,
   }
 }
@@ -378,6 +382,8 @@ export interface OpenedExploreRound {
   readonly notes: ReadonlyMap<string, ProveScriptNote>
   readonly exchanges: readonly ExploreRecordedExchange[]
   consoleSnapshot(): readonly string[]
+  /** Origins this round minted via `kovo.mint("redirectCanary")` (read after the script phase). */
+  redirectCanaryOrigins(): ReadonlySet<string>
   scrub(text: string): string
 }
 
@@ -535,6 +541,7 @@ export async function runExploreRound(
   const value = error ? undefined : projectExploreValue(returned, clipped('return_value'))
   // The caller's script id (`r<N>`) names the archive; a host-pinned archive without one gets a fresh random tag.
   const runTag = archive?.runTag
+  const canaryOrigins = round.redirectCanaryOrigins()
   const archiveTarget = archive && {
     exchangesDir: join(archive.scratchDir, 'exchanges'),
     containerDir: archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`,
@@ -553,6 +560,7 @@ export async function runExploreRound(
         t => round.scrub(t),
         clipped('preview'),
         archiveTarget && { ...archiveTarget, index: i + 1 },
+        canaryOrigins,
       ),
     ),
     browserExchanges,
