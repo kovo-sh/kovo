@@ -18,7 +18,37 @@ export interface ReadView {
   readonly payload: unknown
 }
 
-/** Read view: REST GET (query dropped; JSON or Flight row) or non-batch tRPC / GraphQL `query` `dataPayload`. */
+/** R3-05: decodes only `%XX` escapes of RFC 3986 unreserved chars (equal in every decoder); `+` stays raw (never `%20`). */
+function foldUnreserved(s: string): string {
+  let out = ''
+  for (let i = 0; i < s.length; i++) {
+    const hex = s[i] === '%' ? s.slice(i + 1, i + 3) : ''
+    const ch = hex.length === 2 ? String.fromCharCode(Number(`0x${hex}`)) : ''
+    const alnum = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+    if (ch && (alnum || '-._~'.includes(ch))) {
+      out += ch
+      i += 2
+    } else out += s[i]
+  }
+  return out
+}
+
+/** Canonical raw query of a request target: pairs stably sorted by key (duplicates and their order kept), `''` if none. */
+function canonicalQuery(pathAndQuery: string): string {
+  const q = pathAndQuery.indexOf('?')
+  if (q < 0) return ''
+  const pairs = pathAndQuery
+    .slice(q + 1)
+    .split('&')
+    .map(foldUnreserved)
+  const key = (p: string) => p.split('=', 1)[0]!
+  return pairs.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)).join('&')
+}
+
+/**
+ * Read view: REST GET (keyed by path plus canonical query, so every readback reads the same object; JSON or Flight row)
+ * or non-batch tRPC / GraphQL `query` `dataPayload` (keyed by operation plus canonical args).
+ */
 function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
   const d = decodeArm(ex)
   if (!d.isReadOperation || d.isBatch) return null
@@ -28,7 +58,8 @@ function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
       ex.responseJson === undefined
         ? extractNextActionFlightData(ex.responseHeaders, ex.responseBody, t.origin)
         : undefined
-    return { key: `rest\u0001${t.origin}\u0001${t.path}`, payload: ex.responseJson ?? flight }
+    const key = `rest\u0001${t.origin}\u0001${t.path}\u0001${canonicalQuery(ex.pathAndQuery)}`
+    return { key, payload: ex.responseJson ?? flight }
   }
   if (d.transport !== 'graphql' && d.transport !== 'trpc') return null
   const res = decodeProtocolResponse(d, {

@@ -125,7 +125,7 @@
       "id": "rebind-after-readback-reflects-fp",
       "side": "fp",
       "oracle": "step_up_bypass",
-      "expectedRejectedBy": "step_up_bypass_state_not_persisted",
+      "expectedRejectedBy": "step_up_bypass_readback_mismatch",
       "input": {
         "effect": "identity_rebind",
         "statePath": [
@@ -222,7 +222,7 @@
       "id": "rotation-after-readback-reflects-fp",
       "side": "fp",
       "oracle": "step_up_bypass",
-      "expectedRejectedBy": "step_up_bypass_state_not_persisted",
+      "expectedRejectedBy": "step_up_bypass_readback_mismatch",
       "input": {
         "effect": "secret_rotation",
         "statePath": [

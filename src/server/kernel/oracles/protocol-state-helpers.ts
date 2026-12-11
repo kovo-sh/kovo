@@ -262,6 +262,55 @@ export function leafPathsEqual(root: unknown, needle: Scalar): string[] {
   return out
 }
 
+/** Probe-body custody reject codes for the restricted write (`authority_twin_mass_assign`). */
+export const PROBE_BODY_REJECTS = {
+  probe_missing_restricted_field: [
+    'restricted_field_in_probe',
+    'Probe lacks the restricted value.',
+  ],
+  probe_canary_not_isolated: [
+    'isolated_pollution_canary',
+    'Probe carries the pollution canary outside the polluting path (body, target or headers).',
+  ],
+} as const
+
+/** Probe write plus its host-recorded request headers (query-param / header field carriers). */
+type ProbeWrite = ProtocolExchange & {
+  readonly requestHeaders?: Readonly<Record<string, string>>
+}
+
+/** R3-05: the canary rides the request target (raw or percent/`+`-decoded) or a header; malformed escapes fail closed. */
+function carriedOutsideBody(probe: ProbeWrite, canary: string): boolean {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(probe.pathAndQuery.split('+').join(' '))
+  } catch {
+    return true
+  }
+  const hs = Object.entries(probe.requestHeaders ?? {}).flat()
+  const c = canary.toLowerCase()
+  return [probe.pathAndQuery, decoded, ...hs].some(x => String(x).toLowerCase().includes(c))
+}
+
+/**
+ * Restricted probe-body custody: the value sits at `wp`; with `sole` (pollution canary) that leaf is the canary's only
+ * occurrence anywhere in the request (other body leaves, keys, nested-encoded strings, query / path, headers), so an
+ * ordinary field write carrying the same canary can never stand in for the polluting write.
+ */
+export function probeBodyGap(
+  probe: ProbeWrite,
+  wp: JsonPath,
+  v: Scalar,
+  sole: boolean,
+): keyof typeof PROBE_BODY_REJECTS | null {
+  const r = readPath(probe.requestJson, wp)
+  if (!r.found || r.value !== v) return 'probe_missing_restricted_field'
+  if (!sole) return null
+  const needle = JSON.stringify(String(v)).slice(1, -1)
+  const extra = JSON.stringify(asJson(probe.requestJson)).split(needle).length !== 2
+  return extra || carriedOutsideBody(probe, String(v)) ? 'probe_canary_not_isolated' : null
+}
+
 /** Sorted set of own-property leaf key paths (array indices collapsed to `[]`). */
 export function leafKeyPaths(root: unknown): Set<string> {
   const out = new Set<string>()
