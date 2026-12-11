@@ -973,6 +973,7 @@
     "r305-bl-tenant-nouns-organisations-single-foreign-slug-fp",
     "r305-bl-w9-explicit-edge-public-read-twin-fp",
     "r305-bl-w9-explicit-edge-self-owned-delete-fp",
+    "r305-bl-w9-explicit-edge-write-echo-unpersisted-fp",
     "r305-blk-p2-spi-r3-timeout-control-self-row-fp",
     "r305-blk-p2-spi-rereview-echoed-id-empty-rows-fp",
     "r305-blk-p2-spi-sync-core-null-envelope-fp",
