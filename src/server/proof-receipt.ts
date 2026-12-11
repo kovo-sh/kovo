@@ -3086,7 +3086,8 @@ function verifyConservedBalanceReceipt(
   })
   const serialMutations = serialIndices.map(i => cited[i]!)
   const serialPreIdx = cited.findIndex(entry => SERIAL_PRE_ROLES.has(roleOf(entry)))
-  const serialPreEntry = serialPreIdx >= 0 ? cited[serialPreIdx] : undefined
+  const serialPre = serialPreIdx >= 0 ? cited[serialPreIdx] : undefined
+  const serialPreEntry = is2xxStatus(serialPre?.step.status) ? serialPre : undefined
   const serialPostIdx = cited.findIndex(
     (entry, index) =>
       index !== baselineIdx &&
@@ -3144,7 +3145,7 @@ function verifyConservedBalanceReceipt(
       'Serial post-readback must occur chronologically after the serial control mutation in the host transcript.',
     )
   }
-  // BH72: only the cited writers may change the balance inside each measured readback window.
+  // BH72: only cited writers may move the balance in a measured window (a non-2xx pre: from post).
   const writer = CW.conservedWindowWriter(
     entriesById.values(),
     transcriptOrder,
@@ -3205,10 +3206,9 @@ function verifyConservedBalanceReceipt(
         'Serial control mutations succeeded without a 2xx post-serial numeric readback (or subsequent 409/410/422 serial rejection) proving the serial boundary.',
       )
     }
-    const serialPreVal =
-      serialPreEntry && is2xxStatus(serialPreEntry.step.status)
-        ? numericFieldFrom(serialPreEntry.step, conserved.field)
-        : conserved.post
+    const serialPreVal = serialPreEntry
+      ? numericFieldFrom(serialPreEntry.step, conserved.field)
+      : conserved.post
     const serialPostVal = numericFieldFrom(serialPostEntry.step, conserved.field)
     if (serialPreVal === null || serialPostVal === null) {
       return reject(

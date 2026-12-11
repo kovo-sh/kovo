@@ -26,6 +26,11 @@ Pins (each confirms on main and rejects after the fix, next to a confirming clea
   into wallet A between the burst and the post readback). The parity harness cites every exchange, so the uncited
   variant is pinned in the unit test.
 - Corpus `bh72-conserved-balance-post-read-overlaps-burst-fp` (post readback sent mid-burst, completing after it).
+- R3-05 review: corpus `bh72-review-conserved-balance-non2xx-serial-pre-gap-fp`. A refused (non-2xx) serial
+  pre-readback is never measured, because the serial delta falls back to the post readback. The serial window still
+  started at the refused pre-readback, so a writer between the post readback and it inflated the serial-derived burst
+  debit and confirmed `under_debit` on a correct server. Now a non-2xx serial pre-readback is never used: the
+  serial window starts at the post readback, and a writer in that gap vetoes.
 - `tests/proof-receipt-conserved-balance-writer-windows.test.ts`: runs the real `HostFactLog` +
   `buildRaceConservationReceipt` path. It covers the uncited deposit inside the window, a straddling uncited deposit
   caught only by wall clock, an uncited writer inside the serial pre..post window, a cited serial credit between the

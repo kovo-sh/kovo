@@ -192,3 +192,28 @@ test('conserved_balance rejects readbacks whose windows overlap the burst (compl
   const twin = verdict(rest({ ...burst, base: { at: [-50, -40] }, post: { at: [250, 260] } }), CITE)
   assert.equal(twin.confirmed, true, twin.reason)
 })
+
+test('conserved_balance rejects a writer between the post readback and a refused serial pre-readback', () => {
+  // No request amount: the burst unit debit comes from the serial delta. A refused (non-2xx) serial pre-readback is
+  // unmeasured, so the serial delta runs from the post readback; a writer in that gap must veto, not inflate it.
+  const SKU = JSON.stringify({ sku: 'gift' })
+  const sku = { body: SKU }
+  const refused = { status: 503, balance: undefined }
+  const gap: Ex = { id: 'gap', kind: 'write', body: SKU, at: [320, 330] }
+  // Correct server: 100 -> 80 (both acked purchases of 10), gap purchase 80 -> 70, serial 70 -> 60.
+  const fp = rest(
+    { b1: sku, b2: sku, s1: sku, post: { balance: 80 }, spre: refused, spost: { balance: 60 } },
+    [gap],
+  )
+  const v = verdict(fp, CITE)
+  assert.equal(v.confirmed, false, 'a gap writer must not inflate the serial-derived burst debit')
+  assert.match(v.reason, /Exchange gap may change the balance inside a measured readback window/)
+  // Clean twin: a lost update (100 -> 90) with the same refused serial pre-readback still confirms from the post readback.
+  const twin = verdict(
+    rest({ b1: sku, b2: sku, s1: sku, spre: refused, spost: { balance: 80 } }),
+    CITE,
+  )
+  assert.equal(twin.confirmed, true, twin.reason)
+  assert.equal(twin.evidence?.violationKind, 'under_debit')
+  assert.equal(twin.evidence?.serialDebitObserved, 10)
+})
