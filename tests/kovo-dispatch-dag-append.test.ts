@@ -28,6 +28,7 @@ import {
   readDagRunMeta,
   runDagAppend,
 } from '../scripts/lib/kovo-dispatch-dag-inbox.mts'
+import { dagOwnerRoom } from '../scripts/lib/kovo-dispatch-dag-room.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
@@ -197,6 +198,20 @@ describe('kovo-dispatch --append (real process)', () => {
       )
       const runId = /run_id=(\S+)/.exec(err)?.[1]
       assert.ok(runId, err)
+      const stamped = readDagRunMeta(join(dagRunsDir(fx.env), runId))
+      assert.ok(stamped.ok && stamped.meta.ownerRoom === dagOwnerRoom(env), JSON.stringify(stamped))
+      // Another room sharing this checkout never resolves this run as its `latest`.
+      const foreign = spawnSync(
+        process.execPath,
+        [SCRIPT, '--append', 'latest', '--dag', dagFile],
+        {
+          cwd: fx.repo,
+          env: { ...env, KOVO_ROOM_ID: `not-${dagOwnerRoom(env)}` },
+          encoding: 'utf8',
+        },
+      )
+      assert.equal(foreign.status, 2, foreign.stderr)
+      assert.match(foreign.stderr, /DAG_APPEND_NOT_RUNNING .* \(1 live run\(s\) in other rooms/)
       const extra = join(fx.root, 'extra.json')
       writeFileSync(
         extra,
@@ -606,5 +621,126 @@ describe('kovo-dispatch --append (in-process against a live runDag)', () => {
     assert.deepEqual(inboxFiles(d.live.dir), [])
     d.gate('base').resolve()
     return d.done
+  })
+})
+
+describe('kovo-dispatch --append latest is room-scoped', () => {
+  const inRoom = (fx: Fx, env: Record<string, string>): Fx => ({
+    ...fx,
+    env: { ...fx.env, ...env },
+  })
+  const dryAppend = (fx: Fx, target: string, ...extra: string[]) =>
+    append(fx, [
+      '--append',
+      target,
+      '--stream',
+      'probe',
+      '--prompt-file',
+      fx.brief('probe'),
+      '--lease',
+      'scripts/lib/a.mjs',
+      '--dry-run',
+      ...extra,
+    ])
+
+  it("Room A's latest resolves Room A's own DAG (and chains on its leases) even when Room B started a newer one", async () => {
+    const fx = fixture()
+    const roomA = inRoom(fx, { KOVO_ROOM_ID: 'room-a' })
+    const roomB = inRoom(fx, { PINO_ROOM: 'room-b' }) // PINO_ROOM is the fallback room id
+    const a = liveDag(roomA, [jobNode(fx, 'a-base', ['scripts/lib/a.mjs'])])
+    const b = liveDag(roomB, [jobNode(fx, 'b-base', ['scripts/lib/a.mjs'])], {
+      now: () => Date.now() + 60_000, // strictly newer start
+    })
+    const metaOf = (dir: string) => {
+      const read = readDagRunMeta(dir)
+      assert.ok(read.ok, JSON.stringify(read))
+      return read.meta
+    }
+    assert.equal(metaOf(a.live.dir).ownerRoom, 'room-a')
+    assert.equal(metaOf(b.live.dir).ownerRoom, 'room-b')
+    assert.ok(metaOf(b.live.dir).startTs > metaOf(a.live.dir).startTs)
+    const t0 = performance.now()
+    const ra = await dryAppend(roomA, 'latest')
+    assert.ok(performance.now() - t0 < 1000)
+    assert.equal(ra.code, 0, ra.stderr)
+    assert.match(
+      ra.stdout,
+      new RegExp(`APPEND_DRY_RUN run_id=${a.live.runId} .*auto_depends_on=probe:a-base`),
+    )
+    const rb = await dryAppend(roomB, 'latest')
+    assert.equal(rb.code, 0, rb.stderr)
+    assert.match(
+      rb.stdout,
+      new RegExp(`APPEND_DRY_RUN run_id=${b.live.runId} .*auto_depends_on=probe:b-base`),
+    )
+    // A real (non-dry) latest append from Room A lands in Room A's inbox, never Room B's.
+    const real = await append(roomA, [
+      '--append',
+      'latest',
+      '--stream',
+      'a-next',
+      '--prompt-file',
+      fx.brief('a-next'),
+    ])
+    assert.equal(real.code, 0, real.stderr)
+    assert.match(real.stdout, new RegExp(`APPENDED run_id=${a.live.runId} jobs=a-next`))
+    assert.deepEqual(inboxFiles(b.live.dir), [])
+    await until(() => a.ran.includes('a-next'), 'a-next pickup in room A')
+    for (const id of ['a-base', 'a-next']) a.gate(id).resolve()
+    b.gate('b-base').resolve()
+    await Promise.all([a.done, b.done])
+  })
+
+  it('a room with no live run fails DAG_APPEND_NOT_RUNNING unless --any-room; an explicit run id ignores rooms', async () => {
+    const fx = fixture()
+    const roomA = inRoom(fx, { KOVO_ROOM_ID: 'room-a' })
+    const roomC = inRoom(fx, { KOVO_ROOM_ID: 'room-c', PINO_ROOM: 'room-a' }) // KOVO_ROOM_ID wins over PINO_ROOM
+    const older = liveDag(roomA, [jobNode(fx, 'a-old')], { now: () => Date.now() - 1000 })
+    const a = liveDag(roomA, [jobNode(fx, 'a-base', ['scripts/lib/a.mjs'])])
+    // A descriptor written before room scoping (no ownerRoom) by a live dispatcher: only --any-room may pick it.
+    const legacy = join(dagRunsDir(fx.env), 'legacy-run')
+    mkdirSync(join(legacy, 'inbox'), { recursive: true })
+    const { ownerRoom: _drop, ...pre } = JSON.parse(
+      readFileSync(join(older.live.dir, 'meta.json'), 'utf8'),
+    )
+    writeFileSync(
+      join(legacy, 'meta.json'),
+      JSON.stringify({ ...pre, runId: 'legacy-run', startTs: Date.now() + 60_000 }),
+    )
+    const legacyMeta = readDagRunMeta(legacy)
+    assert.ok(legacyMeta.ok && legacyMeta.meta.ownerRoom === null, JSON.stringify(legacyMeta))
+
+    const miss = await dryAppend(roomC, 'latest')
+    assert.equal(miss.code, 2, miss.stdout)
+    assert.match(
+      miss.stderr,
+      /DAG_APPEND_NOT_RUNNING no live --dag run for \S+ in room "room-c" \(3 live run\(s\) in other rooms; pass --any-room/,
+    )
+    const none = await dryAppend(
+      inRoom(fixture(), { KOVO_ROOM_ID: 'room-c' }),
+      'latest',
+      '--any-room',
+    )
+    assert.equal(none.code, 2)
+    assert.match(none.stderr, /DAG_APPEND_NOT_RUNNING no live --dag run for \S+ in any room$/m)
+
+    const any = await dryAppend(roomC, 'latest', '--any-room')
+    assert.equal(any.code, 0, any.stderr)
+    assert.match(any.stdout, /APPEND_DRY_RUN run_id=legacy-run /)
+    const own = await dryAppend(roomA, 'latest')
+    assert.match(
+      own.stdout,
+      new RegExp(`APPEND_DRY_RUN run_id=${a.live.runId} .*auto_depends_on=probe:a-base`),
+    )
+    const exact = await dryAppend(roomC, older.live.runId)
+    assert.equal(exact.code, 0, exact.stderr)
+    assert.match(exact.stdout, new RegExp(`APPEND_DRY_RUN run_id=${older.live.runId} `))
+    assert.deepEqual(
+      [older, a].flatMap(d => inboxFiles(d.live.dir)),
+      [],
+    )
+    older.gate('a-old').resolve()
+    a.gate('a-base').resolve()
+    await Promise.all([older.done, a.done])
   })
 })

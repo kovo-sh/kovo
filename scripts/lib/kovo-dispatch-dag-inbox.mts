@@ -29,6 +29,7 @@ import {
 } from './dispatch-agy.mts'
 import { isLocalCliModel } from './dispatch-agy.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG, proactiveCyberRefusal } from './dispatch-proactive-cyber.mts'
+import { ANY_ROOM_FLAG, dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 type Env = Record<string, string | undefined>
@@ -67,6 +68,7 @@ interface DagRunMeta {
   pid: number
   startTs: number
   repo: string
+  ownerRoom: string | null // the run's room (`--append latest` scope); null = pre-room-scoping descriptor
   baseRef: string
   waveTitle: string
   appendDeadlineTs: number | null
@@ -193,11 +195,13 @@ export function readDagRunMeta(dir: string): MetaRead {
       why: errCode(err) === 'ENOENT' ? 'no meta.json' : `unreadable meta.json: ${errText(err)}`,
     }
   }
+  if (parsed?.version === 1 && parsed.ownerRoom === undefined) parsed.ownerRoom = null
   const ok =
     parsed?.version === 1 &&
     typeof parsed.runId === 'string' &&
     Number.isInteger(parsed.pid) &&
     typeof parsed.repo === 'string' &&
+    (parsed.ownerRoom === null || typeof parsed.ownerRoom === 'string') &&
     typeof parsed.closed === 'boolean' &&
     (parsed.appendDeadlineTs === null || Number.isFinite(parsed.appendDeadlineTs)) &&
     Array.isArray(parsed.nodes) &&
@@ -400,7 +404,8 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
   const deadline = o.appendWindowSec > 0 ? startTs + o.appendWindowSec * 1000 : null
   const head = { version: 1 as const, runId, pid: process.pid, startTs, baseRef: o.baseRef }
   const tail = { repo: o.repo, waveTitle: o.waveTitle, appendDeadlineTs: deadline, closed: false }
-  const meta: DagRunMeta = { ...head, ...tail, closedTs: null, nodes: [] }
+  const room = { ownerRoom: dagOwnerRoom(o.env) } // `--append latest` resolves only same-room runs
+  const meta: DagRunMeta = { ...head, ...tail, ...room, closedTs: null, nodes: [] }
   writeJsonAtomic(join(init, 'meta.json'), meta)
   renameSync(init, dir) // the descriptor appears complete or not at all
   const until = deadline === null ? 'off' : new Date(deadline).toISOString()
@@ -532,6 +537,7 @@ interface AppendArgs {
   dagFile: string | null
   single: RawEntry
   autoChain: boolean
+  anyRoom: boolean
   dryRun: boolean
   optIns: string[]
   allowRawSecurityTerms: boolean
@@ -556,6 +562,7 @@ function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorCtor): A
     dagFile: null,
     single: {},
     autoChain: true,
+    anyRoom: false,
     dryRun: false,
     optIns: [],
     allowRawSecurityTerms: false,
@@ -584,6 +591,7 @@ function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorCtor): A
           .filter(Boolean),
       ]
     } else if (flag === '--no-auto-chain') out.autoChain = false
+    else if (flag === ANY_ROOM_FLAG) out.anyRoom = true
     else if (flag === '--dry-run') out.dryRun = true
     else if (flag === brief.ALLOW_RAW_SECURITY_TERMS_FLAG) out.allowRawSecurityTerms = true
     else if (flag === ALLOW_PROACTIVE_CYBER_FLAG) out.allowProactiveCyber = true
@@ -609,9 +617,9 @@ type RunPick =
   | { ok: true; meta: DagRunMeta; dir: string }
   | { ok: false; code: string; why: string }
 
-/** Resolve `<run-id|latest>` to a live run of `repo` that still accepts appends. */
+/** Resolve `<run-id|latest>` to a live run of `repo` that still accepts appends (`latest`: caller's room only). */
 function resolveLiveRun(
-  target: string,
+  { target, anyRoom }: AppendArgs,
   { env, repo, now }: { env: Env; repo: string; now: number },
 ): RunPick {
   const root = dagRunsDir(env)
@@ -624,14 +632,14 @@ function resolveLiveRun(
     } catch (err) {
       if (errCode(err) !== 'ENOENT') throw err
     }
-    for (const name of names) {
+    const live = names.flatMap(name => {
       const read = readDagRunMeta(join(root, name))
-      if (!read.ok || read.meta.closed || read.meta.repo !== repo || !pidAlive(read.meta.pid))
-        continue
-      if (!pick || read.meta.startTs > pick.meta.startTs)
-        pick = { meta: read.meta, dir: join(root, name) }
-    }
-    if (!pick) return notRunning(`no live --dag run for ${repo} under ${root}`)
+      const ok = read.ok && !read.meta.closed && pidAlive(read.meta.pid)
+      return ok ? [{ meta: read.meta, dir: join(root, name) }] : []
+    })
+    const latest = pickLatestLiveRun(live, { repo, room: dagOwnerRoom(env), anyRoom })
+    if (!latest.ok) return notRunning(latest.why)
+    pick = latest.pick
   } else {
     const read = readDagRunMeta(join(root, target))
     if (!read.ok) return notRunning(`run ${target}: ${read.why}`)
@@ -713,7 +721,7 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
   try {
     args = parseAppendArgs(argv, UsageError)
     ctx = host.resolveRepoContext(cwd)
-    pick = resolveLiveRun(args.target, { env, repo: ctx.mainRepo, now: now() })
+    pick = resolveLiveRun(args, { env, repo: ctx.mainRepo, now: now() })
     if (!pick.ok) return fail(`${pick.code} ${pick.why}`)
     if (args.dagFile) {
       const readFile = host.readFile ?? ((p: string) => readFileSync(p, 'utf8'))
