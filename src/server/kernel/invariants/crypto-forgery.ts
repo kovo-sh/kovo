@@ -532,7 +532,8 @@ export function hasBracketingBaselineDelta(
  * BH38 (sole readback-persistence predicate): `rb` proves `target` persisted only as a strictly later 2xx read bound
  * to `target` that brackets a pre-probe baseline delta (of `fp`'s state slice). Presence alone or an absent baseline
  * is no delta (fail closed). BH38-R9: `target` must be the sole 2xx write bound to `rb` from the last baseline through
- * `rb` (an unordered one counts); another actor's legitimate write in that window owns the delta.
+ * `rb` (an unordered one counts); another actor's legitimate write in that window owns the delta. BH38-R10: binding is
+ * route-shaped, so an alias-route write (GraphQL, other version, body-addressed) of another (or unknown) actor counts.
  */
 export function isBoundReadbackDelta(
   rb: HydratableEntry,
@@ -554,12 +555,14 @@ export function isBoundReadbackDelta(
     !hasBracketingBaselineDelta(rb, target, entriesById, fp)
   )
     return false
-  const from = preProbeBaselineFingerprints(rb, target, entriesById, fp)?.lastTs ?? -Infinity
+  const from = preProbeBaselineFingerprints(rb, target, entriesById, fp)?.lastTs ?? -Infinity,
+    tActor = normKey(guardActorOf(target))
   for (const w of entriesById.values()) {
     if (w.exchangeId === rb.exchangeId || w.exchangeId === target.exchangeId) continue
     if (!isOk(w.step.status) || stepReadsState(w.step)) continue
     if (isFiniteTs(w.timestampMs) && (w.timestampMs < from || w.timestampMs > rTs)) continue
-    if (isReadbackBoundToTarget(rb, w)) return false
+    if (!tActor || normKey(guardActorOf(w)) !== tActor || isReadbackBoundToTarget(rb, w))
+      return false
   }
   return true
 }

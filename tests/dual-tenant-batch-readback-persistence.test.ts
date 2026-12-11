@@ -190,6 +190,38 @@ test('a foreign-tenant write bound to the readback inside the bracket window own
   assert.equal(persisted([victimWrite(400), baseline, ctrl, batch, ownWrite, changed]), true)
 })
 
+test('an alias-route write by another actor inside the bracket window owns the delta (no persistence)', () => {
+  // Not route-bound to the readback (GraphQL, other API version, body-addressed): binding alone misses it.
+  const at = (path: string, requestJson: unknown, method = 'PATCH') =>
+    entry('bh38-aw', 'setup', method, 200, path, 2_500, {
+      actor: VICTIM,
+      requestJson,
+      json: { ok: true },
+    })
+  for (const w of [
+    at(
+      '/graphql',
+      {
+        query: 'mutation($id: ID!) { updateSecret(id: $id, label: "rotated") { ok } }',
+        variables: { id: 'sec_foreign_2' },
+      },
+      'POST',
+    ),
+    at('/api/v2/secrets/sec_foreign_2', { label: 'rotated' }),
+    at('/api/v1/secret-updates', { secretId: 'sec_foreign_2', label: 'rotated' }, 'POST'),
+  ]) {
+    const entries = [baseline, ctrl, batch, w, changed]
+    assert.equal(persisted(entries), false, w.exchangeId + String(w.step.route))
+    assert.equal(evaluate(entries).confirmed, false)
+  }
+  // Clean twin: the same alias write before the last baseline is already reflected in it.
+  const early = entry('bh38-aw', 'setup', 'PATCH', 200, '/api/v2/secrets/sec_foreign_2', 400, {
+    actor: VICTIM,
+    requestJson: { label: 'rotated' },
+  })
+  assert.equal(persisted([early, baseline, ctrl, batch, changed]), true)
+})
+
 test('an unfingerprinted pre-probe read never narrows the sole-writer window past a bound victim write', () => {
   const victimWrite = entry('bh38-vw', 'setup', 'PATCH', 200, FOREIGN, 700, {
     actor: VICTIM,

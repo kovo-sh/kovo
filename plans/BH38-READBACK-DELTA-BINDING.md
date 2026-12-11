@@ -85,3 +85,12 @@
   `tests/dual-tenant-batch-readback-persistence.test.ts`. The round-8 OPEN residual (an unobserved, non-transcript
   change to exactly an ignored batch-written value) is unchanged and still needs human sign-off or applied-write
   evidence.
+- Independent R3-05 review round 10: route binding cannot see an alias-route write (a GraphQL mutation, another API
+  version, a body-addressed update endpoint) whose response carries no top-level id, so the round-9 window scan
+  skipped the foreign tenant's own same-value write and the secure batch still confirmed. The sole-writer window
+  now also treats every 2xx write by an actor other than the target's actor as the delta's owner. An unknown target
+  actor counts the same way (fail closed). Same-actor unbound writes still pass, so the own-record clean twin
+  confirms. Pin: `bh38r-review10-batch-alias-route-victim-write-fp` (confirms on the round-9 kernel, rejects now)
+  plus a unit pin in `tests/dual-tenant-batch-readback-persistence.test.ts`. Accepted FN: any unrelated write by
+  another persona inside the window. Residual: a same-actor alias write landing on the foreign record is itself a
+  cross-tenant write, so it is not a clean-twin case.
