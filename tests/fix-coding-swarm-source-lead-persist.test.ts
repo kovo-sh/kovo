@@ -2,8 +2,9 @@
  * CHMONITOR-AUTOPSY-BUGS #3 Rung-1 gate (< 5s): coding-swarm worker source leads persist at EMISSION time.
  *
  *   - Scripted run over the REAL engine (`codingSwarmEngine`): an `audit` child posts `kovo-board lead` and then its
- *     final text reply; the Root calls `finish_scan` without `wait_for_workers`. After the engine completes (pool and
- *     board disposed) the kernel port's `postSourceLead` holds BOTH records; the audit `kovo-run` refusal is unchanged.
+ *     final text reply; both reach `postSourceLead` before the Root's first `finish_scan` (which the host holds until
+ *     `wait_for_workers` delivers the child's report). After the engine completes (pool and board disposed) the kernel
+ *     port's `postSourceLead` holds BOTH records; the audit `kovo-run` refusal is unchanged.
  *   - Seam kernel port: `postSourceLead` delegates to `swarmRuntime.persistSwarmLead` (counted), and a seam without a
  *     swarm runtime or a refused write is counted + evented, never thrown into the worker.
  *   - Live-adapter binding: `bindSwarmLeadPersistence` writes ONE `board_messages` row with run secrets scrubbed.
@@ -112,8 +113,15 @@ describe('coding-swarm source leads persist at emission time', () => {
             ['spawn_worker', { mode: 'audit', area: 'src/api', brief: 'read handlers' }],
           ])
         }
-        // No wait_for_workers: the Root finishes as soon as the child's final reply was emitted.
-        if (turn === 1) await w1Done
+        // The Root asks to finish as soon as the child's final reply was emitted (persisted before any collection);
+        // finish_scan is held until wait_for_workers delivers the child's report.
+        if (turn === 1) {
+          await w1Done
+          assert.equal(leads.length, 2, 'both leads persist at emission, before the Root collects')
+        }
+        const lastTurn = req.messages.slice(req.messages.findLastIndex(m => m.role === 'assistant'))
+        if (lastTurn.some(m => (m.content ?? '').includes('sub-worker results not delivered yet')))
+          return reply('', [['wait_for_workers', { waitSec: 5 }]])
         return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
       },
     }

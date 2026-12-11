@@ -58,12 +58,17 @@ interface Facts {
 
 function orchestrator(f: Facts) {
   const counters: string[] = []
+  let landed = 0
   const host: RootOrchestrationHost = {
     launch: () => assert.fail('no launch expected'),
     isRunning: () => false,
     activeChildren: () => f.activeChildren ?? 0,
+    uncollectedReports: () => 0,
     waitForWorkers: async () => '{}',
-    provesRun: () => f.proves ?? { authz: 2, nonAuthz: 1 },
+    provesRun: () => {
+      const base = f.proves ?? { authz: 2, nonAuthz: 1 }
+      return { authz: base.authz + landed, nonAuthz: base.nonAuthz }
+    },
     confirmed: () => f.confirmed ?? { authz: 0, nonAuthz: 0 },
     unresolvedTransportErrorProves: () => 0,
     openFrontier: () => ({ tier0Open: f.tier0Open ?? leads(3) }),
@@ -92,7 +97,9 @@ function orchestrator(f: Facts) {
         arguments: JSON.stringify({ disposition: 'inconclusive', summary: 's' }),
       },
     })
-  return { root, counters, finish }
+  /** One kernel prove lands (work between two `finish_scan` calls). */
+  const prove = (): void => void (landed += 1)
+  return { root, counters, finish, prove }
 }
 
 describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle class', () => {
@@ -112,7 +119,7 @@ describe('C49 6A (a): [host progress] splits proves_run and confirmed by oracle 
 
 describe('C49 6A (b): the one-shot reflection inlines raw frontier facts with neutral wording', () => {
   it('shows the first 10 tier-0 obligations, counting the omitted rest (no sink-lead line)', async () => {
-    const { counters, finish } = orchestrator({ tier0Open: leads(12), activeChildren: 1 })
+    const { counters, finish } = orchestrator({ tier0Open: leads(12) })
     const out = await finish()
     assert.equal(out.kind, 'output')
     const lines = (out.kind === 'output' ? out.text : '').split('\n')
@@ -123,13 +130,14 @@ describe('C49 6A (b): the one-shot reflection inlines raw frontier facts with ne
     )
     assert.match(
       lines[0]!,
-      / active_children=1 idle_worker_slots=1 max_children=2 proves_run=3 \(authz=2 non_authz=1\) /,
+      / active_children=0 idle_worker_slots=2 max_children=2 proves_run=3 \(authz=2 non_authz=1\) /,
     )
     const tier0 = Array.from({ length: 10 }, (_, i) => `GET /api/r${i} oracle=idor`).join('; ')
     assert.equal(lines[1], `[host facts] tier0_open: ${tier0} (+2 more)`)
     assert.equal(
       lines[2],
-      '[host facts] the next finish_scan call with an explicit disposition is accepted.',
+      '[host facts] tier0_open=12: the next finish_scan call is accepted once a prove, a spawn_worker or a ' +
+        'worker report lands after this reflection; with none, it is held once with these facts, then accepted.',
     )
     assert.doesNotMatch(lines.join('\n'), EXIT_NUDGE)
     assert.deepEqual(
@@ -158,13 +166,14 @@ describe('C49 6A (b): the one-shot reflection inlines raw frontier facts with ne
 
 describe('C49 6A (c) / 6B: the reflection fires whenever budget and time remain', () => {
   const reflects = async (f: Facts): Promise<string | null> => {
-    const { root, counters, finish } = orchestrator(f)
+    const { root, counters, finish, prove } = orchestrator(f)
     const out = await finish()
     if (out.kind === 'finished') {
       assert.equal(root.disposition, 'inconclusive')
       return null
     }
     const reason = counters.find(c => c.startsWith('root.finish.reflection.'))
+    prove()
     assert.deepEqual(await finish(), {
       kind: 'finished',
       disposition: 'inconclusive',
@@ -236,7 +245,10 @@ async function runEngine(confirmOracles: ReadonlySet<string>, summary: () => Cov
       seen.push({ turn, req, snapshot: req.messages.map(m => JSON.stringify(m)) })
       if (turn === 0) return reply([prove('cross_tenant_read')])
       if (turn === 1) return reply([prove('compute_expr')])
-      return reply([finishCall])
+      // A no-work finish_scan hold (tier-0 still open) is answered with one more prove.
+      const lastTurn = req.messages.slice(req.messages.findLastIndex(m => m.role === 'assistant'))
+      const held = lastTurn.some(m => (m.content ?? '').includes('no dispatch or prove work'))
+      return reply([held ? prove('compute_expr') : finishCall])
     },
   }
   const counters = new Map<string, number>()
@@ -361,7 +373,11 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
         sourceModules: { total: 2, inspected: 2, uninspected: [], gatesCompletion: false },
       }) as unknown as CoverageSummary
     const { seen, counters } = await runEngine(new Set(), summary)
-    assert.equal(seen.length, 4, 'one reflection, then the accepted finish')
+    assert.equal(
+      seen.length,
+      6,
+      'one reflection, one no-work hold, one prove, then the accepted finish',
+    )
     const reflected = appended(seen, 3)
     const tier0 = Array.from({ length: 10 }, (_, i) => `GET /api/o${i} oracle=idor`).join('; ')
     assert.ok(reflected.includes(`[host facts] tier0_open: ${tier0} (+1 more)\n`), reflected)
@@ -372,7 +388,15 @@ describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {
     )
     assert.doesNotMatch(reflected, EXIT_NUDGE)
     assert.equal(counters.get('coding_swarm.root.finish.reflection.no_confirmed'), 1)
-    assert.equal(counters.get('coding_swarm.root.reflection.tier0_open_truncated'), 1)
+    const held = appended(seen, 4)
+    assert.match(
+      held,
+      /\[host facts\] finish_scan not applied: no dispatch or prove work since the previous reflection \(proves_since=0 /,
+    )
+    assert.ok(held.includes(`[host facts] tier0_open: ${tier0} (+1 more)\n`), held)
+    assert.equal(counters.get('coding_swarm.root.finish.refused_no_work'), 1)
+    assert.equal(counters.get('coding_swarm.root.reflection.tier0_open_truncated'), 2)
+    assert.equal(counters.get('coding_swarm.root.finish.inconclusive'), 1)
     assertKvPrefix(seen)
   })
 })

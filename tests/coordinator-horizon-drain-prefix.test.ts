@@ -86,6 +86,7 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     launch: () => assert.fail('no launch expected'),
     isRunning: () => false,
     activeChildren: () => 1,
+    uncollectedReports: () => 0,
     waitForWorkers: async () => '{}',
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),

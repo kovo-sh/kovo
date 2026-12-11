@@ -2,7 +2,8 @@
  * C49 Move 6B Rung-1 gate (< 5s): universal 1-shot reflection + explicit remaining runway.
  *
  *   (a) the FIRST `finish_scan` gets ONE non-blocking raw-fact reflection whenever budget and time remain, EVEN WHEN
- *       `confirmed >= 1` (no class / share threshold); the second `finish_scan` is accepted unconditionally;
+ *       `confirmed >= 1` (no class / share threshold); the second `finish_scan` is accepted once work landed after it
+ *       (or at once on an unbounded runway);
  *   (b) no reflection once the budget or the window is exhausted (the first call is accepted at once);
  *   (c) the `[host progress]` footer facts report `left=$<usd> (<pct>%) / <sec>s` (unbounded / no-deadline forms);
  *   (d) the reflection wording stays neutral (no nudge toward quitting).
@@ -27,12 +28,14 @@ interface Facts {
 
 function orchestrator(f: Facts) {
   const counters: string[] = []
+  let landed = 0
   const host: RootOrchestrationHost = {
     launch: () => assert.fail('no launch expected'),
     isRunning: () => false,
     activeChildren: () => 0,
+    uncollectedReports: () => 0,
     waitForWorkers: async () => '{}',
-    provesRun: () => ({ authz: 3, nonAuthz: 2 }),
+    provesRun: () => ({ authz: 3 + landed, nonAuthz: 2 }),
     confirmed: () => ({ authz: f.confirmed ?? 1, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     openFrontier: () => ({
@@ -66,12 +69,14 @@ function orchestrator(f: Facts) {
         arguments: JSON.stringify({ disposition: 'verified', summary: 'done' }),
       },
     })
-  return { root, counters, finish }
+  /** One kernel prove lands (work between two `finish_scan` calls). */
+  const prove = (): void => void (landed += 1)
+  return { root, counters, finish, prove }
 }
 
 describe('C49 6B (a)+(d): universal one-shot reflection', () => {
   it('reflects once even with confirmed >= 1, then accepts the second finish_scan', async () => {
-    const { root, counters, finish } = orchestrator({ confirmed: 2 })
+    const { root, counters, finish, prove } = orchestrator({ confirmed: 2 })
     const first = await finish()
     assert.equal(first.kind, 'output')
     const text = first.kind === 'output' ? first.text : ''
@@ -85,6 +90,7 @@ describe('C49 6B (a)+(d): universal one-shot reflection', () => {
     assert.doesNotMatch(text, /unprobed_sink_leads/)
     assert.doesNotMatch(text, EXIT_NUDGE)
     assert.equal(root.disposition, null)
+    prove()
     assert.deepEqual(await finish(), { kind: 'finished', disposition: 'verified', summary: 'done' })
     assert.equal(root.disposition, 'verified')
     assert.deepEqual(
