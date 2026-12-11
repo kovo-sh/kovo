@@ -45,6 +45,24 @@ function canonicalQuery(pathAndQuery: string): string {
   return pairs.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)).join('&')
 }
 
+/** R3-05: codec sentinels for an undecoded body (unparsed / ambiguous GraphQL, over-bound, malformed frame): no identity. */
+const isOpaqueOp = (opId: string): boolean =>
+  opId === 'gql:truncated' ||
+  opId === 'oversized_body' ||
+  opId === 'engineio:malformed' ||
+  opId === 'engineio:oversized'
+
+/** BH51: a control ran the probe's own operation: same target and canonical query, same decoded non-batch opId. */
+export function sameOperation(a: ProtocolReadArm, b: ProtocolReadArm): boolean {
+  const [x, y, da, db] = [H.targetOf(a), H.targetOf(b), decodeArm(a), decodeArm(b)]
+  if (!x || !y || !H.sameTarget(x, y) || da.isBatch || db.isBatch || !da.operationKey) return false
+  if (isOpaqueOp(da.opId) || isOpaqueOp(db.opId)) return false
+  return (
+    da.operationKey === db.operationKey &&
+    canonicalQuery(a.pathAndQuery) === canonicalQuery(b.pathAndQuery)
+  )
+}
+
 /**
  * Read view: REST GET (keyed by path plus canonical query, so every readback reads the same object; JSON or Flight row)
  * or non-batch tRPC / GraphQL `query` `dataPayload` (keyed by operation plus canonical args).

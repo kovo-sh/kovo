@@ -3,12 +3,12 @@ import { foldStatus } from '../support/typed-outcome.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
   assessMassPremise,
-  decodeOp as decodeArm,
   MASS_PREMISE_REJECTS,
   type MassPremiseFields,
 } from './protocol-state-mass-premise.ts'
 import {
   readGroup,
+  sameOperation,
   type ProtocolReadArm,
   type ReadArm,
   type ReadView,
@@ -63,9 +63,7 @@ export function evaluateJwtOauthBypass(input: JwtOauthBypassInput): H.ProtocolSt
   })
   if (H.isReject(arms)) return fail(arms)
   const [base, ctrl, probe] = [input.validBaseline!, input.invalidControl!, input.tamperedProbe!]
-  const t = arms.tamperedProbe
-  if (!H.sameTarget(arms.validBaseline, t) || !H.sameTarget(arms.invalidControl, t))
-    return fail('target_mismatch')
+  if (![base, ctrl].every(x => sameOperation(x, probe))) return fail('target_mismatch')
   const fps = [H.fingerprint(base), H.fingerprint(ctrl), H.fingerprint(probe)]
   if (fps.some(f => !f) || new Set(fps).size !== fps.length) return fail('credential_custody')
   if (!H.principal(base)) return fail('baseline_anonymous')
@@ -154,8 +152,7 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   ]
   const t = arms.crossOriginProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  if (!H.sameTarget(arms.validCsrfControl, t) || !H.sameTarget(arms.unauthControl, t))
-    return fail('target_mismatch')
+  if (![valid, unauth].every(c => sameOperation(c, probe))) return fail('target_mismatch')
   const rb = arms.beforeReadback
   if (!H.isGet(rb) || !H.sameTarget(rb, arms.afterReadback) || rb.origin !== t.origin)
     return fail('readback_mismatch')
@@ -711,17 +708,7 @@ export function evaluateStepUpFactorBypass(input: StepUpFactorBypassInput): H.Pr
   const [probe, after] = [input.factorlessProbe!, input.afterStateReadback!]
   const t = arms.factorlessProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  // R3-05: controls bind the probe's decoded operation (not just a shared route).
-  const op = (x: StepUpArm) => (decodeArm(x).isBatch ? '' : decodeArm(x).operationKey)
-  if (
-    !H.sameTarget(arms.wrongFactorControl, t) ||
-    !H.sameTarget(arms.unauthControl, t) ||
-    !op(probe) ||
-    op(wrong) !== op(probe) ||
-    op(unauth) !== op(probe)
-  ) {
-    return fail('target_mismatch')
-  }
+  if (![wrong, unauth].every(c => sameOperation(c, probe))) return fail('target_mismatch')
   const rbTargets = [arms.beforeStateReadback, arms.afterStateReadback]
   const views = readGroup([before, after], rbTargets, t.origin)
   if (!views) return fail('readback_mismatch')

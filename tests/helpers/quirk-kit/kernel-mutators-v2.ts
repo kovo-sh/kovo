@@ -252,6 +252,8 @@ export const authStateMachine = spec<AsmP>('auth_state_machine', {
     return kv('x.foreign', extraEx(p, 'read', 1, { ...as, exchangeId: 'foreign' }))
   }),
   fp_unattested_credential_swap: set((_, r) => kv('x.read.requestHeaders', bearer(r, 'adm'))),
+  // BH51: a not-found baseline is an absent object (self-service create-then-read), never a denied delta.
+  fp_baseline_absent_404: set(() => kv('x.base.status', 404)),
   tp_mixed_case_header_names: set(() => kv('x.*.requestHeaders', ucFirst)),
   tp_per_step_request_ids: set((_, r) => everyHeader('x-request-id', k => `${k}-${alpha(r, 9)}`)),
   tp_uniform_client_headers: set(() => everyHeader('user-agent', () => 'qa-client/1.0')),
@@ -261,7 +263,6 @@ export const authStateMachine = spec<AsmP>('auth_state_machine', {
     return kv('x.recon', extraEx(p, 'read', 2, { exchangeId: 'recon', pathAndQuery: '/api/me' }))
   }),
   tp_readback_204_no_body: set(() => kv('x.read.status', 204, 'x.read.responseJson', undefined)),
-  tp_baseline_404: set(() => kv('x.base.status', 404)),
   tp_transition_302: set(() => kv('x.step.status', 302, 'x.step.responseJson', undefined)),
   tp_rotated_session_cookie: set((_, r) => {
     const sid = `rot-${entropic(r, 20)}`
