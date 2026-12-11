@@ -120,6 +120,7 @@ const EXPLORE_REFUSED_UNDER_PROMISE_HOOKS = Object.freeze({
 interface ProveRoundOut {
   lines: readonly string[]
   mintKinds: readonly string[]
+  browserRoleTags: readonly (string | null)[]
   scrub: (text: string) => string
   quietWindowRace: boolean
 }
@@ -135,6 +136,7 @@ interface ProveRoundAttempt {
 const pendingRoundOut = (): ProveRoundOut => ({
   lines: [],
   mintKinds: [],
+  browserRoleTags: [],
   quietWindowRace: false,
   scrub: () => {
     throw new Error('prove round scrub read before its round opened')
@@ -148,6 +150,7 @@ const roundRecordOf = (
   exchanges,
   console: out.lines,
   mintKinds: out.mintKinds,
+  browserRoleTags: out.browserRoleTags,
   scrub: out.scrub,
 })
 
@@ -255,6 +258,7 @@ export class CodingProveHost {
       this.core.wire.endSession(state.session)
       roundOut.lines = state.console.snapshot()
       roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
+      roundOut.browserRoleTags = state.browserAttestations.map(r => r.roleTag)
     }
   }
 
