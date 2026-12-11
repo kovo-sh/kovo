@@ -93,7 +93,8 @@ for (let i = 0; i < argv.length; i++) {
 if (!prompt) { process.stderr.write('Error: print mode needs a prompt\\n'); process.exit(2) }
 const cwd = process.cwd()
 fs.appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify({ cwd, argv, promptHasMarker: prompt.includes('MARKER-9a2') }) + '\\n')
-if (/(^|\\n)IMPLEMENT TASK/.test(prompt)) fs.writeFileSync(path.join(cwd, 'agy-edit.txt'), 'edit\\n')
+const edit = process.env.FAKE_AGY_EDIT || 'agy-edit.txt'
+if (/(^|\\n)IMPLEMENT TASK/.test(prompt)) fs.writeFileSync(path.join(cwd, edit), 'edit\\n')
 const usage = { input_tokens: 7, output_tokens: 3 }
 process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: 'GEMINI OK', usage }))
 `,
@@ -154,6 +155,11 @@ describe('agy model resolution + argv', () => {
   it('neon | neon-xhigh | carbon aliases and gemini-* ids resolve; Claude / codex models do not', () => {
     assert.deepEqual(agy.resolveAgyModel('neon'), { model: 'gemini-4-neon', effort: 'high' })
     assert.deepEqual(agy.resolveAgyModel('neon-xhigh'), { model: 'gemini-4-neon', effort: 'xhigh' })
+    assert.deepEqual(agy.resolveAgyModel('neon-medium'), {
+      model: 'gemini-4-neon',
+      effort: 'medium',
+    })
+    assert.deepEqual(agy.resolveAgyModel('neon-low'), { model: 'gemini-4-neon', effort: 'low' })
     assert.deepEqual(agy.resolveAgyModel('carbon'), { model: 'gemini-4-carbon', effort: 'high' })
     assert.deepEqual(agy.resolveAgyModel('gemini-4-carbon'), {
       model: 'gemini-4-carbon',
@@ -165,6 +171,10 @@ describe('agy model resolution + argv', () => {
     })
     for (const m of ['opus', 'fable', 'sol', 'gemini', 'neon-ultra'])
       assert.equal(agy.resolveAgyModel(m), null)
+    for (const m of ['neon', 'neon-low', 'neon-medium', 'neon-xhigh', 'gemini-4-neon-low'])
+      assert.ok(agy.isGeminiAgentDocsAuthor(m), m)
+    for (const m of ['carbon', 'gemini-4-carbon', 'opus', 'sol-fast'])
+      assert.equal(agy.isGeminiAgentDocsAuthor(m), false, m)
     assert.ok(
       agy.isLocalCliModel('sol') && agy.isLocalCliModel('neon') && !agy.isLocalCliModel('opus'),
     )
@@ -341,6 +351,8 @@ describe('Gemini ladder guardrail (geminiDispatchRefusal)', () => {
     const allow = { allowGeminiImplement: true }
     assert.equal(refuse(allow, wt, ['AGENTS.md', 'CLAUDE.md', '.agents/**']), null)
     assert.equal(refuse({ ...allow, model: 'neon-xhigh' }, wt, ['.agents/skills/x/SKILL.md']), null)
+    for (const model of ['neon-low', 'neon-medium'])
+      assert.equal(refuse({ ...allow, model }, wt, ['AGENTS.md', '.agents/**']), null, model)
     for (const lease of [['src/**'], ['AGENTS.md', 'scripts/x.mjs'], ['**/AGENTS.md'], null]) {
       assert.match(String(refuse(allow, wt, lease)), /^GEMINI_LADDER_SKIP_REFUSED/, String(lease))
     }
@@ -406,6 +418,12 @@ describe('Gemini ladder guardrail (geminiDispatchRefusal)', () => {
     assert.equal(flagValue(j.agyArgv, '--mode'), 'auto')
     assert.ok(j.agyArgv.includes('--dangerously-skip-permissions'))
     assert.equal(j.worker.commit, 'host checkpoint commit after a clean exit')
+    for (const model of ['neon-low', 'neon-medium']) {
+      writeFileSync(dag, JSON.stringify([{ ...docs, model }]))
+      const effortOk = cli(['--dag', dag, '--dry-run', '--json'], repo, env)
+      assert.equal(effortOk.code, 0, effortOk.stderr)
+      assert.equal(flagValue(planOf(effortOk.stdout)[0].agyArgv, '--effort'), model.slice(5))
+    }
     writeFileSync(dag, JSON.stringify([{ ...docs, lease: ['AGENTS.md', 'src/**'] }]))
     const mixed = cli(['--dag', dag, '--dry-run', '--json'], repo, env)
     assert.equal(mixed.code, 2, mixed.stdout)
@@ -615,7 +633,31 @@ describe('real-process kovo-dispatch + stub agy', () => {
       git(repo, 'log', '-1', '--format=%s', 'agents/gem-i'),
       'chore(gem-i): agy gemini-4-neon implement',
     )
+    const trailers = '--format=%(trailers:key=Agent-docs-author,valueonly,unfold)'
+    assert.equal(git(repo, 'log', '-1', trailers, 'agents/gem-i'), 'gemini-4-neon')
     assert.equal(git(repo, 'show', '--format=', '--name-only', 'agents/gem-i'), 'agy-edit.txt')
     assert.equal(git(repo, 'rev-parse', 'HEAD'), git(repo, 'rev-parse', 'main'), 'main untouched')
+  })
+
+  it('agent-docs implement --hold: a Neon DAG job clears job-done AGENT_DOCS_NEON_ONLY; Carbon does not', () => {
+    const { root, repo, brief, env } = makeRepo()
+    const docsEnv = { ...env, FAKE_AGY_EDIT: 'AGENTS.md' }
+    const dag = join(root, 'docs.json')
+    const node = { stream: 'gem-docs', promptFile: brief, model: 'neon-low', mode: 'implement' }
+    writeFileSync(
+      dag,
+      JSON.stringify([{ ...node, allowGeminiImplement: true, lease: ['AGENTS.md'] }]),
+    )
+    const neon = cli(['--dag', dag, '--pool', 'local', '--hold'], repo, docsEnv)
+    assert.equal(neon.code, 0, `${neon.stdout}\n${neon.stderr}`)
+    assert.doesNotMatch(`${neon.stdout}\n${neon.stderr}`, /AGENT_DOCS_NEON_ONLY/)
+    assert.equal(git(repo, 'show', '--format=', '--name-only', 'agents/gem-docs'), 'AGENTS.md')
+    const wt = join(root, 'wts', 'gem-carbon')
+    git(repo, 'worktree', 'add', '-q', '-b', 'agents/gem-carbon', wt, 'main')
+    writeFileSync(join(wt, '.kovo-handoff.json'), LADDER_PROOF)
+    const args = ['--stream', 'gem-carbon', '--prompt-file', brief, '--model', 'carbon']
+    const carbon = cli([...args, '--pool', 'local', '--hold'], repo, docsEnv)
+    assert.notEqual(carbon.code, 0, carbon.stdout)
+    assert.match(`${carbon.stdout}\n${carbon.stderr}`, /AGENT_DOCS_NEON_ONLY/)
   })
 })
