@@ -95,9 +95,25 @@ test('unmanifested src/server/kernel file: merge-batch default blocks it like th
 test('static guard: one R3-05 entry point (no train-only reviewer, no plain-manifest checker spawn)', () => {
   const scripts = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts')
   const queue = readFileSync(join(scripts, 'lib', 'merge-train-queue.mjs'), 'utf8')
-  assert.doesNotMatch(queue, /\bkernelReview\s*[(:]/, 'merge-train-queue.mjs must not inject its own kernelReview')
-  assert.doesNotMatch(queue, /trainKernelReview/, 'the train reaches trainKernelReview only via defaultKernelReview')
+  assert.doesNotMatch(
+    queue,
+    /\bkernelReview\s*[(:]/,
+    'merge-train-queue.mjs must not inject its own kernelReview',
+  )
+  assert.doesNotMatch(
+    queue,
+    /trainKernelReview/,
+    'the train reaches trainKernelReview only via defaultKernelReview',
+  )
   const batch = readFileSync(join(scripts, 'merge-batch.mjs'), 'utf8')
-  assert.match(batch, /return trainKernelReview\(/, 'defaultKernelReview must delegate to trainKernelReview')
-  assert.doesNotMatch(batch, /\[script, '--root'/, 'merge-batch must not spawn check-kernel-review.ts directly')
+  assert.match(
+    batch,
+    /return trainKernelReview\(/,
+    'defaultKernelReview must delegate to trainKernelReview',
+  )
+  assert.doesNotMatch(
+    batch,
+    /\[script, '--root'/,
+    'merge-batch must not spawn check-kernel-review.ts directly',
+  )
 })

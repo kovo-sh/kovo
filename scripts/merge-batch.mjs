@@ -153,7 +153,8 @@ export function buildTip(repo, baseSha, branches, idEnv = identityEnv(repo)) {
  */
 export function defaultKernelReview({ worktree, base }, script = join(SCRIPT_DIR, 'check-kernel-review.ts')) {
   if (!existsSync(script)) return { ok: false, note: `kernel review script missing: ${script}` }
-  const diff = spawnSync('git', ['-C', worktree, 'diff', '--name-only', '--no-renames', '-z', `${base}..HEAD`], { encoding: 'utf8', maxBuffer: 16 << 20 })
+  const diffArgs = ['-C', worktree, 'diff', '--name-only', '--no-renames', '-z', `${base}..HEAD`]
+  const diff = spawnSync('git', diffArgs, { encoding: 'utf8', maxBuffer: 16 << 20 })
   if (diff.status !== 0) return { ok: false, note: 'could not read the candidate diff for R3-05' }
   const special = (diff.stdout || '').split('\0').filter(Boolean).filter(isTrainSpecialPath)
   return trainKernelReview({ worktree, baseRef: base, special, script })
