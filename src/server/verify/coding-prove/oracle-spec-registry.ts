@@ -11,8 +11,7 @@
  */
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
 import { REGISTERED_V8_FAMILIES, type V8OracleFamilyId } from '../../oracle-spec.ts'
-import { assertNever } from '../../run-status.ts'
-import { SAME_TENANT_RANKED_PREAMBLE } from './prove-rbac-role-rank.ts'
+import { personaPreamble, type PersonaPairing } from './oracle-spec-persona-preamble.ts'
 
 export interface SdkMintSpec {
   /** `handle`: a string sent verbatim; `record`: a frozen object. */
@@ -206,29 +205,6 @@ interface RouteRow {
   readonly modes: readonly ModeRow[]
 }
 
-/**
- * Which persona pair a route's example binds as `a` / `b` (prepended to every mode script of the route):
- *   - `cross_tenant` — `a` attacker, `b` victim in a DIFFERENT tenant (the first two personas can share one tenant);
- *   - `same_tenant`  — `a` outranks `b` in one tenant by declared role rank (`kovo.personas[i].rank`);
- *   - `any`          — the first two run personas (single-persona or tenant-agnostic recipes).
- */
-type PersonaPairing = 'cross_tenant' | 'same_tenant' | 'any'
-function personaPreamble(pairing: PersonaPairing): string {
-  switch (pairing) {
-    case 'cross_tenant':
-      return `// a = attacker, b = victim in a DIFFERENT tenant: kovo.personas[0..1] may share one tenant.
-const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)
-const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)
-if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')
-`
-    case 'same_tenant':
-      return SAME_TENANT_RANKED_PREAMBLE
-    case 'any':
-      return 'const [a, b] = kovo.personas\n'
-    default:
-      return assertNever(pairing, 'PersonaPairing')
-  }
-}
 const words = (s: string): string[] => s.split(/\s+/).filter(Boolean)
 const p = (name: string, type: OracleParamSpec['type'], summary: string): OracleParamSpec =>
   Object.freeze({ name, type, summary })
@@ -473,7 +449,8 @@ await kovo.get(a.id, '/fixture-a/orders/7', { role: 'afterRead' })`,
     summary: 'A credentialed CORS read honors the canary origin, or a redirect hits the canary.',
     note:
       "role:'variant' + role:'control' on one surface: CORS = credentialed read sending kovo.mint('corsCanaryOrigin') " +
-      "as Origin vs an anonymous control; open_redirect = 3xx to kovo.mint('redirectCanary') vs a benign control.",
+      "as Origin vs an anonymous control; open_redirect = 3xx to kovo.mint('redirectCanary') vs a benign control, " +
+      'the canary carried only in a query or body parameter (never in Referer / Origin, which apps echo back).',
     modes: [
       {
         spec: 'header_contract_cors cors_credentialed_read | corsCanaryOrigin +anon | control variant',

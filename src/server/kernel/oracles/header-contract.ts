@@ -11,7 +11,8 @@
  *     permissive, so unless the only credential is an ambient HTTP-auth scheme on a GET/HEAD read the verdict also needs an isolated
  *     Chromium witness that read one of those private leaves cross-origin from the same canary origin.
  *   - `open_redirect`: a 3xx whose `Location` resolves to the host-minted external canary origin, where the canary was
- *     supplied by the variant probe and is absent from a benign control on the same path (which must not reach it).
+ *     supplied by the variant probe (never via an echoable `Referer` / `Origin`) and is absent from a benign control on the
+ *     same path (which must not reach it).
  */
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
@@ -276,22 +277,35 @@ function evaluateCorsCredentialedRead(input: CorsCredentialedReadInput): HeaderC
   )
 }
 
-const requestCarries = (ex: WitnessedWireExchange, host: string): boolean => {
-  let decoded = ex.path
+/** `text` names `host` in its raw or percent-decoded form. */
+const textNamesHost = (text: string, host: string): boolean => {
+  let decoded = text
   try {
-    decoded = decodeURIComponent(ex.path)
+    decoded = decodeURIComponent(text)
   } catch {
-    /* undecodable path: match the raw form only */
+    /* undecodable text: match the raw form only */
   }
   const h = host.toLowerCase()
-  return (
-    ex.path.toLowerCase().includes(h) ||
-    decoded.toLowerCase().includes(h) ||
-    String(ex.requestBody ?? '')
-      .toLowerCase()
-      .includes(h)
-  )
+  return text.toLowerCase().includes(h) || decoded.toLowerCase().includes(h)
 }
+
+const requestCarries = (ex: WitnessedWireExchange, host: string): boolean =>
+  textNamesHost(ex.path, host) ||
+  String(ex.requestBody ?? '')
+    .toLowerCase()
+    .includes(host.toLowerCase())
+
+/** Request headers an app may echo back as a redirect target (`back()` / `redirect_back`), not a variant parameter. */
+const SELF_REFERENTIAL_HEADERS = ['referer', 'origin'] as const
+
+/** A `Referer` / `Origin` naming the canary (or an unreadable header set) leaves the redirect carrier unattributable. */
+const selfReferentialCanary = (ex: WitnessedWireExchange, canary: string, host: string): boolean =>
+  wireHeaderValues(ex.requestHeaders).malformed ||
+  SELF_REFERENTIAL_HEADERS.some(name =>
+    requestHeaderValues(ex, name).some(
+      value => normalizeWireOrigin(value) === canary || textNamesHost(value, host),
+    ),
+  )
 
 function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
   const sub = 'open_redirect'
@@ -336,6 +350,12 @@ function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
       sub,
       'redirect_canary_not_supplied_by_variant',
       'the variant probe never supplied the canary',
+    )
+  if (selfReferentialCanary(v, canary, canaryHost))
+    return reject(
+      sub,
+      'redirect_canary_in_self_referential_header',
+      'the variant sent the canary in Referer / Origin, which the app may echo back regardless of the parameter',
     )
   if (requestCarries(c, canaryHost))
     return reject(
