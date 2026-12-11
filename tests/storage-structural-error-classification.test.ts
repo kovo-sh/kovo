@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { StatementSync } from 'node:sqlite'
+import type { SQLInputValue, StatementSync } from 'node:sqlite'
 import {
   deleteRunWithActiveGuard,
   type DeleteExecutionControl,
@@ -137,11 +137,12 @@ describe('storage structural error classification', () => {
       raced += 1
       return {
         run: (...args: unknown[]) => {
-          const competitor = [...args] as Parameters<StatementSync['run']>
-          competitor[0] = `${String(args[0])}-competitor`
+          const values = args as SQLInputValue[]
+          const competitor = [...values]
+          competitor[0] = `${String(values[0])}-competitor`
           competitor[10] = 'c'.repeat(64)
           realPrepare(sql).run(...competitor)
-          return stmt.run(...(args as Parameters<StatementSync['run']>))
+          return stmt.run(...values)
         },
       } as unknown as StatementSync
     }) as typeof client.prepare
