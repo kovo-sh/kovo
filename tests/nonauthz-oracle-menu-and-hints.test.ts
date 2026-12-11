@@ -15,6 +15,7 @@ import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-
 import { settleProtocolState } from '../src/server/verify/coding-prove/prove-protocol-state-settlement.ts'
 import type { CodingProveRejection } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -25,6 +26,8 @@ const core = {
   personaMap: new Map([
     ['alice', { id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
   ]),
+  // The persona's run-observed broker attestation (the host never synthesizes a credential fingerprint).
+  attestedCredentials: new Map([['alice', testCredentialFingerprint('alice')]]),
 } as unknown as ProveHostCore
 
 let seq = 0
