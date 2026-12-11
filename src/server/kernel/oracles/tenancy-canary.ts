@@ -152,14 +152,6 @@ export interface TenancyCanaryVerdict {
 }
 const NON_PRIV_META_RE =
   /^(?:id|uuid|(?:resource|object|record|entity|item)_?id|ok|status|type|kind|version|(?:created|updated)_?at|ts|timestamp|etag|href|url|path|link)$/i
-const LOW_ENTROPY_VALS: ReadonlySet<string> = new Set(
-  (
-    'active inactive pending enabled disabled open closed draft published archived deleted true false ' +
-    'free starter pro plus team business enterprise basic standard premium trial default none null unknown ' +
-    'en en-us en_us fr de es utc usd eur gbp member owner admin viewer user guest project workspace ' +
-    'organization account item record public private internal external'
-  ).split(' '),
-)
 const NARROWING_ARG_A_RE =
   /^(?:q|query|search|term|keyword|filter|filters|where|criteria|match|contains|starts_?with|ends_?with|prefix|suffix|limit|first|last|take|top|max)$/i
 const NARROWING_ARG_B_RE =
@@ -398,7 +390,6 @@ function isBoundAttackerBaseline(
 const isHighEntropyPrivVal = (s: string): boolean =>
   s.length >= 8 &&
   !/^\d+$/.test(s) &&
-  !LOW_ENTROPY_VALS.has(s.toLowerCase()) &&
   new Set(s).size >= 6 &&
   !hasPeriodicBody(s) &&
   (/[^a-zA-Z]/.test(s) || s.length >= 16)
