@@ -231,7 +231,7 @@ function protocolArmOf(core: ProveHostCore, ex: RecordedRoundExchange): Protocol
   }
 }
 
-/** Every string leaf of a JSON value (settlement args, a structured response body). */
+/** Every string leaf of a JSON value (a structured response body). */
 function stringLeaves(v: unknown, out: Set<string>): Set<string> {
   if (typeof v === 'string') {
     if (v.length > 0) out.add(v)
@@ -244,9 +244,10 @@ function stringLeaves(v: unknown, out: Set<string>): Set<string> {
 const MARKUP_ATTRIBUTE_RE = /\s[^\s"'<>/=]+\s*=\s*(?:"([^"]*)"|'([^']*)')/g
 
 /**
- * Host-attested token values before request `at`: the round's settlement arg strings, plus every value the target
- * issued in a response recorded BEFORE `at` (JSON string leaves, `Set-Cookie` cookie values, quoted markup attribute
- * values: a hidden input / meta tag), to `persona` only when one is named. Generic response header values are not
+ * Host-attested token values before request `at`: ONLY values the target issued in a response recorded BEFORE `at`
+ * (JSON string leaves, `Set-Cookie` cookie values, quoted markup attribute values: a hidden input / meta tag), to
+ * `persona` only when one is named. Settlement args (`kovo.args` / `kovo.bind`) are LLM-supplied, never attested:
+ * otherwise the script could name any control field the "token" carrier. Generic response header values are not
  * tokens and are never attested.
  */
 function attestedTokenValues(
@@ -254,7 +255,7 @@ function attestedTokenValues(
   at: RecordedRoundExchange,
   persona: string | null,
 ): Set<string> {
-  const out = stringLeaves(paramsOf(state), new Set())
+  const out = new Set<string>()
   for (const ex of state.exchanges) {
     if (ex.seq >= at.seq || (persona !== null && ex.actorPersona !== persona)) continue
     stringLeaves(ex.responseJson, out)
@@ -295,7 +296,7 @@ function requestCarriers(ex: RecordedRoundExchange): Map<string, string> {
 
 const CSRF_CARRIER_GAP =
   "role:'control' must present a host-attested CSRF token: a value the target issued in an earlier recorded " +
-  'response (JSON field, Set-Cookie value, markup attribute) or a settlement arg (kovo.args / kovo.bind params)'
+  'response (JSON field, Set-Cookie value, markup attribute); fetch it inside the script, settlement args never attest'
 
 /**
  * CSRF token state of the cross-origin probe, derived ONLY from the token carrier: the control's header / query /

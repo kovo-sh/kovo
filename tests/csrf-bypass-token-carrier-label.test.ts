@@ -3,7 +3,7 @@
  * -> untouched `protocol_state` kernel, against a 127.0.0.1 cookie-session app with a vulnerable twin (the token is
  * only checked when presented) and a clean twin (the token is always required). The host labels the probe's token
  * state ONLY from the token carrier: the control's header / query / body field whose value is a host-attested token
- * (a value the target issued in an earlier recorded response, or a settlement arg). Every other probe difference is
+ * (a value the target issued in an earlier recorded response; LLM-supplied settlement args never attest). Every other probe difference is
  * irrelevant, so a probe that still carries the valid token is never `missing` / `mismatched` (0 FP), while a probe
  * that drops the carrier confirms on the vulnerable twin.
  */
@@ -179,9 +179,39 @@ describe('csrf_bypass token state is derived only from the attested token carrie
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /missing_protocol_state_custody/, brief(out))
     assert.match(out.hint ?? '', /host-attested/, brief(out))
-    // The same token supplied as a settlement arg is host-attested: the token-less probe then confirms.
+    // A settlement arg is LLM-supplied, not host-attested: the same token via kovo.args is still a custody gap.
     const viaArgs = s.replace(`'${CSRF_TOKEN}'`, 'kovo.args.token')
-    const attested = await prove(viaArgs, 'vuln', { token: CSRF_TOKEN })
-    assert.equal(attested.confirmed, true, `args-attested token: ${brief(attested)}`)
+    const unattested = await prove(viaArgs, 'vuln', { token: CSRF_TOKEN })
+    assert.equal(unattested.confirmed, false, `args-supplied token: ${brief(unattested)}`)
+    assert.match(unattested.reasonCode ?? '', /missing_protocol_state_custody/, brief(unattested))
+  })
+
+  it('settlement args cannot designate a non-token field as the carrier (clean-twin 0 FP)', async t => {
+    const prove = await runtimeFor(t)
+    // The probe keeps the valid (unattested, hardcoded) token and only changes `x-trace`, whose control value the
+    // script passed as an arg. Were args attested, `x-trace` would be the "carrier" and the probe `mismatched`.
+    const s = `
+      const c = kovo.mint('mutationCanary')
+      const url = kovo.args.base + '/profile'
+      const ctl = { 'x-csrf-token': '${CSRF_TOKEN}', 'x-trace': kovo.args.trace }
+      await kovo.post('victim', url, { headers: ctl, json: { displayName: 'ctl-name-1' }, role: 'control' })
+      await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
+      await kovo.get('victim', url, { role: 'beforeRead' })
+      const headers = { origin: 'https://fixture-d.invalid', 'x-csrf-token': '${CSRF_TOKEN}', 'x-trace': 'trace-probe-2' }
+      await kovo.post('victim', url, { headers, json: { displayName: c }, role: 'probe' })
+      await kovo.get('victim', url, { role: 'afterRead' })`
+    for (const variant of ['clean', 'vuln'] as const) {
+      const out = await prove(s, variant, { trace: 'trace-control-1' })
+      assert.equal(
+        out.confirmed,
+        false,
+        `${variant}: args-designated carrier must not confirm ${brief(out)}`,
+      )
+      assert.match(
+        out.reasonCode ?? '',
+        /missing_protocol_state_custody/,
+        `${variant}: ${brief(out)}`,
+      )
+    }
   })
 })
