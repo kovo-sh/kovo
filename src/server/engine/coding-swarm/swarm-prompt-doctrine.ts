@@ -100,6 +100,28 @@ export function personaPromptLabel(p: SwarmFloorPersona): string {
   return `${p.id}${attrs.length > 0 ? ` (${attrs.join(', ')})` : ''}${scope}`
 }
 
+/**
+ * Universal anchor doctrine (run facts, rendered only beside registered markers: the static head SHA pins stay put).
+ */
+export const PERSONA_CANARY_ANCHOR_NOTE =
+  'When a persona cannot create an object itself (records only another role provisions), anchor its side of a ' +
+  'differential on the pre-seeded records its registered canary markers identify: locate them on the wire or in ' +
+  'source and use their identifiers.'
+
+/** Live-trace counter: registered persona canary markers a prompt render surfaced in its run facts. */
+export const PERSONA_CANARY_MARKERS_COUNTER = 'coding_swarm.prompt.persona_canary_markers'
+
+/**
+ * `Registered persona canary markers (non-secret, operator-seeded): id ["m1","m2"]; ...` plus the anchor doctrine, or
+ * `''` when no persona registered one (no clutter). Markers render JSON-quoted so one never breaks the facts block.
+ */
+function personaCanaryMarkersFacts(personas: readonly SwarmFloorPersona[]): string {
+  const marked = personas.filter(p => (p.canaryMarkers?.length ?? 0) > 0)
+  if (marked.length === 0) return ''
+  const list = marked.map(p => `${p.id} ${JSON.stringify(p.canaryMarkers)}`).join('; ')
+  return `Registered persona canary markers (non-secret, operator-seeded): ${list}\n${PERSONA_CANARY_ANCHOR_NOTE}`
+}
+
 /** Live-trace counter: configured personas a prompt render attributed a tenant and / or role to. */
 export const PERSONAS_ATTRIBUTED_COUNTER = 'coding_swarm.prompt.personas_attributed'
 
@@ -283,6 +305,8 @@ export function buildWorkerSystemPrompt(
   const audit = kind === 'child_audit'
   const attributed = attributedPersonaCount(personas)
   if (attributed > 0) rt.telemetry.recordCounter(PERSONAS_ATTRIBUTED_COUNTER, attributed)
+  const markers = personas.reduce((n, p) => n + (p.canaryMarkers?.length ?? 0), 0)
+  if (markers > 0) rt.telemetry.recordCounter(PERSONA_CANARY_MARKERS_COUNTER, markers)
   return [
     SESSION_STATIC_HEAD[kind],
     'Run facts:',
@@ -290,6 +314,7 @@ export function buildWorkerSystemPrompt(
     `In-scope origins: ${origins.join(', ')}`,
     'Configured personas (never invent credentials): ' +
       (personas.length > 0 ? personas.map(personaPromptLabel).join(', ') : ANONYMOUS_PERSONA),
+    personaCanaryMarkersFacts(personas),
     rt.repo
       ? 'A read-only source checkout is mounted at /repos: follow concrete handlers and data flows.'
       : 'Black-box run: no source checkout is mounted.',

@@ -23,6 +23,7 @@ import type {
   RuntimeTranscriptTurn,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResponseExchange } from '../../discovery/blackbox/response-frontier-extractor.ts'
+import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
@@ -120,16 +121,36 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
     ...prove.map(({ id, tenant, role }): SeamSwarmPersona => {
       const raw = grantPersonas?.get(id)?.originAllowlist ?? principals.get(id)?.originAllowlist
       const originAllowlist = normalizeOriginAllowlist(raw)
+      const canaryMarkers = registeredCanaryMarkers(grantPersonas?.get(id))
       return {
         id,
         authenticated: true,
         tenant,
         role,
         ...(originAllowlist ? { originAllowlist } : {}),
+        ...(canaryMarkers.length > 0 ? { canaryMarkers } : {}),
       }
     }),
   ]
   return { summaries, prove }
+}
+
+/**
+ * A grant persona's registered canary markers as prompt-safe metadata: trimmed, deduplicated, and any marker that
+ * overlaps the persona's current or historical credential value (exact substring either way) withheld — the
+ * credential never reaches a prompt even when an operator registered it as a marker by mistake.
+ */
+function registeredCanaryMarkers(
+  persona: Pick<ResolvedPersona, 'canaryMarkers' | 'secret' | 'secretHistory'> | undefined,
+): string[] {
+  // A persona without a registered marker list (no grant entry, a roster-only summary) has nothing to surface.
+  if (!persona || !Array.isArray(persona.canaryMarkers)) return []
+  const markers = persona.canaryMarkers.map(m => m.trim()).filter(m => m.length > 0)
+  if (markers.length === 0) return []
+  const secrets = [persona.secret, ...(persona.secretHistory ?? [])].filter(
+    (s): s is string => typeof s === 'string' && s.length > 0,
+  )
+  return [...new Set(markers)].filter(m => !secrets.some(s => s.includes(m) || m.includes(s)))
 }
 
 function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null {
