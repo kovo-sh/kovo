@@ -11,8 +11,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { TranscriptStore, causalFingerprints, evaluateClaims, normalizeDynamic } from '../src/server/verify-claims.ts'
-import { normalizeStructuralTokens, structuralDiff } from '../src/server/kernel/support/structural-diff.ts'
-import { assessStructuralDifferential } from '../src/server/kernel/support/structural-diff.ts'
+import { assessStructuralDifferential, normalizeStructuralTokens } from '../src/server/kernel/support/structural-diff.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
@@ -190,11 +189,13 @@ test('R2-H-29: adversarial 100 KB inputs normalize linearly (best-of-N backstop)
   const dtStruct = bestOfMs(() => {
     normalizeStructuralTokens(advHtml1)
     normalizeStructuralTokens(advHtml2)
-    structuralDiff(advHtml1, advHtml2)
+    assessStructuralDifferential(
+      [advHtml1, advHtml2, advHtml2, advHtml1].map((body, i) => ({ arm: i === 1 || i === 2 ? 'variant' : 'control', seq: i, body })),
+    )
   })
   assert.ok(
     dtStruct < NORM_LINEAR_BACKSTOP_MS,
-    `normalizeStructuralTokens + structuralDiff took ${dtStruct.toFixed(2)} ms best-of-${NORM_TIMING_SAMPLES} (backstop ${NORM_LINEAR_BACKSTOP_MS} ms)`,
+    `normalizeStructuralTokens + assessStructuralDifferential took ${dtStruct.toFixed(2)} ms best-of-${NORM_TIMING_SAMPLES} (backstop ${NORM_LINEAR_BACKSTOP_MS} ms)`,
   )
 
   let normAdv1 = ''
@@ -214,7 +215,7 @@ test('R2-H-29: adversarial 100 KB inputs normalize linearly (best-of-N backstop)
   const htmlA = '<form><input type="hidden" name="csrf_token" value="rot-alpha-111"><span>Hello</span></form>'
   const htmlB = '<form><input type="hidden" name="csrf_token" value="rot-beta-222"><span>Hello</span></form>'
   // No key-name masking: a lone pair keeps the rotated hidden value; interleaved repeat reads explain it as drift.
-  assert.equal(structuralDiff(htmlA, htmlB).normalizedEqual, false)
+  assert.notEqual(normalizeStructuralTokens(htmlA), normalizeStructuralTokens(htmlB))
   const driftReads = [htmlA, htmlB, htmlA, htmlB].map((body, i) => ({
     arm: i === 1 || i === 2 ? ('variant' as const) : ('control' as const),
     seq: i,

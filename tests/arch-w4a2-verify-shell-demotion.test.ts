@@ -1,9 +1,8 @@
 // @kernel @fixes R3-05
 /**
  * Stream W4-A2 (Wave 4-A Tier-A demotion, `D1=A` / `D6=B`):
- *   1. Pure host-origin judgment (`src/server/kernel/receipts/composite-host.ts`) fails closed on scheme, port,
- *      authority-confusion and non-terminal hop origin mismatches, and the persistence gate never promotes
- *      without a cited host-recorded terminal + classified attribution.
+ *   1. `src/server/kernel/receipts/composite-host.ts` keeps only the live `normalizeMethodToken` + exchange view
+ *      (its prod-dead host-origin / persistence-gate exports were deleted by BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF).
  *   2. (retired: the prod-dead script-replay verdict core was deleted by BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR.)
  *   3. Manifest membership: kernel/receipts/composite-host.ts is an R3-05 kernel file with 0 purity violations;
  *      the demoted inline verification shell and its D3=A shim are outside the manifest and carry no
@@ -18,15 +17,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { CompositeProofReceipt } from '../src/server/composite-receipt.ts'
-import {
-  inspectCompositeHostOrigin,
-  resolveAgentProofPersistenceGate,
-  resolveCompositeTerminalExchange,
-  resolveVerifiedProofTerminal,
-  selectCitedReceiptExchange,
-  type HostRecordedExchangeView,
-} from '../src/server/kernel/receipts/composite-host.ts'
+import { normalizeMethodToken } from '../src/server/kernel/receipts/composite-host.ts'
 import { evaluateParityGate } from '../scripts/check-contract-change.ts'
 import { classifyKernelFile, scanKernelFilePurity } from '../scripts/check-kernel-purity.ts'
 import {
@@ -42,112 +33,14 @@ const COMPOSITE_HOST = 'src/server/kernel/receipts/composite-host.ts'
 const UNRELATED_KERNEL = 'src/server/composite-terminal.ts'
 const EXEC_VERIFY_SHIM = 'src/server/exec-verify.ts'
 const EXEC_VERIFY_SHELL = 'src/server/verify/inline/exec-verify.ts'
-const ORIGIN = 'http://127.0.0.1:4300'
 
 // ---------------------------------------------------------------------------
-// 1. composite-host.ts
+// 1. composite-host.ts (normalizeMethodToken; host-origin / persistence-gate exports were prod-dead and deleted)
 // ---------------------------------------------------------------------------
 
-function exchange(id: string, overrides: Partial<HostRecordedExchangeView> = {}): HostRecordedExchangeView {
-  return { exchangeId: id, origin: ORIGIN, method: 'GET', pathAndQuery: `/v1/${id}`, status: 200, sessionRole: 'probe', ...overrides }
-}
-
-function compositeReceipt(opts: { terminalOrigin?: string; setupOrigin?: string } = {}): CompositeProofReceipt {
-  return {
-    hops: [
-      { hopId: 'hop1', exchangeIds: ['ex_setup'], target: { origin: opts.setupOrigin ?? ORIGIN, method: 'POST', pathAndQuery: '/v1/ex_setup' } },
-      { hopId: 'hop2', exchangeIds: ['ex_ctl', 'ex_prb'], target: { origin: opts.terminalOrigin ?? ORIGIN, method: 'GET', pathAndQuery: '/v1/ex_prb' } },
-    ],
-    terminalImpact: { terminalHopId: 'hop2', terminalExchangeId: 'ex_prb', oracleFamily: 'dual_tenant_abac' },
-  } as unknown as CompositeProofReceipt
-}
-
-function exchangeIndex(overrides: Record<string, Partial<HostRecordedExchangeView>> = {}): Map<string, HostRecordedExchangeView> {
-  const base = {
-    ex_setup: exchange('ex_setup', { method: 'POST', sessionRole: 'setup', status: 201 }),
-    ex_ctl: exchange('ex_ctl', { sessionRole: 'control', status: 403 }),
-    ex_prb: exchange('ex_prb'),
-  }
-  return new Map(Object.entries(base).map(([id, ex]) => [id, { ...ex, ...(overrides[id] ?? {}) }]))
-}
-
-test('W4-A2.1: inspectCompositeHostOrigin accepts only the host-signed terminal origin (case-insensitive host)', () => {
-  const ok = inspectCompositeHostOrigin(compositeReceipt(), exchangeIndex())
-  assert.equal(ok.ok, true)
-  if (ok.ok) {
-    assert.equal(ok.origin, ORIGIN)
-    assert.equal(ok.terminalExchange.exchangeId, 'ex_prb')
-  }
-  const upper = inspectCompositeHostOrigin(compositeReceipt({ terminalOrigin: 'HTTP://127.0.0.1:4300/' }), exchangeIndex())
-  assert.equal(upper.ok, true, 'scheme/host case and a trailing slash are not origin changes')
-  assert.equal(resolveCompositeTerminalExchange(compositeReceipt(), exchangeIndex())?.exchangeId, 'ex_prb')
-})
-
-test('W4-A2.1: inspectCompositeHostOrigin fails closed on scheme, port, authority-confusion and setup-hop origin mismatches', () => {
-  for (const terminalOrigin of [
-    'https://127.0.0.1:4300',
-    'http://127.0.0.1:4301',
-    'http://localhost:4301',
-    'http://127.0.0.1:4300@kovo-parity.invalid',
-  ]) {
-    const res = inspectCompositeHostOrigin(compositeReceipt({ terminalOrigin }), exchangeIndex())
-    assert.equal(res.ok, false, `declared terminal origin ${terminalOrigin} must not match the host-signed ${ORIGIN}`)
-    if (!res.ok) assert.ok(res.reason.includes('disagrees with host-signed terminal exchange'), res.reason)
-  }
-  const setup = inspectCompositeHostOrigin(compositeReceipt({ setupOrigin: 'http://[::1]:4302' }), exchangeIndex())
-  assert.equal(setup.ok, false)
-  if (!setup.ok) assert.ok(setup.reason.includes('hop "hop1"'), setup.reason)
-})
-
-test('W4-A2.1: inspectCompositeHostOrigin fails closed when the terminal exchange has no host-signed origin', () => {
-  const blank = inspectCompositeHostOrigin(compositeReceipt(), exchangeIndex({ ex_prb: { origin: '   ' }, ex_ctl: { origin: '' } }))
-  assert.equal(blank.ok, false)
-  const missing = inspectCompositeHostOrigin(compositeReceipt(), new Map())
-  assert.equal(missing.ok, false)
-  if (!missing.ok) assert.ok(missing.reason.includes('missing a host-signed terminal exchange'), missing.reason)
-})
-
-test('W4-A2.1: verified terminal + persistence gate derive only from cited host-recorded exchanges', () => {
-  const index = exchangeIndex()
-  assert.equal(selectCitedReceiptExchange({ exchangeIds: ['ex_ctl', 'ex_prb'] }, index)?.exchangeId, 'ex_prb')
-  assert.equal(selectCitedReceiptExchange({ exchangeIds: ['not-recorded'] }, index), undefined)
-  assert.equal(resolveVerifiedProofTerminal({ compositeReceipt: null, receipt: { exchangeIds: [] }, exchangeById: index }), null)
-  assert.equal(
-    resolveVerifiedProofTerminal({ compositeReceipt: null, receipt: { exchangeIds: ['ex_prb'] }, exchangeById: exchangeIndex({ ex_prb: { method: 'ANY' } }) }),
-    null,
-    'a wildcard method is not a verified terminal',
-  )
-  assert.deepEqual(
-    resolveVerifiedProofTerminal({ compositeReceipt: compositeReceipt(), receipt: null, exchangeById: index }),
-    { method: 'GET', endpoint: '/v1/ex_prb', terminalExchangeId: 'ex_prb' },
-  )
-
-  const promoted = resolveAgentProofPersistenceGate(null, { exchangeIds: ['ex_prb'] }, 'bola', index)
-  assert.equal(promoted.promoted, true)
-  assert.equal(promoted.note, null)
-  const uncited = resolveAgentProofPersistenceGate(null, { exchangeIds: ['not-recorded'] }, 'bola', index)
-  assert.equal(uncited.promoted, false, 'no cited host-recorded terminal must never promote')
-  assert.equal(uncited.promotion.status, 'needs_review')
-  const unclassified = resolveAgentProofPersistenceGate(null, { exchangeIds: ['ex_prb'] }, 'zz_unmapped_receipt_class', index)
-  assert.equal(unclassified.promoted, false, 'unclassified attribution must never promote')
-  const unconfirmedComposite = resolveAgentProofPersistenceGate({ receipt: compositeReceipt(), verification: { confirmed: false } }, null, 'bola', index)
-  assert.equal(unconfirmedComposite.chainShape.multiStepChain, false, 'an unconfirmed composite never counts as a multi-step chain')
-  assert.equal(unconfirmedComposite.verifiedTerminal, null, 'an unconfirmed composite must not yield a verified terminal')
-  assert.equal(unconfirmedComposite.promoted, false, 'an unconfirmed composite must never promote without a confirmed receipt')
-  assert.equal(unconfirmedComposite.promotion.status, 'needs_review')
-})
-
-test('W4-A2.1 (R3-05 review): inspectCompositeHostOrigin rejects opaque null-origin URLs on terminal and setup hops', () => {
-  const opaqueTerminal = inspectCompositeHostOrigin(
-    compositeReceipt({ terminalOrigin: 'data:text/plain,foo' }),
-    exchangeIndex({ ex_prb: { origin: 'file:///etc/hosts' } }),
-  )
-  assert.equal(opaqueTerminal.ok, false, 'two distinct opaque URLs both producing URL.origin==="null" must never match')
-  const opaqueSetup = inspectCompositeHostOrigin(
-    compositeReceipt({ setupOrigin: 'data:text/plain,foo' }),
-    exchangeIndex({ ex_setup: { origin: 'file:///etc/hosts' } }),
-  )
-  assert.equal(opaqueSetup.ok, false, 'opaque setup hop origin must never match an opaque host exchange')
+test('W4-A2.1: normalizeMethodToken uppercases real methods and nulls empty, wildcard and non-string tokens', () => {
+  assert.equal(normalizeMethodToken(' patch '), 'PATCH')
+  for (const raw of ['', '   ', 'any', 'ANY', null, undefined, 7]) assert.equal(normalizeMethodToken(raw), null)
 })
 
 // ---------------------------------------------------------------------------
@@ -163,8 +56,7 @@ test('W4-A2.3: kernel/receipts/composite-host.ts is an R3-05 entry root; the dem
 
   const roots = new Map(CONFIRMATION_ENTRY_ROOTS.map(r => [r.file, r.symbols]))
   assert.equal(roots.has(EXEC_VERIFY_SHIM), false)
-  assert.ok(roots.get(COMPOSITE_HOST)?.includes('inspectCompositeHostOrigin'))
-  assert.ok(roots.get(COMPOSITE_HOST)?.includes('resolveAgentProofPersistenceGate'))
+  assert.deepEqual(roots.get(COMPOSITE_HOST), ['normalizeMethodToken'])
   assert.deepEqual(checkConfirmationEntryRoots(REPO_ROOT), [])
 
   for (const rel of [COMPOSITE_HOST]) {

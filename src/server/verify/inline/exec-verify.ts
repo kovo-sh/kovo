@@ -19,15 +19,7 @@ import type {
   CompositeProofReceipt,
   CompositeReceiptVerification,
 } from '../../composite-receipt.ts'
-import {
-  inspectCompositeHostOrigin,
-  normalizeMethodToken,
-  resolveAgentProofPersistenceGate,
-  resolveCompositeTerminalExchange,
-  resolveVerifiedProofTerminal,
-  selectCitedReceiptExchange,
-  type HostRecordedExchangeView,
-} from '../../kernel/receipts/composite-host.ts'
+import { normalizeMethodToken, type HostRecordedExchangeView } from '../../kernel/receipts/composite-host.ts'
 import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
 import { checkCoverage, readComparisons, verificationCommand, type EvidenceReview } from '../../evidence-checks.ts'
 import type { InlineVerificationVerdictPost } from '../../core/ports/remediation-and-verify.ts'
@@ -53,8 +45,6 @@ import { findings, type ReplayProofReceiptRow } from '../../storage/schema.ts'
 export { isSensitiveRepoEntry, isSensitiveRepoRelativePath }
 import { isGenericSharedAuthOrUtilityEndpoint } from '../../storage/repos/findings.ts'
 export { isGenericSharedAuthOrUtilityEndpoint }
-// W4-A2: pure host-origin / terminal / persistence-gate verdict logic lives in the R3-05 kernel; re-exported for API compatibility.
-export { inspectCompositeHostOrigin, resolveAgentProofPersistenceGate, resolveCompositeTerminalExchange, resolveVerifiedProofTerminal, selectCitedReceiptExchange, type HostRecordedExchangeView }
 import {
   assessmentAssignments,
   InvariantError,

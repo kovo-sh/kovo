@@ -268,6 +268,9 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     'src/server/composite-autodag.ts',
     'src/server/causal-proof-compiler.ts',
     'src/server/kernel/support/boolean-pair.ts',
+    // BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF: discovery-shared core primitive; its only kernel caller
+    // (`structuralDiffNormalized`) was deleted, so it left the call-graph-reachable manifest.
+    'src/server/core/text/response-similarity.ts',
   ])
   // BLK-P1: the prod-dead floor verdict halves were deleted outright (no move-ledger destination); historical
   // corpus entries citing them stay valid evidence of the fail-closed cases they pinned.

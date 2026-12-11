@@ -1023,16 +1023,9 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
     { file: 'src/server/kernel/support/signed-url-mint.ts', symbol: 'assessSignedUrlMintDifferential' },
   ]
   const requiredSymbolNames = new Set(REQUIRED_PRODUCTION_REACHABLE.map(r => r.symbol))
-  // Kernel-file exports whose last product caller was deleted with a legacy path; the kernel-manifest freeze keeps the
-  // export until a kernel-lane stream deletes it (ticket DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS). Exact keys only.
-  const RETIRED_KERNEL_EXPORTS_PENDING_DELETION: ReadonlySet<string> = new Set([
-    // DEL-LEGACY W2A-2: sole caller was the deleted `verify/inline/verify-prove-handlers-signed-url.ts`.
-    'src/server/kernel/support/structural-diff.ts::computeWorkerVisibleBodyDigest',
-  ])
 
   const violations: string[] = []
   for (const key of allUnwiredKeys) {
-    if (RETIRED_KERNEL_EXPORTS_PENDING_DELETION.has(key)) continue
     const symbol = key.includes('::') ? key.slice(key.indexOf('::') + 2) : key
     if (requiredSymbolNames.has(symbol)) {
       violations.push(`Forbidden security primitive listed as unwired: ${key}`)
