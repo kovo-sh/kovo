@@ -1966,7 +1966,7 @@ test('Check 19: nested JSON carriers keep minted handles in value leaves', () =>
   assert.equal(inspect({ [handle]: null, value: handle }), 'intentional_query_dsl_slot')
 })
 
-test('Check 20: login-stage step-up settlement requires both extra host-recorded witnesses', async t => {
+test('Check 20: host-shaped login-stage step-up fails closed before the kernel (per-persona credential custody)', async t => {
   const srv = createServer((_req, res) => {
     res.writeHead(401, { 'content-type': 'application/json' })
     res.end('{"active":false}')
@@ -1975,29 +1975,24 @@ test('Check 20: login-stage step-up settlement requires both extra host-recorded
   t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
   const rt = await createSeamScanRuntime({ target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}` })
   t.after(() => rt.dispose())
-  const run = (enrollment: boolean, wrongReadback: boolean) => rt.kernel.runProofScript({
+  const complete = await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
     args: { effect: 'session_elevation', statePath: '/active' },
     script: `
-      ${enrollment ? "await kovo.get('anonymous', '/profile', { role: 'enrollmentWitness' })" : ''}
+      await kovo.get('anonymous', '/profile', { role: 'enrollmentWitness' })
       await kovo.post('anonymous', '/login', { json: {}, role: 'wrongFactor' })
-      ${wrongReadback ? "await kovo.get('anonymous', '/profile', { role: 'wrongFactorReadback' })" : ''}
+      await kovo.get('anonymous', '/profile', { role: 'wrongFactorReadback' })
       await kovo.post('anonymous', '/login', { json: {}, role: 'unauthControl' })
       await kovo.get('anonymous', '/profile', { role: 'beforeRead' })
       await kovo.post('anonymous', '/login', { json: {}, role: 'probe' })
       await kovo.get('anonymous', '/profile', { role: 'afterRead' })
     `,
   })
-  const noEnrollment = await run(false, false)
-  assert.equal(noEnrollment.reasonCode, 'missing_protocol_state_custody')
-  assert.ok(noEnrollment.hint?.includes("role:'enrollmentWitness'"))
-  const noWrongReadback = await run(true, false)
-  assert.equal(noWrongReadback.reasonCode, 'missing_protocol_state_custody')
-  assert.ok(noWrongReadback.hint?.includes("role:'wrongFactorReadback'"))
-  const complete = await run(true, true)
-  // Both witnesses present: the settlement reaches the kernel, which rejects this all-denied loopback on its own invariants.
+  // pmr-da5088bd3bea: host credential identity is per persona, so the enrolled principal's after readback always repeats
+  // its enrollment credential; settlement names the custody gap instead of shaping an input the kernel can never confirm.
   assert.equal(complete.confirmed, false)
-  assert.ok((complete.reasonCode ?? '').startsWith('step_up_bypass_'), JSON.stringify(complete))
+  assert.equal(complete.reasonCode, 'missing_protocol_state_custody', JSON.stringify(complete))
+  assert.ok(complete.hint?.includes("effect 'session_elevation' is not settleable"), JSON.stringify(complete))
 
   // The kernel confirms the pinned login-stage elevation and rejects its pending-second-factor twin.
   const corpus = new URL('./parity/corpus/c53-stepup-session-elevation-fp.json', import.meta.url)
