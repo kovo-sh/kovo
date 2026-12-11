@@ -1077,7 +1077,8 @@
     "r305-bh70-composite-readback-shared-graphql-announcements-delta-fp",
     "r305-bh70-composite-readback-ancestor-route-nonce-page-delta-fp",
     "r305-bh70-composite-readback-ancestor-orgs-collection-xt-delta-fp",
-    "r305-bh70-review2-composite-readback-same-family-sibling-written-value-delta-fp"
+    "r305-bh70-review2-composite-readback-same-family-sibling-written-value-delta-fp",
+    "r305-bh70-review3-composite-readback-mixed-boolean-quantity-delta-fp"
   ],
   "terminal_impact/v8_oracle_cross_surface_pivot": [
     "p1-1x-replay-pivot-label-spoof-opus-bypass-fp"

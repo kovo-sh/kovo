@@ -32,6 +32,11 @@
     class, a sibling object in the terminal's own route family (the caller's own project settings) moves to the exact
     value the terminal wrote. Neither a route-family relation nor the written value turning up on another object
     binds. It confirms on main.
+  - Review 3 (fresh `claude-opus-5-5` R3-05 session, APPROVE):
+    `r305-bh70-review3-composite-readback-mixed-boolean-quantity-delta-fp`. Under a non-cross-tenant class, the
+    caller's own preferences read moves a numeric counter and also flips a boolean. The quantity mask hides only
+    numbers, so a mixed delta is no aggregate quantity read. It confirms on main. A numbers-only twin of it still
+    confirms at HEAD: that is BH70-R1 below.
 - Corpus TP clean twins (confirm before and after): `cbind2c-composite-post-mutation-readback-object-tp`, and the
   economic balance cases (`race-conserved-balance-tp` and siblings).
 - Unit pins:
