@@ -5,9 +5,15 @@
 import { randomUUID } from 'node:crypto'
 import { cancelOobDrainForRun } from '../core/ports/oob-drain.ts'
 import { assertValidRunId } from '../run-context.ts'
+import { assertNever } from '../run-status.ts'
 import { RUN_SAFETY_BUDGET_HARD_CEILINGS } from '../run-safety-budgets.ts'
 import type { OobCallbackRow as CallbackRow } from './repos/oob-relay-repo.ts'
-import { ipInAllowlist, normalizeIp } from './oob-relay-ip.ts'
+import {
+  attestAfUnixRelayListener,
+  ipInAllowlist,
+  resolveIngestSource,
+  type OobAfUnixRelayAttestation,
+} from './oob-relay-ip.ts'
 import { callbackFromRow, deriveCallbackId, subscriptionFromRow } from './oob-relay-rows.ts'
 import { OobRelayState } from './oob-relay-state.ts'
 import type {
@@ -179,20 +185,36 @@ export abstract class OobRelayIngest extends OobRelayState {
   }
 
   /**
-   * Ingest a callback. Validates token↔canary binding, source allowlist, causal artifact,
-   * per-IP rate limit, and per-token/per-run/protected quotas BEFORE inserting into SQLite.
-   * Validation rejections are persisted as `oob_rejected` events; quota/rate-limit overflows
+   * Attest a callback listener bound to an AF_UNIX path (host relay transport); `null` for any IP listener. The broker
+   * passes the attestation back as `recordCallback(..., { relayAttestation })` for callbacks that listener accepted.
+   */
+  attestRelayListener(server: {
+    readonly listening: boolean
+    address(): unknown
+  }): OobAfUnixRelayAttestation | null {
+    return attestAfUnixRelayListener(server)
+  }
+
+  /**
+   * The single authoritative ingest gate. Validates token↔canary binding, source class (host-attested AF_UNIX relay,
+   * else the source IP allowlist), causal artifact, per-IP rate limit, and per-token/per-run/protected quotas BEFORE
+   * inserting into SQLite. Validation rejections are persisted as `oob_rejected` events; quota/rate-limit overflows
    * are counted in structured telemetry without writing unbounded rows.
    */
   recordCallback(
     input: OobCallbackInput,
-    options?: { ipRateLimitAlreadyConsumed?: boolean },
+    options?: {
+      ipRateLimitAlreadyConsumed?: boolean
+      /** Minted by `attestRelayListener` for the AF_UNIX listener that accepted this callback. */
+      relayAttestation?: OobAfUnixRelayAttestation
+    },
   ): OobRecordResult {
     this.assertOpen()
     const now = this.now()
     const token = input.token.trim().toLowerCase()
     const callbackId = deriveCallbackId({ ...input, token })
-    const sourceIp = normalizeIp(input.sourceIp)
+    const source = resolveIngestSource(input.sourceIp, options?.relayAttestation)
+    const sourceIp = source.sourceIp
     const artifact = input.artifact?.trim() || null
     const reject = (
       reason: OobRejectionReason,
@@ -289,8 +311,17 @@ export abstract class OobRelayIngest extends OobRelayState {
       subscriptions.length > 0
         ? subscriptions.flatMap(sub => sub.allowlist)
         : this.configuredAllowlist()
-    if (!ipInAllowlist(sourceIp, effectiveAllowlist)) {
-      return reject('source_not_allowlisted', { sourceIp })
+    switch (source.kind) {
+      case 'af_unix_relay':
+        break
+      case 'unattested_relay_claim':
+        return reject('source_not_allowlisted', { sourceIp, relayAttestation: 'missing' })
+      case 'network':
+        if (!ipInAllowlist(sourceIp, effectiveAllowlist))
+          return reject('source_not_allowlisted', { sourceIp })
+        break
+      default:
+        return assertNever(source, 'OobIngestSource')
     }
     const artifactSubscriptions = subscriptions.filter(sub => sub.artifact)
     const firstArtifactSubscription = artifactSubscriptions[0]
