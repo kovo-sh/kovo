@@ -450,6 +450,22 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     throw new BrokerCircuitOpen(origin, reason, 'route', routeTemplate)
   }
 
+  /**
+   * An application response (2xx–4xx except 429, or a plain 500/501) proves the origin is alive: the wire/5xx failure
+   * run resets (scattered failures separated by answers never accumulate into a trip), the breaker's backoff sequence
+   * restarts, and an expired (half-open) breaker closes. Liveness is lost only when the origin stays down across a full
+   * backoff with no application answer in between.
+   */
+  protected markOriginAnswered(state: OriginHealth, now: number): void {
+    state.errors5xx = []
+    state.consecutiveOpens = 0
+    state.backoffMs = 0
+    if (state.openUntil === undefined || now >= state.openUntil) {
+      state.openReason = undefined
+      state.openUntil = undefined
+    }
+  }
+
   /** Open the origin-wide circuit (exponential backoff, half-open on expiry) and throw an origin-scoped `BrokerCircuitOpen`. */
   protected openOriginCircuit(
     origin: string,
@@ -464,10 +480,17 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       retryAfterSec?: number
     },
   ): never {
+    const now = this.now()
+    // In-flight echoes of the burst that tripped the breaker land while it is still open: they answer with the open
+    // circuit but never count as a re-open (no `consecutiveOpens` jump, no second event, no extended backoff) — only a
+    // failure after the half-open expiry may re-open, so one dead burst never reads as a lost origin.
+    const openReason = state.openReason
+    if (openReason !== undefined && state.openUntil !== undefined && now < state.openUntil)
+      throw new BrokerCircuitOpen(origin, openReason)
     state.openReason = reason
     state.consecutiveOpens += 1
     state.backoffMs = this.cooldownMs(state.consecutiveOpens)
-    state.openUntil = this.now() + state.backoffMs
+    state.openUntil = now + state.backoffMs
     audit('circuit_open', origin, meta.status)
     this.emitLoadEvent(
       {
@@ -555,7 +578,8 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       this.options.circuit5xxThreshold ?? TARGET_LOAD_POLICY_DEFAULTS.circuit5xxThreshold
     state.errors5xx = state.errors5xx.filter(ts => now - ts < windowMs)
     state.errors5xx.push(now)
-    if (state.errors5xx.length >= threshold) {
+    // A set `openReason` is an open (echo) or half-open breaker: one failure re-opens it after the backoff expiry.
+    if (state.errors5xx.length >= threshold || state.openReason !== undefined) {
       this.openOriginCircuit(
         origin,
         state,
