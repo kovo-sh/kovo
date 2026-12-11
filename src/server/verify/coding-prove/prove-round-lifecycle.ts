@@ -14,6 +14,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { type Context, Script } from 'node:vm'
 import { callInRealm, type ProveRoundClock, settleFromRealm } from './prove-realm-microtasks.ts'
+import {
+  runSettlePoll,
+  type SettlePollResult,
+  type SettlePollTimer,
+  type SettleSample,
+  settleBudgetMs,
+} from './prove-settle-poll.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 
@@ -238,4 +245,48 @@ export async function closeAndDrainScope(
   if (!(await settlesWithin(scope.drain(), graceMs))) {
     onCounter?.('coding_prove.close_drain_grace_exceeded')
   }
+}
+
+/** Wall-clock settle timer: an abortable `setTimeout` that resolves (never rejects) on abort. */
+const HOST_SETTLE_TIMER: SettlePollTimer = {
+  now: () => Date.now(),
+  wait: (ms, signal) =>
+    new Promise<void>(resolve => {
+      if (signal.aborted) return resolve()
+      const done = (): void => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', done)
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      signal.addEventListener('abort', done, { once: true })
+    }),
+}
+
+/**
+ * One `kovo.settle` poll of a live round: {@link runSettlePoll} under the caller's effective round signal (a halted
+ * script's poll stops at its next read), with its budget clamped to the round clock's remaining time
+ * ({@link settleBudgetMs}). A quiesce-window round (`readsOriginQuiesceWindow`) holds its exclusive origin lease
+ * through every wait; any other round yields it via `releaseLease`.
+ */
+export function runRoundSettlePoll<T>(opts: {
+  readonly clock: ProveRoundClock
+  readonly scriptSignal: AbortSignal
+  readonly windowMs: number | undefined
+  readonly readsOriginQuiesceWindow: boolean
+  readonly releaseLease: () => void
+  readonly read: (signal: AbortSignal) => Promise<T>
+  readonly project: (value: T) => SettleSample
+  readonly onCounter: Counter
+}): Promise<SettlePollResult<T>> {
+  return runSettlePoll({
+    read: opts.read,
+    project: opts.project,
+    budgetMs: settleBudgetMs(opts.windowMs, opts.clock.drainTimeoutMs()),
+    signal: effectiveRoundSignal(opts.scriptSignal),
+    timer: HOST_SETTLE_TIMER,
+    readsOriginQuiesceWindow: opts.readsOriginQuiesceWindow,
+    releaseLease: opts.releaseLease,
+    onCounter: opts.onCounter,
+  })
 }
