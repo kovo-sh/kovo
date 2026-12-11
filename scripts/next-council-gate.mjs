@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Next-council `$0` objective gate (`.agents/skills/next-council/SKILL.md` Step 1). Decides, with zero
+ * Next-council `$0` objective gate (`.agents/room-skills/next-council/SKILL.md` Step 1). Decides, with zero
  * LLM calls, whether the room pipelines the next recall architecture council (`PROPOSE_NEXT_COUNCIL`
  * + ranked top-3 slate), quietly refreshes warm-farm telemetry first (`REFRESH_DATA_FIRST`), or stays
  * 100% silent (`YIELD`). Never vibe-scheduled: every branch is a threshold on structured signals.
@@ -14,7 +14,7 @@
  * deliberatingCouncils >= 2` (`--max-coding-councils` / `--max-deliberating-councils`).
  * Diminishing returns (`RECOMMEND_TRAJECTORY_AUDIT`): completed-council recall snapshots plateau
  * (`--plateau-councils`, default 2) or complexity rises while recall stays flat -> the coordinator
- * runs `.agents/skills/trajectory-audit/SKILL.md` instead of another incremental seam council.
+ * runs `.agents/room-skills/trajectory-audit/SKILL.md` instead of another incremental seam council.
  * State: atomic JSON ledger `${KOVO_STATE_DIR:-~/.config/kovo}/next-council-ledger.json` (`--ledger`).
  * Bitter-Lesson feeder (`AUTO_BL_AUDIT`): `signals.blAuditCandidates` ranks unaudited/stale
  * `src/server/<subdir>` debt hotspots (`scripts/lib/bl-audit-debt.mts`, ledger `--bl-audit-ledger`); a

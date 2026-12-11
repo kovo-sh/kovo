@@ -1,6 +1,6 @@
 /**
  * Optional Codex CLI sub-agent backend for scripts/kovo-dispatch.mjs. Aliases
- * follow the 5-tier routing ladder (.agents/skills/room-manager/rules/routing-ladder.md owns the ladder):
+ * follow the 5-tier routing ladder (.agents/room-skills/room-manager/rules/routing-ladder.md owns the ladder):
  *
  *  - `--model sol` (alias `sol-62`, id `gpt-6.2-sol`, effort `high`, tier `ultrafast`): rush fast-lane Tier 1.
  *  - `--model sol-fast` (`gpt-6.2-sol`, effort `high`, tier `fast`): default-ladder Tier 2 (Opus fallback).
