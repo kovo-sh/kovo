@@ -713,6 +713,7 @@
     "v10-tenancy-canary-utf8-zero-width-split-reflection-fp"
   ],
   "tenancy_canary/cross_tenant_read_sanitized_subset": [
+    "v10-tenancy-canary-sanitized-subset-nested-numeric-strip-read-fp",
     "v10-tenancy-canary-sanitized-subset-read-fp"
   ],
   "tenancy_canary/intervening_mutation": [

@@ -276,6 +276,10 @@ const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise
 const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-sanitized-subset-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05 review: nested numeric stripped key, agreeing second owner readback, permuted retained-key order.
+  'v10-tenancy-canary-sanitized-subset-nested-numeric-strip-read-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, entitled_again: 2, prb: 3, denied: 4 },
+  },
   'v10-tenancy-canary-sanitized-subset-boolean-only-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-sanitized-subset-full-object-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // C-BIND-2: GraphQL denied-control selection binds the decoded operation (clean twin + repeated-key control).
