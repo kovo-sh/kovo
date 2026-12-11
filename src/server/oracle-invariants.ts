@@ -46,7 +46,6 @@ import {
 import { evaluateOriginParity, isPreCreationNonexistenceControl } from './v8-oracle-families.ts'
 import {
   baseConfounderFloor,
-  isActedOnItem,
   landsProbeValue,
   probeRecord,
   probeView,
@@ -54,7 +53,7 @@ import {
   recordById,
   removedRow,
   requestCarriesValue,
-  touchesProbe,
+  touchesProbeObject,
 } from './kernel/invariants/readback-record-binding.ts'
 import {
   boundReadbackPair,
@@ -1090,7 +1089,7 @@ function findPersistence(steps: readonly ImpactStep[], probe: ImpactStep): Persi
     anchor = bound.findLast(r => steps.indexOf(r) < at && shows(r)),
     from = anchor ? Math.min(steps.indexOf(anchor), steps.indexOf(before)) : -1,
     targetWrite = (read: ImpactStep) =>
-      writes(read).some(c => steps.indexOf(c) > from && touchesProbe(c, probe, []))
+      writes(read).some(c => steps.indexOf(c) > from && touchesProbeObject(c, probe, read, []))
   const veto = 'a control write on the probe target precedes the removal readback'
   if (deletedRead && targetWrite(deletedRead)) return out(false, veto, deletedRead)
   if (deletedRead)
@@ -1118,13 +1117,13 @@ function findPersistence(steps: readonly ImpactStep[], probe: ImpactStep): Persi
         ca = bound.find(r => steps.indexOf(r) > steps.indexOf(control)),
         carries = late(control) && requestCarriesValue(control, values),
         first = control === writes(after)[0],
-        span = first || (late(control) && touchesProbe(control, probe, values))
+        span = first || (late(control) && touchesProbeObject(control, probe, after, values))
       const cd =
         cb && ca && (first || late(control)) && (span || pre(cb) === pre(ca))
           ? stateDelta(view(cb), view(ca), ca.status)
           : null
       return (
-        (carries && touchesProbe(control, probe, [])) ||
+        (carries && touchesProbeObject(control, probe, after, [])) ||
         (cd !== null && landsProbeValue(cd, view(ca!), probeAfter))
       )
     })

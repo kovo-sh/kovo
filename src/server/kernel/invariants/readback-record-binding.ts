@@ -190,7 +190,7 @@ export function requestCarriesValue(
  * A control write may touch the probe object: it targets the probe path or a route below it (`/c/<id>/approve`, any
  * query), or its request carries the probe target's last segment (a bulk id list) or one of the changed `values`.
  */
-export function touchesProbe(
+function touchesProbe(
   control: RecordStep & { readonly requestBody?: string },
   probe: RecordStep,
   values: readonly string[],
@@ -202,6 +202,22 @@ export function touchesProbe(
     (c === p ||
       !!c?.startsWith(`${p}/`) ||
       requestCarriesValue(control, last ? [...values, last] : values))
+  )
+}
+
+/**
+ * R3-05 review 16: `touchesProbe` against the probe target and, when `read` binds the probe as the item an action acts on,
+ * also against that item (a control write to a sibling action route under it touches the object the read serves).
+ */
+export function touchesProbeObject(
+  control: RecordStep & { readonly requestBody?: string },
+  probe: RecordStep,
+  read: RecordStep,
+  values: readonly string[],
+): boolean {
+  return (
+    touchesProbe(control, probe, values) ||
+    (isActedOnItem(probe, read) && touchesProbe(control, read, values))
   )
 }
 

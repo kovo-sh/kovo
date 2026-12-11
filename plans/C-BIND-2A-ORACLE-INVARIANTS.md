@@ -190,6 +190,14 @@
   idempotent no-op can flip, where the floor's own-pair check or a real record-level delta applies. No HEAD false
   positive and no regression were reproduced. Reviewer corpus: `c-bind-2a-review15-owner-bulk-delete-names-id-fp`
   (confirms on base, rejects on HEAD; the `Reviewed-by` case).
+- R3-05 review round 16 (`claude-opus-5-5`, fresh session) **APPROVE with fix**. Finding (shared with base, inside
+  HEAD's new late-write veto): when the readback binds the probe as the acted-on item (`GET /c/<id>` around
+  `POST /c/<id>/<action>`), a late control write to a sibling action route under that item (`POST /c/<id>/notes`) was
+  not counted as touching the probe. It neither spanned nor carried a value, so its counter change was credited to the
+  probe. Fixed: `touchesProbeObject` also matches the acted-on item's own subtree, and is used at every `touchesProbe`
+  call site in `findPersistence` (vetoes only). Pin: reviewer corpus
+  `c-bind-2a-review16-acted-on-item-sibling-action-confounder-fp` (confirms on base and on round-15 HEAD, rejects
+  now; the clean twin without the owner write still confirms).
 - Owning-gate moves (verdicts unchanged, still rejected):
   - `boundary-same-persona-sibling-object-403-fp` and `r305-rt-authz-review-bypass-fp` are now rejected first by the
     boundary gate, ahead of R3-17 control legitimacy (`tests/kernel-redteam-authz-fp-pins.test.ts`).
