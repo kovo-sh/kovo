@@ -6,6 +6,8 @@
     "account-alias-two-nonadmin-sessions-fp",
     "blk-p1-cred-prov-sentinel-envelope-status-fp",
     "blk-p1-cred-prov-sentinel-same-schema-denial-fp",
+    "c-bind-2b-v8-cache-bleed-foreign-control-and-read-fp",
+    "c-bind-2b-v8-cache-bleed-foreign-read-fp",
     "c8-fp-graphql-unauthenticated-envelope-probe-id-echo",
     "dual-pivot-admin-session-bac-terminal-fp",
     "dual-pivot-own-slug-reflected-terminal-fp",

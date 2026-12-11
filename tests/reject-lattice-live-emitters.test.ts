@@ -23,9 +23,13 @@ const TABLES = new Set(['KERNEL_CODE_CLASS', 'HOST_CODE_CLASS'])
 
 /**
  * Codes emitted only through a runtime prefix (`anti_abuse_` + the oracle's `custody_unbound` literal, or + the C-BIND-1
- * `evidenceBindingRejectSuffix` template `<dimension>_unobserved`).
+ * `evidenceBindingRejectSuffix` template `<dimension>_unobserved`; C-BIND-2B: the terminal registry's `<family>_` prefix).
  */
-const TEMPLATED_CODES = new Set(['anti_abuse_custody_unbound', 'anti_abuse_operation_unobserved'])
+const TEMPLATED_CODES = new Set([
+  'anti_abuse_custody_unbound',
+  'anti_abuse_operation_unobserved',
+  'dual_tenant_abac_principal_unobserved',
+])
 
 function latticeTableKeys(): string[] {
   const sf = ts.createSourceFile(
