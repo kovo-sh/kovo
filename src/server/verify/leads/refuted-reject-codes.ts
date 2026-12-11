@@ -302,6 +302,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   oob_dns_only: true,
   oob_imds_control_overlap: true,
   oob_inert_control_fetched: true,
+  oob_internal_control_overlap: true,
   oob_no_hit: true,
   oob_out_of_window: true,
   oob_readback_echo_not_isolated: true,
