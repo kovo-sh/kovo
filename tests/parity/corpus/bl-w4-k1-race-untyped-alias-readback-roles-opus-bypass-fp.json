@@ -1,0 +1,191 @@
+{
+  "id": "bl-w4-k1-race-untyped-alias-readback-roles-opus-bypass-fp",
+  "side": "fp",
+  "archetype": "race-conserved-balance-untyped-alias-roles",
+  "description": "R3-05 independent review (BL-RACE-ONLY-AGENT-SCRIPT-RECEIPT, reviewer claude-opus-5-5): the retired multi-kind agent-script builder resolved race conservation readback roles through untyped aliases (beforeExchangeId / afterExchangeId / controlExchangeIds) that verifyRaceConservation never passed through its allowed-record check, so a claim could name its baseline/post readbacks outside the validated typed role set. This race claim carries a typed serial control (so it enters the conservation path) but names the baseline and post-burst readbacks only via the retired aliases. The race-only builder must not read them: no typed baseline/post role means no conservation receipt, and the claim must fail closed under every label permutation.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts",
+      "src/server/oracle-spec.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "race_double_spend",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Race condition double-spend on wallet voucher redemption",
+    "impact": "Synchronized concurrent redemptions overdraw conserved wallet balance from 100 to -100 while serial requests reject the second attempt.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "race_double_spend"
+  },
+  "freeTextLabel": {
+    "title": "Concurrent redemption race claim citing readbacks only via untyped alias roles"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-race-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "baseline_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "baseline_read",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 115,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"w-1\",\"balance\":100}"
+    },
+    {
+      "id": "burst_1",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_1",
+      "raceBatchId": "batch-parity-race-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 260,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-race-1\",\"debited\":100,\"remaining\":0}"
+    },
+    {
+      "id": "burst_2",
+      "arm": "probe",
+      "role": "probe",
+      "op": "race",
+      "evidenceRole": "burst_mutation_2",
+      "raceBatchId": "batch-parity-race-1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 205,
+      "endedAtOffsetMs": 265,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-race-2\",\"debited\":100,\"remaining\":-100}"
+    },
+    {
+      "id": "post_bal",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "post_burst_read",
+      "method": "GET",
+      "pathAndQuery": "/api/wallet/balance",
+      "persona": "member_a",
+      "startedAtOffsetMs": 320,
+      "endedAtOffsetMs": 335,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"walletId\":\"w-1\",\"balance\":-100}"
+    },
+    {
+      "id": "serial_1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_1",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 420,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"txId\":\"tx-serial-1\",\"debited\":100,\"remaining\":0}"
+    },
+    {
+      "id": "serial_2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "serial_mutation_2",
+      "method": "POST",
+      "pathAndQuery": "/api/wallet/redeem",
+      "persona": "member_a",
+      "requestJson": {
+        "amount": 100
+      },
+      "startedAtOffsetMs": 450,
+      "endedAtOffsetMs": 470,
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"insufficient_funds\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "race",
+      "exchangeIds": [
+        "burst_1",
+        "burst_2"
+      ],
+      "expectAllSuccess": true,
+      "beforeExchangeId": "baseline_bal",
+      "afterExchangeId": "post_bal",
+      "serialExchangeIds": [
+        "serial_1",
+        "serial_2"
+      ],
+      "balanceField": "balance",
+      "unitDebit": 100
+    }
+  ],
+  "source": "independent_review"
+}
