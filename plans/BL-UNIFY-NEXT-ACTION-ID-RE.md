@@ -6,12 +6,12 @@ Bitter-lesson kernel cleanup (`bl-w6-k3`, R3-05 `--allow-kernel --kernel-review`
 
 Four sites hand-maintained four Next.js Server Action id grammars:
 
-| Site                                     | Old grammar              | Drift                                   |
-| ---------------------------------------- | ------------------------ | --------------------------------------- |
-| `protocol/codecs/next-action.ts` header  | `[0-9a-z_-]{1,128}`      | minted non-hex keys egress rejects      |
-| `protocol/codecs/next-action.ts` no-JS   | `$ACTION_ID_` + hex{8,128} | minted short-hex keys egress rejects  |
-| `protocol/wire-target.ts`                | hex{40} \| hex{42}       | (the egress truth)                      |
-| `engine/probing-helpers.ts`              | hex{40,42}               | admitted 41-hex ids egress rejects      |
+| Site                                    | Old grammar                | Drift                                |
+| --------------------------------------- | -------------------------- | ------------------------------------ |
+| `protocol/codecs/next-action.ts` header | `[0-9a-z_-]{1,128}`        | minted non-hex keys egress rejects   |
+| `protocol/codecs/next-action.ts` no-JS  | `$ACTION_ID_` + hex{8,128} | minted short-hex keys egress rejects |
+| `protocol/wire-target.ts`               | hex{40} \| hex{42}         | (the egress truth)                   |
+| `engine/probing-helpers.ts`             | hex{40,42}                 | admitted 41-hex ids egress rejects   |
 
 ## Change
 
