@@ -263,12 +263,12 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
       ])
     }
 
-    test('vulnerable twin: anonymous upload + credential-free 401 on a nested GET sub-route -> CONFIRMED', () => {
+    // BL-DELETE-PUBLIC-INTAKE-SEGMENTS: an anonymous upload beside a guarded nested GET is structurally the public
+    // form submit beside a private entries read; without route wording only a same-verb sibling is a premise.
+    test('anonymous upload + auth-dependent 401 on a nested GET sub-route -> REJECTED (no premise)', () => {
       const v = onRoute(UPLOAD, nestedGuard())
-      assert.equal(v.confirmed, true, v.reason)
-      assert.equal(v.vulnClass, 'missing_authentication')
-      assert.equal(v.evidence?.siblingGuardExchangeId, 'ex-guard')
-      assert.equal(v.evidence?.siblingGuardStatus, 401)
+      assert.equal(v.confirmed, false, v.reason)
+      assert.equal(v.evidence?.rejectedBy, 'missing_non_public_premise')
     })
 
     test('clean twin: anonymous upload denied 401 -> REJECTED on probe denial', () => {
@@ -283,12 +283,13 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
       assert.equal(v.evidence?.rejectedBy, 'missing_non_public_premise')
     })
 
-    test('a public intake route never borrows a cross-verb / nested guard', () => {
+    test('no route, whatever its segment names, borrows a cross-verb / nested guard', () => {
       const guardAt = (pathAndQuery: string) => nestedGuard({ pathAndQuery })
       for (const [route, guarded] of [
         ['/api/forms/submit', '/api/forms/entries/1'],
         ['/api/files/contact-upload', '/api/files/envelope/1/item/1'],
         ['/api/acme/webhooks/stripe', '/api/acme/webhooks/stripe/deliveries/1'],
+        ['/api/zq/qx', '/api/zq/entries/1'],
       ] as const) {
         const v = onRoute(route, guardAt(guarded))
         assert.equal(v.confirmed, false, route)
@@ -317,7 +318,7 @@ describe('missing_authentication receipt (CWE-306 auth-state differential)', () 
       }
     })
 
-    test('the nested guard must be deeper, in-namespace, denied, credential-free and same-origin', () => {
+    test('a cross-verb guard is no premise at any depth, in or out of namespace', () => {
       const cases: Array<[string, Ex]> = [
         ['cross-verb sibling at the same depth', nestedGuard({ pathAndQuery: SIBLING })],
         ['outside the parent namespace', nestedGuard({ pathAndQuery: '/api/other/envelope/1' })],

@@ -167,6 +167,7 @@
     "missing-auth-accept-negotiated-login-bounce-fp",
     "missing-auth-body-dispatch-logout-bounce-fp",
     "missing-auth-header-dispatch-logout-bounce-fp",
+    "missing-auth-neutral-nested-read-guard-fp",
     "missing-auth-query-dispatch-logout-bounce-fp",
     "missing-auth-shared-dispatch-header-witness-bounce-fp",
     "missing-auth-sibling-403-blocks-authenticated-too-fp",

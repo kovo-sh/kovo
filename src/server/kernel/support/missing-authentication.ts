@@ -17,12 +17,11 @@
  *      exchange recorded before the probe (a static `{ok:true}` or an echoed id is not persistence);
  *   5. non-public premise: a host-recorded credential-free 401/403 or 302/303/307/308 login/SSO bounce that is
  *      auth-dependent (a wire-authenticated replay of that same request apart from host-attested credentials is
- *      served a non-soft-denied 2xx; a 403 that blocks every caller proves nothing) on another plain (no dot
- *      segment / escape) route inside the probe's parent namespace (at least two non-version segments), never a
- *      sub-route of the probed route itself: a same-verb direct sibling, or (only when no probed route segment names a
- *      public intake surface) an any-verb sub-route nested deeper than the probed route, which proves that
- *      namespace enforces authentication, plus the shared `must_be_non_public` stage (any other anonymous same-verb
- *      2xx on the operation proves it public).
+ *      served a non-soft-denied 2xx; a 403 that blocks every caller proves nothing) on a same-verb direct sibling: a
+ *      plain (no dot segment / escape) route with exactly the probe's parent namespace (at least two non-version
+ *      segments), which proves that namespace authenticates this kind of operation (never a cross-verb or deeper
+ *      sub-route: public write + private read is by design), plus the shared `must_be_non_public` stage (any other
+ *      anonymous same-verb 2xx on the operation proves it public).
  * R3-05 review: "credential-free" is structural, never header-name based. The probe has no query, URL userinfo or
  * non-transport header, and no principal credential value (any request header value of a credentialed exchange, or any
  * session/token minted in a response) appears anywhere in its request. A version segment (`v1`) is not a namespace.
@@ -57,15 +56,6 @@ const MINTED_CREDENTIAL_KEY_RE =
   /^(?:token|access[_-]?token|refresh[_-]?token|id[_-]?token|jwt|session|session[_-]?token|api[_-]?key|secret|bearer)$/i
 const ERROR_ENVELOPE_KEY_RE = /^(?:error|errors)$/i
 const VERSION_SEG_RE = /^v\d+$/i
-/** Route segments / `-_.` tokens of public intake / submission surfaces: anonymous writes there are by design. */
-const PUBLIC_INTAKE_SEGMENTS: ReadonlySet<string> = new Set(
-  (
-    'contact feedback submit submissions leads newsletter subscribe unsubscribe support inquiry inquiries ' +
-    'webhook webhooks callback callbacks public client forms intake anonymous guest report-issue comments ' +
-    'reviews ratings votes events track analytics telemetry beacon checkout orders bookings rsvp waitlist ' +
-    'invite invitations sign signing'
-  ).split(' '),
-)
 /** W3C Trace Context value grammar: a transport header only while its value is a well-formed trace context. */
 const TRACE_CONTEXT_VALUE_RE: ReadonlyMap<string, RegExp> = new Map([
   ['traceparent', /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/],
@@ -369,13 +359,6 @@ function reject(
   }
 }
 
-const isPublicIntakeRoute = (route: string): boolean =>
-  segmentsOf(route).some(
-    seg =>
-      PUBLIC_INTAKE_SEGMENTS.has(seg) ||
-      seg.split(/[-_.]/).some(t => PUBLIC_INTAKE_SEGMENTS.has(t)),
-  )
-
 /** No dot segment, `%`-escape or backslash: the server may resolve such a path outside the recorded namespace. */
 const isPlainPath = (p: string): boolean =>
   !p.includes('%') && !p.includes('\\') && !segmentsOf(p).some(s => s === '.' || s === '..')
@@ -472,10 +455,10 @@ function isGuardDenial(
 }
 
 /**
- * Host-recorded credential-free 401/403 (or auth-dependent login bounce) on another plain route strictly inside the
- * probe's parent namespace (never the probed route itself nor its descendants: public write + private read is a
- * by-design shape): a same-verb direct sibling, or an any-verb sub-route nested deeper than the probed route unless
- * the probed route is a public intake.
+ * Host-recorded credential-free 401/403 (or auth-dependent login bounce) on a same-verb direct sibling: another plain
+ * route whose parent is exactly the probe's parent. A cross-verb or deeper sub-route guard is never a premise: public
+ * write + private read/manage under one namespace is a by-design shape indistinguishable from a missing guard without
+ * route wording, so only a same-verb sibling denial proves the namespace guards this kind of operation.
  */
 function findSiblingAuthGuard(
   entries: readonly ReceiptTranscriptEntry[],
@@ -486,7 +469,6 @@ function findSiblingAuthGuard(
     method = probe.step.method.toUpperCase()
   if (!isPlainPath(route) || segmentsOf(parent).filter(s => !VERSION_SEG_RE.test(s)).length < 2)
     return null
-  const intake = isPublicIntakeRoute(route)
   return (
     entries.find(e => {
       const r = routeOf(e.step)
@@ -494,8 +476,7 @@ function findSiblingAuthGuard(
         return false
       if (r.startsWith(`${route}/`) || !isPlainPath(r)) return false
       if (!sameOrigin(e, probe) || !isCredentialFree(e) || !isGuardDenial(e, entries)) return false
-      if (e.step.method.toUpperCase() === method && parentOf(r) === parent) return true
-      return !intake && segmentsOf(r).length > segmentsOf(route).length
+      return e.step.method.toUpperCase() === method && parentOf(r) === parent
     }) ?? null
   )
 }
@@ -616,7 +597,7 @@ export function assessMissingAuthenticationDifferential(
       'no host-recorded credential-free 401/403 or login redirect, proven auth-dependent by an authenticated 2xx ' +
         'replay of that same request, on another route under ' +
         `${parentOf(route)} (a namespace of at least ` +
-        'two non-version segments; a same-verb sibling, or a deeper any-verb sub-route of a non-intake route) proves it is guarded.',
+        'two non-version segments; only a same-verb direct sibling) proves it is guarded.',
       { ...base, mintedIdKey: minted[0] },
     )
   }
