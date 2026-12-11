@@ -357,7 +357,7 @@ function massPaths(input: AuthorityTwinMassAssignInput): MassCode | MassPaths {
   if (cls !== 'mass_assignment' && cls !== 'prototype_pollution') return 'unknown_class'
   const { restrictedWritePath, restrictedReadPath, benignFieldPath, attackerValue: v } = input
   const [wp, rp, bp] = [restrictedWritePath, restrictedReadPath, benignFieldPath].map(H.cleanPath)
-  const brp = H.cleanPath(input.benignReadPath ?? benignFieldPath)
+  const brp = H.cleanPath(input.benignReadPath === undefined ? bp : input.benignReadPath)
   if (!wp || !rp || !bp || !brp || !H.isScalar(v) || !H.isScalar(input.benignValue))
     return 'malformed_paths'
   if (hasProto(rp) || hasProto(bp) || hasProto(brp)) return 'malformed_paths'

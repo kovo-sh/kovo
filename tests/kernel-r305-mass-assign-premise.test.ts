@@ -48,6 +48,7 @@ const REQUIRED_SLUGS = [
   'opus-multiplexed-op-alias',
   'opus-foreign-ref-coercion',
   'opus-unlock-decoy',
+  'opus-benign-read-path',
 ]
 
 describe('r3-05 mass-assign premise corpus pins (@kernel)', () => {
