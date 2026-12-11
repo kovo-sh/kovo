@@ -313,6 +313,9 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
   return pairs.length > 0 ? `${cleanP}?${pairs.map(([k, v]) => `${k}=${v}`).join('&')}` : cleanP
 }
 
+/** State-slice fingerprint for baseline bracketing (default: whole readback body). */
+type ReadbackStateFp = (e: HydratableEntry) => string | null
+const wholeStateFp: ReadbackStateFp = e => readbackStateFingerprint(e.step.json, e.step.body)
 /**
  * R3-05 N1 / C1 (sole implementation, re-exported by state-witness): `rb`'s state fingerprint plus those of every
  * earlier (pre-`target`, else pre-`rb`) same-origin/route/method/actor 2xx baseline read; null when `rb` has no
@@ -322,8 +325,9 @@ export function preProbeBaselineFingerprints(
   rb: HydratableEntry,
   target: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
+  fp: ReadbackStateFp = wholeStateFp,
 ): { rbFp: string; baselines: Array<string | null> } | null {
-  const rbFp = readbackStateFingerprint(rb.step.json, rb.step.body)
+  const rbFp = fp(rb)
   const rbRoute = canonicalReadbackRouteKey(rb)
   if (!rbFp || !rbRoute) return null
   const rbMeth = rb.step.method.toUpperCase(),
@@ -349,7 +353,7 @@ export function preProbeBaselineFingerprints(
       canonicalReadbackRouteKey(pre) === rbRoute &&
       normKey(guardActorOf(pre)) === rbActor
     ) {
-      baselines.push(readbackStateFingerprint(pre.step.json, pre.step.body))
+      baselines.push(fp(pre))
     }
   }
   return { rbFp, baselines }
@@ -362,9 +366,32 @@ export function hasBracketingBaselineDelta(
   rb: HydratableEntry,
   target: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
+  fp?: ReadbackStateFp,
 ): boolean {
-  const b = preProbeBaselineFingerprints(rb, target, entriesById)
+  const b = preProbeBaselineFingerprints(rb, target, entriesById, fp)
   return Boolean(b && b.baselines.some(fp => fp !== null) && !b.baselines.includes(b.rbFp))
+}
+/**
+ * BH38 (sole readback-persistence predicate): `rb` proves `target` persisted only as a strictly later 2xx read bound
+ * to `target` that brackets a pre-probe baseline delta (of `fp`'s state slice). Presence alone or an absent baseline
+ * is no delta (fail closed).
+ */
+export function isBoundReadbackDelta(
+  rb: HydratableEntry,
+  target: HydratableEntry | undefined,
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+  fp?: ReadbackStateFp,
+): boolean {
+  if (!target || rb.exchangeId === target.exchangeId || !isOk(rb.step.status)) return false
+  const rTs = rb.timestampMs,
+    tTs = target.timestampMs
+  return (
+    isFiniteTs(rTs) &&
+    isFiniteTs(tTs) &&
+    (rTs > tTs || (rTs === tTs && (target.seq ?? Infinity) < (rb.seq ?? -Infinity))) &&
+    isReadbackBoundToTarget(rb, target) &&
+    hasBracketingBaselineDelta(rb, target, entriesById, fp)
+  )
 }
 
 /**
