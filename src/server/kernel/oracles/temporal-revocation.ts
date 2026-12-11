@@ -13,6 +13,7 @@
  *   - BH6-C23: a `password_reset` event is issued by `base.principal`; every caller-labelled `logout` / `token_revoke` /
  *     `password_reset` also needs a host-witnessed revocation EFFECT: the same binding read 2xx on another surface before the
  *     event and is refused 401 there after it (403 = resource authz). An unrelated 2xx POST can never pose as the revocation.
+ *   - BH52: that 401 is observed before the replay, so a later real revocation never stands in for the labelled event.
  */
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
@@ -84,11 +85,13 @@ const leafKey = (l: WireLeaf): string => `${l.path}\u0000${l.value.trim()}`
 const acknowledgedStatus = (ex: WitnessedWireExchange): boolean =>
   ex.status !== null && ex.status >= 200 && ex.status <= 399
 
-/** Same binding read 2xx on another related-origin surface before `rev`, refused 401 (never a resource-authz 403) after. */
+/** Same binding read 2xx on another related-origin surface before `rev`, refused 401 (never a resource-authz 403) after
+ * it and before the replay. */
 function revocationEffectWitnessed(
   e: RevocationEffectControl,
   base: WitnessedWireExchange,
   rev: WitnessedWireExchange,
+  replay: WitnessedWireExchange,
   revoked: string,
 ): boolean {
   const bound = (x: WitnessedWireExchange): boolean =>
@@ -99,6 +102,7 @@ function revocationEffectWitnessed(
   return (
     e.before.seq < rev.seq &&
     rev.seq < e.after.seq &&
+    e.after.seq < replay.seq &&
     bound(e.before) &&
     bound(e.after) &&
     exchangeSurface(e.before) === exchangeSurface(e.after) &&
@@ -233,7 +237,7 @@ export function evaluateTemporalRevocation(
       'the revocation must be issued by the replayed principal',
     )
   }
-  if (!(effect && revocationEffectWitnessed(effect, base, rev, revoked))) {
+  if (!(effect && revocationEffectWitnessed(effect, base, rev, replay, revoked))) {
     return reject(
       'revocation_effect_unwitnessed',
       'a caller-labelled logout / token revoke / password reset needs a witnessed effect',

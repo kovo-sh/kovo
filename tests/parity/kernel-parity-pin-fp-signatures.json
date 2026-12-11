@@ -661,7 +661,8 @@
     "r305-c23-fp-revocation-scoped-403-effect-decoy",
     "r305-fp02-calculator-json-escaped-whitespace",
     "r305-c23-fp-next-action-nojs-ambiguous-action-id",
-    "c13-fp-compute-query-bh55-cross-op-control"
+    "c13-fp-compute-query-bh55-cross-op-control",
+    "c23-fp-revocation-effect-after-replay"
   ],
   "proof_receipt/oob:oracle_disagreement": [
     "c10-fp-abuse-oob-cross-run-oob-token",
@@ -869,6 +870,7 @@
     "bh44-review-refused-write-before-own-write-readback-fp",
     "bh50-gql-readback-other-operation-baseline-fp",
     "bh50-gql-zero-delta-reworded-baseline-fp",
+    "bh52-spu-graphql-self-minted-key-other-op-control-fp",
     "bh54-review-role-mint-jsonrpc-foreign-method-control-fp",
     "bh54-role-mint-graphql-foreign-operation-control-fp",
     "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
@@ -953,6 +955,10 @@
     "r305-bh37-gql-aliased-denied-control-other-op-readback-fp",
     "r305-bh37-gql-multiop-selected-other-op-denied-control-fp",
     "r305-bh37-gql-typename-opname-impersonation-control-fp",
+    "r305-bh52-review2-spu-graphql-synthetic-control-other-op-clean-denial-fp",
+    "r305-bh52-review3-spu-server-action-mint-path-other-action-denial-fp",
+    "r305-bh52-spu-graphql-operation-name-selected-control-fp",
+    "r305-bh52-spu-jsonrpc-mint-path-other-method-denial-fp",
     "r305-bh9-flight-dangling-root-get-readback-fp",
     "r305-bl-k2-echoed-request-tenant-self-mint-fp",
     "r305-bl-k2-stored-attacker-value-tenant-self-mint-fp",
