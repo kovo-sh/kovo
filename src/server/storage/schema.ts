@@ -105,6 +105,8 @@ export const runs = sqliteTable('runs', {
   goal: text('goal').notNull(),
   goalRevision: integer('goal_revision').notNull(),
   scopeRevision: integer('scope_revision').notNull(),
+  // Run-ownership epoch: bumped by the `runs_session_epoch_revoke` trigger (`run-session-ownership.ts`).
+  sessionEpoch: integer('session_epoch').default(0).notNull(),
   coordinatorId: text('coordinator_id').notNull(),
   phase: text('phase').$type<Phase>().notNull(),
   status: text('status').$type<RunStatus>().notNull(),

@@ -9,6 +9,7 @@ import { initCapabilityLedgerSchema } from '../capability-ledger.ts'
 import { FindingCodec } from '../core/dedup/finding-codec.ts'
 import { CORE_SCHEMA_MIGRATION, VERIFICATION_LEADS_DDL } from './store-facade-migrations-core.ts'
 import { STORE_MIGRATIONS_V2_TO_V5 } from './store-facade-migrations-early.ts'
+import { installRunSessionEpoch } from './store-run-session-epoch.ts'
 import { installPromotedFindingSyncTriggers } from './store-facade-schema.ts'
 import type { MigrationContext, MigrationStep } from './store-session.ts'
 
@@ -317,13 +318,14 @@ const RUN_ALLOW_WEB_SEARCH_MIGRATION: MigrationStep = {
 }
 
 /**
- * Additive, idempotent tables (`CREATE ... IF NOT EXISTS`) that every store open re-applies after the ordered steps,
- * so data dirs already stamped at the current `user_version` gain them without a version bump.
+ * Additive, idempotent tables / columns / triggers (`IF NOT EXISTS`) that every store open re-applies after the ordered
+ * steps, so data dirs already stamped at the current `user_version` gain them without a version bump.
  */
 export function applyAdditiveStoreTables(
-  ctx: Pick<MigrationContext, 'client' | 'tableExists'>,
+  ctx: Pick<MigrationContext, 'client' | 'tableExists' | 'ensureColumn'>,
 ): void {
   if (ctx.tableExists('runs')) ctx.client.exec(VERIFICATION_LEADS_DDL)
+  installRunSessionEpoch(ctx)
 }
 
 /**
