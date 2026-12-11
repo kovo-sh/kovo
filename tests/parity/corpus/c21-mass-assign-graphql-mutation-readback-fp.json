@@ -390,7 +390,8 @@
           "schemaRef": "#/components/schemas/Input",
           "file": "openapi.yaml",
           "line": 7
-        }
+        },
+        "transcript": []
       }
     }
   ]

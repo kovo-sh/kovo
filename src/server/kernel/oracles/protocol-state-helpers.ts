@@ -414,6 +414,66 @@ export function assessArmCustody<K extends string>(
   return out
 }
 
+const DENIAL_KINDS: ReadonlySet<string> = new Set(['unauthenticated', 'forbidden', 'refused'])
+/** Enforcement: 401/403/4xx refusal or 2xx structured failure (never 404, 5xx, throttle). */
+export const isExplicitDenial = (ex: ProtocolExchange): boolean => {
+  const kind = foldStatus(ex.status).kind
+  return !isAccepted(ex) && (DENIAL_KINDS.has(kind) || kind === 'ok')
+}
+
+type Span = ProtocolExchange & { readonly startedAtMs: number; readonly endedAtMs: number }
+const span = (x: Arm): x is Span =>
+  !!x && finite(x.startedAtMs) && finite(x.endedAtMs) && x.endedAtMs >= x.startedAtMs
+const MT = 'missing_transcript'
+/**
+ * Host-complete transcript window veto (shared by every readback-custody oracle): the first uncited state-changing
+ * exchange with seq strictly between the boundary arms `s` / `e`, or whose host wall-clock span overlaps the span of
+ * EVERY cited arm in `[s.seq, e.seq]` (seq is completion-ordered, so a concurrent write can straddle the window and a
+ * cited arm can start before `s`), else `null`. `'missing_transcript'` (fail closed) on an absent transcript, a
+ * malformed / duplicate-id / duplicate-seq entry, an entry aliasing a cited arm's id or seq, or, when `timed`, missing
+ * host timing on an in-window cited arm or on an out-of-window uncited mutation.
+ */
+export function windowMutation(
+  transcript: unknown,
+  cited: readonly Arm[],
+  s: ProtocolExchange,
+  e: ProtocolExchange,
+  timed: boolean,
+): ProtocolExchange | typeof MT | null {
+  if (!Array.isArray(transcript)) return MT
+  const arms = cited.filter((x): x is ProtocolExchange => !!x)
+  const key = (x: ProtocolExchange) => `${cleanStr(x.exchangeId)}\u0001${x.seq}`
+  const keys = new Set(arms.map(key))
+  const owned = new Set<unknown>(arms.flatMap(x => [cleanStr(x.exchangeId), x.seq]))
+  const inWin = arms.filter(x => x.seq >= s.seq && x.seq <= e.seq)
+  const lo = inWin.every(span) ? Math.min(...inWin.map(x => x.startedAtMs as number)) : NaN
+  const hi = inWin.every(span) ? Math.max(...inWin.map(x => x.endedAtMs as number)) : NaN
+  const seen = new Set<unknown>()
+  for (const ex of transcript as readonly Arm[]) {
+    const t = targetOf(ex)
+    if (!ex || !t) return MT
+    const id = cleanStr(ex.exchangeId)
+    if (seen.has(id) || seen.has(ex.seq)) return MT
+    seen.add(id).add(ex.seq)
+    if (keys.has(key(ex))) continue
+    if (owned.has(id) || owned.has(ex.seq)) return MT
+    if (!isMutating(t)) continue
+    if (ex.seq > s.seq && ex.seq < e.seq) return ex
+    if (!span(ex) || !span(s) || !span(e) || !finite(lo) || !finite(hi)) {
+      if (timed) return MT
+      continue
+    }
+    if (ex.endedAtMs > lo && ex.startedAtMs < hi) return ex
+  }
+  return null
+}
+/** Relays a non-null `windowMutation` result through an oracle's fail table. */
+export const midFail = (
+  fail: Fail<'missing_transcript' | 'intervening_mutation'>,
+  m: ProtocolExchange | 'missing_transcript',
+): ProtocolStateVerdict =>
+  m === 'missing_transcript' ? fail(m) : fail('intervening_mutation', { intervening: m.exchangeId })
+
 // Serial-twin race primitives
 
 export interface RaceBatch {
