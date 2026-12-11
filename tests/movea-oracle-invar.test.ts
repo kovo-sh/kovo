@@ -242,7 +242,11 @@ describe('R2-C-5: markup / client-script oracle', () => {
       probeNonces: [nonce],
       steps: [
         makeStep({ id: 'c1', arm: 'control', route: '/search', pathAndQuery: '/search?q=benign', status: 200, responseHeaders: { 'content-type': 'text/html; charset=utf-8' }, body: '<html><body><p>benign</p></body></html>' }),
-        makeStep({ id: 'p1', arm: 'probe', route: '/search', pathAndQuery: `/search?q=${nonce}`, status: 200, responseHeaders: { 'content-type': 'text/html; charset=utf-8' }, body: `<html><body><img src=x onerror="report('${nonce}')"></body></html>` }),
+        makeStep({
+          id: 'p1', arm: 'probe', route: '/search', pathAndQuery: `/search?q=${nonce}`, status: 200,
+          responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+          body: `<html><body><img src=x onerror="report(${nonce})"></body></html>`,
+        }),
       ],
     })
     assert.equal(reflected.satisfied, true, reflected.reason)
@@ -256,11 +260,36 @@ describe('R2-C-5: markup / client-script oracle', () => {
       probeNonces: [nonce],
       steps: [
         makeStep({ id: 'c1', arm: 'control', method: 'GET', route: '/notes', pathAndQuery: '/notes', status: 200, responseHeaders: { 'content-type': 'text/html' }, body: '<html><body>empty</body></html>' }),
-        makeStep({ id: 'w1', arm: 'probe', method: 'POST', route: '/notes', pathAndQuery: '/notes', status: 201, requestJson: { body: `marker ${nonce}` }, json: { ok: true } }),
-        makeStep({ id: 'r1', arm: 'probe', method: 'GET', route: '/notes', pathAndQuery: '/notes', status: 200, responseHeaders: { 'content-type': 'text/html' }, body: `<html><body><script>var note="${nonce}";</script></body></html>` }),
+        makeStep({
+          id: 'w1', arm: 'probe', method: 'POST', route: '/notes', pathAndQuery: '/notes', status: 201,
+          requestJson: { body: `";${nonce}();//` }, json: { ok: true },
+        }),
+        makeStep({
+          id: 'r1', arm: 'probe', method: 'GET', route: '/notes', pathAndQuery: '/notes', status: 200,
+          responseHeaders: { 'content-type': 'text/html' },
+          body: `<html><body><script>var note="";${nonce}();//";</script></body></html>`,
+        }),
       ],
     })
     assert.equal(stored.satisfied, true, stored.reason)
+    // BH73: the same stored nonce kept inside its JS string literal (safely escaped) never confirms.
+    const storedString = assessMarkupImpact({
+      impactClass: 'markup',
+      probeNonces: [nonce],
+      steps: [
+        makeStep({ id: 'c1', arm: 'control', method: 'GET', route: '/notes', pathAndQuery: '/notes', status: 200, body: '<p>empty</p>' }),
+        makeStep({
+          id: 'w1', arm: 'probe', method: 'POST', route: '/notes', pathAndQuery: '/notes', status: 201,
+          requestJson: { body: `marker ${nonce}` }, json: { ok: true },
+        }),
+        makeStep({
+          id: 'r1', arm: 'probe', method: 'GET', route: '/notes', pathAndQuery: '/notes', status: 200,
+          responseHeaders: { 'content-type': 'text/html' },
+          body: `<html><body><script>var note="${nonce}";</script></body></html>`,
+        }),
+      ],
+    })
+    assert.equal(storedString.satisfied, false, storedString.reason)
   })
 })
 

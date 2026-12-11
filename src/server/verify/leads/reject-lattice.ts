@@ -259,6 +259,15 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   archive_uploaded_echo: I,
   archive_control_invalid_zip: F,
   archive_self_download: F,
+  // BH71 header_contract open_redirect: the round transcript is not host evidence holding both arms (never a lead);
+  // a control on another object address, or a round holding any exchange besides the two arms, is re-sendable in a
+  // fresh round (never evidence the target is safe).
+  redirect_transcript_missing_arms: I,
+  redirect_transcript_unwitnessed: I,
+  redirect_control_object_mismatch: F,
+  redirect_round_exchange_outside_arms: F,
+  redirect_canary_scan_budget_exceeded: F,
+  redirect_control_before_variant: F,
 })
 
 /** Host (non-kernel) stage codes -> class; any `preflight_*` code is glue as well. Every key here and in

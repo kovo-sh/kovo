@@ -336,10 +336,10 @@ describe('header_contract settlement (evaluateHeaderContract)', () => {
 
     const buildScript = (prefix: string) => `
       const canary = kovo.mint('redirectCanary')
-      await kovo.get('anonymous', '${prefix}/go?next=%2Fhome', { role: 'control' })
       await kovo.get('anonymous', '${prefix}/go?next=' + encodeURIComponent(canary + '/landing'), {
         role: 'variant',
       })
+      await kovo.get('anonymous', '${prefix}/go?next=%2Fhome', { role: 'control' })
     `
 
     const vuln = await rt.kernel.runProofScript({

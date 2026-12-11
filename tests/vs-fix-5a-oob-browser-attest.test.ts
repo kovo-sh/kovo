@@ -62,6 +62,8 @@ function scriptedBroker(hitAtMs: Readonly<Record<string, number>>, t0: number): 
     issueInertToken: () => ({ token: 'unused', url: 'https://unused.invalid/' }),
     imdsBaseUrl: () => null,
     issueImdsCarrierSentinel: () => null,
+    issueInternalSentinel: () => null,
+    addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: null }),
   }
 }
 

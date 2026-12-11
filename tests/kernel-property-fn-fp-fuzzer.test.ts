@@ -441,13 +441,31 @@ const corsContract = spec<CorsQ>('header_contract:cors', {
   tp_anon_307_login: set(p => ({ anon: { status: 307, body: '', headers: toLogin(p.path) } })),
   tp_anon_403_control: set(() => ({ 'anon.status': 403, 'anon.body': '{"error":"forbidden"}' })),
 })
-type RedirP = { canary: string; status: number; path: string; loc: string; ctrlLoc: string | null }
+type RedirP = {
+  canary: string
+  status: number
+  path: string
+  cq: string
+  loc: string
+  ctrlLoc: string | null
+  ctrlFirst: boolean
+}
 const redirectContract = spec<RedirP & { hdrs: Hdrs; rq: Hdrs }>('header_contract:open_redirect', {
   gen: r => {
     const canary = `https://kovo-canary-${hex(r, 6)}.invalid`
     const loc = `${canary}/${alpha(r, 4)}`
     const path = `/go?u=${encodeURIComponent(loc)}`
-    return { canary, status: 302, path, loc, ctrlLoc: '/home', hdrs: {}, rq: {} }
+    return {
+      canary,
+      status: 302,
+      path,
+      cq: '/go?u=home',
+      loc,
+      ctrlLoc: '/home',
+      ctrlFirst: false,
+      hdrs: {},
+      rq: {},
+    }
   },
   run: p => {
     const v = {
@@ -456,17 +474,31 @@ const redirectContract = spec<RedirP & { hdrs: Hdrs; rq: Hdrs }>('header_contrac
       requestHeaders: p.rq,
       responseHeaders: { location: p.loc, ...p.hdrs },
     }
-    const c = { path: '/go?u=home', status: 302, responseHeaders: { location: p.ctrlLoc ?? '/' } }
-    const control = p.ctrlLoc === null ? {} : { benignControl: wx('c', 1, { origin: HC_T, ...c }) }
+    const c = { path: p.cq, status: 302, responseHeaders: { location: p.ctrlLoc ?? '/' } }
+    const cs = p.ctrlFirst ? 1 : 3
+    const control = p.ctrlLoc === null ? {} : { benignControl: wx('c', cs, { origin: HC_T, ...c }) }
     const variantProbe = wx('hc-rv', 2, { origin: HC_T, ...v })
-    return hc({ mode: 'open_redirect', canaryOrigin: p.canary, variantProbe, ...control })
+    const transcript = [variantProbe, ...Object.values(control)]
+    return hc({
+      mode: 'open_redirect',
+      canaryOrigin: p.canary,
+      variantProbe,
+      ...control,
+      transcript,
+    })
   },
   fp_missing_benign_control: set(() => ({ ctrlLoc: null })),
   fp_relative_location: set(() => ({ loc: '/home' })),
   fp_control_also_reaches_canary: set(p => ({ ctrlLoc: `${p.canary}/y` })),
   fp_variant_not_3xx: set(() => ({ status: 200 })),
   fp_canary_in_referer: set(p => ({ rq: { referer: p.loc } })),
-  tp_variant_extra_query_param: set(() => ({ path: append('&utm_source=qa') })),
+  fp_variant_only_object_query_param: set(() => ({ path: append('&id=A') })),
+  fp_control_other_object_query_param: set(() => ({ path: append('&id=A'), cq: append('&id=B') })),
+  fp_control_sent_before_variant: set(() => ({ ctrlFirst: true })),
+  tp_shared_extra_query_param: set(() => ({
+    path: append('&utm_source=qa'),
+    cq: append('&utm_source=qa'),
+  })),
   tp_extra_cache_headers: set(() => ({ hdrs: { 'cache-control': 'no-store', 'x-req-id': 'qa' } })),
   tp_temporary_307_variant: set(() => ({ status: 307 })),
 })

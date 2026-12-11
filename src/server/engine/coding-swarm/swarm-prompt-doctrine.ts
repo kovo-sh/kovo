@@ -209,18 +209,27 @@ const BOARD_VISIBILITY_LINE =
   'spawns); kovo-board note reaches the Root only.'
 
 /**
+ * Live-session discovery doctrine (opening tail, never the static head: the head SHA pins stay put): one blind
+ * settings write can alter the target state every sibling worker is probing.
+ */
+const BLIND_SETTINGS_WRITE_LINE =
+  'While discovering or mapping the surface, never send blind empty-body ({}) POST / PUT / PATCH requests to ' +
+  'global settings, configuration or admin endpoints: one shared toggle can switch off surface for every worker.'
+
+/**
  * The opening user turn's closing line per session kind (an audit child has no target egress: no kovo-run). The Root
  * opens by slicing the shared plane pointers into disjoint areas and fanning them out in one turn.
  */
 const LIVE_OPENING_TAIL =
   'Orient from your brief and the run-shared plane, probe live with kovo-run, post brief claims/discoveries with ' +
   'kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads ' +
-  `are exhausted. ${BOARD_VISIBILITY_LINE}`
+  `are exhausted. ${BOARD_VISIBILITY_LINE} ${BLIND_SETTINGS_WRITE_LINE}`
 const ROOT_OPENING_TAIL =
   'Slice the target from your brief and the shared plane pointers (/kovo-shared/repo-tree.md, ' +
   '/kovo-shared/repo-files.txt, /kovo-shared/surface/, observed-surface.jsonl) into disjoint areas and fan them ' +
   'out now with several spawn_worker calls in one turn; collect reports with wait_for_workers, refill idle slots, ' +
-  'prove what workers surface with kovo-run --prove, and call finish_scan only when high-value leads are exhausted.'
+  'prove what workers surface with kovo-run --prove, and call finish_scan only when high-value leads are exhausted. ' +
+  BLIND_SETTINGS_WRITE_LINE
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root: ROOT_OPENING_TAIL,
   child_audit:

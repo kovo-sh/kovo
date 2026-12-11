@@ -30,6 +30,7 @@
     "src/server/kernel/invariants/crypto-forgery.ts",
     "src/server/kernel/invariants/impact-step-binding.ts",
     "src/server/kernel/invariants/index.ts",
+    "src/server/kernel/invariants/markup-exec-context.ts",
     "src/server/kernel/invariants/readback-record-binding.ts",
     "src/server/kernel/invariants/state-witness.ts",
     "src/server/kernel/invariants/victim-setup-idor.ts",
@@ -789,6 +790,18 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/invariants/markup-exec-context.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {

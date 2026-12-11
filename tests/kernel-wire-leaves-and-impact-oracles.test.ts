@@ -519,22 +519,89 @@ const reseal = (
 
 describe('header contract oracle edge cases', () => {
   it('protocol-relative and backslash Locations resolve like a browser; non-http schemes reject', () => {
-    const run = (loc: string) =>
-      evaluateHeaderContract({
+    const run = (loc: string) => {
+      const variantProbe = xch(
+        'v',
+        1,
+        `/go?u=${encodeURIComponent('//kovo-canary-7f3a9c.invalid')}`,
+        307,
+        { responseHeaders: { location: loc } },
+      )
+      const benignControl = xch('c', 2, '/go?u=home', 302, {
+        responseHeaders: { location: '/home' },
+      })
+      const transcript = [benignControl, variantProbe]
+      return evaluateHeaderContract({
         mode: 'open_redirect',
         canaryOrigin: C,
-        variantProbe: xch(
-          'v',
-          2,
-          `/go?u=${encodeURIComponent('//kovo-canary-7f3a9c.invalid')}`,
-          307,
-          { responseHeaders: { location: loc } },
-        ),
-        benignControl: xch('c', 1, '/go?u=home', 302, { responseHeaders: { location: '/home' } }),
+        variantProbe,
+        benignControl,
+        transcript,
       })
+    }
     assert.equal(run('//kovo-canary-7f3a9c.invalid/x').confirmed, true)
     assert.equal(run('/\\kovo-canary-7f3a9c.invalid/x').confirmed, true)
     assert.equal(run('javascript:alert(1)').rejectedBy, 'redirect_location_not_canary_origin')
+    // Browsers strip only C0 controls and space: a leading U+00A0 makes the Location a same-origin relative path.
+    assert.equal(
+      run('\u00a0https://kovo-canary-7f3a9c.invalid/x').rejectedBy,
+      'redirect_location_not_canary_origin',
+    )
+  })
+
+  it('malformed or unserializable transcript entries reject without throwing', () => {
+    const variantProbe = xch('v', 1, `/go?u=${encodeURIComponent(`${C}/x`)}`, 302, {
+      responseHeaders: { location: `${C}/x` },
+    })
+    const benignControl = xch('c', 2, '/go?u=home', 302, { responseHeaders: { location: '/home' } })
+    const cyclic: Record<string, unknown> = {}
+    cyclic.self = cyclic
+    const forged = [
+      null,
+      {},
+      { ...variantProbe, requestHeaders: cyclic },
+      { ...variantProbe, requestBody: 1n },
+    ]
+    for (const e of forged) {
+      const out = evaluateHeaderContract({
+        mode: 'open_redirect',
+        canaryOrigin: C,
+        variantProbe,
+        benignControl,
+        transcript: [variantProbe, e as WitnessedWireExchange, benignControl],
+      })
+      assert.equal(out.rejectedBy, 'redirect_transcript_unwitnessed')
+    }
+  })
+
+  it('requests too large to scan in every canary encoding reject fail-closed; small twin confirms', () => {
+    const run = (filler: string) => {
+      const body = (next: string) => JSON.stringify({ next, a: filler })
+      const json = { 'content-type': 'application/json' }
+      const benignControl = xch('c', 2, '/go', 302, {
+        method: 'POST',
+        requestHeaders: json,
+        requestBody: body('/home'),
+        responseHeaders: { location: '/home' },
+      })
+      const variantProbe = xch('v', 1, '/go', 302, {
+        method: 'POST',
+        requestHeaders: json,
+        requestBody: body(`${C}/x`),
+        responseHeaders: { location: `${C}/x` },
+      })
+      const transcript = [benignControl, variantProbe]
+      return evaluateHeaderContract({
+        mode: 'open_redirect',
+        canaryOrigin: C,
+        variantProbe,
+        benignControl,
+        transcript,
+      })
+    }
+    assert.equal(run('ab').confirmed, true)
+    const chained = Buffer.from('%2525252541'.repeat(70_000)).toString('base64')
+    assert.equal(run(chained).rejectedBy, 'redirect_canary_scan_budget_exceeded')
   })
 
   it('repeated ACAO headers and an Origin never sent by the probe reject', () => {

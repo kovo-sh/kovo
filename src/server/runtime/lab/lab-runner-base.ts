@@ -17,7 +17,7 @@ import {
   writeLabProxyTarget,
 } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
-import { createProjectPersona, listProjectPersonas } from '../../boundary/custody/vault.ts'
+import { createLabForwarderPersona, listProjectPersonas } from '../../boundary/custody/vault.ts'
 import type { Store } from '../../store.ts'
 import { withLabExclusiveLease } from './lab-exclusive-lease.ts'
 import { applyUnifiedDiffToDirectory } from './lab-runner-repo-sandbox.ts'
@@ -161,17 +161,20 @@ export abstract class LabRunnerBase {
     for (const p of parsedPersonas) {
       let personaId: string | undefined
       if (params.storage && params.projectId && !existingHandles.has(p.handle)) {
-        const created = createProjectPersona(params.storage, {
-          requestId: randomUUID(),
-          projectId: params.projectId,
-          handle: p.handle,
-          roleLabel: p.roleLabel,
-          originAllowlist: [params.origin],
-          authKind: p.authKind,
-          headerName: p.headerName,
-          secret: p.secret,
-          canaryMarkers: p.canaryMarkers,
-        })
+        const created = createLabForwarderPersona(
+          params.storage,
+          {
+            requestId: randomUUID(),
+            projectId: params.projectId,
+            handle: p.handle,
+            roleLabel: p.roleLabel,
+            authKind: p.authKind,
+            headerName: p.headerName,
+            secret: p.secret,
+            canaryMarkers: p.canaryMarkers,
+          },
+          params.origin,
+        )
         personaId = created.id
         existingHandles.add(p.handle)
       }
