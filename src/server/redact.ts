@@ -44,8 +44,13 @@ const credentialPatterns = [
   // Any header-shaped `Name: value` run to end of line; sensitivity is decided per name by `sensitiveHeaderAt` below.
   /(?<!")\b[A-Za-z][A-Za-z0-9_-]{0,63}\s*:\s*[^\n\r"]+/g,
   /\bBearer\s+[a-z0-9._~+/=-]{8,}/gi,
+  // Entropy-free literal `true` / `false` / `null` values (JSON group 2, unquoted lookahead veto) are target state, not
+  // secrets: they stay verbatim. Quoted strings (even `"true"`) and every other value shape still redact.
   new RegExp(
-    `("${SECRET_KEY_CORE}"\\s*:\\s*)(?:(null|\\{|\\[|"")|"(?:\\\\.|[^"\\\\])*"|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|true|false)|(?<![A-Za-z0-9_-])${SECRET_KEY_CORE}["']?\\s*[:=]\\s*(?:"(?:\\\\.|[^"\\\\])*"|'[^']*'|[^\\s&,;}"']+)`,
+    `("${SECRET_KEY_CORE}"\\s*:\\s*)(?:((?:null|true|false)(?![A-Za-z0-9_$.-])|\\{|\\[|"")` +
+      `|"(?:\\\\.|[^"\\\\])*"|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)` +
+      `|(?<![A-Za-z0-9_-])${SECRET_KEY_CORE}["']?\\s*[:=]\\s*(?!(?:null|true|false)(?![^\\s&,;}"']))` +
+      `(?:"(?:\\\\.|[^"\\\\])*"|'[^']*'|[^\\s&,;}"']+)`,
     'gi',
   ),
 ]
