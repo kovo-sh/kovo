@@ -463,7 +463,24 @@ export abstract class FindingsUpsertRepository extends FindingsMutationsReposito
           const priorRaw = this.session.client
             .prepare('SELECT * FROM findings WHERE run_id = ? AND id = ?')
             .get(input.runId, input.existingId) as RawFindingRow | undefined
-          if (!priorRaw) throw new Error('Finding not found.')
+          if (!priorRaw) {
+            // `findings.id` is a global key: an id owned by another run is refused (never touched), an unknown id throws.
+            const owned = this.session.client
+              .prepare('SELECT 1 FROM findings WHERE id = ?')
+              .get(input.existingId)
+            if (!owned) throw new Error('Finding not found.')
+            this.session.event(
+              input.runId,
+              'finding.cross_run_update_refused',
+              `Refused update of finding ${input.existingId}: it belongs to another run; writes are run-scoped.`,
+              { findingId: input.existingId },
+            )
+            return FindingCodec.toUpdateColumns({
+              finding: input.finding,
+              verificationTier: input.verificationTier,
+              verificationClass,
+            }).canonical
+          }
           const prior = FindingCodec.fromRow(priorRaw)
           // Floor-confirmed rows are immutable to non-floor writers (same guard as `updateProposedFinding`).
           if (isConfirmedFloorFinding(prior) && provenance !== 'floor') {

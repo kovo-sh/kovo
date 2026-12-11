@@ -220,6 +220,30 @@ test('upsertFindingRecord never mutates a floor-confirmed row and refuses an unk
       }),
     /Finding not found/,
   )
+
+  const other = approvedRun(store, 'Floor Guard Sibling')
+  store.upsertFindingRecord({
+    ...recordInput(
+      other.run.id,
+      other.asset.id,
+      other.run.goalRevision,
+      finding(id, { status: 'dismissed', title: 'cross-run rewrite' }),
+    ),
+    existingId: id,
+  })
+  assert.equal(row(store, run.id, id)!.finding.title, stored.finding.title)
+  assert.equal(row(store, other.run.id, id), undefined)
+  const refused = store.db
+    .select()
+    .from(tables.events)
+    .where(
+      and(
+        eq(tables.events.runId, other.run.id),
+        eq(tables.events.kind, 'finding.cross_run_update_refused'),
+      ),
+    )
+    .all()
+  assert.equal(refused.length, 1)
 })
 
 test('upsertChainFinding refuses a finding id owned by another run and leaves that run untouched', t => {
