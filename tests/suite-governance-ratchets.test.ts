@@ -302,10 +302,10 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
   // ============================================================================
 
   test('R3-05.3: check-kernel-review passes on non-kernel diffs, enforces concrete reviewer (same-family fresh session allowed) + rejecting FP bypass case, and honors Expedited-kernel-fix override', (t) => {
-    // Confirm the 13-file canonical fallback list (DEL-LEGACY W2A-1/W2A-2 pruned 5 deleted files) includes the R3-04 additions.
-    assert.equal(FALLBACK_CONFIRMATION_KERNEL_FILES.length, 13)
+    // Confirm the 11-file canonical fallback list (DEL-LEGACY W2A-1/W2A-2 + BL-W9-K1 pruned 7 deleted files) includes the R3-04 additions.
+    assert.equal(FALLBACK_CONFIRMATION_KERNEL_FILES.length, 11)
     assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/terminal-oracle-registry.ts'))
-    assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/composite-autodag.ts'))
+    assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/composite-receipt.ts'))
 
     // Model family classification
     assert.equal(extractModelFamily('claude-opus-4-6'), 'anthropic-claude')
