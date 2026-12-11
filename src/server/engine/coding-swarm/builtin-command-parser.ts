@@ -10,11 +10,16 @@
  *     line ranges). Chaining, redirections and shell substitutions are refused with `exit=2`, except the inert forms
  *     a host builtin never needs a shell for: a `2>&1` word, leading `cd <dir> &&` segments, and markdown backticks
  *     inside double-quoted `kovo-board` text (literal: no shell ever expands them).
- *   - A sequential `&&` list whose every command is a host builtin (`kovo-board note "..." && kovo-run --prove ...`)
- *     is a `builtin_chain`: the host runs its steps in order and stops at the first non-zero exit. No shell is
- *     involved, so one non-builtin command anywhere in the list refuses the whole call.
- *   - Quoted text is literal: prose parentheses and `->` inside a quoted `kovo-board note|fact|lead` argument are
- *     words, never subshells or redirections.
+ *   - A sequential `&&` / `;` list whose every command is a host builtin
+ *     (`kovo-board note "..." ; kovo-run --prove ...`) is a `builtin_chain`: the host runs its steps in order and
+ *     stops at the first non-zero exit (fail-fast for `;` too). No shell is involved, so one non-builtin command
+ *     anywhere in the list refuses the whole call. Leading inert `cd <dir>` / `set <options>` segments are peeled.
+ *   - Board text is literal prose: after `kovo-board note|fact` (or `kovo-board lead <targetArea>`) every word up to
+ *     the next `&&`, `||`, `;`, `|` or newline is text, so parentheses, `->`, `<`, `>`, `&`, `#`, `$(`, backticks and
+ *     a lone apostrophe (`it's`) are characters, never subshells, redirections or quote errors. No shell ever reads
+ *     board text (the board is host-side), so nothing in it can execute.
+ *   - `kovo-run --prove ... --compact` (standalone call, no explicit pipe) renders the verdict as one compact JSON
+ *     line through the builtin pipe (`COMPACT_PROVE_PIPE`); non-JSON output passes through unchanged.
  *   - A heredoc together with a non-empty `stdin` argument is refused (`exit=2`): the script source is ambiguous.
  *
  * Non-builtin commands are classified `shell` and passed through untouched (the real shell parses them).
@@ -53,7 +58,7 @@ export type ParsedCodingSwarmCommand =
     } & BuiltinPipe)
   | {
       readonly kind: 'builtin_chain'
-      /** `&&`-joined host builtins in execution order: step N+1 runs only when step N exited 0. */
+      /** `&&` / `;`-joined host builtins in execution order: step N+1 runs only when step N exited 0 (fail-fast). */
       readonly steps: readonly [BuiltinChainStep, BuiltinChainStep, ...BuiltinChainStep[]]
     }
   | { readonly kind: 'shell'; readonly command: string }
@@ -69,6 +74,8 @@ interface Segment {
   unsafeSyntax: boolean
   /** A backtick inside double quotes: literal for `kovo-board` text, refused for every other builtin. */
   quotedBacktick: boolean
+  /** Past `kovo-board note|fact` / `kovo-board lead <targetArea>`: the rest of the segment is literal board prose. */
+  prose: boolean
 }
 
 interface PendingHeredoc {
@@ -83,7 +90,7 @@ const chainRefusal = (builtin: string): ParsedCodingSwarmCommand =>
   usage(
     `bash: ${builtin} is a host builtin and cannot be piped except to one stdin-only jq, rg, head, tail or ` +
       "sed -n '<N>,<M>p' filter. " +
-      'Only `&&` chains of host builtins (kovo-run, kovo-board) are supported; chaining with any other command, ' +
+      'Only `&&` / `;` chains of host builtins (kovo-run, kovo-board) are supported; chaining with any other command, ' +
       'redirection and shell substitution are unsupported. Emit each other command as a separate bash call.',
   )
 
@@ -109,6 +116,7 @@ function lex(
     end: command.length,
     unsafeSyntax: false,
     quotedBacktick: false,
+    prose: false,
   })
   const segments = [segment(0)]
   const operators: Operator[] = []
@@ -119,10 +127,18 @@ function lex(
   let has = false
   let i = 0
   const seg = (): Segment => segments[segments.length - 1]!
+  const boardProse = builtins.has('kovo-board')
   const flush = (): void => {
     if (has) seg().words.push(cur)
+    if (has && boardProse && !seg().prose) seg().prose = isBoardProseHead(seg().words)
     cur = ''
     has = false
+  }
+  /** One literal character of board prose. */
+  const literal = (width = 1): void => {
+    cur += command.slice(i, i + width)
+    has = true
+    i += width
   }
   const markUnsafe = (): void => {
     // A redirection or substitution immediately after a builtin name still belongs to that invocation.
@@ -203,10 +219,14 @@ function lex(
     const ch = command[i]!
     if (ch === "'" || ch === '"') {
       const end = ch === "'" ? command.indexOf("'", i + 1) : closingDoubleQuote(command, i + 1)
+      if (end < 0 && seg().prose) {
+        literal() // a lone apostrophe / quote in board prose (`it's`) is a character
+        continue
+      }
       if (end < 0) return { error: 'bash: unbalanced quotes' }
       const inner = command.slice(i + 1, end)
       const unescaped = ch === '"' ? inner.replace(/\\[\s\S]/g, '') : ''
-      if (unescaped.includes('$(')) markUnsafe()
+      if (unescaped.includes('$(') && !seg().prose) markUnsafe()
       if (unescaped.includes('`')) seg().quotedBacktick = true
       cur += ch === "'" ? inner : inner.replace(/\\(["\\$`])/g, '$1')
       has = true
@@ -215,7 +235,7 @@ function lex(
       if (command[i + 1] !== '\n') cur += command[i + 1] // backslash-newline is a line continuation
       has = has || command[i + 1] !== '\n'
       i += 2
-    } else if (ch === '#' && !has) {
+    } else if (ch === '#' && !has && !seg().prose) {
       while (i < command.length && command[i] !== '\n') i += 1 // comment to end of line
     } else if (ch === '<' && command.startsWith('<<', i) && !command.startsWith('<<<', i)) {
       flush()
@@ -237,6 +257,8 @@ function lex(
       cur = ''
       has = false
       i += 3
+    } else if (seg().prose && (ch === '<' || ch === '>')) {
+      literal()
     } else if (ch === '<' || ch === '>' || command.startsWith('&>', i)) {
       markUnsafe()
       const next = command[i + 1]
@@ -264,6 +286,8 @@ function lex(
       if (command[i + 1] === '&') {
         pushOp('&&')
         i += 2
+      } else if (seg().prose) {
+        literal() // `R&D` / `&>` in board prose: a literal ampersand
       } else {
         pushOp('&')
         i += 1
@@ -275,7 +299,8 @@ function lex(
       flush()
       i += 1
     } else {
-      if ('()`'.includes(ch) || ch === '\0' || command.startsWith('$(', i)) markUnsafe()
+      if (ch === '\0' || (!seg().prose && ('()`'.includes(ch) || command.startsWith('$(', i))))
+        markUnsafe()
       cur += ch
       has = true
       i += 1
@@ -284,11 +309,11 @@ function lex(
   flush()
   if (pending.length)
     return { error: `bash: unterminated heredoc (missing closing ${pending[0]!.delimiter} line)` }
-  // Trailing blank lines / separators leave empty segments: they are not extra commands.
+  // Trailing blank lines / `;` terminators leave empty segments: they are not extra commands.
   while (
     segments.length > 1 &&
     isEmpty(segments[segments.length - 1]!) &&
-    operators[operators.length - 1] === '\n'
+    (operators[operators.length - 1] === '\n' || operators[operators.length - 1] === ';')
   ) {
     segments.pop()
     operators.pop()
@@ -317,6 +342,16 @@ export function stripHeredocBodies(command: string): string {
 const NO_BUILTINS: ReadonlySet<string> = new Set()
 
 const isEmpty = (s: Segment): boolean => s.words.length === 0 && s.heredocs.length === 0
+
+/** `kovo-board note|fact` or `kovo-board lead <targetArea>` (after wrapper prefixes): board prose follows. */
+function isBoardProseHead(words: readonly string[]): boolean {
+  const [head, verb, ...rest] = unwrapCommandPrefix(words)
+  if (head !== 'kovo-board') return false
+  return (
+    ((verb === 'note' || verb === 'fact') && rest.length === 0) ||
+    (verb === 'lead' && rest.length === 1)
+  )
+}
 
 /** These option forms take no operands and leave one filter or pattern reading stdin. */
 const PIPE_FILTER_OPTIONS = {
@@ -436,9 +471,12 @@ function afterTimeoutPrefix(words: readonly string[]): readonly string[] | null 
   return duration !== undefined && TIMEOUT_DURATION.test(duration) ? words.slice(i + 1) : null
 }
 
+/** Operand-free exec wrappers (`time [-p]`, `command`, `nohup`): inert in front of a host-side builtin. */
+const BARE_WRAPPERS: ReadonlySet<string> = new Set(['time', 'command', 'nohup'])
+
 /**
  * Peel shell wrapper prefixes (`timeout [-k D] [-s SIG] D`, `env [KEY=VAL ...]`, bare `KEY=VAL ...` assignments,
- * stacked in any order) off a command
+ * `time [-p]`, `command`, `nohup`, stacked in any order) off a command
  * segment's words. A host builtin is served host-side under the host's own deadline and environment, so a wrapper
  * in front of it is inert there; without peeling, `timeout 120 kovo-run ...` reaches the sandbox shell (`exit=127`).
  * Words that are not a well-formed wrapper prefix are returned unchanged.
@@ -454,6 +492,9 @@ function unwrapCommandPrefix(words: readonly string[]): readonly string[] {
       let i = cur[0] === 'env' ? 1 : 0
       while (i < cur.length && ENV_ASSIGNMENT.test(cur[i]!)) i += 1
       cur = cur.slice(i)
+    } else if (BARE_WRAPPERS.has(cur[0] ?? '')) {
+      // `command -v X` / `time -f F` query or reformat instead of running X: only `time -p` is peeled.
+      cur = cur.slice(cur[0] === 'time' && cur[1] === '-p' ? 2 : 1)
     } else {
       return cur
     }
@@ -461,24 +502,31 @@ function unwrapCommandPrefix(words: readonly string[]): readonly string[] {
 }
 
 /**
- * Drop leading `cd <dir> &&` segments: a host builtin runs host-side, never in the sandbox cwd, so the `cd` is inert.
- * Only a plain two-word `cd` (no substitution, redirection or heredoc) chained with `&&` is peeled.
+ * Drop leading `cd <dir> &&|;` and `set <options> &&|;` segments: a host builtin runs host-side, never in the sandbox
+ * cwd or shell, so both are inert. Only a plain two-word `cd` or an option-only `set` (no substitution, redirection
+ * or heredoc) is peeled.
  */
-function peelLeadingCd(
+function peelLeadingInert(
   segments: readonly Segment[],
   operators: readonly Operator[],
 ): { segments: readonly Segment[]; operators: readonly Operator[] } {
   let n = 0
-  while (n < operators.length && operators[n] === '&&' && isPlainCd(segments[n]!)) n += 1
+  while (n < operators.length && isChainOp(operators[n]!) && isInertPrefix(segments[n]!)) n += 1
   return { segments: segments.slice(n), operators: operators.slice(n) }
 }
 
-const isPlainCd = (s: Segment): boolean =>
-  s.words.length === 2 &&
-  s.words[0] === 'cd' &&
+const isChainOp = (op: Operator): boolean => op === '&&' || op === ';'
+
+const SET_OPTION_WORD = /^(?:[-+][A-Za-z]+|[a-z]+)$/
+
+const isInertPrefix = (s: Segment): boolean =>
   !s.unsafeSyntax &&
   !s.quotedBacktick &&
-  s.heredocs.length === 0
+  s.heredocs.length === 0 &&
+  ((s.words.length === 2 && s.words[0] === 'cd') ||
+    (s.words.length >= 2 &&
+      s.words[0] === 'set' &&
+      s.words.slice(1).every(w => SET_OPTION_WORD.test(w))))
 
 /** Index of the closing `"` (honouring backslash escapes), or -1. */
 function closingDoubleQuote(s: string, from: number): number {
@@ -513,8 +561,8 @@ export function parseCodingSwarmCommand(
   }
   const builtin = builtinHeads(lexed.segments)
   if (builtin === undefined) return { kind: 'shell', command }
-  const { segments, operators } = peelLeadingCd(lexed.segments, lexed.operators)
-  if (operators.length > 0 && operators.every(op => op === '&&'))
+  const { segments, operators } = peelLeadingInert(lexed.segments, lexed.operators)
+  if (operators.length > 0 && operators.every(isChainOp))
     return builtinChain(segments, builtins, stdin) ?? chainRefusal(builtin)
   const only = segments[0]!
   const onlyWords = unwrapCommandPrefix(only.words)
@@ -545,17 +593,41 @@ export function parseCodingSwarmCommand(
       `bash: ${builtin} received both a heredoc and the "stdin" argument; pass the script through exactly one of them`,
     )
   }
+  const argv = onlyWords.slice(1)
+  if (!isCompactProve(builtin, argv))
+    return { kind: 'builtin', builtin, argv, stdin: heredoc ?? stdinArg, ...pipe }
+  // `--compact` selects the compact pipe; an explicit filter already decides the output shape and wins.
+  const compactPipe = pipe.pipeTail === undefined ? COMPACT_PROVE_PIPE : pipe
   return {
     kind: 'builtin',
     builtin,
-    argv: onlyWords.slice(1),
+    argv: withoutCompact(argv),
     stdin: heredoc ?? stdinArg,
-    ...pipe,
+    ...compactPipe,
   }
 }
 
+const COMPACT_FLAG = '--compact'
+
+/** `kovo-run --prove ... --compact`: the verdict is requested as one compact JSON line. */
+const isCompactProve = (builtin: string, argv: readonly string[]): boolean =>
+  builtin === 'kovo-run' && isProveArgv(argv) && argv.includes(COMPACT_FLAG)
+
+const withoutCompact = (argv: readonly string[]): readonly string[] =>
+  argv.filter(a => a !== COMPACT_FLAG)
+
 /**
- * A sequential `&&` list of host builtins only, or `undefined` when any step is not a plain host builtin invocation
+ * The `--compact` prove filter: the whole output re-serialized as one compact JSON line when it parses as JSON (every
+ * verdict, rejection and prove usage error does), otherwise passed through verbatim (host error text is never lost).
+ */
+const COMPACT_PROVE_FILTER = '. as $raw | try (fromjson | tojson) catch $raw'
+const COMPACT_PROVE_PIPE = {
+  pipeTail: `jq -Rsr '${COMPACT_PROVE_FILTER}'`,
+  pipeArgv: ['jq', '-Rsr', COMPACT_PROVE_FILTER],
+} as const satisfies BuiltinPipe
+
+/**
+ * A sequential `&&` / `;` list of host builtins only, or `undefined` when any step is not a plain host builtin invocation
  * (non-builtin head, substitution / redirection, a backtick outside `kovo-board` text, or a second heredoc).
  * The `stdin` argument is ambiguous across steps (which one reads it?), so a chain refuses it.
  */
@@ -570,6 +642,12 @@ function builtinChain(
     if (head === undefined || !builtins.has(head) || s.unsafeSyntax) return undefined
     if (s.quotedBacktick && head !== 'kovo-board') return undefined
     if (s.heredocs.length > 1) return usage(`bash: ${head} accepts at most one heredoc`)
+    if (isCompactProve(head, argv)) {
+      return usage(
+        `bash: ${COMPACT_FLAG} applies to a standalone kovo-run --prove call only (a chain step's output is ` +
+          'not filtered); run the prove as its own bash call',
+      )
+    }
     steps.push({ builtin: head, argv, stdin: s.heredocs[0] })
   }
   const [first, second, ...rest] = steps

@@ -58,9 +58,9 @@ describe('prose inside quoted kovo-board arguments is literal', () => {
     })
   }
 
-  it('unquoted parentheses and `->` stay refused (a real shell reads a subshell / redirection)', () => {
+  it('unquoted parentheses and `->` in board text are literal prose too (no shell reads board text)', () => {
     for (const command of ['kovo-board note a (b)', 'kovo-board note a -> b'])
-      assert.equal(parse(command).kind, 'error', command)
+      assert.equal(parse(command).kind, 'builtin', command)
   })
 })
 
@@ -107,7 +107,7 @@ describe('sequential && chains of pure host builtins', () => {
     'kovo-board note x && (kovo-run --prove a)',
     'kovo-board note x && kovo-run "`id`"',
     'kovo-board note x || kovo-run --prove a',
-    'kovo-board note x; kovo-run --prove a',
+    'kovo-board note x; ls',
     'kovo-board note x && kovo-run --prove a | rg ok',
     'kovo-board note x &&',
   ]
