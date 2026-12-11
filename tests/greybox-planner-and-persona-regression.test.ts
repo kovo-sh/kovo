@@ -13,7 +13,6 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { validateCallerHeaders } from '../src/server/boundary/transport/request-admission.ts'
-import { deriveOpenChainHypotheses } from '../src/server/discovery/graph/world-graph.ts'
 import { computeDynamicStepBudget } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import { classifyPersonaMetadata, isDefaultLowPrivPersona, rankPersonasLowestPrivFirst } from '../src/server/persona-privilege.ts'
 import type { Fact } from '../src/server/store.ts'
@@ -97,41 +96,6 @@ describe('grey-box step budget, secret cap, and BOLA filter', () => {
     }
     assert.equal(computeDynamicStepBudget(storage, runId, { greyBox: true }), 161)
     assert.equal(computeDynamicStepBudget(storage, runId), 90)
-  })
-})
-
-// Consolidated from tests/fix-gb-multihop.test.ts.
-describe('grey-box multi-hop chain hypotheses', () => {
-  /**
-   * Fast hermetic unit tests for universal LLM-driven grey-box multi-hop synthesis,
-   * World Graph OpenAPI/capability projection, Mode-A composite proof brief parity,
-   * structured low-priv persona ordering, and strike-1 preflight / composite rejection hints.
-   */
-
-  const ORIGIN_API = 'https://api.example.invalid'
-  const ORIGIN_SVC = 'https://worker.example.invalid'
-
-  test('Pillar 1: chain_hypothesis facts surface as open chains', async t => {
-    const { storage } = makeStore(t, 'kovo-gb-mh-p1-')
-    const { run } = await setupApprovedRun(storage, { seeds: [ORIGIN_API, ORIGIN_SVC], tier: 2 })
-    const asset = run.candidates.find(c => c.origin === ORIGIN_API)!
-    const worker = storage.makeWorker(run, 'investigation', asset, 'probe', 'grey-box seed', { sourceOrigins: [ORIGIN_API] })
-
-    const chainFact = storage.addFact(run, worker, {
-      kind: 'note',
-      origin: ORIGIN_API,
-      summary: 'Chain hypothesis: Job mint to internal export | Hop 1 (POST /v1/jobs) -> Hop 2 (GET /v1/jobs/:jobId/token) -> Hop 3 (POST /internal/export)',
-      data: {
-        subkind: 'chain_hypothesis',
-        hypothesis: 'Hop 1 (POST /v1/jobs) -> Hop 2 (GET /v1/jobs/:jobId/token) -> Hop 3 (POST /internal/export)',
-      },
-      sourceOrigins: [ORIGIN_API, ORIGIN_SVC],
-    })
-
-    const open = deriveOpenChainHypotheses({
-      suspects: storage.listFacts(run.id, { includeTainted: false, kind: 'chain_hypothesis' }),
-    })
-    assert.ok(open.some(c => c.id === chainFact.id && c.declaredHops === 3), 'chain_hypothesis facts derive open chains')
   })
 })
 

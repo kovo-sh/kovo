@@ -1,5 +1,5 @@
 /**
- * A `kovo.ws` conversation recorded into the run fact log (`recordWsConversationFact`) advances the run's
+ * A `kovo.ws` conversation recorded into the run fact log (`sendRecordedWsConversation`) advances the run's
  * dispatch-order high-water mark, so a sibling's foreign mutation abandoned (transport failure) AFTER a WS anchor
  * landed is stamped as settled after that anchor and is counted inside an all-WS proof window (fail closed:
  * `foreign_mutations_in_window`). Clean twin: a foreign mutation abandoned BEFORE the WS anchor landed stays outside
@@ -18,7 +18,7 @@ import {
   type ProveQuiesceWindow,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { recordWsConversationFact } from '../src/server/verify/coding-prove/prove-ws-fact.ts'
+import { sendRecordedWsConversation } from '../src/server/verify/coding-prove/prove-ws-fact.ts'
 
 const ORIGIN = 'http://127.0.0.1:4101'
 
@@ -49,6 +49,50 @@ function wsExchange(id: string, frames: string): RecordedProveExchange {
   }
 }
 
+/** One settled `kovo.ws` conversation recorded through the shared primitive (the barrier admits it). */
+async function recordWsConversation(log: HostFactLog, ex: RecordedProveExchange): Promise<void> {
+  const custody = {
+    factLog: log,
+    exchangeId: ex.exchangeId,
+    actor: ex.actorPersona,
+    actorTenant: null,
+    actorPrivilege: null,
+    clean: (t: string) => t,
+    onRecordedUnadmitted: () => assert.fail('the barrier admitted the conversation'),
+  }
+  const req = { origin: ORIGIN, pathAndQuery: ex.pathAndQuery, originHeader: ORIGIN }
+  await sendRecordedWsConversation(custody, req, async sent => {
+    sent.onQuiesceAdmitted?.()
+    const frame = (direction: 'sent' | 'received', data: string) => ({
+      direction,
+      opcode: 'text' as const,
+      data,
+      bytes: data.length,
+      timestamp: 0,
+    })
+    return {
+      origin: sent.origin,
+      pathAndQuery: sent.pathAndQuery,
+      personaHandle: null,
+      originHeader: ORIGIN,
+      requestHeaders: { origin: ORIGIN },
+      connected: true,
+      upgradeStatus: 101,
+      upgradeHeaders: {},
+      subprotocol: null,
+      sentFrames: 1,
+      receivedFrames: 1,
+      totalBytes: 0,
+      frames: [frame('sent', ex.requestBody ?? ''), frame('received', ex.responseBody ?? '')],
+      graphqlWs: null,
+      closeCode: null,
+      closeReason: null,
+      error: null,
+      durationMs: 5,
+    }
+  })
+}
+
 /** One live-egress hop through the run's dispatch ledger (as `createV9BrokerTransport` records it). */
 function liveHop(log: HostFactLog, exchangeId: string): void {
   const dispatch = originDispatchLedgerOf(log).dispatch(ORIGIN, 'GET')
@@ -77,13 +121,13 @@ describe('kovo.ws facts advance the dispatch-order high-water mark', () => {
   const probe = wsExchange('ws-probe', '{"type":"subscribe","id":"2"}')
   const round = [setup, probe]
 
-  it('a foreign mutation abandoned after the WS anchor landed counts in the all-WS window', () => {
+  it('a foreign mutation abandoned after the WS anchor landed counts in the all-WS window', async () => {
     const log = new HostFactLog()
     liveHop(log, 'live-1') // last live-egress fact: seq M
     const sibling = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST')
     sibling.admitted() // admitted at the quiesce barrier: dispatchedAfterSeq = M, on the wire
-    recordWsConversationFact(log, setup, 5) // WS anchor: seq N > M
-    recordWsConversationFact(log, probe, 5)
+    await recordWsConversation(log, setup) // WS anchor: seq N > M
+    await recordWsConversation(log, probe)
     sibling.settle() // tarpit timeout after the anchor landed: may have committed
     const [abandoned] = originDispatchLedgerOf(log).unrecorded()
     assert.equal(abandoned?.settledAfterSeq, log.getExchange('ws-probe')!.seq)
@@ -92,14 +136,14 @@ describe('kovo.ws facts advance the dispatch-order high-water mark', () => {
     assert.equal(originQuiesceReject(proof!, 'write'), 'foreign_mutations_in_window')
   })
 
-  it('clean twin: a foreign mutation abandoned before the WS anchor, or no foreign traffic, stays quiesced', () => {
+  it('clean twin: a foreign mutation abandoned before the WS anchor, or no foreign traffic, stays quiesced', async () => {
     const log = new HostFactLog()
     liveHop(log, 'live-1')
     const early = originDispatchLedgerOf(log).dispatch(ORIGIN, 'POST')
     early.admitted()
     early.settle() // admitted, then abandoned before the anchor landed
-    recordWsConversationFact(log, setup, 5)
-    recordWsConversationFact(log, probe, 5)
+    await recordWsConversation(log, setup)
+    await recordWsConversation(log, probe)
     const proof = proofOf(proveOriginQuiesceWindow(recorded(log), round, round))
     assert.equal(proof?.kind === 'broker_origin_quiesced' && proof.foreignMutationsInWindow, 0)
     assert.equal(originQuiesceReject(proof!, 'write'), null)

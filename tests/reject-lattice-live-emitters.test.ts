@@ -24,7 +24,7 @@ const TABLES = new Set(['KERNEL_CODE_CLASS', 'HOST_CODE_CLASS'])
 /**
  * Codes emitted only through a runtime prefix (`anti_abuse_` + the oracle's `custody_unbound` literal, or + the C-BIND-1
  * `evidenceBindingRejectSuffix` template `<dimension>_unobserved`; C-BIND-2 protocol-state oracles prefix their id onto
- * `operationBindingSuffix`).
+ * `operationBindingSuffix`; C-BIND-2B: the terminal registry's `<family>_` prefix).
  */
 const TEMPLATED_CODES = new Set([
   'anti_abuse_custody_unbound',
@@ -32,6 +32,7 @@ const TEMPLATED_CODES = new Set([
   'jwt_oauth_bypass_operation_unobserved',
   'csrf_bypass_operation_unobserved',
   'step_up_bypass_operation_unobserved',
+  'dual_tenant_abac_principal_unobserved',
 ])
 
 function latticeTableKeys(): string[] {

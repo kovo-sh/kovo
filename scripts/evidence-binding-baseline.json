@@ -11,7 +11,6 @@
     "src/server/kernel/oracles/oob-custody.ts::evaluateOobCustody",
     "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
     "src/server/oracle-spec.ts::evaluateRegisteredOracleClaim",
-    "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
     "src/server/verify-claims.ts::evaluateClaims"
   ]

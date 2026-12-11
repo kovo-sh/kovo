@@ -305,6 +305,7 @@ test('kovo.ws record: host-minted exchange id (target header ignored) and per-fr
         pathAndQuery: req.pathAndQuery,
         personaHandle: persona,
         originHeader: null,
+        requestHeaders: { ...req.headers },
         connected: true,
         upgradeStatus: 101,
         upgradeHeaders: { 'x-kovo-exchange-id': 'forged-by-target' },

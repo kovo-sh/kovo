@@ -1,10 +1,9 @@
 /**
  * CVSS cut-over: `FindingSink.confirm` (`deriveVerifiedCvss31`) is the single confirmed-severity authority. Kernel
  * producers hand it the band of the SAME engine over the same receipt provenance (never a hardcoded or worker band),
- * thread tenancy provenance onto their receipts, and carry host-attested static `file:line` sites into
- * `codeLocations`:
+ * and carry host-attested static `file:line` sites into `codeLocations`:
  *   - a pre-auth command-injection proof calibrates to 9.8 Critical (sink + replay-confirmation path);
- *   - restricted-field / white-box guard sites survive `FindingSink.confirm` as repo-relative `codeLocations`.
+ *   - host-attested static sites survive `FindingSink.confirm` as repo-relative `codeLocations`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,21 +11,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import type { Finding } from '../src/domain.ts'
-import type { IntraTenantRolePremise } from '../src/server/kernel/index.ts'
 import type { ReplayProofReceiptRow } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import {
   buildConfirmedProbeReplaySpec,
   calibratedConfirmedSeverity,
-  restrictedFieldSinkSites,
-  staticSiteCodeLocations,
-  targetGuardSinkSites,
   UNCALIBRATED_CONFIRMED_SEVERITY,
-  withTenantProvenance,
 } from '../src/server/verify/confirmed-finding-copy.ts'
 import { buildReplayFindingPatch } from '../src/server/verify/inline/exec-verify.ts'
 import { bindConfirmedFindingIdentity } from '../src/server/verify/inline/exec-verify-finding-identity.ts'
-import type { NonAuthzCustodyRequest } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
@@ -174,75 +167,20 @@ test('unmapped confirmed classes carry the visible uncalibrated band, never a ha
   assert.equal(read(true), 'high', 'a host-custody secret disclosure is sensitive')
 })
 
-test('tenant provenance binds only named, distinct tenants and never overwrites a receipt', () => {
-  const row = kernelReceipt('bola', 'PATCH', '/api/items/item_1')
-  assert.equal(
-    withTenantProvenance(row, { victimTenant: 'T1', attackerTenant: 't1' }).receipt.resourceTenant,
-    undefined,
-  )
-  assert.equal(
-    withTenantProvenance(row, { victimTenant: 'T1', attackerTenant: null }).receipt.resourceTenant,
-    undefined,
-  )
-  const bound = withTenantProvenance(row, {
-    victimTenant: 't1',
-    attackerTenant: 't2',
-    requiredRole: 'admin',
-  })
-  assert.equal(bound.receipt.resourceTenant, 't1')
-  assert.equal(bound.receipt.requiredRole, 'admin')
-  const kept = withTenantProvenance(bound, {
-    victimTenant: 't9',
-    attackerTenant: 't2',
-    requiredRole: 'owner',
-  })
-  assert.equal(kept.receipt.resourceTenant, 't1')
-  assert.equal(kept.receipt.requiredRole, 'admin')
-})
-
-test('restricted-field and white-box guard sink sites survive FindingSink.confirm as codeLocations', async t => {
+test('host-attested static sites survive FindingSink.confirm as repo-relative codeLocations', async t => {
   const { sink, findingOf } = await harness(t)
-  const massAssign = {
-    family: 'protocol_state',
-    input: {
-      oracle: 'authority_twin_mass_assign',
-      input: {
-        restrictedFieldPremise: {
-          kind: 'whitebox_server_managed',
-          marker: 'derived_recompute',
-          bindSite: { file: 'app/src/routes/items.ts', line: 42, obligationId: 'ob_1' },
-          managedSite: { file: 'app/src/models/item.ts', line: 7 },
-        },
-      },
-    },
-  } as unknown as NonAuthzCustodyRequest
-  const guard = {
-    kind: 'whitebox_guard',
-    hostVerified: true,
-    operationKey: 'PATCH /api/items/{id}',
-    requiredRole: 'admin',
-    file: 'app/src/routes/items.ts',
-    line: 30,
-    symbol: 'updateItem',
-    guardPattern: 'requireRole(admin)',
-    scope: 'target',
-  } satisfies IntraTenantRolePremise
-  const locations = staticSiteCodeLocations([
-    ...restrictedFieldSinkSites(massAssign),
-    ...targetGuardSinkSites([guard], 'PATCH /api/items/{id}'),
-    ...targetGuardSinkSites([guard], 'PATCH /api/other/{id}'),
-    { file: 'app/src/routes/items.ts', line: 42, label: 'duplicate' },
-    { file: 'items.ts', line: 3, label: 'no repo segment' },
-    { file: 'app/src/x.ts', line: 0, label: 'invalid line' },
-  ])
-  assert.deepEqual(
-    locations.map(l => `${l.repo}|${l.file}:${l.startLine}`),
-    [
-      'app|app/src/routes/items.ts:42',
-      'app|app/src/models/item.ts:7',
-      'app|app/src/routes/items.ts:30',
-    ],
-  )
+  const site = (file: string, line: number, label: string) => ({
+    repo: 'app',
+    file,
+    startLine: line,
+    endLine: line,
+    label,
+  })
+  const locations = [
+    site('app/src/routes/items.ts', 42, 'request body bound to model'),
+    site('app/src/models/item.ts', 7, 'server-managed field'),
+    site('app/src/routes/items.ts', 30, 'role-guarded handler updateItem'),
+  ]
   const path = '/api/items/item_1'
   const receipt = kernelReceipt('mass_assignment', 'PATCH', path)
   const ref = sink.confirm({

@@ -63,9 +63,10 @@ describe('W4-D shim retirement', () => {
     // pruned by C30-W1c (semantic-audit, the orphaned legacy semantic auditor), and 3 pruned by C47-MWPI W1-S4
     // (coordinator-loop, solo-lead, coordinator-host-notice: fused into the Universal Root Agent), and 4 pruned by
     // DEL-LEGACY W2A-1 (verify-rpc, verify-support, verify-runner, agent-script-proof: verify/{rpc,script} deleted), and 1 pruned
-    // by BL-W5-2 (run-container-pool, the dead per-run verify container pool): the ledger schema
+    // by BL-W5-2 (run-container-pool, the dead per-run verify container pool), and 1 pruned by BL-W10B (world-graph,
+    // the unwired open-chain hypothesis parser): the ledger schema
     // has no tombstone kind and validateLedgerEntries requires every `to` to exist, so deleted-file moves cannot stay.
-    assert.ok(shimSources.length >= 64, `expected the W1-W4 ledger to stay intact, got ${shimSources.length} sources`)
+    assert.ok(shimSources.length >= 63, `expected the W1-W4 ledger to stay intact, got ${shimSources.length} sources`)
     const present = shimSources.filter(p => existsSync(join(REPO_ROOT, p)))
     assert.equal(present.length, 0, `D3=A shims still on disk: ${present.join(', ')}`)
     for (const move of ledger.moves) {

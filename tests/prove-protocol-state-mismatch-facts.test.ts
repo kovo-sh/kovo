@@ -1,0 +1,113 @@
+/**
+ * Rung-1 (<5s, $0) `protocol_state` mismatch diagnostics through the real `createSeamScanRuntime` -> `CodingProveHost`
+ * -> untouched protocol-state kernel against a 127.0.0.1 cookie-session app. A `target_mismatch` rejection echoes each
+ * cited arm as `role:'<tag>' METHOD /path`, and a `missing_protocol_state_custody` rejection names the sibling
+ * sub-oracle whose required roles the round's tags already satisfy; both stay rejected and secret-free.
+ */
+import assert from 'node:assert/strict'
+import type { ServerResponse } from 'node:http'
+import { describe, it, type TestContext } from 'node:test'
+import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+const SESSION_ID = 'session-value-5b19e7c2a04d83f6'
+const ISSUED_TOKEN = 'issued-token-c8a3e15f72d09b46'
+const QUERY_SECRET = 'query-secret-91d4f0a7e3c6b258'
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(body))
+}
+
+/** Loopback app: `/csrf` issues a token, `/api/a` and `/api/b` accept session writes, `GET /api/b` reads back. */
+async function runtimeFor(t: TestContext) {
+  let saved = 'initial'
+  const app = await listenDisposable(t, (req, res) => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      const path = new URL(req.url ?? '/', 'http://loopback').pathname
+      if (!(req.headers.cookie ?? '').includes(`sid=${SESSION_ID}`))
+        return sendJson(res, 401, { error: 'login_required' })
+      if (path === '/csrf') return sendJson(res, 200, { token: ISSUED_TOKEN })
+      if (path !== '/api/a' && path !== '/api/b') return sendJson(res, 404, {})
+      if (req.method === 'GET') return sendJson(res, 200, { item: { name: saved } })
+      saved = String((JSON.parse(raw || '{}') as Record<string, unknown>)['name'])
+      return sendJson(res, 200, { ok: true })
+    })
+  })
+  const rt = await createSeamScanRuntime({
+    target: app.origin,
+    personas: { victim: { tenant: 't1', role: 'member', cookies: { sid: SESSION_ID } } },
+  })
+  t.after(() => rt.dispose())
+  return (oracle: string, script: string) =>
+    rt.kernel.runProofScript({ oracle, script, args: {} }) as Promise<ProofScriptOutcome>
+}
+
+const brief = (out: ProofScriptOutcome): string =>
+  JSON.stringify({ rc: out.reasonCode, h: out.hint })
+
+const assertSecretFree = (hint: string): void => {
+  for (const secret of [SESSION_ID, ISSUED_TOKEN, QUERY_SECRET])
+    assert.equal(hint.includes(secret), false, `diagnostic leaks ${secret}: ${hint}`)
+}
+
+describe('protocol_state mismatch diagnostics surface cited targets and sibling roles', () => {
+  it('a target_mismatch rejection echoes every cited role: METHOD /path and still rejects', async t => {
+    const prove = await runtimeFor(t)
+    const out = await prove(
+      'csrf_bypass',
+      `
+      const c = kovo.mint('mutationCanary')
+      const token = (await kovo.get('victim', '/csrf')).json().token
+      await kovo.post('victim', '/api/a', { headers: { 'x-csrf-token': token }, json: { name: 'ctl' }, role: 'control' })
+      await kovo.post('anonymous', '/api/b', { json: { name: 'anon' }, role: 'unauthControl' })
+      await kovo.get('victim', '/api/b', { role: 'beforeRead' })
+      const headers = { origin: 'https://fixture-x.invalid' }
+      await kovo.post('victim', '/api/b?access_token=${QUERY_SECRET}', { headers, json: { name: c }, role: 'probe' })
+      await kovo.get('victim', '/api/b', { role: 'afterRead' })`,
+    )
+    assert.equal(out.confirmed, false, brief(out))
+    assert.match(out.reasonCode ?? '', /target_mismatch/, brief(out))
+    const hint = out.hint ?? ''
+    assert.ok(hint.includes('Cited arms: '), brief(out))
+    assert.ok(hint.includes("role:'control' POST /api/a"), brief(out))
+    assert.ok(hint.includes("role:'probe' POST /api/b"), brief(out))
+    assert.ok(hint.includes("role:'unauthControl' POST /api/b"), brief(out))
+    assertSecretFree(hint)
+  })
+
+  it('a missing_protocol_state_custody rejection names the sibling class the role shape fits', async t => {
+    const prove = await runtimeFor(t)
+    // csrf_bypass-shaped arms submitted under step_up_bypass: no `wrongFactor` arm, so custody is unavailable.
+    const out = await prove(
+      'step_up_bypass',
+      `
+      const c = kovo.mint('mutationCanary')
+      const token = (await kovo.get('victim', '/csrf')).json().token
+      await kovo.post('victim', '/api/b', { headers: { 'x-csrf-token': token }, json: { name: 'ctl' }, role: 'control' })
+      await kovo.post('anonymous', '/api/b', { json: { name: 'anon' }, role: 'unauthControl' })
+      await kovo.get('victim', '/api/b', { role: 'beforeRead' })
+      await kovo.post('victim', '/api/b?access_token=${QUERY_SECRET}', { json: { name: c }, role: 'probe' })
+      await kovo.get('victim', '/api/b', { role: 'afterRead' })`,
+    )
+    assert.equal(out.confirmed, false, brief(out))
+    assert.match(out.reasonCode ?? '', /missing_protocol_state_custody/, brief(out))
+    const hint = out.hint ?? ''
+    assert.ok(hint.includes("missing role:'wrongFactor'"), brief(out))
+    assert.ok(
+      hint.includes("The round's role tags satisfy csrf_bypass; name oracle 'csrf_bypass'"),
+      brief(out),
+    )
+    assert.match(
+      hint,
+      /Sibling protocol_state oracles: .*csrf_bypass needs role:'control'/,
+      brief(out),
+    )
+    assert.ok(hint.includes("role:'probe' POST /api/b"), brief(out))
+    assert.ok(hint.includes("step_up_bypass: role:'wrongFactor'"), brief(out))
+    assertSecretFree(hint)
+  })
+})

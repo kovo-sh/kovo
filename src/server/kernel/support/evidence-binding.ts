@@ -4,7 +4,7 @@
  * One typed entry point, {@link bindEvidence}, decides whether a citation (control, readback, baseline, peer exchange)
  * is bound to the claim it supports along each required dimension:
  *   - `object`       the same concrete entity id, never a route family or template;
- *   - `principal`    the same credential fingerprint; an anonymous exchange binds no principal;
+ *   - `principal`    the same credential fingerprint (or host-attested actor id); an anonymous exchange binds none;
  *   - `operation`    the same decoded operation (opId on single-endpoint GraphQL / JSON-RPC / tRPC / Socket.IO / Next);
  *   - `requestPlane` header parity apart from credentials and volatile transport headers;
  *   - `delta`        a bound readback bracketing a pre-probe baseline delta; an absent baseline is never a delta.
@@ -66,6 +66,13 @@ export type EvidenceBindingRequirement =
       readonly dimension: 'principal' | 'requestPlane'
       readonly claim: FactExchange | null
       readonly citation: FactExchange | null
+    }
+  | {
+      /** C-BIND-2B: host-attested actor ids (records that carry no credential headers); blank = unobserved. */
+      readonly dimension: 'principal'
+      readonly via: 'actor_id'
+      readonly claimActorId: string | null
+      readonly citationActorId: string | null
     }
   | {
       readonly dimension: 'operation'
@@ -281,6 +288,17 @@ export const operationRequirement = (
   citation: requestOperation(citation),
 })
 
+/** `principal` requirement over host-attested actor ids: the citation was issued by the claim's actor. */
+export const actorIdRequirement = (
+  claimActorId: string | null | undefined,
+  citationActorId: string | null | undefined,
+): EvidenceBindingRequirement => ({
+  dimension: 'principal',
+  via: 'actor_id',
+  claimActorId: claimActorId ?? null,
+  citationActorId: citationActorId ?? null,
+})
+
 /**
  * Codec sentinel opIds that name no observed operation: over-budget / ambiguous GraphQL documents, unidentified
  * persisted queries, unframeable or binary-only Engine.IO payloads, opaque WebSocket frames, and batch overflow tails (GraphQL, JSON-RPC, Socket.IO). Two requests sharing one never bind.
@@ -330,6 +348,13 @@ function unboundReason(r: EvidenceBindingRequirement): EvidenceUnboundReason | n
       return matchesBoundTerminalControl(r.citation, r.claim, r.context) ? null : 'object_not_exact'
     }
     case 'principal': {
+      if ('via' in r) {
+        const [claimed = '', cited = ''] = [r.claimActorId, r.citationActorId].map(a =>
+          (a ?? '').trim().toLowerCase(),
+        )
+        if (!claimed || !cited) return 'unobserved_fact'
+        return claimed === cited ? null : 'principal_mismatch'
+      }
       if (!r.claim || !r.citation) return 'unobserved_fact'
       const claimed = principalFingerprint(r.claim),
         cited = principalFingerprint(r.citation)

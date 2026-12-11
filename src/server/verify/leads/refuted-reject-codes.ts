@@ -133,6 +133,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   cross_principal_handoff: true,
   delete_probe_zero_affected: true,
   dev_only_or_unclassified: true,
+  // C-BIND-2B (terminal registry, `<family>_` prefix): a cited dual-tenant arm was issued by another principal.
+  dual_tenant_abac_principal_unbound: true,
   duplicate_auth_param: true,
   duplicate_guess_payload: true,
   duplicate_ratelimit_policy_param: true,
