@@ -1932,10 +1932,10 @@ test('Check 18: C53 SE-53-10/11 — prove-host carrier guard unwraps JSON-in-str
   assert.equal(malformed.confirmed, false)
   assert.equal(malformed.reasonCode, 'sandbox_api_misuse')
   assert.ok(malformed.hint?.includes('sqlBreakout must be an object of string closeParens'), String(malformed.hint))
-  // A well-shaped but invalid frame reaches the kernel mint, which refuses to mint any pair.
+  // A well-shaped but invalid frame reaches the kernel mint and surfaces as sandbox API misuse.
   const badFrame = await run(`{ baseValue: '1', style: 'numeric', sqlBreakout: { closeParens: 'x' } }`)
   assert.equal(badFrame.confirmed, false)
-  assert.equal(badFrame.reasonCode, 'script_error')
+  assert.equal(badFrame.reasonCode, 'sandbox_api_misuse')
   assert.ok(badFrame.hint?.includes('mintBooleanPair requires valid SQL breakout framing'), String(badFrame.hint))
 })
 
@@ -1959,4 +1959,36 @@ test('Check 19: nested JSON carriers keep minted handles in value leaves', () =>
   assert.equal(inspect({ values: [handle, '17'] }), null)
   assert.equal(inspect({ [handle]: '17' }), 'intentional_query_dsl_slot')
   assert.equal(inspect({ [handle]: null, value: handle }), 'intentional_query_dsl_slot')
+})
+
+test('Check 20: login-stage step-up settlement requires both extra host-recorded witnesses', async t => {
+  const srv = createServer((_req, res) => {
+    res.writeHead(401, { 'content-type': 'application/json' })
+    res.end('{"active":false}')
+  })
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+  t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
+  const rt = await createSeamScanRuntime({ target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}` })
+  t.after(() => rt.dispose())
+  const run = (enrollment: boolean, wrongReadback: boolean) => rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args: { effect: 'session_elevation', statePath: '/active' },
+    script: `
+      ${enrollment ? "await kovo.get('anonymous', '/profile', { role: 'enrollmentWitness' })" : ''}
+      await kovo.post('anonymous', '/login', { json: {}, role: 'wrongFactor' })
+      ${wrongReadback ? "await kovo.get('anonymous', '/profile', { role: 'wrongFactorReadback' })" : ''}
+      await kovo.post('anonymous', '/login', { json: {}, role: 'unauthControl' })
+      await kovo.get('anonymous', '/profile', { role: 'beforeRead' })
+      await kovo.post('anonymous', '/login', { json: {}, role: 'probe' })
+      await kovo.get('anonymous', '/profile', { role: 'afterRead' })
+    `,
+  })
+  const noEnrollment = await run(false, false)
+  assert.equal(noEnrollment.reasonCode, 'missing_protocol_state_custody')
+  assert.ok(noEnrollment.hint?.includes("role:'enrollmentWitness'"))
+  const noWrongReadback = await run(true, false)
+  assert.equal(noWrongReadback.reasonCode, 'missing_protocol_state_custody')
+  assert.ok(noWrongReadback.hint?.includes("role:'wrongFactorReadback'"))
+  const complete = await run(true, true)
+  assert.notEqual(complete.reasonCode, 'missing_protocol_state_custody')
 })

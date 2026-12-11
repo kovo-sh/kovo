@@ -555,7 +555,7 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
 const STEP_UP_ARMS = ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'] as const
 
 /** Step-up factor bypass over the run fact log's host-recorded exchanges (`null` = no recording fact log). */
-function shapeStepUp(core: ProveHostCore, state: RoundState): ShapedRequest | null {
+function shapeStepUp(core: ProveHostCore, state: RoundState): ShapeOutcome {
   const factLog = evidenceFactLog(core.evidence)
   if (!factLog) return null
   const factOf = (ex: RecordedRoundExchange) => {
@@ -569,8 +569,9 @@ function shapeStepUp(core: ProveHostCore, state: RoundState): ShapedRequest | nu
   const facts = arms.map(ex => (ex ? factOf(ex) : null))
   const [wrong, unauth, before, probe, after] = facts
   if (!wrong || !unauth || !before || !probe || !after) return null
+  const effect = stringParam(state, 'effect')
   const request = stepUpBypassCustodyRequest({
-    effect: stringParam(state, 'effect') as StepUpFactorBypassInput['effect'],
+    effect: effect as Parameters<typeof stepUpBypassCustodyRequest>[0]['effect'],
     statePath: pathArg(state, 'statePath'),
     wrongFactorControl: wrong,
     unauthControl: unauth,
@@ -580,7 +581,38 @@ function shapeStepUp(core: ProveHostCore, state: RoundState): ShapedRequest | nu
     transcript: state.exchanges.flatMap(ex => factOf(ex) ?? []),
     credentialFingerprintOf: p => (p === null ? null : credentialFingerprintOf(core, p)),
   })
-  return { request, cited: arms, vulnClass: 'auth_bypass' }
+  if (effect !== 'session_elevation') return { request, cited: arms, vulnClass: 'auth_bypass' }
+
+  // Login-stage proof also needs the enrolled account and a readback after the wrong-factor denial.
+  // Resolve both from host-recorded role tags; the kernel owns the four login-stage verdict invariants.
+  const enrollment = firstRoleArm(state.exchanges, contract, 'enrollmentWitness')
+  const wrongReadback = firstRoleArm(state.exchanges, contract, 'wrongFactorReadback')
+  if (!enrollment || !wrongReadback) {
+    return {
+      reasonCode: 'missing_protocol_state_custody',
+      gap: `session_elevation requires role:'${!enrollment ? 'enrollmentWitness' : 'wrongFactorReadback'}'`,
+    }
+  }
+  if (request.family !== 'protocol_state' || request.input.oracle !== 'step_up_bypass')
+    throw new TypeError('step-up custody adapter returned the wrong oracle')
+  const stepInput = request.input.input as StepUpFactorBypassInput
+  const byId = (ex: RecordedRoundExchange) =>
+    stepInput.transcript.find(f => f?.exchangeId === ex.exchangeId) ?? null
+  const enrollmentWitness = byId(enrollment)
+  const wrongFactorReadback = byId(wrongReadback)
+  if (!enrollmentWitness || !wrongFactorReadback) return null
+  const settledInput = { ...stepInput, enrollmentWitness, wrongFactorReadback }
+  return {
+    request: {
+      family: 'protocol_state',
+      input: {
+        oracle: 'step_up_bypass',
+        input: settledInput,
+      },
+    },
+    cited: [...arms, enrollment, wrongReadback],
+    vulnClass: 'auth_bypass',
+  }
 }
 
 /** `protocol_state` -> `dispatchNonAuthzCustody` -> the untouched `evaluateProtocolStateOracle` verdict, relayed. */
