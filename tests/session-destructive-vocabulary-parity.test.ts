@@ -9,6 +9,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { harvestDestructiveReason } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import { shouldBlockSessionDestructiveLogout } from '../src/server/boundary/transport/session-destructive-path.ts'
+import {
+  NO_SESSION_END_BODY,
+  SHARED_SESSION_END_CUSTODY,
+} from '../src/server/boundary/transport/session-end-carriers.ts'
 
 const APP = 'https://app.example.test'
 
@@ -16,11 +20,11 @@ const APP = 'https://app.example.test'
 const brokerBlocks = (method: string, path: string): boolean =>
   shouldBlockSessionDestructiveLogout({
     hasPersona: true,
-    pathname: path,
+    request: { pathAndQuery: path, body: NO_SESSION_END_BODY, callerHeaders: {} },
     method,
     allowSessionDestructive: false,
     hasAuthMutation: false,
-    isolatedSession: false,
+    session: SHARED_SESSION_END_CUSTODY,
   })
 /** Browser verdict for the same operation: a REST request, or a GraphQL mutation / JSON-RPC body naming it. */
 const browserBlocks = (method: string, path: string, operation: string): boolean =>

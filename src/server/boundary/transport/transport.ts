@@ -356,7 +356,8 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
             if (settled) return
             settled = true
             signal.removeEventListener('abort', onAbort)
-            resolve({ status, headers: result.headers, body: result.body, bodyBytes: result.bodyBytes, bodyTruncated: result.bodyTruncated, tls, ...egress })
+            const { headers, body, bodyBytes, bodyTruncated } = result
+            resolve({ status, headers, body, bodyBytes, bodyTruncated, tls, ...egress })
           }).catch(fail)
         } catch (err) {
           fail(err instanceof Error ? err : new Error(String(err)))

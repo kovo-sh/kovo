@@ -15,6 +15,7 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import type { PlaywrightFormCookie, PlaywrightFormPage } from './persona-auth-types.ts'
 import { isPublicSuffixHost, normalizeHostname, registrableDomain } from '../../public-suffix.ts'
 import { mergeBundleCookies, parseSetCookieLine } from './persona-cookie-jar.ts'
+import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 
 /**
  * Registrable-domain scoping is backed by the vendored Public Suffix List
@@ -113,14 +114,15 @@ function setCookieLines(headers: Headers): string[] {
  * Every `Set-Cookie` record a response at `url` may legitimately set, parsed by the shared
  * `parseSetCookieLine` jar codec: deletions (`name=`, `Max-Age<=0`, past `Expires`) stay tombstones so
  * `mergeBundleCookies` removes the jarred match, same-name cookies on distinct paths stay distinct, and
- * `Secure` cookies over plain HTTP or foreign/public-suffix `Domain=` attributes are rejected (RFC 6265 §5.3).
+ * `Secure` cookies from an untrustworthy origin (plain HTTP off loopback; see `isTrustworthyCookieOrigin`) or
+ * foreign/public-suffix `Domain=` attributes are rejected (RFC 6265 §5.3).
  */
 export function readSetCookieRecords(headers: Headers, url: URL): PersonaCookieRecord[] {
   const host = url.hostname.toLowerCase()
   const records: PersonaCookieRecord[] = []
   for (const line of setCookieLines(headers)) {
     const cookie = parseSetCookieLine(line, url)
-    if (!cookie || (cookie.secure && url.protocol !== 'https:')) continue
+    if (!cookie || (cookie.secure && !isTrustworthyCookieOrigin(url))) continue
     if (
       cookie.domain !== host &&
       (!host.endsWith(`.${cookie.domain}`) || isPublicSuffixHost(cookie.domain))

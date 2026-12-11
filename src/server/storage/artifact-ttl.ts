@@ -84,16 +84,6 @@ export interface ArtifactTtlPurgeResult {
   walkTruncated: boolean
 }
 
-export const DEFAULT_ZDR_TTL_POLICY: Required<
-  Pick<ArtifactTtlPolicy, 'exchangeTtlMs' | 'artifactTtlMs' | 'tempFileTtlMs' | 'keepLatestExchanges' | 'preserveConfirmedEvidence'>
-> = {
-  exchangeTtlMs: 60 * 60_000,
-  artifactTtlMs: 60 * 60_000,
-  tempFileTtlMs: 15 * 60_000,
-  keepLatestExchanges: 0,
-  preserveConfirmedEvidence: false,
-}
-
 function artifactBucket(id: string): string {
   return createHash('sha256').update(id).digest('hex').slice(0, 2)
 }

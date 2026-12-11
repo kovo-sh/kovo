@@ -7,8 +7,6 @@ import { createKovoLocalServer } from '../scripts/serve.ts'
 import {
   AppRuntime,
   assertValidRunId,
-  createAppRuntime,
-  disposeAllAppRuntimes,
   getAppRuntime,
   GlobalKillSwitch,
   globalKillSwitch,
@@ -37,7 +35,7 @@ function makeTempDir(t: { after(fn: () => void | Promise<void>): void }, prefix 
 
 test('RunContext & assertValidRunId enforce non-empty, non-"default" runId invariant', async t => {
   const dir = makeTempDir(t)
-  const runtime = createAppRuntime({ dataDir: dir })
+  const runtime = new AppRuntime({ dataDir: dir })
   t.after(() => runtime.dispose())
 
   for (const invalid of ['', '   ', 'default', 'DEFAULT', '  DeFaUlT  ', null, undefined, 42]) {
@@ -79,7 +77,7 @@ test('RunContext & assertValidRunId enforce non-empty, non-"default" runId invar
 
 test('GlobalKillSwitch.trigger() immediately aborts all active RunContexts, global signal, subscribe listeners, and SSE revocation callbacks', async t => {
   const dir = makeTempDir(t)
-  const runtime = createAppRuntime({ dataDir: dir })
+  const runtime = new AppRuntime({ dataDir: dir })
   t.after(() => runtime.dispose())
 
   const ctxA = runtime.createRunContext('run-ks-a', { tenantId: 'tenant-1' })
@@ -158,7 +156,7 @@ test('GlobalKillSwitch.trigger() immediately aborts all active RunContexts, glob
 
 test('serve.ts /api/ops/kill-switch revokes active SSE /events requests bound through AppRuntime', async t => {
   const dir = makeTempDir(t, 'kovo-serve-sse-')
-  const runtime = createAppRuntime({ dataDir: join(dir, 'data') })
+  const runtime = new AppRuntime({ dataDir: join(dir, 'data') })
   t.after(() => runtime.dispose())
 
   let sseAborted = false
@@ -232,7 +230,7 @@ test('serve.ts /api/ops/kill-switch revokes active SSE /events requests bound th
 
 test('RunContext.drainAndDispose() drains tracked tasks, runs all disposers via Promise.allSettled even if one throws, and removes itself from AppRuntime.runs', async t => {
   const dir = makeTempDir(t)
-  const runtime = createAppRuntime({ dataDir: dir })
+  const runtime = new AppRuntime({ dataDir: dir })
   t.after(() => runtime.dispose())
 
   const ctx = runtime.createRunContext('run-dispose-01')
@@ -327,7 +325,7 @@ test('getAppRuntime() shares one AppRuntime/Store/GlobalKillSwitch across dual m
   const dir = makeTempDir(t, 'kovo-shared-runtime-')
   const env = withEnv({ KOVO_DATA_DIR: dir })
   t.after(async () => {
-    await disposeAllAppRuntimes()
+    await getAppRuntime().dispose()
     globalKillSwitch.reset()
     env[Symbol.dispose]()
   })
@@ -381,7 +379,7 @@ test('getAppRuntime() shares one AppRuntime/Store/GlobalKillSwitch across dual m
 
 test('OOB relay & CanaryBroker forbid empty/"default" runId and enforce concurrent multi-run isolation + RunContext unsubscribeRun()', async t => {
   const dir = makeTempDir(t, 'kovo-oob-isolation-')
-  const runtime = createAppRuntime({ dataDir: dir })
+  const runtime = new AppRuntime({ dataDir: dir })
   t.after(() => runtime.dispose())
 
   const broker = new CanaryBroker({ publicProfile: { allowlist: ['*'] }, oobDirectory: dir })

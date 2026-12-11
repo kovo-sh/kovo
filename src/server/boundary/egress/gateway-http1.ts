@@ -2,7 +2,7 @@
  * `EgressGateway` pinned-IP HTTP/1.1 dialers: the buffered single-hop dial behind `egressFetch`
  * and the `RequestBroker` raw transport hook behind `egressRawHttp1`.
  */
-import type { ClientRequest, IncomingMessage } from 'node:http'
+import type { ClientRequest, IncomingHttpHeaders, IncomingMessage } from 'node:http'
 import { isAbsolute } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { pipeline } from 'node:stream'
@@ -51,6 +51,108 @@ export function bindRawWirePath(url: URL, rawPath: string): URL {
 export function rawWirePathOf(url: URL): string | undefined {
   const raw = RAW_WIRE_PATH_BY_URL.get(url)
   return raw !== undefined && isValidRawWirePath(raw) ? raw : undefined
+}
+
+// ---------------------------------------------------------------------------
+// Shared Response Readers (every Layer-1 transport: H1, H2, proxied H1, fixture)
+// ---------------------------------------------------------------------------
+
+/** Capped, decompressed body of one HTTP response (shared by every Layer-1 reader). */
+export interface CappedResponseBody {
+  body: string
+  bodyBytes: number
+  bodyTruncated: boolean
+  headers: IncomingHttpHeaders
+}
+
+/** Wire + settle-once hooks for {@link readCappedResponseBody}; the caller owns settlement state. */
+export interface CappedBodyRead {
+  /** Raw wire stream (h2 stream or H1 `IncomingMessage`); emits `aborted` / `close` / `error`. */
+  wire: NodeJS.ReadableStream
+  headers: IncomingHttpHeaders
+  cap: number
+  /** Transport label used in the abort / premature-close errors. */
+  label: string
+  isDone: () => boolean
+  /** True once the wire delivered its whole body (otherwise `close` is a premature-close failure). */
+  wireComplete: () => boolean
+  /** Stop reading the wire once the cap is hit. */
+  cancelWire: () => void
+  trackDecomp?: (stream: Duplex | undefined) => void
+  /** Settle with the body; must mark the read done. */
+  settle: (body: CappedResponseBody) => void
+  fail: (err: unknown) => void
+}
+
+/**
+ * Single bounded body reader for every Layer-1 transport (`R2-H-19`): decodes content-encoding, keeps at most `cap`
+ * bytes (a cap hit settles `bodyTruncated: true` instead of failing), and fails closed on abort /
+ * premature close.
+ */
+export function readCappedResponseBody(read: CappedBodyRead): void {
+  const { wire, headers, cap, label, isDone } = read
+  const decomp = createResponseDecompressor(headers['content-encoding'])
+  read.trackDecomp?.(decomp?.decoder)
+  const source: NodeJS.ReadableStream = decomp?.decoder ?? wire
+  const chunks: Buffer[] = []
+  let total = 0
+  let truncated = false
+  const fail = (err: unknown) => {
+    if (isDone()) return
+    decomp?.decoder.destroy()
+    read.fail(err)
+  }
+  const finish = () => {
+    if (isDone()) return
+    try {
+      const outHeaders = cloneNullProtoHeaders(headers)
+      if (decomp) {
+        delete outHeaders['content-encoding']
+        delete outHeaders['content-length']
+      }
+      read.settle({
+        body: Buffer.concat(chunks).toString('utf8'),
+        bodyBytes: total,
+        bodyTruncated: truncated,
+        headers: outHeaders,
+      })
+    } catch (err) {
+      fail(err)
+    }
+  }
+  const finishOrFail = (err: unknown) => (truncated ? finish() : fail(err))
+  if (decomp) {
+    pipeline(wire, decomp.decoder, err => {
+      if (err && !isDone()) finishOrFail(err)
+    })
+  }
+  source.on('data', (chunk: Buffer) => {
+    if (isDone()) return
+    if (total + chunk.length <= cap) {
+      chunks.push(chunk)
+      total += chunk.length
+      return
+    }
+    if (total < cap) chunks.push(chunk.subarray(0, cap - total))
+    total = cap
+    truncated = true
+    decomp?.decoder.destroy()
+    try {
+      read.cancelWire()
+    } catch (err) {
+      // The capped body is already complete; a wire that refuses cancellation only loses the tail it never needed.
+      void err
+    }
+    finish()
+  })
+  source.once('end', finish)
+  source.once('error', finishOrFail)
+  if (source !== wire) wire.once('error', finishOrFail)
+  wire.once('aborted', () => finishOrFail(new Error(`${label} aborted mid-body.`)))
+  wire.once('close', () => {
+    if (!truncated && !read.wireComplete()) fail(new Error(`${label} closed prematurely mid-body.`))
+    else if (truncated) finish()
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -338,90 +440,28 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
             return
           }
 
-          const decomp = createResponseDecompressor(parsedHeaders['content-encoding'])
-          const decompressed = decomp !== null
-          activeDecoder = decomp?.decoder ?? null
-          const stream: NodeJS.ReadableStream = decomp ? decomp.decoder : res
-
-          const chunks: Buffer[] = []
-          let total = 0
-          let truncated = false
-
-          const done = () => {
-            try {
-              if (finished) return
+          readCappedResponseBody({
+            wire: res,
+            headers: parsedHeaders,
+            cap,
+            label: 'HTTP/1.1 response',
+            isDone: () => finished,
+            wireComplete: () => res.complete,
+            cancelWire: () => res.destroy(),
+            trackDecomp: decoder => {
+              activeDecoder = decoder ?? null
+            },
+            settle: read => {
               finished = true
               cleanupListeners()
-              const responseHeaders = cloneNullProtoHeaders(parsedHeaders)
-              if (decompressed) {
-                delete responseHeaders['content-encoding']
-                delete responseHeaders['content-length']
-              }
               resolve({
                 status: res.statusCode ?? 0,
-                headers: responseHeaders,
-                body: Buffer.concat(chunks).toString('utf8'),
-                bodyBytes: total,
-                bodyTruncated: truncated,
+                ...read,
                 ...(tls !== undefined ? { tls } : {}),
                 ...(egressIp ? { egressIp } : {}),
               })
-            } catch (err) {
-              fail(err)
-            }
-          }
-
-          if (decomp) {
-            // R2-H-19: `stream.pipeline` guarantees premature EOF / FIN mid-body propagates
-            // into the zlib decoder and settles the promise instead of hanging forever.
-            pipeline(res, decomp.decoder, err => {
-              if (finished) return
-              if (err) {
-                if (truncated) done()
-                else fail(err)
-              }
-            })
-          }
-
-          stream.on('data', (chunk: Buffer) => {
-            try {
-              if (finished) return
-              if (total + chunk.length > cap) {
-                const remaining = cap - total
-                if (remaining > 0) chunks.push(chunk.subarray(0, remaining))
-                total = cap
-                truncated = true
-                try {
-                  decomp?.decoder.destroy()
-                } catch {
-                  /* ignore */
-                }
-                res.destroy()
-                done()
-                return
-              }
-              chunks.push(chunk)
-              total += chunk.length
-            } catch (err) {
-              fail(err)
-            }
-          })
-          stream.once('end', done)
-          stream.once('error', err => {
-            if (finished) return
-            if (truncated) done()
-            else fail(err)
-          })
-          res.once('aborted', () => {
-            if (finished) return
-            if (truncated) done()
-            else fail(new Error('HTTP/1.1 response aborted mid-body.'))
-          })
-          res.once('close', () => {
-            if (finished) return
-            if (truncated) done()
-            else if (!res.complete)
-              fail(new Error('HTTP/1.1 response closed prematurely mid-body.'))
+            },
+            fail,
           })
         } catch (err) {
           fail(err)

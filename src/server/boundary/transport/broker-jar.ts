@@ -25,6 +25,7 @@ import {
   workerCsrfHandle,
 } from './broker-jar-csrf.ts'
 import { type BrokerHttpRequest, normalizeRunKey } from './broker-types.ts'
+import { brokerReauthVerdict } from '../../broker-session-isolation.ts'
 import type { Grant, JarKeyScope } from './broker.ts'
 
 export { cookieDomainMatches, cookiePathMatches } from './broker-jar-csrf.ts'
@@ -766,7 +767,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
         reauthRunId,
         input.origin,
       ).catch(() => false)
-      reminted = refreshed !== false
+      reminted = brokerReauthVerdict(refreshed) === 'refreshed'
     }
     return { invalidatedJars, reminted }
   }

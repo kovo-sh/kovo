@@ -285,6 +285,7 @@ const mass = (before: object = { role: 'member' }, attacker = 'admin', after = '
     benignControlWrite: arm('w', 2, 'PATCH', PF, prof('member', { displayName: 'x' })),
     cleanTwinReadback: arm('t', 3, 'GET', PF, prof('member')),
     probeWrite: arm('p', 4, 'PATCH', PF, prof('member', { displayName: 'x', role: attacker })),
+    transcript: [],
     afterReadback: arm('a', 5, 'GET', PF, prof(after)),
   }) as Mass
 const massAssign = (...a: Parameters<typeof mass>): Thunk =>

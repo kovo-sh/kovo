@@ -1,8 +1,7 @@
 import type { runData } from '../actions.ts'
-import type { ApprovalPolicy, BoardMemberState, CapabilityTier, OwaspCategory, Phase, RunStatus } from '../domain.ts'
+import type { ApprovalPolicy, BoardMemberState, CapabilityTier, Phase, RunStatus } from '../domain.ts'
 import { toCanonicalRunStatus } from '../shared/run-status.ts'
 import type { IconName } from './run/icons.tsx'
-import { OWASP_CATEGORY_LABELS } from '../vuln-taxonomy.ts'
 
 export type RunDetail = Awaited<ReturnType<typeof runData>>
 export type Worker = RunDetail['assignments'][number]
@@ -215,9 +214,6 @@ export const approvalPolicyMeta: Record<ApprovalPolicy, {
     summary: 'Pauses and requires your explicit approval before every state-changing test request.',
   },
 }
-
-/** Canonical OWASP coverage-cell titles (single source: `OWASP_CATEGORY_LABELS` in `src/vuln-taxonomy.ts`). */
-export const owaspCategoryLabels: Readonly<Record<OwaspCategory, string>> = OWASP_CATEGORY_LABELS
 
 const usdFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const countFormatter = new Intl.NumberFormat('en-US')

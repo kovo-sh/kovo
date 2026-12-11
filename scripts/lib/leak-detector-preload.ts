@@ -10,11 +10,11 @@
  *   - `off`: no patches installed.
  *
  * Tracked creation sites: `net.Server#listen`, `ChildProcess#spawn`, `setInterval`, `setTimeout`
- * (delay >= 1000 ms), plus `TCPWRAP`/`PIPEWRAP` sockets via `async_hooks` (enforce mode only: the
- * hook enables promise-hook bookkeeping, which is too costly for the default report pass).
+ * (delay >= 1000 ms), plus outbound TCP sockets / IPC pipes via `net.Socket#connect` (enforce mode only).
+ * The preload never enables `async_hooks` hooks: promise hooks would let a watchdog-terminated proof-realm
+ * drain abort the test process ("async hook stack has become corrupted"; `prove-realm-microtasks.ts`).
  * A SIGTERM handler dumps live tracked handles so an outer timeout names the exact leaker.
  */
-import { createHook } from 'node:async_hooks'
 import { ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -86,7 +86,6 @@ function repoRelative(site: string): string {
 
 const mode = parseMode(process.env.KOVO_LEAK_DETECT)
 const live = new Map<object, TrackedHandle>()
-let suppressWrapTracking = 0
 
 function track(key: object, kind: LeakKind, isLive: () => boolean, teardown: () => void): void {
   const stack = new Error().stack ?? ''
@@ -97,6 +96,8 @@ function track(key: object, kind: LeakKind, isLive: () => boolean, teardown: () 
 }
 
 type AnyFn = (...a: unknown[]) => unknown
+/** `net.Socket`'s untyped native handle slot (`TCP` / `Pipe` wrap; `null` once closed). */
+type SocketInternals = net.Socket & { _handle?: { hasRef?: () => boolean } | null }
 type TimerFn = (...a: unknown[]) => NodeJS.Timeout
 
 function installPatches(): void {
@@ -124,12 +125,7 @@ function installPatches(): void {
       () => this.kill('SIGKILL'),
     )
     this.once('exit', () => live.delete(this))
-    suppressWrapTracking++
-    try {
-      return origSpawn.apply(this, args)
-    } finally {
-      suppressWrapTracking--
-    }
+    return origSpawn.apply(this, args)
   }
   Reflect.set(ChildProcess.prototype, 'spawn', patchedSpawn)
 
@@ -188,28 +184,23 @@ function installPatches(): void {
   syncBuiltinESMExports()
 
   if (mode !== 'enforce') return
-  const wrapKinds: Record<string, LeakKind> = { TCPWRAP: 'socket', PIPEWRAP: 'pipe' }
-  const wraps = new Map<number, object>()
-  createHook({
-    init(asyncId, type, _trigger, resource) {
-      const kind = wrapKinds[type]
-      if (kind === undefined || suppressWrapTracking > 0) return
-      const handle = resource as { hasRef?: () => boolean; close?: () => void }
-      wraps.set(asyncId, handle)
-      track(
-        handle,
-        kind,
-        () => (typeof handle.hasRef === 'function' ? handle.hasRef() : true),
-        () => handle.close?.(),
-      )
-    },
-    destroy(asyncId) {
-      const handle = wraps.get(asyncId)
-      if (handle === undefined) return
-      wraps.delete(asyncId)
-      live.delete(handle)
-    },
-  }).enable()
+  // Every outbound socket (`net.connect`, http/tls clients) funnels through `Socket#connect`, which creates
+  // its TCP / Pipe handle synchronously; a socket is live until 'close' unless its handle is unref'd.
+  const origConnect = net.Socket.prototype.connect as (...a: unknown[]) => net.Socket
+  net.Socket.prototype.connect = function patchedConnect(this: net.Socket, ...args: unknown[]) {
+    const socket = origConnect.apply(this, args)
+    if (live.has(this)) return socket
+    const handleOf = () => (this as SocketInternals)._handle
+    const kind: LeakKind = handleOf()?.constructor.name === 'Pipe' ? 'pipe' : 'socket'
+    track(
+      this,
+      kind,
+      () => !this.destroyed && handleOf()?.hasRef?.() !== false,
+      () => this.destroy(),
+    )
+    this.once('close', () => live.delete(this))
+    return socket
+  } as typeof net.Socket.prototype.connect
 }
 
 function activeResourceDelta(baseline: readonly string[]): string[] {

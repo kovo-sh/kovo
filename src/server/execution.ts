@@ -13,9 +13,13 @@ import {
   RequestBroker,
   type BrokerOptions,
   type Grant,
+  type RawHttpResponse,
 } from './boundary/transport/broker.ts'
 import type { CanaryBroker, SecondOrderStore } from './boundary/transport/canary-broker.ts'
 import { defaultMaxBodyBytes } from './boundary/transport/broker-types.ts'
+import { request as httpRequest } from 'node:http'
+import { parseRawHeadersNullProto } from './boundary/egress/gateway.ts'
+import { readCappedResponseBody } from './boundary/egress/gateway-http1.ts'
 import { getOrCreatePrincipalCustodyStore, mergeRunSecretsWithCustody } from './boundary/custody/principal.ts'
 import { deferRunCleanup, disposeRunScope, type RunScopeDisposeResult } from './run-disposers.ts'
 import { clearRunLivenessState } from './orchestration/execution-liveness.ts'
@@ -72,7 +76,6 @@ import {
   resolvePhaseRequestBudgets,
   RunOrchestrationStateStore,
   type PhaseRequestBudgets,
-  type AssignmentThroughputMetrics,
   type RunOobDrainSummary,
 } from './orchestration/assignments/exec-dispatch.ts'
 export * from './orchestration/assignments/exec-dispatch.ts'
@@ -93,23 +96,44 @@ import {
 } from './orchestration/execution-patch-workflow.ts'
 type CoordinatorTask = ExecCoordinatorTask
 
-/** Fixture body read bounded in bytes: keeps at most `cap` bytes, cancels the stream past it, and reports truncation. */
-async function readFixtureBody(response: Response, cap: number): Promise<{ body: string; bodyBytes: number; bodyTruncated: boolean }> {
-  const reader = response.body?.getReader()
-  const chunks: Uint8Array[] = []
-  let kept = 0
-  while (reader) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (value.byteLength > cap - kept) {
-      chunks.push(value.subarray(0, cap - kept))
-      await reader.cancel()
-      return { body: new TextDecoder().decode(Buffer.concat(chunks)), bodyBytes: cap, bodyTruncated: true }
+/** One loopback fixture exchange read by the shared capped reader (identical body handling to the live transports). */
+function dialFixture(
+  fixture: URL, signal: AbortSignal,
+  o: { method: string; headers: Record<string, string>; body: string | undefined; readBody: boolean; cap: number },
+): Promise<RawHttpResponse> {
+  return new Promise((resolve, reject) => {
+    let done = false
+    const fail = (err: unknown) => {
+      if (done) return
+      done = true
+      req.destroy()
+      reject(err)
     }
-    chunks.push(value)
-    kept += value.byteLength
-  }
-  return { body: new TextDecoder().decode(Buffer.concat(chunks)), bodyBytes: kept, bodyTruncated: false }
+    const req = httpRequest(fixture, { method: o.method, headers: o.headers, signal, agent: false }, res => {
+      try {
+        const headers = parseRawHeadersNullProto(res.rawHeaders)
+        const status = res.statusCode ?? 0
+        if (!o.readBody || o.method === 'HEAD') {
+          done = true
+          resolve({ status, headers, body: '', bodyBytes: 0, bodyTruncated: false })
+          res.destroy()
+          return
+        }
+        readCappedResponseBody({
+          wire: res, headers, cap: o.cap, label: 'Fixture HTTP/1.1 response', isDone: () => done,
+          wireComplete: () => res.complete, cancelWire: () => res.destroy(), fail,
+          settle: read => {
+            done = true
+            resolve({ status, ...read })
+          },
+        })
+      } catch (err) {
+        fail(err)
+      }
+    })
+    req.on('error', fail)
+    req.end(o.body)
+  })
 }
 
 export function createBroker(options: {
@@ -141,21 +165,15 @@ export function createBroker(options: {
       ? [{ address: '127.0.0.1', family: 4 }]
       : [{ address: '93.184.216.34', family: 4 }],
     transport: async (url, _address, signal, options) => {
-      const reqHeaders: Record<string, string> = {
-        ...(options?.headers ?? {}),
-        'x-kovo-fixture-target': url.href,
-      }
-      const response = await fetch(fixture, {
-        method: options?.method ?? 'GET',
-        headers: reqHeaders,
-        body: options?.body,
-        signal,
-        redirect: 'manual',
+      const headers: Record<string, string> = Object.fromEntries(
+        Object.entries(options?.headers ?? {}).filter(([k]) => k.toLowerCase() !== 'content-length'),
+      )
+      headers['x-kovo-fixture-target'] = url.href
+      if (options?.body !== undefined) headers['content-length'] = String(Buffer.byteLength(options.body))
+      return dialFixture(fixture, signal, {
+        method: (options?.method ?? 'GET').toUpperCase(), headers, body: options?.body,
+        readBody: options?.readBody !== false, cap: options?.maxBodyBytes ?? defaultMaxBodyBytes,
       })
-      const read = options?.readBody === false
-        ? (await response.body?.cancel(), { body: '', bodyBytes: 0, bodyTruncated: false })
-        : await readFixtureBody(response, options?.maxBodyBytes ?? defaultMaxBodyBytes)
-      return { status: response.status, headers: Object.fromEntries(response.headers), ...read }
     },
   })
 }
@@ -256,7 +274,6 @@ export class Execution extends ExecutionWake {
   protected readonly providerStallWallSavedByRun = this.runState.mapView('providerStallWallSaved')
   protected readonly wallClockRotationsByRun = this.runState.mapView('wallClockRotations')
   protected readonly warmPoolPolicyRotationsByRun = this.runState.mapView('warmPoolPolicyRotations')
-  protected readonly lastAssignmentMetrics = new Map<string, AssignmentThroughputMetrics>()
   protected readonly agenticFloorDispatchedAt = this.runState.mapView('agenticFloorDispatchedAt')
   protected readonly agenticFloorStartedAt = this.runState.mapView('agenticFloorStartedAt')
   protected readonly agenticFloorFinishedAt = this.runState.mapView('agenticFloorFinishedAt')

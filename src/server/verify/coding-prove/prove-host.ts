@@ -86,6 +86,11 @@ import {
 import { FS_SENTINEL_UNAVAILABLE } from './prove-host-ports.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { acquireQuietWindowAtRoundOpen, takeQuietWindowRace } from './prove-quiet-window.ts'
+import {
+  HOST_PROMISE_HOOKS_ACTIVE,
+  HOST_PROMISE_HOOKS_ACTIVE_HINT,
+  promiseHooksActive,
+} from './prove-realm-microtasks.ts'
 
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
 
@@ -98,6 +103,15 @@ export interface ProveRunOptions {
   readonly dryRun: boolean
 }
 const PROVE_FOR_REAL: ProveRunOptions = Object.freeze({ dryRun: false })
+
+const EXPLORE_REFUSED_UNDER_PROMISE_HOOKS = Object.freeze({
+  ok: false,
+  exitCode: 1,
+  consoleLines: [],
+  notes: [],
+  exchanges: [],
+  browserExchanges: 0,
+} as const)
 
 /**
  * A proof round's out-facts for rejection diagnostics (console snapshot, mint kinds, exact-value mint scrub) and
@@ -424,6 +438,18 @@ export class CodingProveHost {
       this.core.onCounter?.(`coding_prove.explore.preflight_refused.${refused.error?.reasonCode}`)
       return refused
     }
+    if (await promiseHooksActive()) {
+      this.core.onCounter?.(`coding_prove.explore.failed.${HOST_PROMISE_HOOKS_ACTIVE}`)
+      return {
+        ...EXPLORE_REFUSED_UNDER_PROMISE_HOOKS,
+        error: {
+          name: 'Error',
+          message: HOST_PROMISE_HOOKS_ACTIVE_HINT,
+          errorClass: 'sandbox_timeout',
+          reasonCode: HOST_PROMISE_HOOKS_ACTIVE,
+        },
+      }
+    }
     const args = input?.args ? { args: input.args } : {}
     let session: string | undefined
     // The round's jar key is released once the round has fully drained (cleanups included).
@@ -569,6 +595,20 @@ export class CodingProveHost {
       return preflight.rejected
     }
     const { input } = preflight
+    // The V8 round watchdog can abort the whole process under promise hooks: refuse before any realm opens.
+    if (await promiseHooksActive()) {
+      this.core.onCounter?.(`coding_prove.rejected.${HOST_PROMISE_HOOKS_ACTIVE}`)
+      return {
+        confirmed: false,
+        oracle: input.oracle,
+        round: 1,
+        failedStage: HOST_PROMISE_HOOKS_ACTIVE,
+        reasonCode: HOST_PROMISE_HOOKS_ACTIVE,
+        errorClass: 'sandbox_timeout',
+        hint: HOST_PROMISE_HOOKS_ACTIVE_HINT,
+        preflightRefused: true,
+      }
+    }
     const timeoutMs = this.roundTimeoutOf(input.timeoutMs)
     const usedPlaintexts = new Set<string>()
     const rejected = (

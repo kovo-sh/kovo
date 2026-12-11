@@ -57,7 +57,6 @@ import {
   isTrainSpecialPath as isKernelPath,
   parseKernelManifest,
 } from './kovo-dispatch-kernel-review.mjs'
-import { trainKernelReview } from './merge-train-kernel-review.mts'
 import * as lane from './merge-train-priority.mts'
 import * as size from './merge-train-batch-size.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
@@ -669,17 +668,9 @@ export function describeRedLock(lockFile) {
 
 async function consumeCycle(base, push, remoteGate) {
   const { runQueuedBatch } = await import('../merge-batch.mjs')
-  return runQueuedBatch(
-    { base, push, remoteGate },
-    {
-      // Fresh child process per review: a long-lived consumer never runs a stale cached R3-05 checker.
-      kernelReview({ worktree, base: baseRef }) {
-        const changed = changedPaths(worktree, `${baseRef}..HEAD`)
-        if (!changed) return { ok: false, note: 'could not read the candidate diff for R3-05' }
-        return trainKernelReview({ worktree, baseRef, special: changed.filter(isKernelPath) })
-      },
-    },
-  )
+  // R3-05 runs through merge-batch's single defaultKernelReview (fresh child + widened manifest); never inject
+  // a train-only reviewer here (tests/merge-batch-kernel-lane-unmanifested-file.test.ts guards the drift).
+  return runQueuedBatch({ base, push, remoteGate }, {})
 }
 
 /**

@@ -1,7 +1,6 @@
 import { id as evidenceId } from '../../../domain.ts'
 import type { EvidenceSummary } from '../../../domain.ts'
 import { redactExportJson } from '../../core/redact/redact-export.ts'
-import type { RedactionPolicy } from '../../redact.ts'
 import { scrubTranscriptSlice } from './receipt-export-common.ts'
 import { isReportSource, projectReportEvidence } from '../../report-evidence.ts'
 import type { ReportExportContext } from './report-export-context.ts'
@@ -18,11 +17,8 @@ export interface ReportEvidenceRegistry {
  * Entry JSON is redacted structurally under the full export `policy` (signed-URL scrub, ZDR PII, secrets) BEFORE it
  * is serialized and hashed, so the appendix digest labels exactly the bytes shipped (see `restoreHashedEvidenceBlocks`).
  */
-export function createReportEvidenceRegistry(
-  ctx: ReportExportContext,
-  policy: RedactionPolicy,
-): ReportEvidenceRegistry {
-  const { storage, run, secrets, body, createdAt, approved, assignments, runExchanges } = ctx
+export function createReportEvidenceRegistry(ctx: ReportExportContext): ReportEvidenceRegistry {
+  const { storage, run, policy, body, createdAt, approved, assignments, runExchanges } = ctx
   const attachments = new Map<string, Attachment>()
 
   const STATIC_ANALYSIS_ORIGIN = 'https://static-analysis.invalid'
@@ -111,7 +107,7 @@ export function createReportEvidenceRegistry(
       redactExportJson(
         {
           kind: 'exchange',
-          ...scrubTranscriptSlice(ex, secrets, policy.zdr),
+          ...scrubTranscriptSlice(ex, policy.secrets, policy.zdr),
           assignmentId: ex.assignmentId,
           redirectOrigins: ex.redirectOrigins,
         },

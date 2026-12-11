@@ -25,6 +25,11 @@ import {
   shouldBlockSessionDestructiveLogout,
 } from '../src/server/boundary/transport/session-destructive-path.ts'
 import { brokerSessionHandle } from '../src/server/engine/live-wire-body.ts'
+import {
+  mintedSessionEndCustody,
+  NO_SESSION_END_BODY,
+  SHARED_SESSION_END_CUSTODY,
+} from '../src/server/boundary/transport/session-end-carriers.ts'
 
 const APP_ORIGIN = 'https://app.isolated-revocation.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -73,6 +78,13 @@ function harness(opts: { readonly mintIsolated: boolean }) {
     )
   return { broker, runId, wire, send, dispose: () => broker.disposeRun(runId) }
 }
+
+/** The minted isolated session's custody as the exchange stage builds it. */
+const ISOLATED_CUSTODY = mintedSessionEndCustody({
+  personaHandle: HANDLE,
+  sessionHeaders: { Authorization: `Bearer ${ISO_TOKEN}` },
+  hostCustody: [{ placeholder: '[redacted:shared]', value: SHARED_TOKEN }],
+})
 
 /** A prove round's session exactly as live egress hands it to the broker (`session: state.session` -> handle). */
 const PROVE_ROUND = { session: brokerSessionHandle('r1:7') } as const
@@ -133,11 +145,11 @@ test('shared predicate: isolation exempts only session-scoped ends, never opt-ou
   const block = (method: string, pathname: string, isolatedSession: boolean): boolean =>
     shouldBlockSessionDestructiveLogout({
       hasPersona: true,
-      pathname,
+      request: { pathAndQuery: pathname, body: NO_SESSION_END_BODY, callerHeaders: {} },
       method,
       allowSessionDestructive: false,
       hasAuthMutation: false,
-      isolatedSession,
+      session: isolatedSession ? ISOLATED_CUSTODY : SHARED_SESSION_END_CUSTODY,
     })
   assert.equal(block('POST', '/auth/logout', true), false)
   assert.equal(block('GET', '/signout', true), false)
@@ -151,12 +163,13 @@ test('shared predicate: isolation exempts only session-scoped ends, never opt-ou
   const shared = sessionDestructiveLogoutDenial(
     { personaHandle: HANDLE, method: 'POST' },
     '/logout',
+    SHARED_SESSION_END_CUSTODY,
   )
   assert.equal(shared?.matchedRule, 'session_guard:authenticated_logout')
   assert.doesNotMatch(shared?.reason ?? '', /ctx\.prove/)
-  const iso = { personaHandle: HANDLE, method: 'POST', isolatedPersonaSession: true }
-  assert.equal(sessionDestructiveLogoutDenial(iso, '/logout'), null)
-  const rotation = sessionDestructiveLogoutDenial(iso, '/api/tokens/revoke-token')
+  const iso = { personaHandle: HANDLE, method: 'POST' }
+  assert.equal(sessionDestructiveLogoutDenial(iso, '/logout', ISOLATED_CUSTODY), null)
+  const rotation = sessionDestructiveLogoutDenial(iso, '/api/tokens/revoke-token', ISOLATED_CUSTODY)
   assert.equal(rotation?.matchedRule, 'session_guard:self_credential_rotation')
   assert.doesNotMatch(rotation?.reason ?? '', /ctx\.prove/)
 })

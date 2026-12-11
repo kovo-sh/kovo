@@ -27,7 +27,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
 import { newProject, newRun, runCommand, type RunStatus } from '../src/domain.ts'
-import { createAppRuntime } from '../src/server/app-runtime.ts'
+import { AppRuntime } from '../src/server/app-runtime.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { LabRecoveryResult, PersistedLabContainerRef } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { Execution } from '../src/server/execution.ts'
@@ -267,7 +267,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
     }
 
     // 2. Reopen via AppRuntime with autoRecoverStore: false (Store constructor MUST NOT delete lab_containers before startupRecover!)
-    const runtime = createAppRuntime({ dataDir: dir, autoRecoverStore: false, maintenance: false, autoStartMaintenance: false })
+    const runtime = new AppRuntime({ dataDir: dir, autoRecoverStore: false, maintenance: false, autoStartMaintenance: false })
     t.after(async () => {
       if (!runtime.isDisposed) await runtime.dispose()
     })
@@ -382,7 +382,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
 
     // Open standalone Store (auto-recovers by default) and attach to AppRuntime
     const standaloneStore = new Store(dir)
-    const runtime = createAppRuntime({ dataDir: dir, store: standaloneStore, maintenance: false, autoStartMaintenance: false })
+    const runtime = new AppRuntime({ dataDir: dir, store: standaloneStore, maintenance: false, autoStartMaintenance: false })
     t.after(async () => {
       if (!runtime.isDisposed) await runtime.dispose()
     })
@@ -415,7 +415,7 @@ describe('R3-20: Crash-Recovery Contract Matrix (all 7 RunStatus values)', () =>
       seed.close()
     }
 
-    const runtime = createAppRuntime({ dataDir: dir, maintenance: false, autoStartMaintenance: false })
+    const runtime = new AppRuntime({ dataDir: dir, maintenance: false, autoStartMaintenance: false })
     // Store open recovers pre-crash run and stashes kovo-lab-web-orphan; now seed a brand new live run!
     const liveProject = runtime.store.createProject(newProject.parse({
       requestId: randomUUID(), name: 'LiveAfterBoot', environment: 'public', seeds: [ORIGIN],

@@ -264,6 +264,7 @@ function massAssignGraphqlTp(): AuthorityTwinMassAssignInput {
     probeWrite: pex('probe', 4, 'PATCH', '/api/v1/profile', 200, {
       requestJson: { isAdmin: true },
     }) as never,
+    transcript: [],
     afterReadback: gqlRead('after', 5, {
       id: 'u1',
       displayName: 'Alice B',

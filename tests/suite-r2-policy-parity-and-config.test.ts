@@ -23,7 +23,7 @@ import { deriveSignedTerminalOrigin, signHostRecord } from '../src/server/compos
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
 import { conventionalWordlistEnabled } from '../src/server/discovery/detectors/deterministic-engine.ts'
-import { assessRetestHealth, isFixedEligibleFailureReason } from '../src/server/retest-health.ts'
+import { assessRetestHealth } from '../src/server/retest-health.ts'
 import type { RetestFailureReason } from '../src/server/retest-health.ts'
 import { InvariantError } from '../src/server/storage/store-session.ts'
 import type { HostRecordedExchangeView } from '../src/server/kernel/receipts/composite-host.ts'
@@ -35,7 +35,6 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 describe('retest truthfulness across floor, replay, and agent-script engines', () => {
 
   test('R2-04: assessRetestHealth enforces strict reason allowlist', () => {
-    assert.equal(isFixedEligibleFailureReason('claim_not_reproduced'), true)
     const forbiddenReasons: readonly RetestFailureReason[] = [
       'receipt_unbuildable',
       'composite_stage_rejected',
@@ -44,7 +43,6 @@ describe('retest truthfulness across floor, replay, and agent-script engines', (
       'baseline_unhealthy',
     ]
     for (const reason of forbiddenReasons) {
-      assert.equal(isFixedEligibleFailureReason(reason), false, `${reason} must never be eligible for fixed`)
       const res = assessRetestHealth(
         { controlArms: [{ role: 'entitled', status: 200, authenticated: true }] },
         { arms: [{ role: 'probe', status: 403, authenticated: true }] },

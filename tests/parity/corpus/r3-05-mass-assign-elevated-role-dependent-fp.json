@@ -351,7 +351,8 @@
           "file": "app/controllers/users_controller.rb",
           "line": 18,
           "restriction": "permit_allowlist_excludes_field"
-        }
+        },
+        "transcript": []
       }
     }
   ]

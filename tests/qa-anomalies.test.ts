@@ -195,4 +195,40 @@ describe('Move 4 — Opt-In QA Anomaly Recorder (src/server/qa-anomalies.ts)', (
     }
     assert.ok(rec.summary.includes('page=2'), rec.summary)
   })
+
+  it('canonical redact() covers every inline credential header form the retired anomaly-only header regex matched', () => {
+    using _env = withEnv({ KOVO_QA_ANOMALIES: '1' })
+    const names = [
+      'cookie', 'set-cookie', 'Set-Cookie2', 'authorization', 'proxy-authorization', 'x-api-key', 'x-auth-token',
+      'x-access-token', 'x-session-token', 'x-csrf-token', 'x-xsrf-token',
+    ]
+    for (const name of names) {
+      for (const sep of [': ', '=', ' = ']) {
+        const summary = `failed ${name}${sep}Basic hdrval7Q2x; next`
+        const rec = recordQaAnomaly({ kind: 'ui_console_error', routeOrOrigin: '/x', summary })
+        assert.ok(rec)
+        assert.equal(rec.summary.includes('hdrval7Q2x'), false, `${name}${sep} leaked: ${rec.summary}`)
+      }
+    }
+  })
+
+  it('omits every detail key family the retired private key list matched (canonical predicates + structural stems)', () => {
+    using _env = withEnv({ KOVO_QA_ANOMALIES: '1' })
+    const keys = [
+      'cookie', 'cookies', 'setCookie', 'set_cookie', 'authorization', 'proxyAuthorization', 'authHeader', 'token',
+      'accessToken', 'jwt', 'secret', 'clientSecret', 'password', 'passwordHash', 'passwd', 'apiKey', 'api_key',
+      'credential', 'credentialId', 'sessionId', 'session_state', 'sessionToken', 'storageState', 'storage_state',
+      'bootstrap', 'privateKey', 'csrf', 'xsrf', 'headers', 'reqHeaders', 'responseHeaders', 'body', 'rawBody',
+      'bodyPreview', 'html', 'rawHtml', 'payload', 'X-Api-Key',
+    ]
+    const detail: Record<string, unknown> = Object.fromEntries(keys.map(k => [k, 'v']))
+    for (const chunk of [keys.slice(0, 20), keys.slice(20)]) {
+      const rec = recordQaAnomaly({
+        kind: 'ui_console_error', routeOrOrigin: '/x', summary: 's',
+        detail: { ...Object.fromEntries(chunk.map(k => [k, detail[k]])), statusCode: 500 },
+      })
+      assert.ok(rec)
+      assert.deepEqual(Object.keys(rec.detail ?? {}), ['statusCode'], chunk.join(','))
+    }
+  })
 })

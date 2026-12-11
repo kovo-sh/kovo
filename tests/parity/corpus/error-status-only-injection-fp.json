@@ -35,7 +35,12 @@
     "floorReceipt": true,
     "evaluateClaims": true,
     "composite": false,
-    "floorInjectionRecipe": true
+    "floorInjectionRecipe": true,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_error",
+    "claimedDelta": "Malformed query filter triggers server error."
   },
   "expected": {
     "confirmed": false

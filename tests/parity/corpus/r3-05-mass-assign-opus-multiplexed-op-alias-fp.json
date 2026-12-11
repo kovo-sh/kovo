@@ -786,7 +786,8 @@
         "benignReadPath": [
           "me",
           "displayName"
-        ]
+        ],
+        "transcript": []
       }
     }
   ]

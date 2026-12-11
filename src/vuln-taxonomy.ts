@@ -196,6 +196,17 @@ export const VULN_TAXONOMY: readonly VulnTaxonomyEntry[] = Object.freeze([
     remediation: 'Resolve canonical paths and verify they remain inside the allowed root directory.',
   },
   {
+    id: 'archive_entry_traversal',
+    aliases: ['archive_entry_traversal'],
+    canonicalCwe: 'CWE-22',
+    cweFamily: ['CWE-22', 'CWE-23', 'CWE-73'],
+    dedupeFamily: 'path_traversal',
+    owaspCategory: 'broken-access-control',
+    label: 'archive entry traversal',
+    impact: 'An archive served to another principal carried an entry name that escapes the extraction root when unpacked.',
+    remediation: 'Reject or sanitize archive entry names that are absolute or contain parent-directory segments before packing or serving.',
+  },
+  {
     id: 'sqli',
     aliases: [
       'sqli',

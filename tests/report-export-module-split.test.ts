@@ -96,7 +96,7 @@ describe('report-export module split', () => {
 
   test('sub-modules expose the decomposed renderer steps', () => {
     const fns: Array<[Record<string, unknown>, string[]]> = [
-      [markdown, ['inline', 'linkTo', 'scrubMarkdownText', 'codeSpan']],
+      [markdown, ['inline', 'linkTo', 'codeSpan']],
       [composite, ['renderCompositeChainMarkdown']],
       [gaps, ['filterCoverageGapsAsOfReport']],
       [context, ['loadReportExportContext', 'projectReportFindingsView']],
@@ -115,7 +115,10 @@ describe('report-export module split', () => {
     assert.equal(facade.formatCompositeChainMarkdown([]), '')
     const record = portableRecord()
     const viaFacade = facade.formatCompositeChainMarkdown([record], { zdr: false })
-    assert.equal(viaFacade, composite.renderCompositeChainMarkdown([record], [], false))
+    assert.equal(
+      viaFacade,
+      composite.renderCompositeChainMarkdown([record], { secrets: [], zdr: false }),
+    )
     assert.match(viaFacade, /^## Multi-Hop Causal Chains/)
     assert.match(viaFacade, /Split &lt;check&gt; chain/)
     assert.match(viaFacade, /\[Mode-A Verified\]/)
@@ -124,8 +127,8 @@ describe('report-export module split', () => {
   })
 
   test('markdown primitives escape inline copy and link numbered evidence', () => {
-    assert.equal(markdown.inline('a  <b>\n*c*', []), 'a &lt;b&gt; \\*c\\*')
-    assert.equal(markdown.codeSpan('x`y\nz', [], false), '`x y z`')
+    assert.equal(markdown.inline('a  <b>\n*c*', { secrets: [], zdr: false }), 'a &lt;b&gt; \\*c\\*')
+    assert.equal(markdown.codeSpan('x`y\nz', { secrets: [], zdr: false }), '`x y z`')
     assert.equal(
       markdown.linkTo({ number: 3, origin: 'https://app.example.test' }),
       '[Evidence 3](#evidence-3)',

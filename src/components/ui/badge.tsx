@@ -3,7 +3,6 @@ import type { ComponentProps, ReactNode } from 'react'
 import { cn } from '../../lib/cn.ts'
 import { badgeVariants, type BadgeVariantProps } from './variants.ts'
 
-export { badgeVariants }
 export type { BadgeVariantProps }
 
 export type BadgeProps = ComponentProps<'span'> & BadgeVariantProps

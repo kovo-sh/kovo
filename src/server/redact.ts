@@ -36,7 +36,7 @@ export { SENSITIVE_HTTP_HEADER_RE }
 
 const SECRET_KEY_SUFFIX_CORE = '(?:password|passwd|api[_-]?key|signing[_-]?key|webhook[_-]?key|delegation[_-]?key|private[_-]?key|encryption[_-]?key|master[_-]?key|hmac[_-]?key|jwt[_-]?key|secret[_-]?key(?:[_-]?base)?|secret[_-]?access[_-]?key|(?:webhook|hmac|sign(?:ing)?|mac|password|passwd|secret|token|auth|session|encryption|master|jwt|api|hash|crypto|kdf|cookie|csrf|key)[_-]?salt|token|secret|session[_-]?(?:id|key|cookie)|service[_-]?role[_-]?key)'
 
-const SECRET_KEY_CORE = `(?:[A-Za-z0-9_-]*${SECRET_KEY_SUFFIX_CORE}|authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|x-csrf-token|x-xsrf-token)`
+const SECRET_KEY_CORE = `(?:[A-Za-z0-9_-]*${SECRET_KEY_SUFFIX_CORE}|authorization|proxy-authorization|cookie|set-cookie2?|x-api-key|x-auth-token|x-csrf-token|x-xsrf-token)`
 
 const credentialPatterns = [
   KNOWN_CREDENTIAL_TOKEN_RE,
@@ -175,6 +175,11 @@ const sensitiveCredentialKeyPattern = new RegExp(
   `^(?:[A-Za-z0-9_-]*${SECRET_KEY_SUFFIX_CORE}|credentials?|authorization|cookie|set-cookie)$`,
   'i',
 )
+
+/** The ONE structured credential-key predicate: canonical credential key names plus sensitive HTTP header names. */
+export function isSensitiveCredentialKey(key: string): boolean {
+  return sensitiveCredentialKeyPattern.test(key) || SENSITIVE_HTTP_HEADER_RE.test(key)
+}
 
 /** True when Zero-Data-Retention (ZDR) mode is enabled via environment configuration. */
 export function isZdrModeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

@@ -632,6 +632,7 @@ describe('non-authz protocol-state twins: jwt / csrf / race / mass assignment (@
             benignControlWrite,
             cleanTwinReadback,
             probeWrite,
+            transcript: [],
             afterReadback,
           },
         },

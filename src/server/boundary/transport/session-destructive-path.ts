@@ -1,4 +1,11 @@
+import { assertNever } from '../../../shared/run-status.ts'
 import type { AdmissionRequest } from './request-admission-types.ts'
+import {
+  type SessionEndCustody,
+  type SessionEndRequest,
+  sessionEndBodyOf,
+  sessionEndCarriersAreOwn,
+} from './session-end-carriers.ts'
 import {
   isLogoutPath,
   isSessionDestructiveRequest,
@@ -15,11 +22,13 @@ import {
  * logout paths for personas (`isLogoutPath`), and `RequestAdmissionEngine` denies every session-destructive request
  * unless the caller explicitly opted in (`allowSessionDestructive`, or a deliberate `authMutation` probe) or the
  * request rides a run-isolated persona session (`resolveIsolatedSessionKey`, e.g. a `kovo-run --prove` round session)
- * and ends only that session (`isSessionScopedEndRequest`): an isolated session is a separately minted login, so
- * logging it out cannot brick the shared persona, while `-all` session ends, credential rotation and account teardown
- * reach the shared account and stay denied for every session. Admission sees the DECLARED isolation; the exchange
- * stage re-checks the EFFECTIVE isolation after persona resolution (a failed isolated mint falls back to the shared
- * persona headers, which stays denied).
+ * and ends only that session: the WHOLE path shape is single-session (`isSessionScopedEndRequest`) and every carrier
+ * (path prefix + suffix, query, body, caller headers) is proven against host custody to address only that session
+ * (`sessionEndCarriersAreOwn`). An isolated session is a separately minted login, so logging it out cannot brick the
+ * shared persona, while `-all` / bulk session ends, sibling-addressed ends, credential rotation and account teardown
+ * stay denied for every session. Admission sees only the DECLARED isolation (no minted custody yet) and judges the path
+ * shape; the exchange stage re-judges every wire hop with the EFFECTIVE minted custody (a failed isolated mint falls
+ * back to the shared persona headers, which stays denied).
  */
 export { isLogoutPath } from './session-destructive-vocabulary.ts'
 
@@ -32,53 +41,77 @@ export { isLogoutPath } from './session-destructive-vocabulary.ts'
  */
 export function shouldBlockSessionDestructiveLogout(input: {
   readonly hasPersona: boolean
-  readonly pathname: string
+  readonly request: SessionEndRequest
   readonly method?: string | undefined
   readonly allowSessionDestructive: boolean
   readonly hasAuthMutation: boolean
-  /** The request rides a run-isolated persona session (its own minted login), never the shared persona session. */
-  readonly isolatedSession: boolean
+  readonly session: SessionEndCustody
 }): boolean {
   if (!input.hasPersona || input.hasAuthMutation || input.allowSessionDestructive) return false
-  if (!isSessionDestructiveRequest(input.pathname, input.method)) return false
-  return !(input.isolatedSession && isSessionScopedEndRequest(input.pathname, input.method))
+  const { pathAndQuery } = input.request
+  if (!isSessionDestructiveRequest(pathAndQuery, input.method)) return false
+  if (!isSessionScopedEndRequest(pathAndQuery, input.method)) return true
+  switch (input.session.kind) {
+    case 'shared':
+      return true
+    case 'isolated_declared':
+      return false // path shape only; every wire hop re-judges the carriers with the minted custody
+    case 'isolated_minted':
+      return !sessionEndCarriersAreOwn(input.request, input.session)
+    default:
+      return assertNever(input.session, 'SessionEndCustody')
+  }
 }
 
 /** Host fact for the caller: where session-destructive verification (logout / rotation / revocation) is admitted. */
 const ISOLATED_SESSION_HINT =
   'for revocation testing, end a run-isolated persona session instead (a `kovo-run --prove` round session or an ' +
-  'explicit isolated `session` label): its separately minted login may single-session logout or DELETE its session.'
+  'explicit isolated `session` label): its separately minted login may single-session logout or DELETE its own ' +
+  "session. Every query, body and custom-header value (and every member path segment) must be that session's own " +
+  'minted id; a sibling session / principal id, a bulk selector or any other value stays denied.'
 
-/** Structured denial for a shielded persona session-destructive request (null => no denial). */
+/**
+ * Structured denial for a shielded persona session-destructive request (null => no denial). `pathAndQuery` is the
+ * request target with its query; `headers` / `body` / `multipartParts` are the caller's own carriers; `session` is
+ * the session the request rides (admission: shared or declared isolated; exchange: shared or minted isolated).
+ */
 export function sessionDestructiveLogoutDenial(
   request: Pick<
     AdmissionRequest,
-    | 'kind'
-    | 'method'
-    | 'personaHandle'
-    | 'authMutation'
-    | 'allowSessionDestructive'
-    | 'isolatedPersonaSession'
-  >,
-  pathname: string,
+    'kind' | 'method' | 'personaHandle' | 'authMutation' | 'allowSessionDestructive' | 'headers'
+  > & {
+    readonly body?: string | Buffer | undefined
+    readonly multipartParts?: AdmissionRequest['multipartParts']
+  },
+  pathAndQuery: string,
+  session: SessionEndCustody,
 ): { readonly matchedRule: string; readonly reason: string } | null {
   const kind = request.kind ?? 'http'
   if (kind !== 'http' && kind !== 'http2') return null
+  const callerHeaders = request.headers ?? {}
   const blocked = shouldBlockSessionDestructiveLogout({
     hasPersona: Boolean(request.personaHandle),
-    pathname,
+    request: {
+      pathAndQuery,
+      body: sessionEndBodyOf(
+        request.body,
+        callerHeaders,
+        (request.multipartParts?.length ?? 0) > 0,
+      ),
+      callerHeaders,
+    },
     method: request.method,
     allowSessionDestructive: request.allowSessionDestructive === true,
     hasAuthMutation: Boolean(request.authMutation),
-    isolatedSession: request.isolatedPersonaSession === true,
+    session,
   })
   if (!blocked) return null
-  if (isLogoutPath(pathname))
+  if (isLogoutPath(pathAndQuery))
     return {
       matchedRule: 'session_guard:authenticated_logout',
       reason:
-        'Authenticated logout/signout requests are blocked on the shared persona session (and `-all` variants on ' +
-        `every session) to protect it for every worker; ${ISOLATED_SESSION_HINT}`,
+        'Authenticated logout/signout requests are blocked on the shared persona session (and `-all`, bulk or sibling-addressed ' +
+        `ends on every session) to protect it for every worker; ${ISOLATED_SESSION_HINT}`,
     }
   return {
     matchedRule: 'session_guard:self_credential_rotation',

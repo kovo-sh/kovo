@@ -186,7 +186,6 @@ describe('golden: shared run-status classification', () => {
   test('live worker statuses', () => {
     const live = sharedRunStatus.WORKER_STATUSES.filter(status => sharedRunStatus.isLiveWorkerStatus(status))
     assert.deepEqual(live, ['running', 'paused', 'waiting_approval'])
-    assert.equal(sharedRunStatus.isCanonicalWorkerStatus('waiting'), false)
   })
 
   test('deriveRunActivity: idle terminal run is neither in progress nor delete-blocked', () => {

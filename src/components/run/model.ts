@@ -649,12 +649,6 @@ export function activeAuthIssues(events: readonly RunEvent[]): RunEvent[] {
 
 // ---------------------------------------------------------------- small selectors
 
-/** Findings sorted most serious first: severity, then confirmed before unverified, chains first. */
-export function bySeriousness(a: FindingRow, b: FindingRow) {
-  return (SEV_ORDER[a.severity] - SEV_ORDER[b.severity]) || ((FSTAT_ORDER[a.status] ?? 9) - (FSTAT_ORDER[b.status] ?? 9))
-    || (Number(b.findingKind === 'multi_step_chain') - Number(a.findingKind === 'multi_step_chain'))
-}
-
 export function worstSeverity(list: readonly FindingRow[]): Severity {
   return list.reduce<Severity>((s, f) => (SEV_ORDER[f.severity] < SEV_ORDER[s] ? f.severity : s), 'informational')
 }
@@ -669,8 +663,7 @@ export function coverageCounts(cov: readonly Coverage[]) {
 
 // ---------------------------------------------------------------- traffic sparkline ([U7])
 
-/** Live runs chart the trailing hour; a quiet notice appears after 10 minutes without traffic. */
-export const SPARK_LIVE_WINDOW_MS = 60 * 60_000
+/** A quiet notice appears after 10 minutes without traffic. */
 export const SPARK_QUIET_MS = 10 * 60_000
 const SPARK_MAX_BUCKETS = 60
 

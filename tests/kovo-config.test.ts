@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadKovoConfig } from '../src/server/app/config/index.ts'
-import { createAppRuntime } from '../src/server/app-runtime.ts'
+import { AppRuntime } from '../src/server/app-runtime.ts'
 import {
   grantAllowsLocalLab,
   isLocalLabAllowed,
@@ -124,7 +124,7 @@ describe('KovoConfig schema', () => {
   it('AppRuntime loads the frozen config once at the composition root', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'kovo-config-rt-'))
     using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_DATA_DIR: dataDir })
-    const runtime = createAppRuntime({ maintenance: false })
+    const runtime = new AppRuntime({ maintenance: false })
     try {
       assert.equal(runtime.config.safety.allowLocalLab, true)
       assert.ok(Object.isFrozen(runtime.config) && Object.isFrozen(runtime.config.safety))
@@ -250,7 +250,7 @@ describe('target-load policy reads knobs through core/config', () => {
 describe('AppRuntime config does not leak into lower layers', () => {
   it('a running AppRuntime leaves live env mutations visible to lower layers', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'kovo-config-nobind-'))
-    const runtime = createAppRuntime({ dataDir, maintenance: false })
+    const runtime = new AppRuntime({ dataDir, maintenance: false })
     try {
       withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => {
         assert.equal(isLocalLabAllowed(), true)

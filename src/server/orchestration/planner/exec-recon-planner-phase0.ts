@@ -5,6 +5,7 @@ import { computeDynamicStepBudget } from '../assignments/exec-dispatch.ts'
 import { recordBrokerExchange } from '../exec-exchange.ts'
 import { adoptOwnScopeAdmissions } from '../run-revision-ownership.ts'
 import { runPhase0Recon } from '../../discovery/providers/phase0-recon.ts'
+import { runRuntimeDeclaredSpecDiscovery } from '../../discovery/providers/runtime-spec-discovery.ts'
 import { getRunWireCatalog } from '../../engine/wire-template-catalog.ts'
 import {
   applyDiscoveredSubdomainsToRun,
@@ -166,6 +167,33 @@ export abstract class ExecReconPlannerPhase0 extends ExecReconPlannerQuarantine 
             source: 'planner.phase0_browser_crawl',
           })
         }
+        const onExchange = (ex: BrokerExchangeResult): string => {
+          if (ex.method === 'GET' && ex.pathAndQuery === '/' && !phase0RootExchanges.has(ex.origin))
+            phase0RootExchanges.set(ex.origin, ex)
+          const savedId = recordBrokerExchange(this.storage, freshRun, claimed.id, ex, secrets).id
+          const catalog = getRunWireCatalog(freshRun.id)
+          if (catalog && !catalog.disposed) {
+            const body =
+              typeof ex.body === 'string' && ex.body.length > 0 ? ex.body : ex.bodyPreview
+            const capturable =
+              /\b(?:json|x-component|javascript|form-urlencoded|xml|text\/plain)\b/i.test(
+                ex.mediaType ?? '',
+              )
+            catalog.record({
+              origin: ex.origin,
+              method: ex.method,
+              path: ex.pathAndQuery,
+              requestHeaders: ex.reqHeaders ?? {},
+              responseStatus: ex.status,
+              responseHeaders: ex.respHeaders ?? {},
+              ...(capturable && body ? { responseBody: body } : {}),
+              personaLabel: ex.personaHandle?.trim() || 'anon',
+              hostExchangeId: savedId,
+              secrets,
+            })
+          }
+          return savedId
+        }
         const reconResult = await runPhase0Recon({
           storage: this.storage,
           runId: freshRun.id,
@@ -186,37 +214,7 @@ export abstract class ExecReconPlannerPhase0 extends ExecReconPlannerQuarantine 
           grant,
           signal: task.controller.signal,
           assignmentId: claimed.id,
-          onExchange: ex => {
-            if (
-              ex.method === 'GET' &&
-              ex.pathAndQuery === '/' &&
-              !phase0RootExchanges.has(ex.origin)
-            )
-              phase0RootExchanges.set(ex.origin, ex)
-            const savedId = recordBrokerExchange(this.storage, freshRun, claimed.id, ex, secrets).id
-            const catalog = getRunWireCatalog(freshRun.id)
-            if (catalog && !catalog.disposed) {
-              const body =
-                typeof ex.body === 'string' && ex.body.length > 0 ? ex.body : ex.bodyPreview
-              const capturable =
-                /\b(?:json|x-component|javascript|form-urlencoded|xml|text\/plain)\b/i.test(
-                  ex.mediaType ?? '',
-                )
-              catalog.record({
-                origin: ex.origin,
-                method: ex.method,
-                path: ex.pathAndQuery,
-                requestHeaders: ex.reqHeaders ?? {},
-                responseStatus: ex.status,
-                responseHeaders: ex.respHeaders ?? {},
-                ...(capturable && body ? { responseBody: body } : {}),
-                personaLabel: ex.personaHandle?.trim() || 'anon',
-                hostExchangeId: savedId,
-                secrets,
-              })
-            }
-            return savedId
-          },
+          onExchange,
         })
         this.refreshQuarantinedOriginsFromPhase0(this.storage.run(freshRun.id), {
           approvedOrigins,
@@ -229,6 +227,23 @@ export abstract class ExecReconPlannerPhase0 extends ExecReconPlannerQuarantine 
           })),
           assignmentId: claimed.id,
         })
+        // Post-approval active discovery: runs only after passive Phase-0 (one root probe per origin) completed, on
+        // its live origins, continuing the shared pre-pass request ledger. A resume past phase0CompletedAt skips it.
+        if (!task.controller.signal.aborted) {
+          await runRuntimeDeclaredSpecDiscovery({
+            storage: this.storage,
+            runId: freshRun.id,
+            scopeRevision: freshRun.scopeRevision,
+            tier: freshRun.capabilityTier,
+            budgetRequests: freshRun.budgetRequests,
+            broker: this.broker,
+            grant,
+            signal: task.controller.signal,
+            assignmentId: claimed.id,
+            onExchange,
+            handoff: reconResult.activeDiscovery,
+          })
+        }
         this.storage.updateRunDynamicStepBudget(
           freshRun.id,
           computeDynamicStepBudget(this.storage, freshRun.id),

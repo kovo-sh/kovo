@@ -569,10 +569,10 @@ describe('cq-2 versioned results ledger and held-out seed hygiene', () => {
       benchmarkVersion: 'a'.repeat(64),
       effectiveConfigHash: 'b'.repeat(64),
       app: 'acme-saas',
-      split: 'dev',
+      split: 'held-out',
       mode: 'grey-box',
       llm: 'deterministic-no-llm',
-      seed: 1,
+      seed: 1_000_101,
       repeat: 1,
       certifying: true,
       reportable: true,
@@ -747,7 +747,7 @@ describe('cq-2 versioned results ledger and held-out seed hygiene', () => {
       assert.match(md, /effectiveConfigHash=bbbbbbbbbbbb/)
       assert.match(md, /\*\*27\/41\*\*/)
       const doc = renderVerificationDocument([r1, r2])
-      assert.match(doc, /realistic-bench · dev · grey-box · deterministic-no-llm/)
+      assert.match(doc, /realistic-bench · held-out · grey-box · deterministic-no-llm/)
       // Mixing benchmarkVersion in one table MUST throw MixedLedgerVersionError.
       const mixedVer = makeLedgerRow({ app: 'opsportal', benchmarkVersion: 'f'.repeat(64) })
       assert.throws(

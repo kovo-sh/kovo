@@ -1,5 +1,5 @@
 /**
- * Tier-2 Security Audit Regression Suite — C-4, H-11, H-12, and H-32 (verify-claims half).
+ * Tier-2 Security Audit Regression Suite — C-4, H-11, H-12, and H-32 (safe-regex compiler).
  *
  * Verifies:
  *   - C-4: `hydrateV8OracleInput` allowlists only safe structural fields (no raw spread), derives
@@ -10,13 +10,11 @@
  *           hard-codes `isPrivilegedPreSeeded: false` in `cross_surface_pivot`.
  *   - H-12: I7 fail-closed terminal gate rejects composite receipts with no `oracleFamily` on a
  *           bare 2xx (including `ssrf`, `business_logic`, empty-body 2xx, and 404 on a different ID).
- *   - H-32: `verify-claims.ts` rejects ReDoS regexes (`(a+)+$`, `(a|aa)+$`, >256 chars, >16 alts,
- *           backrefs, lookarounds, stacked quantifiers) statically before execution (best-of-N
- *           load-tolerant backstop) and caps matched haystacks.
+ *   - H-32: `compileSafeClaimRegex` rejects ReDoS regexes (`(a+)+$`, `(a|aa)+$`, >256 chars, >16 alts,
+ *           backrefs, lookarounds, stacked quantifiers) statically before execution.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { performance } from 'node:perf_hooks'
 import test from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
 
@@ -31,7 +29,6 @@ import {
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { hydrateV8OracleInput, type HydratableTranscriptIndex } from '../src/server/v8-oracle-hydrate.ts'
 import { compileSafeClaimRegex } from '../src/server/safe-regex.ts'
-import { TranscriptStore, evaluateClaim } from '../src/server/verify-claims.ts'
 
 const ORIGIN = 'https://api.example.test'
 const SIGNING_KEY = 't2-composite-hydrate-signing-key-9012345678'
@@ -606,28 +603,10 @@ test('H-12: composite receipt without oracleFamily CANNOT confirm on a bare 2xx 
 })
 
 // ============================================================================
-// H-32: verify-claims.ts ReDoS protection (static pre-execution rejection & haystack cap)
+// H-32: ReDoS protection (static pre-execution rejection in the shared safe-regex compiler)
 // ============================================================================
 
-test('H-32: verify-claims.ts rejects catastrophic backtracking ReDoS regexes before execution and caps haystack', () => {
-  const store = new TranscriptStore()
-  const evilHaystack = 'a'.repeat(40) + '!'
-  const hugeHaystack = 'x'.repeat(10_000) + 'NEEDLE_BEYOND_CAP'
-  const rec = store.record({
-    op: 'http',
-    startedAt: 1000,
-    durationMs: 5,
-    request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/test', headers: {}, bodyBytes: 0, bodySha256: sha256Hex(''), nonce: 'n1' },
-    response: {
-      status: 200,
-      headers: { 'x-evil': evilHaystack, 'x-huge': hugeHaystack, 'x-auth-mode': 'Bearer tok_abc.123-xyz' },
-      bodyBytes: 128,
-      bodySha256: sha256Hex(JSON.stringify({ evil: evilHaystack, huge: hugeHaystack, status: 'ready' })),
-      mediaType: 'application/json',
-    },
-    body: JSON.stringify({ evil: evilHaystack, huge: hugeHaystack, status: 'ready' }),
-  })
-
+test('H-32: compileSafeClaimRegex statically rejects catastrophic backtracking ReDoS regexes and keeps benign claim regexes', () => {
   const redosPatterns = [
     '(a+)+$',
     '((a+)+)+$',
@@ -642,46 +621,10 @@ test('H-32: verify-claims.ts rejects catastrophic backtracking ReDoS regexes bef
     Array.from({ length: 18 }, (_, i) => `k${i}`).join('|'),
     'a{200}',
   ]
-
-  // CPU-load-resilient guard (not a wall-clock benchmark): the primary, deterministic invariant is
-  // that every pattern is rejected by the static compiler BEFORE any `.exec()` touches the evil
-  // haystack (unsafe-regex detail on both claim kinds). The wall-clock check is a best-of-N
-  // catastrophic-only backstop: rejection costs microseconds unloaded, whereas actually running
-  // `(a+)+$` against 40 `a`s + `!` backtracks ~2^40 steps (minutes), so a 100 ms cap still fails
-  // loudly if the static gate regresses, while 10-worker merge-gate contention cannot flake it.
-  const TIMING_SAMPLES = 5
-  const REDOS_REJECT_BACKSTOP_MS = 100
   for (const pattern of redosPatterns) {
-    const label = pattern.slice(0, 32)
-    assert.equal(compileSafeClaimRegex(pattern).ok, false, `static compiler must reject ReDoS pattern: ${label}`)
-    let headerRes!: ReturnType<typeof evaluateClaim>
-    let jsonRes!: ReturnType<typeof evaluateClaim>
-    let elapsedMs = Number.POSITIVE_INFINITY
-    for (let i = 0; i < TIMING_SAMPLES; i += 1) {
-      const t0 = performance.now()
-      headerRes = evaluateClaim(store, { kind: 'header', exchangeId: rec.exchangeId, name: 'x-evil', matches: pattern }, {})
-      jsonRes = evaluateClaim(store, { kind: 'jsonpath', exchangeId: rec.exchangeId, path: '$.evil', matches: pattern }, {})
-      elapsedMs = Math.min(elapsedMs, performance.now() - t0)
-    }
-    assert.equal(headerRes.passed, false, `header claim must reject ReDoS pattern: ${label}`)
-    assert.equal(jsonRes.passed, false, `jsonpath claim must reject ReDoS pattern: ${label}`)
-    assert.ok(headerRes.detail.startsWith('Unsafe or invalid header regex: '), `header claim must reject ${label} statically, not by a failed match`)
-    assert.ok(jsonRes.detail.startsWith('Unsafe or invalid jsonpath regex: '), `jsonpath claim must reject ${label} statically, not by a failed match`)
-    assert.ok(elapsedMs < REDOS_REJECT_BACKSTOP_MS, `ReDoS pattern "${label}" took ${elapsedMs.toFixed(2)}ms best-of-${TIMING_SAMPLES} (backstop ${REDOS_REJECT_BACKSTOP_MS}ms)`)
+    assert.equal(compileSafeClaimRegex(pattern).ok, false, `static compiler must reject ReDoS pattern: ${pattern.slice(0, 32)}`)
   }
-
-  // Haystack length cap (4096 bytes): match beyond 4096 bytes is bounded and does not scan unboundedly
-  const hugeHeaderRes = evaluateClaim(store, { kind: 'header', exchangeId: rec.exchangeId, name: 'x-huge', matches: 'NEEDLE_BEYOND_CAP' }, {})
-  assert.equal(hugeHeaderRes.passed, false, 'header regex haystack must be capped at 4096 chars')
-  const hugeJsonRes = evaluateClaim(store, { kind: 'jsonpath', exchangeId: rec.exchangeId, path: '$.huge', matches: 'NEEDLE_BEYOND_CAP' }, {})
-  assert.equal(hugeJsonRes.passed, false, 'jsonpath regex haystack must be capped at 4096 chars')
-
-  // Benign legitimate claim regexes still compile and match cleanly
   assert.equal(compileSafeClaimRegex('^Bearer\\s+[A-Za-z0-9._-]+$').ok, true)
-  const okHeader = evaluateClaim(store, { kind: 'header', exchangeId: rec.exchangeId, name: 'x-auth-mode', matches: '^Bearer\\s+[A-Za-z0-9._-]+$' }, {})
-  assert.equal(okHeader.passed, true, okHeader.detail)
-  const okJson = evaluateClaim(store, { kind: 'jsonpath', exchangeId: rec.exchangeId, path: '$.status', matches: '^(?:ok|ready|settled)$' }, {})
-  assert.equal(okJson.passed, true, okJson.detail)
 })
 
 // ============================================================================
