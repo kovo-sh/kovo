@@ -1573,8 +1573,8 @@ const ECON_KEYS = {
   paid: keyVars('paid_amount paid paid_cents order_amount amount_paid total_paid'),
   refTotal: keyVars('refunded_total baseline_refunded refunded_amount refunded total_refunded'),
   actRefund: keyVars('refunded refund_amount refunded_amount refundedcents credited amount'),
-  // BH46: `paid` is a status flag as often as an amount, so it never reads as the charge (fail closed).
-  charged: keyVars('paid_amount amount_paid chargedamount charged'),
+  // BH46: bare `paid` / `charged` are status flags as often as amounts, so they never read as the charge (fail closed).
+  charged: keyVars('paid_amount amount_paid charged_amount'),
   // BH46: settled / charged total only; pre-discount subtotal / price / value never stand in (fail closed).
   fulfilled: keyVars('fulfilled_value order_total total_amount final_total total'),
   state: keyVars('fulfillment_state order_status status state'),

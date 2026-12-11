@@ -1065,6 +1065,7 @@
     "bh46-econ-discounted-paid-order-not-underpaid-fp",
     "bh46-r305c-econ-conflicting-settled-totals-fp",
     "bh46-r305d-econ-numeric-paid-flag-fp",
+    "bh46-r305f-econ-numeric-charged-flag-fp",
     "bh46-r305e-econ-installment-sub-record-charge-fp",
     "blk-p1-post-probe-denied-control-forged-credit-fp",
     "mk-c4b-unresolvable-econ-action-fp",

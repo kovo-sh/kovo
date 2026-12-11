@@ -226,3 +226,16 @@ test('a settled total typed as a decimal string still binds; an undecodable one 
   const twin = evaluate({ amount_paid: '50.00', total: '100.00', status: 'paid' })
   assert.equal(twin.confirmed, true, twin.reason)
 })
+
+// R3-05 review round 6: the bare `charged` key is a 0/1 status flag as often as an amount (same class as `paid`).
+test('a numeric charged flag never reads as the charge; a charged_amount field still does', () => {
+  for (const flagged of [
+    { charged: 1, captured_amount: 100, order_total: 100, status: 'paid' },
+    { charged: 1, total: 80, status: 'paid' },
+  ]) {
+    const res = evaluate(flagged)
+    assert.equal(res.confirmed, false, `${JSON.stringify(flagged)} ${res.reason}`)
+  }
+  const twin = evaluate({ charged: 1, charged_amount: 50, total: 80, status: 'paid' })
+  assert.equal(twin.confirmed, true, twin.reason)
+})

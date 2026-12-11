@@ -155,8 +155,9 @@
   - Header keys that differ only in case collapse (last one wins) inside `tenantSelectorsAgree`.
 - Noted by R3-05 round 5 (approved; none of these is new in this diff, so they are follow-ups):
   - The bare `charged` charge key can also be a 0/1 status flag. This is the same class as the `paid` flag dropped in
-    round 3. It also confirms on main; the follow-up is to drop it the same way. `charged_amount` with an underscore is
-    not matched (a missed true positive only).
+    round 3. Fixed in R3-05 round 6: bare `charged` no longer reads as the charge, and `charged_amount` is matched (unit
+    pin in `tests/economic-underpaid-settled-total.test.ts`, composite pin
+    `bh46-r305f-econ-numeric-charged-flag-fp`).
   - The cache_primed principal-bound control needs a non-empty actor. An anonymous attacker recorded with a null
     handle rejects with `clean_control_not_principal_bound` (fail closed). The follow-up is an explicit
     anonymous-principal rule.
