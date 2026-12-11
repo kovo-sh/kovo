@@ -25,6 +25,7 @@ import {
   computeImpactedTests,
   DYNAMIC_IMPORT_RESOLUTIONS,
   type ImpactResult,
+  type ImportGraph,
 } from '../scripts/lib/test-impact.ts'
 import { extractResolvedImports, loadResolverConfig } from '../scripts/lib/ts-imports.ts'
 
@@ -273,6 +274,14 @@ const GRAPH_CPU_BUDGET_MS = 1500
 
 describe('real repository', () => {
   const fastRoots = (): string[] => readdirSync(join(REPO_ROOT, 'tests')).filter(n => n.endsWith('.test.ts')).map(n => `tests/${n}`)
+  // The two read-only graph checks below share ONE build over fast suites + exact dynamic-import keys: the extra
+  // roots only add reachability, so the superset check sees at least every file the fast-root graph would.
+  let shared: ImportGraph | null = null
+  const sharedGraph = (): ImportGraph => {
+    const exact = Object.keys(DYNAMIC_IMPORT_RESOLUTIONS).filter(k => !k.endsWith('/'))
+    shared ??= buildImportGraph(REPO_ROOT, [...fastRoots(), ...exact])
+    return shared
+  }
 
   test('graph builds without resolution errors and stays within the CPU budget', () => {
     const target = 'src/server/core/fx/result.ts'
@@ -300,7 +309,7 @@ describe('real repository', () => {
   })
 
   test('regex scanner is a superset of TypeScript-parser value edges for every reachable src/** file', () => {
-    const graph = buildImportGraph(REPO_ROOT, fastRoots())
+    const graph = sharedGraph()
     const config = loadResolverConfig(REPO_ROOT)
     const missing: string[] = []
     let checked = 0
@@ -318,8 +327,7 @@ describe('real repository', () => {
 
   test('DYNAMIC_IMPORT_RESOLUTIONS entries are fresh and callers-kind loaders only receive literals', () => {
     const keys = Object.keys(DYNAMIC_IMPORT_RESOLUTIONS)
-    const exact = keys.filter(k => !k.endsWith('/'))
-    const graph = buildImportGraph(REPO_ROOT, [...fastRoots(), ...exact])
+    const graph = sharedGraph()
     for (const key of keys) {
       const dynamic = key.endsWith('/') ? [...graph.dynamicFiles].some(f => f.startsWith(key)) : graph.dynamicFiles.has(key)
       assert.ok(dynamic, `stale DYNAMIC_IMPORT_RESOLUTIONS entry (no non-literal import left): ${key}`)

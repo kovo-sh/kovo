@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   renameSync,
@@ -11,25 +12,38 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { after, before, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const skill = '.agents/skills/foo/SKILL.md'
 
-function fixture(t: TestContext) {
-  const scratch = join(root, '.kovo')
+const scratch = join(root, '.kovo')
+const gitIn = (repo: string, ...args: string[]) =>
+  execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
+
+function snapshotIn(repo: string, ref: string, parent?: string, message = ref) {
+  gitIn(repo, 'add', '-A')
+  const parents = parent ? ['-p', parent] : []
+  const sha = gitIn(repo, 'commit-tree', gitIn(repo, 'write-tree'), ...parents, '-m', message)
+  gitIn(repo, 'update-ref', 'refs/heads/' + ref, sha)
+  return sha
+}
+
+/**
+ * The base repo every case starts from is built ONCE (git init + base snapshot on `main`, HEAD on `feature`)
+ * and copied per test, so each fixture costs one directory copy instead of ~10 git spawns.
+ */
+let template = ''
+let base = ''
+before(() => {
   mkdirSync(scratch, { recursive: true })
-  const repo = mkdtempSync(join(scratch, 'gate-path-'))
-  t.after(() => rmSync(repo, { recursive: true, force: true }))
-
-  function write(path: string, content: string) {
-    mkdirSync(dirname(join(repo, path)), { recursive: true })
-    writeFileSync(join(repo, path), content)
+  template = mkdtempSync(join(scratch, 'gate-path-template-'))
+  const git = (...args: string[]) => gitIn(template, ...args)
+  const write = (path: string, content: string) => {
+    mkdirSync(dirname(join(template, path)), { recursive: true })
+    writeFileSync(join(template, path), content)
   }
-
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
   git('init', '-q', '-b', 'main')
   git('config', 'user.name', 'Gate Test')
   git('config', 'user.email', 'gate-test@example.invalid')
@@ -39,8 +53,8 @@ function fixture(t: TestContext) {
   write('scripts/protected.mts', 'export const value = 1\n')
   write('tests/from-base.test.ts', '// @kernel\n')
   write('tests/foo.test.ts', 'export {}\n')
-  mkdirSync(join(repo, 'node_modules/.bin'), { recursive: true })
-  symlinkSync(join(root, 'node_modules/.bin/oxfmt'), join(repo, 'node_modules/.bin/oxfmt'))
+  mkdirSync(join(template, 'node_modules/.bin'), { recursive: true })
+  symlinkSync(join(root, 'node_modules/.bin/oxfmt'), join(template, 'node_modules/.bin/oxfmt'))
   for (const name of [
     'check-agent-docs-author.mts',
     'gen-kernel-manifest.ts',
@@ -51,24 +65,30 @@ function fixture(t: TestContext) {
     'lib/source-walk.ts',
     'lib/test-impact.ts',
   ]) {
-    mkdirSync(dirname(join(repo, 'scripts', name)), { recursive: true })
-    symlinkSync(join(root, 'scripts', name), join(repo, 'scripts', name))
+    mkdirSync(dirname(join(template, 'scripts', name)), { recursive: true })
+    symlinkSync(join(root, 'scripts', name), join(template, 'scripts', name))
   }
   for (const name of ['worker-gate.sh', 'check-agents-md-size.ts', 'check-skill-read-limits.ts']) {
-    copyFileSync(join(root, 'scripts', name), join(repo, 'scripts', name))
+    copyFileSync(join(root, 'scripts', name), join(template, 'scripts', name))
   }
-
-  function snapshot(ref: string, parent?: string, message = ref) {
-    git('add', '-A')
-    const parents = parent ? ['-p', parent] : []
-    const sha = git('commit-tree', git('write-tree'), ...parents, '-m', message)
-    git('update-ref', 'refs/heads/' + ref, sha)
-    return sha
-  }
-
-  const base = snapshot('main')
+  base = snapshotIn(template, 'main')
   git('update-ref', 'refs/heads/feature', base)
   git('symbolic-ref', 'HEAD', 'refs/heads/feature')
+})
+after(() => rmSync(template, { recursive: true, force: true }))
+
+function fixture(t: TestContext) {
+  const repo = mkdtempSync(join(scratch, 'gate-path-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  // verbatimSymlinks: the linked scripts/oxfmt keep pointing at the real repo, exactly as when built in place.
+  cpSync(template, repo, { recursive: true, verbatimSymlinks: true })
+
+  function write(path: string, content: string) {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), content)
+  }
+
+  const git = (...args: string[]) => gitIn(repo, ...args)
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     KOVO_GATE_FIXTURE_REPO: '1',
@@ -100,7 +120,7 @@ function fixture(t: TestContext) {
     repo,
     write,
     git,
-    commit: (message?: string) => snapshot('feature', base, message),
+    commit: (message?: string) => snapshotIn(repo, 'feature', base, message),
     plan,
     run,
   }
