@@ -42,7 +42,11 @@ import {
 } from './persona-credential-carrier.ts'
 import { RunKeyedFeed } from './run-keyed-feed.ts'
 import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
-import { PersonaDeathAttribution, type SuspectMutation } from './persona-death-attribution.ts'
+import {
+  PersonaDeathAttribution,
+  type SuspectMutation,
+  type WireSessionCookies,
+} from './persona-death-attribution.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
   classifySessionConcurrency,
@@ -116,6 +120,8 @@ export interface CustodyExchange {
   readonly status: number
   /** Epoch ms the exchange was sent (a success sent after a suspect mutation clears the suspicion). */
   readonly startedAt: number
+  /** Session cookies the exchange sent + whether a session jar adopts its `Set-Cookie` (death attribution input). */
+  readonly wireCookies: WireSessionCookies
 }
 
 /** An isolated sibling login's minted credential headers + the shared persona's current headers (escrow input). */
