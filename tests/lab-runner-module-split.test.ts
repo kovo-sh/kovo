@@ -97,6 +97,7 @@ const LAB_RUNNER_METHODS = [
   'adoptFsSentinel',
   // C27 W2: host view of the run's out-of-root FS sentinels (`ctx.prove.fileBoundary`).
   'fsSentinelFor',
+  'fsSentinelMountFor',
   'getTarget',
   'launchServiceContainer',
   'listTargets',
