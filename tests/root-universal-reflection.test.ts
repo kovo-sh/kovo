@@ -40,6 +40,7 @@ function orchestrator(f: Facts) {
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
+    authenticatedPersonaSends: () => [],
     openFrontier: () => ({
       tier0Open: [
         {
