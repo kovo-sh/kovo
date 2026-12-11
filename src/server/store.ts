@@ -289,7 +289,7 @@ export class Store {
           if (property === 'prepare' || property === 'exec') {
             return (...args: unknown[]) => {
               if (this.session && !this.session.isFlushing && this.session.txDepth === 0) {
-                this.session.flushNow()
+                this.session.flushPendingWrites()
               }
               return (value as (...params: unknown[]) => unknown).apply(target, args)
             }

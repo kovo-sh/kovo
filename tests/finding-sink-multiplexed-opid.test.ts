@@ -45,6 +45,7 @@ async function sinkHarness(t: TestContext) {
       queryFindings: storage.queryFindings.bind(storage),
       listEndpoints: storage.listEndpoints.bind(storage),
       upsertEndpoint: storage.upsertEndpoint.bind(storage),
+      transaction: storage.transaction.bind(storage),
       supersedeVerificationLeadByOperation: (runId, origin, operationKey, findingId) => {
         superseded.push(operationKey)
         return storage.supersedeVerificationLeadByOperation(runId, origin, operationKey, findingId)

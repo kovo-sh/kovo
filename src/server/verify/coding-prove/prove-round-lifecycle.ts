@@ -50,6 +50,14 @@ export function isProveTimeoutError(err: unknown): boolean {
   return false
 }
 
+/** The run's upstream cancellation (run abort / horizon signal) ended the round's script phase before it finished. */
+export class ProveRoundCancelledError extends Error {
+  constructor(round: 1 | 2) {
+    super(`Verification script round ${round} cancelled: the run was aborted`)
+    this.name = 'ProveRoundCancelledError'
+  }
+}
+
 type Counter = ((name: string, delta?: number) => void) | undefined
 
 /** Resolves `true` when `p` settles (fulfilled or rejected) within `ms`, else `false`. */
@@ -81,10 +89,14 @@ export async function runRoundScriptWithTimeout(opts: {
   readonly start: () => unknown
   readonly scope: Pick<VmRejectionScope, 'drain'>
   readonly abort: AbortController
+  /** Upstream cancellation ending the script phase like a timeout (`null`: the round has none, e.g. explore). */
+  readonly cancel: AbortSignal | null
   readonly onCounter: Counter
 }): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
+  let onCancel = noop
   try {
+    if (opts.cancel?.aborted) throw new ProveRoundCancelledError(opts.round)
     const run = Promise.resolve(opts.start()).then(() => opts.scope.drain())
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
@@ -94,19 +106,24 @@ export async function runRoundScriptWithTimeout(opts: {
           ),
         )
       }, opts.timeoutMs)
+      onCancel = () => reject(new ProveRoundCancelledError(opts.round))
+      opts.cancel?.addEventListener('abort', onCancel, { once: true })
     })
     await Promise.race([run, timeout])
   } catch (err) {
-    if (isProveTimeoutError(err)) {
+    const cancelled = err instanceof ProveRoundCancelledError
+    if (cancelled || isProveTimeoutError(err)) {
       opts.abort.abort(err)
-      opts.onCounter?.('coding_prove.timeout_aborted_inflight')
+      const kind = cancelled ? 'cancel' : 'timeout'
+      opts.onCounter?.(`coding_prove.${kind}_aborted_inflight`)
       if (!(await settlesWithin(opts.scope.drain(), opts.timeoutMs))) {
-        opts.onCounter?.('coding_prove.timeout_drain_grace_exceeded')
+        opts.onCounter?.(`coding_prove.${kind}_drain_grace_exceeded`)
       }
     }
     throw err
   } finally {
     if (timer !== undefined) clearTimeout(timer)
+    opts.cancel?.removeEventListener('abort', onCancel)
   }
 }
 

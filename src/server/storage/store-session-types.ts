@@ -433,6 +433,8 @@ export interface DbSession {
     busyTimeoutMs: number
   }
   flushNow(): void
+  /** Ordering flush of queued writes only (never rethrows a stale background error from an empty queue). */
+  flushPendingWrites(): void
   enqueueExchange(item: PendingExchangeWrite): void
   tableExists(table: string): boolean
   hasCascadeSchema(): boolean

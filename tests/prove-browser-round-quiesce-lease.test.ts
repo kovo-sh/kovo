@@ -170,7 +170,17 @@ async function harness(t: { after: (fn: () => unknown) => void }) {
   /** One round's `kovo.browser`, wired exactly as `openRoundSandbox` wires it. */
   const roundBrowser = (round: 0 | 1, session: number) => {
     const { state } = openRoundSandbox(
-      ...[core, session, round, { args: {} }, new Set<string>(), new Map(), [], PROOF_ROUND_IO],
+      ...[
+        core,
+        session,
+        round,
+        { args: {} },
+        new Set<string>(),
+        new Map(),
+        [],
+        PROOF_ROUND_IO,
+        null,
+      ],
     )
     const browser = roundBrowserApi(core.browser, op => op(), PROOF_ROUND_IO, {
       origin,
