@@ -151,4 +151,31 @@ describe('no-tenant sentinels read the shared core table', () => {
     }
     assert.equal(isRealTenant('acme'), true)
   })
+  test('scope, self and route-segment tokens stay non-tenants for cross-tenant owner predicates', () => {
+    const actor = { handle: 'p1', privilege: 'owner', tenantRef: 'acme' }
+    for (const token of [
+      'global',
+      'All',
+      'any',
+      'system',
+      'shared',
+      'default',
+      'me',
+      'self',
+      'current',
+      'settings',
+      'members',
+    ]) {
+      assert.equal(resolvePersonaCrossTenant({ handle: 'p1', tenantRef: token }), null, token)
+      assert.equal(
+        isCrossTenantOwnerEligible({ actor, vulnClass: 'bola', targetTenant: token }),
+        false,
+        token,
+      )
+    }
+    assert.equal(
+      isCrossTenantOwnerEligible({ actor, vulnClass: 'bola', targetTenant: 'globex' }),
+      true,
+    )
+  })
 })

@@ -23,6 +23,33 @@ const CROSS_TENANT_OWNER_CLASS_RE =
   /^(?:bola|idor|cross_tenant)(?:_[a-z0-9_]+)?$|^broken_access_control$/
 const CROSS_TENANT_OWNER_EXCLUDED_RE = /abac|cache|presign|export|stale|temporal/i
 const MULTI_TENANT_ALIAS_RE = /(?:^|[_-])(?:dual|multi[_-]?tenant|cross[_-]?tenant)(?:[_-]|$)|__/i
+/**
+ * Cross-tenant-owner-only non-identifiers layered over the shared "no tenant" sentinels ({@link isRealTenant}):
+ * every-tenant scope words, current-user self references and route-segment nouns are never a concrete tenant id,
+ * so they must never make an actor cross-tenant-owner eligible (0-FP).
+ */
+const CROSS_TENANT_NON_ID_TOKENS: ReadonlySet<string> = new Set([
+  'global',
+  'default',
+  'all',
+  'any',
+  'system',
+  'shared',
+  'me',
+  'self',
+  'current',
+  'new',
+  'create',
+  'list',
+  'search',
+  'settings',
+  'members',
+  'users',
+  'roles',
+  'invites',
+  'billing',
+  'exports',
+])
 export interface CrossTenantOwnerCandidate {
   readonly handle: string
   readonly privilege?: string | null
@@ -75,7 +102,7 @@ function normalizeCrossTenantId(raw: string | null | undefined): string | null {
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, '_')
-  return isRealTenant(norm) ? norm : null
+  return isRealTenant(norm) && !CROSS_TENANT_NON_ID_TOKENS.has(norm) ? norm : null
 }
 
 /**
