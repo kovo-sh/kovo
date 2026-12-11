@@ -17,11 +17,11 @@ import { settleProveIntraTenantRbac } from './prove-rbac-settlement.ts'
 import { settleBrowserExecRound } from './prove-browser-exec-settlement.ts'
 import {
   settleAuthStateMachine,
-  settleFileBoundary,
   settleHeaderContract,
   settleMissingAuthentication,
   settleSignedUrlUploadPolicy,
 } from './prove-nonauthz-extra-settlement.ts'
+import { settleFileBoundary } from './prove-file-boundary-settlement.ts'
 import { settleProtocolState } from './prove-protocol-state-settlement.ts'
 import {
   settlesTemporalSameSurface,

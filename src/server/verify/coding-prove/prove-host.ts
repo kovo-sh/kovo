@@ -83,7 +83,10 @@ import {
   tenantCountOf,
   type OracleCapabilityStatus,
 } from './prove-preflight-linter.ts'
-import { FS_SENTINEL_UNAVAILABLE } from './prove-host-ports.ts'
+import {
+  fileBoundaryModeCapability,
+  fileBoundaryOracleCapability,
+} from './prove-file-boundary-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { acquireQuietWindowAtRoundOpen, takeQuietWindowRace } from './prove-quiet-window.ts'
 import {
@@ -170,23 +173,25 @@ export class CodingProveHost {
 
   /**
    * Canonical routable oracles (`ORACLE_ROUTES`) plus registered kernel v8 families — every name routes — minus those
-   * this host's runtime capabilities cannot settle (`oracleCapabilityStatus`).
+   * this host's runtime capabilities cannot settle in ANY mode (`file_boundary` without a single settleable mode).
    */
   listOracles(): readonly string[] {
     const v8 = [...this.core.kernel.terminalOracles.listRegisteredV8Families()].sort()
     const names = [...new Set([...CANONICAL_PROVE_ORACLES, ...v8])]
-    return Object.freeze(names.filter(name => this.oracleCapabilityStatus(name).available))
+    const fileBoundary = fileBoundaryOracleCapability(this.core.fsSentinels).available
+    const settles = (name: string) =>
+      fileBoundary || resolveOracleRoute(name)?.settlement !== 'file_boundary'
+    return Object.freeze(names.filter(settles))
   }
 
   /**
-   * Whether this host can settle `oracle` with its actual runtime capabilities: a `file_boundary` route needs a
-   * target-reachable FS sentinel mount (`fsSentinels` not `unavailable`). Every other route is host-settleable.
+   * Whether this host can settle one `(oracle, mode)` call (`mode` absent = the route default) with its actual
+   * runtime capabilities. Only `file_boundary` is capability-gated, per mode (`prove-file-boundary-settlement.ts`):
+   * FS-sentinel modes need a target-reachable mount. Every other route is host-settleable.
    */
-  oracleCapabilityStatus(oracle: string): OracleCapabilityStatus {
-    const fs = this.core.fsSentinels
-    if (resolveOracleRoute(oracle)?.settlement === 'file_boundary' && fs.kind === 'unavailable')
-      return { available: false, reason: `${FS_SENTINEL_UNAVAILABLE}: ${fs.reason}` }
-    return ORACLE_AVAILABLE
+  oracleCapabilityStatus(oracle: string, mode: string | undefined): OracleCapabilityStatus {
+    if (resolveOracleRoute(oracle)?.settlement !== 'file_boundary') return ORACLE_AVAILABLE
+    return fileBoundaryModeCapability(mode, this.core.fsSentinels)
   }
 
   /** The preflight routability decision for `oracle`: route table, registered v8 family, or kernel vulnClass. */
@@ -398,7 +403,7 @@ export class CodingProveHost {
     }
     const lint = lintProofScriptBeforeRun(input, {
       routesOracle: name => this.routesOracle(name),
-      oracleCapabilityStatus: name => this.oracleCapabilityStatus(name),
+      oracleCapabilityStatus: (name, mode) => this.oracleCapabilityStatus(name, mode),
       tenantCount: tenantCountOf(this.core.personaMap.values()),
     })
     if (lint) {

@@ -487,8 +487,8 @@ export interface ProvePreflightRejection {
 }
 
 /**
- * Whether the host's runtime capabilities can settle an oracle at all (e.g. `file_boundary` needs a target-reachable
- * FS sentinel mount): closed union, the unavailable arm always names its reason.
+ * Whether the host's runtime capabilities can settle an oracle call (e.g. `file_boundary` FS-sentinel modes need a
+ * target-reachable sentinel mount): closed union, the unavailable arm always names its reason.
  */
 export type OracleCapabilityStatus =
   | { readonly available: true }
@@ -500,7 +500,11 @@ export const ORACLE_CAPABILITY_UNAVAILABLE = 'oracle_capability_unavailable'
 /** Host-side oracle + run-topology facts the lint needs (`CodingProveHost.routesOracle` / capability status). */
 export interface ProvePreflightOracles {
   readonly routesOracle: (oracle: string) => boolean
-  readonly oracleCapabilityStatus: (oracle: string) => OracleCapabilityStatus
+  /** Capability of one `(oracle, mode)` call (`mode` absent = the route default). */
+  readonly oracleCapabilityStatus: (
+    oracle: string,
+    mode: string | undefined,
+  ) => OracleCapabilityStatus
   /** Distinct tenants the run's personas belong to (`tenantCountOf`). */
   readonly tenantCount: number
 }
@@ -581,17 +585,16 @@ export function lintProofScriptBeforeRun(
     }
     return { diagnostic, scriptError: false }
   }
-  const capability = oracles.oracleCapabilityStatus(input.oracle)
+  const capability = oracles.oracleCapabilityStatus(input.oracle, input.mode)
   if (!capability.available) {
+    const call = input.mode === undefined ? input.oracle : `${input.oracle} (mode ${input.mode})`
     const diagnostic: ProveDiagnostic = {
       code: ORACLE_CAPABILITY_UNAVAILABLE,
-      observed:
-        `preflight: --prove ${input.oracle} cannot settle on this run (${capability.reason}); ` +
-        'no request sent',
+      observed: `preflight: --prove ${call} cannot settle on this run (${capability.reason}); no request sent`,
       expected:
-        'an oracle listOracles() advertises (it lists only capabilities this host can settle)',
+        'an oracle listOracles() advertises, in a mode this host can settle (capabilities are per mode)',
       fix: [
-        `do not retry ${input.oracle} on this run: pick another oracle from listOracles()`,
+        `do not retry ${call} on this run: pick another oracle from listOracles() or another mode`,
         KOVO_RUN_USAGE_LINE,
       ],
     }
