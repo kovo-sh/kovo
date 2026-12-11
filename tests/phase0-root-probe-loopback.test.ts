@@ -132,12 +132,16 @@ describe('phase0 root probe: liveness', () => {
       res.writeHead(200, { 'content-type': 'text/html' }).end('<html>ok</html>'),
     )
     const run = await runPhase0(t, app.origin)
-    assert.deepEqual(app.hits, ['/'])
-    assert.deepEqual(run.exchanges, ['200 /'])
+    assert.equal(app.hits[0], '/')
+    assert.equal(run.exchanges[0], '200 /')
     assert.deepEqual(run.result, { skippedDeadHosts: [], edgeProtectedOrigins: [] })
     assert.ok(run.completedAt !== null, 'a finished Phase 0 is stamped complete')
     const discovery = run.events.find(e => e.kind === 'phase0.discovery')
     assert.equal(discovery?.detail.requestsUsed, 1)
+    // the remaining hits are the runtime declared-spec probe (empty static surface), accounted separately
+    const coverage = run.events.find(e => e.kind === 'phase0.static_coverage')?.detail
+    assert.equal(coverage?.static_coverage, 'none')
+    assert.equal(app.hits.length, 1 + (coverage?.requestsUsed as number))
   })
 
   test('connection refused and an all-502 origin are dead hosts that the quarantine consumes', async t => {
