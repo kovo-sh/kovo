@@ -264,6 +264,9 @@ function stepUpArmOf(
     requestHeaders: f.requestHeaders,
     responseHeaders: f.responseHeaders,
     responseBody: f.rawResponseBody ?? '',
+    // Host wall-clock span: the kernel straddle veto needs it (seq is completion-ordered).
+    startedAtMs: f.startedAt ?? null,
+    endedAtMs: f.endedAt ?? null,
     ...(stepUpFactor ? { stepUpFactor } : {}),
   }
 }

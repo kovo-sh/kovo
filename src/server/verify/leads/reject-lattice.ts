@@ -14,6 +14,7 @@
  *   - `taxonomy_unclassified` no oracle covers the attempt's class (witness may admit)
  */
 import type { LeadRejectClass } from '../../../lead.ts'
+import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
 import { REFUTED_KERNEL_REJECT_CODES } from './refuted-reject-codes.ts'
 
 type C = LeadRejectClass
@@ -188,11 +189,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   control_operation_unobserved: F,
   xss_clean_twin_origin_unobserved: F,
   // C-BIND-2: an undecoded control / arm operation (codec sentinel, repeated JSON key) is missing evidence, never a
-  // refutation (query_differential unprefixed; protocol-state oracles prefix their id at runtime).
+  // refutation (query_differential unprefixed; protocol-state oracles prefix their id: `prefixedKernelLiteral`).
   operation_unobserved: F,
-  jwt_oauth_bypass_operation_unobserved: F,
-  csrf_bypass_operation_unobserved: F,
-  step_up_bypass_operation_unobserved: F,
   // C-BIND-2B (terminal registry, `<family>_` prefix): a hydrated dual-tenant arm with no host-attested actor.
   dual_tenant_abac_principal_unobserved: F,
   // BH64 field_scope_rls: a bracketing side whose masks lack binding evidence (opaque decode / no credentials).
@@ -253,6 +251,35 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   variant_identical_to_control: F,
   sentinel_dir_not_empty: F,
   nonce_in_control_request: F,
+  // BH76 protocol-state reject tables: unattested writer / restricted-field premise gaps mirror the RBAC premise codes;
+  // race scheduling artifacts, a reflecting after-readback request, and premise self-proofs that fire on absent OR
+  // contradicting arms (never a clean refutation) are host-resuppliable; malformed declarations are integrity.
+  writer_authority_missing: F,
+  after_readback_echo: F,
+  capability_unlock_unproven: F,
+  cross_tenant_unproven: F,
+  restricted_premise_missing: P,
+  restricted_premise_unbound: P,
+  twin_operation_mismatch: F,
+  missing_batch: F,
+  missing_timing: F,
+  parallel_not_overlapping: F,
+  serial_overlapping: F,
+  twins_interleaved: F,
+  unknown_oracle: I,
+  unknown_class: I,
+  benign_not_distinct: I,
+  class_path_mismatch: I,
+  // BH76 review: never a refutation (a retest reads only a refutation as `fixed`). An uncited concurrent mutation in
+  // the window (every emitter: protocol-state, tenancy canary / secondary-FK, capability readback) or a control run
+  // between readbacks is a scheduling artifact; out-of-order arms are an ordering artifact; an absent / malformed arm
+  // or a non-substantive readback is missing evidence; malformed field / state paths are a malformed declaration.
+  intervening_mutation: F,
+  control_inside_window: F,
+  ordering: F,
+  missing_arm: F,
+  readback_failed: F,
+  malformed_paths: I,
   // BH71 header_contract open_redirect: the round transcript is not host evidence holding both arms (never a lead);
   // a control on another object address, or a round holding any exchange besides the two arms, is re-sendable in a
   // fresh round (never evidence the target is safe).
@@ -321,6 +348,30 @@ const own = (table: object, key: string): boolean =>
  */
 export const GUARD_ANCHOR_STAGE_PREFIX = 'guard_anchor_'
 
+/** Oracle ids `rejectVerdict` prefixes onto protocol-state literals: a total record over the kernel union, so the
+ * compiler rejects a missing or stale oracle id. */
+const PREFIXED_ORACLE_IDS: readonly ProtocolStateOracleId[] = Object.keys({
+  jwt_oauth_bypass: true,
+  csrf_bypass: true,
+  serial_twin_race: true,
+  authority_twin_mass_assign: true,
+  step_up_bypass: true,
+  protocol_state: true,
+} satisfies Record<ProtocolStateOracleId, true>) as ProtocolStateOracleId[]
+
+/**
+ * BH76: the kernel literal behind a runtime `<oracleId>_<literal>` protocol-state code, or `null`. The runtime spelling
+ * classifies exactly like the literal; only those oracle ids strip and only onto a classified kernel literal, so an
+ * unknown prefix or suffix still fails closed. Union parity pinned in tests/protocol-state-prefixed-reject-lattice.
+ */
+function prefixedKernelLiteral(c: string): string | null {
+  for (const id of PREFIXED_ORACLE_IDS) {
+    const lit = c.startsWith(`${id}_`) ? c.slice(id.length + 1) : ''
+    if (own(KERNEL_CODE_CLASS, lit) || own(REFUTED_KERNEL_REJECT_CODES, lit)) return lit
+  }
+  return null
+}
+
 /** True when the code is explicitly classified (kernel table, refuted table, or host table); used by totality checks. */
 export function isClassifiedRejectCode(code: string): boolean {
   const c = code.trim().toLowerCase()
@@ -328,7 +379,8 @@ export function isClassifiedRejectCode(code: string): boolean {
     own(KERNEL_CODE_CLASS, c) ||
     own(REFUTED_KERNEL_REJECT_CODES, c) ||
     own(HOST_CODE_CLASS, c) ||
-    c.startsWith(GUARD_ANCHOR_STAGE_PREFIX)
+    c.startsWith(GUARD_ANCHOR_STAGE_PREFIX) ||
+    prefixedKernelLiteral(c) !== null
   )
 }
 
@@ -347,7 +399,8 @@ export function classifyKernelRejectCode(
   if (own(HOST_CODE_CLASS, c)) return HOST_CODE_CLASS[c]!
   if (c.startsWith('preflight_')) return 'glue'
   if (c.startsWith(GUARD_ANCHOR_STAGE_PREFIX)) return 'premise_gap'
-  return 'refuted'
+  const lit = prefixedKernelLiteral(c)
+  return lit !== null && own(KERNEL_CODE_CLASS, lit) ? KERNEL_CODE_CLASS[lit]! : 'refuted'
 }
 
 /**
