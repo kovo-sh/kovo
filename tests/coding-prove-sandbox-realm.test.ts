@@ -17,7 +17,7 @@ import {
   normalizeProveHttpCall,
   ProveSandboxApiMisuseError,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
   PROVE_SANDBOX_CONTEXT_OPTIONS,
   ProveRoundClock,
@@ -40,7 +40,7 @@ function hostWith(sent: SentRequest[], runId = 'realm') {
     ...proveHostTestPorts(),
     runId,
     targetOrigin: 'http://127.0.0.1:9',
-    personas: [...PERSONAS],
+    personas: attestedPersonas([...PERSONAS]),
     send: async (_persona, req) => {
       sent.push({
         method: req.method,
@@ -266,7 +266,7 @@ describe('fetch-shaped kovo.http', () => {
       ...proveHostTestPorts(),
       runId: 'realm-headers',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: [...PERSONAS],
+      personas: attestedPersonas([...PERSONAS]),
       send: async (_persona, req) => {
         reflected = String(req.body ?? '').replace(/^.*"note":"([^"]+)".*$/, '$1')
         return {
@@ -479,7 +479,10 @@ describe('mint substitution and strict-field formats', () => {
       ...proveHostTestPorts(),
       runId: 'realm-setup-4xx',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: [...PERSONAS, { id: 'bob', tenant: 't-b', role: 'member', authenticated: true }],
+      personas: attestedPersonas([
+        ...PERSONAS,
+        { id: 'bob', tenant: 't-b', role: 'member', authenticated: true },
+      ]),
       send: async (persona, req) =>
         persona === 'alice' && req.method === 'POST'
           ? {

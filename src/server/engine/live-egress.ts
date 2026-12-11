@@ -20,7 +20,10 @@ import {
   type HostBreakerHooks,
   type OriginBudgetBreaker,
 } from '../boundary/transport/origin-budget-breaker.ts'
-import { responseHeaderCustodyOf } from '../boundary/transport/broker-response-custody.ts'
+import {
+  responseCredentialAttestationOf,
+  responseHeaderCustodyOf,
+} from '../boundary/transport/broker-response-custody.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
 import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
@@ -715,6 +718,7 @@ function recordV9Exchange(
         bodyText: stripNamedSecrets(res.body, secrets),
         bodyTruncated: res.bodyTruncated,
         ...responseHeaderCustodyOf(res),
+        ...responseCredentialAttestationOf(res),
         durationMs: res.durationMs,
         stateMutated:
           MUTATION_METHODS.has(res.method.toUpperCase()) && res.status >= 200 && res.status < 300,

@@ -61,8 +61,8 @@ import {
 import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import {
-  credentialFingerprintOf,
   dispatchPersonaOf,
+  exchangeCredentialFingerprintOf,
   personaInfoOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
@@ -214,7 +214,8 @@ export async function dispatchExchange(
   const seq = ++state.seq
   const exchangeId = resHeaders[EXCHANGE_ID_HEADER] ?? hostMintedExchangeId(core, state, `x${seq}`)
   const pInfo = personaInfoOf(core, persona)
-  const credFp = credentialFingerprintOf(core, persona)
+  const attested = res.credentialFingerprint
+  const credFp = exchangeCredentialFingerprintOf(core, persona, { kind: 'http', attested })
 
   attributeCanaryMints(state.canaries, usedHandles, {
     ...pInfo,
@@ -568,7 +569,7 @@ function recordWebsocketExchange(
     actorPersona: persona,
     actorTenant: pInfo.tenant,
     actorRole: pInfo.role,
-    credentialFingerprint: credentialFingerprintOf(core, persona),
+    credentialFingerprint: exchangeCredentialFingerprintOf(core, persona, { kind: 'ws' }),
     ...(input.role ? { roleTag: input.role } : {}),
     usedHandles: [...usedHandles],
   }

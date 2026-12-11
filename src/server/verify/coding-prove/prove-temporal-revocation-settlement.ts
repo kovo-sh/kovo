@@ -10,7 +10,7 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { RevocationKind } from '../../kernel/oracles/temporal-revocation.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
-import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import { sealRoundExchange } from './prove-nonauthz-extra-settlement.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
@@ -109,7 +109,8 @@ export function settleTemporalSameSurface(
       mode: MODE,
       // The kernel validates the kind itself; an unknown kind is its own `unknown_revocation_kind` rejection.
       revocationKind: kind.trim() as RevocationKind,
-      revokedCredentialFingerprint: credentialFingerprintOf(core, baseline.actorPersona) ?? '',
+      // The baseline exchange's own broker-attested credential (an unattested one recorded nothing: empty fails closed).
+      revokedCredentialFingerprint: baseline.credentialFingerprint ?? '',
       baselineAuthRead: sealed('baselineAuthRead'),
       revocationEvent: sealed('revocationEvent'),
       postRevokeReplay: sealed('postRevokeReplay'),

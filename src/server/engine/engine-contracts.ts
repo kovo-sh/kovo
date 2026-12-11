@@ -73,6 +73,11 @@ export interface EngineHttpResponse {
   readonly bodyTruncated?: boolean
   /** Reader-attested raw header custody (`responseHeaderCustodyOf`); absent = unattested. */
   readonly headerCustody?: RuntimeResponseHeaderCustody
+  /**
+   * Broker-attested wire credential fingerprint of an authenticated persona hop (`BrokerExchangeResult`
+   * `credentialFingerprint`); absent = no attested persona credential rode the wire (anonymous / unattested hop).
+   */
+  readonly credentialFingerprint?: string
   readonly stateMutated?: boolean
   readonly crossTenantData?: boolean
   readonly durationMs?: number

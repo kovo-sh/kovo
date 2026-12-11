@@ -2,7 +2,6 @@
  * Prove-host core (`layer: verify`): the run-scoped, immutable host configuration every round sibling module
  * (dispatch, mints, settlement, sandbox) reads, plus the persona / oracle-routing lookups over it.
  */
-import { createHash } from 'node:crypto'
 import type {
   ProofScriptOutcome,
   RuntimeHttpRequest,
@@ -41,6 +40,7 @@ import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import type { ProveRoundClock, QueueWaitCredit } from './prove-realm-microtasks.ts'
 import { resolveKernelVulnClass, type ProveOracleRoute } from './prove-oracle-routing.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { ProveHttpTransportError } from './prove-transport-error.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
 
 export interface CodingProvePersonaInfo {
@@ -48,6 +48,7 @@ export interface CodingProvePersonaInfo {
   readonly tenant: string | null
   readonly role: string | null
   readonly authenticated: boolean
+  /** Operator / vault-attested credential identity (never a secret); absent => only broker wire attestations count. */
   readonly credentialFingerprint?: string | null
 }
 
@@ -233,6 +234,11 @@ export interface ProveHostCore {
   readonly fsSentinelHolds: Map<string, Promise<() => void>>
   /** The process host oracle `verifyFinding` custody verifies against (never a private, unverifiable instance). */
   readonly mintOracle: HostMintedOracle
+  /**
+   * Persona id -> its latest broker-attested wire credential fingerprint (`RuntimeHttpResponse.credentialFingerprint`);
+   * keyed only by configured authenticated personas, so bounded by the run's persona set.
+   */
+  readonly attestedCredentials: Map<string, string>
   readonly ws: ProveWebsocketPort
   readonly wire: {
     readonly byteBodies: boolean
@@ -272,6 +278,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     fsSentinels: opts.fsSentinels,
     fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,
+    attestedCredentials: new Map(),
     ws: opts.sendWebsocket,
   }
 }
@@ -302,12 +309,49 @@ export function personaInfoOf(core: ProveHostCore, persona: string): CodingProve
   return { id: persona, tenant: null, role: null, authenticated: false }
 }
 
-/** The host's per-persona credential identity (configured, else run-scoped), shared by round + witness exchanges. */
+/**
+ * The host's per-persona credential identity, never synthesized: the persona's latest broker-attested wire fingerprint
+ * on this run, else its configured attested one. `null` = unauthenticated, or authenticated with no attestation yet
+ * (kernels read an empty fingerprint as an unbound credential: fail closed, never a host-invented identity).
+ */
 export function credentialFingerprintOf(core: ProveHostCore, persona: string): string | null {
   const pInfo = personaInfoOf(core, persona)
-  if (pInfo.credentialFingerprint) return pInfo.credentialFingerprint
+  if (!pInfo.authenticated) return pInfo.credentialFingerprint || null
+  return core.attestedCredentials.get(pInfo.id) ?? (pInfo.credentialFingerprint || null)
+}
+
+/**
+ * The credential fingerprint one recorded exchange of `persona` carries: the exchange's own broker attestation (also
+ * remembered as the persona's latest), else the persona's configured attestation; a transport that attests no credential
+ * of its own (`ws` upgrade) also takes the persona's run-observed wire attestation. Unauthenticated => `null`. An
+ * authenticated exchange with no attestation fails closed (`credential_fingerprint_unattested`), never synthesized.
+ */
+export function exchangeCredentialFingerprintOf(
+  core: ProveHostCore,
+  persona: string,
+  channel:
+    | { readonly kind: 'http'; readonly attested: string | undefined }
+    | { readonly kind: 'ws' },
+): string | null {
+  const pInfo = personaInfoOf(core, persona)
   if (!pInfo.authenticated) return null
-  return createHash('sha256').update(`${core.runId}:${persona}`).digest('hex').slice(0, 24)
+  if (channel.kind === 'http' && channel.attested) {
+    core.attestedCredentials.set(pInfo.id, channel.attested)
+    return channel.attested
+  }
+  const fp =
+    channel.kind === 'ws' ? credentialFingerprintOf(core, persona) : pInfo.credentialFingerprint
+  if (fp) return fp
+  core.onCounter?.('coding_prove.credential_fingerprint_unattested')
+  const why =
+    channel.kind === 'ws'
+      ? 'a WebSocket upgrade attests no credential of its own: send one kovo.http as this persona first'
+      : 'unattested transport or credential-less wire'
+  throw new ProveHttpTransportError(
+    `${channel.kind === 'ws' ? 'kovo.ws: ' : ''}persona "${persona}" is authenticated but the broker attested no ` +
+      `credential fingerprint for its exchange (${why})`,
+    'credential_fingerprint_unattested',
+  )
 }
 
 /** R305-GRANT-01: run-wide fact-log exchanges outside this round (sibling workers' grants) for the kernel veto. */

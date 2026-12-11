@@ -61,13 +61,13 @@ const rawRealmChild = (hooks: boolean, rounds: number) => `
 const proveHostChild = (hooks: boolean, rounds: number) => `
   ${hooks ? ENABLE_HOOK : ''}
   const { createCodingProveHost } = await import(${JSON.stringify(moduleUrl('src/server/verify/coding-prove/index.ts'))})
-  const { proveHostTestPorts } = await import(${JSON.stringify(moduleUrl('tests/helpers/prove-host-test-ports.ts'))})
+  const { attestedPersonas, proveHostTestPorts } = await import(${JSON.stringify(moduleUrl('tests/helpers/prove-host-test-ports.ts'))})
   let sends = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts(),
     runId: 'promise-hook-guard',
     targetOrigin: 'http://127.0.0.1:9',
-    personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
+    personas: attestedPersonas([{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }]),
     send: async () => { sends++; return { status: 200, headers: {}, body: '{}' } },
   })
   const spin = "for (;;) { try { await kovo.http('alice', 42) } catch {} }"

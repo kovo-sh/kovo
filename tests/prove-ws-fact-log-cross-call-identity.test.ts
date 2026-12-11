@@ -24,7 +24,7 @@ import {
   quiesceWindowReject,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { recordingWsSend } from './helpers/recording-ws-send.ts'
 
 const ORIGIN = 'http://127.0.0.1:4311'
@@ -66,10 +66,10 @@ function runHost(factLog: HostFactLog) {
     runId: 'run-wsid',
     targetOrigin: ORIGIN,
     send: async () => ({ status: 200, headers: {}, body: '{}' }),
-    personas: [
+    personas: attestedPersonas([
       { id: 'alice', tenant: 't1', role: 'member', authenticated: true },
       { id: 'bob', tenant: 't2', role: 'member', authenticated: true },
-    ],
+    ]),
     sendWebsocket: {
       kind: 'bound',
       send: recordingWsSend(factLog, async (_persona, req) => wsResult(req)),

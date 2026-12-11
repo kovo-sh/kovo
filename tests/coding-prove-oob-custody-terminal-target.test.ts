@@ -44,7 +44,7 @@ import {
   settleTerminalOracle,
   type TerminalEvidenceExchange,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type TargetMode = 'vulnerable' | 'delayed' | 'prefetch' | 'clean' | 'blind'
 
@@ -208,7 +208,7 @@ async function proveOob(
   const host = createCodingProveHost({
     runId,
     targetOrigin,
-    personas: [...PERSONAS],
+    personas: attestedPersonas([...PERSONAS]),
     send: recording.send,
     evidence: recording.evidence,
     kernel: createProveHostKernel(),
@@ -414,7 +414,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     const host = createCodingProveHost({
       runId,
       targetOrigin,
-      personas: [...PERSONAS],
+      personas: attestedPersonas([...PERSONAS]),
       send: recording.send,
       evidence: recording.evidence,
       kernel: createProveHostKernel(),
@@ -445,7 +445,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       ...proveHostTestPorts(),
       runId: 'oob-unbound',
       targetOrigin,
-      personas: [...PERSONAS],
+      personas: attestedPersonas([...PERSONAS]),
       send: async () => ({ status: 200, headers: {}, body: '{}' }),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: OOB_SCRIPT })
@@ -586,10 +586,10 @@ describe('(d) RBAC missing-premise diagnostic', () => {
       ...proveHostTestPorts(),
       runId: 'rbac-flat',
       targetOrigin: ORIGIN,
-      personas: [
+      personas: attestedPersonas([
         { id: 'owner1', tenant: 't-a', role: 'owner', authenticated: true },
         { id: 'member1', tenant: 't-a', role: 'member', authenticated: true },
-      ],
+      ]),
       getRoleDenialWitnesses: { kind: 'bound', witnesses: () => [] },
       send: async () => ({ status: 200, headers: {}, body: '{"ok":true}' }),
     })

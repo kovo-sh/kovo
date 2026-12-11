@@ -16,7 +16,7 @@ import {
   createCodingProveHost,
 } from '../src/server/verify/coding-prove/index.ts'
 import { buildProveSandboxGlobals } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 
 const parse = (command: string) => parseCodingSwarmCommand(command, undefined, 'execute')
@@ -132,7 +132,9 @@ describe('proof-script response headers: fetch-style reads', () => {
       ...proveHostTestPorts(),
       runId: 'wave3-sdk-friction-headers',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
+      personas: attestedPersonas([
+        { id: 'alice', tenant: 't-a', role: 'member', authenticated: true },
+      ]),
       send,
     })
     await host.runProofScript({

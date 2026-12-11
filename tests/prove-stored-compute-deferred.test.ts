@@ -23,7 +23,7 @@ import type {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { settleFromRealm } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'https://app.settle-deferred.example'
 type Send = (req: RuntimeHttpRequest) => { status: number; body: string }
@@ -41,7 +41,9 @@ function round(
     ...(opts.oobCustody ? { oobCustody: opts.oobCustody } : {}),
     runId: 'run-settle-deferred',
     targetOrigin: ORIGIN,
-    personas: [{ id: 'alice', tenant: 't1', role: 'member', authenticated: true }],
+    personas: attestedPersonas([
+      { id: 'alice', tenant: 't1', role: 'member', authenticated: true },
+    ]),
     send: async (_persona, req) => ({
       headers: { 'content-type': 'application/json' },
       ...send(req),

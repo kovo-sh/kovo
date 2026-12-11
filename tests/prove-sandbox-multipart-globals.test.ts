@@ -15,7 +15,7 @@ import {
   createCodingProveHost,
 } from '../src/server/verify/coding-prove/index.ts'
 import { buildProveSandboxGlobals } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
   ProveRoundClock,
   settleFromRealm,
@@ -56,7 +56,7 @@ function hostWith(sent: Sent[], byteBodies: boolean) {
     ...proveHostTestPorts(),
     runId: `multipart-globals-${String(byteBodies)}`,
     targetOrigin: 'http://127.0.0.1:9',
-    personas: [...PERSONAS],
+    personas: attestedPersonas([...PERSONAS]),
     send,
   })
 }

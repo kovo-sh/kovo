@@ -16,7 +16,11 @@ import {
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/index.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import { barrierQuiescePort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  attestedPersonas,
+  barrierQuiescePort,
+  proveHostTestPorts,
+} from './helpers/prove-host-test-ports.ts'
 
 const PERSONAS: CodingProveHostOptions['personas'] = [
   { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true },
@@ -34,7 +38,7 @@ const RUNAWAY_SCRIPTS = [
 
 const CHILD = `
 const { createCodingProveHost } = await import(${JSON.stringify(urlOf('../src/server/verify/coding-prove/index.ts'))})
-const { proveHostTestPorts } = await import(${JSON.stringify(urlOf('./helpers/prove-host-test-ports.ts'))})
+const { attestedPersonas, proveHostTestPorts } = await import(${JSON.stringify(urlOf('./helpers/prove-host-test-ports.ts'))})
 let beats = 0, maxGap = 0, last = Date.now()
 const hb = setInterval(() => { const now = Date.now(); maxGap = Math.max(maxGap, now - last); last = now; beats++ }, 20)
 const counters = {}
@@ -42,7 +46,7 @@ const host = createCodingProveHost({
   ...proveHostTestPorts(),
   runId: 'esa-runaway',
   targetOrigin: ${JSON.stringify(ORIGIN)},
-  personas: ${JSON.stringify(PERSONAS)},
+  personas: attestedPersonas(${JSON.stringify(PERSONAS)}),
   onCounter: (name, delta = 1) => { counters[name] = (counters[name] ?? 0) + delta },
   send: async () => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: 'a' }),
 })
@@ -115,7 +119,7 @@ describe('origin quiesce queue wait', () => {
           ...proveHostTestPorts(),
           runId: 'esa-quiesce',
           targetOrigin: ORIGIN,
-          personas: PERSONAS,
+          personas: attestedPersonas(PERSONAS),
           originQuiesce: barrierQuiescePort(barrier, worker),
           onCounter: (name, delta = 1) => {
             if (worker === 'worker-b') counters[name] = (counters[name] ?? 0) + delta

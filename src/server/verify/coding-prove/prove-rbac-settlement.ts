@@ -67,6 +67,7 @@ export interface ProveRbacSettlementDeps {
   readonly kernel: BoundKernel
   readonly personas: readonly ProveRbacPersona[]
   readonly personaInfoOf: (persona: string) => ProveRbacPersona
+  /** Broker-attested persona credential identity (`null` = unauthenticated / unattested; never host-synthesized). */
   readonly credentialFingerprintOf: (persona: string) => string | null
   /** The run's live role-denial ledger (`unavailable` => only a declared / anchored premise can settle). */
   readonly roleWitnesses: ProveRoleWitnessPort

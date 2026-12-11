@@ -25,7 +25,7 @@ import {
   PROVE_OOB_DRAIN_WINDOW,
   type ProveOobBroker,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const IMDS_SUGGESTION = "re-run the probe with kovo.mint('oobCanary', { carrier: 'imds' })"
 const SCRIPT = `
@@ -127,7 +127,9 @@ async function proveSilent(runId: string, oobBroker: ProveOobBroker) {
   const host = createCodingProveHost({
     runId,
     targetOrigin,
-    personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
+    personas: attestedPersonas([
+      { id: 'alice', tenant: 't-a', role: 'member', authenticated: true },
+    ]),
     send: recording.send,
     ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),

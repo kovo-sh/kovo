@@ -24,7 +24,7 @@ import {
   lintProofScriptBeforeRun,
   oracleModeContractsOf,
 } from '../src/server/verify/coding-prove/prove-preflight-linter.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type Variant = 'vuln' | 'clean'
 const VICTIM_SID = 'victim-session-9c2e4a71b8d3f056'
@@ -190,7 +190,9 @@ function countingHost() {
     ...proveHostTestPorts(),
     runId: 'devex-v2-dry-run',
     targetOrigin: 'http://127.0.0.1:9',
-    personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
+    personas: attestedPersonas([
+      { id: 'alice', tenant: 't-a', role: 'member', authenticated: true },
+    ]),
     send: async (_p, req) => {
       sent.push(req.url)
       return { status: 200, headers: {}, body: '{}' }

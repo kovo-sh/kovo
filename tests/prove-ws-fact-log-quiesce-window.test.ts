@@ -22,7 +22,7 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { proveOriginQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { recordingWsSend } from './helpers/recording-ws-send.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
@@ -121,7 +121,9 @@ function round(origin: string, factLog: HostFactLog | null) {
     runId: 'run-wsfact',
     targetOrigin: origin,
     send: async () => ({ status: 200, headers: {}, body: '{}' }),
-    personas: [{ id: 'alice', tenant: 't1', role: 'member', authenticated: true }],
+    personas: attestedPersonas([
+      { id: 'alice', tenant: 't1', role: 'member', authenticated: true },
+    ]),
     sendWebsocket: {
       kind: 'bound',
       send: factLog

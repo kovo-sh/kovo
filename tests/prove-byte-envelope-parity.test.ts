@@ -13,7 +13,7 @@ import type {
   RuntimeHttpRequest,
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 interface Doc {
   readonly id: number
@@ -153,10 +153,10 @@ function makeTwoPersonaHost(counters: Map<string, number>) {
     ...proveHostTestPorts(),
     runId: 'test-sl2-arm-actor-parity',
     targetOrigin: origin,
-    personas: [
+    personas: attestedPersonas([
       { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true },
       { id: 'bob', tenant: 't-a', role: 'member', authenticated: true },
-    ],
+    ]),
     send: (persona, req, signal) =>
       loopbackSend(
         persona,
@@ -174,7 +174,7 @@ function makeHost(counters: Map<string, number>) {
     ...proveHostTestPorts(),
     runId: 'test-w0f-byte-parity',
     targetOrigin: origin,
-    personas: [],
+    personas: attestedPersonas([]),
     send: loopbackSend,
     onCounter: (name, delta = 1) => {
       counters.set(name, (counters.get(name) ?? 0) + delta)

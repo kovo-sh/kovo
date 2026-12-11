@@ -42,6 +42,21 @@ export function responseHeaderCustodyOf(res: {
 }
 
 /**
+ * The ONE projection of an exchange's broker-attested persona credential onto engine / prove responses: spreads the
+ * broker's wire `credentialFingerprint` only for a persona hop whose wire carried authenticated credentials (an anon /
+ * credential-less hop's fingerprint attests no principal, so it stays absent = unattested, never synthesized).
+ */
+export function responseCredentialAttestationOf(res: {
+  readonly personaHandle: string | null
+  readonly wireCredentialProvenance?: { readonly authenticated: boolean } | undefined
+  readonly credentialFingerprint?: string | undefined
+}): { readonly credentialFingerprint?: string } {
+  const fp = res.credentialFingerprint
+  if (res.personaHandle === null || res.wireCredentialProvenance?.authenticated !== true) return {}
+  return fp ? { credentialFingerprint: fp } : {}
+}
+
+/**
  * Response-body custody of one exchange: the redacted-bytes digest plus, for clean binary only, its exact bytes.
  * `utf8` = text path (no base64); `preserved` = clean binary; `secret_scrubbed` = base64 omitted (fail closed).
  */

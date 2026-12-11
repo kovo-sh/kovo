@@ -21,7 +21,7 @@ import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { toTenancyExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4317'
 const SENT_REF = 'ref-canary-5d2b9e71'
@@ -66,7 +66,7 @@ function proofRound(broker: (req: BrokerWebsocketRequest) => BrokerWebsocketResu
     runId: 'run-ws-headers',
     targetOrigin: ORIGIN,
     send: async () => ({ status: 200, headers: {}, body: '{}' }),
-    personas: [{ id: 'bob', tenant: 't2', role: 'member', authenticated: true }],
+    personas: attestedPersonas([{ id: 'bob', tenant: 't2', role: 'member', authenticated: true }]),
     sendWebsocket: {
       kind: 'bound',
       send: async (_persona, req) => (sent.push(req), broker(req)),

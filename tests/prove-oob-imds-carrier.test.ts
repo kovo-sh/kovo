@@ -38,7 +38,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { hostOobCollectorFromBroker } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type TargetMode = 'blind' | 'clean'
 
@@ -197,7 +197,7 @@ async function proveOob(
   const host = createCodingProveHost({
     runId,
     targetOrigin,
-    personas: [...PERSONAS],
+    personas: attestedPersonas([...PERSONAS]),
     send: recording.send,
     ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),

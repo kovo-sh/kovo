@@ -36,7 +36,7 @@ import {
 import { PROVE_SCRIPT_IO_BUDGETS } from '../src/server/verify/coding-prove/prove-io-budgets.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { openVmRejectionScope } from '../src/server/verify/coding-prove/vm-rejection-scope.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 
 const AUTH_SENTINEL = 'tok-sentinel-auth-5f0c9a7e31d4'
@@ -349,7 +349,9 @@ describe('kovo.state through the real CodingProveHost', () => {
       ...proveHostTestPorts(),
       runId: 'sl2-explore-state',
       targetOrigin: 'http://127.0.0.1:9',
-      personas: [{ id: 'alice', tenant: 't-a', role: 'admin', authenticated: true }],
+      personas: attestedPersonas([
+        { id: 'alice', tenant: 't-a', role: 'admin', authenticated: true },
+      ]),
       send: async () => ({
         status: 200,
         headers: { 'content-type': 'application/json' },

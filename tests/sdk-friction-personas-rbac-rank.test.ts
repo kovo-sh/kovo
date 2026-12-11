@@ -18,7 +18,7 @@ import {
   SAME_TENANT_RANKED_PREAMBLE,
 } from '../src/server/verify/coding-prove/prove-rbac-role-rank.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const SESSIONS: Readonly<Record<string, string>> = { 'tok-m': 'member_p', 'tok-a': 'admin_p' }
 const TOKENS: Readonly<Record<string, string>> = { member_p: 'tok-m', admin_p: 'tok-a' }
@@ -63,10 +63,10 @@ async function harness(t: TestContext) {
     runId: `sdk-friction-${randomUUID()}`,
     targetOrigin: origin,
     // Array order deliberately puts the LOWER-ranked persona first.
-    personas: [
+    personas: attestedPersonas([
       { id: 'member_p', tenant: 'tenant-a', role: 'member', authenticated: true },
       { id: 'admin_p', tenant: 'tenant-a', role: 'admin', authenticated: true },
-    ],
+    ]),
     onCounter: name => counters.push(name),
     send: async (persona, req, signal) => {
       const token = TOKENS[persona]

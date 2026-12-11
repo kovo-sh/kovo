@@ -25,7 +25,7 @@ import {
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { BrokerWebsocketRequest } from '../src/server/boundary/transport/broker-ws.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const res = (over: Partial<Parameters<typeof buildProveResponseHelpers>[0]> = {}) =>
   buildProveResponseHelpers({
@@ -265,10 +265,10 @@ function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest
     ...proveHostTestPorts(),
     runId: 'ws-live',
     targetOrigin: ORIGIN,
-    personas: [
+    personas: attestedPersonas([
       { id: 'alice', tenant: 't1', role: 'user', authenticated: true },
       { id: 'bob', tenant: 't2', role: 'user', authenticated: true },
-    ],
+    ]),
     send: async (_persona, req) => {
       httpSent.push(`${req.method} ${new URL(req.url).pathname}`)
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
