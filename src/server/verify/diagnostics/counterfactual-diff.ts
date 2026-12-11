@@ -13,6 +13,7 @@
  * `src/server/verify/replay/**`, `src/server/orchestration/**`, or any production emitter (static guard in
  * `tests/v11-kis-counterfactual-kovo-why.test.ts`). Pure, synchronous, `$0`, no I/O.
  */
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { createKernel } from '../../kernel/index.ts'
 import { intraTenantRoleRank } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
 import {
@@ -109,13 +110,12 @@ export function evaluateSnapshot(s: KernelInputSnapshotV1): KisKernelResult | nu
 // Edit lattice (each edit: snapshot -> edited snapshot, or `null` when inapplicable / no-op)
 // ------------------------------------------------------------------------------------------------
 
-const ANON_HANDLES: ReadonlySet<string> = new Set(['anon', 'anonymous'])
 const ENVELOPE_HEADER_RE = /^(?:origin|referer|cookie|authorization|content-length|x-csrf-[a-z0-9-]*)$/i
 const TENANT_PREFIXED_HANDLE_RE = /^([a-z0-9][a-z0-9_.-]*):[a-z0-9_.-]+$/i
 
 const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
 const is2xx = (status: number): boolean => status >= 200 && status <= 299
-const isAnonFact = (f: KisFact): boolean => f.isAnonymous === true || !norm(f.actorPersona) || ANON_HANDLES.has(norm(f.actorPersona))
+const isAnonFact = (f: KisFact): boolean => f.isAnonymous === true || isUnauthenticatedPersonaId(f.actorPersona)
 const bodyText = (v: unknown): string => (typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v))
 const requestCarries = (f: KisFact, c: string): boolean => f.path.includes(c) || bodyText(f.requestBody).includes(c)
 const responseCarries = (f: KisFact, c: string): boolean => (f.responseBody ?? '').includes(c) || bodyText(f.responseJson).includes(c)
@@ -132,7 +132,7 @@ function tenantMap(s: KernelInputSnapshotV1): Map<string, string> {
   return out
 }
 function inferTenant(map: Map<string, string>, persona: string | null): string | null {
-  if (!persona || ANON_HANDLES.has(norm(persona))) return null
+  if (persona === null || isUnauthenticatedPersonaId(persona)) return null
   return map.get(norm(persona)) ?? TENANT_PREFIXED_HANDLE_RE.exec(persona.trim())?.[1] ?? null
 }
 

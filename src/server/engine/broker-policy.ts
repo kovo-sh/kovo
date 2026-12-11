@@ -1,5 +1,6 @@
 
 import { FORBIDDEN_CALLER_HEADERS, SYNTHETIC_INVALID_BEARER_SENTINEL } from '../boundary/transport/request-admission.ts'
+import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
 
 export { SYNTHETIC_INVALID_BEARER_SENTINEL }
 const SYNTHETIC_INVALID_PROBE_AUTH_RE = /^[ \t]*Bearer[ \t]+kovo-invalid-probe[ \t]*$/i
@@ -61,7 +62,7 @@ export function findDeterministicHeaderViolation(
   headers: Readonly<Record<string, string>> | undefined,
   opts: { includeAuthorization?: boolean; personaHandle?: string } = {},
 ): { reason: V9BrokerPolicyReason; header: string } | null {
-  const onPersonaArm = typeof opts.personaHandle === 'string' && !isAnonId(opts.personaHandle)
+  const onPersonaArm = typeof opts.personaHandle === 'string' && !isUnauthenticatedPersonaId(opts.personaHandle)
   for (const [name, value] of Object.entries(headers ?? {})) {
     const lower = name.trim().toLowerCase()
     if (!FORBIDDEN_CALLER_HEADERS.test(lower)) continue
@@ -75,4 +76,3 @@ export function findDeterministicHeaderViolation(
   return null
 }
 
-const isAnonId = (id: string): boolean => { const l = id.trim().toLowerCase(); return l === '' || l === 'anon' || l === 'anonymous' }
