@@ -169,11 +169,7 @@ test('W0-B.1: composite-host.ts is a confirmation-entry root, the deleted verify
   assert.equal(manifest.files.has(VERIFY_RUNNER), false, 'W4-A3: the verify-runner.ts shim left the kernel')
   assert.equal(manifest.files.has(VERIFY_RUNNER_SHELL), false, 'W4-A3: the demoted verify-runner I/O shell is outside R3-05')
   assert.equal(NON_KERNEL_INFRA_BOUNDARY_FILES.has(ENTRY_ROOT_KERNEL), false)
-  assert.deepEqual(CONFIRMATION_ENTRY_ROOTS.find(r => r.file === ENTRY_ROOT_KERNEL)?.symbols, [
-    'inspectCompositeHostOrigin',
-    'resolveCompositeTerminalExchange',
-    'resolveAgentProofPersistenceGate',
-  ])
+  assert.deepEqual(CONFIRMATION_ENTRY_ROOTS.find(r => r.file === ENTRY_ROOT_KERNEL)?.symbols, ['normalizeMethodToken'])
   assert.equal(CONFIRMATION_ENTRY_ROOTS.some(r => r.file === DELETED_SCRIPT_REPLAY), false)
   assert.equal(CONFIRMATION_ENTRY_ROOTS.some(r => r.file === VERIFY_RUNNER || r.file === VERIFY_RUNNER_SHELL), false)
   // DEL-LEGACY: the demoted verify-runner I/O shell is deleted; coding-prove is the only live script-verify path.
@@ -188,7 +184,7 @@ test('W0-B.1: composite-host.ts is a confirmation-entry root, the deleted verify
   assert.equal(manifest.files.size, raw.files.length)
   const entry = raw.entries.find(e => e.file === ENTRY_ROOT_KERNEL)
   assert.ok(entry?.reasons.includes('confirmation_entrypoint'))
-  assert.ok(entry?.matchedExports.includes('inspectCompositeHostOrigin'))
+  assert.ok(entry?.matchedExports.includes('normalizeMethodToken'))
 
   assert.equal(isConfirmationKernelFile(ENTRY_ROOT_KERNEL), true)
   assert.equal(isConfirmationKernelFile(VERIFY_RUNNER_SHELL), false)

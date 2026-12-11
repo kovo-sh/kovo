@@ -25,8 +25,6 @@ import {
 } from '../src/server/kernel/oracles/query-differential.ts'
 import {
   assessStructuralDifferential,
-  assessStructuralEquivalence,
-  evaluateWorkerStructuralDiff,
   type StructuralRead,
 } from '../src/server/kernel/support/structural-diff.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
@@ -34,7 +32,13 @@ import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 type Arm = StructuralRead['arm']
 const reads = (...arms: ReadonlyArray<readonly [Arm, string]>): StructuralRead[] =>
   arms.map(([arm, body], i) => ({ arm, seq: i + 1, body }))
-const KEY = { digestKey: 'c51-clean-twin-key' }
+/** The live `verify-claims.ts::evaluateStructuralDiffClaim` verdict with default thresholds (minDelta 1, maxSimilarity 1). */
+const structural = (rs: readonly StructuralRead[]) => {
+  const sd = assessStructuralDifferential(rs)
+  const passed =
+    sd.kind === 'compared' && !sd.normalizedEqual && sd.delta.length >= 1 && sd.similarity < 1
+  return { passed, outcome: sd.kind, deltaCount: sd.kind === 'compared' ? sd.delta.length : 0 }
+}
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' }
 const JSON_H = { 'content-type': 'application/json' }
@@ -105,31 +109,25 @@ describe('(a) swapped token order is a real difference', () => {
   })
 
   it('structural differential: the swap confirms (twin), a same-order arm pair does not (FP pin)', () => {
-    const swapped = evaluateWorkerStructuralDiff(
+    const swapped = structural(
       reads(
         ['control', 'blue red'],
         ['variant', 'red blue'],
         ['variant', 'red blue'],
         ['control', 'blue red'],
       ),
-      KEY,
     )
     assert.equal(swapped.passed, true)
-    assert.ok(swapped.stableDeltaCount > 0)
-    const same = evaluateWorkerStructuralDiff(
+    assert.ok(swapped.deltaCount > 0)
+    const same = structural(
       reads(
         ['control', 'blue red'],
         ['variant', 'blue red'],
         ['variant', 'blue red'],
         ['control', 'blue red'],
       ),
-      KEY,
     )
     assert.equal(same.passed, false)
-    assert.equal(
-      assessStructuralEquivalence(['blue red', 'blue red'], ['red blue', 'red blue']),
-      false,
-    )
   })
 
   it('query_differential: a reordered true arm is not baseline-equivalent (FP pin); an order-only false arm diverges (twin)', () => {
@@ -235,16 +233,16 @@ describe('(c) per-minute localized clock drift (14時03分 -> 14時04分) is nev
       ],
     ]
     for (const seq of ticks) {
-      const res = evaluateWorkerStructuralDiff(reads(...seq), KEY)
+      const res = structural(reads(...seq))
       assert.equal(res.outcome, 'compared')
       assert.equal(res.passed, false, JSON.stringify(seq.map(([a, b]) => [a, b.slice(-12)])))
     }
     const batched = reads(['control', m3], ['control', m3], ['variant', m4], ['variant', m4])
-    assert.equal(evaluateWorkerStructuralDiff(batched, KEY).outcome, 'not_interleaved')
-    assert.equal(evaluateWorkerStructuralDiff(batched, KEY).passed, false)
+    assert.equal(structural(batched).outcome, 'not_interleaved')
+    assert.equal(structural(batched).passed, false)
     // ABAB has overlapping spans but no back-to-back same-arm pair: period-2 noise could stay arm-constant.
     const abab = reads(['control', m3], ['variant', m4], ['control', m3], ['variant', m4])
-    assert.equal(evaluateWorkerStructuralDiff(abab, KEY).outcome, 'not_interleaved')
+    assert.equal(structural(abab).outcome, 'not_interleaved')
   })
 
   it('structural R3-05 review pins: round-robin, clock carry and slot-straddling banners never pass', () => {
@@ -255,21 +253,21 @@ describe('(c) per-minute localized clock drift (14時03分 -> 14時04分) is nev
       ['control', shell('served by 9f8e7d6c5b4a3f21')],
       ['variant', shell('served by 1a2b3c4d5e6f7a8b')],
     )
-    assert.equal(evaluateWorkerStructuralDiff(rr, KEY).passed, false, 'ABAB period-2 backend id')
+    assert.equal(structural(rr).passed, false, 'ABAB period-2 backend id')
     const carry = reads(
       ['control', shell('12:34:58')],
       ['variant', shell('12:35:00')],
       ['variant', shell('12:35:02')],
       ['control', shell('12:35:58')],
     )
-    assert.equal(evaluateWorkerStructuralDiff(carry, KEY).passed, false, 'ABBA clock carry')
+    assert.equal(structural(carry).passed, false, 'ABBA clock carry')
     const banner = reads(
       ['control', shell('Tip: alpha the beta')],
       ['variant', shell('Tip: red of blue')],
       ['variant', shell('Tip: green of pink')],
       ['control', shell('Tip: gamma the delta')],
     )
-    assert.equal(evaluateWorkerStructuralDiff(banner, KEY).passed, false, 'slot-straddling banner')
+    assert.equal(structural(banner).passed, false, 'slot-straddling banner')
     // Twin: a stable separator keeps a real delta next to a rotating banner as evidence.
     const twin = reads(
       ['control', shell('Tip: alpha the beta') + '<p>stock: yes</p>'],
@@ -277,21 +275,20 @@ describe('(c) per-minute localized clock drift (14時03分 -> 14時04分) is nev
       ['variant', shell('Tip: green of pink') + '<p>stock: no</p>'],
       ['control', shell('Tip: gamma the delta') + '<p>stock: yes</p>'],
     )
-    assert.equal(evaluateWorkerStructuralDiff(twin, KEY).passed, true, 'separated real delta')
+    assert.equal(structural(twin).passed, true, 'separated real delta')
   })
 
   it('structural twin: a real row delta still confirms while the clock ticks', () => {
-    const res = evaluateWorkerStructuralDiff(
+    const res = structural(
       reads(
         ['control', page('14時03分')],
         ['variant', page('14時04分', '在庫なし')],
         ['variant', page('14時04分', '在庫なし')],
         ['control', page('14時04分')],
       ),
-      KEY,
     )
     assert.equal(res.passed, true)
-    assert.ok(res.stableDeltaCount > 0)
+    assert.ok(res.deltaCount > 0)
   })
 
   it('query_differential: a ticking clock in text or JSON is volatile-only (FP pins); a real delta confirms (twins)', () => {

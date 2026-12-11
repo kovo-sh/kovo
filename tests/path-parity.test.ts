@@ -38,7 +38,7 @@ import {
 import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import { evaluatePolicyJudge } from '../src/server/policy-judge.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
-import { inspectCompositeHostOrigin, type HostRecordedExchangeView } from '../src/server/verify/inline/exec-verify.ts'
+import type { HostRecordedExchangeView } from '../src/server/kernel/receipts/composite-host.ts'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
@@ -1277,16 +1277,10 @@ test('path parity [verifyCompositeReceipt]: multi-hop TP confirms and stub/R3 FP
       `composite-terminal divergence on ${c.id}: composite-receipt picked ${resolvedFromReceipt?.exchangeId} vs exec-verify ${resolvedFromExec?.exchangeId}`,
     )
     const derivedOrigin = deriveSignedTerminalOrigin(receipt, entries)
-    const execOrigin = inspectCompositeHostOrigin(receipt, exchangeById)
     if (c.composite?.omitTerminalExchangeId) {
       assert.equal(receipt.terminalImpact.terminalExchangeId, undefined, `${c.id} must omit explicit terminalExchangeId`)
       assert.equal(compRes.confirmed, true)
       assert.equal(derivedOrigin, origin)
-      assert.equal(execOrigin.ok, true)
-      if (execOrigin.ok) assert.equal(execOrigin.origin, derivedOrigin)
-    }
-    if (c.archetype === 'r3-h13-hop-target-mismatch') {
-      assert.equal(execOrigin.ok, false, 'exec-verify inspectCompositeHostOrigin must also reject R3-H-13 origin mismatch')
     }
 
     // R3-C-5: Also cross-check direct terminalOracleRegistry evaluation when fixture specifies v8OracleInput

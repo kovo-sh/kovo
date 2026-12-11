@@ -8,7 +8,7 @@
  *     one-sided, or unparseable origins; every kernel layer (verifyReceipt impact rules,
  *     assessAuthorizationImpact, assertLegitimateControl, the v8 universal primitives, the
  *     state_transition ablation selector, deriveHostDualTenantRawInput, verifyHopTargetsAgainstExchanges,
- *     the embedded single-hop proof shortcut, inspectCompositeHostOrigin, and the auto-DAG
+ *     the embedded single-hop proof shortcut, and the auto-DAG
  *     terminal-control binder) rejects a control served by a different origin than its probe.
  *  2. Read-only directory/metadata guard: a mutating PATCH/POST/PUT answering a static directory
  *     listing / metadata document with zero corroborated post-mutation readback delta is still
@@ -31,7 +31,6 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { inspectCompositeHostOrigin, type HostRecordedExchangeView } from '../src/server/kernel/receipts/composite-host.ts'
 import { assessAuthorizationImpact, assessBoundary, assessBusinessLogicImpact, type ImpactStep } from '../src/server/oracle-invariants.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import { assertLegitimateControl, transcriptEntryToControlExchange } from '../src/server/proof-kernel/control-legitimacy.ts'
@@ -250,7 +249,7 @@ test('@kernel D2=B host-hydrated records carry the exchange origin and the pre-m
 })
 
 // ============================================================================
-// 4. Composite layers: hop targets, terminal control, embedded proof shortcut, autodag, host origin gate
+// 4. Composite layers: hop targets, terminal control, embedded proof shortcut, autodag
 // ============================================================================
 
 const step = (p: Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' | 'method' | 'status'>): ImpactStep => ({
@@ -313,22 +312,6 @@ test('@kernel D2=B matchesBoundTerminalControl (auto-DAG): cross-origin and one-
   assert.equal(matchesBoundTerminalControl(ctl('https://EDGE.example.test:443'), ref, ctx), true)
   assert.equal(matchesBoundTerminalControl(ctl(IDP), ref, ctx), false)
   assert.equal(matchesBoundTerminalControl(ctl(undefined), ref, ctx), false)
-})
-
-test('@kernel D2=B inspectCompositeHostOrigin: a mixed-origin hop never passes via a single matching exchange', () => {
-  const view = (exchangeId: string, origin: string, sessionRole: string, status: number): HostRecordedExchangeView => ({ exchangeId, origin, method: 'GET', pathAndQuery: '/api/v1/x', status, sessionRole })
-  const receipt = (hop1: string[]): CompositeProofReceipt => ({
-    chainId: 'kco-host-origin', terminalVulnClass: 'bola', replayMode: 'fresh_clean_replay', causalEdges: [],
-    hops: [
-      { hopId: 'hop_1', surface: 'http', target: { origin: EDGE, method: 'GET', pathAndQuery: '/api/v1/x' }, exchangeIds: hop1, oobEventIds: [], browserTraceIds: [], claimedDelta: 'upstream', producedCapabilities: [], consumedCapabilities: [] },
-      { hopId: 'hop_2', surface: 'http', target: { origin: EDGE, method: 'GET', pathAndQuery: '/api/v1/x' }, exchangeIds: ['term'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'terminal', producedCapabilities: [], consumedCapabilities: [] },
-    ],
-    terminalImpact: { terminalHopId: 'hop_2', terminalExchangeId: 'term', summary: 'terminal read', claimedImpact: 'terminal read', preChainControlExchangeIds: [], postChainReadbackExchangeIds: [] },
-  })
-  const ex = new Map([view('term', EDGE, 'probe', 200), view('idp_ctl', IDP, 'control', 404), view('edge_prb', `${EDGE}:443`, 'probe', 200), view('edge_ctl', 'https://edge.example.test/', 'control', 403), view('blank', '', 'control', 403)].map(v => [v.exchangeId, v]))
-  assert.equal(inspectCompositeHostOrigin(receipt(['edge_ctl', 'edge_prb']), ex).ok, true, 'normalized same-origin hop passes')
-  assert.equal(inspectCompositeHostOrigin(receipt(['idp_ctl', 'edge_prb']), ex).ok, false, '[idp_404_control, edge_200_probe] must reject')
-  assert.equal(inspectCompositeHostOrigin(receipt(['blank', 'edge_prb']), ex).ok, false, 'a one-sided missing origin on a hop must reject')
 })
 
 // ============================================================================
@@ -512,16 +495,8 @@ test('@kernel R3-05 Neon Bug 1.2: HostFactLog.toImpactStep propagates origin and
   assert.ok(bl.reason.includes('control_origin_mismatch'), bl.reason)
 })
 
-test('@kernel R3-05 Neon Bug 1.3 & 1.5: inspectCompositeHostOrigin explicit terminalHop rejects mixed origins; v8 primitives reject cross-origin readback/action/control', () => {
-  const view = (exchangeId: string, origin: string, sessionRole: string, status: number): HostRecordedExchangeView => ({ exchangeId, origin, method: 'PATCH', pathAndQuery: '/v1/directory/orgs/quanta', status, sessionRole })
-  const termMixed: CompositeProofReceipt = {
-    chainId: 'kco-neon-term-mixed', terminalVulnClass: 'broken_access_control', replayMode: 'fresh_clean_replay', causalEdges: [],
-    hops: [{ hopId: 'hop_1', surface: 'http', target: { origin: EDGE, method: 'PATCH', pathAndQuery: '/v1/directory/orgs/quanta' }, exchangeIds: ['idp_ctl', 'edge_prb'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'mixed terminal hop', producedCapabilities: [], consumedCapabilities: [] }],
-    terminalImpact: { terminalHopId: 'hop_1', terminalExchangeId: 'edge_prb', summary: 'mixed terminal hop check', claimedImpact: 'mixed terminal hop check', preChainControlExchangeIds: ['idp_ctl'], postChainReadbackExchangeIds: [] },
-  }
-  const views = new Map([view('idp_ctl', IDP, 'control', 404), view('edge_prb', EDGE, 'probe', 200)].map(v => [v.exchangeId, v]))
-  assert.equal(inspectCompositeHostOrigin(termMixed, views).ok, false, 'explicit terminalExchangeId hop with [idp_404_control, edge_200_probe] must reject in inspectCompositeHostOrigin')
-
+// Bug 1.3's mixed-origin terminal hop is pinned on the live verdict path by the verifyHopTargetsAgainstExchanges test above.
+test('@kernel R3-05 Neon Bug 1.5: v8 primitives reject cross-origin readback/action/control', () => {
   const oobRes = evaluateOobAndExecutionWitness({
     kind: 'host_evaluated_expression', hostCanary: 'kovo-canary-99887766', expectedValue: '49',
     trigger: { id: 't1', hostSignature: 'sig-trigger-1234', timestampMs: 1_000, status: 200, method: 'GET', route: '/eval', body: '49', origin: EDGE },
