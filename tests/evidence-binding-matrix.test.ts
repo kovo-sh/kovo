@@ -343,7 +343,11 @@ describe('bindEvidence dimension matrix (@kernel)', () => {
   })
 
   it('fails closed on an empty requirement list and reports the first unbound dimension', () => {
-    assert.deepEqual(bindEvidence([]), { bound: false, reason: 'no_requirement' })
+    assert.deepEqual(bindEvidence([]), {
+      bound: false,
+      reason: 'no_requirement',
+      missingEvidence: 'evidence_binding_requirement',
+    })
     const read = gql('query { item(id: "x") { name } }')
     const b = bindEvidence([
       operationRequirement(read, read),
@@ -354,7 +358,14 @@ describe('bindEvidence dimension matrix (@kernel)', () => {
       reason: 'anonymous_principal',
       dimension: 'principal',
       index: 1,
+      missingEvidence: 'bound_principal',
     })
+    // An unobserved fact is missing evidence; only a contradicting observation is a mismatch.
+    const unobserved = bindEvidence([{ dimension: 'operation', claim: null, citation: null }])
+    assert.ok(!unobserved.bound && unobserved.missingEvidence === 'observed_operation_fact')
+    const del = gql('mutation { deleteItem(id: "x") { ok } }')
+    const differs = bindEvidence([operationRequirement(read, del)])
+    assert.ok(!differs.bound && differs.missingEvidence === 'bound_operation')
     const ok = bindEvidence([operationRequirement(read, read), operationRequirement(read, read)])
     assert.deepEqual(ok, { bound: true, dimensions: ['operation'] })
     assert.ok(Object.isFrozen(ok) && Object.isFrozen(b))

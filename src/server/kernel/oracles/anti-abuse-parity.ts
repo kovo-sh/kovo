@@ -650,7 +650,7 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     ctrl = input.validControl
   const opBinding = bindEvidence(orderedBurst.map(b => operationRequirement(ctrl, b.ex))) // C-BIND-1
   if (!opBinding.bound)
-    return rej('operation_unbound', 'single_decoded_burst_operation', 'Burst operation differs.')
+    return rej('operation_unbound', opBinding.missingEvidence, `Op ${opBinding.reason}.`, opBinding)
   const maxBurstSeq = orderedBurst[orderedBurst.length - 1]!.ex.seq
   if (ctrl.seq <= maxBurstSeq)
     return rej(

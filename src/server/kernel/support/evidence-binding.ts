@@ -85,15 +85,26 @@ export type EvidenceUnboundReason =
   | 'readback_unbound'
   | 'absent_baseline_delta'
 
+/**
+ * Unbound result. `missingEvidence` keeps an unobserved fact (`observed_<dimension>_fact`, missing evidence) distinct
+ * from a contradicting observation (`bound_<dimension>`); callers carry the whole result into their reject evidence.
+ */
 export type EvidenceBinding =
   | { readonly bound: true; readonly dimensions: readonly EvidenceBindingDimension[] }
-  | { readonly bound: false; readonly reason: 'no_requirement' }
+  | {
+      readonly bound: false
+      readonly reason: 'no_requirement'
+      readonly missingEvidence: 'evidence_binding_requirement'
+    }
   | {
       readonly bound: false
       readonly reason: EvidenceUnboundReason
       readonly dimension: EvidenceBindingDimension
       /** Index of the first unbound requirement. */
       readonly index: number
+      readonly missingEvidence:
+        | `observed_${EvidenceBindingDimension}_fact`
+        | `bound_${EvidenceBindingDimension}`
     }
 
 /** Host-recorded request fields under the fact-graph / oracle exchange naming (absent headers or body = none sent). */
@@ -218,11 +229,21 @@ function unboundReason(r: EvidenceBindingRequirement): EvidenceUnboundReason | n
  * every requirement binds; otherwise the first unbound requirement's dimension, index, and typed reason.
  */
 export function bindEvidence(required: readonly EvidenceBindingRequirement[]): EvidenceBinding {
-  if (required.length === 0) return Object.freeze({ bound: false, reason: 'no_requirement' })
+  if (required.length === 0)
+    return Object.freeze({
+      bound: false,
+      reason: 'no_requirement',
+      missingEvidence: 'evidence_binding_requirement',
+    })
   for (const [index, r] of required.entries()) {
     const reason = unboundReason(r)
-    if (reason !== null)
-      return Object.freeze({ bound: false, reason, dimension: r.dimension, index })
+    if (reason !== null) {
+      const missingEvidence =
+        reason === 'unobserved_fact'
+          ? (`observed_${r.dimension}_fact` as const)
+          : (`bound_${r.dimension}` as const)
+      return Object.freeze({ bound: false, reason, dimension: r.dimension, index, missingEvidence })
+    }
   }
   return Object.freeze({
     bound: true,
