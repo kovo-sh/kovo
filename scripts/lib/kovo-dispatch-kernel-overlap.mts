@@ -144,7 +144,8 @@ export async function runKernelReviewOverlap(
   job: OverlapJob,
   deps: {
     runReview: () => OverlapReview | Promise<OverlapReview>
-    startPreEnqueue: () => Promise<PreEnqueueRun>
+    /** Starts one check logging through `say` (the concurrent run's lines are held until the review passes). */
+    startPreEnqueue: (say: Say) => Promise<PreEnqueueRun>
     reviewFailureDetail: string
     git: Git
     repoRoot: string
@@ -156,7 +157,10 @@ export async function runKernelReviewOverlap(
   const tag = `[kovo-dispatch] KERNEL_REVIEW_OVERLAP`
   const started = Date.now()
   const head0 = head()
-  const settled: Promise<Settled<PreEnqueueRun>> = startPreEnqueue().then(
+  // Parity with the serial path (no check after a failed review): the concurrent check's log is replayed
+  // only once the review passed; a failed review drops it (a failing check still surfaces as the merge row).
+  const held: string[] = []
+  const settled: Promise<Settled<PreEnqueueRun>> = startPreEnqueue(line => held.push(line)).then(
     value => ({ value }),
     (error: unknown) => ({ error }),
   )
@@ -170,6 +174,7 @@ export async function runKernelReviewOverlap(
   const reviewMs = Date.now() - started
   const headReview = head()
   const preRun = await settled
+  if (review.ok) for (const line of held) say(line)
   const wallMs = Date.now() - started
   const preMs = preRun.value ? preRun.value.finishedAt - preRun.value.startedAt : wallMs
   const savedMs = Math.max(0, reviewMs + preMs - wallMs)
@@ -196,7 +201,7 @@ export async function runKernelReviewOverlap(
   if (stable || attested) {
     const why = stable ? problem : `review_head=${short(headFinal)}`
     say(`${tag}_RERUN job=${job.stream} mode=pre-enqueue ${why}`)
-    const again = await startPreEnqueue()
+    const again = await startPreEnqueue(say)
     if (boundTo(again, headFinal)) return counted(review, again)
   }
   const heads = `head=${short(head0)} review_head=${short(headReview)} pre_heads=${short(headStart)}..${short(headEnd)}`
@@ -208,7 +213,7 @@ export async function runKernelReviewOverlap(
   const reviewed = head()
   if (!vouches(serial, serialFrom, reviewed))
     return headMoved(`review ${short(serialFrom)} -> ${short(reviewed)}`)
-  const last = await startPreEnqueue()
+  const last = await startPreEnqueue(say)
   if (!boundTo(last, reviewed))
     return headMoved(
       `pre-enqueue ${short(last.headStart)}..${short(last.headEnd)} != ${short(reviewed)}`,

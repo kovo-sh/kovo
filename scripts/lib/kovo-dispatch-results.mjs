@@ -696,7 +696,7 @@ export async function runJobDone(argv, deps = {}) {
       const startPre = deps.startPreEnqueue ?? startPreEnqueueChild
       const both = await runKernelReviewOverlap(job, {
         runReview,
-        startPreEnqueue: () => startPre(job, preDeps),
+        startPreEnqueue: lineSay => startPre(job, { ...preDeps, say: lineSay }),
         reviewFailureDetail: KERNEL_REVIEW_FAILED,
         git,
         repoRoot: ctx.repoRoot,
