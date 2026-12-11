@@ -9,7 +9,10 @@
  *   - a script V8 cannot compile (the exact compile path of the rounds), with its line / column;
  *   - a non-optional call / dereference of a `kovo.<member>` the frozen sandbox API does not have;
  *   - a string-literal `kovo.mint('<kind>')` the host does not mint;
- *   - a write to the frozen `kovo.args` (`kovo.args.k = v`, `delete kovo.args.k`, `kovo.args.k++`).
+ *   - a write to the frozen `kovo.args` (`kovo.args.k = v`, `delete kovo.args.k`, `kovo.args.k++`);
+ *   - an unguarded name the round realm does not define (`setTimeout`, `ko`) and a literal `kovo.http` / verb option
+ *     key the runtime normalizer rejects (`prove-script-scope-lint.ts`).
+ * `lintExploreScriptBeforeRun` runs the same script-text lints before an explore round opens its sandbox.
  * A bare, unawaited `kovo.*` request is never rejected: the round's `scope.drain()` records it before settlement.
  * Role tags are never rejected here: the dry-run checklist reports them against the contract and the settlement
  * names any missing arm. Dynamic scripts always pass: computed members (`kovo[x]`), optional chains (`kovo.x?.()`), non-literal mint kinds
@@ -31,7 +34,12 @@ import {
   type OracleModeSpec,
   v8FamilySpecOf,
 } from './oracle-spec-registry.ts'
-import { compileProveScript, kovoHttpVerbs, scriptLineOf } from './prove-explore.ts'
+import {
+  compileProveScript,
+  kovoHttpVerbs,
+  type ProveExploreOutcome,
+  scriptLineOf,
+} from './prove-explore.ts'
 import {
   describeOracles,
   oracleNotRoutableHint,
@@ -40,6 +48,11 @@ import {
 } from './prove-oracle-routing.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
 import { kovoMintUsage } from './prove-sandbox-api.ts'
+import {
+  requestOptionKeyFindings,
+  type ScopeLintFinding,
+  undefinedGlobalFindings,
+} from './prove-script-scope-lint.ts'
 import { wrongOraclePivotOf } from './prove-wire-diff.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 
@@ -57,25 +70,31 @@ const LINT_FILENAME = 'kovo-prove-preflight.js'
 const KOVO_RUN_USAGE_LINE = 'kovo-run --help prints every --prove flag'
 
 /** Script-text lint codes in diagnostic precedence order: the first one present names the rejection. */
-const LINT_CODES = ['sandbox_api_misuse', 'preflight_readonly_args_write'] as const
+const LINT_CODES = [
+  'sandbox_api_misuse',
+  'preflight_undefined_global',
+  'preflight_readonly_args_write',
+] as const
 type LintCode = (typeof LINT_CODES)[number]
 
 const LINT_EXPECTED: Readonly<Record<LintCode, string>> = {
   sandbox_api_misuse: 'kovo.* calls the frozen round sandbox provides',
+  preflight_undefined_global: 'names the script declares or the round realm defines',
   preflight_readonly_args_write:
     'kovo.args is read-only: settlement params come from --args or kovo.bind({ params })',
 }
 
-interface LintFinding {
+interface LintFinding extends Omit<ScopeLintFinding, 'code'> {
   readonly code: LintCode
-  readonly line: number
-  readonly column: number
-  readonly message: string
-  readonly fix: string
 }
 
 /** `kovo.<member>` request calls whose options argument may carry a literal `role` tag. */
 const ASYNC_KOVO_MEMBERS: ReadonlySet<string> = new Set(['http', 'ws', ...HTTP_VERB_MEMBERS])
+/** `kovo.<member>` calls the `kovo.http` normalizer validates (closed option keys). */
+const HTTP_REQUEST_MEMBERS: ReadonlySet<string> = new Set([
+  'http',
+  ...HTTP_VERB_MEMBERS.filter(v => v !== 'fetchPageBundles'),
+])
 
 /** `kovo.bind` slot keys whose role tag differs from the key (the rest tag their own name). */
 const BIND_ARRAY_SLOT_TAGS: ReadonlyMap<string, string> = new Map([['controls', 'control']])
@@ -328,6 +347,9 @@ function scanScript(script: string): ScriptScan {
     if (ts.isCallExpression(node)) {
       const opts = isAsyncKovoCall(node) ? requestOptionsOf(node) : undefined
       if (opts !== undefined) noteRequestRole(opts, facts)
+      const callee = node.expression
+      if (isKovoMember(callee) && HTTP_REQUEST_MEMBERS.has(callee.name.text) && isHardUse(callee))
+        findings.push(...requestOptionKeyFindings(sf, node, callee.name.text))
     }
     ts.forEachChild(node, visit)
   }
@@ -594,9 +616,48 @@ export function lintProofScriptBeforeRun(
       return { diagnostic: syntaxDiagnostic(input, err), scriptError: true }
     throw err
   }
-  const { findings } = scanScript(input.script)
+  const findings = scriptTextFindings(input.script)
   if (findings.length === 0) return null
   return { diagnostic: findingsDiagnostic(findings), scriptError: true }
+}
+
+/** The script-text lints (AST scan + realm scope) of a script that compiles. */
+const scriptTextFindings = (script: string): LintFinding[] => [
+  ...scanScript(script).findings,
+  ...undefinedGlobalFindings(script),
+]
+
+/**
+ * The explore twin of the script-text preflight: the same lints before an explore round opens a sandbox, sends a
+ * request or touches `kovo.state`, as ONE failed outcome naming every site and its fix. `null` when nothing is
+ * unambiguously wrong, or when the script does not compile (the round reports its own SyntaxError).
+ */
+export function lintExploreScriptBeforeRun(script: unknown): ProveExploreOutcome | null {
+  if (typeof script !== 'string' || script.trim().length === 0) return null
+  try {
+    compileProveScript(script, LINT_FILENAME, true)
+  } catch (err) {
+    if (err instanceof SyntaxError) return null
+    throw err
+  }
+  const findings = scriptTextFindings(script)
+  if (findings.length === 0) return null
+  const d = findingsDiagnostic(findings)
+  return {
+    ok: false,
+    exitCode: 1,
+    consoleLines: [],
+    notes: [],
+    exchanges: [],
+    browserExchanges: 0,
+    error: {
+      name: 'PreflightError',
+      message: `${d.observed}. Fix: ${d.fix.join('; ')}`,
+      ...(d.errorLine !== undefined ? { line: d.errorLine } : {}),
+      errorClass: 'script_error',
+      reasonCode: d.code,
+    },
+  }
 }
 
 /** The `dryRun` contract view of a preflighted call (`ready` = no contract item provably missing). */

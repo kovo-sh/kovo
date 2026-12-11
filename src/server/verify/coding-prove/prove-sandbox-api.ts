@@ -124,7 +124,7 @@ interface NormalizedProveHttpCall {
 }
 
 /** Every option key a `kovo.http` request object may carry; anything else is a misuse (never silently dropped). */
-const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set([
+export const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set([
   'url',
   'method',
   'headers',

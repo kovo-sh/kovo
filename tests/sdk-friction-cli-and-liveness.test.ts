@@ -190,6 +190,39 @@ describe('kovo-run --prove: empty stdin is a structured non-zero JSON error', ()
     assert.equal(f.counters.get('coding_swarm_minimal.tool.invalid_args'), 3)
   })
 
+  it('a script-less --dry-run (and its --oracle alias) reaches the host checklist, audit mode included', async () => {
+    const llm = scriptedLlm(i =>
+      i === 0
+        ? reply([bash('kovo-run --prove bola --dry-run'), bash('kovo-run --oracle bola --dry-run')])
+        : reply([]),
+    )
+    const f = fakeRuntime(llm.port)
+    await runMinimalCodingWorker({
+      rt: f.rt,
+      llm: llm.port,
+      board: new SwarmBoard(() => {}),
+      ledger: createSwarmRunLedger(),
+      workerId: 'w1',
+      area: 'repo:svc',
+      target: TARGET,
+      sessionId: 's-w1',
+      scratchDir: join(freshDir(), 'w1'),
+      signal: new AbortController().signal,
+      admitTurn: () => true,
+      contextWindow: 32_000,
+      toolOutputMaxBytes: 16_384,
+      role: { kind: 'child', mode: 'audit', brief: '' },
+    })
+    assert.deepEqual(
+      f.proofScripts.map(p => [p.oracle, p.script, p.dryRun]),
+      [
+        ['bola', '', true],
+        ['bola', '', true],
+      ],
+    )
+    assert.equal(f.counters.get('coding_swarm_minimal.tool.invalid_args'), undefined)
+  })
+
   it('other --prove usage errors carry the same { ok:false, error:"usage_error" } shape', () => {
     const doc = JSON.parse(parseKovoRunArgv(['--prove', 'bola', '--bogus']) as string) as Record<
       string,

@@ -146,7 +146,8 @@ const EMPTY_PROOF_SCRIPT_HINT =
   KOVO_RUN_HELP_HINT
 
 /** The oracle a well-formed `--prove <oracle>` / `--prove=<oracle>` names; `undefined` = not a prove command line. */
-function proveOracleOf(argv: readonly string[]): string | undefined {
+function proveOracleOf(rawArgv: readonly string[]): string | undefined {
+  const argv = withOracleAlias(rawArgv)
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
     if (a !== '--prove' && !a.startsWith('--prove=')) continue
@@ -156,7 +157,23 @@ function proveOracleOf(argv: readonly string[]): string | undefined {
   return undefined
 }
 
-/** `--prove --oracle x` style misuse: a value-taking flag followed by another flag token. */
+const ORACLE_ALIAS = '--oracle'
+const isOracleAlias = (a: string | undefined): boolean =>
+  a !== undefined && (a === ORACLE_ALIAS || a.startsWith(`${ORACLE_ALIAS}=`))
+
+/**
+ * `--oracle <o>` (the help synopsis' oracle flag) outside `--help` is the `--prove <o>` alias, and `--prove --oracle
+ * <o>` names the oracle once; every other token is left to the strict grammar (a second oracle still fails closed).
+ */
+function withOracleAlias(argv: readonly string[]): readonly string[] {
+  return argv.flatMap((a, i) => {
+    if (a === '--prove' && isOracleAlias(argv[i + 1])) return []
+    if (!isOracleAlias(a)) return [a]
+    return [a === ORACLE_ALIAS ? '--prove' : `--prove=${a.slice(ORACLE_ALIAS.length + 1)}`]
+  })
+}
+
+/** `--prove --hypothesis x` style misuse: a value-taking flag followed by another flag token. */
 function flagShapedValueError(name: KovoRunFlag, value: string): string {
   if (name === 'prove')
     return `--prove takes the oracle name directly (got '${value}'): kovo-run --prove <oracle> [--mode <mode>]`
@@ -185,7 +202,8 @@ export function isZeroEgressKovoRun(argv: readonly string[]): boolean {
 }
 
 /** `parseKovoRunArgv` with a bare reason string (no prefix, hint or JSON) on a usage error. */
-function parseKovoRunArgvOrWhy(argv: readonly string[]): KovoRunArgs | string {
+function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string {
+  const argv = withOracleAlias(rawArgv)
   const out: Partial<Record<KovoRunFlag, string>> = {}
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
@@ -225,8 +243,9 @@ function parseKovoRunArgvOrWhy(argv: readonly string[]): KovoRunArgs | string {
 }
 
 /**
- * The `--prove` script source: the heredoc / stdin script, or the remembered explore script `--from r<N>` names; a
- * usage error (with the counter the caller records) when both, neither, or an unknown / evicted id is given.
+ * The `--prove` script source: the heredoc / stdin script, or the remembered explore script `--from r<N>` names (an
+ * empty script for a script-less `--dry-run`); a usage error (with the counter the caller records) when both,
+ * neither, or an unknown / evicted id is given.
  */
 export function proveScriptSourceOf(
   args: KovoRunArgs,
@@ -235,6 +254,8 @@ export function proveScriptSourceOf(
 ): { readonly script: string } | { readonly usage: string; readonly counter: string } {
   if (args.from === undefined) {
     if (script !== undefined) return { script }
+    // A script-less `--dry-run` asks for the (oracle, mode) contract alone: the host lists what a script must carry.
+    if (args.dryRun) return { script: '' }
     const why = "provide the proof script (<<'EOF' or stdin) or --from r<N>: stdin was empty"
     const usage = proveUsageError(args.prove, why, 'empty_proof_script', EMPTY_PROOF_SCRIPT_HINT)
     return { usage, counter: 'tool.invalid_args' }

@@ -71,6 +71,7 @@ import {
 } from './prove-round-state.ts'
 import { settleRound } from './prove-host-settlement.ts'
 import {
+  lintExploreScriptBeforeRun,
   lintProofScriptBeforeRun,
   ORACLE_CAPABILITY_UNAVAILABLE,
   proofContractChecklist,
@@ -298,10 +299,12 @@ export class CodingProveHost {
 
   /**
    * Validate args, routability and the static script lint (`lintProofScriptBeforeRun`) BEFORE any round runs, the
-   * broker or a quiesce lease is touched; apply the route's default `mode`.
+   * broker or a quiesce lease is touched; apply the route's default `mode`. `scriptOptional` (a `--dry-run` only)
+   * admits an empty script: the checklist then lists the whole contract a proof script must carry.
    */
   private preflightProofScript(
     input: ProofScriptInput,
+    scriptOptional: boolean,
   ):
     | { readonly rejected: ProofScriptOutcome }
     | { readonly input: ProofScriptInput; readonly route: ProveOracleRoute | null } {
@@ -325,7 +328,8 @@ export class CodingProveHost {
         `oracle must be a non-empty string. ${oracleNotRoutableHint(input?.oracle)}`,
       )
     }
-    if (typeof input.script !== 'string' || input.script.trim().length === 0) {
+    const emptyAdmitted = scriptOptional && input.script === ''
+    if (typeof input.script !== 'string' || (input.script.trim().length === 0 && !emptyAdmitted)) {
       return reject(
         'invalid_args',
         'script must be a non-empty string of async JS using kovo.http / kovo.mint / kovo.defer / kovo.note.',
@@ -368,6 +372,11 @@ export class CodingProveHost {
    * enters the origin quiesce barrier on the transport's own per-hop lease. It NEVER settles: no kernel, no finding.
    */
   async runExploreScript(input: ProveExploreInput): Promise<ProveExploreOutcome> {
+    const refused = lintExploreScriptBeforeRun(input?.script)
+    if (refused !== null) {
+      this.core.onCounter?.(`coding_prove.explore.preflight_refused.${refused.error?.reasonCode}`)
+      return refused
+    }
     const args = input?.args ? { args: input.args } : {}
     let session: string | undefined
     // The round's jar key is released once the round has fully drained (cleanups included).
@@ -432,20 +441,22 @@ export class CodingProveHost {
    */
   private dryRunProofScript(rawInput: ProofScriptInput): ProofScriptOutcome {
     this.core.onCounter?.('coding_prove.dry_run')
-    const preflight = this.preflightProofScript(rawInput)
+    const preflight = this.preflightProofScript(rawInput, true)
     if ('rejected' in preflight) return preflight.rejected
     const { input } = preflight
     const checklist = proofContractChecklist(input)
     const reasonCode = checklist.ready ? 'dry_run_ready' : 'dry_run_contract_gaps'
+    const lead =
+      input.script === ''
+        ? 'dry run (no script): call shape passed; the contract below is what a proof script must carry'
+        : 'dry run: preflight passed; no round ran, no request sent'
     return {
       confirmed: false,
       oracle: input.oracle,
       round: 1,
       failedStage: 'dry_run',
       reasonCode,
-      hint: ['dry run: preflight passed; no round ran, no request sent', ...checklist.lines].join(
-        '\n',
-      ),
+      hint: [lead, ...checklist.lines].join('\n'),
       ...(checklist.expectedRoles ? { expectedRoles: checklist.expectedRoles } : {}),
     }
   }
@@ -464,7 +475,7 @@ export class CodingProveHost {
     decisive: { probe: string | null },
   ): Promise<ProofScriptOutcome> {
     this.core.onCounter?.('coding_prove.calls')
-    const preflight = this.preflightProofScript(rawInput)
+    const preflight = this.preflightProofScript(rawInput, false)
     if ('rejected' in preflight) {
       this.core.onCounter?.(`coding_prove.rejected.${preflight.rejected.reasonCode}`)
       return preflight.rejected
