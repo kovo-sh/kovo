@@ -7,10 +7,14 @@
  */
 import { flattenJson } from '../../proof-kernel/reflection.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
+import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import {
+  type BindingStep,
   boundReadbackPair,
   normalizedReadTarget,
   pathAddressesResource,
+  sameImpactPrincipal,
+  sameImpactTarget,
   sameReadTarget,
 } from './impact-step-binding.ts'
 
@@ -296,6 +300,79 @@ export function readBindsProbe<S extends RecordStep & { readonly method: string 
   if (sameReadTarget(read, probe) || readsCreated(read) || isActedOnItem(probe, read)) return true
   const rec = probeRecord(steps, probe, read)
   return rec !== null && (rec.fresh || probeIsDelete || !!recordById(read.json, rec.id))
+}
+
+/**
+ * The JSON view serves the object `target` addresses: the root or an envelope object (at most two keys deep, never an
+ * array row) with an own-id key (`id` / `_id` / `uuid`) equal to the target's addressed key, its decoded last path
+ * segment (never a parent segment, a collection name or a query value). An empty or other-object 2xx is not.
+ */
+function servesAddressedRecord(json: unknown, target: RecordStep): boolean {
+  const last = normalizedReadTarget(target).split('?')[0]!.split('/').at(-1) ?? '',
+    stack: Array<readonly [unknown, number]> = [[json, 0]]
+  while (stack.length > 0) {
+    const [v, depth] = stack.pop()!
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue
+    const ids = OWN_ID_KEYS.map(k => ownId({ [k]: (v as Record<string, unknown>)[k] }))
+    if (ids.some(id => id !== null && pathAddressesResource(`/${last}`, id))) return true
+    if (depth < 2) for (const child of Object.values(v)) stack.push([child, depth + 1])
+  }
+  return false
+}
+
+/**
+ * BH68: a post-probe removal readback (a 404/410, or after a DELETE a 2xx that does not serve the object) witnesses a
+ * removal only when the SAME reader's LAST pre-probe exchange on the same target and operation, in the full host
+ * transcript (cited or not), was a 2xx view serving the object (its own-id row on a collection read), and no 2xx serving
+ * the object by anyone after the probe contradicts it. A not-found the reader always got, or already got before the
+ * probe, is no deletion.
+ */
+function removalReadbackSeen<S extends RecordStep & BindingStep & { readonly id: string }>(
+  input: { readonly steps: readonly S[]; readonly allTranscriptSteps?: readonly S[] | null },
+  probe: S,
+  read: S,
+): boolean {
+  const log = input.allTranscriptSteps?.length ? input.allTranscriptSteps : input.steps,
+    indexOf = (x: S) => log.findIndex(s => s === x || s.id === x.id),
+    [at, after] = [indexOf(probe), indexOf(read)],
+    rec = probeRecord(input.steps, probe, read),
+    serves = (s: S) =>
+      isHttp2xx(s.status) &&
+      (rec ? recordById(s.json, rec.id) !== null : servesAddressedRecord(s.json, read)),
+    del = probe.method.toUpperCase() === 'DELETE'
+  if (
+    !outcomeIsNotFound(foldStatus(read.status)) &&
+    !(del && isHttp2xx(read.status) && !serves(read))
+  )
+    return true
+  const prior = log
+    .slice(0, Math.max(at, 0))
+    .findLast(s => sameImpactPrincipal(s, read) && sameImpactTarget(s, read))
+  return (
+    !!prior &&
+    after > at &&
+    serves(prior) &&
+    !log.slice(at + 1).some(s => serves(s) && sameImpactTarget(s, read))
+  )
+}
+
+/**
+ * BH68 veto over an already chosen readback pair / tombstone (never a filter that re-pairs, so it only ever rejects): the
+ * first of `reads` that is an unwitnessed removal readback (`removalReadbackSeen`), with the persistence reason.
+ */
+export function unseenRemovalReadback<S extends RecordStep & BindingStep & { readonly id: string }>(
+  input: { readonly steps: readonly S[]; readonly allTranscriptSteps?: readonly S[] | null },
+  probe: S,
+  ...reads: ReadonlyArray<S | null>
+): { readonly read: S; readonly reason: string } | null {
+  const read = reads.find(r => r && !removalReadbackSeen(input, probe, r))
+  return read
+    ? {
+        read,
+        reason:
+          'the removal readback has no same-reader prior view of the object (or a later read still serves it)',
+      }
+    : null
 }
 
 interface DeltaView {

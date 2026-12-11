@@ -1,0 +1,124 @@
+{
+  "id": "r305-bh68-review-business-logic-self-denial-same-object-fp",
+  "side": "fp",
+  "archetype": "business-logic-peer-denial-is-the-prober",
+  "description": "R3-05 BH68 review bypass (assessBusinessLogicImpact peer denial): member A's own first POST /api/orders/confirm?id=o1 (same body) is refused 403 (a transient refusal such as a missing anti-forgery token or a not-yet-confirmable state); member A then confirms its own order o1 with the identical request and the readback shows the change. The refused control is the prober itself, not a peer, so no boundary was crossed: a peer denial must come from another principal (not sameImpactPrincipal with the probe). Clean twin: bh68-business-logic-peer-denial-same-object-tp (a different same-role member is refused).",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Order confirmation past a peer refusal",
+    "impact": "A member confirms an order a same-role peer was refused.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Order confirmation past a peer refusal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh68-member_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/confirm?id=o1",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "memo": "confirm-ref-77aa"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orders/confirm?id=o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "confirm-ref-77aa"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/o1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"o1\",\"memo\":\"confirm-ref-77aa\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "peer"
+      ]
+    }
+  ]
+}
