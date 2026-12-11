@@ -41,3 +41,46 @@ function fold(key: string): string {
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
+
+/**
+ * BH63-CONSERVED-BALANCE-READBACK-REQUEST-BINDING: exact identity of a readback request for kernel "same balance"
+ * binding. On shared-path transports (GraphQL, JSON-RPC, body-dispatched endpoints) the object read lives in the
+ * body, so the key is method + `exactResourceKey` + actor + the raw request body bytes recovered from the host carrier
+ * by `parseBody` (the host carrier inverse). Bodies are never decoded (no JSON duplicate-key, number-precision or
+ * key-order aliases). Fails closed: a recorded body whose raw bytes cannot be recovered unambiguously keys to its own
+ * exchange id, so it never matches another readback. With no recorded headers, a `{}` second carrier line is either an
+ * empty header block or the first body line, so that carrier never binds (R3-05).
+ */
+export function exactReadKey(
+  entry: {
+    readonly carrierText?: string
+    readonly step: {
+      readonly id: string
+      readonly method: string
+      readonly route?: string
+      readonly pathAndQuery?: string
+      readonly actor: { readonly handle?: string | null }
+      readonly requestJson?: unknown
+      readonly requestBody?: string
+      readonly requestHeaders?: Readonly<Record<string, string>> | null
+      readonly body?: string
+    }
+  },
+  parseBody: (
+    carrier: string | undefined,
+    headers: Readonly<Record<string, string>> | null | undefined,
+    response: string | null,
+  ) => string | null,
+): string {
+  const { step, carrierText } = entry
+  const lines = carrierText?.split('\n') ?? []
+  const headerless = Object.keys(step.requestHeaders ?? {}).length === 0
+  const ambiguous = headerless && lines[1] === '{}' && lines.length > 2
+  const raw = ambiguous ? null : parseBody(carrierText, step.requestHeaders, step.body ?? null)
+  const empty = (v: unknown) => v === undefined || v === ''
+  const bodyless = !ambiguous && empty(step.requestJson) && empty(step.requestBody)
+  const body = raw ?? (bodyless ? '' : null)
+  if (body === null) return JSON.stringify(['unbound', step.id])
+  const actor = (step.actor.handle ?? '').trim().toLowerCase()
+  return JSON.stringify([step.method.toUpperCase(), exactResourceKey(step), actor, body])
+}
