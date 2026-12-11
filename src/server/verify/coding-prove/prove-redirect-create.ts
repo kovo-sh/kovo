@@ -293,9 +293,25 @@ export function redirectedSetupLine<E extends RecordedProveExchange>(
         )
     }
   }
+  return redirectFallbackLine(setups.find(e => isPrgRedirect(e.status)) ?? first)
+}
+
+/**
+ * No read after the redirect echoes the canary yet. A 302 / 303 gets the PRG recipe {@link redirectCreatedSetupOf}
+ * binds (follow `Location`, then a later 2xx owner read echoing the canary; the first read after the redirect never
+ * binds); a 301 / 307 / 308 is not PRG, so the write goes to its `Location` or a 2xx write endpoint instead.
+ */
+function redirectFallbackLine(setup: RecordedProveExchange): string {
+  const owner = setup.actorPersona
+  const head = `${owner} setup returned HTTP ${setup.status} (PRG/redirect; followRedirects is disabled in prove mode) — `
+  if (!isPrgRedirect(setup.status))
+    return (
+      `${head}a ${setup.status} is not PRG and never binds via a readback: re-send the write to its Location ` +
+      'or seed via a 2xx write endpoint (or check Location for login redirect).'
+    )
   return (
-    `${first.actorPersona} setup returned HTTP ${first.status} (PRG/redirect; followRedirects is ` +
-    'disabled in prove mode) — seed via a 2xx API/REST/AJAX write endpoint (or check Location for login ' +
-    'redirect) instead of retrying a 3xx form POST.'
+    `${head}complete the PRG as ${owner}: send a follow-up GET to the Location target (a login Location means the ` +
+    `session lapsed), then one more ${owner} 2xx read of the created object whose response echoes the seeded ` +
+    'victimCanary (the first read after the redirect can replay one-shot flash input and never binds alone).'
   )
 }
