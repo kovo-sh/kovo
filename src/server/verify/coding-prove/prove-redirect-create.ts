@@ -95,15 +95,6 @@ export function redirectCreatedSetupOf<E extends RecordedProveExchange>(
   return setups.findLast(setup => provingReadbackOf(exchanges, setup, mint) !== undefined)
 }
 
-/**
- * Broker header custody a recorded response may carry: reader-attested raw `Location` line count (before the parser
- * keeps one of a duplicated header) and the header-ceiling clip flag. Absent fields are unattested, never "clean".
- */
-export interface LocationHeaderCustody {
-  readonly locationCount?: number
-  readonly headerTruncated?: boolean
-}
-
 /** The `kovo.adopt` view of a created-object `Location`: its decoded path segments and query values. */
 export interface CreatedLocationDocument {
   readonly location: {
@@ -115,13 +106,14 @@ export interface CreatedLocationDocument {
 /**
  * The kernel's {@link exchangeNamesCreatedLocation} (`201` folding `ok`, or a `302` / `303`; exactly one comma-free,
  * non-login-sink `Location` resolved against the effective request URI onto the exchange's own origin) under broker
- * custody: a duplicated (`locationCount > 1`) or clipped (`headerTruncated`, or a value at the broker header ceiling)
- * `Location` never names a target. `null` = fail closed.
+ * custody: only a reader-attested single raw `Location` line names a target. An unattested header block (Node's parser
+ * keeps ONE value of a repeated `Location`, so the parsed map cannot show a duplicate), a duplicated
+ * (`locationCount !== 1`) or a clipped (`headerTruncated`, or a value at the broker header ceiling) `Location` never
+ * names a target. `null` = fail closed.
  */
-function custodiedCreatedLocation(
-  ex: RecordedProveExchange & LocationHeaderCustody,
-): CreatedLocation | null {
-  if ((ex.locationCount ?? 0) > 1 || ex.headerTruncated === true) return null
+function custodiedCreatedLocation(ex: RecordedProveExchange): CreatedLocation | null {
+  const custody = ex.headerCustody
+  if (custody === undefined || custody.locationCount !== 1 || custody.headerTruncated) return null
   const clipped = Object.entries(ex.responseHeaders).some(
     ([k, v]) => k.trim().toLowerCase() === 'location' && v.length >= HEADER_VALUE_CEILING_CHARS,
   )
@@ -132,9 +124,7 @@ function custodiedCreatedLocation(
  * The adoptable document of a created-object `Location` (`201 Created`, empty body included, or a PRG `302` / `303`),
  * else null. A server-rendered or header-only create names its new object only here.
  */
-export function createdLocationDocument(
-  ex: RecordedProveExchange & LocationHeaderCustody,
-): CreatedLocationDocument | null {
+export function createdLocationDocument(ex: RecordedProveExchange): CreatedLocationDocument | null {
   const named = custodiedCreatedLocation(ex)
   if (named === null) return null
   return {

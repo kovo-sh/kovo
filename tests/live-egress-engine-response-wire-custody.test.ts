@@ -1,14 +1,15 @@
 /**
- * Engine response contract over broker wire custody (post-merge review `pmr-bae8c08802db`, rule R1).
+ * Engine response contract over broker wire custody (post-merge reviews `pmr-bae8c08802db` and `pmr-04b261406639`).
  *
  * The broker attests binary body custody (`rawResponseBodyBase64`), raw `Location` line counts and the header-ceiling
- * signal on `BrokerExchangeResult`. Their consumer is the host fact log (c54 Wave 2, `plans/C54-K1-WIRE-SEAL.md`),
- * NOT the agent-facing engine response: the only production reader of `EngineHttpResponse`
- * (`seam-runtime-assembly.toRuntimeResponse`) projects status, headers, the body-truncation mark, the exchange id and
- * the body text. So `createV9BrokerTransport` must not stamp fields that the seam then drops.
+ * signal on `BrokerExchangeResult`. Binary body custody belongs to the host fact log (c54 Wave 2), so the engine
+ * response never carries it. The header custody DOES have a prove reader (`kovo.adopt(..., { from: 'location' })`
+ * and the PRG victim binding): a repeated `Location` reaches the parsed header map as ONE value, so only the
+ * reader-attested line count can show the duplicate. `createV9BrokerTransport` therefore projects it as
+ * `headerCustody`, and the seam's prove send keeps it on the `RuntimeHttpResponse` the prove host records.
  *
- * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` against one host-owned HTTP fixture.
- * Defensive QA verification only: one benign GET to a loopback fixture.
+ * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` (and `createSeamSend`) against one
+ * host-owned HTTP fixture. Defensive QA verification only: one benign GET to a loopback fixture.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -24,6 +25,11 @@ import {
   OriginBudgetBreaker,
   resolveHostTimeoutConfig,
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import {
+  createSeamSend,
+  type SeamBridgeState,
+} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -94,7 +100,7 @@ function egressCtx(seen: BrokerExchangeResult[]): V9EgressCtx {
   } as unknown as V9EgressCtx
 }
 
-test('engine response carries no broker wire-custody field the seam projection drops', async () => {
+test('engine response projects broker header custody and never the binary body custody', async () => {
   const seen: BrokerExchangeResult[] = []
   const transport = createV9BrokerTransport(egressCtx(seen))
   const res = await transport({ origin, method: 'GET', path: '/asset.png', headers: {} })
@@ -106,10 +112,34 @@ test('engine response carries no broker wire-custody field the seam projection d
   assert.equal(broker.locationCount, 2)
   assert.equal(broker.headerTruncated, true)
 
-  // The engine response stays the agent wire view: no hollow custody fields ride it to a reader that drops them.
   assert.equal(res.status, 200)
   assert.equal(res.exchangeId, 'bx-1')
+  assert.deepEqual(res.headerCustody, { locationCount: 2, headerTruncated: true })
   for (const key of ['rawResponseBodyBase64', 'locationCount', 'headerTruncated']) {
     assert.equal(Object.hasOwn(res, key), false, `engine response must not carry ${key}`)
   }
+})
+
+test("the seam's prove send keeps the header custody on the runtime response", async () => {
+  const counters = new Map<string, number>()
+  const st: SeamBridgeState = {
+    runId: 'run-engine-wire-custody',
+    seam: {
+      v9Transport: createV9BrokerTransport(egressCtx([])),
+    } as unknown as V9Option7ExecutionSeam,
+    counters,
+    refusals: new Map(),
+    visited: new Set(),
+    bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+  }
+  const { proveSend } = createSeamSend(st, new Set(), () => {})
+  const res = await proveSend(
+    'anonymous',
+    { method: 'GET', url: `${origin}/asset.png` },
+    AbortSignal.timeout(5_000),
+  )
+  assert.equal(res.status, 200)
+  // Node's parser keeps one of the two raw lines: the parsed map alone cannot show the duplicate.
+  assert.equal(res.headers['location'], '/first')
+  assert.deepEqual(res.headerCustody, { locationCount: 2, headerTruncated: true })
 })

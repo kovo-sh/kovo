@@ -6,6 +6,7 @@
 import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
+import type { RuntimeResponseHeaderCustody } from '../../core/ports/kovo-scan-runtime.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
@@ -21,6 +22,23 @@ export function headersExceedCeiling(headers: IncomingHttpHeaders): boolean {
   return Object.values(headers).some(
     v => v !== undefined && joinedHeaderValue(v).length > HEADER_VALUE_CEILING_CHARS,
   )
+}
+
+/**
+ * The ONE projection of an exchange's reader-attested header custody onto engine / prove responses: spreads
+ * `headerCustody` only when a wire reader counted the raw `Location` lines (absent stays unattested, never "clean").
+ */
+export function responseHeaderCustodyOf(res: {
+  readonly locationCount?: number | undefined
+  readonly headerTruncated?: boolean | undefined
+}): { readonly headerCustody?: RuntimeResponseHeaderCustody } {
+  if (res.locationCount === undefined) return {}
+  return {
+    headerCustody: {
+      locationCount: res.locationCount,
+      headerTruncated: res.headerTruncated === true,
+    },
+  }
 }
 
 /**
