@@ -270,6 +270,19 @@ export const ORIGIN_QUIESCE_WAIT_MAX_MS = 180_000
 export const ORIGIN_QUIESCE_HOLD_MAX_MS = 120_000
 /** Bounded per-worker barrier telemetry map; workers past it fold into one overflow bucket (truncation counted). */
 export const WORKER_TELEMETRY_MAX_BUCKETS = 256 // kovo-cap: physical: per-run worker telemetry map OOM bound
+// ---- C55 W0-POLL: OOB custody grace + `kovo.settle` host poll (`verify/coding-prove/prove-settle-poll.ts`) ----
+/**
+ * Host OOB custody grace (ms): the default async-settle window, matching the kernel `oob_custody` fallback grace (15s).
+ * Raising it is gated on the C55 oracle-coverage sign-off (H3); the host never widens it past {@link OOB_CUSTODY_GRACE_MAX_MS}.
+ */
+export const OOB_CUSTODY_GRACE_DEFAULT_MS = 15_000
+/** Physical ceiling on one requested settle window (ms); a larger request clamps here, never extends the round clock. */
+export const OOB_CUSTODY_GRACE_MAX_MS = 60_000
+/**
+ * Pause between two settle-poll reads (ms). The read count is derived (`floor(budget / interval) + 1`, budget clamped
+ * to the round clock's remaining time and {@link OOB_CUSTODY_GRACE_MAX_MS}); no backoff schedule.
+ */
+export const PROVE_SETTLE_POLL_INTERVAL_MS = 250
 /** Per-run active session-jar cap (replaces the broker-jar literal `12`; raising the hard ceiling needs sign-off). */
 const ORIGIN_ISOLATION_BUDGET_DEFAULTS = { maxActiveJarsPerRun: 12 } as const
 const ORIGIN_ISOLATION_BUDGET_HARD_CEILINGS = { maxActiveJarsPerRun: 12 } as const
