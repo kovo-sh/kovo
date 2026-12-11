@@ -95,7 +95,6 @@ import {
 } from '../scripts/benchmark-realistic.ts'
 import {
   V8_CONTAMINATION_RULES,
-  scanSourceTreeForContamination,
   scanTextForContamination,
 } from '../scripts/check-v8-contamination.ts'
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
@@ -474,9 +473,8 @@ test('Check 1: Prompt & skill fenced snippets obey SDK contract, strict TS types
     walk(sf)
   }
 
-  // 1b) Full repo anti-contamination sweep across src/server/.
-  const contamination = scanSourceTreeForContamination(REPO_ROOT)
-  assert.equal(contamination.ok, true, `v8 contamination detected: ${JSON.stringify(contamination.hits)}`)
+  // 1b) The full-repo anti-contamination sweep across src/server/ is the `check-v8-contamination.ts` phase in
+  //     scripts/worker-gate.sh (same `scanSourceTreeForContamination(REPO_ROOT)`); it is not re-walked here.
 
   // 1c) Strict TypeScript typecheck of EVERY extracted snippet against `worker/kovo_verify/kovo_verify.ts`
   //     after normalizing through `prepareVerifyScript` (exact Layer-3 runtime contract).

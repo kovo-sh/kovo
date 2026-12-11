@@ -20,7 +20,6 @@ import { dirname, join, posix, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runCloneCheck } from '../scripts/check-clones.ts'
-import type { CloneCheckReport } from '../scripts/check-clones.ts'
 import {
   loadConfirmationKernelFiles,
   resolveIdInPlans,
@@ -970,46 +969,10 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     }
   }
 
-  /**
-   * Async twin of `runNodeScript` (same argv/cwd/exit-status/stdout/stderr contract). The live-repo
-   * CLI children are started at module load (see below) so they overlap the equivalent in-process
-   * scans instead of running back-to-back.
-   */
-  function runNodeScriptAsync(
-    scriptRelPath: string,
-    args: string[],
-    cwd = REPO_ROOT,
-  ): Promise<{ status: number; stdout: string; stderr: string }> {
-    return new Promise(resolvePromise => {
-      const child = execFile(
-        process.execPath,
-        [join(REPO_ROOT, scriptRelPath), ...args],
-        { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-        (err, stdout, stderr) => {
-          const code = (err as { code?: unknown } | null)?.code
-          resolvePromise({
-            status: err ? (typeof code === 'number' ? code : 1) : 0,
-            stdout: typeof stdout === 'string' ? stdout : '',
-            stderr: typeof stderr === 'string' ? stderr : '',
-          })
-        },
-      )
-      child.stdin?.end()
-    })
-  }
-
-  /** Mark a module-load promise handled; the owning test still awaits (and re-throws) it. */
-  function startEarly<T>(promise: Promise<T>): Promise<T> {
-    promise.catch(() => {})
-    return promise
-  }
-
-  // The live-repo (HEAD) CLI runs are independent of every temp-repo case, so both CLI children start
-  // at module load and overlap the main-thread in-process function-growth scan and temp-repo cases.
-  // The check-clones CLI runs once in `--json` mode: its report IS the HEAD clone scan the Step 3 case
-  // asserts on (same `runCloneCheck` defaults: rootDir = this repo), so src/server is walked once.
-  const liveGrowthCli = startEarly(runNodeScriptAsync('scripts/check-function-growth.ts', ['--baseline']))
-  const liveClonesJsonCli = startEarly(runNodeScriptAsync('scripts/check-clones.ts', ['--json']))
+  // The live-HEAD (src/server) function-growth `--baseline` and check-clones scans are NOT repeated
+  // here: `scripts/worker-gate.sh` runs both as dedicated static-check phases on the merged tree, and
+  // their `ok` verdicts already cover every HEAD assert (shrink-only size baseline; empty ticketed
+  // safety-primitive debt, so any safety-primitive duplicate or AST clone fails the CLI).
 
   function makeFunctionSource(name: string, bodyStatements: number): string {
     const lines = Array.from({ length: bodyStatements }, (_, i) => `  const v${i} = ${i} + 1`)
@@ -1019,25 +982,6 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
   // ---------------------------------------------------------------------------
   // 1. Monotone Size Ratchet (check-function-growth.ts --baseline)
   // ---------------------------------------------------------------------------
-
-  test('R3-10 Step 1: check-function-growth --baseline passes on HEAD with <=15 files over 4000L', async () => {
-    const report = runFunctionGrowthCheck({
-      rootDir: REPO_ROOT,
-      dir: 'src/server',
-      baseline: true,
-      commitMessages: ['chore: clean baseline verification'],
-    })
-    assert.equal(report.ok, true, `expected HEAD size baseline PASS, got error=${report.error}`)
-    assert.ok(report.baselineEval)
-    assert.equal(report.baselineEval.baselineExists, true)
-    assert.equal(report.baselineEval.unticketedGrowthCount, 0)
-    assert.equal(report.baselineEval.unprunedShrinkCount, 0)
-    assert.ok(report.filesOver4000Lines <= 15, `files over 4000L must stay <= 15, got ${report.filesOver4000Lines}`)
-
-    const cli = await liveGrowthCli
-    assert.equal(cli.status, 0, `CLI --baseline failed: ${cli.stdout}\n${cli.stderr}`)
-    assert.match(cli.stdout, /check-function-growth \[BASELINE\] PASS/)
-  })
 
   test('R3-10 Step 1: rejects unticketed over-limit growth, accepts Split-ticket:, and enforces shrink-only baseline pruning', t => {
     const repo = makeTempDir(t, 'kovo-r3-10-size-')
@@ -1220,32 +1164,6 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
   // ---------------------------------------------------------------------------
   // 3. AST Clone Guard (check-clones.ts)
   // ---------------------------------------------------------------------------
-
-  test('R3-10 Step 3: check-clones passes on HEAD with 0 safety-primitive AST clones and 0 constantTimeStringEqual/non-kernel isSensitiveRepoEntry duplicates', async () => {
-    const cli = await liveClonesJsonCli
-    assert.ok(cli.stdout.trimStart().startsWith('{'), `CLI check-clones --json printed no report:\n${cli.stderr}`)
-    const report = JSON.parse(cli.stdout) as CloneCheckReport
-    assert.equal(report.ok, true, `expected HEAD check-clones PASS, error=${report.error}`)
-    assert.equal(report.safetyPrimitiveAstCloneGroups.length, 0, '0 AST clones touching safety primitives')
-    assert.equal(report.unticketedSafetyPrimitiveDuplicates.length, 0, '0 unticketed safety-primitive duplicates')
-    assert.equal(report.newCloneGroups.length, 0)
-    assert.equal(report.expandedCloneGroups.length, 0)
-    assert.equal(report.resolvedCloneGroups.length, 0)
-    assert.equal(report.shrunkCloneGroups.length, 0)
-
-    // Verify 0 constantTimeStringEqual duplicates anywhere in src/server, and 0 non-kernel isSensitiveRepoEntry duplicates.
-    const cteDups = report.safetyPrimitiveDuplicates.filter(d => d.name === 'constantTimeStringEqual')
-    assert.deepEqual(cteDups, [], 'constantTimeStringEqual must have 0 duplicate definitions across src/server')
-    const nonKernelSensitiveDups = report.safetyPrimitiveDuplicates.filter(
-      d =>
-        (d.name === 'isSensitiveRepoEntry' || d.name === 'isSensitiveRepoRelativePath') &&
-        d.file !== 'src/server/exec-verify.ts',
-    )
-    assert.deepEqual(nonKernelSensitiveDups, [], 'non-kernel isSensitiveRepoEntry must have 0 duplicate definitions')
-
-    assert.equal(cli.status, 0, `CLI check-clones failed:\n${cli.stdout}\n${cli.stderr}`)
-    // The human-readable `check-clones PASS` CLI line is asserted on a clean temp root in the next case.
-  })
 
   test('R3-10 Step 3: check-clones detects injected cross-file clone (even with renamed locals) and enforces removal-only baseline', t => {
     const root = makeTempDir(t, 'kovo-r3-10-clones-')
