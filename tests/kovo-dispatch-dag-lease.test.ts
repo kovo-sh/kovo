@@ -252,8 +252,8 @@ async function dispatchLeased(argv: string[], touched: string[]) {
 }
 
 describe('DAG lease gate runs before landing (S-P1-01)', () => {
-  it('out-of-lease branch: merge-train enqueue is never called, the node fails', async () => {
-    const h = await dispatchLeased([], ['src/mine/a.ts', 'src/outside.ts'])
+  it('out-of-lease branch without a PRE_ENQUEUE_CHECK: never enqueued, the node fails', async () => {
+    const h = await dispatchLeased(['--no-pre-enqueue-check'], ['src/mine/a.ts', 'src/outside.ts'])
     assert.deepEqual(h.enqueued, [], 'never enqueued onto main')
     assert.notEqual(h.code, 0)
     assert.match(
