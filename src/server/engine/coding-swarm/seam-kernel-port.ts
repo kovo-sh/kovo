@@ -78,6 +78,7 @@ import type {
 } from '../../verify/coding-prove/prove-host-core.ts'
 import type { ProveHopQuiesce } from '../../verify/coding-prove/prove-round-quiesce.ts'
 import { withBrowserQuiesce } from '../../boundary/browser/scoped-browser-grant.ts'
+import { createPersonaCorsReader } from '../../boundary/browser/cors-read-probe.ts'
 import type { ProveFsSentinelPort } from '../../verify/coding-prove/prove-host-ports.ts'
 import { liveKernelKisTaps } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
 import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
@@ -366,12 +367,17 @@ function seamWebsocketPort(st: SeamKernelState, workerId: string | null): ProveW
 function seamBrowserBinding(st: SeamKernelState, workerId: string | null): ProveBrowserBinding {
   const browser = st.seam.browser
   if (!browser) return { kind: 'unavailable', reason: 'seam_browser_absent' }
+  const personas = st.seam.swarmRuntime?.personas
   return {
     kind: 'bound',
     forRound: quiesceOf =>
       withBrowserQuiesce(browser, async origin =>
         seamHopQuiesce(await quiesceOf(origin), workerId, 'kovo.browser'),
       ),
+    // The CORS browser witness seeds only the read persona's issued cookies from the run's credential custody.
+    crossOriginRead: personas
+      ? { kind: 'bound', read: createPersonaCorsReader(personas) }
+      : { kind: 'unavailable', reason: 'seam_persona_custody_absent' },
   }
 }
 

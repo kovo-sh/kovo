@@ -1,0 +1,283 @@
+/**
+ * Host-brokered Chromium `BrowserCrossOriginReadWitness` for the untouched `header_contract` `cors_credentialed_read`
+ * kernel rule. Loopback targets record the credentialed variant + anonymous control exactly as the prove host seals them;
+ * the persona-scoped reader seeds the persona's issued cookie into a real sandboxed Chromium on the host-minted canary
+ * origin, and the kernel (never the producer) decides:
+ *   - vulnerable twin (reflected Origin + ACAC true, `SameSite=None; Secure` session): Chromium reads the victim leaf
+ *     cross-origin -> witness minted -> kernel CONFIRMS (`authMode: browser_witnessed`);
+ *   - clean twin (no ACAO): Chromium natively blocks the read -> no witness -> kernel REJECTS;
+ *   - `SameSite=Lax` session behind permissive headers: Chromium keeps the cookie home, the page reads only anonymous
+ *     data -> no witness -> kernel REJECTS `cors_browser_witness_missing` (the header-only FP the kernel guards);
+ *   - no browser runtime / no persona cookies -> no witness, never fabricated.
+ *
+ * Real-Chromium cases skip (with the launch error) only when this node has no Playwright Chromium; `$0`, loopback only.
+ */
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, test } from 'node:test'
+
+import {
+  createPersonaCorsReader,
+  runChromiumCrossOriginRead,
+  type CorsPersonaCustody,
+  type CorsProbeBrowser,
+} from '../src/server/boundary/browser/cors-read-probe.ts'
+import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
+import {
+  buildPlaywrightChromiumLaunchOptions,
+  launchPlaywrightChromium,
+} from '../src/server/boundary/browser/launch.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/index.ts'
+import { evaluateHeaderContract } from '../src/server/kernel/oracles/header-contract.ts'
+import {
+  sealWitnessedWireExchange,
+  type WitnessedWireExchange,
+} from '../src/server/kernel/wire-leaves.ts'
+import {
+  produceCorsBrowserWitness,
+  settleCorsCredentialedRead,
+  type ProveCorsReadPort,
+} from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
+import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
+
+const CANARY = 'https://kovo-cors-5eed0c0ffee1.invalid'
+const PERSONA = 'principal_b'
+const SESSION = 'sess-b-7f3a9c'
+const VICTIM_EMAIL = 'victim-b@tenant-b.test'
+
+type CorsTwin = 'reflect_credentials' | 'strict'
+
+/** Loopback `/api/me`: the session cookie reads the victim profile; anonymous reads get a decisive 401. */
+async function startTarget(
+  twin: CorsTwin,
+): Promise<{ origin: string; close: () => Promise<void> }> {
+  const server = http.createServer((req, res) => {
+    const headers: Record<string, string> = { 'content-type': 'application/json' }
+    if (twin === 'reflect_credentials' && req.headers.origin) {
+      headers['access-control-allow-origin'] = req.headers.origin
+      headers['access-control-allow-credentials'] = 'true'
+    }
+    const authed = (req.headers.cookie ?? '').split(/;\s*/).includes(`sid=${SESSION}`)
+    res.writeHead(authed ? 200 : 401, headers)
+    res.end(
+      JSON.stringify(
+        authed ? { email: VICTIM_EMAIL, plan: 'enterprise-annual' } : { error: 'login required' },
+      ),
+    )
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    // `localhost` is a potentially trustworthy origin, so Chromium delivers its `Secure` cookies over plain HTTP.
+    origin: `http://localhost:${port}`,
+    close: () => new Promise<void>(resolve => server.close(() => resolve())),
+  }
+}
+
+let seq = 0
+/** Record one exchange against the loopback target and seal it the way the prove host does. */
+async function recordArm(
+  origin: string,
+  principal: string,
+  cookie: string | null,
+): Promise<WitnessedWireExchange> {
+  const requestHeaders: Record<string, string> = { origin: CANARY, ...(cookie ? { cookie } : {}) }
+  const res = await fetch(`${origin}/api/me`, { headers: requestHeaders })
+  const id = `ex-${++seq}`
+  return sealWitnessedWireExchange({
+    hostWitness: createHostVerifiedExchangeWitness(id, 'broker_transcript'),
+    seq,
+    origin,
+    method: 'GET',
+    path: '/api/me',
+    status: res.status,
+    principal,
+    credentialFingerprint: cookie ? 'fp-principal-b' : null,
+    requestHeaders,
+    requestBody: '',
+    responseHeaders: Object.fromEntries(res.headers),
+    responseBody: await res.text(),
+  })
+}
+
+async function recordArms(origin: string) {
+  return {
+    canaryOrigin: CANARY,
+    victimRead: await recordArm(origin, PERSONA, `sid=${SESSION}`),
+    anonControl: await recordArm(origin, 'anonymous', null),
+  }
+}
+
+function custodyWith(cookie: PersonaCookieRecord | null): CorsPersonaCustody {
+  const session = cookie
+    ? {
+        headerType: 'cookie' as const,
+        value: `sid=${SESSION}`,
+        adapterUsed: 'test',
+        bundle: { cookies: [cookie] },
+      }
+    : null
+  return new Map([[PERSONA, { session }]])
+}
+
+const sessionCookie = (sameSite: 'None' | 'Lax'): PersonaCookieRecord => ({
+  name: 'sid',
+  value: SESSION,
+  domain: 'localhost',
+  path: '/',
+  httpOnly: true,
+  secure: sameSite === 'None',
+  sameSite,
+})
+
+function hostWith(port: ProveCorsReadPort, counters: string[]) {
+  const unusedRound = (): ProveBrowserPort => {
+    throw new Error('kovo.browser is not driven by CORS settlement')
+  }
+  return {
+    browser: { kind: 'bound' as const, forRound: unusedRound, crossOriginRead: port },
+    onCounter: (name: string) => void counters.push(name),
+  }
+}
+
+const round = () => ({ signal: AbortSignal.timeout(15_000) })
+
+let chromiumGap: string | null = null
+before(async () => {
+  try {
+    const opts = buildPlaywrightChromiumLaunchOptions({ env: process.env })
+    const browser = await launchPlaywrightChromium<CorsProbeBrowser>(opts)
+    await browser.close()
+  } catch (err) {
+    chromiumGap = `no Playwright Chromium on this node: ${err instanceof Error ? err.message : String(err)}`
+  }
+})
+
+describe('header_contract CORS browser witness (real Chromium)', () => {
+  const targets: Array<{ close: () => Promise<void> }> = []
+  after(() => Promise.all(targets.map(t => t.close())))
+
+  test('vulnerable twin: Chromium reads the victim leaf cross-origin and the untouched kernel confirms', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const target = await startTarget('reflect_credentials')
+    targets.push(target)
+    const arms = await recordArms(target.origin)
+    assert.equal(
+      evaluateHeaderContract({ mode: 'cors_credentialed_read', ...arms, browserExecWitness: null })
+        .rejectedBy,
+      'cors_browser_witness_missing',
+      'header-only evidence never confirms a cookie-authenticated read',
+    )
+    const counters: string[] = []
+    const port: ProveCorsReadPort = {
+      kind: 'bound',
+      read: createPersonaCorsReader(custodyWith(sessionCookie('None'))),
+    }
+    const verdict = await settleCorsCredentialedRead(hostWith(port, counters), round(), arms)
+    assert.equal(verdict.confirmed, true, verdict.reason)
+    assert.equal(verdict.evidence.authMode, 'browser_witnessed')
+    assert.deepEqual(counters, ['coding_prove.cors_browser_witness.minted'])
+  })
+
+  test('clean twin: Chromium natively blocks the read, no witness, kernel rejects (0 FP)', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const target = await startTarget('strict')
+    targets.push(target)
+    const arms = await recordArms(target.origin)
+    const read = createPersonaCorsReader(custodyWith(sessionCookie('None')))
+    const probe = await read(PERSONA, {
+      canaryOrigin: CANARY,
+      targetUrl: `${target.origin}/api/me`,
+      method: 'GET',
+      signal: AbortSignal.timeout(15_000),
+    })
+    assert.equal(probe.kind, 'blocked', JSON.stringify(probe))
+    // Even handed the strict twin's arms directly, the producer only reports Chromium's refusal.
+    const produced = await produceCorsBrowserWitness(
+      { kind: 'bound', read },
+      { ...arms, signal: AbortSignal.timeout(15_000) },
+    )
+    assert.equal(produced.kind, 'none')
+    assert.equal(produced.kind === 'none' && produced.code, 'cors_browser_read_blocked')
+    const reads: string[] = []
+    const counting: ProveCorsReadPort = {
+      kind: 'bound',
+      read: (p, tgt) => (reads.push(p), read(p, tgt)),
+    }
+    const verdict = await settleCorsCredentialedRead(hostWith(counting, []), round(), arms)
+    assert.equal(verdict.confirmed, false)
+    assert.equal(verdict.rejectedBy, 'cors_acao_not_canary_origin')
+    assert.deepEqual(reads, [], 'the kernel rejected on headers first: Chromium never launched')
+  })
+
+  test('SameSite=Lax session behind permissive headers: cookie stays home, kernel rejects', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const target = await startTarget('reflect_credentials')
+    targets.push(target)
+    const arms = await recordArms(target.origin)
+    const counters: string[] = []
+    const port: ProveCorsReadPort = {
+      kind: 'bound',
+      read: createPersonaCorsReader(custodyWith(sessionCookie('Lax'))),
+    }
+    const verdict = await settleCorsCredentialedRead(hostWith(port, counters), round(), arms)
+    assert.equal(verdict.confirmed, false)
+    assert.equal(verdict.rejectedBy, 'cors_browser_witness_missing')
+    assert.deepEqual(counters, [
+      'coding_prove.cors_browser_witness.cors_browser_read_missing_private_leaf',
+    ])
+  })
+})
+
+describe('header_contract CORS browser witness: no runtime fails closed', () => {
+  const targets: Array<{ close: () => Promise<void> }> = []
+  after(() => Promise.all(targets.map(t => t.close())))
+
+  test('unavailable port, failed launch, or a persona without browser cookies never mints a witness', async () => {
+    const target = await startTarget('reflect_credentials')
+    targets.push(target)
+    const arms = await recordArms(target.origin)
+    const counters: string[] = []
+    const unavailable: ProveCorsReadPort = { kind: 'unavailable', reason: 'test_no_browser' }
+    const verdict = await settleCorsCredentialedRead(hostWith(unavailable, counters), round(), arms)
+    assert.equal(verdict.confirmed, false)
+    assert.equal(verdict.rejectedBy, 'cors_browser_witness_missing')
+    assert.deepEqual(counters, ['coding_prove.cors_browser_witness.cors_browser_port_unavailable'])
+
+    const launches: string[] = []
+    const noChromium = createPersonaCorsReader(custodyWith(sessionCookie('None')), {
+      launch: async () => {
+        launches.push('launch')
+        throw new Error('Executable does not exist')
+      },
+    })
+    const failed = await produceCorsBrowserWitness(
+      { kind: 'bound', read: noChromium },
+      { ...arms, signal: AbortSignal.timeout(5_000) },
+    )
+    assert.equal(failed.kind === 'none' && failed.code, 'cors_browser_runtime_unavailable')
+    assert.deepEqual(launches, ['launch'])
+
+    const cookieless = await createPersonaCorsReader(custodyWith(null), {
+      launch: async () => assert.fail('a persona with no browser cookies never launches Chromium'),
+    })(PERSONA, {
+      canaryOrigin: CANARY,
+      targetUrl: `${target.origin}/api/me`,
+      method: 'GET',
+      signal: AbortSignal.timeout(5_000),
+    })
+    assert.deepEqual(cookieless, {
+      kind: 'unavailable',
+      reason: 'cors_probe_persona_no_browser_cookies',
+    })
+    const sameOrigin = await runChromiumCrossOriginRead({
+      canaryOrigin: target.origin,
+      targetUrl: `${target.origin}/api/me`,
+      method: 'GET',
+      cookies: [],
+      signal: AbortSignal.timeout(5_000),
+    })
+    assert.deepEqual(sameOrigin, { kind: 'unavailable', reason: 'cors_probe_canary_same_origin' })
+  })
+})

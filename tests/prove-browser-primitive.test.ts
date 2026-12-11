@@ -300,7 +300,13 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
         send: async () => ({ status: 200, headers: {}, body: '{}' }),
         onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
         ...(browserPort
-          ? { browserPort: { kind: 'bound', forRound: () => browserPort } as const }
+          ? {
+              browserPort: {
+                kind: 'bound',
+                forRound: () => browserPort,
+                crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+              } as const,
+            }
           : {}),
       })
     const wired = host(runtime)

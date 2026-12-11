@@ -22,6 +22,7 @@ import {
   type FileBoundaryReasonCode,
 } from '../../kernel/oracles/file-boundary.ts'
 import { evaluateHeaderContract } from '../../kernel/oracles/header-contract.ts'
+import { settleCorsCredentialedRead } from './prove-cors-browser-witness.ts'
 import {
   evaluateSignedUrlUploadPolicy,
   type SignedUrlHandlerWitness,
@@ -471,12 +472,10 @@ export async function settleHeaderContract(
       'header_contract',
     )
   }
-  const v = evaluateHeaderContract({
-    mode: 'cors_credentialed_read',
+  const v = await settleCorsCredentialedRead(core, state, {
     canaryOrigin: canary,
     victimRead: sealRoundExchange(core, variant),
     anonControl: sealRoundExchange(core, control),
-    browserExecWitness: null,
   })
   return relayHeaderContract(v, variant, 'cors_credentialed_read', [
     variant.exchangeId,

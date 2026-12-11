@@ -36,6 +36,7 @@ import {
 } from './prove-host-ports.ts'
 import { provePriorRunGrants } from './prove-prior-run-grants.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
+import type { ProveCorsReadPort } from './prove-cors-browser-witness.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import type { ProveRoundClock, QueueWaitCredit } from './prove-realm-microtasks.ts'
 import { resolveKernelVulnClass, type ProveOracleRoute } from './prove-oracle-routing.ts'
@@ -109,6 +110,8 @@ export type ProveBrowserBinding =
   | {
       readonly kind: 'bound'
       readonly forRound: (quiesceOf: ProveRoundQuiesceOf) => ProveBrowserPort
+      /** Persona-scoped real Chromium cross-origin read (`header_contract` CORS browser witness). */
+      readonly crossOriginRead: ProveCorsReadPort
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
