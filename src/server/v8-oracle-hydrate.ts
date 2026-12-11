@@ -52,6 +52,7 @@ import {
   compareChronoAsc,
   concreteTarget,
   containsExactTenantToken,
+  deniedControlBindsAction,
   deriveRecordAuthzDimension,
   evaluateJsonPathNumber,
   extractIssuedSignedUrl,
@@ -59,6 +60,7 @@ import {
   findEntityCreationExchange,
   findNonErrorBatchRecord,
   hasSubstantivePayload,
+  hostKnownTenants,
   isJobOrHandleStub,
   isMaskedReadPayload,
   isPreCreationNonexistenceControl,
@@ -66,10 +68,12 @@ import {
   normalizeTerminalVulnClass,
   originsAgree,
   resolveEntityLessReadStateTransition,
+  resolveEntryIdentity,
   type HostAuthzDimension,
   type HostSignedRecord,
   type V8OracleFamily,
 } from './v8-oracle-families.ts'
+export { resolveEntryIdentity }
 type StrRec = Record<string, unknown>
 type OptStr = string | null | undefined
 type HEntry = HydratableEntry
@@ -190,15 +194,6 @@ const byId = <X, K>(xs: readonly X[] | undefined, k: (x: X) => K): Map<K, X> =>
 const sumNums = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0)
 const actorOfEntry = (e: HEntry): string | null =>
   e.actorPersona !== undefined ? e.actorPersona : (e.step.actor.handle ?? null)
-export const resolveEntryIdentity = (e: HEntry) =>
-  resolvePersonaIdentity({
-    roleLabel:
-      e.actorRoleLabel ??
-      (e.actorTenant === undefined && !e.step.actor.tenant ? (e.actorPersona ?? null) : null),
-    tenantRef: e.actorTenant ?? e.step.actor.tenant ?? null,
-    privilege: e.actorPrivilege ?? e.step.actor.role ?? null,
-    handle: e.actorPersona ?? e.step.actor.handle ?? null,
-  })
 const roleOfEntry = (e: HEntry): string | null => resolveEntryIdentity(e).role
 const PRIV_HANDLE_PREFIX_RE =
   /^(?:admin|owner|super_?admin|org_?admin|tenant_?admin|root|system|manager|operator|staff|superuser)(?:[_-]|$)/i
@@ -1669,17 +1664,6 @@ function hostAuthzDim(
     : undefined
   return deriveRecordAuthzDimension(view, { personaTenant, preferredTenant, stripUrlTokens })
 }
-/** Host-known tenant identities (lowercase): persona tenants plus role-label memberships across the transcript. */
-function hostKnownTenants(idx: HIndex): Set<string> {
-  const known = new Set<string>()
-  for (const e of idx.entriesById.values()) {
-    const t = hostAuthzDim(e).personaTenant
-    if (t) known.add(t)
-    for (const m of e.actorRoleLabel ? parseRoleMemberships(e.actorRoleLabel) : [])
-      if (m.tenant) known.add(normLow(m.tenant))
-  }
-  return known
-}
 function hydrateDualTenant(h: HCtx): void {
   const { out, raw, idx } = h
   rolesOf(h, DUAL_ROLE_FIELDS)
@@ -1695,7 +1679,7 @@ function hydrateDualTenant(h: HCtx): void {
   const tenantOf = (e: HEntry | undefined): string | null => hostAuthzDim(e).personaTenant || null
   const markersOf = (e: HEntry | undefined): Set<string> =>
     hostAuthzDim(e, undefined, undefined, true).responseTenants
-  const known = hostKnownTenants(idx)
+  const known = hostKnownTenants(idx.entriesById.values())
   if (mode === 'cross_org_transfer') {
     const rb = recOf(h, 'postTransferReadback'),
       xfer = entryOf(h, 'transferRecord'),
@@ -1954,7 +1938,7 @@ function hydrateParserCache(h: HCtx): void {
   const c = entryOf(h, 'cleanControl'),
     p = entryOf(h, 'differentialProbe'),
     att = [c, p].flatMap(e => e?.wireCredentialProvenance?.vaultHeaderNames ?? []),
-    tenants = hostKnownTenants(h.idx)
+    tenants = hostKnownTenants(h.idx.entriesById.values())
   // BH46: both arms address the same object (tenant selectors + body); else no request differential.
   const bound = Boolean(
     dk &&
@@ -2447,25 +2431,18 @@ export function isControlDeniedAction(
   if (entry.step.arm !== 'probe' || stepReadsState(entry.step) || !preChainControlIds?.length)
     return false
   const fam = routeFamily(entryRoute(entry)),
-    actor = normLow(actorOfEntry(entry)),
     sig = hasSignatureCarrier(entry, true),
-    tenants = hostKnownTenants({ entriesById })
-  if (!fam || !actor) return false
+    tenants = hostKnownTenants(entriesById.values())
+  if (!fam) return false
   return preChainControlIds.some(cid => {
     const c = entriesById.get(cid)
     return Boolean(
       c &&
-      c.step.arm === 'control' &&
       isChronoBeforeEntry(c, entry) &&
-      isHttpAuthDenied(c.step.status) &&
       (sig || c.step.status === 403) &&
-      up(c.step.method) === up(entry.step.method) &&
       routeFamily(entryRoute(c)) === fam &&
-      normLow(actorOfEntry(c)) === actor &&
-      // BH56: the same concrete object, request body and tenant selectors, never a route-family sibling
-      concreteTarget(c.step) === concreteTarget(entry.step) &&
-      requestBodiesAgree(reqBodyOf(c), reqBodyOf(entry)) &&
-      tenantSelectorsAgree(c.step.requestHeaders, entry.step.requestHeaders, tenants),
+      // BH56/BH62: the same request (principal, object, operation, body, tenant selectors), never a family sibling
+      deniedControlBindsAction(c, entry, tenants),
     )
   })
 }

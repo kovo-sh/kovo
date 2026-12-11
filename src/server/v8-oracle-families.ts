@@ -4,6 +4,7 @@ import {
   flattenJson,
   isReadMethod,
   normalizeRole,
+  parseRoleMemberships,
   resolvePersonaIdentity,
   routeFamily,
   stepReadsState,
@@ -27,12 +28,19 @@ import {
 } from './kernel/oracles/effect-typing.ts'
 import { boundedContains } from './kernel/oracles/tenancy-visibility.ts'
 import { protocolOperationsAgree } from './kernel/invariants/victim-setup-idor.ts'
+import { nextActionHeadersAgree } from './core/http/next-flight.ts'
 import { decodeProtocolRequest } from './protocol/operation-ir.ts'
 import {
   allHeaderStrings,
   credHeaderPairs,
+  evaluateOriginParity,
+  normalizeExchangeOrigin,
+  originsAgree,
+  requestHeadersBound,
   responseCacheHit,
   singleHeader,
+  stepRequestBody,
+  type OriginBearing,
 } from './kernel/support/v8-family-evidence.ts'
 import {
   evaluateUniversalImpactForFamily,
@@ -48,6 +56,14 @@ export {
   type TerminalEffectKind,
 } from './kernel/oracles/effect-typing.ts'
 export { resolveCompositeTerminalContract } from './oracle-spec.ts'
+export {
+  evaluateOriginParity,
+  normalizeExchangeOrigin,
+  originsAgree,
+  type OriginBearing,
+  type OriginParityRejection,
+  type OriginParityResult,
+} from './kernel/support/v8-family-evidence.ts'
 export type V8OracleFamily =
   | 'dual_tenant_abac'
   | 'temporal_revocation'
@@ -106,20 +122,6 @@ export interface V8OracleDecision extends ImpactAssessment {
 interface WithVerifier {
   verifySignature?: SignatureVerifier
 }
-export interface OriginBearing {
-  readonly origin?: string | null | undefined
-  readonly pathAndQuery?: string | null
-  readonly route?: string | null
-  readonly step?: { readonly pathAndQuery?: string | null; readonly route?: string | null } | null
-}
-export type OriginParityRejection =
-  | 'control_origin_mismatch'
-  | 'control_origin_asymmetric'
-  | 'control_origin_unparseable'
-  | 'control_origin_missing'
-export type OriginParityResult =
-  | { readonly ok: true; readonly origin: string | null }
-  | { readonly ok: false; readonly rejectedBy: OriginParityRejection; readonly reason: string }
 const words = (s: string): ReadonlySet<string> => new Set(s.split(' '))
 const uwords = (s: string): ReadonlySet<string> =>
   new Set(s.split(' ').flatMap(w => (w.includes('_') ? [w, w.replaceAll('_', '')] : [w])))
@@ -132,10 +134,7 @@ const rmap = (s: string): StrMap =>
       .filter(Boolean)
       .map(p => p.split(':') as [string, string]),
   )
-const PROTO_KEY_RE = /^(?:__proto__|constructor|prototype)$/,
-  ABSOLUTE_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i
-const ORIGIN_CONTROL_WS_RE = /[\s\x00-\x1f]/,
-  ALLOWED_ORIGIN_PROTOCOLS = words('http: https: ws: wss:')
+const PROTO_KEY_RE = /^(?:__proto__|constructor|prototype)$/
 const normStr = (v: string | null | undefined): string => (typeof v === 'string' ? v.trim() : '')
 const normKey = (v: string | null | undefined): string => normStr(v).toLowerCase()
 const normRoute = (r: string | null | undefined): string =>
@@ -215,62 +214,6 @@ function findInJson<R>(
   }
   return isObj(node) ? visit(node, ownEntries(node), step) : null
 }
-export function normalizeExchangeOrigin(x: OriginBearing | null | undefined): string | null {
-  const cands = [x?.pathAndQuery, x?.route, x?.step?.pathAndQuery, x?.step?.route]
-  const raw =
-    normStr(x?.origin) ||
-    (cands
-      .find((u): u is string => typeof u === 'string' && ABSOLUTE_URL_RE.test(u.trim()))
-      ?.trim() ??
-      '')
-  if (!raw) return null
-  if (ORIGIN_CONTROL_WS_RE.test(raw)) return ''
-  try {
-    const p = new URL(raw),
-      o = p.origin
-    return !ALLOWED_ORIGIN_PROTOCOLS.has(p.protocol) ||
-      p.username ||
-      p.password ||
-      !o ||
-      o === 'null'
-      ? ''
-      : o.toLowerCase()
-  } catch {
-    return ''
-  }
-}
-export function evaluateOriginParity(
-  control: OriginBearing | null | undefined,
-  variant: OriginBearing | null | undefined,
-  opts: { readonly requireOrigin?: boolean } = {},
-): OriginParityResult {
-  const a = normalizeExchangeOrigin(control),
-    b = normalizeExchangeOrigin(variant)
-  const fail = (rejectedBy: OriginParityRejection, why: string): OriginParityResult => ({
-    ok: false,
-    rejectedBy,
-    reason: `Control vs. variant origin parity failed closed: ${why}.`,
-  })
-  if (a === '' || b === '')
-    return fail('control_origin_unparseable', 'an exchange origin is unparseable')
-  if (a === null && b === null)
-    return opts.requireOrigin
-      ? fail('control_origin_missing', 'host-signed exchanges carry no origin')
-      : { ok: true, origin: null }
-  if (a === null || b === null)
-    return fail(
-      'control_origin_asymmetric',
-      `only one arm carries an origin (${a ?? '(missing)'} vs ${b ?? '(missing)'})`,
-    )
-  return a === b
-    ? { ok: true, origin: a }
-    : fail('control_origin_mismatch', `control origin ${a} differs from variant origin ${b}`)
-}
-export const originsAgree = (
-  a: OriginBearing | null | undefined,
-  b: OriginBearing | null | undefined,
-  requireOrigin = false,
-): boolean => evaluateOriginParity(a, b, { requireOrigin }).ok
 const originErr = (
   a: OriginBearing | null | undefined,
   b: OriginBearing | null | undefined,
@@ -1216,7 +1159,11 @@ export function authDeniedStatus(c: HRec): number | null {
   const f = factOf(c)
   return f && (isAuthDenied(f) || (isRedirect(s) && f.semanticOutcome === 'denied')) ? 401 : null
 }
-const reqOf = ({ requestHeaders: h, pathAndQuery: p, route, ...r }: HRec) =>
+type ReqView = Pick<
+  HRec,
+  'method' | 'origin' | 'pathAndQuery' | 'route' | 'requestHeaders' | 'requestBody'
+>
+const reqOf = ({ requestHeaders: h, pathAndQuery: p, route, ...r }: ReqView) =>
   decodeProtocolRequest({ ...r, path: p ?? route ?? '/', headers: h ?? {}, body: r.requestBody })
 const opMismatch = (c: HRec, v: HRec, a = reqOf(c), b = reqOf(v)): boolean =>
   !protocolOperationsAgree(a, b) || (!isDenied(c.status) && a.opId !== b.opId)
@@ -1508,7 +1455,7 @@ function wireBindingError(input: WireFramingCacheDifferentialInput): string | nu
     return 'control_and_variant_actor_mismatch'
   const pn = input.property === 'path_normalization'
   if (
-    (!pn && (routeMismatch(c, v) || (authDeniedStatus(c) !== null && opMismatch(c, v)))) ||
+    (!pn && (routeMismatch(c, v) || opMismatch(c, v))) ||
     ((pn || input.bindRequest) && concreteTarget(c) !== concreteTarget(v))
   )
     return 'control_and_variant_route_mismatch'
@@ -1564,7 +1511,13 @@ function wireImpactError(input: WireFramingCacheDifferentialInput): string | nul
   const pDig = normStr(input.unauthorizedDigest ?? v.artifactDigest),
     cDig = normStr(c.artifactDigest)
   if (pDig && cDig && pDig === cDig) return 'variant_artifact_already_in_control'
-  return !pDig && !hasSubstantivePayload(v) ? 'differential_read_missing_substantive_data' : null
+  // BH62: only a substantive body proves the read (never a digest or capability handle, never a bare scalar)
+  const top = typeof parseJsonOrBody(v.json, v.body)
+  return hasSubstantivePayload({ ...v, artifactDigest: null, capabilityHandle: null }) &&
+    top !== 'boolean' &&
+    top !== 'number'
+    ? null
+    : 'differential_read_missing_substantive_data'
 }
 export function evaluateWireFramingAndCacheDifferential(
   input: WireFramingCacheDifferentialInput,
@@ -1752,25 +1705,65 @@ const isSelfServiceRead = (e: HEntry): boolean => {
     !sh.sens
   )
 }
+export const resolveEntryIdentity = (e: HEntry) =>
+  resolvePersonaIdentity({
+    roleLabel:
+      e.actorRoleLabel ??
+      (e.actorTenant === undefined && !e.step.actor.tenant ? (e.actorPersona ?? null) : null),
+    tenantRef: e.actorTenant ?? e.step.actor.tenant ?? null,
+    privilege: e.actorPrivilege ?? e.step.actor.role ?? null,
+    handle: e.actorPersona ?? e.step.actor.handle ?? null,
+  })
+/** Host-known tenant identities (lowercase): persona tenants plus role-label memberships across the transcript. */
+export function hostKnownTenants(entries: Iterable<HEntry>): Set<string> {
+  const known = new Set<string>()
+  for (const e of entries) {
+    const t = normKey(resolveEntryIdentity(e).tenant)
+    if (t) known.add(t)
+    for (const m of e.actorRoleLabel ? parseRoleMemberships(e.actorRoleLabel) : [])
+      if (m.tenant) known.add(normKey(m.tenant))
+  }
+  return known
+}
+const entryReq = (e: HEntry) =>
+  reqOf({
+    method: e.step.method,
+    ...(e.origin ? { origin: e.origin } : {}),
+    pathAndQuery: stepPq(e),
+    requestHeaders: e.step.requestHeaders ?? null,
+    requestBody: stepRequestBody(e),
+  })
+/**
+ * BH62: a denied control stands for an action only as the same request: same principal, method, origin, concrete
+ * target, decoded operation, recorded body bytes and request headers (shaping values, custody names, tenant selectors). A route-family sibling never does.
+ */
+export const deniedControlBindsAction = (c: HEntry, t: HEntry, tenants: ReadonlySet<string>) =>
+  c.exchangeId !== t.exchangeId &&
+  c.step.arm === 'control' &&
+  isDenied(c.step.status) &&
+  originsAgree(c, t) &&
+  c.step.method.toUpperCase() === t.step.method.toUpperCase() &&
+  normKey(guardActorOf(t)) !== '' &&
+  normKey(guardActorOf(c)) === normKey(guardActorOf(t)) &&
+  entryFam(c) === entryFam(t) && // the raw route family as on main, then the normalized concrete target
+  concreteTarget(c.step) === concreteTarget(t.step) &&
+  stepPq(c).split('#', 1)[0] === stepPq(t).split('#', 1)[0] && // exact raw target: no fold, no query cut
+  protocolOperationsAgree(entryReq(c), entryReq(t)) &&
+  nextActionHeadersAgree(c.step.requestHeaders, t.step.requestHeaders) &&
+  stepRequestBody(c) !== null &&
+  stepRequestBody(c) === stepRequestBody(t) &&
+  requestHeadersBound(c, t, tenants)
 export const hasDeniedControlFor = (
   t: HEntry,
   ids: readonly string[] | undefined,
   byId: ReadonlyMap<string, HEntry> | undefined,
 ): boolean => {
-  const fam = entryFam(t)
+  const tenants = hostKnownTenants(byId?.values() ?? [])
   return Boolean(
-    fam &&
+    entryFam(t) &&
     ids?.some(id => {
       const c = byId?.get(id)
-      return Boolean(
-        c &&
-        c.exchangeId !== t.exchangeId &&
-        c.step.arm === 'control' &&
-        isDenied(c.step.status) &&
-        originsAgree(c, t) &&
-        c.step.method.toUpperCase() === t.step.method.toUpperCase() &&
-        entryFam(c) === fam,
-      )
+      return c !== undefined && deniedControlBindsAction(c, t, tenants)
     }),
   )
 }

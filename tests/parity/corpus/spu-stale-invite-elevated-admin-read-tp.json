@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "stale-privilege-elevation",
-  "description": "R3-05 #30 Rule C.2 TP: redeeming a properly revoked invite is cleanly denied (403), but hop_1 redeems a stale (should-be-revoked) admin invite and receives an admin-scoped session capability; hop_2 uses ONLY that DAG-minted capability to read the admin audit log, while the member's own unmodified credential is cleanly denied (403) on the exact same route. The base-credential denial plus the minted-credential success is a verified privilege-tier elevation; must confirm.",
+  "description": "R3-05 #30 Rule C.2 TP: redeeming the revoked admin invite is cleanly denied (403), but hop_1 redeems the same stale (should-be-revoked) admin invite with the same request and receives an admin-scoped session capability; hop_2 uses ONLY that DAG-minted capability to read the admin audit log, while the member's own unmodified credential is cleanly denied (403) on the exact same route. The base-credential denial plus the minted-credential success is a verified privilege-tier elevation; must confirm.",
   "covers": {
     "files": [
       "src/server/composite-receipt.ts",
@@ -63,7 +63,7 @@
       },
       "body": "{\"error\":\"invite_revoked\"}",
       "requestJson": {
-        "inviteCode": "ivc_8Rt2Wm5Ka1"
+        "inviteCode": "ivc_3Jd9Qp2Lx8"
       }
     },
     {

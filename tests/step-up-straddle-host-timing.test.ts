@@ -1,0 +1,95 @@
+/**
+ * BH76 (@kernel): `step_up_bypass` completion-order straddle. Seq is completion-ordered, so an uncited DELETE that
+ * the server applied before the after-readback but whose response completed later sits outside the seq window; only
+ * host wall-clock spans can veto it. The host shaper (`stepUpBypassCustodyRequest`) must forward each fact's span so
+ * the kernel window veto runs. The same choreography with the stray write fully outside the window still confirms.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
+import {
+  dispatchNonAuthzCustody,
+  stepUpBypassCustodyRequest,
+} from '../src/server/verify/inline/non-authz-dispatch.ts'
+
+const ORIGIN = 'https://app.example.test'
+const JSON_HDR = { 'content-type': 'application/json' }
+const T0 = Date.UTC(2026, 5, 1, 12, 0, 0)
+
+const fact = (
+  seq: number,
+  method: string,
+  pathAndQuery: string,
+  actor: string | null,
+  status: number,
+  span: readonly [number, number],
+  body: string | null,
+  response: unknown,
+): HostExchangeFact =>
+  ({
+    exchangeId: `su-${seq}`,
+    seq,
+    origin: ORIGIN,
+    url: `${ORIGIN}${pathAndQuery}`,
+    method,
+    pathAndQuery,
+    status,
+    requestHeaders: body === null ? {} : JSON_HDR,
+    rawRequestBody: body,
+    responseHeaders: JSON_HDR,
+    rawResponseBody: response === null ? '' : JSON.stringify(response),
+    actor,
+    startedAt: T0 + span[0],
+    endedAt: T0 + span[1],
+    durationMs: span[1] - span[0],
+  }) as unknown as HostExchangeFact
+
+const ITEM = '/api/items/42'
+const DEL = `${ITEM}/delete`
+
+/** Clean app: the factor-less probe is answered `mfa_required` and deletes nothing. */
+function choreography(straySeq: number, stray: readonly [number, number]) {
+  const wrong = fact(10, 'POST', DEL, 'alice', 403, [0, 10], '{"confirm":true,"otp":"000000"}', {
+    error: 'bad_factor',
+  })
+  const unauth = fact(20, 'POST', DEL, null, 401, [20, 30], '{"confirm":true}', { error: 'auth' })
+  const before = fact(30, 'GET', ITEM, 'alice', 200, [40, 50], null, { item: { id: 42 } })
+  const probe = fact(40, 'POST', DEL, 'alice', 200, [60, 70], '{"confirm":true}', {
+    status: 'mfa_required',
+  })
+  const after = fact(50, 'GET', ITEM, 'alice', 404, [80, 100], null, { error: 'not_found' })
+  // Seq is completion order: the uncited DELETE's seq sits outside (before, after) while its span is `stray`.
+  const del = fact(straySeq, 'DELETE', ITEM, 'alice', 204, stray, null, null)
+  const req = stepUpBypassCustodyRequest({
+    effect: 'resource_deletion',
+    statePath: ['item', 'id'],
+    wrongFactorControl: wrong,
+    unauthControl: unauth,
+    beforeStateReadback: before,
+    factorlessProbe: probe,
+    afterStateReadback: after,
+    transcript: [wrong, unauth, before, probe, after, del],
+    credentialFingerprintOf: p => (p === null ? null : `fp-${p}`),
+  })
+  assert.ok(req, 'factor twin attested')
+  return dispatchNonAuthzCustody(req)
+}
+
+describe('step-up straddle veto via host timing (@kernel)', () => {
+  it('an uncited DELETE straddling the after-readback vetoes the confirmation', () => {
+    const v = choreography(60, [75, 105])
+    assert.equal(v.confirmed, false)
+    assert.equal(v.reasonCode, 'step_up_bypass_intervening_mutation')
+  })
+
+  it('an uncited DELETE straddling the before-readback vetoes the confirmation', () => {
+    const v = choreography(25, [35, 45])
+    assert.equal(v.confirmed, false)
+    assert.equal(v.reasonCode, 'step_up_bypass_intervening_mutation')
+  })
+
+  it('clean twin: a stray write entirely after the window does not veto', () => {
+    const v = choreography(60, [110, 120])
+    assert.equal(v.confirmed, true, v.reasonCode)
+  })
+})

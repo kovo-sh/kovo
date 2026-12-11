@@ -658,7 +658,10 @@ describe('v8 oracle family 5: parser_cache_differential', () => {
       variantValue: 'X_Internal_Actor: admin',
       impactKind: 'read',
       cleanControl: rec({ id: 'h-ctrl', status: 403, timestampMs: T0 }),
-      differentialProbe: rec({ id: 'h-probe', status: 200, timestampMs: T0 + 100, artifactDigest: 'sha256:private-doc' }),
+      differentialProbe: rec({
+        id: 'h-probe', status: 200, timestampMs: T0 + 100, artifactDigest: 'sha256:private-doc',
+        json: { document: 'board minutes', rows: [1, 2, 3] }, // BH62: the read needs the protected payload itself
+      }),
     })
     assert.equal(hdrNorm.satisfied, true)
 

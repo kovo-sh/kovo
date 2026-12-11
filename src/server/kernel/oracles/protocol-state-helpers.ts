@@ -313,6 +313,69 @@ export function requestCarries(ex: ProbeWrite, v: string): boolean {
   return bodies.some(t => t.toLowerCase().includes(c)) || carriedOutsideBody(ex, v)
 }
 
+/** JSON string escapes folded anywhere in `s` (R3-05: a JSON header / cookie value can hide `v` as `\uXXXX`). */
+const jsonUnescaped = (s: string): string =>
+  s.replace(/\\(u[0-9a-fA-F]{4}|["\\/bfnrt])/g, (_, e: string) =>
+    e.length === 5 ? String.fromCharCode(Number.parseInt(e.slice(1), 16)) : JSON.parse(`"\\${e}"`),
+  )
+/** Raw, percent/`+`-decoded and JSON-unescaped forms, lower-cased after decoding; null on a malformed escape. */
+const foldedForms = (s: string): string[] | null => {
+  try {
+    const forms = [s, decodeURIComponent(s.split('+').join(' '))]
+    return [...forms, ...forms.map(jsonUnescaped)].map(f => f.toLowerCase())
+  } catch {
+    return null
+  }
+}
+/** Wire field per lower-cased name: case-variant keys combine in record order (RFC 9110 5.3), never last-wins. */
+function wireFields(ex: ProbeWrite): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const [k, x] of Object.entries(ex.requestHeaders ?? {})) {
+    const n = k.toLowerCase()
+    const prev = out.get(n)
+    out.set(n, prev === undefined ? String(x) : `${prev}, ${String(x)}`)
+  }
+  return out
+}
+/** Header names + values the after-readback adds or changes vs the before-readback; null when one is undecodable. */
+function changedHeaderTexts(after: ProbeWrite, before: ProbeWrite): string[] | null {
+  const prior = wireFields(before)
+  const out: string[] = []
+  for (const [k, x] of wireFields(after)) {
+    if (prior.get(k) === x) continue
+    for (const t of [k, x]) {
+      const forms = foldedForms(t)
+      if (forms === null) return null
+      out.push(...forms)
+    }
+  }
+  return out
+}
+/** Boolean spellings common string -> boolean casters accept (Go ParseBool, Python strtobool, Spring, Rails). */
+const BOOL_TOKENS = {
+  true: ['true', '1', 't', 'y', 'yes', 'on'],
+  false: ['false', '0', 'f', 'n', 'no', 'off'],
+}
+/** A coercing reader's view of one header token: numeric forms equal the number; booleans in any caster spelling. */
+const tokenIs = (tok: string, v: number | boolean): boolean =>
+  typeof v === 'number'
+    ? tok !== '' && Number(tok) === v
+    : BOOL_TOKENS[v ? 'true' : 'false'].includes(tok)
+
+/**
+ * R3-05: the after-readback reflects `v` unless it is the before-readback's own request (the caller binds the route):
+ * a different body (any nesting or encoding) vetoes, and a header it adds or changes must not carry `v` (raw or
+ * percent-decoded or JSON-unescaped, case-insensitive; typed scalars as a coerced token; a malformed escape vetoes).
+ * Headers shared with the before-readback can not be the echo source: that readback passed `value_preexisting`.
+ */
+export function readbackEchoes(after: ProbeWrite, before: ProbeWrite, v: Scalar): boolean {
+  if (bodyText(after) !== bodyText(before)) return true
+  const texts = changedHeaderTexts(after, before)
+  if (texts === null) return true
+  if (typeof v === 'string') return texts.some(t => t.includes(v.toLowerCase()))
+  return texts.some(t => t.split(/[^a-z0-9.+-]+/).some(tok => tokenIs(tok, v)))
+}
+
 /**
  * Restricted probe-body custody: the value sits at `wp`; with `sole` (pollution canary) that leaf is the canary's only
  * occurrence anywhere in the request (other body leaves, keys, nested-encoded strings, query / path, headers), so an

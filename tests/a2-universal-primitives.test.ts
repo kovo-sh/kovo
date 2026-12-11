@@ -394,7 +394,10 @@ test('own-scope guard: self-minted own-tenant session credentials never prove a 
   const login = { ...mint, step: { ...mint.step, requestJson: { email: 'fin@quanta.example', password: 'not-a-real-secret' } } }
   assert.equal(evaluateOwnScopeTerminalGuard({ ...params, upstreamEntries: [login] }), null)
   // A clean denied control on the minting operation proves the mint itself was unauthorized
-  const mintCtrl = entry('mint-ctl', 0, { arm: 'control', method: 'POST', status: 403, pathAndQuery: '/api/v3/memberships/mbr_5521/activate', json: { error: 'forbidden' } })
+  const mintCtrl = entry('mint-ctl', 0, {
+    arm: 'control', method: 'POST', status: 403, pathAndQuery: '/api/v3/memberships/mbr_5521/activate',
+    requestJson: { email: 'fin@quanta.example' }, json: { error: 'forbidden' },
+  })
   assert.equal(evaluateOwnScopeTerminalGuard({ ...params, preChainControlIds: ['ctl', 'mint-ctl'], entriesById: index(ctrl, mintCtrl, mint, term).entriesById }), null)
 })
 

@@ -617,6 +617,8 @@
     "s1-impact-only-pending-draft-stub-neon-fp",
     "sl2-05-worker-oracle-events-impact-label-fp",
     "c13-fp-protocol-bh51-control-operation-unbound",
+    "c13-fp-protocol-bh76-review2-graphql-target-typed-echo",
+    "c13-fp-protocol-bh76-review3-bool-caster-header-echo",
     "c13-fp-protocol-cbind2-control-operation-unobserved",
     "c13-fp-protocol-r305-bh51-opaque-operation-sentinel",
     "c21-rbac-tenant-admin-no-sibling-guard-fp",
@@ -661,6 +663,10 @@
     "c13-fp-compute-query-trivial-or-error-challenge",
     "c13-fp-protocol-bh41-pp-probe-body-not-isolated",
     "c13-fp-protocol-bh41-pp-probe-query-canary",
+    "c13-fp-protocol-bh76-after-readback-request-echo",
+    "c13-fp-protocol-bh76-review-encoded-header-echo",
+    "c13-fp-protocol-bh76-review4-json-escaped-header-echo",
+    "c13-fp-protocol-bh76-review5-case-variant-header-echo",
     "c13-fp-protocol-pp-server-defaulted",
     "c23-fp-binary-custody-unflagged-or-forged-after-brand",
     "c23-fp-conservation-burst-conserved-clean-twin",
@@ -1161,7 +1167,17 @@
     "r305-bh70-composite-readback-ancestor-route-nonce-page-delta-fp",
     "r305-bh70-composite-readback-ancestor-orgs-collection-xt-delta-fp",
     "r305-bh70-review2-composite-readback-same-family-sibling-written-value-delta-fp",
-    "r305-bh70-review3-composite-readback-mixed-boolean-quantity-delta-fp"
+    "r305-bh70-review3-composite-readback-mixed-boolean-quantity-delta-fp",
+    "bh62-self-mint-sibling-invite-control-fp",
+    "r305-bh62-r2-self-mint-antiforgery-one-arm-control-fp",
+    "r305-bh62-r3-encoded-path-control-fp",
+    "r305-bh62-r3-self-mint-cross-site-fetch-control-fp",
+    "r305-bh62-r4-self-mint-content-type-control-fp",
+    "r305-bh62-r5-casefold-path-control-fp",
+    "r305-bh62-r5-self-mint-accept-negotiation-control-fp",
+    "r305-bh62-r6-self-mint-second-query-delimiter-control-fp",
+    "r305-bh62-r8-self-mint-precision-collapsed-body-control-fp",
+    "r305-bh62-self-mint-query-sibling-control-fp"
   ],
   "terminal_impact/v8_oracle_cross_surface_pivot": [
     "p1-1x-replay-pivot-label-spoof-opus-bypass-fp"
@@ -1360,7 +1376,9 @@
     "bh46-r305-ctc-body-names-other-object-fp",
     "bh46-r305-tenant-selector-header-only-fp",
     "bh46-r305e-ctc-opaque-bodies-name-other-object-fp",
-    "bh46-r305c-dup-key-control-leaves-under-other-path-fp"
+    "bh46-r305c-dup-key-control-leaves-under-other-path-fp",
+    "bh62-cache-primed-rpc-other-method-control-fp",
+    "bh62-parser-diff-read-denial-envelope-fp"
   ],
   "terminal_impact/v8_oracle_temporal_revocation": [
     "r305-34-temporal-uuid-same-template-fp"
