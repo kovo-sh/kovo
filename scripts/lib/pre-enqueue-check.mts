@@ -3,7 +3,9 @@
  * train: kovo-dispatch job-done (`preEnqueueCheckJob`) and `merge-train-queue.mjs enqueue` (`preEnqueueCheckCli`).
  *
  *   1. changed = files of `merge-base(main, tip)..tip` (renames split into delete + add);
- *   2. merged  = `git merge-tree --write-tree main tip` committed as a detached merge (a conflict fails here);
+ *   2. merged  = `git merge-tree --write-tree main tip` committed as a detached merge (a conflict fails here),
+ *      then the gate's commit-message guards (verdict-flip, fix provenance) over the branch's own commits in a
+ *      scratch worktree of `merged` (`pre-enqueue-trailer-guards.mts`, gate labels; a missing trailer fails here);
  *   3. in a scratch worktree of `merged` (borrowed node_modules + a COPY of the warm tsc buildinfo):
  *      incremental `tsc --noEmit`, then the fail-closed reverse-import-graph selector (`test-impact.ts`, the
  *      selector behind `worker-gate.sh --scope=graph`) over `changed` picks every fast test that can observe
@@ -43,6 +45,11 @@ import {
   withPostJobPlacement,
   type PostJobDeps,
 } from './post-job-placement.mts'
+import {
+  runCommitTrailerGuards,
+  trailerGuardPhase,
+  type CommitTrailerReason,
+} from './pre-enqueue-trailer-guards.mts'
 import { computeImpactedTests, listFastTests } from './test-impact.ts'
 import { withScratchWorktree } from './with-scratch-worktree.mts'
 
@@ -77,7 +84,7 @@ const SHA_RE = /^[0-9a-f]{40}$/
 const BUILD_PATH_RE = /^tests\/(?:ui\/|ux-|ui-|e2e-)/
 const BUILD_TEXT_RE = /build\/(?:server|client)|npm run build|['"]build['"]/
 
-export type PreEnqueueFailReason = 'tsc' | 'fast-test' | 'conflict'
+export type PreEnqueueFailReason = 'tsc' | 'fast-test' | 'conflict' | CommitTrailerReason
 export interface PreEnqueueStats {
   elapsedMs: number
   /** Fast tests handed to the runner (0 when skipped). */
@@ -93,7 +100,7 @@ export type PreEnqueueResult =
 export interface PreEnqueueFailure {
   reason: PreEnqueueFailReason
   detail: string
-  /** Failing files: fast-test files, files with tsc errors, or conflicting paths (may be empty). */
+  /** Failing files: fast-test files, files with tsc errors, or conflicting paths (may be empty; none for trailers). */
   failedFiles: string[]
   /** The first error line of the failing step (a failing test case / tsc error / the conflict). */
   firstError: string
@@ -134,6 +141,8 @@ export interface PreEnqueueJob {
 const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, 'conflict'>, string> = {
   tsc: 'typecheck',
   'fast-test': 'fast behavioral suites (pre-enqueue impacted tests)',
+  'verdict-flip': trailerGuardPhase('verdict-flip'),
+  'fix-provenance': trailerGuardPhase('fix-provenance'),
 }
 
 const defaultGit: Git = (cwd, args, timeout) => {
@@ -290,6 +299,15 @@ function runPrepared(
     } as const
     return { ok: false, ...fail, ...stats(0, 0, 'merge-conflict') }
   }
+  // The gate's commit-message guards on the same merged commit (cheap git + manifest reads, this host).
+  const env = deps.env ?? process.env
+  const trailerDeps = { git, env, spawnSync: deps.spawnSync }
+  const trailers = runCommitTrailerGuards(
+    { repoRoot, main: main.stdout, merged: merged.sha },
+    trailerDeps,
+  )
+  if (trailers)
+    return { ok: false, ...trailers, failedFiles: [], ...stats(0, 0, 'commit-trailers') }
   const prep = { main: main.stdout, tip: tip.stdout, changedFiles, merged: merged.sha }
   return { ...checkPrepared(prep, stats), elapsedMs: now() - started }
 }
@@ -456,7 +474,13 @@ function remoteVerdict(r: SpawnSyncReturns<string>, host: string): PreEnqueueRes
   )
 }
 
-const FAIL_REASONS: readonly string[] = ['tsc', 'fast-test', 'conflict']
+const FAIL_REASONS: readonly string[] = [
+  'tsc',
+  'fast-test',
+  'conflict',
+  'verdict-flip',
+  'fix-provenance',
+] satisfies PreEnqueueFailReason[]
 const isFailReason = (v: unknown): v is PreEnqueueFailReason =>
   typeof v === 'string' && FAIL_REASONS.includes(v)
 
