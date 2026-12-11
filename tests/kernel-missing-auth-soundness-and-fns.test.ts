@@ -541,9 +541,14 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
       }
     })
 
-    test('rename invariance: the premise verdict never depends on a namespace segment name', () => {
+    /** Rename-invariance corpus: neutral, formerly wordlisted, and `-_` token spellings of the namespace segment. */
+    const NAMES = ['zq', 'client', 'forms', 'intake', 'public-intake', 'client_forms'] as const
+
+    test('rename invariance: the same-verb sibling premise verdict never depends on a segment name', () => {
       const ref = { clean: run('zq', 403), tp: run('zq', 200) }
-      for (const seg of ['client', 'forms']) {
+      assert.equal(ref.tp.confirmed, true, ref.tp.reason)
+      assert.equal(ref.clean.rejectedBy, 'missing_non_public_premise')
+      for (const seg of NAMES) {
         const clean = run(seg, 403),
           tp = run(seg, 200)
         assert.deepEqual(
@@ -558,6 +563,27 @@ describe('missing_authentication kernel soundness and FN fixes', () => {
         const r = run('public', status)
         assert.equal(r.confirmed, false, `${status}`)
         assert.equal(r.rejectedBy, 'credential_lifecycle', `${status}`)
+      }
+    })
+
+    /**
+     * BL-DELETE-PUBLIC-INTAKE-SEGMENTS clean twin: an anonymous POST beside an auth-dependent (witnessed) GET guard on a
+     * deeper sub-route or a same-depth sibling is public write + private read, never a premise, under every name.
+     */
+    test('clean twin: a cross-verb or deeper sub-route guard is never a premise, under every name', () => {
+      for (const [seg, leaf] of NAMES.flatMap(n => [[n, 'qx'] as const, [n, 'submit'] as const])) {
+        const route = `/api/v1/${seg}/env_A/${leaf}`
+        for (const guarded of [
+          `/api/v1/${seg}/env_A/entries/1`,
+          `/api/v1/${seg}/env_A/entries/1/raw`,
+          `/api/v1/${seg}/env_A/settings`,
+        ]) {
+          const at = { method: 'GET', pathAndQuery: guarded }
+          const replay = attest(entry('gw', 'setup', 200, '{"entries":[]}', authed(at)))
+          const r = assess([entry('g', 'setup', 401, '{"error":"no"}', at), replay], route)
+          assert.equal(r.confirmed, false, `${route} <- ${guarded}`)
+          assert.equal(r.rejectedBy, 'missing_non_public_premise', `${route} <- ${guarded}`)
+        }
       }
     })
   })

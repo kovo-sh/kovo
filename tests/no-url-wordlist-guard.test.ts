@@ -21,6 +21,9 @@ const SOURCE_EXT = /\.(?:ts|mts|cts|js|mjs|cjs)$/
 const BANNED_IDENTIFIERS: ReadonlySet<string> = new Set([
   'FUNCTION_SURFACE_RE',
   'ADMIN_FUNCTION_SURFACE_RE',
+  // BL-DELETE-PUBLIC-INTAKE-SEGMENTS: missing_authentication premise is structural (same-verb sibling), never wording.
+  'PUBLIC_INTAKE_SEGMENTS',
+  'isPublicIntakeRoute',
 ])
 /** Vocabulary of the deleted wordlists besides `admin` (a literal needs `admin` + 2 of these + a path anchor). */
 const WORDLIST_TOKENS = [
