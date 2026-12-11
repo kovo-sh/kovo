@@ -10,11 +10,13 @@
  */
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import {
+  AUTH_DENIAL_CODE_KINDS,
   type AuthDenialKind,
   classifyNextActionResponse,
   decodeNextFlightPayload,
   httpAuthDenialKind,
   isFlightMediaType,
+  isAuthRedirectTarget,
   isHttpAuthDeniedStatus,
 } from '../../core/http/next-flight.ts'
 import type {
@@ -34,26 +36,7 @@ const MAX_ARG_SLOTS = 64
 const MAX_SUBSTANTIVE_DEPTH = 8
 const MAX_ERROR_JSON_DEPTH = 4
 
-/**
- * Structured denial codes, each partitioned by {@link AuthDenialKind}: a code naming a dead / absent session is
- * `unauthenticated` (401), a code naming an authenticated refusal is `forbidden` (403). Exact keys, never prose.
- */
-const DENIAL_CODE_KINDS: Readonly<Record<string, AuthDenialKind>> = Object.freeze({
-  UNAUTHENTICATED: 'unauthenticated',
-  UNAUTHORIZED: 'unauthenticated',
-  UNAUTHORISED: 'unauthenticated',
-  NOT_AUTHENTICATED: 'unauthenticated',
-  AUTH_REQUIRED: 'unauthenticated',
-  AUTHENTICATION_REQUIRED: 'unauthenticated',
-  LOGIN_REQUIRED: 'unauthenticated',
-  SESSION_EXPIRED: 'unauthenticated',
-  FORBIDDEN: 'forbidden',
-  ACCESS_DENIED: 'forbidden',
-  PERMISSION_DENIED: 'forbidden',
-  NOT_AUTHORIZED: 'forbidden',
-  INSUFFICIENT_PERMISSIONS: 'forbidden',
-})
-export const DENIAL_CODES: ReadonlySet<string> = new Set(Object.keys(DENIAL_CODE_KINDS))
+export const DENIAL_CODES: ReadonlySet<string> = new Set(Object.keys(AUTH_DENIAL_CODE_KINDS))
 const NOT_FOUND_CODES: ReadonlySet<string> = new Set([
   'NOT_FOUND',
   'RESOURCE_NOT_FOUND',
@@ -79,8 +62,6 @@ const NOT_FOUND_TEXT_RE =
   /\b(?:not\s+found|does\s+not\s+exist|no\s+such\s+(?:record|resource|user|item))\b/i
 const INVALID_TEXT_RE =
   /\b(?:validation|invalid\s+(?:input|argument|request|params?|payload)|bad\s+request|required\s+field|malformed|cannot\s+parse|syntax\s+error)\b/i
-const AUTH_REDIRECT_SEG_RE =
-  /^(?:login|log-in|signin|sign-in|sso|oauth2?|auth|authorize|unauthorized|forbidden|session-expired)$/i
 const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   'status',
   'statusCode',
@@ -203,12 +184,14 @@ const AUTH_REDIRECT_DENIAL_REASON = 'auth_redirect'
 /** RSC digest / login-row denial label: 401 vs. 403 is not recoverable from it (read `forbidden`, as before C51). */
 const RSC_AUTH_DENIAL_REASON = 'rsc_auth_denial'
 const CODE_SEGMENT_SPLIT_RE = /[^A-Z0-9]+/
-/** Widest {@link DENIAL_CODE_KINDS} key in `_` segments (derived from the table, not a tuned cap). */
+/** Widest {@link AUTH_DENIAL_CODE_KINDS} key in `_` segments (derived from the table, not a tuned cap). */
 const DENIAL_CODE_SEGMENT_SPAN = Math.max(
-  ...Object.keys(DENIAL_CODE_KINDS).map(k => k.split('_').length),
+  ...Object.keys(AUTH_DENIAL_CODE_KINDS).map(k => k.split('_').length),
 )
 const segmentsOfKind = (kind: AuthDenialKind): string[] =>
-  Object.keys(DENIAL_CODE_KINDS).flatMap(k => (DENIAL_CODE_KINDS[k] === kind ? k.split('_') : []))
+  Object.keys(AUTH_DENIAL_CODE_KINDS).flatMap(k =>
+    AUTH_DENIAL_CODE_KINDS[k] === kind ? k.split('_') : [],
+  )
 /**
  * Segments spelled only by `unauthenticated` keys (`LOGIN`, `SESSION`, `EXPIRED`, `AUTHENTICATED`, ...), derived from
  * the table: a compound reason carrying one (`LOGIN_FORBIDDEN`) never reads as an authorization refusal (fail closed).
@@ -228,7 +211,7 @@ function spellsUnauthenticated(code: string): boolean {
     if (UNAUTH_ONLY_SEGMENTS.has(segs[i]!)) return true
     if (httpAuthDenialKind(Number(segs[i])) === 'unauthenticated') return true
     for (let n = 1; n <= DENIAL_CODE_SEGMENT_SPAN && i + n <= segs.length; n += 1)
-      if (DENIAL_CODE_KINDS[segs.slice(i, i + n).join('_')] === 'unauthenticated') return true
+      if (AUTH_DENIAL_CODE_KINDS[segs.slice(i, i + n).join('_')] === 'unauthenticated') return true
   }
   return false
 }
@@ -598,34 +581,18 @@ export function decodeRestRequest(req: ProtocolRequestView): CodecRequestMatch {
   }
 }
 
-/** Any whole path segment (percent-decoded; `;matrix` params, `.php`-style extensions stripped; `_` read as `-`) is an auth page. */
-function authPath(path: string): boolean {
-  return path.split('/').some(raw => {
-    let s = raw
-    try {
-      s = decodeURIComponent(raw)
-    } catch {
-      /* keep the raw segment */
-    }
-    return AUTH_REDIRECT_SEG_RE.test(
-      (s.split(';')[0] ?? '')
-        .trim()
-        .replace(/\.[a-z0-9]{1,5}$/i, '')
-        .replace(/_/g, '-'),
-    )
-  })
-}
-
-/** Login / SSO / IdP redirect target (scheme+host stripped, every segment and SPA `#/login` fragment checked; fail-closed). */
+/**
+ * Login / SSO / IdP redirect target: the one canonical {@link isAuthRedirectTarget}. Origin-less callers read an absolute
+ * or protocol-relative hop on its OWN origin (positional grammar still applies): a non-auth 3xx folds `ok` / `redirect:
+ * other` here (PRG, redeem success), so an absolute `Location` to a login page must never escape as non-auth (R3-05).
+ */
 export function isAuthRedirect(location: string): boolean {
   const loc = location.trim()
-  const noOrigin = loc.replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/?#]*/i, '')
-  const hashAt = noOrigin.indexOf('#')
-  const frag = hashAt >= 0 ? noOrigin.slice(hashAt + 1).replace(/^!/, '') : ''
-  const main = hashAt >= 0 ? noOrigin.slice(0, hashAt) : noOrigin
-  return (
-    authPath(main.split('?')[0] ?? '') ||
-    (frag.startsWith('/') && authPath(frag.split('?')[0] ?? ''))
+  const abs = loc.startsWith('//') ? `http:${loc}` : loc
+  const own = URL.parse(abs)
+  return isAuthRedirectTarget(
+    abs,
+    own && (own.protocol === 'http:' || own.protocol === 'https:') ? own.origin : null,
   )
 }
 
