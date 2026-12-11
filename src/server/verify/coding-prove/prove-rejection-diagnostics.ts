@@ -21,6 +21,7 @@ import type {
   ProofScriptLiteralIdLint,
   ProofScriptOutcome,
   ProofScriptRoundDiff,
+  RuntimeResponseHeaderCustody,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { redact } from '../../redact.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
@@ -64,6 +65,8 @@ export interface RecordedProveExchange {
   readonly responseHeaders: Readonly<Record<string, string>>
   readonly responseBody: string
   readonly responseJson: unknown
+  /** The send port's reader-attested header custody; absent = unattested (a `Location` read fails closed). */
+  readonly headerCustody?: RuntimeResponseHeaderCustody
   readonly actorPersona: string
   readonly actorTenant: string | null
   readonly actorRole: string | null
@@ -79,12 +82,7 @@ export interface CodingProveRejection {
   readonly round: 1 | 2
   readonly reasonCode: string
   readonly failedStage: string | null
-  readonly probe: {
-    readonly exchangeId: string
-    readonly origin: string
-    readonly method: string
-    readonly path: string
-  } | null
+  readonly probe: Pick<RecordedProveExchange, 'exchangeId' | 'origin' | 'method' | 'path'> | null
   readonly exchangeIds: readonly string[]
 }
 

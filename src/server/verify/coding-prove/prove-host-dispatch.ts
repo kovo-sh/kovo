@@ -239,6 +239,7 @@ export async function dispatchExchange(
     responseHeaders: resHeaders,
     responseBody: resBody,
     responseJson: parseStructuredProveResponse(resBody, resHeaders),
+    ...(res.headerCustody ? { headerCustody: res.headerCustody } : {}),
     actorPersona: persona,
     actorTenant: pInfo.tenant,
     actorRole: pInfo.role,

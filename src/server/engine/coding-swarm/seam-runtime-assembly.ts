@@ -167,6 +167,7 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     status: view.status,
     headers: { ...view.headers, ...truncationMark(view), [EXCHANGE_ID_HEADER]: view.exchangeId },
     body: view.bodyText ?? '',
+    ...(view.headerCustody ? { headerCustody: view.headerCustody } : {}),
   }
 }
 

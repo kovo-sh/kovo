@@ -11,15 +11,17 @@ import {
   newProveRoundBindings,
   type ProveAdoptPorts,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { LocationHeaderCustody } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
+import type { RuntimeResponseHeaderCustody } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { adoptedVictimBinding } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://app.test'
 const TENANTS: Readonly<Record<string, string>> = { org_a: 'tenant-a', org_b: 'tenant-b' }
 
-type Fixture = RecordedProveExchange & LocationHeaderCustody
+type Fixture = RecordedProveExchange
 
 const ex = (over: Partial<Fixture> & { exchangeId: string }): Fixture => {
   const path = over.path ?? '/api/resources'
@@ -54,6 +56,7 @@ const created = (over: Partial<Fixture> = {}): Fixture =>
   ex({
     exchangeId: 'create',
     responseHeaders: { Location: '/api/resources/9f8e7d6c5b4a' },
+    headerCustody: { locationCount: 1, headerTruncated: false },
     ...over,
   })
 
@@ -137,8 +140,8 @@ describe("kovo.adopt(ex, ptr, { from: 'location' })", () => {
 
   test('duplicated, clipped, cross-origin, login-sink and non-create Locations all fail closed', () => {
     const cases: ReadonlyArray<readonly [string, Partial<Fixture>]> = [
-      ['locationCount > 1', { locationCount: 2 }],
-      ['headerTruncated', { headerTruncated: true }],
+      ['locationCount > 1', { headerCustody: { locationCount: 2, headerTruncated: false } }],
+      ['headerTruncated', { headerCustody: { locationCount: 1, headerTruncated: true } }],
       [
         'value at the header ceiling',
         { responseHeaders: { Location: `/api/resources/${'a'.repeat(2048)}` } },
@@ -222,8 +225,50 @@ describe('empty-body 201 + Location re-anchors on the owner GET readback', () =>
       assert.equal(bound?.anchor.exchangeId, 'create', decoy.exchangeId)
     }
     // A clipped Location names nothing to read back: the write source stays the anchor.
-    const clipped = created({ headerTruncated: true })
+    const clipped = created({ headerCustody: { locationCount: 1, headerTruncated: true } })
     const bound = adoptedVictimBinding([clipped, read({ exchangeId: 'readback' }), probe], adopted)
     assert.equal(bound?.anchor.exchangeId, 'create')
+  })
+})
+
+describe('send-port header custody reaches the recorded exchange (post-merge review pmr-04b261406639)', () => {
+  // The send port is the broker's projection: a repeated `Location` reaches the host as ONE parsed value, so only the
+  // reader-attested `headerCustody` line count can show the duplicate.
+  async function adoptThroughHost(headerCustody: RuntimeResponseHeaderCustody | undefined) {
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: `adopt-location-custody-${headerCustody?.locationCount ?? 'unattested'}`,
+      targetOrigin: ORIGIN,
+      personas: [{ id: 'org_a', tenant: 'tenant-a', role: 'owner', authenticated: true }],
+      send: async () => ({
+        status: 201,
+        headers: { location: '/api/resources/9f8e7d6c5b4a' },
+        body: '',
+        ...(headerCustody ? { headerCustody } : {}),
+      }),
+    })
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: `const r = await kovo.post('org_a', '/api/resources', { json: {} });
+        console.log('adopted=' + kovo.adopt(r, '/location/path/2', { from: 'location' }))`,
+    })
+    return `${out.hint ?? ''}\n${JSON.stringify(out.console ?? {})}`
+  }
+
+  test('a single attested Location line adopts; a duplicated, clipped or unattested one fails closed', async () => {
+    assert.match(
+      await adoptThroughHost({ locationCount: 1, headerTruncated: false }),
+      /adopted=9f8e7d6c5b4a/,
+    )
+    for (const custody of [
+      { locationCount: 2, headerTruncated: false },
+      { locationCount: 1, headerTruncated: true },
+      undefined,
+    ]) {
+      const text = await adoptThroughHost(custody)
+      assert.doesNotMatch(text, /adopted=/, JSON.stringify(custody))
+      assert.match(text, /names no adoptable created Location/, JSON.stringify(custody))
+    }
   })
 })

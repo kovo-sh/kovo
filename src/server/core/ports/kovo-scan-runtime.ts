@@ -47,10 +47,18 @@ export interface RuntimeHttpRequest {
   readonly leaseToken?: string
 }
 
+/** Broker-attested raw response-header custody: `Location` wire lines before parser dedupe + the header-ceiling clip. */
+export interface RuntimeResponseHeaderCustody {
+  readonly locationCount: number
+  readonly headerTruncated: boolean
+}
+
 export interface RuntimeHttpResponse {
   readonly status: number
   readonly headers: Readonly<Record<string, string>>
   readonly body: string
+  /** Absent = no wire reader attested the raw header block: a `Location` consumer fails closed (never "clean"). */
+  readonly headerCustody?: RuntimeResponseHeaderCustody
 }
 
 /** A broker-observed wire template (method + path template); never carries credential values. */

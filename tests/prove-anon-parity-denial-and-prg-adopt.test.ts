@@ -186,6 +186,7 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
     path: '/projects',
     status: 303,
     responseHeaders: { Location: '/projects/p-41?tab=main&ref=r-9' },
+    headerCustody: { locationCount: 1, headerTruncated: false },
   })
 
   test('createdLocationDocument: same-origin PRG (never a login sink, cross-origin hop, 301 or a JSON-less 2xx)', () => {
@@ -201,6 +202,9 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
     ]
     for (const v of variants)
       assert.equal(createdLocationDocument({ ...create, ...v }), null, JSON.stringify(v))
+    // A header block no wire reader attested (a repeated Location the parser deduped) names nothing.
+    const { headerCustody: _attested, ...unattested } = create
+    assert.equal(createdLocationDocument(unattested), null)
   })
 
   test('kovo.adopt reads the Location; a body pointer on a PRG source names the Location pointers', () => {
