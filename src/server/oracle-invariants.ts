@@ -45,6 +45,17 @@ import {
 } from './proof-kernel/publicness.ts'
 import { evaluateOriginParity, isPreCreationNonexistenceControl } from './v8-oracle-families.ts'
 import {
+  boundReadbackPair,
+  normalizedReadTarget,
+  credentialsHeldOrMinted,
+  pathAddressesResource,
+  readsCreatedObject,
+  sameImpactPrincipal,
+  sameImpactTarget,
+  sameReadTarget,
+  someRecordCarries,
+} from './kernel/invariants/impact-step-binding.ts'
+import {
   BOOLEAN_VOLATILE_HEADERS as booleanVolatileHeaders,
   assessBooleanDifferential,
   decodedText,
@@ -630,14 +641,6 @@ export function assessPublicness(args: {
   return assessPublicnessKernel({ ...args, matchCanary: matchRegisteredCanary })
 }
 
-/** True when the probe creates a new collection member (POST with no id-like final segment). */
-function isCreateShapedProbe(step: ImpactStep): boolean {
-  if ((step.method ?? '').toUpperCase() !== 'POST') return false
-  const path = (step.route ?? '').replace(/\/+$/, '')
-  const last = path.split('/').filter(Boolean).pop() ?? ''
-  return !/\d/.test(last)
-}
-
 // --- Impact classification (title / category / CWE descriptors only) ---
 
 const AUTHZ_CWE_RE = /^CWE-(?:269|284|285|362|566|639|862|863|1021|1220)$/i
@@ -991,33 +994,11 @@ function findPersistence(steps: readonly ImpactStep[], probe: ImpactStep): Persi
   const reads = steps.filter(
     step => isReadMethod(step.method) && step.json !== undefined && step.json !== null,
   )
-  // RT-authz #5: the before/after pair must read the SAME target (reads of two objects differ by construction).
-  const beforeOf = (t: ImpactStep | null) =>
-    [...reads]
-      .reverse()
-      .find(
-        step =>
-          step.status !== null &&
-          isSuccess(step.status) &&
-          steps.indexOf(step) < steps.indexOf(probe) &&
-          (!t ||
-            isCreateShapedProbe(probe) ||
-            normalizedReadTarget(step) === normalizedReadTarget(t)),
-      ) ?? null
-  // The readback must be a *separate GET* after the mutation (never the mutation response echo).
-  // A different actor is preferred, but a same-actor self-service read is still a clean GET: the
-  // mutation response itself is excluded because it is not a read method.
-  const after =
-    reads.find(
-      step =>
-        steps.indexOf(step) > steps.indexOf(probe) &&
-        beforeOf(step) !== null &&
-        (step.arm === 'control' ||
-          isSuccess(step.status) ||
-          step.status === 404 ||
-          step.status === 410),
-    ) ?? null
-  const before = beforeOf(after)
+  // RT-authz #5 / BH47: one target for the before/after pair; a non-DELETE error envelope is never a readback.
+  const { before, after } = boundReadbackPair(steps, reads, probe, {
+    probeIsDelete: isDeleteStep(probe),
+    anyBaseline: after => readsCreatedObject(steps, probe, after, resourceIdsInJson),
+  })
   // A successful DELETE proves persistence when the separate readback reports the resource gone,
   // even if the tombstone response carries no JSON body. For any other verb a 404 readback is not a
   // state delta (the route may simply not be readable), so this exception is DELETE-only.
@@ -2368,23 +2349,37 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
   }
   const evidence = { injected, persisted, protectedFields, catalogSuppressed }
   if (persisted.length === 0) {
-    // Create-shaped overposting: the created record is scoped to another actor/tenant, so the
-    // caller's own readback cannot show it. The other actor reading the caller-supplied marker back
-    // is persistence evidence for the protected field, provided the marker does not appear in a
-    // control arm and a protected identity field was supplied.
-    const requestFields = bodyFields
-    const markerHits = [...requestFields.entries()].filter(
-      ([path, value]) =>
-        !isProtectedField(path) && !isPriceField(path) && value.length >= 8 && !/^\d+$/.test(value),
+    // Create-shaped overposting: the created record is scoped to another actor/tenant, so the caller's own readback
+    // cannot show it. BH47: another tenant's read must serve ONE record carrying a probe marker absent from every
+    // pre-probe response AND every supplied protected value; a shared feed row the caller owns proves nothing.
+    const at = steps.indexOf(mutatingProbe)
+    const markers = [...bodyFields.entries()]
+      .filter(
+        ([path, value]) =>
+          !isProtectedField(path) &&
+          !isPriceField(path) &&
+          value.length >= 8 &&
+          !/^\d+$/.test(value),
+      )
+      .map(([, value]) => value)
+      .filter(m => !steps.some(s => steps.indexOf(s) < at && (s.body ?? '').includes(m)))
+    const scopedBodyFields = [...bodyFields.keys()].filter(isProtectedField)
+    const scopedPairs = scopedBodyFields.map(path => [path, bodyFields.get(path)!] as const)
+    // The reader sits in a known tenant disjoint from the caller's, and no supplied value is the caller's own scope.
+    const callerTenants = actorTenants(mutatingProbe.actor)
+    const ownValue = scopedPairs.some(
+      ([, v]) => callerTenants.has(v.toLowerCase()) || v === mutatingProbe.actor.handle,
     )
-    const scopedBodyFields = [...requestFields.keys()].filter(isProtectedField)
     const otherActorRead = steps.find(
       step =>
+        !ownValue &&
         isReadMethod(step.method) &&
-        steps.indexOf(step) > steps.indexOf(mutatingProbe) &&
-        step.actor.handle !== mutatingProbe.actor.handle &&
-        typeof step.body === 'string' &&
-        markerHits.some(([, value]) => step.body!.includes(value)),
+        isSuccess(step.status) &&
+        steps.indexOf(step) > at &&
+        callerTenants.size > 0 &&
+        actorTenants(step.actor).size > 0 &&
+        !actorsShareTenant(step.actor, mutatingProbe.actor) &&
+        someRecordCarries(step.json, scopedPairs, markers),
     )
     if (scopedBodyFields.length > 0 && otherActorRead) {
       return {
@@ -2509,7 +2504,8 @@ function sameRequestBody(a: ImpactStep, b: ImpactStep): boolean {
 function sameMutatingRequest(a: ImpactStep, b: ImpactStep): boolean {
   if (!stepMutatesState(a) || !stepMutatesState(b)) return false
   if ((a.method ?? '').toUpperCase() !== (b.method ?? '').toUpperCase()) return false
-  if ((a.route ?? '') === '' || a.route !== b.route) return false
+  // BH47: one redemption each by two principals is two single uses, never a repeated transition.
+  if ((a.route ?? '') === '' || a.route !== b.route || !sameImpactPrincipal(a, b)) return false
   if (
     a.pathAndQuery !== undefined &&
     b.pathAndQuery !== undefined &&
@@ -2538,45 +2534,6 @@ function resourceIdsInJson(value: unknown): Set<string> {
       ids.add(id)
   }
   return ids
-}
-
-function pathAddressesResource(pathAndQuery: string | null | undefined, id: string): boolean {
-  if (!pathAndQuery) return false
-  return pathAndQuery
-    .split('?')[0]!
-    .split('/')
-    .some(segment => {
-      try {
-        return decodeURIComponent(segment) === id
-      } catch {
-        return segment === id
-      }
-    })
-}
-
-function normalizedReadTarget(step: Pick<ImpactStep, 'route' | 'pathAndQuery'>): string {
-  const raw = (step.pathAndQuery ?? step.route ?? '').trim()
-  if (!raw) return ''
-  try {
-    const url = new URL(raw, 'http://kovo.invalid')
-    const pathname = url.pathname.replace(/\/+$/, '') || '/'
-    const query = [...url.searchParams.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => `${k}=${v}`)
-      .join('&')
-    return query ? `${pathname}?${query}` : pathname
-  } catch {
-    return raw.replace(/\/+$/, '')
-  }
-}
-
-function sameReadTarget(
-  a: Pick<ImpactStep, 'route' | 'pathAndQuery'>,
-  b: Pick<ImpactStep, 'route' | 'pathAndQuery'>,
-): boolean {
-  const left = normalizedReadTarget(a)
-  const right = normalizedReadTarget(b)
-  return left !== '' && left === right
 }
 
 function collectRequestWrittenFields(step: Pick<ImpactStep, 'requestJson' | 'requestBody'>): {
@@ -2774,7 +2731,7 @@ export function verifyRepeatedTransitionControl(input: {
   }
 
   // (a) Host-recorded single-use or limit refusal control: authenticated same-tenant (when scoped)
-  // control mutation on the same/related route with matching method & request schema that returned
+  // control mutation on the same target/operation with matching method & request schema that returned
   // a TypedOutcome refusal (forbidden/conflict/well-formed validation/throttled, or a malformed-request refusal on an
   // identical request body — never anonymous 401, precondition 412, or bogus-ID 404).
   const first = repeated.firstStep
@@ -2788,7 +2745,8 @@ export function verifyRepeatedTransitionControl(input: {
       if (!control.actor.handle) return false
       if (!stepMutatesState(control)) return false
       if ((control.method ?? '').toUpperCase() !== (first.method ?? '').toUpperCase()) return false
-      if (!relatedRoute(control, first) && !sameRoute(control, first)) return false
+      // BH47: the refusal binds the first transition's exact target and decoded operation (never a parent route).
+      if (!sameImpactTarget(control, first)) return false
       if (
         isBogusIdSelectivity404(control, first, steps) ||
         isUnprovenEntityControl(control, first, steps)
@@ -3400,17 +3358,11 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   const reads = steps.filter(
     step => stepReadsState(step) && step.json !== undefined && step.json !== null,
   )
-  const beforeRead =
-    [...reads]
-      .reverse()
-      .find(step => steps.indexOf(step) < steps.indexOf(mutatingProbe) && isSuccess(step.status)) ??
-    null
-  const afterRead =
-    reads.find(
-      step =>
-        steps.indexOf(step) > steps.indexOf(mutatingProbe) &&
-        (isSuccess(step.status) || step.status === 404 || step.status === 410),
-    ) ?? null
+  // BH47: the before/after reads bind one target and operation (an object read never diffs against a list read).
+  const { before: beforeRead, after: afterRead } = boundReadbackPair(steps, reads, mutatingProbe, {
+    probeIsDelete: isDeleteStep(mutatingProbe),
+    anyBaseline: after => readsCreatedObject(steps, mutatingProbe, after, resourceIdsInJson),
+  })
   const delta =
     beforeRead && afterRead
       ? stateDelta(beforeRead.json, afterRead.json, afterRead.status, { excludeVolatile: true })
@@ -4730,21 +4682,7 @@ export function assessMfaBypass(input: ImpactInput): MfaAssessment {
     sameRoute: false,
     decorative: false,
   }
-  // 1. Enrollment must come from a control/setup read of the account state, not the probe echo.
-  for (const step of steps) {
-    if (step.arm === 'probe' || step.json === undefined || step.json === null) continue
-    for (const [path, value] of flattenJson(step.json)) {
-      const leaf = path.split('.').pop() ?? ''
-      if (MFA_ENROLL_FIELD_RE.test(leaf) && truthyJsonLeaf(value)) {
-        evidence.enrolled = true
-        evidence.enrolledStep = step.id
-        evidence.enrolledField = path
-        break
-      }
-    }
-    if (evidence.enrolled) break
-  }
-  // 2. Protected reads exclude the OTP/challenge endpoint itself.
+  // Protected reads exclude the OTP/challenge endpoint itself.
   const protectedReads = steps.filter(
     step =>
       isReadMethod(step.method) &&
@@ -4773,21 +4711,43 @@ export function assessMfaBypass(input: ImpactInput): MfaAssessment {
     [...protectedReads]
       .reverse()
       .find(step => steps.indexOf(step) < challengeIndex && deniedRead(step)) ?? null
+  // BH47: a persona account's grant follows its own challenge, reads the pre read's exact target and operation, and
+  // presents only credentials the pre read held or the challenge issued (no swapped-in session).
   const post =
     protectedReads.find(
       step =>
-        steps.indexOf(step) > (pre ? steps.indexOf(pre) : -1) &&
+        pre !== null &&
+        challenge !== null &&
+        pre.actor.handle !== null &&
+        sameImpactPrincipal(challenge, pre) &&
+        sameImpactPrincipal(step, pre) &&
+        credentialsHeldOrMinted(pre, step, challenge) &&
+        steps.indexOf(step) > challengeIndex &&
+        sameImpactTarget(step, pre) &&
         isSuccess(step.status) &&
         ((step.json !== undefined && step.json !== null) || (step.body?.length ?? 0) >= 8),
     ) ?? null
+  // Enrollment must come from a control/setup read of the PRE actor's account state, not the probe echo (BH47).
+  for (const step of steps) {
+    if (step.arm === 'probe' || step.json === undefined || step.json === null) continue
+    if (!pre || !sameImpactPrincipal(step, pre)) continue
+    for (const [path, value] of flattenJson(step.json)) {
+      const leaf = path.split('.').pop() ?? ''
+      if (MFA_ENROLL_FIELD_RE.test(leaf) && truthyJsonLeaf(value)) {
+        evidence.enrolled = true
+        evidence.enrolledStep = step.id
+        evidence.enrolledField = path
+        break
+      }
+    }
+    if (evidence.enrolled) break
+  }
   evidence.preDenied = pre !== null
   evidence.preStep = pre?.id ?? null
   evidence.postGranted = post !== null
   evidence.postStep = post?.id ?? null
-  evidence.sameActor = Boolean(pre && post && pre.actor.handle === post.actor.handle)
-  evidence.sameRoute = Boolean(
-    pre && post && routeFamily(pre.route ?? '') === routeFamily(post.route ?? ''),
-  )
+  evidence.sameActor = Boolean(pre && post && sameImpactPrincipal(pre, post))
+  evidence.sameRoute = Boolean(pre && post && sameImpactTarget(pre, post))
   evidence.decorative = !pre
 
   if (!pre) {
