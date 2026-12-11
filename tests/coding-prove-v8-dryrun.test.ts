@@ -22,6 +22,7 @@ import {
   type TerminalEvidenceExchange,
   type TerminalSettlementDeps,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import { settlesTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
 
 const FAMILIES = ['dual_tenant_abac', 'temporal_revocation', 'cryptographic_scope_replay'] as const
 
@@ -49,6 +50,8 @@ describe('v8 family registry contracts', () => {
   it('lists required role tags + synonyms the kernel v8 input inference attributes to the family', () => {
     for (const family of FAMILIES) {
       for (const m of specOf(family).modes) {
+        // Settled by the universal-impact shaper (explicit role arms), never by kernel v8 role-field inference.
+        if (settlesTemporalSameSurface({ oracle: family, mode: m.mode })) continue
         const tags = m.requiredRoles.flatMap(r => [r, ...(m.roleAliases[r] ?? [])])
         for (const tag of tags) {
           const inferred = inferV8OracleFamilyDetailed({ [tag]: 'ex-1' })
