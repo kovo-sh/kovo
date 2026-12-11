@@ -282,6 +282,17 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'v10-tenancy-canary-sanitized-subset-boolean-only-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-sanitized-subset-full-object-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // Collection read: the victim item readback `<collection>/<id>` witnesses the per-caller projection.
+  'v10-tenancy-canary-sanitized-subset-collection-read-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  'v10-tenancy-canary-sanitized-subset-collection-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05 review: wrapper-array numeric id + trailing slash; an item miss never overrides an agreeing same-request view.
+  'v10-tenancy-canary-sanitized-subset-collection-wrapper-numeric-id-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  'v10-tenancy-canary-sanitized-subset-collection-item-miss-owner-list-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  // R3-05 review round 2: nested wrapper list; disagreeing item read beside an agreeing owner list; item-only veto.
+  'v10-tenancy-canary-sanitized-subset-collection-nested-wrapper-item-same-keyset-owner-list-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'],
+  },
+  'v10-tenancy-canary-sanitized-subset-collection-nested-wrapper-item-only-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   // C-BIND-2: GraphQL denied-control selection binds the decoded operation (clean twin + repeated-key control).
   'v10-tenancy-canary-cbind2-graphql-denied-control-tp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
