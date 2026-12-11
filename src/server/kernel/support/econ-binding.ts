@@ -42,7 +42,7 @@ function windowBound(rbs: readonly Entry[], span: readonly Entry[], all: Iterabl
     e =>
       span.every(m => strictlyBefore(e, m)) ||
       span.every(m => strictlyBefore(m, e)) ||
-      rbs.every(rb => readsActionObject(rb, e)) ||
+      rbs.every(rb => readsActionObject(rb, e, () => true)) ||
       rbs.some(rb => e === rb || ctlRead(e, rb)),
   )
 }
@@ -68,20 +68,27 @@ export function rbPair(c: RefundReadbacks): boolean {
 }
 
 /**
- * over_refund: refund `action` counts only when every present readback (baseline and final, the records paidAmount and
- * the refund totals come from) reads the concrete object the action addresses, and the window from the earliest to
- * the latest of them and the refund is bound (`windowBound`). A refund on another order never sums against this
- * order's paid amount; no readback, or a readback without a host entry, fails closed.
+ * over_refund: refund `action` counts `amount` (its echoed refund) only when every present readback (baseline and
+ * final, the records paidAmount and the refund totals come from) reads the concrete object the action addresses, the
+ * action's body carries no number but `amount` itself (a numeric id may select another payment or order), and the
+ * window from the earliest to the latest of them and the refund is bound (`windowBound`). A refund on another order
+ * never sums against this order's paid amount; no readback, or a readback without a host entry, fails closed
+ * (`undefined`).
  */
-export function refundOn(c: RefundReadbacks, action: Ref): boolean {
+export function refundOn(
+  c: RefundReadbacks,
+  action: Ref,
+  amount: number | undefined,
+): number | undefined {
   const target = c.idx.entriesById.get(action.id),
     rbs = readbacksOf(c)
-  return (
-    target !== undefined &&
+  return target !== undefined &&
+    amount !== undefined &&
     rbs !== null &&
-    rbs.every(rb => readsActionObject(rb, target)) &&
+    rbs.every(rb => readsActionObject(rb, target, v => v === amount)) &&
     windowBound(rbs, [...rbs, target], c.idx.entriesById.values())
-  )
+    ? amount
+    : undefined
 }
 
 /**
@@ -159,12 +166,13 @@ function sameScopeHeaders(a: Entry, b: Entry): boolean {
 
 /**
  * A request's body (the action's, or the readback's own) selects nothing beyond its path: a flat JSON object, or a
- * declared urlencoded form with plain-token keys, whose values are all numbers or booleans (amounts and flags). Any
- * string value (a store, wallet or tenant selector the readback cannot be shown to honour), any other raw body, a
- * declared but unrecorded body, a null or nested value fails closed.
+ * declared urlencoded form with plain-token keys, whose values are all booleans (flags) or numbers `num` admits (the
+ * counted amount; a numeric id selects as well as a string). Any string value (a store, wallet or tenant selector the
+ * readback cannot be shown to honour), any other number, any other raw body, a declared but unrecorded body, a null or
+ * nested value fails closed.
  */
 const SCALAR = /^-?\d+(\.\d+)?$|^(true|false)$/
-function bodySelectsNothing(e: Entry): boolean {
+function bodySelectsNothing(e: Entry, num: (v: number) => boolean): boolean {
   const body = e.step.requestJson,
     ct = headerOf(e, 'content-type')
   if (body === undefined) return !ct
@@ -173,14 +181,17 @@ function bodySelectsNothing(e: Entry): boolean {
     return (
       ct.startsWith('application/x-www-form-urlencoded') &&
       !body.includes(';') &&
-      form.every(([k, v]) => /^[\w.-]+$/.test(k) && SCALAR.test(v))
+      form.every(
+        ([k, v]) =>
+          /^[\w.-]+$/.test(k) && SCALAR.test(v) && (/^(true|false)$/.test(v) || num(Number(v))),
+      )
     )
   }
   return (
     body !== null &&
     typeof body === 'object' &&
     !Array.isArray(body) &&
-    Object.values(body).every(v => typeof v === 'number' || typeof v === 'boolean')
+    Object.values(body).every(v => (typeof v === 'number' && num(v)) || typeof v === 'boolean')
   )
 }
 
@@ -199,18 +210,18 @@ function sameObject(rb: Entry, action: Entry): boolean {
 
 /**
  * `rb` reads the concrete object `action` addresses, in the same scope: `sameObject`, the same actor, exactly the same
- * scope headers (credentials and cookies included), and bodies (the action's and the readback's) that select nothing
- * beyond the path. A parent collection, a query-addressed or batch
+ * scope headers (credentials and cookies included), and bodies that select nothing beyond the path (the action's
+ * numbers by `num`; the readback's carry none). A parent collection, a query-addressed or batch
  * read, a shared parent-scope id, a sub-object, another principal, or the same id under another collection or scope
  * (path, query, header or body) never binds.
  */
-function readsActionObject(rb: Entry, action: Entry): boolean {
+function readsActionObject(rb: Entry, action: Entry, num: (v: number) => boolean): boolean {
   return (
     sameObject(rb, action) &&
     rb.step.actor.handle === action.step.actor.handle &&
     sameScopeHeaders(rb, action) &&
-    bodySelectsNothing(action) &&
-    bodySelectsNothing(rb)
+    bodySelectsNothing(action, num) &&
+    bodySelectsNothing(rb, () => false)
   )
 }
 

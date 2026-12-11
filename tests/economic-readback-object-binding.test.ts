@@ -826,3 +826,12 @@ test('balance_minting: a form or bodiless control never admits a listed form swi
   }
   assert.equal(run('code=A', 'code=C').reason, 'conserving_benign_control_verified')
 })
+
+test('over_refund: a numeric body id is a selector; only the counted amount, or a flag, rides a bound body', () => {
+  assert.deepEqual(scopedRefunds({ a2Body: { amount: 60, payment_id: 2002 } }), [60])
+  const form = { 'content-type': 'application/x-www-form-urlencoded' }
+  assert.deepEqual(scopedRefunds({ a2Body: 'amount=60&payment_id=2002', a2Hdr: form }), [60])
+  assert.equal(pairedRefunds({ rbBody: { store: 7 } }).refundedAmounts, undefined)
+  assert.deepEqual(scopedRefunds({ a2Body: { amount: 60, full: false } }), [60, 60])
+  assert.deepEqual(scopedRefunds({ a2Body: 'amount=60&notify=true', a2Hdr: form }), [60, 60])
+})

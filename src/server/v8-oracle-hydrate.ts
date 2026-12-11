@@ -2120,8 +2120,8 @@ function hydrateEconomicOperands(
     const hostBaseRef =
       findNumericField(baseJson, K.refTotal) ?? (hostPaid !== undefined ? 0 : undefined)
     const actRefs = c.actRecs
-      .filter(a => is2xx(a.status) && !isReadMethod(a.method) && refundOn(c, a))
-      .map(a => findNumericField(parseRecJson(a), K.actRefund))
+      .filter(a => is2xx(a.status) && !isReadMethod(a.method))
+      .map(a => refundOn(c, a, findNumericField(parseRecJson(a), K.actRefund)))
       .filter((n): n is number => n !== undefined && n >= 0)
     const derived =
       actRefs.length > 0
