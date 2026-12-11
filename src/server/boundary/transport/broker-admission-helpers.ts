@@ -405,6 +405,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     throw new BrokerCircuitOpen(
       origin,
       `Route ${routeScopeLabel(route)} tripped its 5xx circuit; half-open retry pending.`,
+      'unsent',
       'route',
       routeScopeTemplate(route),
     )
@@ -447,7 +448,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       },
       meta.storage,
     )
-    throw new BrokerCircuitOpen(origin, reason, 'route', routeTemplate)
+    throw new BrokerCircuitOpen(origin, reason, 'sent', 'route', routeTemplate)
   }
 
   /**
@@ -486,7 +487,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     // failure after the half-open expiry may re-open, so one dead burst never reads as a lost origin.
     const openReason = state.openReason
     if (openReason !== undefined && state.openUntil !== undefined && now < state.openUntil)
-      throw new BrokerCircuitOpen(origin, openReason)
+      throw new BrokerCircuitOpen(origin, openReason, 'sent')
     state.openReason = reason
     state.consecutiveOpens += 1
     state.backoffMs = this.cooldownMs(state.consecutiveOpens)
@@ -508,7 +509,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       },
       meta.storage,
     )
-    throw new BrokerCircuitOpen(origin, reason)
+    throw new BrokerCircuitOpen(origin, reason, 'sent')
   }
 
   protected recordRouteStatus(
