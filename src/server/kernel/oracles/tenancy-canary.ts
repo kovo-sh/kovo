@@ -40,7 +40,6 @@ import {
   buildOracleFactGraph,
   isAnonExchange,
   isDeniedOrNotFoundFact,
-  isEffectiveGrant,
   isMethodOverridden,
   isNamedTenant,
   isShareOrGrantFact,
@@ -53,7 +52,7 @@ import {
   stableJson,
 } from './tenancy-visibility.ts'
 import { evaluateBoundaryWitness } from './boundary-witness.ts'
-import { priorRunGrantVeto } from './tenancy-prior-grant-scope.ts'
+import { priorRunGrantVeto, windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import { createdObjectBinding, createdParentSubresourceId } from './tenancy-created-id.ts'
 import {
   assessPeerIsolation,
@@ -1406,9 +1405,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     excluded.add(ek)
     const ef = graph.exchangesById.get(ek)
     if (!ef) continue
-    const withinEnd =
-      typeof ex.seq !== 'number' || typeof endWindow.seq !== 'number' || ex.seq <= endWindow.seq
-    if (withinEnd && isEffectiveGrant(ef, ex.isShareOrGrantMutation)) {
+    const w = { anchor, end: endWindow } // W4-01: pre-anchor grants are scoped prior grants
+    if (windowGrantVetoes(input, ex, ef, w, victimTenant, targetsExactObject(ex, victimId, ef))) {
       return fail('intervening_share_or_grant', `share/grant ${ex.exchangeId}`, {
         ...evPub,
         interveningShareFree: false,

@@ -562,6 +562,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'],
     seq: { pre_anchor_grant: 1, setup: 2, prb: 3, anon_same_object: 4 },
   },
+  // W4-01: a pre-anchor grant on the proof object itself still vetoes (the anchor lower bound only scopes prior grants).
+  'v10-tenancy-canary-w4-pre-anchor-same-object-grant-fp': {
+    mode: 'write', anchor: 'before', after: 'after', anon: ['denied'],
+    seq: { pre_anchor_grant: 1, before: 2, prb: 3, after: 4, denied: 5 },
+  },
   'v10-tenancy-canary-opus-bypass-r4-create-discoverable-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'v10-tenancy-canary-opus-bypass-r4-create-hidden-false-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'v10-tenancy-canary-opus-bypass-r4-create-published-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },

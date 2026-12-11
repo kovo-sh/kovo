@@ -17,6 +17,9 @@
  * - Collection add (no id in the path): exempt only when every request value is already in a pre-grant owner-tenant
  *   roster read of the same path and its identifiers are unlinked to the prober; opaque / unseen recipients veto.
  * - Both principal exemptions need a foreign-tenant prober (an RBAC prober is itself a pre-existing member).
+ * - W4-03 body-bound sibling (collection path, no public intent): a grant whose request binds an attested same-template
+ *   sibling id of the proof object gets the path-bound sibling scope (never the proof id, unlinked, no prober seat).
+ * - W4-01 a proof-pool grant strictly before the anchor is a prior grant (`windowGrantVetoes`).
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
@@ -174,6 +177,25 @@ function rosterAttests(g: OracleExchangeLike, req: ReadonlySet<string>, ctx: Sco
   })
 }
 
+/** Run exchange path holds `v` at the probe's id position `i` under the probe's own template prefix (attested sibling). */
+const siblingAt = (ctx: ScopeCtx, v: string, i: number): boolean =>
+  v !== ctx.probeSegs[i] &&
+  ctx.run.some(x => {
+    const s = segsOf(x.path)
+    return s[i] === v && ctx.probeSegs.slice(0, i).every((p, k) => s[k] === p)
+  })
+/** W4-03: every request id is an unlinked attested sibling of the proof object or a prober-unlinked recipient. */
+function bodyBoundSibling(r: ReadonlySet<string>, ids: readonly string[], ctx: ScopeCtx): boolean {
+  const at = ctx.probeSegs.flatMap((s, i) => (idSeg(s) ? [i] : []))
+  if (at.some(i => r.has(ctx.probeSegs[i]!)) || (ctx.prober.length > 0 && r.has(ctx.prober)))
+    return false
+  if ([...r].some(v => idValue(v) && linked(ctx.proofSide, v))) return false
+  const sib = ids.filter(v =>
+    at.some(i => siblingAt(ctx, v, i) && !coLinked(ctx.run, v, ctx.probeSegs[i]!)),
+  )
+  return sib.length > 0 && ids.every(v => sib.includes(v) || !linked(ctx.proberSide, v))
+}
+
 /** R305-GRANT-02: can effective owner grant `g` have authorized the proof's principal on the proof's resource? */
 export function grantReachesProof(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
   const method = isMethodOverridden(f) ? null : f.method.toUpperCase()
@@ -211,6 +233,7 @@ export function grantReachesProof(g: OracleExchangeLike, f: FactExchange, ctx: S
     )
     return reaches && (openGrant || ids.length === 0 || recipientUnattested())
   }
+  if (j < 0 && r !== null && !publicIntent && bodyBoundSibling(r, ids, ctx)) return false
   if (openGrant || !ctx.proberForeign || r === null) return true
   if (j === segs.length - 1 && j >= 0) {
     return (
@@ -231,12 +254,76 @@ const isExchangeLike = (x: unknown): x is OracleExchangeLike =>
   typeof (x as OracleExchangeLike).path === 'string' &&
   typeof (x as OracleExchangeLike).method === 'string'
 
+type ScopeInput = {
+  readonly priorRunGrants?: readonly OracleExchangeLike[]
+  readonly probeExchange: OracleExchangeLike
+}
+const proofPool = (i: ScopeInput): OracleExchangeLike[] =>
+  Object.entries(i)
+    .flatMap(([key, v]) => (key === 'priorRunGrants' ? [] : [v].flat()))
+    .filter(isExchangeLike)
+function scopeCtx(
+  proof: readonly OracleExchangeLike[],
+  run: readonly OracleExchangeLike[],
+  owner: string | null,
+  probe: OracleExchangeLike,
+): ScopeCtx {
+  return {
+    probeSegs: segsOf(probe.path),
+    proofSide: sideOf(proof),
+    proberSide: proberSideOf(proof, run, owner, probe),
+    run,
+    owner,
+    prober: normStr(probe.actorPersona),
+    proberForeign: ![normStr(owner), ''].includes(normStr(probe.actorTenant)),
+  }
+}
+
+/**
+ * W4-01: does proof-pool exchange `ex` (fact `f`) veto as an intervening share/grant through the window `end`? A grant
+ * strictly before the anchor (both seqs numbers) is a prior grant: an owner-tenant non-prober grant then vetoes only on
+ * the proof object (`sameObject`) or when `grantReachesProof` (the pre-anchor pool is run context, never proof). Prober /
+ * anonymous / third-tenant pre-anchor grants (self-redeem, join, accept) and seq-less exchanges always veto.
+ */
+export function windowGrantVetoes(
+  i: ScopeInput,
+  ex: OracleExchangeLike,
+  f: FactExchange,
+  w: { readonly anchor: OracleExchangeLike; readonly end: OracleExchangeLike },
+  owner: string,
+  sameObject: boolean,
+): boolean {
+  if (typeof ex.seq === 'number' && typeof w.end.seq === 'number' && ex.seq > w.end.seq)
+    return false
+  if (!isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
+  const a = w.anchor.seq,
+    p = i.probeExchange
+  if (typeof ex.seq !== 'number' || typeof a !== 'number' || ex.seq >= a || sameObject) return true
+  const fp = p.credentialFingerprint ?? null
+  if (
+    normStr(ex.actorTenant) !== normStr(owner) ||
+    normStr(ex.actorPersona) === normStr(p.actorPersona) ||
+    (fp !== null && ex.credentialFingerprint === fp)
+  )
+    return true
+  const pool = proofPool(i),
+    pre = (x: OracleExchangeLike): boolean => typeof x.seq === 'number' && x.seq < a
+  const run = [...(i.priorRunGrants ?? []), ...pool.filter(pre)]
+  return grantReachesProof(
+    ex,
+    f,
+    scopeCtx(
+      pool.filter(x => !pre(x)),
+      run,
+      owner,
+      p,
+    ),
+  )
+}
+
 /** R305-GRANT-01: a run-wide effective owner-tenant grant (not the prober's, not a proof copy) that reaches the proof vetoes `v`. */
 export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: object }>(
-  i: {
-    readonly priorRunGrants?: readonly OracleExchangeLike[]
-    readonly probeExchange: OracleExchangeLike
-  },
+  i: ScopeInput,
   v: V,
   owner: string | null,
   ev = {},
@@ -244,17 +331,8 @@ export function priorRunGrantVeto<V extends { confirmed: boolean; evidence: obje
   if (!v.confirmed) return v
   const { priorRunGrants: run = [], ...proof } = i,
     k = (x: OracleExchangeLike) => stableJson({ ...x, seq: 0 })
-  const ids = new Set(Object.values(proof).flat().map(k)),
-    proofExs = Object.values(proof).flat().filter(isExchangeLike)
-  const ctx: ScopeCtx = {
-    probeSegs: segsOf(i.probeExchange.path),
-    proofSide: sideOf(proofExs),
-    proberSide: proberSideOf(proofExs, run, owner, i.probeExchange),
-    run,
-    owner,
-    prober: normStr(i.probeExchange.actorPersona),
-    proberForeign: ![normStr(owner), ''].includes(normStr(i.probeExchange.actorTenant)),
-  }
+  const ids = new Set(Object.values(proof).flat().map(k))
+  const ctx = scopeCtx(proofPool(i), run, owner, i.probeExchange)
   const hit = run.find(ex => {
     if (
       ids.has(k(ex)) ||

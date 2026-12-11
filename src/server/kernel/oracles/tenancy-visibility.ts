@@ -676,6 +676,31 @@ export const isMethodOverridden = (
 /** R305-GRANT-02: share/publish/visibility segment (open grant, any recipient). */
 export const isOpenGrantSegment = (s: string): boolean =>
   SHARE_GRANT_SEG_A_RE.test(s) || SHARE_GRANT_SEG_C_RE.test(s) || PUBLISH_SEG_RE.test(s)
+/**
+ * W4-02: a bare REST read of a grant collection lists grants, it redeems none: the grant route is only the last, letters-only
+ * segment (no handle / id / version-free digit before it), no query / body / Set-Cookie, and a record-collection response.
+ */
+function isGrantListing(f: FactExchange, pathPart: string): boolean {
+  const segs = pathPart.split('/').filter(Boolean),
+    j = f.responseJson,
+    last = segs.length - 1
+  const recs = (a: unknown): boolean => Array.isArray(a) && a.every(isObj)
+  const vals = isObj(j) ? Object.values(j) : []
+  return (
+    f.transport === 'rest' &&
+    !/[?;%#\\]/.test(f.pathAndQuery) &&
+    !ambiguousTarget(pathPart) &&
+    !(f.requestBody ?? '').trim() &&
+    /^[A-Za-z]+$/.test(segs[last] ?? '') &&
+    segs.every(
+      (s, i) => i === last || /^v\d+$/.test(s) || !(/[\d@]/.test(s) || grantRouteSeg(s)),
+    ) &&
+    !Object.keys(f.responseHeaders ?? {}).some(h => h.toLowerCase() === 'set-cookie') &&
+    (recs(j) || (vals.filter(Array.isArray).length === 1 && vals.some(recs)))
+  )
+}
+const grantRouteSeg = (s: string): boolean =>
+  isShareSegment(s) || ACTION_SEG_RE.test(s) || PUBLISH_SEG_RE.test(s)
 /** BH4-02: succeeded state-changing grant. */
 export function isEffectiveGrant(fact: FactExchange, explicitFlag?: boolean): boolean {
   const gqlData =
@@ -691,6 +716,7 @@ export function isEffectiveGrant(fact: FactExchange, explicitFlag?: boolean): bo
   const safeRead =
     !overridden &&
     (isReplaySafeReadMethod(fact.method) || (fact.transport !== 'rest' && fact.isReadOperation))
+  if (safeRead && explicitFlag !== true && isGrantListing(fact, pathPart)) return false
   if (
     safeRead &&
     explicitFlag !== true &&
