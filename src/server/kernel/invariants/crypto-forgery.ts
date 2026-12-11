@@ -478,7 +478,7 @@ export function preProbeBaselineFingerprints(
   target: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
   fp: ReadbackStateFp = wholeStateFp,
-): { rbFp: string; baselines: Array<string | null> } | null {
+): { rbFp: string; baselines: Array<string | null>; lastTs: number } | null {
   const rbFp = fp(rb)
   const rbRoute = canonicalReadbackRouteKey(rb)
   if (!rbFp || !rbRoute) return null
@@ -491,6 +491,7 @@ export function preProbeBaselineFingerprints(
       ? rb.timestampMs
       : null
   const baselines: Array<string | null> = []
+  let lastTs = -Infinity
   for (const pre of entriesById.values()) {
     if (pre.exchangeId === rb.exchangeId || pre.exchangeId === target?.exchangeId) continue
     if (
@@ -506,9 +507,10 @@ export function preProbeBaselineFingerprints(
       normKey(guardActorOf(pre)) === rbActor
     ) {
       baselines.push(fp(pre))
+      lastTs = Math.max(lastTs, isFiniteTs(pre.timestampMs) ? pre.timestampMs : Infinity)
     }
   }
-  return { rbFp, baselines }
+  return { rbFp, baselines, lastTs }
 }
 /**
  * C1: `rb` brackets the probe with a host-observed persisted delta — a pre-probe same-route/method/actor baseline
@@ -526,7 +528,8 @@ export function hasBracketingBaselineDelta(
 /**
  * BH38 (sole readback-persistence predicate): `rb` proves `target` persisted only as a strictly later 2xx read bound
  * to `target` that brackets a pre-probe baseline delta (of `fp`'s state slice). Presence alone or an absent baseline
- * is no delta (fail closed).
+ * is no delta (fail closed). BH38-R9: `target` must be the sole 2xx write bound to `rb` from the last baseline through
+ * `rb` (an unordered one counts); another actor's legitimate write in that window owns the delta.
  */
 export function isBoundReadbackDelta(
   rb: HydratableEntry,
@@ -537,14 +540,25 @@ export function isBoundReadbackDelta(
   if (!target || rb.exchangeId === target.exchangeId || !isOk(rb.step.status)) return false
   const rTs = rb.timestampMs,
     tTs = target.timestampMs
-  return (
-    isFiniteTs(rTs) &&
-    isFiniteTs(tTs) &&
-    (rTs > tTs ||
-      (rTs === tTs && isFiniteTs(target.seq) && isFiniteTs(rb.seq) && target.seq < rb.seq)) &&
-    isReadbackBoundToTarget(rb, target) &&
-    hasBracketingBaselineDelta(rb, target, entriesById, fp)
+  if (
+    !isFiniteTs(rTs) ||
+    !isFiniteTs(tTs) ||
+    !(
+      rTs > tTs ||
+      (rTs === tTs && isFiniteTs(target.seq) && isFiniteTs(rb.seq) && target.seq < rb.seq)
+    ) ||
+    !isReadbackBoundToTarget(rb, target) ||
+    !hasBracketingBaselineDelta(rb, target, entriesById, fp)
   )
+    return false
+  const from = preProbeBaselineFingerprints(rb, target, entriesById, fp)?.lastTs ?? -Infinity
+  for (const w of entriesById.values()) {
+    if (w.exchangeId === rb.exchangeId || w.exchangeId === target.exchangeId) continue
+    if (!isOk(w.step.status) || stepReadsState(w.step)) continue
+    if (isFiniteTs(w.timestampMs) && (w.timestampMs < from || w.timestampMs > rTs)) continue
+    if (isReadbackBoundToTarget(rb, w)) return false
+  }
+  return true
 }
 
 /**

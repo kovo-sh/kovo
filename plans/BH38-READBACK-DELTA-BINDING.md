@@ -77,3 +77,11 @@
   confirms. Closing it needs applied-write evidence, e.g. a bracketed same-pair delta on the own record's
   single-record readback. That is new oracle-input plumbing (hydrator, SDK and prompt contract), or else a human
   sign-off as a residual.
+- Independent R3-05 review round 9: a secure batch plus the foreign tenant's own legitimate write of the same member
+  value between the baseline and the readback confirmed (the delta was real but not the batch's). `isBoundReadbackDelta`
+  now also requires the target to be the sole 2xx write bound to the readback (`isReadbackBoundToTarget`) from the last
+  pre-target baseline through the readback; a write with no finite timestamp counts (fail closed). Pin:
+  `bh38r-review9-batch-intervening-victim-write-fp` (confirms on the round-8 kernel, rejects now) plus a unit pin in
+  `tests/dual-tenant-batch-readback-persistence.test.ts`. The round-8 OPEN residual (an unobserved, non-transcript
+  change to exactly an ignored batch-written value) is unchanged and still needs human sign-off or applied-write
+  evidence.

@@ -171,6 +171,25 @@ test('clean twin: a bound, bracketed foreign-record delta after the batch still 
   assert.equal(res.confirmed, true, res.reason)
 })
 
+test('a foreign-tenant write bound to the readback inside the bracket window owns the delta (no persistence)', () => {
+  const victimWrite = (ts: number) =>
+    entry('bh38-vw', 'setup', 'PATCH', 200, FOREIGN, ts, {
+      actor: VICTIM,
+      requestJson: { label: 'rotated' },
+      json: changed.step.json,
+    })
+  for (const ts of [1_500, 2_500, 3_000]) {
+    const entries = [baseline, ctrl, batch, victimWrite(ts), changed]
+    assert.equal(persisted(entries), false, `victim write at ${ts}`)
+    assert.equal(evaluate(entries).confirmed, false)
+  }
+  // Before the last baseline the write is already reflected in it; an unrelated own-record write is not bound.
+  const ownWrite = entry('bh38-ow', 'setup', 'PATCH', 200, '/api/v1/secrets/sec_own_1', 2_500, {
+    requestJson: { label: 'rotated' },
+  })
+  assert.equal(persisted([victimWrite(400), baseline, ctrl, batch, ownWrite, changed]), true)
+})
+
 test('a slice naming another batch id below any fixed depth still yields no fingerprint (uncapped scan)', () => {
   let deep: unknown = 'sec_own_1'
   for (let i = 0; i < 40; i++) deep = { ref: deep }
