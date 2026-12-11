@@ -30,8 +30,10 @@ node scripts/kovo-dispatch.mjs --dag jobs.json [--hold] [--timeout-sec 5400] [--
 #   or {"title": "<wave title>", "jobs": [...]} (or --wave-title "<str>")
 
 # Dynamically append background coding/repair streams into an already-running --dag (<200ms sync, zero extra background task/wakeup):
-node scripts/kovo-dispatch.mjs --append latest --stream "$SLUG" --prompt-file "$BRIEF" [--no-auto-chain] [--dry-run]
-node scripts/kovo-dispatch.mjs --append latest --dag extra.json [--no-auto-chain] [--dry-run]
+node scripts/kovo-dispatch.mjs --append latest --stream "$SLUG" --prompt-file "$BRIEF" [--any-room] [--no-auto-chain] [--dry-run]
+node scripts/kovo-dispatch.mjs --append latest --dag extra.json [--any-room] [--no-auto-chain] [--dry-run]
+#   latest resolves only to the newest live --dag of the same repo and owner room (KOVO_ROOM_ID, then PINO_ROOM, else default);
+#   --any-room widens across rooms (and matches pre-room-scoping runs with no owner room); explicit --append <run-id> always works.
 #   --append-window-sec <sec> (default 1800 / 30m; 0 disables); errors: DAG_APPEND_CLOSED, DAG_APPEND_NOT_RUNNING.
 #   Omit NotificationTimeoutSeconds: 600 (or raise to match real timeout) on kovo-dispatch.mjs / run-babysitter.mjs calls.
 
