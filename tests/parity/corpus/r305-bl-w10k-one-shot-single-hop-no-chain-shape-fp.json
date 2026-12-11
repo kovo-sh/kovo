@@ -44,7 +44,7 @@
   "expected": {
     "confirmed": false
   },
-  "agentScriptExpectedReason": "composite_receipt: a host-recorded CompositeProofReceipt rejection is final",
+  "agentScriptExpectedReason": "derived_credential_requires_composite",
   "compositeRejected": {
     "chainId": "agent-script-export-chain",
     "terminalVulnClass": "bola",

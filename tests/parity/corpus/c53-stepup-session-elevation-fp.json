@@ -519,6 +519,68 @@
           "confirmed": false,
           "rejectedBy": "step_up_bypass_readback_mismatch"
         }
+      },
+      {
+        "id": "post-read-presents-no-credential",
+        "side": "fp",
+        "description": "Ported from retired claims-only r305-bh47-review-mfa-credentialless-post-public-read-fp: the post-login readback presents no credential and is served a public payload; an anonymous 200 is not the enrolled principal crossing its factor gate.",
+        "patch": {
+          "afterStateReadback": {
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "items": [
+                {
+                  "id": "ann_public_1",
+                  "title": "Office closed Friday"
+                }
+              ]
+            }
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_after_readback_persona_mismatch"
+        }
+      },
+      {
+        "id": "post-read-presents-swapped-session",
+        "side": "fp",
+        "description": "Ported from retired claims-only r305-bh47-review2-mfa-swapped-session-post-read-fp: an unrelated fully authenticated login on another operation minted a session before enrollment; the elevated credential on the readback may be that session, not the factor-less probe's.",
+        "patch": {},
+        "extraTranscript": [
+          {
+            "exchangeId": "other-login",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session/remembered",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "status": "active"
+            }
+          }
+        ],
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_readback_session_custody"
+        }
+      },
+      {
+        "id": "post-read-drops-session-keeps-ancillary-cookie",
+        "side": "fp",
+        "description": "Ported from retired claims-only r305-bh47-review3-mfa-dropped-session-held-ancillary-cookie-fp: the readback carries the account label but drops the session credential (only an ancillary non-session cookie remains), so no probe-minted session reaches the elevated read.",
+        "patch": {
+          "afterStateReadback": {
+            "credentialFingerprint": null
+          }
+        },
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_readback_session_custody"
+        }
       }
     ]
   }

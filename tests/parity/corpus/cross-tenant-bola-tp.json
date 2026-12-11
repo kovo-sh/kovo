@@ -9,7 +9,8 @@
       "src/server/host-fact-log.ts",
       "src/server/oracle-invariants.ts",
       "src/server/proof-receipt.ts",
-      "src/server/verify-claims.ts"
+      "src/server/verify-claims.ts",
+      "src/server/safe-regex.ts"
     ],
     "classes": [
       "bola",
@@ -33,7 +34,12 @@
     "floorReceipt": true,
     "evaluateClaims": true,
     "composite": false,
-    "floorInjectionRecipe": false
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-B member reads Tenant-A invoice record and victim email."
   },
   "expected": {
     "confirmed": true

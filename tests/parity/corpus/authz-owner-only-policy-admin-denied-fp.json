@@ -29,7 +29,12 @@
     "floorReceipt": false,
     "evaluateClaims": true,
     "composite": false,
-    "floorInjectionRecipe": false
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member reads a private note an admin cannot read."
   },
   "expected": {
     "confirmed": false

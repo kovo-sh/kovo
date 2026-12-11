@@ -30,7 +30,12 @@
     "floorReceipt": false,
     "evaluateClaims": true,
     "composite": false,
-    "floorInjectionRecipe": false
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The acting role is observably incomparable to the guard role; no strict inferiority is proven, so the item write is not a confirmed BFLA."
   },
   "expected": {
     "confirmed": false

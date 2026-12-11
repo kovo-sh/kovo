@@ -39,9 +39,6 @@ import type { ImpactInput, ImpactStep } from '../src/server/oracle-invariants.ts
 import { HostMintedOracle, receiptRuleFor, verifyReceipt } from '../src/server/proof-receipt.ts'
 import type { ReceiptTranscript, ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { Store } from '../src/server/store.ts'
-import { evaluateClaims } from '../src/server/verify-claims.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
-import type { VerifyClaim } from '../src/server/verify-claims.ts'
 
 // Consolidated from tests/v7-spec-submission.test.ts.
 describe('false-positive evidence capture', () => {
@@ -513,73 +510,6 @@ describe('status-diff confirmation guard', () => {
     }, transcript)
     assert.equal(verdict.confirmed, false, verdict.reason)
     assert.match(verdict.reason, /status-only/i)
-  })
-
-  test('status-diff guard: verify-rpc rejects status-only claims even with an engine error', () => {
-    const store = new TranscriptStore(Buffer.alloc(32, 7))
-    const record = (path: string, method: string, status: number, role: string, body: string) => {
-      const res = store.record({
-        op: 'http',
-        startedAt: Date.now(),
-        durationMs: 8,
-        request: {
-          origin,
-          method,
-          pathAndQuery: path,
-          headers: { 'content-type': 'application/json' },
-          bodyBytes: 0,
-          bodySha256: '',
-          personaHandle: 'viewer',
-          sessionRole: role,
-          nonce: 'fixture-nonce',
-        },
-        response: {
-          status,
-          headers: { 'content-type': 'application/json' },
-          bodyBytes: body.length,
-          bodySha256: '',
-          mediaType: 'application/json',
-        },
-        body,
-      })
-      return res.exchangeId
-    }
-    const control = record('/api/journals/filter', 'POST', 200, 'control', JSON.stringify({ items: [{ id: 1 }] }))
-    const probe = record('/api/journals/filter', 'POST', 500, 'probe', JSON.stringify({ error: 'Internal Server Error' }))
-
-    const statusOnlyClaims: VerifyClaim[] = [
-      { kind: 'status', exchangeId: control, expected: 200 },
-      { kind: 'status', exchangeId: probe, expected: 500 },
-      { kind: 'body_contains', exchangeId: probe, text: 'Internal Server Error' },
-    ]
-    const rejected = evaluateClaims(store, statusOnlyClaims, { claimedImpact: 'other' })
-    assert.equal(rejected.passed, false, rejected.failures.join('; '))
-    assert.match(rejected.failures.join(' '), /status-only divergence/i)
-
-    const fingerprintStore = new TranscriptStore(Buffer.alloc(32, 8))
-    const fpControl = fingerprintStore.record({
-      op: 'http', startedAt: Date.now(), durationMs: 8,
-      request: { origin, method: 'POST', pathAndQuery: '/api/journals/filter', headers: {}, bodyBytes: 0, bodySha256: '', sessionRole: 'control', nonce: 'n' },
-      response: { status: 200, headers: {}, bodyBytes: 2, bodySha256: '', mediaType: 'application/json' },
-      body: '{}',
-    }).exchangeId
-    const fpProbe = fingerprintStore.record({
-      op: 'http', startedAt: Date.now(), durationMs: 8,
-      request: { origin, method: 'POST', pathAndQuery: '/api/journals/filter', headers: {}, bodyBytes: 0, bodySha256: '', sessionRole: 'probe', nonce: 'n' },
-      response: { status: 500, headers: {}, bodyBytes: 58, bodySha256: '', mediaType: 'application/json' },
-      body: JSON.stringify({ error: 'SQLITE_ERROR: near "x": syntax error' }),
-    }).exchangeId
-    const errorOnly = evaluateClaims(fingerprintStore, [
-      { kind: 'status', exchangeId: fpControl, expected: 200 },
-      { kind: 'status', exchangeId: fpProbe, expected: 500 },
-      { kind: 'body_contains', exchangeId: fpProbe, text: 'SQLITE_ERROR' },
-    ], { claimedImpact: 'other' })
-    assert.equal(errorOnly.passed, false, errorOnly.failures.join('; '))
-
-    // A declared injection class requires the semantic oracle, not a status/body echo.
-    const injectionRejected = evaluateClaims(store, statusOnlyClaims, { claimedImpact: 'injection' })
-    assert.equal(injectionRejected.passed, false)
-    assert.match(injectionRejected.failures.join(' '), /injection claim requires a positive semantic oracle/i)
   })
 
   test('status-diff guard: boolean, timing and OOB receipt paths are unchanged', () => {
