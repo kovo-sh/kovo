@@ -76,14 +76,19 @@ test('unknown or unissued readback/IMDS paths return 404 and no secret', async t
 test('air-gapped IMDS responder serves per-run synthetic credentials and records an imds_hit', async t => {
   const { broker, base } = await startBroker(t)
   const target = broker.getImdsMetadataTarget('run-imds-a')
-  assert.ok(target, 'loopback listener without a public base serves the metadata tree')
+  assert.ok(target, 'dedicated internal listener (no public base) serves the metadata tree')
+  const imdsBase = broker.imdsBaseUrl()
+  assert.ok(
+    imdsBase && imdsBase !== base,
+    'metadata lives on its own internal port, never the external one',
+  )
   assert.equal(
     broker.getImdsMetadataTarget('run-imds-a')?.token,
     target.token,
     'one target per run',
   )
   assert.match(target.imdsCanaryToken, /^kovo-imds-[a-f0-9]{32}$/)
-  assert.ok(target.credentialsUrl.startsWith(`${base}/i/${target.token}/latest/`))
+  assert.ok(target.credentialsUrl.startsWith(`${imdsBase}/i/${target.token}/latest/`))
 
   const v2 = await get(`${target.metadataBaseUrl}/latest/api/token`, { method: 'PUT' })
   assert.equal(v2.status, 200)
@@ -104,16 +109,19 @@ test('air-gapped IMDS responder serves per-run synthetic credentials and records
   const imdsHit = broker.checkCanary(target.token).hits.find(hit => hit.receiptKind === 'imds_hit')
   assert.equal(imdsHit?.imdsCanaryTokenSha256, sha256(target.imdsCanaryToken))
 
-  // Bare `/latest/...` resolves only while exactly one IMDS target is active.
-  const bare = await get(`${base}/latest/meta-data/iam/security-credentials/${target.roleName}`)
+  // Bare `/latest/...` resolves (internal port only) while exactly one IMDS target is active.
+  const barePath = `/latest/meta-data/iam/security-credentials/${target.roleName}`
+  assert.equal(
+    (await get(`${base}${barePath}`)).status,
+    404,
+    'external listener never serves bare IMDS',
+  )
+  const bare = await get(`${imdsBase}${barePath}`)
   assert.equal(JSON.parse(bare.text).Token, target.imdsCanaryToken)
   const other = broker.getImdsMetadataTarget('run-imds-b')
   assert.ok(other)
   assert.notEqual(other.imdsCanaryToken, target.imdsCanaryToken)
-  assert.equal(
-    (await get(`${base}/latest/meta-data/iam/security-credentials/${target.roleName}`)).status,
-    404,
-  )
+  assert.equal((await get(`${imdsBase}${barePath}`)).status, 404)
   assert.equal(JSON.parse((await get(other.credentialsUrl)).text).Token, other.imdsCanaryToken)
   assert.equal((await get(`${target.metadataBaseUrl}/latest/unknown`)).status, 404)
 })
