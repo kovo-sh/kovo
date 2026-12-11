@@ -26,7 +26,6 @@ import {
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import {
   LinuxWorkerBackend,
-  buildWarmPoolPolicy,
   type DockerRunner,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 
@@ -207,8 +206,8 @@ test('R4-H-8: overlapping concurrent policies and host re-sync never mount Run A
 
   const runA = `run-a-${randomUUID().slice(0, 8)}`
   const runB = `run-b-${randomUUID().slice(0, 8)}`
-  const policyA = buildWarmPoolPolicy({ runId: runA, reposDir, mountedRepos: ['/repos/acme/app'], image: 'kovo-worker:v4' })
-  const policyB = buildWarmPoolPolicy({ runId: runB, reposDir, mountedRepos: ['/repos/acme/app'], image: 'kovo-worker:v4' })
+  const policyA = `${runA}:mounts1`
+  const policyB = `${runB}:mounts1`
 
   // 1. Run A installs warm policy and stages VULNERABLE_V1 snapshot.
   backend.setWarmPoolPolicy(policyA, { reposDir })
@@ -311,7 +310,7 @@ test('R4-H-8: omitted runId and warmPoolPolicy fail closed by staging a private 
   t.after(() => backend.close())
 
   const runA = `run-a-${randomUUID().slice(0, 8)}`
-  const policyA = buildWarmPoolPolicy({ runId: runA, reposDir, mountedRepos: ['/repos/acme/app'], image: 'kovo-worker:v4' })
+  const policyA = `${runA}:mounts1`
   backend.setWarmPoolPolicy(policyA, { reposDir })
   await waitFor(() => backend.getWarmPoolStats(policyA)?.idle === 1, 'Run A warm pool ready')
   const runAContainer = docker.created[0]!.name

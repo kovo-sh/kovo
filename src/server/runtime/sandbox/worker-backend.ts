@@ -4,7 +4,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn, spawnSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
@@ -32,7 +32,7 @@ import { liveStagedScratchDirRegistry } from '../../core/scratch/live-staged-scr
 import {
   DEFAULT_FOREIGN_OWNER_TTL_MS, DEFAULT_STALE_CREATED_MS, WORKER_OWNER_PID_LABEL, WORKER_OWNER_PID_NS_LABEL, WORKER_OWNER_START_TIME_LABEL,
   WORKER_POOL_INSTANCE_LABEL, assignmentNamespace, cellNamespace, createdAtNamespace, maxDockerStderrBytes, runNamespace, sessionNamespace,
-  normalizeReposDirKey, warmNamespace, workerNamespace, workerOptionsSignature,
+  warmNamespace, workerNamespace, workerOptionsSignature,
   type AstVerifyRequest, type AstVerifyResult, type ContainerArgsInput, type DockerRunner,
   type DoodScratchConfig, type OfflineScriptRequest, type OfflineScriptResult, type PreparedReadableMount, type PreparedReposMount,
   type InstalledLiveExitHooks, type LiveExitHookOptions, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult,
@@ -452,35 +452,6 @@ export function warmPoolCapacity(env: NodeJS.ProcessEnv = process.env): number {
   const raw = Number(env.KOVO_WARM_SLOTS)
   if (!Number.isFinite(raw) || raw <= 0) return 1
   return Math.max(1, Math.min(MAX_WARM_POOL_CAPACITY, Math.floor(raw)))
-}
-
-/**
- * Build a deterministic warm-pool isolation key strictly from container-visible state
- * (`runId`, normalized read-only `reposDir`, sorted `mountedRepos`, and container `image`).
- *
- * Host-only persona credential refresh generations MUST NEVER be hashed here: Docker worker
- * containers run `--network none` and never hold persona secrets, so credential auto-refresh
- * on the host must not tear down idle warm containers or re-stage `/repos`.
- */
-export function buildWarmPoolPolicy(input: {
-  runId: string
-  reposDir?: string
-  mountedRepos?: readonly string[]
-  image?: string
-}): string {
-  const cleanRunId = input.runId.trim()
-  const normalizedReposDir = normalizeReposDirKey(input.reposDir) ?? ''
-  const normalizedRepos = [...new Set((input.mountedRepos ?? []).map(r => r.trim()).filter(Boolean))].sort()
-  const normalizedImage = input.image?.trim() ?? ''
-  const mountHash = createHash('sha256')
-    .update(normalizedReposDir)
-    .update('\0')
-    .update(normalizedRepos.join('\n'))
-    .update('\0')
-    .update(normalizedImage)
-    .digest('hex')
-    .slice(0, 12)
-  return `${cleanRunId}:${mountHash}`
 }
 
 /**

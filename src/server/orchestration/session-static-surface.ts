@@ -192,7 +192,6 @@ function labProvisioningCounts(runId: string): Record<string, number> {
   if (!lab) return {}
   return {
     labPersonas: lab.personas,
-    labPlanCoverage: lab.planCoverage,
     labTenants: lab.tenants,
     labCrossTenantPairs: lab.crossTenantPairs,
     labIntraTenantRolePairs: lab.intraTenantRolePairs,
