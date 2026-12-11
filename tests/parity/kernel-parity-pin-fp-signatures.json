@@ -64,9 +64,7 @@
     "v10-kern-same-tenant-owner-bola-fp",
     "w4p3-tenant-authority-neon-fp"
   ],
-  "attacker_provenance/actor_continuity": [
-    "kpv2-actor-swap-value-binding-fp"
-  ],
+  "attacker_provenance/actor_continuity": ["kpv2-actor-swap-value-binding-fp"],
   "attacker_provenance/privileged_victim_tenant_actor": [
     "dual-member-privileged-upstream-mutator-self-tenant-fp",
     "k1-dual-member-csv-self-tenant-neon-fp"
@@ -77,9 +75,7 @@
     "r3-01e-auth-bypass-patched-fp",
     "r3-01e-claude-bypass-review-fp"
   ],
-  "claims/boundary+header+impact+jsonpath": [
-    "mk-c5k-verify-claims-dup-header-proto-jsonpath-fp"
-  ],
+  "claims/boundary+header+impact+jsonpath": ["mk-c5k-verify-claims-dup-header-proto-jsonpath-fp"],
   "claims/boundary+impact": [
     "anon-control-authz-fp",
     "arch-w4a1-floor-replay-demotion-fp",
@@ -234,6 +230,7 @@
     "bh47-repeated-transition-parent-route-refusal-fp",
     "boolean-integer-coercion-fp",
     "c-bind-2a-review11-mass-assignment-sibling-user-readback-fp",
+    "c-bind-2a-review18-mass-assignment-fresh-row-own-feed-fp",
     "c51-r305-post-checkout-plan-self-upgrade-direct-tamper-fp",
     "c51-r305b-ok-status-engine-noise-body-contains-fp",
     "c8-fp-repeated-transition-400-divergent-body-not-refusal",
@@ -291,9 +288,7 @@
     "v10-trpc-envelope-batch-slot-swap-fp",
     "v8-m2-r4-kernel-claude-bypass-fp"
   ],
-  "dag_topology/multi_hop_chain_incomplete": [
-    "wbcp-single-hop-undeclared-export-hop-fp"
-  ],
+  "dag_topology/multi_hop_chain_incomplete": ["wbcp-single-hop-undeclared-export-hop-fp"],
   "edge_binding/-": [
     "c53-k5-graphql-ws-fp",
     "c53-k5-review-graphql-ws-foreign-id-frame-fp",
@@ -302,21 +297,13 @@
     "r305-bh31-ws-graphql-distinct-subscription-fp",
     "r305-c51-ws-compound-frame-type-dead-session-control-fp"
   ],
-  "field_scope_rls/anon_public_veto": [
-    "k2a-field-scope-rls-anon-veto-fp"
-  ],
-  "field_scope_rls/canary_echo": [
-    "k2a-field-scope-rls-opus-bypass-fp"
-  ],
+  "field_scope_rls/anon_public_veto": ["k2a-field-scope-rls-anon-veto-fp"],
+  "field_scope_rls/canary_echo": ["k2a-field-scope-rls-opus-bypass-fp"],
   "field_scope_rls/intervening_grant": [
     "r305-c-bind-2f-review-field-scope-5xx-share-mask-window-fp"
   ],
-  "field_scope_rls/witness_session_unbound": [
-    "k2a-field-scope-rls-r305-cross-origin-mask-fp"
-  ],
-  "field_scope_rls/witness_no_canary": [
-    "v11-k2a-field-scope-typename-mismatch-fp"
-  ],
+  "field_scope_rls/witness_session_unbound": ["k2a-field-scope-rls-r305-cross-origin-mask-fp"],
+  "field_scope_rls/witness_no_canary": ["v11-k2a-field-scope-typename-mismatch-fp"],
   "intra_tenant_rbac_bfla/after_read_patch_not_benign": [
     "v10-intra-tenant-rbac-r305-blk-p1-priv-alias-readback-patch-fp",
     "v10-kern-enum-role-header-value-patch-fp",
@@ -325,30 +312,22 @@
   "intra_tenant_rbac_bfla/capability_unlock_credential_mismatch": [
     "v10-kern-cap-unlock-401-credential-mismatch-fp"
   ],
-  "intra_tenant_rbac_bfla/capability_unlock_effect_unbound": [
-    "c10-fp-rbac-unrelated-route-unlock"
-  ],
+  "intra_tenant_rbac_bfla/capability_unlock_effect_unbound": ["c10-fp-rbac-unrelated-route-unlock"],
   "intra_tenant_rbac_bfla/cross_tenant_denial_not_role_premise": [
     "v10-intra-tenant-rbac-cross-tenant-only-fp"
   ],
-  "intra_tenant_rbac_bfla/enum_role_not_escalated": [
-    "v10-kern-enum-role-no-escalation-fp"
-  ],
+  "intra_tenant_rbac_bfla/enum_role_not_escalated": ["v10-kern-enum-role-no-escalation-fp"],
   "intra_tenant_rbac_bfla/graphql_null_delete_unproven": [
     "v10-w7-org-delete-graphql-error-null-fp",
     "bh53-r2-gql-nested-subject-sibling-readback-fp",
     "bh53-r2-gql-variable-mention-sibling-readback-fp",
     "bh53-r3-gql-cross-type-id-readback-fp"
   ],
-  "intra_tenant_rbac_bfla/intervening_role_mutation": [
-    "mk-c4a-rbac-303-intervening-delete-fp"
-  ],
+  "intra_tenant_rbac_bfla/intervening_role_mutation": ["mk-c4a-rbac-303-intervening-delete-fp"],
   "intra_tenant_rbac_bfla/intervening_share_or_grant": [
     "r305-review-rbac-prober-member-promotion-fp"
   ],
-  "intra_tenant_rbac_bfla/invalid_actor_attribution": [
-    "c10-fp-rbac-placeholder-probe-role"
-  ],
+  "intra_tenant_rbac_bfla/invalid_actor_attribution": ["c10-fp-rbac-placeholder-probe-role"],
   "intra_tenant_rbac_bfla/invalid_privileged_control": [
     "k3-capability-lattice-self-leave-fp",
     "v10-intra-tenant-rbac-graphql-create-marker-swap-control-errors-fp",
@@ -364,9 +343,7 @@
     "v10-intra-tenant-rbac-cbind2-anon-control-repeated-operation-key-fp",
     "v10-intra-tenant-rbac-graphql-create-marker-swap-marker-reuse-fp"
   ],
-  "intra_tenant_rbac_bfla/missing_principal_role": [
-    "c10-fp-rbac-missing-principal-role"
-  ],
+  "intra_tenant_rbac_bfla/missing_principal_role": ["c10-fp-rbac-missing-principal-role"],
   "intra_tenant_rbac_bfla/missing_role_restriction_premise": [
     "v10-intra-tenant-rbac-missing-premise-fp"
   ],
@@ -378,9 +355,7 @@
   "intra_tenant_rbac_bfla/privileged_control_not_before_readback": [
     "v10-intra-tenant-rbac-opus-bypass-r3-privileged-control-between-readbacks-fp"
   ],
-  "intra_tenant_rbac_bfla/public_operation_veto": [
-    "c10-fp-rbac-unauthenticated-endpoint"
-  ],
+  "intra_tenant_rbac_bfla/public_operation_veto": ["c10-fp-rbac-unauthenticated-endpoint"],
   "intra_tenant_rbac_bfla/readback_operation_mismatch": [
     "v10-kern-enum-role-shared-account-id-subject-fp",
     "v10-w7-enum-selfpatch-wrong-subject-id-fp"
@@ -743,15 +718,11 @@
     "mk-c2-job-stub-replay-fp",
     "r305-bl-w10k-one-shot-single-hop-no-chain-shape-fp"
   ],
-  "schema/-": [
-    "w4a2-verify-demotion-neon-fp"
-  ],
+  "schema/-": ["w4a2-verify-demotion-neon-fp"],
   "tenancy_canary/after_readback_persona_mismatch": [
     "v10-tenancy-canary-opus-bypass-r3-after-readback-persona-mismatch-fp"
   ],
-  "tenancy_canary/attacker_already_entitled": [
-    "c10-fp-tenancy-review-bypass"
-  ],
+  "tenancy_canary/attacker_already_entitled": ["c10-fp-tenancy-review-bypass"],
   "tenancy_canary/baseline_object_belongs_to_attacker": [
     "v10-tenancy-canary-r305-sfk-proto-key-attacker-marker-fp"
   ],
@@ -862,9 +833,7 @@
     "v10-tenancy-canary-r305-cbind2-json-only-denied-control-other-operation-fp",
     "v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp"
   ],
-  "tenancy_canary/probe_not_ok_or_empty_data": [
-    "v10-tenancy-canary-denied-graphql-error-fp"
-  ],
+  "tenancy_canary/probe_not_ok_or_empty_data": ["v10-tenancy-canary-denied-graphql-error-fp"],
   "tenancy_canary/probe_target_object_mismatch": [
     "k1-fuzz-ambiguous-target-opus-bypass-fp",
     "v10-tenancy-canary-k1-fuzz-fragment-request-target-fp",
@@ -1198,9 +1167,7 @@
     "bh46-r305e-ctc-opaque-bodies-name-other-object-fp",
     "bh46-r305c-dup-key-control-leaves-under-other-path-fp"
   ],
-  "terminal_impact/v8_oracle_temporal_revocation": [
-    "r305-34-temporal-uuid-same-template-fp"
-  ],
+  "terminal_impact/v8_oracle_temporal_revocation": ["r305-34-temporal-uuid-same-template-fp"],
   "transcript_integrity/-": [
     "arch-w2d-exec-verify-origin-demotion-fp",
     "arch-w4a2-verify-demotion-fp",
@@ -1211,9 +1178,7 @@
     "bh43-tenancy-write-child-create-subtree-canary-fp",
     "bh43-r305-tenancy-write-child-id-collision-fp"
   ],
-  "claims/confirmation": [
-    "r305-k3-prose-only-sqli-search-miss-body-diff-fp"
-  ],
+  "claims/confirmation": ["r305-k3-prose-only-sqli-search-miss-body-diff-fp"],
   "intra_tenant_rbac_bfla/missing_readback_field": [
     "bh53-rbac-delete-sibling-readback-fp",
     "bh53-review-slug-leaf-sibling-readback-fp",
@@ -1221,9 +1186,7 @@
     "bh53-review-query-mention-sibling-readback-fp",
     "bh53-r2-case-folded-sibling-id-readback-fp"
   ],
-  "proof_receipt/webhook:oracle_disagreement": [
-    "bh48-webhook-control-only-query-param-fp"
-  ],
+  "proof_receipt/webhook:oracle_disagreement": ["bh48-webhook-control-only-query-param-fp"],
   "tenancy_canary/readback_operation_mismatch": [
     "bh49-fp-tenancy-delete-readback-selector-header-swap",
     "bh49-review-fp-tenancy-delete-readback-cookie-selector-swap",
