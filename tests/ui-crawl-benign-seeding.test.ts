@@ -27,6 +27,7 @@ import type {
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { sessionDestructiveLogoutDenial } from '../src/server/boundary/transport/session-destructive-path.ts'
+import { SHARED_SESSION_END_CUSTODY } from '../src/server/boundary/transport/session-end-carriers.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
 import { getRunCanaryRegistry } from '../src/server/engine/entity-factory.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
@@ -74,13 +75,30 @@ describe('safe_interactive WireTap classifier aborts destructive requests', () =
 
 describe('authenticated logout admission guard', () => {
   test('persona hitting /logout without opt-in is denied; opt-in, anon, and non-logout paths are not', () => {
-    const denial = sessionDestructiveLogoutDenial({ personaHandle: 'owner' }, '/logout')
+    const denial = sessionDestructiveLogoutDenial(
+      { personaHandle: 'owner' },
+      '/logout',
+      SHARED_SESSION_END_CUSTODY,
+    )
     assert.equal(denial?.matchedRule, 'session_guard:authenticated_logout')
-    assert.ok(sessionDestructiveLogoutDenial({ personaHandle: 'owner' }, '/account/log%6Fut'))
+    assert.ok(
+      sessionDestructiveLogoutDenial(
+        { personaHandle: 'owner' },
+        '/account/log%6Fut',
+        SHARED_SESSION_END_CUSTODY,
+      ),
+    )
     const optIn = { personaHandle: 'owner', allowSessionDestructive: true }
-    assert.equal(sessionDestructiveLogoutDenial(optIn, '/logout'), null)
-    assert.equal(sessionDestructiveLogoutDenial({}, '/logout'), null)
-    assert.equal(sessionDestructiveLogoutDenial({ personaHandle: 'owner' }, '/settings'), null)
+    assert.equal(sessionDestructiveLogoutDenial(optIn, '/logout', SHARED_SESSION_END_CUSTODY), null)
+    assert.equal(sessionDestructiveLogoutDenial({}, '/logout', SHARED_SESSION_END_CUSTODY), null)
+    assert.equal(
+      sessionDestructiveLogoutDenial(
+        { personaHandle: 'owner' },
+        '/settings',
+        SHARED_SESSION_END_CUSTODY,
+      ),
+      null,
+    )
   })
 })
 

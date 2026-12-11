@@ -26,6 +26,7 @@ import {
   personaAuthHealthFeed,
 } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { sessionDestructiveLogoutDenial } from '../src/server/boundary/transport/session-destructive-path.ts'
+import { SHARED_SESSION_END_CUSTODY } from '../src/server/boundary/transport/session-end-carriers.ts'
 import { bindPersonaAuthNotes } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
@@ -142,18 +143,33 @@ test('shield: unopted shared-persona self-credential rotation is denied before t
     const rule = sessionDestructiveLogoutDenial(
       { personaHandle: 'member', method: 'POST' },
       '/api/current-user/reset-token/',
+      SHARED_SESSION_END_CUSTODY,
     )
     assert.equal(rule?.matchedRule, 'session_guard:self_credential_rotation')
     assert.equal(
       sessionDestructiveLogoutDenial(
         { personaHandle: 'member', method: 'GET' },
         '/api/current-user/reset-token/',
+        SHARED_SESSION_END_CUSTODY,
       ),
       null,
     )
     const optIn = { personaHandle: 'member', method: 'POST', allowSessionDestructive: true }
-    assert.equal(sessionDestructiveLogoutDenial(optIn, '/api/current-user/reset-token/'), null)
-    assert.ok(sessionDestructiveLogoutDenial({ personaHandle: 'member', method: 'GET' }, '/logout'))
+    assert.equal(
+      sessionDestructiveLogoutDenial(
+        optIn,
+        '/api/current-user/reset-token/',
+        SHARED_SESSION_END_CUSTODY,
+      ),
+      null,
+    )
+    assert.ok(
+      sessionDestructiveLogoutDenial(
+        { personaHandle: 'member', method: 'GET' },
+        '/logout',
+        SHARED_SESSION_END_CUSTODY,
+      ),
+    )
   } finally {
     t.dispose()
   }
