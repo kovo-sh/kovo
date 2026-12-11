@@ -102,7 +102,7 @@ export function openRoundSandbox(
   const http = (...args: unknown[]) =>
     callGate(async () => {
       const call = normalize(...args)
-      assertNoStringifiedPathSegment(call.req.url)
+      assertNoStringifiedPathSegment(call.req.url, state.exchanges)
       // Inside a `kovo.storedCompute` phase: the phase's role tag wins and the exchange is recorded on the phase.
       const phase = activeStoredComputePhase()
       const req = phase?.role ? { ...call.req, role: phase.role } : call.req

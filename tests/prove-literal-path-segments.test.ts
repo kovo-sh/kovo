@@ -1,7 +1,7 @@
 /**
  * Prove literal path segments: interpolated `undefined` / `null` / `NaN` whole path segments fail fast as
  * `sandbox_api_misuse` before the wire (query values, partial segments, other casings and percent-encoded probes
- * stay allowed), and the worker's kernel-reject streak keys on the attempt's `pathTemplate` too.
+ * stay allowed; an earlier non-2xx hop defers to the settlement's upstream attribution), and the worker's kernel-reject streak keys on the attempt's `pathTemplate` too.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -12,6 +12,8 @@ import {
   JS_STRINGIFIED_SEGMENTS,
   stringifiedNullishSegmentOf,
 } from '../src/server/verify/coding-prove/prove-url-literal-segments.ts'
+
+const OK: readonly { status: number }[] = [{ status: 201 }, { status: 200 }]
 
 describe('prove literal path segments', () => {
   it('flags exact stringified nullish path segments', () => {
@@ -24,7 +26,7 @@ describe('prove literal path segments', () => {
     ]
     for (const [url, segment] of rejected) {
       assert.equal(stringifiedNullishSegmentOf(url), segment, url)
-      assert.throws(() => assertNoStringifiedPathSegment(url), ProveSandboxApiMisuseError, url)
+      assert.throws(() => assertNoStringifiedPathSegment(url, OK), ProveSandboxApiMisuseError, url)
     }
   })
 
@@ -41,13 +43,13 @@ describe('prove literal path segments', () => {
     ]
     for (const url of allowed) {
       assert.equal(stringifiedNullishSegmentOf(url), null, url)
-      assert.doesNotThrow(() => assertNoStringifiedPathSegment(url), url)
+      assert.doesNotThrow(() => assertNoStringifiedPathSegment(url, []), url)
     }
   })
 
   it('throws a sandbox_api_misuse error carrying the percent-encoding hint', () => {
     try {
-      assertNoStringifiedPathSegment('/links/null/edit')
+      assertNoStringifiedPathSegment('/links/null/edit', [])
       assert.fail('expected a throw')
     } catch (err) {
       assert.ok(err instanceof ProveSandboxApiMisuseError)
@@ -56,6 +58,22 @@ describe('prove literal path segments', () => {
       assert.match(err.message, /`null` segment/)
       assert.match(err.message, /%6Eull/)
     }
+  })
+
+  it('defers to the settlement when an earlier hop of the round answered non-2xx', () => {
+    // A 503 victim setup leaves `created.id` unset: the setup failure (glue) owns the diagnosis, not script misuse.
+    for (const status of [503, 404, 302, 101]) {
+      const prior = [{ status: 200 }, { status }]
+      assert.doesNotThrow(
+        () => assertNoStringifiedPathSegment('/api/notes/undefined', prior),
+        String(status),
+      )
+    }
+    assert.throws(
+      () =>
+        assertNoStringifiedPathSegment('/api/notes/undefined', [{ status: 204 }, { status: 299 }]),
+      ProveSandboxApiMisuseError,
+    )
   })
 
   it('keys the reject streak on pathTemplate and omits it when absent', () => {
