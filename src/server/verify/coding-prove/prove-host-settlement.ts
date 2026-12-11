@@ -93,6 +93,7 @@ import {
 import { mintMathChallenge } from './prove-host-mints.ts'
 import { replayFreshSecondPair, untriedBooleanStyleReplays } from './prove-query-diff-replays.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
+import { noteQuietWindowRace } from './prove-quiet-window.ts'
 
 /** The kernel class domains of the compute-expr / query-differential settlements (exhaustive over the kernel types). */
 const COMPUTE_EXPR_CLASSES = { ssti: true, cmdi: true, code_eval: true } as const satisfies Record<
@@ -370,6 +371,7 @@ function quiesceWindowOf(
   const members = window.filter((e): e is RecordedRoundExchange => e !== undefined)
   const quiesce = proveOriginQuiesceWindow(core.evidence, state.exchanges, members)
   const reject = quiesceWindowReject(quiesce, mode)
+  noteQuietWindowRace(core, state.session, reject)
   core.onCounter?.(
     quiesce.kind === 'single_worker_transcript'
       ? 'coding_prove.quiesce.single_worker_transcript'
