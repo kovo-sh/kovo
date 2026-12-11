@@ -419,7 +419,7 @@ export function evaluateAuthorityTwinMassAssign(
   if (order.some((s, i) => i > 0 && s <= order[i - 1]!)) return fail('ordering')
   const ev = { probe: probe.exchangeId, after: after.exchangeId, cls: input.vulnClass }
   const ma = input.vulnClass === 'mass_assignment'
-  const gap = H.probeBodyGap(probe.requestJson, wp, value, !ma)
+  const gap = H.probeBodyGap(probe, wp, value, !ma)
   if (gap) return fail(gap, ev)
   const benignBody = benign.requestJson
   if (!readEquals(benignBody, bp, input.benignValue)) return fail('benign_missing_field', ev)
