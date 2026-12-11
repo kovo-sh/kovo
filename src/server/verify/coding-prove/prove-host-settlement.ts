@@ -16,6 +16,11 @@ import {
   type NonAuthzCustodyOutcome,
 } from '../inline/non-authz-dispatch.ts'
 import { settleProveIntraTenantRbac } from './prove-rbac-settlement.ts'
+import {
+  HANDLE_SQUAT_ORACLE,
+  settleHandleSquat,
+  type HandleSquatSettlementDeps,
+} from './prove-handle-squat-settlement.ts'
 import { settleBrowserExecRound } from './prove-browser-exec-settlement.ts'
 import {
   settleAuthStateMachine,
@@ -134,7 +139,9 @@ export async function settleRound(
   switch (route?.settlement) {
     case 'tenancy':
       return withTenantPersonaHint(
-        await settleTenancy(core, state, input),
+        route.canonical === HANDLE_SQUAT_ORACLE
+          ? await settleHandleSquatRound(core, state, input)
+          : await settleTenancy(core, state, input),
         state.exchanges,
         core.personaMap.values(),
       )
@@ -322,6 +329,22 @@ async function settleTenancy(
             )
           : ''
   return stray || note ? { ...result, hint: `${result.hint ?? ''}${stray}${note}` } : result
+}
+
+/** `tenancy_handle_squat`: the round's host ports bound onto the sibling settlement (kernel verdict relayed as-is). */
+function settleHandleSquatRound(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): Promise<RoundExecutionResult> {
+  const deps: HandleSquatSettlementDeps = {
+    toKernel: ex => ({ ...toTenancyExchange(ex), ...roundExchangeStamps(core.evidence, ex) }),
+    ensureAnonControl: (probe, keepSecrets) =>
+      ensureAnonControl(core, state, probe, { placement: 'after_probe', keepSecrets }),
+    originQuiesce: (window, mode) => quiesceWindowOf(core, state, window, mode, 'tenancy'),
+    priorRunGrants: exchanges => priorRunGrantsOf(core, exchanges).priorRunGrants,
+  }
+  return settleHandleSquat(deps, state, input, inferPathTemplate(input, state.exchanges))
 }
 
 async function settleIntraTenantRbac(

@@ -125,6 +125,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
   const settled: Readonly<Record<string, string>> = {
     cross_tenant_read: 'bola',
     cross_tenant_write: 'bola',
+    tenancy_handle_squat: 'bola',
     intra_tenant_rbac: 'bfla',
     query_differential: 'sqli_error',
     compute_expr: 'cmdi',
@@ -141,7 +142,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
   }
 
   it('persists every canonical prove route under its exact settled sub-class', () => {
-    assert.equal(CANONICAL_PROVE_ORACLES.length, 15)
+    assert.equal(CANONICAL_PROVE_ORACLES.length, 16)
     for (const oracle of CANONICAL_PROVE_ORACLES) {
       const vulnClass = settled[oracle]
       assert.ok(vulnClass, `fixture covers ${oracle}`)
