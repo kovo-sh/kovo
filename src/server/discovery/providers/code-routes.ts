@@ -5,8 +5,9 @@
  * `RouteGuardIR` records (OpenAPI / Swagger documents) of the run's repository (in-memory `StaticWorkspaceSnapshot`
  * sources when available, else a bounded walk of the repo root) onto the discovery surface — one `EndpointObservation`
  * per HTTP / server-action operation (with its `file:line` anchor) and one `DiscoveredParamCandidate` per declared
- * parameter slot. tRPC (`#trpc:`) and GraphQL (`#gql:`) operations have no standalone HTTP path and are not projected.
- * Zero network.
+ * parameter slot. The declared-spec producer emits HTTP operations only; GraphQL root operations (code-first servers
+ * included, via their emitted schema) reach the surface through the ONE SDL codec (`phase0/static-routes.ts`), each
+ * anchored at its declaring field `file:line`, so this provider never re-projects them. Zero network.
  *
  * Origin attribution: records are attributed only to a single approved origin; multi- or zero-origin targets report
  * the unattributed count as truncation telemetry. Every monorepo workspace unit stays in scope (the host never guesses
