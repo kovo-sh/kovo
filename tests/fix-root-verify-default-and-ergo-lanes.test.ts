@@ -63,6 +63,8 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     openFrontier: () => ({
       tier0Open: [
         {
+          key: 'k-x',
+          parentKey: null,
           method: 'GET',
           pathTemplate: '/x',
           oracleFamily: 'idor',

@@ -25,6 +25,8 @@ import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 const NOW = 1_000_000
 
 const lead = (i: number, attempts = 0): RootFrontierLead => ({
+  key: `k-o${i}`,
+  parentKey: null,
   method: 'POST',
   pathTemplate: `/api/o${i}`,
   oracleFamily: 'idor',
