@@ -546,11 +546,21 @@ describe('Operation IR + Next-Action codec (GQL-01, WD-03, WD-17, NF-11, NF-12, 
       }).transport,
       'next-action',
     )
-    assert.equal(
+    // A non-hex export-like name is not a Server Action id (egress would reject it as malformed).
+    assert.notEqual(
       decodeProtocolRequest({
         method: 'POST',
         path: '/s',
         headers: { 'Next-Action': 'act_get_invoice' },
+        body: '[]',
+      }).transport,
+      'next-action',
+    )
+    assert.equal(
+      decodeProtocolRequest({
+        method: 'POST',
+        path: '/s',
+        headers: { 'Next-Action': HEX_A },
         body: '[]',
       }).transport,
       'next-action',

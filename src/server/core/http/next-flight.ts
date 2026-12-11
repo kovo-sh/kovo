@@ -134,6 +134,9 @@ function inspectNextActionHeader(
   return { present, value, invalid: false }
 }
 
+/** Canonical Next.js Server Action id: a 40-hex digest, optionally with a 2-hex build tag (the one id grammar). */
+export const NEXT_ACTION_ID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{2})?$/i
+
 /** Unambiguous trimmed `Next-Action` value; `null` if absent, empty, control-char, or conflicting. */
 export function extractNextActionHeader(
   headers: Readonly<Record<string, string>> | null | undefined,

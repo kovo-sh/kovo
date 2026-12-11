@@ -63,7 +63,10 @@ const CASES: ReadonlyArray<readonly [string, string, ProtocolRequestInput]> = [
     {
       method: 'POST',
       path: '/settings',
-      headers: { 'next-action': '7f3c91ab2d84e0', 'content-type': 'text/plain;charset=UTF-8' },
+      headers: {
+        'next-action': '7f3c91ab2d84e0a1b2c3d4e5f60718293a4b5c6d',
+        'content-type': 'text/plain;charset=UTF-8',
+      },
       body: '["p1"]',
     },
   ],

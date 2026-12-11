@@ -110,7 +110,10 @@ const ROWS: readonly Row[] = [
     name: 'Next-Action header POST with JSON array body',
     method: 'POST',
     path: '/projects',
-    headers: { 'next-action': 'a1b2c3d4e5f6a7b8c9d0', 'content-type': 'text/plain;charset=UTF-8' },
+    headers: {
+      'next-action': 'a1b2c3d4e5f6a7b8c9d0'.repeat(2),
+      'content-type': 'text/plain;charset=UTF-8',
+    },
     body: JSON.stringify([{ projectId: 'p-1', limit: 25 }]),
     transport: 'next-action',
   },

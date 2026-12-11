@@ -17,6 +17,7 @@
  *   - any other `#fragment` is left untouched so `RequestBroker` admission rejects it fail-closed.
  */
 import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
+import { NEXT_ACTION_ID_RE } from '../core/http/next-flight.ts'
 import { splitOperationSuffix } from './operation-key.ts'
 import { isPlainObj, parseJsonSafe } from './slot-codec-framings.ts'
 
@@ -74,8 +75,6 @@ export type SyntheticWireTarget =
 
 /** What may follow a recognized opId: nothing, or a non-standard trailing query (no further fragment). */
 const TRAILING_QUERY_RE = /^(?:\?[^#]*)?$/
-/** Next.js Server Action ids: a hex digest (40 chars; newer builds prefix a 2-char hex tag). */
-const NEXT_ACTION_ID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{2})?$/i
 const SAFE_MOUNT_RE = /^\/(?!\/)[^\s#?]*$/
 
 const malformed = (message: string, hint: string): WireTargetError => ({

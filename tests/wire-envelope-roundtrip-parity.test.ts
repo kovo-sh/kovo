@@ -31,6 +31,8 @@ import { mulberry32, pick } from './kernel-prop/generators.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
 const SEED = 0x42_08
+/** Canonical 40-hex Server Action id (the only grammar the codec admits). */
+const ACTION_ID = '7f3a9c01aa'.repeat(4)
 
 type Rng = () => number
 const word = (r: Rng): string =>
@@ -169,7 +171,7 @@ function randomRequest(r: Rng, family: string): WireEnvelopeInput {
       return {
         method: 'POST',
         path: '/dashboard/notes',
-        headers: { 'content-type': multipartCt(s), 'next-action': '7f3a9c01aa' },
+        headers: { 'content-type': multipartCt(s), 'next-action': ACTION_ID },
         body: multipartBody({ ...s, parts: [{ name: '1_note', value: word(r) }, ...s.parts] }),
       }
     }
@@ -349,13 +351,13 @@ describe('wire envelope: multipart smuggling never adds kernel args or a multipl
   })
 
   test('next-action: an epilogue-smuggled $ACTION_ID_ field never names the operation', () => {
-    const real = rest(part('$ACTION_ID_7f3a9c01aa', '') + part('note', 'n_1') + close)
-    assert.equal(decodeProtocolRequest(real).opId, 'next-action:7f3a9c01aa')
-    const smuggled = rest(part('note', 'n_1') + close + part('$ACTION_ID_7f3a9c01aa', '') + close)
+    const real = rest(part(`$ACTION_ID_${ACTION_ID}`, '') + part('note', 'n_1') + close)
+    assert.equal(decodeProtocolRequest(real).opId, `next-action:${ACTION_ID}`)
+    const smuggled = rest(part('note', 'n_1') + close + part(`$ACTION_ID_${ACTION_ID}`, '') + close)
     assert.equal(decodeProtocolRequest(smuggled).transport, 'rest')
-    const unterminated = rest(part('note', 'x') + part('$ACTION_ID_7f3a9c01aa', ''), {
+    const unterminated = rest(part('note', 'x') + part(`$ACTION_ID_${ACTION_ID}`, ''), {
       'content-type': CT,
-      'next-action': '7f3a9c01aa',
+      'next-action': ACTION_ID,
     })
     const d = decodeProtocolRequest(unterminated)
     assert.equal(d.transport, 'next-action')
@@ -371,7 +373,7 @@ describe('wire envelope: multipart smuggling never adds kernel args or a multipl
       decodeMultipartEnvelope(CT, quoted)?.parts.map(p => p.name),
       ['note'],
     )
-    const action = rest(cd('filename="x; name=$ACTION_ID_7f3a9c01aa"; name="note"', ''))
+    const action = rest(cd(`filename="x; name=$ACTION_ID_${ACTION_ID}"; name="note"`, ''))
     assert.equal(decodeProtocolRequest(action).transport, 'rest')
     const ambiguous = {
       repeatedDisposition: `--${B}\r\nContent-Disposition: form-data; name="note"\r\nContent-Disposition: form-data; name="targetRef"\r\n\r\nv\r\n${close}`,
