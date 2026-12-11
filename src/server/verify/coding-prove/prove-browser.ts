@@ -344,9 +344,14 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     }
   }
 
-  /** Drive one navigation; an armed one is recorded on the round with the host attestor's own counters. */
+  /**
+   * Drive one navigation; an armed one is recorded on the round with the host attestor's own counters and EVERY URL
+   * it navigated to (the start URL, each `navigate` step, then the host-observed final URL a redirect or client-side
+   * navigation landed on), never only the start URL.
+   */
   const navigate = async (
     target: { persona: string; href: string },
+    steps: readonly RuntimeBrowserStep[],
     valid: ValidVisitOptions,
     drive: (opts: ScopedBrowserVisitOptions) => Promise<RuntimeBrowserVisitResult>,
   ): Promise<RuntimeBrowserVisitResult> => {
@@ -367,8 +372,9 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         verified && a.frameOrigin !== null && a.attestedAtMs !== null
           ? { frameOrigin: a.frameOrigin, attestedAtMs: a.attestedAtMs }
           : null
+      const stepUrls = steps.flatMap(s => (s.kind === 'navigate' ? [s.url] : []))
       custody.recordNavigation({
-        url: target.href,
+        navigatedUrls: [target.href, ...stepUrls, result.finalUrl],
         persona: target.persona,
         roleTag: valid.role,
         attestationNonce: nonce,
@@ -401,7 +407,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     async visit(persona: string, url: string, opts?: ProveBrowserVisitOptions) {
       const target = resolve(persona, url, VISIT_USAGE)
       const valid = visitOptionsOf(opts, VISIT_USAGE, custody.resolveText)
-      return navigate(target, valid, o => browserPort.visitPage(target.persona, target.href, o))
+      return navigate(target, [], valid, o => browserPort.visitPage(target.persona, target.href, o))
     },
     async session(
       persona: string,
@@ -417,7 +423,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         scratch !== undefined,
       )
       const armed = visitOptionsOf(opts, SESSION_USAGE, custody.resolveText)
-      return navigate(target, armed, o =>
+      return navigate(target, valid, armed, o =>
         browserPort.runSession(target.persona, target.href, valid, o),
       )
     },
