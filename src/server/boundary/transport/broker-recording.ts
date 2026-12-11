@@ -217,25 +217,6 @@ export abstract class BrokerRecordingBase {
     }
   }
 
-  /** Non-secret transport summary for diagnostics and tests. */
-  getTransportSummary(): {
-    http2: boolean
-    mode: 'http2' | 'http1'
-    proxy: string | null
-    mtls: boolean
-    authorizedUserAgent: string | null
-  } {
-    return {
-      http2: this.transportConfig.http2,
-      mode: this.transportConfig.http2 ? 'http2' : 'http1',
-      proxy: this.transportConfig.proxy
-        ? `${this.transportConfig.proxy.protocol}//${this.transportConfig.proxy.host}:${this.transportConfig.proxy.port}`
-        : null,
-      mtls: Boolean(this.transportConfig.mtls),
-      authorizedUserAgent: this.transportConfig.headerProfile?.userAgent ?? null,
-    }
-  }
-
   closeTransport(): void {
     const transport = this.httpTransport as Transport & { close?: () => void }
     transport.close?.()
@@ -257,22 +238,6 @@ export abstract class BrokerRecordingBase {
       }
     }
     return [...merged.values()]
-  }
-
-  /**
-   * Persona-scope mismatches observed on the wire (diagnostics/tests). A mismatch means the
-   * exchange cannot have been served the declared persona's scope; it is flagged so no proof can
-   * cite it.
-   */
-  getPersonaScopeMismatches(
-    runId?: string,
-  ): Array<{ origin: string; expected: string; observed: string; source: string }> {
-    if (runId !== undefined) {
-      return [...(this.personaScopeMismatchesByRun.get(normalizeRunKey(runId)) ?? [])]
-    }
-    const out: Array<{ origin: string; expected: string; observed: string; source: string }> = []
-    for (const list of this.personaScopeMismatchesByRun.values()) out.push(...list)
-    return out
   }
 
   /**
@@ -640,30 +605,6 @@ export abstract class BrokerRecordingBase {
     this.isolatedSessions.disposeRun(key)
     this.authCustody.disposeRun(key)
     this.disposeAggregateBuckets(key, this.now())
-  }
-
-  /** Read-only per-run state counts for diagnostics and disposal verification. */
-  getRunStateCounts(runId: string): {
-    sessionJars: number
-    hasScopeRevision: boolean
-    personaSessionOwners: number
-    personaScopeMismatches: number
-    ephemeralTokenDigests: number
-    redactedSecrets: number
-  } {
-    const key = normalizeRunKey(runId)
-    let sessionJars = 0
-    for (const jar of this.sessionJars.values()) {
-      if (jar.runId === key) sessionJars += 1
-    }
-    return {
-      sessionJars,
-      hasScopeRevision: this.latestScopeRevisionByRun.has(key),
-      personaSessionOwners: this.personaSessionOwnersByRun.get(key)?.size ?? 0,
-      personaScopeMismatches: this.personaScopeMismatchesByRun.get(key)?.length ?? 0,
-      ephemeralTokenDigests: this.ephemeralTokenDigestsByRun.get(key)?.size ?? 0,
-      redactedSecrets: this.redactedSecretsByRun.get(key)?.size ?? 0,
-    }
   }
 
   protected now(): number {

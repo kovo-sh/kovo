@@ -25,6 +25,34 @@
     {
       "identifier": "sessionCookieNameRegex",
       "reason": "name-regex session-cookie classification retired (identity cookies are classified structurally); do not resurrect the name-based shortcut"
+    },
+    {
+      "identifier": "resolveEffectiveLoadPolicy",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "getRunStateCounts",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "getTransportSummary",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "revokeOrigin",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "relayStatus",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "executeCleanupHttp",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "getPersonaScopeMismatches",
+      "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
     }
   ],
   "files": {

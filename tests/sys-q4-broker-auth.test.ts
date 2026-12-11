@@ -835,7 +835,8 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
   )
 
   // 9. Scope revocation invalidates observed ephemeral tokens for the revoked origin!
-  broker.revokeOrigin(APP_ORIGIN, 1, 'run-A')
+  broker.revokeScope('run-A', 1)
+  broker.purgeSessionJars('run-A', APP_ORIGIN)
   await assert.rejects(
     broker.executeHttp(
       { origin: API_ORIGIN, method: 'GET', pathAndQuery: '/api/me', runId: 'run-A', scopeRevision: 1, headers: { Authorization: `Bearer ${mintedJwt}` } },

@@ -37,6 +37,7 @@ import {
   resolveRunSafetyBudgets,
 } from '../src/server/run-safety-budgets.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
+import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 
 const APP_ORIGIN = 'https://app.r4-budgets.test'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -139,7 +140,7 @@ test('R4-H-19.1: 10,000 rotating-cookie + rotating-CSRF responses through one ja
     )
     lastBody = res.body
     if (i === 1 || i === 5000 || i === TOTAL_ROTATIONS) {
-      const activeCount = broker.getRunStateCounts('run-rot-10k').redactedSecrets
+      const activeCount = brokerRunStateCounts(broker, 'run-rot-10k').redactedSecrets
       if (activeCount > maxObservedActive) maxObservedActive = activeCount
       assert.ok(!res.body.includes(`rot_sid_${String(i).padStart(6, '0')}_secret`), `iteration ${i} must redact active session cookie`)
       assert.ok(!res.body.includes(`rot_csrf_${String(i).padStart(6, '0')}_token`), `iteration ${i} must redact active CSRF token`)
@@ -154,7 +155,7 @@ test('R4-H-19.1: 10,000 rotating-cookie + rotating-CSRF responses through one ja
 
   assert.equal(seq, TOTAL_ROTATIONS)
   assert.equal(events.filter(e => e.kind === 'broker.redaction_capacity_exceeded').length, 0)
-  assert.equal(broker.getRunStateCounts('run-rot-10k').redactedSecrets, 2, 'only the 2 active slots (session cookie + CSRF) remain registered')
+  assert.equal(brokerRunStateCounts(broker, 'run-rot-10k').redactedSecrets, 2, 'only the 2 active slots (session cookie + CSRF) remain registered')
   assert.ok(maxObservedActive <= 2, `active secret registry stayed flat (max=${maxObservedActive})`)
 
   const registeredValues = new Set(broker.getRegisteredSecrets('run-rot-10k').map(s => s.value))
@@ -183,10 +184,10 @@ test('R4-H-19.1: 10,000 rotating-cookie + rotating-CSRF responses through one ja
   })
   const delGrant = makeGrant({ runId: 'run-del' })
   await delBroker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/login', runId: 'run-del', session: 's1' }, delGrant, signal)
-  assert.equal(delBroker.getRunStateCounts('run-del').redactedSecrets, 1)
+  assert.equal(brokerRunStateCounts(delBroker, 'run-del').redactedSecrets, 1)
   const logoutRes = await delBroker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/logout', runId: 'run-del', session: 's1' }, delGrant, signal)
   assert.ok(!logoutRes.body.includes('temp_del_secret_9999'), 'deleted cookie still scrubbed on logout response itself')
-  assert.equal(delBroker.getRunStateCounts('run-del').redactedSecrets, 0, 'deleted cookie unregistered after logout')
+  assert.equal(brokerRunStateCounts(delBroker, 'run-del').redactedSecrets, 0, 'deleted cookie unregistered after logout')
 })
 
 test('R4-H-19.2: shared/cloned jar reference counting preserves setup jar secrets when probe jar rotates', async () => {
@@ -222,7 +223,7 @@ test('R4-H-19.2: shared/cloned jar reference counting preserves setup jar secret
     grant,
     signal,
   )
-  assert.equal(broker.getRunStateCounts('run-refcount').redactedSecrets, 1)
+  assert.equal(brokerRunStateCounts(broker, 'run-refcount').redactedSecrets, 1)
 
   // Probe jar clones setup jar and rotates its cookie -> setup jar's secret MUST remain registered (refCount=1)!
   const probeRes = await broker.executeHttp(
@@ -296,7 +297,7 @@ test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating re
   for (const path of ['/fill-1', '/fill-2', '/fill-3']) {
     await brokerFull.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: path, runId: 'run-cap-presend', session: 's1' }, grantA, signal)
   }
-  assert.equal(brokerFull.getRunStateCounts('run-cap-presend').redactedSecrets, 3)
+  assert.equal(brokerRunStateCounts(brokerFull, 'run-cap-presend').redactedSecrets, 3)
   const callsBeforeMutate = transportCalls
 
   await assert.rejects(
@@ -352,7 +353,7 @@ test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating re
   )
   assert.equal(burstRes.status, 201, 'evidence of already-sent mutating POST must NEVER be discarded')
   assert.ok(!burstRes.body.includes('distinct_secret_OVERFLOW_0004'), 'overflowing secret must STILL be scrubbed from the response')
-  assert.equal(brokerBurst.getRunStateCounts('run-cap-burst').redactedSecrets, 3)
+  assert.equal(brokerRunStateCounts(brokerBurst, 'run-cap-burst').redactedSecrets, 3)
 
   const callsAfterBurst = transportCalls
   await assert.rejects(

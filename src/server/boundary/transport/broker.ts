@@ -23,11 +23,11 @@ import type { OriginQuiesceLeaseSnapshot } from './origin-quiesce-barrier.ts'
 import { type PersonaAuthCounters, quiesceWorkerId } from './broker-origin-quiesce.ts'
 import { type NamedSecret } from '../../redact.ts'
 import {
-  type AggregateBucketKind, classifyTargetClass, type EffectiveTargetLoadPolicy, EXTERNAL_APEX_MAX_RPS_CAP,
+  type AggregateBucketKind, classifyTargetClass, EXTERNAL_APEX_MAX_RPS_CAP,
   EXTERNAL_ORIGIN_MAX_IN_FLIGHT, EXTERNAL_ORIGIN_MAX_RPS_CAP, isLoopbackOrigin, LOOPBACK_ORIGIN_MAX_IN_FLIGHT,
   LOOPBACK_ORIGIN_MAX_RPS_CAP, normalizeIpBucketKey, resolveBrokerPerOriginConcurrencyCap,
   resolveBrokerPerOriginRpsCap, resolveExternalApexBucketKey, resolveExternalApexRpsCap,
-  resolveExternalIpConcurrencyCap, resolveExternalIpRpsCap, resolveTargetLoadPolicy, type TargetClass,
+  resolveExternalIpConcurrencyCap, resolveExternalIpRpsCap, type TargetClass,
 } from '../../target-load-policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { RequestAdmissionEngine } from './request-admission.ts'
@@ -337,38 +337,6 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return normalizeRunKey(req?.runId ?? grant?.scopePolicy?.runId ?? req?.scopePolicy?.runId)
   }
 
-  /**
-   * R2-16: Resolve a read-only `EffectiveTargetLoadPolicy` snapshot for this broker and optional
-   * grant/origin list (reflecting injected `targetClassOverride` and effective aggregate caps).
-   */
-  resolveEffectiveLoadPolicy(options: {
-    origins?: readonly string[]
-    grant?: Pick<Grant, 'allowLocalLab' | 'maxRpsPerOrigin' | 'getMaxRpsPerOrigin' | 'targetClassOverride'>
-    env?: Readonly<Record<string, string | undefined>>
-  } = {}): EffectiveTargetLoadPolicy {
-    const grant = options.grant
-    const requestedRps = grant
-      ? (grant.getMaxRpsPerOrigin ? grant.getMaxRpsPerOrigin() : grant.maxRpsPerOrigin)
-      : undefined
-    const targetClassOverride = this.resolveTargetClassOverride(grant)
-    const knobs = this.options
-    return resolveTargetLoadPolicy({
-      env: options.env ?? process.env,
-      ...(options.origins !== undefined ? { origins: options.origins } : {}),
-      ...(grant?.allowLocalLab !== undefined ? { allowLocalLab: grant.allowLocalLab } : {}),
-      ...(targetClassOverride !== undefined ? { targetClassOverride } : {}),
-      ...(requestedRps !== undefined ? { requestedMaxRpsPerOrigin: requestedRps } : {}),
-      ...(knobs.externalApexMaxRps !== undefined ? { externalApexMaxRps: knobs.externalApexMaxRps } : {}),
-      ...(knobs.externalIpMaxRps !== undefined ? { externalIpMaxRps: knobs.externalIpMaxRps } : {}),
-      ...(knobs.externalIpMaxInFlight !== undefined ? { externalIpMaxInFlight: knobs.externalIpMaxInFlight } : {}),
-      ...(knobs.circuit5xxThreshold !== undefined ? { circuit5xxThreshold: knobs.circuit5xxThreshold } : {}),
-      ...(knobs.circuit429Threshold !== undefined ? { circuit429Threshold: knobs.circuit429Threshold } : {}),
-      ...(knobs.circuitWindowMs !== undefined ? { circuitWindowMs: knobs.circuitWindowMs } : {}),
-      ...(knobs.circuitBackoffBaseMs !== undefined ? { circuitBackoffBaseMs: knobs.circuitBackoffBaseMs } : {}),
-      ...(knobs.circuitBackoffMaxMs !== undefined ? { circuitBackoffMaxMs: knobs.circuitBackoffMaxMs } : {}),
-    })
-  }
-
   protected async acquireSlot(
     origin: string,
     maxRps: number | (() => number),
@@ -596,40 +564,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     return requireExchangeResult(await this.runPipeline({ protocol: 'h1', http: req, grant, signal }, hooks, maxRedirects))
   }
 
-  private async executeHttpInternal(
-    req: BrokerHttpRequest,
-    grant: Grant,
-    signal: AbortSignal,
-    bypassConcurrency: boolean,
-  ): Promise<BrokerExchangeResult> {
-    return this.executePreparedHttp(null, req, grant, signal, { bypassConcurrency })
-  }
-
   async executeHttp(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult> {
-    return this.executeHttpInternal(req, grant, signal, false)
-  }
-
-  /**
-   * R2-08: Execute a bounded state-restore/cleanup HTTP request with an independent short
-   * timeout signal so an aborted or timed-out caller signal does not prevent target restoration.
-   *
-   * Target-safety invariant: routes through the exact same `prepareHttpRequest` +
-   * `executePreparedHttp` pipeline (ScopePolicy, Tier-3 approval/lease gates, kill-switch,
-   * SSRF/DNS pinning, persona allowlists, and audit logging) — NEVER bypasses scope or approval.
-   */
-  async executeCleanupHttp(
-    req: BrokerHttpRequest,
-    grant: Grant,
-    options: { timeoutMs?: number; bypassConcurrency?: boolean } = {},
-  ): Promise<BrokerExchangeResult> {
-    const boundedTimeoutMs = Math.max(500, Math.min(options.timeoutMs ?? 5_000, 10_000))
-    const cleanupSignal = AbortSignal.timeout(boundedTimeoutMs)
-    const cleanupReq: BrokerHttpRequest = {
-      ...req,
-      sessionGroupRole: req.sessionGroupRole ?? 'cleanup',
-      timeoutMs: boundedTimeoutMs,
-    }
-    return this.executeHttpInternal(cleanupReq, grant, cleanupSignal, options.bypassConcurrency ?? true)
+    return this.executePreparedHttp(null, req, grant, signal, { bypassConcurrency: false })
   }
 
   /** Persona, grant, and request secrets for one exchange (`collectSecrets`, kept here with its clone-baseline entry). */

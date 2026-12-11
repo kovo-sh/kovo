@@ -20,6 +20,7 @@ import {
 import type { PersonaCookieLedger } from '../src/server/boundary/identity/cookie-ablation.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
+import { brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
 
 const origin = 'https://app.cookie-ablation.example'
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -70,7 +71,7 @@ async function runPersonas(cookies: Readonly<Record<string, string>>) {
       outcomes[handle] = 'quarantined'
     }
   }
-  const mismatches = broker.getPersonaScopeMismatches().map(m => ({ expected: m.expected, observed: m.observed, source: m.source }))
+  const mismatches = brokerPersonaScopeMismatches(broker).map(m => ({ expected: m.expected, observed: m.observed, source: m.source }))
   return { outcomes, mismatches }
 }
 

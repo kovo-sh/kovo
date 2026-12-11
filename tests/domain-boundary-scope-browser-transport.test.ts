@@ -59,6 +59,7 @@ import {
 } from '../src/server/core/scope/policy.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { brokerTransportConfig } from './helpers/broker-run-state.ts'
 import { makeLabGrant, setupApprovedRun } from './v4-tier-helpers.ts'
 
 describe('scope policy and admission (formerly v6-scope)', () => {
@@ -1260,7 +1261,8 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
     // Broker construction must fail closed on a bad environment, not silently downgrade.
     await withEnv({ KOVO_EGRESS_PROXY: 'http://proxy.example:3128' }, () => {
       const valid = new RequestBroker({ resolve: async () => [localAddr] })
-      assert.match(valid.getTransportSummary().proxy ?? '', /^http:\/\/proxy\.example:3128$/)
+      const proxy = brokerTransportConfig(valid).proxy
+      assert.equal(proxy ? `${proxy.protocol}//${proxy.host}:${proxy.port}` : '', 'http://proxy.example:3128')
       valid.closeTransport()
     })
     await withEnv({ KOVO_EGRESS_PROXY: 'ftp://proxy.example' }, () => {
@@ -1297,7 +1299,7 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
       assert.match(second.body, /h2:POST \/two \{"a":1\}/)
       assert.equal(h2.sessions(), 1, 'sequential requests must reuse the pooled HTTP/2 session')
       assert.deepEqual(h2.methods, ['GET', 'POST'])
-      assert.equal(broker.getTransportSummary().mode, 'http2')
+      assert.equal(brokerTransportConfig(broker).http2, true)
 
       // A plain HTTP/1.1 peer cannot speak h2: the broker must transparently fall back.
       const h1 = await h1Fixture()
@@ -1317,10 +1319,10 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
       assert.equal(viaFallback.body, 'h1-ok')
       assert.equal(h1.requests.length, 1)
       assert.equal(h1.requests[0].url, '/legacy?x=1')
-      assert.equal(fallbackBroker.getTransportSummary().http2, true, 'fallback must not disable the configured mode')
+      assert.equal(brokerTransportConfig(fallbackBroker).http2, true, 'fallback must not disable the configured mode')
       const again = await fallbackBroker.executeHttp({ origin: h1.origin, method: 'GET', pathAndQuery: '/again' }, h1Grant, signal)
       assert.equal(again.status, 200, 'the downgraded origin keeps working on later requests')
-      assert.equal(fallbackBroker.getTransportSummary().http2, true)
+      assert.equal(brokerTransportConfig(fallbackBroker).http2, true)
     })
   })
 

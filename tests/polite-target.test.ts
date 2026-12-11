@@ -167,11 +167,6 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   t.after(() => broker.closeTransport())
 
   const grant = makeLoopbackGrant([fixture.origin], { maxRpsPerOrigin: 20, storage: store })
-  const snap = broker.resolveEffectiveLoadPolicy({ origins: [fixture.origin], grant })
-  assert.equal(snap.origins[0]?.targetClass, 'external')
-  assert.equal(snap.origins[0]?.maxInFlight, 4)
-  assert.equal(snap.origins[0]?.maxRps, 20)
-
   const signal = AbortSignal.timeout(10_000)
 
   // 1. First request hits 429 with Retry-After: 1

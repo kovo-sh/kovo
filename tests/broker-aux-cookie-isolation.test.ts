@@ -14,6 +14,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { classifyIdentityCookies } from '../src/server/boundary/identity/cookie-ablation.ts'
+import { brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
 
 const origin = 'https://app.aux-cookie.example'
 const publicAddr: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -92,7 +93,7 @@ describe('broker shared-session quarantine ignores auxiliary auth cookies', () =
     assert.equal(second.status, 200, 'shared callback-url/csrf/pkce/locale must not quarantine org_b_owner')
     const again = await broker.executeHttp(request('org_a_owner'), grant, signal)
     assert.equal(again.status, 200, 'and org_a_owner stays usable')
-    assert.deepEqual(broker.getPersonaScopeMismatches(), [])
+    assert.deepEqual(brokerPersonaScopeMismatches(broker), [])
   })
 
   test('personas sharing the same session token are still quarantined', async () => {
@@ -100,7 +101,7 @@ describe('broker shared-session quarantine ignores auxiliary auth cookies', () =
     const { broker, grant, signal, request, first } = await runPair(shared, shared)
     assert.equal(first.status, 200, 'the first persona to use a session owns it')
     await assert.rejects(broker.executeHttp(request('org_b_owner'), grant, signal), /Persona scope mismatch/)
-    const mismatches = broker.getPersonaScopeMismatches()
+    const mismatches = brokerPersonaScopeMismatches(broker)
     assert.equal(mismatches.length, 1, 'one mismatch per persona pair')
     // Identical jars: nothing tells the identities apart, so every non-trivial shared cookie is a
     // fail-closed carrier; the source names one of them (never the trivial callback URL).
