@@ -180,3 +180,34 @@ describe('step_up_bypass header-carried factor end to end', () => {
     assert.match(clean.reasonCode ?? '', /probe_rejected/, brief(clean))
   })
 })
+
+describe('stepUpFactorTwinAttested: a residual factor on the probe (0-FP pins)', () => {
+  it('never attests when the probe already presents a factor in another carrier', () => {
+    for (const [wrong, probe] of [
+      // dual-carrier app: valid header factor on the probe, wrong body factor added (body read first)
+      [req({ 'x-otp': '424242' }, '{"r":"x","otp":"000000"}'), req({ 'x-otp': '424242' })],
+      // dual-carrier app read header-first: valid body factor on the probe, wrong header factor added
+      [req({ 'x-otp': '000000' }, '{"r":"x","otp":"424242"}'), req({}, '{"r":"x","otp":"424242"}')],
+      // strict schema: valid body factor on the probe, any added key refused 422
+      [req({}, '{"r":"x","otp":"424242","hint":"000000"}'), req({}, '{"r":"x","otp":"424242"}')],
+      [req({}, '{"r":"x","otp":424242,"hint":"000000"}'), req({}, '{"r":"x","otp":424242}')],
+      [req({}, null, '/a?otp=424242&hint=000000'), req({}, null, '/a?otp=424242')],
+      // a factor-capable header (never credential / shaping / framing) rides on the probe
+      [req({}, '{"r":"x","otp":"000000"}'), req({ 'x-mfa-code': '424242' })],
+    ] as const)
+      assert.equal(stepUpFactorTwinAttested(wrong, probe), false, JSON.stringify(wrong))
+  })
+
+  it('still attests a factor-less probe whose base request carries shaping / credential headers', () => {
+    const base = { 'x-csrf-token': 'csrf_8d1f0c2b', origin: 'http://app.test', accept: '*/*' }
+    for (const [wrong, probe] of [
+      [req({ ...base, 'x-otp': '000000' }), req(base)],
+      [req(base, '{"r":"x","otp":"000000"}'), req(base)],
+      [
+        req({ authorization: 'Bearer t' }, '{"r":"cleanup","otp":"000000"}'),
+        req({ authorization: 'Bearer t' }, '{"r":"cleanup"}'),
+      ],
+    ] as const)
+      assert.equal(stepUpFactorTwinAttested(wrong, probe), true, JSON.stringify(wrong))
+  })
+})
