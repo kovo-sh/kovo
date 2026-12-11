@@ -3,7 +3,7 @@
  * worktree creation, placement and in-process exit-42 auto-escalation as the guardian checkout.
  *
  * Helper scripts resolve against THIS checkout (import.meta.url), never `process.cwd()`, so
- * `node ~/guardian/scripts/kovo-dispatch.mjs --repo ~/foundry ...` runs from any cwd. A repo is external when its
+ * `node ~/guardian/scripts/kovo-dispatch --repo ~/foundry ...` runs from any cwd. A repo is external when its
  * git common dir differs from the guardian checkout's (guardian worktrees share it). External dispatches:
  *   - default to hold (never enqueue the guardian merge train) and refuse guardian-only flags fail closed;
  *   - pin every job to the local node (remote worktrees ship the target repo's HEAD, which has no guardian scripts);
