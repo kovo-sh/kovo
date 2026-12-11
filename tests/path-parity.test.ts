@@ -55,13 +55,13 @@ import {
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
+import { evaluateSingleHopEnvelope } from './helpers/single-hop-envelope.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import type { RetestFailureReason } from '../src/server/retest-health.ts'
 import {
   REGISTERED_V8_ORACLE_FAMILIES,
   SINGLE_HOP_ORACLE_RULES,
   defaultTerminalOracleRegistry,
-  evaluateSingleHopProductionEnvelope,
   type SingleHopOracleRule,
 } from '../src/server/terminal-oracle-registry.ts'
 import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
@@ -147,7 +147,7 @@ interface ParityCase {
     composite: boolean
     proofReceipt?: boolean
     retest?: boolean
-    /** `buildAgentScriptReceipt` -> production single-hop envelope (`evaluateSingleHopProductionEnvelope`). */
+    /** `buildAgentScriptReceipt` -> registry single-hop composite envelope (`evaluateSingleHopEnvelope`). */
     agentScriptReceipt?: boolean
     /** Modern-SaaS kernel path (`RequestBroker` + `captureV9ExchangeCustody` -> `HostFactLog` -> `modern_saas` terminal oracle). */
     modernSaas?: boolean
@@ -691,7 +691,7 @@ function evaluateAgentScriptReceiptPath(c: ParityCase, origin: string): { built:
   if (!built) return { built: false, oraclePassed: oracle.passed, confirmed: false, reason: 'receipt_unbuildable' }
   const grant = buildGrant(origin, c.personas)
   const personaRoleLabels = Object.fromEntries(c.personas.map(p => [p.handle, p.roleLabel]))
-  const res = evaluateSingleHopProductionEnvelope(built.factLog, built, {
+  const res = evaluateSingleHopEnvelope(built.factLog, built, {
     signingKey: SIGNING_KEY,
     compositeOptions: { personaRoleLabels, ...buildCompositeVerifyOptionsFromGrant(grant) },
   })

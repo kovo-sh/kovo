@@ -6,9 +6,12 @@ import {
   MASS_PREMISE_REJECTS,
   type MassPremiseFields,
 } from './protocol-state-mass-premise.ts'
+import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
 import {
+  armOperation,
+  OPERATION_REJECTS,
   readGroup,
-  sameOperation,
+  sameRoute,
   type ProtocolReadArm,
   type ReadArm,
   type ReadView,
@@ -21,6 +24,11 @@ export type { ProtocolReadArm } from './protocol-state-readback.ts'
 const MIN_CANARY_CHARS = 12
 /** Min concurrent race requests. */
 const MIN_RACE_ARMS = 2
+/** C-BIND-2: controls share the probe's route; their decoded operation is bound through `bindEvidence`. */
+const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
+  cs.every(c => sameRoute(c, p))
+    ? operationBindingSuffix(bindEvidence(cs.map(c => armOperation(p, c))))
+    : 'target_mismatch'
 
 // ===== 1. JWT / OAuth credential-verification bypass (3-arm) =====
 
@@ -39,6 +47,7 @@ export interface JwtOauthBypassInput {
 }
 
 const JWT_REJECTS = {
+  ...OPERATION_REJECTS,
   unknown_tamper_kind: ['declared_tamper_kind', 'Unknown or missing tamper kind.'],
   target_mismatch: ['same_target_all_arms', 'Arms hit different targets.'],
   credential_custody: ['distinct_presented_credentials', 'Arms must present distinct credentials.'],
@@ -63,7 +72,8 @@ export function evaluateJwtOauthBypass(input: JwtOauthBypassInput): H.ProtocolSt
   })
   if (H.isReject(arms)) return fail(arms)
   const [base, ctrl, probe] = [input.validBaseline!, input.invalidControl!, input.tamperedProbe!]
-  if (![base, ctrl].every(x => sameOperation(x, probe))) return fail('target_mismatch')
+  const op = controlOp([base, ctrl], probe)
+  if (op) return fail(op)
   const fps = [H.fingerprint(base), H.fingerprint(ctrl), H.fingerprint(probe)]
   if (fps.some(f => !f) || new Set(fps).size !== fps.length) return fail('credential_custody')
   if (!H.principal(base)) return fail('baseline_anonymous')
@@ -102,6 +112,7 @@ export interface CsrfBypassInput {
 }
 
 const CSRF_REJECTS = {
+  ...OPERATION_REJECTS,
   weak_canary: ['host_minted_canary', 'Missing or low-entropy canary.'],
   probe_not_mutating: ['mutating_probe', 'CSRF probe must use a state-changing method.'],
   target_mismatch: ['same_target_controls', 'Controls hit a different target.'],
@@ -152,7 +163,8 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   ]
   const t = arms.crossOriginProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  if (![valid, unauth].every(c => sameOperation(c, probe))) return fail('target_mismatch')
+  const op = controlOp([valid, unauth], probe)
+  if (op) return fail(op)
   const rb = arms.beforeReadback
   if (!H.isGet(rb) || !H.sameTarget(rb, arms.afterReadback) || rb.origin !== t.origin)
     return fail('readback_mismatch')
@@ -498,6 +510,7 @@ export type StepUpFactorBypassInput =
 type SessionElevationInput = Extract<StepUpFactorBypassInput, { effect: 'session_elevation' }>
 
 const STEP_REJECTS = {
+  ...OPERATION_REJECTS,
   unknown_effect: ['declared_step_up_effect', 'Unknown step-up effect.'],
   malformed_paths: ['own_property_state_path', 'State path malformed.'],
   probe_not_mutating: ['mutating_probe', 'Step-up probe must use a state-changing method.'],
@@ -708,7 +721,8 @@ export function evaluateStepUpFactorBypass(input: StepUpFactorBypassInput): H.Pr
   const [probe, after] = [input.factorlessProbe!, input.afterStateReadback!]
   const t = arms.factorlessProbe
   if (!H.isMutating(t)) return fail('probe_not_mutating')
-  if (![wrong, unauth].every(c => sameOperation(c, probe))) return fail('target_mismatch')
+  const op = controlOp([wrong, unauth], probe)
+  if (op) return fail(op)
   const rbTargets = [arms.beforeStateReadback, arms.afterStateReadback]
   const views = readGroup([before, after], rbTargets, t.origin)
   if (!views) return fail('readback_mismatch')

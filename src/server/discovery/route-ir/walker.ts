@@ -327,14 +327,3 @@ export function selectRouteIRFiles(
   }
   return { files: acc.files, truncated: acc.truncations() }
 }
-
-/** Repo-relative POSIX form of a route-IR `sourceFile` (`./a/b.ts`, `<repoDir>/a/b.ts`, `a\\b.ts` -> `a/b.ts`). */
-export function repoRelSourcePath(repoDir: string, path: string): string {
-  const root = repoDir.replace(/\\/g, '/').replace(/\/+$/, '')
-  const p = path.replace(/\\/g, '/')
-  const rel = root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p
-  return rel
-    .split('/')
-    .filter(seg => seg && seg !== '.')
-    .join('/')
-}

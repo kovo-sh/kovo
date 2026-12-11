@@ -13,6 +13,11 @@ import {
 } from '../support/typed-outcome.ts'
 import { booleanCarrierRejection } from '../support/boolean-pair.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import {
+  bindEvidence,
+  operationBindingSuffix,
+  operationRequirement,
+} from '../support/evidence-binding.ts'
 import { MAX_WIRE_LEAVES, walkJsonLeaves, type WireLeaf } from '../wire-leaves.ts'
 import {
   deriveRepeatDrift,
@@ -51,6 +56,9 @@ const REASONS = {
   input_over_cap: 'response exceeds node/depth/byte cap or the token alignment ceiling',
   duplicate_exchange: 'baseline and all four arms must be distinct exchanges',
   route_mismatch: 'all arms must share method and path',
+  operation_unbound: 'an arm decodes to a different operation than the baseline',
+  operation_unobserved:
+    'an arm or baseline operation is not decoded (codec sentinel / repeated key)',
   arms_not_nested:
     'true/false arms must carry host send order nested ABBA (t1<f1<f2<t2 or f1<t1<t2<f2)',
   same_request_arms: 'true and false arms sent identical requests',
@@ -255,6 +263,15 @@ const requestKey = (ex: QueryDiffExchange, hdrs: readonly string[]): string => {
   return `${m} ${ex.pathAndQuery}\n${ex.requestBody ?? ''}\n${safeJson([ex.requestJson, h], ex.exchangeId)}`
 }
 
+/** Host-recorded request plane of an arm (an absent origin is the empty origin on every arm alike). */
+const recorded = (ex: QueryDiffExchange) => ({
+  origin: ex.origin ?? '',
+  method: ex.method,
+  pathAndQuery: ex.pathAndQuery,
+  requestHeaders: ex.requestHeaders,
+  requestBody: ex.requestBody ?? ex.requestJson,
+})
+
 const routeKey = (ex: QueryDiffExchange): string => {
   const q = ex.pathAndQuery.indexOf('?')
   return `${ex.method.trim().toUpperCase()} ${q >= 0 ? ex.pathAndQuery.slice(0, q) : ex.pathAndQuery}`
@@ -453,6 +470,11 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
   if (!nestedArms(p1, p2)) return no('arms_not_nested', p2.trueStep)
   const off = all.find(e => routeKey(e) !== routeKey(base))
   if (off) return no('route_mismatch', off)
+  // C-BIND-2: every arm runs the baseline's decoded operation (single-endpoint GraphQL / JSON-RPC share one path).
+  const arms = all.slice(1)
+  const op = bindEvidence(arms.map(e => operationRequirement(recorded(base), recorded(e))))
+  const opCode = operationBindingSuffix(op)
+  if (opCode) return no(opCode, !op.bound && 'index' in op ? arms[op.index]! : base)
   const pairs = [p1, p2]
   const hdrs = carrierHeaders(all)
   const key = (e: QueryDiffExchange): string => requestKey(e, hdrs)

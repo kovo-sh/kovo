@@ -495,7 +495,8 @@ const SCENARIOS: readonly TransportScenario[] = [
   },
   {
     name: 'quarantine_then_recovered',
-    failure: (n, k) => (n <= k ? new HostQuarantinedError(COVERAGE_ORIGIN, 'timeouts') : null),
+    failure: (n, k) =>
+      n <= k ? new HostQuarantinedError(COVERAGE_ORIGIN, 'timeouts', true) : null,
     round: () => true,
   },
 ]

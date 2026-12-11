@@ -17,6 +17,12 @@
  */
 import { createHash } from 'node:crypto'
 import {
+  bindEvidence,
+  evidenceBindingRejectSuffix,
+  operationRequirement,
+  type RecordedRequest,
+} from '../support/evidence-binding.ts'
+import {
   exchangePathname,
   exchangeSucceeded,
   exchangeSurface,
@@ -93,6 +99,8 @@ export type FileBoundaryReasonCode =
   | 'origin_mismatch'
   | 'arm_method_mismatch'
   | 'control_surface_mismatch'
+  | 'control_operation_unbound'
+  | 'control_operation_unobserved'
   | 'arm_principal_mismatch'
   | 'chronology_mismatch'
   | 'sentinel_echoed_in_request'
@@ -378,6 +386,8 @@ const REASONS: Readonly<Record<FileBoundaryReasonCode, string>> = Object.freeze(
   origin_mismatch: 'arms target different origins',
   arm_method_mismatch: 'arms use different methods',
   control_surface_mismatch: 'control and variant hit different routes',
+  control_operation_unbound: 'control and variant decode to different protocol operations',
+  control_operation_unobserved: 'control or variant decodes to no observed protocol operation',
   arm_principal_mismatch: 'arms run under different principal / credential bindings',
   chronology_mismatch: 'host sequence order does not match the required chronology',
   sentinel_echoed_in_request: 'an arm request carries the read sentinel',
@@ -477,6 +487,17 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
   })
 }
 
+/** Wire arm as a host-recorded request (multi-valued headers joined) for the shared operation binding. */
+const recorded = (e: WitnessedWireExchange): RecordedRequest => ({
+  origin: e.origin,
+  method: e.method,
+  pathAndQuery: e.path,
+  requestHeaders: Object.fromEntries(
+    [...wireHeaderValues(e.requestHeaders).values].map(([k, v]) => [k, v.join(', ')]),
+  ),
+  requestBody: e.requestBody,
+})
+
 function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
   const mode = i.mode,
     bad = sentinelError(i.sentinel, 'write_nonce')
@@ -499,6 +520,14 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
     return verdict(mode, 'origin_mismatch')
   if (c.method !== v.method) return verdict(mode, 'arm_method_mismatch')
   if (exchangePathname(c) !== exchangePathname(v)) return verdict(mode, 'control_surface_mismatch')
+  const op = bindEvidence([operationRequirement(recorded(c), recorded(v))]) // C-BIND-2D
+  if (!op.bound)
+    return verdict(
+      mode,
+      evidenceBindingRejectSuffix(op) === 'operation_unbound'
+        ? 'control_operation_unbound'
+        : 'control_operation_unobserved',
+    )
   if (binding(c) !== binding(v)) return verdict(mode, 'arm_principal_mismatch')
   const [before, afterCtl, afterProbe] = snaps as [
     FileBoundaryDirSnapshotSpec,

@@ -1,16 +1,13 @@
 /**
  * Large TS / NestJS monorepo source index: the whole-repo walk drops story, e2e, spec, locale and fixture noise (it
- * never burns the file budget), and row-identifier keys classify by their trailing name token.
+ * never burns the file budget).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import {
-  buildRepoSourceIndex,
-  isRowIdentifierKey,
-} from '../src/server/discovery/audit/data-access-obligations.ts'
+import { buildRepoSourceIndex } from '../src/server/discovery/audit/data-access-obligations.ts'
 import { resolveDataAccessObligationScanBudgets } from '../src/server/run-safety-budgets.ts'
 
 const roots: string[] = []
@@ -110,22 +107,5 @@ describe('monorepo source index skips non-deployed noise', () => {
     assert.deepEqual(noise, [])
     // 3 server + 40 front widgets + 40 ui icons: every story / e2e / locale / fixture file was dropped.
     assert.equal(index.files.length, 83)
-  })
-})
-
-describe('row-identifier key classification', () => {
-  it('row-identifier keys follow the trailing name token, not an app-noun table', () => {
-    for (const k of [
-      'id',
-      'uuid',
-      'slug',
-      'universalIdentifier',
-      'public_uuid',
-      'pageSlug',
-      'teamId',
-    ])
-      assert.equal(isRowIdentifierKey(k), true, k)
-    for (const k of ['name', 'title', 'identifierType', 'status', 'email'])
-      assert.equal(isRowIdentifierKey(k), false, k)
   })
 })

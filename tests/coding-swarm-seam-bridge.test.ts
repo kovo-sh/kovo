@@ -361,7 +361,7 @@ describe('coding swarm seam bridge: broker port', () => {
       quarantined: new Set([ORIGIN]),
       transport: async (req, n) => {
         if (req.origin === ORIGIN)
-          throw new HostQuarantinedError(ORIGIN, 'consecutive request timeouts')
+          throw new HostQuarantinedError(ORIGIN, 'consecutive request timeouts', false)
         if (req.path === '/route-cooling')
           throw new BrokerCircuitOpen(
             SECOND_ORIGIN,
@@ -1259,6 +1259,7 @@ function wsResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
+    requestHeaders: { ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) },
     connected: true,
     upgradeStatus: 101,
     upgradeHeaders: {},

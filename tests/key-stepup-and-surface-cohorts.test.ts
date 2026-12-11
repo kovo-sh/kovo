@@ -1,7 +1,6 @@
 /**
- * Schema-declared unique-key parsing, cross-file Surface Cohort keys and policy-extractor cohort leads (role-set
- * lattice amplification, cross-file guard divergence) - all structural (schema / set inclusion), zero English
- * field-name, verb or role-tier vocabulary.
+ * Cross-file Surface Cohort keys and policy-extractor cohort leads (role-set lattice amplification, cross-file guard
+ * divergence) - all structural (set inclusion), zero English field-name, verb or role-tier vocabulary.
  *
  * Every positive policy fixture is paired with a clean twin (sibling-equal guard) that must yield zero advisory
  * leads of that kind (0 FP).
@@ -12,10 +11,6 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import {
-  isSchemaUniqueKey,
-  schemaUniqueFields,
-} from '../src/server/discovery/audit/data-access-obligations.ts'
 import {
   extractSurfaceCohortLeads,
   type GuardStrengthTier,
@@ -38,49 +33,6 @@ const modelOf = (files: Files): PolicyModel =>
       bytesRead: 0,
     },
   })
-
-// ---- schema-declared unique-key parsing ------------------------------------------------------------------------------
-
-describe('schema-declared unique-key ORM scope (no field-name vocabulary)', () => {
-  it('parses unique fields across Prisma, SQLAlchemy / Django, TypeORM, Drizzle and SQL schemas', () => {
-    const uniques = schemaUniqueFields([
-      [
-        'schema.prisma',
-        'model U {\n  slugName String @unique\n  bio String\n  @@unique([refCode])\n}',
-      ],
-      [
-        'models.py',
-        'class U(Base):\n    nickname = Column(String, unique=True)\n    bio = Column(String)',
-      ],
-      ['u.entity.ts', '@Entity()\nclass U {\n  @Column({ unique: true })\n  apiHandle: string\n}'],
-      [
-        'i.entity.ts',
-        'class I {\n  @Index({ unique: true })\n  @Column()\n  inviteCode: string\n}',
-      ],
-      [
-        'schema.ts',
-        "export const t = pgTable('t', {\n  extRef: text('ext_ref').notNull().unique(),\n})",
-      ],
-      [
-        'init.sql',
-        'CREATE TABLE a (\n  badge_no TEXT NOT NULL UNIQUE,\n  note TEXT\n);\nALTER TABLE a ADD UNIQUE (serial);',
-      ],
-    ])
-    const want = [
-      'apihandle',
-      'badge_no',
-      'extref',
-      'invitecode',
-      'nickname',
-      'refcode',
-      'serial',
-      'slugname',
-    ]
-    assert.deepEqual([...uniques].sort(), want)
-    assert.ok(!isSchemaUniqueKey('email', uniques) && !isSchemaUniqueKey('bio', uniques))
-    assert.ok(isSchemaUniqueKey('nickname', uniques) && isSchemaUniqueKey('slugName', uniques))
-  })
-})
 
 // ---- cross-file surface cohort keys ----------------------------------------------------------------------------------
 

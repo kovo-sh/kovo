@@ -10,6 +10,7 @@
  * rendered by that same viewer. Writer privilege (intentional HTML authoring by a privileged role) is not carried on
  * this input; distinct-principal separation is the stored-class floor.
  */
+import { bindEvidence, evidenceBindingRejectSuffix } from '../support/evidence-binding.ts'
 import { normalizeHttpOrigin } from './sca-corroborated-cve.ts'
 
 export type BrowserExecVulnClass = 'xss_stored' | 'xss_reflected' | 'xss_dom'
@@ -81,6 +82,8 @@ export type BrowserExecReasonCode =
   | 'xss_reflected_navigation_lacks_payload'
   | 'xss_missing_clean_twin'
   | 'xss_clean_twin_not_same_page'
+  | 'xss_clean_twin_origin_unbound'
+  | 'xss_clean_twin_origin_unobserved'
   | 'xss_clean_twin_binding_absent'
   | 'xss_clean_twin_injected'
   | 'xss_clean_twin_fired'
@@ -327,11 +330,15 @@ export function evaluateBrowserExec(input: BrowserExecInput): BrowserExecVerdict
   if (!navShapeOk(twin))
     return verdict('xss_malformed_input', 'clean-twin navigation is malformed', nav)
   const tid = twin.navigationId
-  if (
-    normalizeHttpOrigin(twin.origin) !== origin ||
-    twin.pathTemplate !== probe.pathTemplate ||
-    tid === nav
-  ) {
+  const twinOrigin = bindEvidence([{ dimension: 'origin', claim: origin, citation: twin.origin }]) // C-BIND-2D
+  if (!twinOrigin.bound) {
+    const code =
+      evidenceBindingRejectSuffix(twinOrigin) === 'origin_unbound'
+        ? 'xss_clean_twin_origin_unbound'
+        : 'xss_clean_twin_origin_unobserved'
+    return verdict(code, 'clean twin is not a navigation of the target origin', nav, tid)
+  }
+  if (twin.pathTemplate !== probe.pathTemplate || tid === nav) {
     return verdict(
       'xss_clean_twin_not_same_page',
       'clean twin is not an independent navigation of the same page',

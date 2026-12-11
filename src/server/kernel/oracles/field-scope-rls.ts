@@ -29,6 +29,7 @@ import {
 } from '../fact-graph/predicates.ts'
 import { canonicalizeReflectionText, threeAlignmentBase64Cores } from '../fact-graph/text-codecs.ts'
 import type { EvidenceFactGraph, FactExchange, MintedCanaryFact } from '../fact-graph/types.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { credPair } from './intra-tenant-rbac-helpers.ts'
 import {
   ambiguousTarget,
@@ -217,12 +218,6 @@ function ownScopeContains(node: unknown, c: string, objectId: string, depth: num
   const rec = node as Rec
   if (depth > 0 && hasForeignPrimaryId(rec, objectId)) return false
   return Object.values(rec).some(v => ownScopeContains(v, c, objectId, depth + 1))
-}
-/** Same session: identical non-empty, unmasked authorization AND cookie material. */
-const sameSession = (a: FactExchange, b: FactExchange): boolean => {
-  const ca = credPair(a),
-    cb = credPair(b)
-  return ca.hasCred && cb.hasCred && ca.auth === cb.auth && ca.cookie === cb.cookie
 }
 /** Any shared non-empty credential (persona aliasing: one token labelled as two principals); masked fails closed. */
 const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
@@ -454,7 +449,14 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput): FieldScopeRlsV
       masks: after,
     })
   }
-  const bound = after.filter(m => sameSession(m, low))
+  // C-BIND-2D: a bracketing mask replays priv's decoded operation (origin included) under the bypass principal.
+  const bound = after.filter(
+    m =>
+      bindEvidence([
+        operationRequirement(priv, m),
+        { dimension: 'principal', claim: low, citation: m },
+      ]).bound,
+  )
   if (
     !credPair(low).hasCred ||
     !bound.some(m => m.seq < low.seq) ||

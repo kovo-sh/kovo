@@ -254,6 +254,23 @@ describe('file_boundary oracle: write / archive-slip adversarial variants', () =
     assert.equal(v.mode, 'archive_slip')
   })
 
+  it('binds control and variant to one decoded operation on a multiplexed route (bindEvidence); clean twin confirms', () => {
+    const rpc = (raw: Rec, controlMethod: string): Rec => {
+      for (const [name, method] of [
+        ['benignControl', controlMethod],
+        ['variant', 'archive.extract'],
+      ] as const) {
+        const a = arm(raw, name)
+        const archive = String(a.requestBody)
+        a.requestHeaders = { ...(a.requestHeaders as Rec), 'content-type': 'application/json' }
+        a.requestBody = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { archive } })
+      }
+      return raw
+    }
+    expectReject(rpc(tp(), 'archive.preview'), 'control_operation_unbound')
+    assert.equal(run(rpc(tp(), 'archive.extract')).confirmed, true)
+  })
+
   it('rejects a forged snapshot (spread copy with an injected entry)', () => {
     const input = hydrate(tp()) as FileBoundaryWriteInput
     const forged: Rec = {

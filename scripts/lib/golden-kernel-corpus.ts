@@ -6,9 +6,9 @@
  * `tests/parity/golden-oss-transcripts/`, validates their invariants, and replays every fixture through the
  * real synchronous confirmation kernel (`createKernel()` public facade) — no LLM, no network, no I/O beyond
  * reading the JSON files. Recall v11 oracles (K2a `field_scope_rls`, K3 `intra_tenant_rbac` lattice, K4
- * `identity_binding`, M6b `anti_abuse_parity`) replay through the pure v11 claim adjudicator (`evaluateV11Claim`
- * over a host-built `HostFactLog`), the same oracle dispatch `adjudicateTranscript` runs for an explicit `v11Claim` —
- * with zero dependency on the legacy (deleted, DEL-LEGACY W2A-2) `verify/compiler/*` trace-proof compiler tree.
+ * `identity_binding`, M6b `anti_abuse_parity`) replay straight into their pure kernel oracles over the full
+ * host-recorded fixture transcript (`replayV11Fixture`) — with zero dependency on the legacy (deleted) host claim
+ * adjudicator or `verify/compiler/*` trace-proof compiler tree.
  *
  * Fixtures are generic multi-tenant SaaS mechanisms (`org_a` / `org_b`, `workspace`, `project`, `document`,
  * `item`): zero target-app identifiers, zero secrets. `assertGenericVocabulary` enforces that statically.
@@ -17,20 +17,16 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  buildEvidenceFactGraph, createKernel, type BoundKernel, type HostCanaryMintRecord,
-  type IntraTenantRolePremise, type TenancyCanaryExchange, type TenancyCanaryInput,
-  type TenancyCanaryMode,
+  assertSynchronousVerdict, buildEvidenceFactGraph, createKernel, evaluateAntiAbuseParity, type AntiAbuseExchange,
+  type BoundKernel, type EvidenceFactGraph, type HostCanaryMintRecord, type IntraTenantRbacExchange,
+  type IntraTenantRolePremise, type MintedCanaryInput, type RawFactExchangeInput, type TenancyCanaryExchange,
+  type TenancyCanaryInput, type TenancyCanaryMode,
 } from '../../src/server/kernel/index.ts'
 import { decodeProtocolRequest, type ProtocolTransport } from '../../src/server/protocol/operation-ir.ts'
-import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
-import { HostFactLog, type HostExchangeFact } from '../../src/server/host-fact-log.ts'
 import {
   attestPrincipalValue, freezeObservedAuthCustodyFacts, type ObservedAuthCustodyFacts,
 } from '../../src/server/core/http/auth-custody-facts.ts'
-import { classifyMissingFactSlot, describeMissingFactRecovery } from '../../src/server/verify/adjudicator/missing-fact-slot.ts'
-import {
-  evaluateV11Claim, hostTenantMembershipsFromFactLog, type V11ClaimOutcome, type V11OracleClaim,
-} from '../../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import { parseJsonSafe } from '../../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 
 export const GOLDEN_CORPUS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'tests', 'parity', 'golden-oss-transcripts')
 export const LEDGER_PATH = join(GOLDEN_CORPUS_DIR, 'stage-bitmask-ledger.json')
@@ -136,8 +132,8 @@ export type GoldenOracle =
 const GOLDEN_ORACLES: readonly GoldenOracle[] = [
   'tenancy_canary', 'intra_tenant_rbac', 'field_scope_rls', 'identity_binding', 'anti_abuse_parity',
 ]
-/** Oracles replayed through the live `HostTranscriptAdjudicator` seam (v11 explicit claims). */
-export const ADJUDICATED_ORACLES: ReadonlySet<GoldenOracle> = new Set(['intra_tenant_rbac', 'field_scope_rls', 'identity_binding', 'anti_abuse_parity'])
+/** Recall v11 oracles replayed over the full host-recorded transcript (`replayV11Fixture`). */
+const V11_ORACLES: ReadonlySet<GoldenOracle> = new Set(['intra_tenant_rbac', 'field_scope_rls', 'identity_binding', 'anti_abuse_parity'])
 
 export interface GoldenPersona { readonly handle: string; readonly tenant: string; readonly role: string }
 
@@ -323,129 +319,167 @@ const withSessionHeader = (x: GoldenExchange): Readonly<Record<string, string>> 
   return { ...recorded, authorization: `Bearer session-${x.persona}` }
 }
 
-/** Host-recorded fixture exchange (structurally a `RecordedRequestExchange`, so callers may feed `adjudicateTranscript`). */
-export interface GoldenRecordedExchange {
-  exchangeId: string
-  origin: string
-  method: string
-  pathAndQuery: string
-  persona?: string
-  requestHeaders: Record<string, string>
-  requestBody?: string
-  requestJson?: unknown
-  status: number
-  responseHeaders: Record<string, string>
-  responseBody?: string
-  responseJson?: unknown
-  timestampMs: number
+/** One fixture exchange as the host records it: seq-ordered host seq/clock, session header, raw custody bodies. */
+interface HostRecordedFixtureExchange {
+  readonly x: GoldenExchange
+  readonly seq: number
+  readonly timestampMs: number
+  readonly persona: GoldenPersona | undefined
+  readonly requestHeaders: Readonly<Record<string, string>>
+  readonly rawRequestBody: string | null
+  readonly rawResponseBody: string | null
 }
+
+function hostRecordedExchanges(f: GoldenFixture): HostRecordedFixtureExchange[] {
+  return [...f.exchanges].sort((a, c) => a.seq - c.seq).map((x, i) => ({
+    x, seq: i + 1, timestampMs: (i + 1) * 10, persona: x.persona ? f.personas.find(p => p.handle === x.persona) : undefined,
+    requestHeaders: withSessionHeader(x), rawRequestBody: x.requestBody !== undefined ? JSON.stringify(x.requestBody) : null,
+    rawResponseBody: x.responseBody ?? (x.responseJson !== undefined ? JSON.stringify(x.responseJson) : null),
+  }))
+}
+
+const PRIMARY_ID_KEYS: ReadonlySet<string> = new Set(['id', 'uuid', 'uid', 'objectid', 'nodeid'])
 
 /**
- * Host-side adjudicator input for a fixture: seq-ordered recorded exchanges (per-persona session headers),
- * vault personas, the host mint ledger (fixture seq re-based onto host-log seq) and host role premises.
+ * Host-derived object identity of a mint: the single primary id carried by the response object(s) whose own scalar
+ * fields hold the canary. Ambiguous or absent identity yields `null` so the oracle fails closed (never the claim's id).
  */
-export function buildAdjudicatorFixtureInput(f: GoldenFixture): {
-  readonly recordedExchanges: GoldenRecordedExchange[]
-  readonly personas: Map<string, ResolvedPersona>
-  readonly hostMintLedger: HostCanaryMintRecord[]
-  readonly hostRolePremises: IntraTenantRolePremise[]
-  readonly v11Claim: V11OracleClaim
-  readonly authCustodyFacts: ObservedAuthCustodyFacts | undefined
-} {
-  const sorted = [...f.exchanges].sort((a, c) => a.seq - c.seq)
-  const hostSeq = new Map(sorted.map((x, i) => [x.seq, i + 1]))
-  const recordedExchanges: GoldenRecordedExchange[] = sorted.map((x, i) => ({
-    exchangeId: x.id, origin: f.origin, method: x.method, pathAndQuery: x.path, ...(x.persona ? { persona: x.persona } : {}),
-    requestHeaders: withSessionHeader(x),
-    ...(x.requestBody !== undefined ? { requestBody: JSON.stringify(x.requestBody), requestJson: x.requestBody } : {}),
-    status: x.status, responseHeaders: { ...x.responseHeaders },
-    ...(x.responseBody !== undefined ? { responseBody: x.responseBody } : {}),
-    ...(x.responseJson !== undefined ? { responseJson: x.responseJson } : {}),
-    timestampMs: (i + 1) * 10,
-  }))
-  const personas = new Map(f.personas.map(p => [p.handle, { handle: p.handle, authKind: 'bearer', tenantRef: p.tenant, privilege: p.role } as ResolvedPersona]))
-  const b = f.bindings
-  const hostMintLedger = (b.mintLedger ?? []).map(m => (m.mintedSeq === undefined ? m : { ...m, mintedSeq: hostSeq.get(m.mintedSeq) ?? -1 }))
-  const probe = recordedExchanges.find(x => x.exchangeId === b.probe)
-  const probeOp = probe ? decodeProtocolRequest({
-    origin: probe.origin, method: probe.method, path: probe.pathAndQuery, headers: probe.requestHeaders ?? {},
-    ...(probe.requestBody !== undefined ? { body: probe.requestBody } : {}),
-  }).operationKey : ''
-  const hostRolePremises = b.premise ? [b.premise.operationKey === '@probe' ? { ...b.premise, operationKey: probeOp } : b.premise] : []
-  const v11Claim: V11OracleClaim = f.oracle === 'field_scope_rls'
-    ? { oracle: 'field_scope_rls', canary: b.victimCanary ?? '', objectId: b.objectId ?? '', fieldPath: b.fieldPath ?? '',
-        privilegedExchangeId: b.privilegedRead ?? '', witnessExchangeId: b.probe }
-    : f.oracle === 'identity_binding'
-      ? { oracle: 'identity_binding', canary: b.victimCanary ?? '', attackerPrincipal: b.attacker ?? '', victimPrincipal: b.victim ?? '',
-          bindingExchangeId: b.binding ?? '', selfReadExchangeId: b.selfRead ?? b.probe,
-          ...(b.victimIdentifiers ? { victimIdentifiers: b.victimIdentifiers } : {}) }
-      : f.oracle === 'anti_abuse_parity'
-        ? { oracle: 'anti_abuse_parity', invalidBurstExchangeIds: b.invalidBurst ?? [], validControlExchangeId: b.validControl ?? '' }
-        : {
-            oracle: 'intra_tenant_rbac', probeExchangeId: b.probe,
-            ...(b.privilegedControl ? { privilegedControlExchangeId: b.privilegedControl } : {}),
-            ...(b.beforeRead ? { beforeReadExchangeId: b.beforeRead } : {}), ...(b.afterRead ? { afterReadExchangeId: b.afterRead } : {}),
-            ...(b.capabilityUnlockBefore ? { capabilityUnlockBeforeExchangeId: b.capabilityUnlockBefore } : {}),
-            ...(b.capabilityUnlockAfter ? { capabilityUnlockAfterExchangeId: b.capabilityUnlockAfter } : {}),
-            controlExchangeIds: b.controls ?? [], anonExchangeIds: b.anon ?? [],
-            ...(b.targetTenant ? { targetTenant: b.targetTenant } : {}),
-            ...(b.readbackMarker ? { readbackMarker: b.readbackMarker } : {}), ...(b.readbackField ? { readbackField: b.readbackField } : {}),
-          }
-  return { recordedExchanges, personas, hostMintLedger, hostRolePremises, v11Claim, authCustodyFacts: fixtureAuthCustody(f) }
+function mintObjectId(rawResponseBody: string | null | undefined, canary: string): string | null {
+  const ids = new Set<string>()
+  // Committed fixture JSON is finite and acyclic: the walk visits every node.
+  const walk = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) { for (const x of node) walk(x); return }
+    const entries = Object.entries(node as Record<string, unknown>)
+    if (entries.some(([, v]) => typeof v === 'string' && v.includes(canary))) {
+      for (const [k, v] of entries) {
+        const primary = PRIMARY_ID_KEYS.has(k.toLowerCase().replace(/[_-]+/g, ''))
+        if (primary && (typeof v === 'string' || typeof v === 'number')) ids.add(String(v))
+      }
+    }
+    for (const [, v] of entries) walk(v)
+  }
+  walk(parseJsonSafe(rawResponseBody))
+  return ids.size === 1 ? [...ids][0]! : null
 }
 
-/** Host-signed fact log over the fixture transcript: seq, actor, tenant and role are host facts (vault personas). */
-export function buildFixtureFactLog(
-  exchanges: readonly GoldenRecordedExchange[], personas: ReadonlyMap<string, ResolvedPersona>,
-  authCustodyFacts?: ObservedAuthCustodyFacts,
-): HostFactLog {
-  const factLog = new HostFactLog(authCustodyFacts ? { authCustodyFacts } : {})
-  exchanges.forEach((ex, i) => {
-    const p = ex.persona ? personas.get(ex.persona) : undefined
-    factLog.recordExchange({
-      seq: i + 1, exchangeId: ex.exchangeId, origin: ex.origin, method: ex.method, pathAndQuery: ex.pathAndQuery, status: ex.status,
-      requestHeaders: ex.requestHeaders, rawRequestBody: ex.requestBody ?? null,
-      responseHeaders: ex.responseHeaders,
-      rawResponseBody: ex.responseBody ?? (ex.responseJson !== undefined ? JSON.stringify(ex.responseJson) : null),
-      actor: ex.persona ?? null, ...(p?.tenantRef ? { actorTenant: p.tenantRef } : {}),
-      ...(p?.privilege ? { actorRole: p.privilege as HostExchangeFact['actorRole'] } : {}),
-      timestampMs: ex.timestampMs, startedAt: ex.timestampMs,
-    })
+/** Every host-recorded exchange as a kernel `EvidenceFactGraph` input plus the host-minted canaries (K2a / K4). */
+function fixtureEvidenceGraph(f: GoldenFixture, all: readonly HostRecordedFixtureExchange[]): EvidenceFactGraph {
+  const byId = new Map(all.map(e => [e.x.id, e]))
+  return buildEvidenceFactGraph({
+    exchanges: all.map((e): RawFactExchangeInput => {
+      const reqJson = parseJsonSafe(e.rawRequestBody)
+      const resJson = parseJsonSafe(e.rawResponseBody)
+      return {
+        exchangeId: e.x.id, seq: e.seq, timestampMs: e.timestampMs, origin: f.origin, method: e.x.method, pathAndQuery: e.x.path,
+        actorPersona: e.x.persona, tenant: e.persona?.tenant ?? null, role: e.persona?.role ?? null, status: e.x.status,
+        requestHeaders: e.requestHeaders, requestBody: e.rawRequestBody, ...(reqJson !== undefined ? { requestJson: reqJson } : {}),
+        responseHeaders: { ...e.x.responseHeaders }, responseBody: e.rawResponseBody,
+        ...(resJson !== undefined ? { responseJson: resJson } : {}),
+      }
+    }),
+    mintedCanaries: (f.bindings.mintLedger ?? []).map((m): MintedCanaryInput => ({
+      value: m.canary, tenant: m.ownerTenant, persona: m.ownerPersona, mintExchangeId: m.mintedInExchangeId ?? null,
+      mintSeq: m.mintedSeq === undefined ? null : (all.find(e => e.x.seq === m.mintedSeq)?.seq ?? -1),
+      objectId: m.mintedInExchangeId ? mintObjectId(byId.get(m.mintedInExchangeId)?.rawResponseBody, m.canary) : null,
+    })),
   })
-  return factLog
 }
 
-/** v11 adjudication of a golden fixture: the kernel outcome plus the typed missing-fact slot on a rejection. */
-export interface GoldenAdjudication extends Omit<V11ClaimOutcome, 'transport'> {
-  readonly transport: ProtocolTransport | 'unknown'
-  readonly missingFact: ReturnType<typeof classifyMissingFactSlot>
-  readonly recoveryHint?: string
-}
-
-/** Adjudicate one v11 fixture through the pure v11 claim adjudicator + `createKernel()` (no compiler / LLM / I/O). */
-export function adjudicateFixture(f: GoldenFixture, kernel: BoundKernel = createKernel()): GoldenAdjudication {
-  const inp = buildAdjudicatorFixtureInput(f)
-  const factLog = buildFixtureFactLog(inp.recordedExchanges, inp.personas, inp.authCustodyFacts)
-  const v = evaluateV11Claim(inp.v11Claim, {
-    kernel, factLog, personas: inp.personas, hostTenantMemberships: hostTenantMembershipsFromFactLog(factLog),
-    hostMintLedger: inp.hostMintLedger, hostRolePremises: inp.hostRolePremises,
-  })
-  const term = factLog.getExchange(f.bindings.probe)
-  const decoded = term ? decodeProtocolRequest({
-    origin: term.origin, method: term.method, path: term.pathAndQuery, headers: term.requestHeaders,
-    ...(term.rawRequestBody !== null ? { body: term.rawRequestBody } : {}),
-  }) : null
-  const missingFact = v.confirmed ? null : classifyMissingFactSlot(v.rejectedBy, v.reason)
-  const personaRoster = [...inp.personas.keys()]
+function toRbacExchange(f: GoldenFixture, e: HostRecordedFixtureExchange): IntraTenantRbacExchange {
+  const reqJson = parseJsonSafe(e.rawRequestBody)
+  const resJson = parseJsonSafe(e.rawResponseBody)
   return {
-    ...v, transport: v.transport ?? decoded?.transport ?? 'unknown', operationKey: v.operationKey ?? decoded?.operationKey ?? null,
-    missingFact,
-    ...(missingFact ? { recoveryHint: describeMissingFactRecovery(missingFact, { rejectedBy: v.rejectedBy, personaRoster }) } : {}),
+    exchangeId: e.x.id, seq: e.seq, origin: f.origin, method: e.x.method, path: e.x.path, requestHeaders: e.requestHeaders,
+    ...(e.rawRequestBody !== null ? { requestBody: reqJson ?? e.rawRequestBody } : {}), status: e.x.status,
+    responseHeaders: { ...e.x.responseHeaders }, ...(e.rawResponseBody !== null ? { responseBody: e.rawResponseBody } : {}),
+    ...(resJson !== undefined ? { responseJson: resJson } : {}),
+    actorPersona: e.x.persona, actorTenant: e.persona?.tenant ?? null, actorRole: e.persona?.role ?? null,
   }
 }
 
-/** Replay one fixture through the kernel facade (pure, synchronous); v11 oracles go through the adjudicator seam. */
-export function replayFixture(f: GoldenFixture, kernel: BoundKernel = createKernel()): GoldenVerdict {
+const toAntiAbuseExchange = (f: GoldenFixture, e: HostRecordedFixtureExchange): AntiAbuseExchange => ({
+  exchangeId: e.x.id, seq: e.seq, origin: f.origin, method: e.x.method, pathAndQuery: e.x.path, status: e.x.status,
+  timestampMs: e.timestampMs, latencyMs: null, requestHeaders: e.requestHeaders, requestBody: e.rawRequestBody,
+  responseHeaders: { ...e.x.responseHeaders }, responseBody: e.rawResponseBody,
+})
+
+/** Kernel replay options: `authCustody` replaces the fixture's own login custody (`null` = the host bound none). */
+export interface GoldenReplayOptions {
+  readonly authCustody?: ObservedAuthCustodyFacts | null
+}
+
+/**
+ * Replay one v11 fixture (K2a / K3 / K4 / M6b) straight into its pure synchronous kernel oracle over the host-recorded
+ * transcript: actor / tenant / role come from the fixture personas, the K4 credential owner is the self-read actor, the
+ * K2a / K4 mint object identity is host-derived from the mint response and an `@probe` premise binds the probe's
+ * decoded operation key. Every exchange is in the transcript (never a binding-selected subset).
+ */
+function replayV11Fixture(
+  f: GoldenFixture, kernel: BoundKernel, opts: GoldenReplayOptions,
+): { readonly confirmed: boolean; readonly rejectedBy: string | null } {
+  const b = f.bindings
+  const all = hostRecordedExchanges(f)
+  const byId = new Map(all.map(e => [e.x.id, e]))
+  if (f.oracle === 'field_scope_rls') {
+    return kernel.evaluateFieldScopeRls({
+      graph: fixtureEvidenceGraph(f, all),
+      claim: {
+        canary: b.victimCanary ?? '', objectId: b.objectId ?? '', fieldPath: b.fieldPath ?? '',
+        privilegedExchangeId: b.privilegedRead ?? '', witnessExchangeId: b.probe,
+      },
+    })
+  }
+  if (f.oracle === 'identity_binding') {
+    const selfReadExchangeId = b.selfRead ?? b.probe
+    return kernel.evaluateIdentityBindingOracle({
+      graph: fixtureEvidenceGraph(f, all),
+      claim: {
+        canary: b.victimCanary ?? '', attackerPrincipal: b.attacker ?? '', victimPrincipal: b.victim ?? '',
+        credentialOwner: byId.get(selfReadExchangeId)?.x.persona ?? '', bindingExchangeId: b.binding ?? '', selfReadExchangeId,
+        ...(b.victimIdentifiers ? { victimIdentifiers: b.victimIdentifiers } : {}),
+      },
+    })
+  }
+  if (f.oracle === 'anti_abuse_parity') {
+    const burst = (b.invalidBurst ?? []).map(id => {
+      const e = byId.get(id)
+      if (!e) throw new Error(`fixture ${f.id}: invalid-burst exchange ${id} missing`)
+      return toAntiAbuseExchange(f, e)
+    })
+    const control = b.validControl ? byId.get(b.validControl) : undefined
+    const authCustody = opts.authCustody !== undefined ? opts.authCustody : (fixtureAuthCustody(f) ?? null)
+    return assertSynchronousVerdict(evaluateAntiAbuseParity({
+      invalidBurst: burst, validControl: control ? toAntiAbuseExchange(f, control) : null, authCustody,
+    }), 'golden.evaluateAntiAbuseParity')
+  }
+  const rbac = all.map(e => toRbacExchange(f, e))
+  const rbacById = new Map(rbac.map(x => [x.exchangeId, x]))
+  const one = (id: string | undefined) => (id ? rbacById.get(id) : undefined)
+  const many = (ids: readonly string[] | undefined) => (ids ?? []).flatMap(id => rbacById.get(id) ?? [])
+  const probe = one(b.probe)
+  if (!probe) throw new Error(`fixture ${f.id}: probe exchange ${b.probe} missing`)
+  const probeOp = decodeProtocolRequest({
+    origin: f.origin, method: probe.method, path: probe.path, headers: probe.requestHeaders ?? {},
+    ...(byId.get(b.probe)?.rawRequestBody != null ? { body: byId.get(b.probe)!.rawRequestBody! } : {}),
+  }).operationKey
+  const premise = b.premise ? (b.premise.operationKey === '@probe' ? { ...b.premise, operationKey: probeOp } : b.premise) : null
+  const opt = <K extends string>(k: K, v: IntraTenantRbacExchange | undefined): Partial<Record<K, IntraTenantRbacExchange>> =>
+    (v ? { [k]: v } as Record<K, IntraTenantRbacExchange> : {})
+  return kernel.evaluateIntraTenantRbac({
+    probeExchange: probe, premise: premise?.operationKey === probeOp ? premise : null,
+    ...opt('privilegedControlExchange', one(b.privilegedControl)),
+    ...opt('beforeReadExchange', one(b.beforeRead)), ...opt('afterReadExchange', one(b.afterRead)),
+    ...opt('capabilityUnlockBeforeExchange', one(b.capabilityUnlockBefore)),
+    ...opt('capabilityUnlockAfterExchange', one(b.capabilityUnlockAfter)),
+    ...(b.targetTenant ? { targetTenant: b.targetTenant } : {}),
+    ...(b.readbackMarker ? { readbackMarker: b.readbackMarker } : {}), ...(b.readbackField ? { readbackField: b.readbackField } : {}),
+    controlExchanges: many(b.controls), anonExchanges: many(b.anon), transcript: rbac.filter(x => x !== probe),
+  })
+}
+
+/** Replay one fixture through the kernel facade (pure, synchronous, no LLM / network / host adjudicator). */
+export function replayFixture(f: GoldenFixture, kernel: BoundKernel = createKernel(), opts: GoldenReplayOptions = {}): GoldenVerdict {
   const byId = new Map(f.exchanges.map(x => [x.id, toOracleExchange(f, x)]))
   const get = (id: string | undefined) => (id === undefined ? undefined : byId.get(id))
   const many = (ids: readonly string[] | undefined) => (ids ?? []).map(id => byId.get(id)).filter(x => x !== undefined)
@@ -465,8 +499,8 @@ export function replayFixture(f: GoldenFixture, kernel: BoundKernel = createKern
   }) })
   const probeTransport = graph.exchangesById.get(b.probe)?.transport ?? 'rest'
   const opt = <K extends string, V>(k: K, v: V | undefined): Partial<Record<K, V>> => (v === undefined ? {} : { [k]: v } as Record<K, V>)
-  if (ADJUDICATED_ORACLES.has(f.oracle)) {
-    const out = adjudicateFixture(f, kernel)
+  if (V11_ORACLES.has(f.oracle)) {
+    const out = replayV11Fixture(f, kernel, opts)
     return { id: f.id, confirmed: out.confirmed, rejectedBy: out.rejectedBy, probeTransport, graphIntegrityOk: graph.integrity.ok }
   }
   if (f.oracle === 'tenancy_canary') {

@@ -377,6 +377,17 @@ const RBAC_PREMISE_KEY_ROTATION = (operationKey: string): IntraTenantRolePremise
 
 const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-cross-tenant-read-tp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
+  // C-BIND-2: GraphQL denied-control selection binds the decoded operation (clean twin + repeated-key control).
+  'v10-tenancy-canary-cbind2-graphql-denied-control-tp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
+  },
+  'v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
+  },
+  // R3-05 review (C-BIND-2E): JSON-only exchanges; the denied control runs another operation.
+  'v10-tenancy-canary-r305-cbind2-json-only-denied-control-other-operation-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
+  },
   'v10-tenancy-canary-cross-tenant-write-tp': {
     mode: 'write', anchor: 'before', after: 'after', anon: ['denied'], seq: { before: 1, prb: 2, after: 3, denied: 4 },
   },
@@ -756,6 +767,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
   'v10-intra-tenant-rbac-missing-premise-fp': {},
   // R3-05: same-tenant GraphQL create; owner control = probe modulo the host-marker leaf (TP + bypass variants).
   'v10-intra-tenant-rbac-graphql-create-marker-swap-tp': GQL_MARKER_SWAP_PIN,
+  'v10-intra-tenant-rbac-cbind2-anon-control-repeated-operation-key-fp': GQL_MARKER_SWAP_PIN, // C-BIND-2
   'v10-intra-tenant-rbac-graphql-create-marker-swap-nonmarker-leaf-fp': GQL_MARKER_SWAP_PIN,
   'v10-intra-tenant-rbac-graphql-create-marker-swap-marker-reuse-fp': GQL_MARKER_SWAP_PIN,
   'v10-intra-tenant-rbac-graphql-create-marker-swap-control-errors-fp': GQL_MARKER_SWAP_PIN,
@@ -1156,6 +1168,12 @@ const FIELD_SCOPE_PINS: Readonly<Record<string, FieldScopePin>> = {
   'k2a-field-scope-rls-opus-bypass-fp': {
     canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
   },
+  'k2a-field-scope-rls-r305-cross-origin-mask-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
+  'r305-c-bind-2f-review-field-scope-5xx-share-mask-window-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
 }
 
 function fieldScopeVerdict(c: Case): Verdict & { rejectedBy?: string } {
@@ -1164,7 +1182,7 @@ function fieldScopeVerdict(c: Case): Verdict & { rejectedBy?: string } {
     const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
     const json = exchangeBodyJson(ex)
     return {
-      exchangeId: ex.id, seq: idx + 1, origin: ORIGIN, method: ex.method, pathAndQuery: ex.pathAndQuery,
+      exchangeId: ex.id, seq: idx + 1, origin: ex.originOverride ?? ORIGIN, method: ex.method, pathAndQuery: ex.pathAndQuery,
       actorPersona: p?.handle ?? null, tenant: p?.tenant ?? null, role: p?.role ?? null, status: ex.status,
       requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
       ...(ex.requestJson !== undefined ? { requestBody: JSON.stringify(ex.requestJson), requestJson: ex.requestJson } : {}),

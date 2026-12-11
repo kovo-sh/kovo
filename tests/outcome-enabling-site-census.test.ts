@@ -211,7 +211,8 @@ const PINNED_CALL_SITES: Counts = {
 
 /** Every typed `outcome` / `semanticOutcome` string comparison (Wave 2 consumer migration list). */
 const PINNED_OUTCOME_CHECKS: Counts = {
-  'src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph::semanticOutcome': 5,
+  'src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph::semanticOutcome': 1,
+  'src/server/kernel/fact-graph/builder.ts::mutationMayHaveCommitted::semanticOutcome': 3,
   'src/server/kernel/fact-graph/predicates.ts::isAuthDenied::semanticOutcome': 1,
   'src/server/kernel/fact-graph/predicates.ts::isNotFoundOutcome::semanticOutcome': 1,
   'src/server/kernel/fact-graph/predicates.ts::isSubstantiveSuccess::semanticOutcome': 1,
@@ -245,7 +246,6 @@ const PINNED_OUTCOME_CHECKS: Counts = {
   'src/server/kernel/oracles/tenancy-visibility.ts::isDeniedOrNotFoundFact::semanticOutcome': 2,
   'src/server/kernel/oracles/tenancy-visibility.ts::isEffectiveGrant::semanticOutcome': 2,
   'src/server/kernel/oracles/tenancy-visibility.ts::serverDefaultedEnums::semanticOutcome': 2,
-  'src/server/kernel/oracles/tenancy-window-soundness.ts::mutationMayHaveCommitted::semanticOutcome': 2,
   'src/server/kernel/support/capability-lattice.ts::classifyCapabilityOutcome::semanticOutcome': 1,
   'src/server/kernel/support/capability-lattice.ts::evaluateSuperiorTargetMutation::semanticOutcome': 1,
   'src/server/kernel/support/typed-outcome.ts::classifyRedirect::outcome': 1,

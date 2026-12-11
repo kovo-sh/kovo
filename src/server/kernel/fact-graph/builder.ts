@@ -199,6 +199,27 @@ export function gqlPartialSurvivingData(responseJson: unknown): Record<string, u
     ? (responseJson.map(pick).find(Boolean) ?? null)
     : pick(responseJson)
 }
+/**
+ * True unless the mutation was cleanly refused: a `4xx` non-`ok` outcome, a codec-classified auth-redirect `3xx` denial (the
+ * same signal that credits a denied control), or a `2xx` typed structured denial the codec also refused (outcome not
+ * `error`) with no surviving partial data. A PRG /
+ * non-auth `3xx` (`ok`), `202` (accepted async), `5xx` (partial commit), a missing status, and `2xx` error envelopes may all
+ * have committed, so they stay inside the intervening-mutation window. The sole admission rule for
+ * `graph.interveningMutations` (C47; re-exported by `tenancy-window-soundness.ts`).
+ */
+export function mutationMayHaveCommitted(f: FactExchange): boolean {
+  const s = f.status
+  if (s === null || s === 202 || f.semanticOutcome === 'ok') return true
+  if ((s >= 400 && s < 500) || (s >= 300 && s < 400 && f.semanticOutcome === 'denied')) return false
+  return !(
+    s >= 200 &&
+    s < 300 &&
+    f.hasTypedDenialError &&
+    f.semanticOutcome !== 'error' &&
+    gqlPartialSurvivingData(f.responseJson) === null
+  )
+}
+
 function detectTypedStructuredDenial(
   transport: string,
   denialReason: string | undefined,
@@ -552,16 +573,7 @@ export function buildEvidenceFactGraph(input: BuildEvidenceFactGraphInput): Evid
         }),
       )
     }
-    const cleanRefusal =
-      (ex.semanticOutcome === 'denied' ||
-        ex.semanticOutcome === 'not_found' ||
-        ex.semanticOutcome === 'invalid') &&
-      !ex.isSubstantive
-    if (
-      !ex.isReadOperation &&
-      (ok2xx || (ex.semanticOutcome === 'ok' && !ex.hasTypedDenialError)) &&
-      !cleanRefusal
-    ) {
+    if (!ex.isReadOperation && mutationMayHaveCommitted(ex)) {
       const grantSignals = Object.freeze(detectShareOrGrantSignals(ex, false))
       interveningMutations.push(
         Object.freeze({

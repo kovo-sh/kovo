@@ -20,6 +20,7 @@ const brokerBlocks = (method: string, path: string): boolean =>
     method,
     allowSessionDestructive: false,
     hasAuthMutation: false,
+    isolatedSession: false,
   })
 /** Browser verdict for the same operation: a REST request, or a GraphQL mutation / JSON-RPC body naming it. */
 const browserBlocks = (method: string, path: string, operation: string): boolean =>

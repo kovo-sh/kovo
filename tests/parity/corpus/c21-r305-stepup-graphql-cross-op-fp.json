@@ -2,7 +2,7 @@
   "id": "c21-r305-stepup-graphql-cross-op-fp",
   "side": "fp",
   "archetype": "c21-stepup-stepup-graphql-cross-op",
-  "description": "C21 R3-05 independent review rejecting FP (step_up_bypass): on a shared /graphql route the wrong-factor and unauth controls exercise the factor-checked deletion operation while the accepted factor-less probe is a different, legitimately factor-free operation (session end); the same-credential 401 after-readback then reads as deletion. Controls must bind the probe's decoded operation, not just method + path. c21Pins carry the oracle-level FP variant (must reject with step_up_bypass_target_mismatch) plus its confirming same-operation clean twin.",
+  "description": "C21 R3-05 independent review rejecting FP (step_up_bypass): on a shared /graphql route the wrong-factor and unauth controls exercise the factor-checked deletion operation while the accepted factor-less probe is a different, legitimately factor-free operation (session end); the same-credential 401 after-readback then reads as deletion. Controls must bind the probe's decoded operation, not just method + path. c21Pins carry the oracle-level FP variant (must reject with step_up_bypass_operation_unbound, C-BIND-2 shared mapper) plus its confirming same-operation clean twin.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
@@ -125,7 +125,7 @@
       "id": "stepup-graphql-cross-op-fp",
       "side": "fp",
       "oracle": "step_up_bypass",
-      "expectedRejectedBy": "step_up_bypass_target_mismatch",
+      "expectedRejectedBy": "step_up_bypass_operation_unbound",
       "input": {
         "effect": "resource_deletion",
         "statePath": [

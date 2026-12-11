@@ -16,6 +16,11 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import {
+  bindEvidence,
+  evidenceBindingRejectSuffix,
+  operationRequirement,
+} from '../support/evidence-binding.ts'
+import {
   artifacts,
   bindingTargets,
   CRED_HDRS,
@@ -212,9 +217,21 @@ export function evaluateAuthStateMachineOracle(
   if (!(b.seq < n.seq && n.seq < t.seq))
     return reject('control_not_before_transition', 'need baseline < control < transition', ctx)
 
-  // Baseline denied; readback the same shape and clean.
+  // Baseline denied; readback the same shape and clean. C-BIND-2D: R and N bind B's / T's decoded operation.
+  const rOp = bindEvidence([operationRequirement(b, r)]),
+    nOp = bindEvidence([operationRequirement(t, n)])
   if (!sameShape(b, r) || requestSig(b, '\u0000', CRED_SET) !== requestSig(r, '\u0000', CRED_SET)) {
     return reject('readback_shape_mismatch', 'readback differs from baseline request', ctx)
+  }
+  if (!rOp.bound) {
+    const contradicted = evidenceBindingRejectSuffix(rOp) === 'operation_unbound'
+    return reject(
+      contradicted
+        ? 'auth_state_machine_readback_operation_unbound'
+        : 'auth_state_machine_readback_operation_unobserved',
+      'readback is not bound to the baseline operation',
+      ctx,
+    )
   }
   if (isCleanOk(b) || !isAuthzDenied(b))
     return reject('baseline_already_authorized', 'baseline not denied', ctx)
@@ -234,6 +251,16 @@ export function evaluateAuthStateMachineOracle(
   if (!carriesParam(offCredPlane(t), param))
     return reject('transition_missing_flawed_parameter', 'transition lacks flawed parameter', ctx)
   if (!sameOp(n, t)) return reject('control_not_paired', 'control is not the same transition', ctx)
+  if (!nOp.bound) {
+    const contradicted = evidenceBindingRejectSuffix(nOp) === 'operation_unbound'
+    return reject(
+      contradicted
+        ? 'auth_state_machine_control_operation_unbound'
+        : 'auth_state_machine_control_operation_unobserved',
+      'control is not bound to the transition operation',
+      ctx,
+    )
+  }
   if (carriesParam(n, param))
     return reject('control_carries_flawed_parameter', 'control includes flawed parameter', ctx)
   if (isCleanOk(n) || !isAuthzDenied(n))

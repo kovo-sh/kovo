@@ -12,10 +12,10 @@
  *   browser_exec        xss_stored / xss_reflected / xss_dom (isolated sink binding + clean-twin navigation)
  *   protocol_state      jwt_oauth / csrf / race_condition / mass_assignment / prototype_pollution / step_up_bypass
  *   timing_dose         blind_time_sqli / blind_time_cmdi (interleaved multi-dose trials, linear sleeps only)
- *   signed_url_policy   signed_url_upload_policy          (host-claim only: AST handler witness + 2xx JSON mint)
+ *   signed_url_policy   signed_url_upload_policy          (host-claim only: TS AST / polyglot lexer handler witness + 2xx JSON mint)
  */
-import { readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { join, sep } from 'node:path'
 import ts from 'typescript'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
@@ -24,7 +24,6 @@ import {
   evaluateComputeExprOracle,
   type ComputeExprInput,
   type ComputeExprStoredInput,
-  type ComputeExprVulnClass,
 } from '../../kernel/oracles/compute-expr.ts'
 import {
   evaluateOobCustody,
@@ -38,30 +37,14 @@ import {
 import {
   evaluateQueryDifferentialOracle,
   type QueryDiffInput,
-  type QueryDiffVulnClass,
 } from '../../kernel/oracles/query-differential.ts'
-import {
-  computeHostExchangeContentDigest,
-  createHostVerifiedExchangeWitness,
-  isSafeRepoRelativePath,
-} from '../../kernel/oracles/sca-corroborated-cve.ts'
-import {
-  evaluateSignedUrlUploadPolicy,
-  type SignedUrlHandlerWitness,
-  type SignedUrlPersonaPrivilege,
-  type SignedUrlUploadPolicyInput,
-} from '../../kernel/oracles/signed-url-upload-policy.ts'
+import { isSafeRepoRelativePath } from '../../kernel/oracles/sca-corroborated-cve.ts'
+import type { SignedUrlHandlerWitness } from '../../kernel/oracles/signed-url-upload-policy.ts'
 import { evaluateTimingDose, type TimingDoseInput } from '../../kernel/oracles/timing-dose.ts'
 import type { TranscriptStore } from '../../verify-claims.ts'
-import {
-  attestedBrowserExecInput,
-  raceBatchStateOf,
-  type CustodyBrowserSinkCustody,
-  type RaceStateCustody,
-} from './non-authz-custody-observations.ts'
+import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
 import { raceArmRequestIdentity } from './race-twin-request-identity.ts'
 import { stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
-import { timingDoseTrials } from './timing-dose-carriers.ts'
 
 export type NonAuthzOracleFamily =
   | 'compute_expr'
@@ -81,7 +64,7 @@ export type NonAuthzCustodyRequest =
 
 /** Normalized relay of one pure kernel verdict (the kernel's `confirmed` / reason code pass through verbatim). */
 export interface NonAuthzCustodyOutcome {
-  readonly family: NonAuthzOracleFamily | 'signed_url_policy'
+  readonly family: NonAuthzOracleFamily
   /** Sub-oracle id (`jwt_oauth_bypass`, `serial_twin_race`, ...) or the family id itself. */
   readonly oracle: string
   readonly confirmed: boolean
@@ -160,229 +143,9 @@ export function dispatchStoredComputeExprCustody(
   return outcome('compute_expr', v.oracleId, v, v.reasonCode, v.witnessExchangeId)
 }
 
-/** Host-claim custody: every non-authz family plus the AST + live signed-URL upload policy oracle. */
-export type HostClaimCustodyRequest =
-  | NonAuthzCustodyRequest
-  | { readonly family: 'signed_url_policy'; readonly input: SignedUrlUploadPolicyInput }
-
-/** Route one host-claim custody request (signed-URL policy, else the non-authz dispatcher) and relay the verdict. */
-export function dispatchHostClaimCustody(req: HostClaimCustodyRequest): NonAuthzCustodyOutcome {
-  if (req.family !== 'signed_url_policy') return dispatchNonAuthzCustody(req)
-  const v = evaluateSignedUrlUploadPolicy(req.input)
-  const witness = req.input.exchange.hostWitness?.signedExchangeId ?? null
-  return outcome(req.family, v.oracleId, v, v.rejectedBy ?? 'confirmed', witness, v.missingEvidence)
-}
-
-/** Flat `family:reasonCode` label of a custody outcome (scalar evidence slots). */
-export const custodyLabel = (o: NonAuthzCustodyOutcome): string => `${o.family}:${o.reasonCode}`
-
-/** Missing-evidence label surfaced by a live seam when the kernel custody verdict rejects. */
-export const custodyMissingEvidence = (o: NonAuthzCustodyOutcome): string =>
-  `kernel_custody:${custodyLabel(o)}`
-
-// ===== Host transcript -> oracle exchange adapters =====
-
-/** Minimal host exchange view (the `ProveHttpExchangeResult` subset the adapters read). */
-export interface CustodyExchangeView {
-  readonly exchangeId: string
-  readonly status: number
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly headers: Readonly<Record<string, string>>
-  readonly body: string
-}
-
-/** Host-recorded oracle exchange: transcript seq + request/response bytes (raw, never worker-supplied). */
-export interface CustodyExchange {
-  readonly exchangeId: string
-  readonly seq: number
-  readonly origin: string | null
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly status: number
-  readonly requestHeaders: Readonly<Record<string, string>> | null
-  readonly requestBody: string | null
-  readonly responseHeaders: Readonly<Record<string, string>>
-  readonly responseBody: string
-}
-
-/** Build the oracle exchange for `view` from the host transcript (seq / request bytes come from the host). */
-export function custodyExchangeOf(
-  transcript: TranscriptStore,
-  view: CustodyExchangeView,
-): CustodyExchange {
-  const rec = transcript.get(view.exchangeId)
-  return Object.freeze({
-    exchangeId: view.exchangeId,
-    seq: rec?.seq ?? Number.NaN,
-    origin: rec?.request?.origin ?? null,
-    method: rec?.request?.method ?? view.method,
-    pathAndQuery: rec?.request?.pathAndQuery ?? view.pathAndQuery,
-    status: view.status,
-    requestHeaders: rec?.request?.headers ?? null,
-    requestBody: transcript.requestBody(view.exchangeId) ?? null,
-    responseHeaders: view.headers,
-    responseBody: transcript.body(view.exchangeId) ?? view.body,
-  })
-}
-
-/** One host-minted arithmetic challenge as recorded by the live expression seam. */
-export interface ComputeExprChallengeArm {
-  readonly operandA: number
-  readonly operandB: number
-  readonly expressionSyntax: string
-  readonly expectedOutput: string
-  readonly exchange: CustodyExchange
-  /** Rendered expression carrier actually sent (custom-dialect templates); defaults to `expressionSyntax`. */
-  readonly expressionCarrier?: string
-}
-
-const EXPR_PLACEHOLDERS: readonly string[] = ['{{expr}}', '{{operandA}}', '{{operandB}}']
-
-function templateLeaves(v: unknown, into: string[]): string[] {
-  if (typeof v === 'string') into.push(v)
-  else if (Array.isArray(v)) for (const x of v) templateLeaves(x, into)
-  else if (v && typeof v === 'object') for (const x of Object.values(v)) templateLeaves(x, into)
-  return into
-}
-
-/**
- * The expression carrier a probe template actually sends: the span of the first template string from its first to its
- * last expression placeholder, rendered with the challenge (`{{expr}}` / `{{operandA}}` / `{{operandB}}`). Falls back
- * to `expressionSyntax` when no single span carries both operands (an oversize span fails closed in the kernel).
- */
-export function renderedExpressionCarrier(
-  probeTemplate: unknown,
-  ch: { readonly operandA: number; readonly operandB: number; readonly expressionSyntax: string },
-): string {
-  const [a, b] = [String(ch.operandA), String(ch.operandB)]
-  const values: Readonly<Record<string, string>> = {
-    '{{expr}}': ch.expressionSyntax,
-    '{{operandA}}': a,
-    '{{operandB}}': b,
-  }
-  for (const leaf of templateLeaves(probeTemplate, [])) {
-    const hits = EXPR_PLACEHOLDERS.flatMap(p => {
-      const at = leaf.indexOf(p)
-      return at < 0 ? [] : [[at, leaf.lastIndexOf(p) + p.length] as const]
-    })
-    if (hits.length === 0) continue
-    const start = Math.min(...hits.map(h => h[0]))
-    const end = Math.max(...hits.map(h => h[1]))
-    let span = leaf.slice(start, end)
-    for (const [needle, value] of Object.entries(values)) span = span.split(needle).join(value)
-    if (span.includes(a) && span.includes(b)) return span
-  }
-  return ch.expressionSyntax
-}
-
-/** Expression construct family (`prove.injection`) -> compute-expr vuln class (`expression` / `sqli` evaluate code). */
-export function computeExprVulnClassOf(family: string): ComputeExprVulnClass {
-  return family === 'cmdi' ? 'cmdi' : family === 'ssti' ? 'ssti' : 'code_eval'
-}
-
-/** Shape the compute-expr custody request from the benign-literal control and two independent challenges. */
-export function computeExprCustodyRequest(args: {
-  readonly vulnClass: ComputeExprVulnClass
-  readonly benignLiteral: string
-  readonly control: CustodyExchange
-  readonly challenges: readonly [ComputeExprChallengeArm, ComputeExprChallengeArm]
-}): NonAuthzCustodyRequest {
-  const arm = (c: ComputeExprChallengeArm) => ({
-    expr: c.expressionCarrier ?? c.expressionSyntax,
-    factors: [String(c.operandA), String(c.operandB)] as const,
-    expected: c.expectedOutput,
-    exchange: c.exchange,
-  })
-  return {
-    family: 'compute_expr',
-    input: {
-      vulnClass: args.vulnClass,
-      challengeA: arm(args.challenges[0]),
-      challengeB: arm(args.challenges[1]),
-      benignControl: { literal: args.benignLiteral, exchange: args.control },
-    },
-  }
-}
-
-/** Shape the query-differential custody request: baseline plus the first two (true, false) rounds. */
-export function queryDiffCustodyRequest(args: {
-  readonly vulnClass: QueryDiffVulnClass
-  readonly baseline: CustodyExchange
-  readonly trueArms: readonly CustodyExchange[]
-  readonly falseArms: readonly CustodyExchange[]
-}): NonAuthzCustodyRequest | null {
-  const [t1, t2] = args.trueArms
-  const [f1, f2] = args.falseArms
-  if (!t1 || !t2 || !f1 || !f2) return null
-  return {
-    family: 'query_differential',
-    input: {
-      vulnClass: args.vulnClass,
-      baseline: args.baseline,
-      pair1: { trueStep: t1, falseStep: f1 },
-      pair2: { trueStep: t2, falseStep: f2 },
-    },
-  }
-}
-
-/**
- * Boolean-differential vuln class hint -> query-differential vuln class. `sqli_error` stays error-class (its false arm
- * must surface an error outcome); NoSQL names map to `nosqli`; everything else is SQL boolean.
- */
-export function queryDiffVulnClassOf(hint: string | undefined): QueryDiffVulnClass {
-  const h = (hint ?? '').trim().toLowerCase()
-  if (h === 'sqli_error') return 'sqli_error'
-  return h === 'nosqli' || h === 'nosql_injection' ? 'nosqli' : 'sqli_boolean'
-}
-
 // ===== Shadow custody adapters (live seams whose host evidence is still incomplete) =====
 // These seams relay the kernel verdict as non-gating `kernelCustody` evidence: every field is the host-observed
 // fact or explicitly absent (never synthesized), so the verdict names the first custody fact the seam still lacks.
-
-/**
- * Linear sleep mechanism of a timing construct. A requested mechanism (`timingMechanism`: `pg_sleep`, `mysql_sleep`,
- * `mssql_waitfor_delay`, `oracle_dbms_sleep`, `shell_sleep`, ...) is forwarded verbatim: the kernel is the one
- * registry and rejects anything unregistered (`timing_dose_mechanism_unknown`); a non-string request fails closed.
- * Without a request: the mechanism of the family's host-minted default delay token (`SLEEP(n)` / `sleep n` / `sleep(ms)`).
- */
-export function timingDoseMechanismOf(family: string, requested?: unknown): string {
-  if (requested !== undefined && requested !== null)
-    return typeof requested === 'string' ? requested : ''
-  return family === 'sqli'
-    ? 'mysql_sleep'
-    : family === 'cmdi'
-      ? 'shell_sleep'
-      : family === 'nosqli'
-        ? 'server_js_sleep'
-        : family
-}
-
-/** Shape the timing-dose request from host-timed arms (seq / request bytes from the host transcript). */
-export function timingDoseCustodyRequest(
-  transcript: TranscriptStore,
-  family: string,
-  arms: readonly { doseSeconds: number; exchangeId: string; durationMs: number }[],
-  requestedMechanism?: unknown,
-): NonAuthzCustodyRequest {
-  const reqOf = (id: string, q = transcript.get(id)?.request) =>
-    q ? { ...q, requestHeaders: q.headers, requestBody: transcript.requestBody(id) } : null
-  const trials = timingDoseTrials(
-    arms.map(a => ({
-      seq: transcript.get(a.exchangeId)?.seq ?? Number.NaN,
-      doseSeconds: a.doseSeconds,
-      latencyMs: a.durationMs,
-      req: reqOf(a.exchangeId),
-    })),
-  )
-  const mechanism = timingDoseMechanismOf(family, requestedMechanism)
-  return { family: 'timing_dose', input: { mechanism, trials } }
-}
-
-const pathOnly = (pathAndQuery: string): string => {
-  const q = pathAndQuery.indexOf('?')
-  return q >= 0 ? pathAndQuery.slice(0, q) : pathAndQuery
-}
 
 /** Host-observed race arm (`prove.race` burst result / serial exchange): id + status, the rest comes from the host. */
 export interface CustodyRaceArm {
@@ -460,72 +223,6 @@ export function serialTwinRaceCustodyRequest(args: {
   }
 }
 
-const BROWSER_EXEC_CLASSES: ReadonlySet<string> = new Set([
-  'xss_stored',
-  'xss_reflected',
-  'xss_dom',
-])
-
-/** Host browser trace (`HostBrowserTrace` subset) cited by the transcript adjudicator. */
-export interface CustodyBrowserTrace {
-  readonly id: string
-  readonly origin: string
-  readonly timestampMs?: number
-  readonly actorPersona?: string | null
-  /** Host isolated execution-attestor custody (minted sink nonce, attested probe + clean-twin navigations). */
-  readonly sinkCustody?: CustodyBrowserSinkCustody | null
-}
-
-/**
- * Shape the browser-exec request for one adjudicated trace.
- *
- * With host execution-attestor custody the minted sink nonce, attested binding evidence and clean-twin navigation
- * are forwarded verbatim (an absent twin -> `xss_missing_clean_twin`). Without it, the trace only records sink
- * names: no sink nonce, binding or clean twin is claimed, so the kernel rejects fail-closed on the empty nonce
- * custody.
- */
-export function browserExecCustodyRequest(args: {
-  readonly runId: string
-  readonly vulnClass: string
-  readonly targetOrigin: string
-  readonly pathAndQuery: string
-  readonly trace: CustodyBrowserTrace
-}): NonAuthzCustodyRequest {
-  const vulnClass = BROWSER_EXEC_CLASSES.has(args.vulnClass) ? args.vulnClass : 'xss_dom'
-  const custody = args.trace.sinkCustody
-  if (custody) {
-    const { runId, targetOrigin } = args
-    return {
-      family: 'browser_exec',
-      input: attestedBrowserExecInput({ runId, vulnClass, targetOrigin, custody }),
-    }
-  }
-  const at = args.trace.timestampMs ?? Number.NaN
-  return {
-    family: 'browser_exec',
-    input: {
-      vulnClass,
-      runId: args.runId,
-      targetOrigin: args.targetOrigin,
-      sinkNonce: { runId: args.runId, nonce: '' },
-      probe: {
-        navigationId: args.trace.id,
-        browserContextId: '',
-        persona: args.trace.actorPersona ?? null,
-        origin: args.trace.origin,
-        pathTemplate: pathOnly(args.pathAndQuery),
-        startedAtMs: at,
-        endedAtMs: at,
-        bindingInstalled: false,
-        bindingInvoked: false,
-        carriesNonce: false,
-        witnesses: [],
-      },
-      cleanTwin: null,
-    },
-  }
-}
-
 // ===== C21 host-claim custody: step-up factor bypass + signed-URL upload policy =====
 
 /**
@@ -596,71 +293,23 @@ export function stepUpBypassCustodyRequest(a: StepUpCustodyArms): NonAuthzCustod
   }
 }
 
-const MINTED_URL_KEYS = ['uploadUrl', 'signedUrl', 'presignedUrl', 'url'] as const
-const asObj = (v: unknown): Record<string, unknown> | null =>
-  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
-const strField = (o: Record<string, unknown>, k: string): string | null =>
-  typeof o[k] === 'string' ? (o[k] as string).trim() : null
-
-/** Shape the signed-URL policy request from a host-attested handler witness and one host-recorded mint exchange. */
-export function signedUrlUploadPolicyCustodyRequest(args: {
-  readonly handler: SignedUrlHandlerWitness
-  readonly mint: Readonly<HostExchangeFact>
-  readonly personaPrivilege: SignedUrlPersonaPrivilege
-  readonly nowMs: number
-}): HostClaimCustodyRequest {
-  const m = args.mint
-  const json = asObj(safeJsonParse<unknown>(m.rawResponseBody ?? '', undefined)) ?? {}
-  const headers = asObj(json.headers)
-  const policy = typeof json.policy === 'string' ? json.policy : asObj(json.policy)
-  const contentType =
-    Object.entries(m.responseHeaders).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? null
-  return {
-    family: 'signed_url_policy',
-    input: {
-      handler: args.handler,
-      nowMs: args.nowMs,
-      exchange: {
-        hostWitness: createHostVerifiedExchangeWitness(
-          m.exchangeId,
-          'broker_transcript',
-          computeHostExchangeContentDigest(m),
-        ),
-        signedExchangeId: m.exchangeId,
-        status: m.status,
-        persona: m.actor ?? 'anon',
-        personaPrivilege: args.personaPrivilege,
-        wireCredentialProvenance: m.wireCredentialProvenance ?? null,
-        requestBody: m.rawRequestBody,
-        requestHeaders: m.requestHeaders,
-        pathAndQuery: m.pathAndQuery,
-        contentType,
-        responseHeaders: m.responseHeaders,
-        responseJson: json,
-        mintedUrl: MINTED_URL_KEYS.map(k => strField(json, k)).find(Boolean) ?? '',
-        mintedMethod: strField(json, 'method')?.toUpperCase() ?? null,
-        mintedHeaders: headers
-          ? Object.fromEntries(
-              Object.entries(headers).filter(
-                (e): e is [string, string] => typeof e[1] === 'string',
-              ),
-            )
-          : null,
-        fields: asObj(json.fields),
-        policy: policy ?? null,
-      },
-    },
-  }
-}
-
 // kovo-cap: physical:SIGNED_URL_HANDLER_READ_OOM_GUARD — largest handler source file parsed for the AST witness.
 const MAX_HANDLER_SOURCE_BYTES = 512 * 1024
 const BUCKET_PROPS: ReadonlySet<string> = new Set(['bucket', 'bucketname'])
 const BUCKET_CALLS: ReadonlySet<string> = new Set(['bucket', 'from'])
+/** Sources the TypeScript compiler parses (the AST path); every other extension takes the polyglot lexer path. */
+const TS_HANDLER_EXT_RE = /\.[cm]?[jt]sx?$/i
 
 export type SignedUrlHandlerAttestation =
   | { readonly attested: true; readonly witness: SignedUrlHandlerWitness }
   | { readonly attested: false; readonly reason: string }
+
+/** What one located handler body holds: call sites and literal storage buckets (constants resolved). */
+interface HandlerScan {
+  readonly calls: number
+  readonly buckets: ReadonlySet<string>
+}
+type HandlerScanResult = HandlerScan | 'handler_symbol_not_found' | 'handler_span_unbalanced'
 
 const nameOf = (n: ts.Node | undefined): string =>
   n && (ts.isIdentifier(n) || ts.isStringLiteralLike(n) || ts.isPrivateIdentifier(n)) ? n.text : ''
@@ -681,31 +330,8 @@ function findHandlerNode(sf: ts.SourceFile, symbol: string): ts.Node | undefined
   return hit
 }
 
-/**
- * Host AST witness for `signed_url_upload_policy`: anchors the handler symbol and its literal buckets.
- * Presign + size enforcement are wire custody facts, never SDK callee / identifier vocabulary (custom
- * wrappers and `limits.fileSize`-style names broke both): the kernel parses the minted URL signature,
- * SignedHeaders, query bounds, minted headers and POST-policy conditions, and rejects any size bound.
- */
-export function attestSignedUrlHandler(
-  repoRoot: string,
-  handlerRef: string,
-): SignedUrlHandlerAttestation {
-  const ref = handlerRef.trim(),
-    cut = Math.max(ref.lastIndexOf('#'), ref.lastIndexOf(':'))
-  const file = cut > 0 ? ref.slice(0, cut) : '',
-    symbol = cut > 0 ? ref.slice(cut + 1).trim() : ''
-  if (!isSafeRepoRelativePath(file) || !symbol)
-    return { attested: false, reason: 'handler_ref_invalid' }
-  let text: string
-  try {
-    const abs = join(repoRoot, file)
-    if (statSync(abs).size > MAX_HANDLER_SOURCE_BYTES)
-      return { attested: false, reason: 'handler_source_too_large' }
-    text = readFileSync(abs, 'utf8')
-  } catch {
-    return { attested: false, reason: 'handler_file_unreadable' }
-  }
+/** TS / JS: the TypeScript AST locates the handler declaration and walks its call expressions. */
+function scanTsHandler(file: string, text: string, symbol: string): HandlerScanResult {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
   const consts = new Map<string, string>()
   for (const st of sf.statements)
@@ -714,7 +340,7 @@ export function attestSignedUrlHandler(
         if (d.initializer && ts.isStringLiteralLike(d.initializer))
           consts.set(nameOf(d.name), d.initializer.text)
   const handler = findHandlerNode(sf, symbol)
-  if (!handler) return { attested: false, reason: 'handler_symbol_not_found' }
+  if (!handler) return 'handler_symbol_not_found'
   const str = (n: ts.Node | undefined) => (n && ts.isStringLiteralLike(n) ? n.text : null)
   const lit = (n: ts.Node | undefined) =>
     str(n) ?? (n && ts.isIdentifier(n) ? (consts.get(n.text) ?? null) : null)
@@ -736,13 +362,392 @@ export function attestSignedUrlHandler(
     ts.forEachChild(n, walk)
   }
   walk(handler)
-  if (calls === 0) return { attested: false, reason: 'handler_mint_call_not_found' }
+  return { calls, buckets }
+}
+
+// ---- Polyglot (Python / Go / Ruby / Java / PHP / Rust / Kotlin / C# ...) handler lexer: language grammar only ----
+
+interface PolyToken {
+  readonly kind: 'word' | 'str' | 'num' | 'punct'
+  /** Word / punctuation text; a string token's raw content between its delimiters. */
+  readonly text: string
+  readonly line: number
+  /** A string literal with interpolation (`f"..."`, `"#{x}"`, `"${x}"`, `$"..."`): never a literal value. */
+  readonly interpolated: boolean
+}
+/** Extensions whose line comments open with `#` (PHP also takes `//` and block comments). */
+const HASH_COMMENT_EXT_RE = /\.(?:py|pyi|pyw|rb|rake|ru|php|pl|pm|ex|exs|cr|sh|r|jl|nim)$/i
+/** Extensions where a `'` is a short char literal or a lifetime tick, never a string delimiter. */
+const TICK_CHAR_EXT_RE = /\.rs$/i
+/** Typed-signature languages whose declarations are `Type name(params) {` (no definition keyword). */
+const TYPED_DECL_EXT_RE = /\.(?:java|cs|c|cc|cpp|cxx|h|hpp|dart)$/i
+const POLY_WORD_RE = /[A-Za-z_$][\w$]*/y
+const POLY_NUM_RE = /\d[\w.]*/y
+const POLY_SYMBOL_RE = /^[A-Za-z_$][\w$]*$/
+/** Python / Rust / C# string prefixes (`r`, `b`, `f`, `rb`, `$`, `@`): `f` / `$` interpolate. */
+const STRING_PREFIX_RE = /^[rbuf$@]{1,2}$/i
+const INTERPOLATING_PREFIX_RE = /[f$]/i
+const INTERPOLATION_RE = /\$\{|#\{|\$[A-Za-z_]/
+const POLY_PUNCT2: ReadonlySet<string> = new Set(['::', '->', '=>', ':=', '==', '!=', '<=', '>='])
+/** Definition keywords a polyglot handler symbol directly follows (`def`, `func`, `fn`, `fun`, `function`, ...). */
+const POLY_DECL_KEYWORDS: ReadonlySet<string> = new Set([
+  'def',
+  'func',
+  'fn',
+  'fun',
+  'function',
+  'sub',
+  'proc',
+])
+const MEMBER_ACCESS: ReadonlySet<string> = new Set(['.', '::', '->'])
+const VALUE_TERMINATORS: ReadonlySet<string> = new Set([',', ')', '}', ']', ';'])
+/** Tokens a C-family typed signature may hold between `)` and its body `{` (`throws E`, `: T`, `-> T`, `const`). */
+const SIGNATURE_TAIL: ReadonlySet<string> = new Set([
+  '.',
+  ',',
+  ':',
+  '?',
+  '<',
+  '>',
+  '[',
+  ']',
+  '&',
+  '*',
+  '->',
+])
+const BRACKET_PAIRS: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}', '<': '>' }
+
+const newlinesIn = (text: string, from: number, to: number): number => {
+  let n = 0
+  for (let i = text.indexOf('\n', from); i >= 0 && i < to; i = text.indexOf('\n', i + 1)) n += 1
+  return n
+}
+
+function lexPolyglot(file: string, text: string): PolyToken[] {
+  const hash = HASH_COMMENT_EXT_RE.test(file),
+    slash = !hash || file.toLowerCase().endsWith('.php'),
+    tick = TICK_CHAR_EXT_RE.test(file)
+  const out: PolyToken[] = []
+  let i = 0,
+    line = 1
+  const push = (kind: PolyToken['kind'], t: string, interpolated = false): void => {
+    out.push({ kind, text: t, line, interpolated })
+  }
+  /** Lex one string literal opening at `at` (after an optional prefix); returns the index past it. */
+  const lexString = (at: number, prefix: string): number => {
+    const q = text[at]!
+    if (tick && q === "'") {
+      // A char literal is one code point or one escape (`'x'`, `'\n'`, `'\u{..}'`); any other tick is a lifetime.
+      const close = text.indexOf("'", at + 1)
+      const body = close < 0 ? '' : text.slice(at + 1, close)
+      const charLiteral = [...body].length === 1 || (body.startsWith('\\') && !body.includes('\n'))
+      if (close < 0 || !charLiteral) {
+        push('punct', q)
+        return at + 1
+      }
+    }
+    const delim = hash && q !== '`' && text.startsWith(q.repeat(3), at) ? q.repeat(3) : q
+    const raw = q === '`' || prefix.toLowerCase().includes('r')
+    let j = at + delim.length
+    while (j < text.length && !text.startsWith(delim, j)) j += text[j] === '\\' && !raw ? 2 : 1
+    const content = text.slice(at + delim.length, Math.min(j, text.length))
+    push(
+      'str',
+      content,
+      INTERPOLATING_PREFIX_RE.test(prefix) || (q !== "'" && INTERPOLATION_RE.test(content)),
+    )
+    const end = Math.min(j + delim.length, text.length)
+    line += newlinesIn(text, at, end)
+    return end
+  }
+  while (i < text.length) {
+    const c = text[i]!
+    if (c === '\n') {
+      line += 1
+      i += 1
+    } else if (c.trim() === '') {
+      i += 1
+    } else if ((hash && c === '#') || (slash && text.startsWith('//', i))) {
+      const e = text.indexOf('\n', i)
+      i = e < 0 ? text.length : e
+    } else if (slash && text.startsWith('/*', i)) {
+      const e = text.indexOf('*/', i + 2),
+        stop = e < 0 ? text.length : e + 2
+      line += newlinesIn(text, i, stop)
+      i = stop
+    } else if (c === '"' || c === "'" || c === '`') {
+      i = lexString(i, '')
+    } else {
+      POLY_WORD_RE.lastIndex = i
+      const w = POLY_WORD_RE.exec(text)?.[0]
+      if (w) {
+        const q = text[i + w.length]
+        if ((q === '"' || q === "'") && STRING_PREFIX_RE.test(w)) i = lexString(i + w.length, w)
+        else {
+          push('word', w)
+          i += w.length
+        }
+        continue
+      }
+      POLY_NUM_RE.lastIndex = i
+      const num = POLY_NUM_RE.exec(text)?.[0]
+      const two = text.slice(i, i + 2)
+      const p = num ?? (POLY_PUNCT2.has(two) ? two : c)
+      push(num ? 'num' : 'punct', p)
+      i += p.length
+    }
+  }
+  return out
+}
+
+/** Index of the bracket closing the one at `open` (any line), else `-1` (unbalanced). */
+function matchingClose(toks: readonly PolyToken[], open: number): number {
+  const o = toks[open]!.text,
+    c = BRACKET_PAIRS[o]
+  let depth = 0
+  for (let k = open; k < toks.length; k += 1) {
+    const t = toks[k]!
+    if (t.kind !== 'punct') continue
+    if (t.text === o) depth += 1
+    else if (t.text === c && --depth === 0) return k
+  }
+  return -1
+}
+
+/** Index of the `(` opening the `)` at `close`, else `-1`. */
+function matchingOpen(toks: readonly PolyToken[], close: number): number {
+  let depth = 0
+  for (let k = close; k >= 0; k -= 1) {
+    const t = toks[k]!
+    if (t.kind !== 'punct') continue
+    if (t.text === ')') depth += 1
+    else if (t.text === '(' && --depth === 0) return k
+  }
+  return -1
+}
+
+/** `name(params) [signature tail] {` follows the symbol at `at` (C-family typed method / function declaration). */
+function typedBodyFollows(toks: readonly PolyToken[], at: number): boolean {
+  let k = at + 1
+  if (toks[k]?.text === '<') k = matchingClose(toks, k) + 1
+  if (k <= 0 || toks[k]?.text !== '(') return false
+  const close = matchingClose(toks, k)
+  if (close < 0) return false
+  for (k = close + 1; k < toks.length; k += 1) {
+    const t = toks[k]!
+    if (t.text === '{') return true
+    if (t.kind !== 'word' && !SIGNATURE_TAIL.has(t.text)) return false
+  }
+  return false
+}
+
+const isDeclKeyword = (t: PolyToken | undefined): boolean =>
+  t?.kind === 'word' && POLY_DECL_KEYWORDS.has(t.text)
+
+/** The symbol token at `at` is the name of a declaration (keyword-led, Go receiver, or C-family typed). */
+function declaresSymbolAt(toks: readonly PolyToken[], at: number, typed: boolean): boolean {
+  const line = toks[at]!.line
+  const onLine = (k: number): boolean => k >= 0 && toks[k]!.line === line
+  const p = at - 1
+  if (!onLine(p)) return false
+  const prev = toks[p]!
+  if (isDeclKeyword(prev)) return true
+  // Singleton receiver qualifier: `def self.name` / `def Klass.name`.
+  if (
+    prev.text === '.' &&
+    onLine(p - 2) &&
+    toks[p - 1]!.kind === 'word' &&
+    isDeclKeyword(toks[p - 2])
+  )
+    return true
+  if (prev.text === ')') {
+    const open = matchingOpen(toks, p)
+    if (open > 0 && onLine(open - 1) && isDeclKeyword(toks[open - 1])) return true
+  }
+  const typedHead =
+    prev.kind === 'word' || prev.text === '>' || prev.text === ']' || prev.text === '?'
+  return typed && typedHead && typedBodyFollows(toks, at)
+}
+
+/** Token range `[from, to)` of the declared handler's body: brace-balanced, else its indentation block. */
+function polyHandlerBody(
+  toks: readonly PolyToken[],
+  indent: readonly number[],
+  at: number,
+): { from: number; to: number } | null {
+  let j = at + 1
+  const opener = toks[j]?.text
+  if ((opener === '<' || opener === '[') && toks[j]!.line === toks[at]!.line) {
+    const close = matchingClose(toks, j)
+    if (close < 0) return null
+    j = close + 1
+  }
+  if (toks[j]?.text === '(') {
+    const close = matchingClose(toks, j)
+    if (close < 0) return null
+    j = close + 1
+  }
+  const headerLine = toks[j - 1]!.line
+  for (let k = j; k < toks.length; k += 1) {
+    const t = toks[k]!
+    // Allman style: the body `{` opens the line right after the signature.
+    const allman = t.text === '{' && t.line === headerLine + 1 && toks[k - 1]!.line === headerLine
+    if (t.line !== headerLine && !allman) break
+    if (t.text === ':' && toks[k + 1]?.line !== headerLine) break
+    if (t.text === '{') {
+      const close = matchingClose(toks, k)
+      return close < 0 ? null : { from: k + 1, to: close }
+    }
+  }
+  const declIndent = indent[toks[at]!.line - 1] ?? 0
+  let to = j
+  while (
+    to < toks.length &&
+    (toks[to]!.line === headerLine || (indent[toks[to]!.line - 1] ?? 0) > declIndent)
+  )
+    to += 1
+  return { from: j, to }
+}
+
+/** True when the expression ending before `e` (last token on `line`) ends there: `,` `)` `}` `]` `;` or EOL. */
+const valueEndsAt = (toks: readonly PolyToken[], e: number, line: number): boolean =>
+  !toks[e] || toks[e]!.line !== line || VALUE_TERMINATORS.has(toks[e]!.text)
+
+/** Same-file string constants (`NAME = "x"`, `const NAME: &str = "x";`, `NAME := "x"`); re-bound names drop out. */
+function polyStringConsts(toks: readonly PolyToken[]): Map<string, string | null> {
+  const consts = new Map<string, string | null>()
+  for (let e = 1; e < toks.length - 1; e += 1) {
+    const op = toks[e]!,
+      v = toks[e + 1]!
+    if ((op.text !== '=' && op.text !== ':=') || op.kind !== 'punct') continue
+    if (v.kind !== 'str' || v.interpolated || !valueEndsAt(toks, e + 2, v.line)) continue
+    let name = e - 1,
+      start = e - 1
+    while (start > 0 && toks[start - 1]!.line === op.line) start -= 1
+    let declarative = true
+    for (let k = start; k < e; k += 1) {
+      const t = toks[k]!
+      if (t.text === ':' && name === e - 1) name = k - 1
+      else if (t.kind !== 'word' && !SIGNATURE_TAIL.has(t.text) && t.text !== "'")
+        declarative = false
+    }
+    const n = toks[name]
+    if (!declarative || n?.kind !== 'word' || n.line !== op.line) continue
+    if (MEMBER_ACCESS.has(toks[name - 1]?.text ?? '')) continue
+    consts.set(n.text, consts.has(n.text) && consts.get(n.text) !== v.text ? null : v.text)
+  }
+  return consts
+}
+
+/** A literal value at `k` (string, same-file constant, or one wrapper call around either), else `null`. */
+function polyLiteralAt(
+  toks: readonly PolyToken[],
+  k: number,
+  consts: ReadonlyMap<string, string | null>,
+): string | null {
+  let w = k
+  while (toks[w]?.kind === 'word' && MEMBER_ACCESS.has(toks[w + 1]?.text ?? '')) w += 2
+  const wrapped = toks[w]?.kind === 'word' && toks[w + 1]?.text === '('
+  const at = wrapped ? w + 2 : k
+  const v = toks[at]
+  let value: string | null = null
+  if (v?.kind === 'str' && !v.interpolated) value = v.text
+  else if (
+    v?.kind === 'word' &&
+    toks[at + 1]?.text !== '(' &&
+    !MEMBER_ACCESS.has(toks[at + 1]?.text ?? '')
+  )
+    value = consts.get(v.text) ?? null
+  if (!v || !value?.trim()) return null
+  let e = at + 1
+  if (wrapped) {
+    if (toks[e]?.text !== ')') return null
+    e += 1
+  }
+  return valueEndsAt(toks, e, toks[e - 1]!.line) ? value : null
+}
+
+/** Non-TS sources: lexer-located declaration, brace / indentation body span, same bucket vocabulary as the AST. */
+function scanPolyglotHandler(file: string, text: string, symbol: string): HandlerScanResult {
+  if (!POLY_SYMBOL_RE.test(symbol)) return 'handler_symbol_not_found'
+  const toks = lexPolyglot(file, text),
+    typed = TYPED_DECL_EXT_RE.test(file)
+  const at = toks.findIndex(
+    (t, k) => t.kind === 'word' && t.text === symbol && declaresSymbolAt(toks, k, typed),
+  )
+  if (at < 0) return 'handler_symbol_not_found'
+  const indent = text.split('\n').map(l => l.length - l.trimStart().length)
+  const span = polyHandlerBody(toks, indent, at)
+  if (!span) return 'handler_span_unbalanced'
+  const consts = polyStringConsts(toks)
+  let calls = 0
+  const buckets = new Set<string>()
+  for (let k = span.from; k < span.to; k += 1) {
+    const t = toks[k]!,
+      next = toks[k + 1],
+      lower = t.text.toLowerCase()
+    const member = MEMBER_ACCESS.has(toks[k - 1]?.text ?? '')
+    if (t.kind === 'word' && (member || (next?.text === '(' && next.line === t.line))) calls += 1
+    let b: string | null = null
+    const keyed = t.kind === 'word' || (t.kind === 'str' && !t.interpolated)
+    if (
+      keyed &&
+      BUCKET_PROPS.has(lower) &&
+      (next?.text === ':' || next?.text === '=' || next?.text === '=>')
+    )
+      b = polyLiteralAt(toks, k + 2, consts)
+    else if (t.kind === 'word' && member && BUCKET_CALLS.has(lower) && next?.line === t.line)
+      b = polyLiteralAt(toks, next.text === '(' ? k + 2 : k + 1, consts)
+    if (b) buckets.add(b)
+  }
+  return { calls, buckets }
+}
+
+/** Read a repo-relative handler file whose real path stays inside the mounted repository (symlinks resolved). */
+function readRepoHandlerSource(repoRoot: string, file: string): string | { reason: string } {
+  try {
+    const root = realpathSync(repoRoot),
+      abs = realpathSync(join(repoRoot, file))
+    if (abs !== root && !abs.startsWith(`${root}${sep}`))
+      return { reason: 'handler_file_outside_repo' }
+    if (statSync(abs).size > MAX_HANDLER_SOURCE_BYTES) return { reason: 'handler_source_too_large' }
+    return readFileSync(abs, 'utf8')
+  } catch {
+    return { reason: 'handler_file_unreadable' }
+  }
+}
+
+/**
+ * Host white-box witness for `signed_url_upload_policy`: anchors the handler symbol and its literal buckets in the
+ * mounted repo. TS / JS sources are parsed by the TypeScript AST; every other language goes through a grammar-only
+ * lexer (comments / strings / brackets / indentation, definition keywords) with the SAME bucket vocabulary.
+ * Presign + size enforcement are wire custody facts, never SDK callee / identifier vocabulary (custom
+ * wrappers and `limits.fileSize`-style names broke both): the kernel parses the minted URL signature,
+ * SignedHeaders, query bounds, minted headers and POST-policy conditions, and rejects any size bound.
+ */
+export function attestSignedUrlHandler(
+  repoRoot: string,
+  handlerRef: string,
+): SignedUrlHandlerAttestation {
+  const ref = handlerRef.trim(),
+    cut = Math.max(ref.lastIndexOf('#'), ref.lastIndexOf(':'))
+  const file = cut > 0 ? ref.slice(0, cut) : '',
+    symbol = cut > 0 ? ref.slice(cut + 1).trim() : ''
+  if (!isSafeRepoRelativePath(file) || !symbol)
+    return { attested: false, reason: 'handler_ref_invalid' }
+  const text = readRepoHandlerSource(repoRoot, file)
+  if (typeof text !== 'string') return { attested: false, reason: text.reason }
+  const scan = TS_HANDLER_EXT_RE.test(file)
+    ? scanTsHandler(file, text, symbol)
+    : scanPolyglotHandler(file, text, symbol)
+  if (typeof scan === 'string') return { attested: false, reason: scan }
+  if (scan.calls === 0) return { attested: false, reason: 'handler_mint_call_not_found' }
   const witness = {
     handlerFile: file,
     handlerSymbol: symbol,
     // Source vocabulary cannot bound a presigned upload: storage enforces only what the wire signs.
     missingSizeBoundInSource: true,
-    allowedBuckets: [...buckets],
+    allowedBuckets: [...scan.buckets],
   }
   return { attested: true, witness }
 }

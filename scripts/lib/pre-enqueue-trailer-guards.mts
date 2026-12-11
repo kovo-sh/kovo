@@ -18,6 +18,11 @@ import { withScratchWorktree } from './with-scratch-worktree.mts'
 /** worker-gate.sh's commit-message guards, in gate order, with its phase labels (`static: <label>`). */
 export const COMMIT_TRAILER_GUARDS = [
   {
+    reason: 'contract-change',
+    label: 'contract-change trailer lint',
+    script: 'scripts/check-contract-change.ts',
+  },
+  {
     reason: 'verdict-flip',
     label: 'verdict-flip & gate-repair guard',
     script: 'scripts/check-verdict-flip.ts',
@@ -29,8 +34,11 @@ export const COMMIT_TRAILER_GUARDS = [
   },
 ] as const
 export type CommitTrailerReason = (typeof COMMIT_TRAILER_GUARDS)[number]['reason']
-/** Guard output lines naming a violation (fix-provenance `  FAIL  <v>`, verdict-flip `  - <v>`, `ERROR`). */
-const VIOLATION_RE = /^\s*(?:FAIL\s|-\s|ERROR:)/
+/**
+ * Guard output lines naming a violation (fix-provenance `  FAIL  <v>`, verdict-flip `  - <v>`, `ERROR`,
+ * contract-change `contract-change [<range>]: FAIL (<missing IDs>)`).
+ */
+const VIOLATION_RE = /^\s*(?:FAIL\s|-\s|ERROR:)|^contract-change \[.*\]: FAIL \(/
 const GUARD_TIMEOUT_MS = 60_000
 
 type Env = Record<string, string | undefined>

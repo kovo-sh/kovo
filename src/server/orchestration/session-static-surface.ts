@@ -9,19 +9,23 @@
  *   3. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
  *
  * Every stage is advisory: a degraded stage is one structured `session.advisory_stage.degraded` event and contributes
- * an empty slice. Telemetry is counts only (no routes, files, or source). `reposIndexed` counts the mounted repos the
+ * an empty slice; a stage the run's deadline or abort overtook degrades (`aborted`) before it starts. Telemetry is
+ * counts only (no routes, files, or source). `reposIndexed` counts the mounted repos the
  * session's bounded walks actually reached (route IR, policy walk, or obligation walk), so an OpenAPI-less repo whose
  * source the walkers indexed still counts as indexed.
  */
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
-import { attempt, degradeTo, reportDegradedStages } from '../core/result/stage-result.ts'
+import {
+  attempt as attemptStage,
+  degradeTo,
+  reportDegradedStages,
+  type StageResult,
+} from '../core/result/stage-result.ts'
 import {
   buildRepoSourceIndex,
   collectDataAccessObligations,
   type GraphqlSdlOperation,
-  type RepoSourceIndex,
 } from '../discovery/audit/data-access-obligations.ts'
-import { projectStaticSurfaceIndex } from '../discovery/audit/sink-digest.ts'
 import { POLYGLOT_ORM_ADAPTERS } from '../discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
 import { pythonDjangoSqlaAdapter } from '../discovery/audit/orm-adapters/python-django-sqla.ts'
 import { tsPrismaTypeormAdapter } from '../discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
@@ -44,16 +48,11 @@ import {
   resolvePolicyModelScanBudget,
 } from '../run-safety-budgets.ts'
 import { readLabProvisioning } from '../runtime/lab/lab-persona-provisioner.ts'
-import { bindRunFunnelLedger } from '../storage/repos/run-funnel-ledger.ts'
 import type { Run } from '../store.ts'
 import {
   buildHostRolePremisesFromPolicy,
   type IntraTenantRolePremise,
 } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
-import {
-  buildPolicyOperationIndex,
-  type PolicyOperationIndex,
-} from '../verify/inline/role-premise-coverage.ts'
 const SESSION_ORM_ADAPTERS = [
   tsPrismaTypeormAdapter,
   pythonDjangoSqlaAdapter,
@@ -69,10 +68,6 @@ export interface SessionStaticSurface {
    */
   readonly policyLeads: readonly MissingRoleGuardLead[]
   readonly hostRolePremises: readonly IntraTenantRolePremise[]
-  /** Read-only guarded / unguarded operation keys of the policy model (RBAC premise-miss coverage telemetry). */
-  readonly policyOperationIndex: PolicyOperationIndex
-  /** Detach the session policy surface and its funnel binding (idempotent; called by session close). */
-  release(): void
 }
 
 export interface BuildSessionStaticSurfaceInput {
@@ -81,6 +76,11 @@ export interface BuildSessionStaticSurfaceInput {
   readonly assignmentId: string
   readonly repoDir: string | null
   readonly runtimeServerActions: readonly RuntimeServerAction[]
+  /**
+   * The run's session deadline (`RunSession.deadlineMs`). The walks are synchronous, so neither a deadline timer nor a
+   * timer-driven abort can preempt them: every stage re-checks it (and `graph.signal`) before starting.
+   */
+  readonly deadlineMs: number
 }
 
 function emptySurface(): SessionStaticSurface {
@@ -89,8 +89,6 @@ function emptySurface(): SessionStaticSurface {
     diskSdlOperations: [],
     policyLeads: [],
     hostRolePremises: [],
-    policyOperationIndex: buildPolicyOperationIndex(null),
-    release: () => {},
   }
 }
 
@@ -99,11 +97,17 @@ export function buildSessionStaticSurface(
   input: BuildSessionStaticSurfaceInput,
 ): SessionStaticSurface {
   const { graph, run, assignmentId, repoDir } = input
-  const funnel = bindRunFunnelLedger(run.id, graph.storage) // the swarm's unit ledger flushes through it (black-box too)
-  if (!repoDir || graph.signal.aborted) return { ...emptySurface(), release: funnel.release }
+  if (!repoDir || graph.signal.aborted) return emptySurface()
   const event = (kind: string, message: string, detail: Record<string, unknown>): void => {
     graph.storage.event(run.id, kind, message, { assignmentId, ...detail })
   }
+  /** `attempt` gated on the live run: a passed deadline / abort degrades the stage (`aborted`) without running it. */
+  const attempt = <T>(stage: string, fn: () => T): StageResult<T> =>
+    attemptStage(stage, () => {
+      if (graph.signal.aborted) throw stageStop(`run aborted before ${stage}`)
+      if (Date.now() >= input.deadlineMs) throw stageStop(`run deadline passed before ${stage}`)
+      return fn()
+    })
   const actions = input.runtimeServerActions
   const actionInput = actions.length > 0 ? { runtimeServerActions: actions } : {}
 
@@ -132,12 +136,10 @@ export function buildSessionStaticSurface(
   const policyModel = policyStage.value
   // The obligation stage's own walker (one bounded walk of the mounted repo).
   const budgets = resolveDataAccessObligationScanBudgets({})
-  let sourceIndex: RepoSourceIndex | null = null
   const dataStage = degradeTo(
     attempt('session.data_access_obligations', () => {
       const index = buildRepoSourceIndex(repoDir, budgets)
       for (const f of index.files) walkedRels.push(f.rel)
-      sourceIndex = index
       return collectDataAccessObligations(repoDir, {
         adapters: SESSION_ORM_ADAPTERS,
         scopingDiff: diffOrmQueryScoping,
@@ -149,25 +151,15 @@ export function buildSessionStaticSurface(
     null,
   )
   const diskSdlOperations = dataStage.value?.sdlOperations ?? []
-  // The obligation stage's bounded index (read through a closure: TS keeps the `let` un-narrowed there).
-  const staticSourceIndex = ((): RepoSourceIndex | null => sourceIndex)()
   reportDegradedStages([routeIrStage, policyStage, dataStage], (message, detail) =>
     event('session.advisory_stage.degraded', message, detail),
   )
-  const release = (): void => {
-    funnel.release()
-  }
   const surface: SessionStaticSurface = {
     routeIr,
     diskSdlOperations,
     policyLeads: policyModel?.missingGuardLeads ?? [],
     hostRolePremises: policyModel ? buildHostRolePremisesFromPolicy(policyModel.rolePremises) : [],
-    policyOperationIndex: buildPolicyOperationIndex(policyModel),
-    release,
   }
-  // Residual Heuristic (Debt): legacy sink_hypothesis schema column — drop on next kovo.sqlite schema bump
-  const staticIndex = projectStaticSurfaceIndex(routeIrStage.value, staticSourceIndex)
-  funnel.persistStaticSurface(staticIndex, event)
   event('session.static_surface.built', 'Run session static surface built', {
     ...repoCoverage(repoDir, routeIr, walkedRels),
     routeIrRecords: routeIr.length,
@@ -184,6 +176,13 @@ export function buildSessionStaticSurface(
     ...labProvisioningCounts(run.id),
   })
   return surface
+}
+
+/** `AbortError`-named stop so `attempt` classifies the skipped stage as `aborted` (never a generic exception). */
+function stageStop(message: string): Error {
+  const err = new Error(message)
+  err.name = 'AbortError'
+  return err
 }
 
 /** C27-E14 counts-only lab provisioning provenance (persona topology + FS custody sentinels); `{}` off-lab. */

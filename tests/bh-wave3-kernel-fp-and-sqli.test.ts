@@ -4,7 +4,7 @@
  *
  * BH6-02: `compute-expr` treats request headers as request plane (a header-echo clean twin that smuggles the
  * answer is rejected with `answer_in_request`; a header-carried expression counts as sent), decodes form `+`, and
- * the live dispatcher passes the rendered expression carrier of custom-dialect templates.
+ * the live dispatcher relays the sent expression carrier of custom-dialect templates.
  * BH6-04: `sqli_error` stays error-class through the dispatcher, and `query-differential` distinguishes
  * header-carried true / false / baseline arms while per-request nonce headers never make arms look distinct.
  */
@@ -20,14 +20,7 @@ import {
   type QueryDiffExchange,
   type QueryDiffInput,
 } from '../src/server/kernel/oracles/query-differential.ts'
-import {
-  computeExprCustodyRequest,
-  dispatchNonAuthzCustody,
-  queryDiffCustodyRequest,
-  queryDiffVulnClassOf,
-  renderedExpressionCarrier,
-  type CustodyExchange,
-} from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 
 // ===== compute-expr (BH6-02) =====
@@ -41,7 +34,7 @@ function cx(
   pathAndQuery: string,
   responseBody: string,
   requestHeaders: Record<string, string> | null = null,
-): ComputeExprExchange & CustodyExchange {
+): ComputeExprExchange {
   return {
     exchangeId: id,
     seq,
@@ -162,56 +155,18 @@ describe('BH6-02 compute-expr request-header plane', () => {
   })
 })
 
-describe('BH6-02 dispatcher passes the rendered custom-dialect expression carrier', () => {
-  const template = {
-    target: '/render?name=#{{{operandA}} * {{operandB}}}',
-    options: { method: 'GET' },
-  }
-  const chA = {
-    operandA: A.a,
-    operandB: A.b,
-    expressionSyntax: `${A.a}*${A.b}`,
-    expectedOutput: A.expected,
-  }
-  const chB = {
-    operandA: B.a,
-    operandB: B.b,
-    expressionSyntax: `${B.a}*${B.b}`,
-    expectedOutput: B.expected,
-  }
+describe('BH6-02 dispatcher relays the sent custom-dialect expression carrier', () => {
   const control = cx('c1', 1, '/render?name=hello', 'Hi hello')
   const exA = cx('p1', 2, `/render?name=%23%7B${A.a}%20*%20${A.b}%7D`, `Hi ${A.expected}`)
   const exB = cx('p2', 3, `/render?name=%23%7B${B.a}%20*%20${B.b}%7D`, `Hi ${B.expected}`)
 
-  it('renders the operand span of the template', () => {
-    assert.equal(renderedExpressionCarrier(template, chA), `${A.a} * ${A.b}`)
-    assert.equal(renderedExpressionCarrier({ target: '/r?q={{expr}}' }, chA), chA.expressionSyntax)
-    // No single span carries both operands -> fall back to the minted syntax.
-    const split = { target: '/r?x={{operandA}}', options: { body: '{"y":"{{operandB}}"}' } }
-    assert.equal(renderedExpressionCarrier(split, chA), chA.expressionSyntax)
-  })
-
-  it('confirms with the rendered carrier (raw expressionSyntax was never sent)', () => {
-    const req = (carrier: boolean) =>
-      computeExprCustodyRequest({
-        vulnClass: 'ssti',
-        benignLiteral: 'hello',
-        control,
-        challenges: [
-          {
-            ...chA,
-            exchange: exA,
-            ...(carrier ? { expressionCarrier: renderedExpressionCarrier(template, chA) } : {}),
-          },
-          {
-            ...chB,
-            exchange: exB,
-            ...(carrier ? { expressionCarrier: renderedExpressionCarrier(template, chB) } : {}),
-          },
-        ],
-      })
-    assert.equal(dispatchNonAuthzCustody(req(false)).reasonCode, 'challenge_not_sent')
-    const out = dispatchNonAuthzCustody(req(true))
+  it('confirms with the sent carrier (raw expressionSyntax was never sent)', () => {
+    const raw = computeInput(control, exA, exB)
+    const carried = computeInput(control, exA, exB, `${A.a} * ${A.b}`, `${B.a} * ${B.b}`)
+    const dispatch = (input: ComputeExprInput) =>
+      dispatchNonAuthzCustody({ family: 'compute_expr', input })
+    assert.equal(dispatch(raw).reasonCode, 'challenge_not_sent')
+    const out = dispatch(carried)
     assert.equal(out.reasonCode, 'confirmed')
     assert.equal(out.confirmed, true)
   })
@@ -226,7 +181,7 @@ function qx(
   body: unknown,
   status = 200,
   pathAndQuery = '/api/items',
-): QueryDiffExchange & CustodyExchange {
+): QueryDiffExchange {
   traceSeq += 1
   return {
     exchangeId: id,
@@ -299,13 +254,6 @@ function freshOperandInput(
 }
 
 describe('BH6-04 query-differential header-carried arms and sqli_error routing', () => {
-  it('keeps sqli_error as error-class (never mapped to sqli_boolean)', () => {
-    assert.equal(queryDiffVulnClassOf('sqli_error'), 'sqli_error')
-    assert.equal(queryDiffVulnClassOf(' SQLI_ERROR '), 'sqli_error')
-    assert.equal(queryDiffVulnClassOf('nosql_injection'), 'nosqli')
-    assert.equal(queryDiffVulnClassOf(undefined), 'sqli_boolean')
-  })
-
   it('confirms a fresh-operand boolean SQLi / NoSQLi differential beside a per-request nonce header', () => {
     for (const vc of ['sqli_boolean', 'nosqli'] as const) {
       const v = evaluateQueryDifferentialOracle(freshOperandInput(vc))
@@ -326,18 +274,11 @@ describe('BH6-04 query-differential header-carried arms and sqli_error routing',
 
   it('rejects an error-only sqli_error differential through the dispatcher', () => {
     const err = { error: 'query failed' }
-    const req = queryDiffCustodyRequest({
-      vulnClass: queryDiffVulnClassOf('sqli_error'),
-      ...freshOperandArms(err, 500),
-    })
-    assert.ok(req)
-    const out = dispatchNonAuthzCustody(req)
+    const input = freshOperandInput('sqli_error', err, 500)
+    const out = dispatchNonAuthzCustody({ family: 'query_differential', input })
     assert.equal(out.reasonCode, 'error_only_evidence')
     // The same arms under the old boolean mapping are (correctly) a server-error false arm, not a predicate flip.
-    const asBoolean = evaluateQueryDifferentialOracle({
-      ...(req.input as QueryDiffInput),
-      vulnClass: 'sqli_boolean',
-    })
+    const asBoolean = evaluateQueryDifferentialOracle({ ...input, vulnClass: 'sqli_boolean' })
     assert.equal(asBoolean.reasonCode, 'false_arm_error')
   })
 

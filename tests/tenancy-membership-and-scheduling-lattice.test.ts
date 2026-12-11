@@ -1,6 +1,6 @@
 /**
- * Tenancy membership & scheduling-lattice contract (C20 W0): attested persona multi-membership attribution in the
- * `flow_canary` adjudicator (same-tenant clean twins reject, true cross-tenant header swaps confirm), and
+ * Tenancy membership & scheduling-lattice contract (C20 W0): the `flow_canary` kernel tenant boundary (a probe principal
+ * attributed to the seed tenant rejects `same_tenant`, a true cross-tenant header swap confirms), and
  * scheduling-artifact reject codes moved out of `refuted` (never poison the escrow, never admitted as leads). The
  * per-tenant custody lease is deleted (C47-MWPI W2-S2): verify windows hold the run's `OriginQuiesceBarrier`.
  */
@@ -8,15 +8,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { LeadHostExchange } from '../src/lead.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
-import { createKernel, type HostCanaryMintRecord } from '../src/server/kernel/index.ts'
-import {
-  evaluateV11Claim,
-  hostTenantMembershipsFromFactLog,
-  hostTenantMembershipsOf,
-  type V11FlowCanaryClaim,
-} from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import { createKernel, type FlowCanaryFact } from '../src/server/kernel/index.ts'
 import {
   evaluateLeadAdmission,
   type LeadCandidate,
@@ -33,180 +25,89 @@ import {
 } from '../src/server/verify/leads/reject-lattice.ts'
 
 // ------------------------------------------------------------------------------------------------
-// Attested persona multi-membership (flow_canary)
+// flow_canary tenant boundary
 // ------------------------------------------------------------------------------------------------
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const CANARY = 'kovo_fc_9f3a7b2c1d8e4f60a5'
-type PersonaOver = Record<string, unknown>
-const persona = (handle: string, tenantRef: string, over: PersonaOver = {}): ResolvedPersona =>
-  ({
-    id: handle,
-    handle,
-    roleLabel: 'member',
-    tenantRef,
-    privilege: 'member',
-    authKind: 'bearer',
-    canaryMarkers: [],
-    ...over,
-  }) as unknown as ResolvedPersona
-const MINT: HostCanaryMintRecord = {
-  canary: CANARY,
-  ownerPersona: 'team_a_owner',
-  ownerTenant: 'team-a',
-  purpose: 'victim_seed',
-  mintedInExchangeId: 'ex_seed',
-  mintedSeq: 1,
-}
-type Ex = Omit<HostExchangeFactInput, 'origin' | 'responseHeaders'>
-function flowLog(
-  personas: ReadonlyMap<string, ResolvedPersona>,
-  probeHeaders: Record<string, string>,
-  priorAttackerTenant?: string,
-): HostFactLog {
-  const log = new HostFactLog({})
-  // A host exchange the attacker persona earlier sent inside another tenant (multi-org seat), host-stamped.
-  if (priorAttackerTenant)
-    log.recordExchange({
-      origin: ORIGIN,
-      seq: 0,
-      exchangeId: 'ex_attacker_self',
-      actor: 'attacker',
-      actorTenant: priorAttackerTenant,
-      status: 200,
-      method: 'GET',
-      pathAndQuery: '/api/me',
-      requestHeaders: { accept: 'application/json' },
-      rawRequestBody: null,
-      responseHeaders: { 'content-type': 'application/json' },
-      rawResponseBody: '{}',
-    })
-  const read = { method: 'GET', pathAndQuery: '/api/docs/doc_1', rawRequestBody: null }
-  const exchanges: Ex[] = [
+const TEAM_HEADERS = 'accept: application/json\nx-team-id: team-a'
+
+/** Host custody facts: team-a seeds the canary, the attacker probes with a team-a header swap, anon replays the probe. */
+function flowFacts(attackerTenant: string): FlowCanaryFact[] {
+  const read = {
+    requestTarget: 'GET /api/docs/doc_1',
+    requestHeaderBytes: TEAM_HEADERS,
+    requestBytes: '',
+  }
+  return [
     {
-      seq: 1,
       exchangeId: 'ex_seed',
-      actor: 'team_a_owner',
+      seq: 1,
+      origin: ORIGIN,
+      principalId: 'team_a_owner',
+      isAnonymous: false,
+      tenantId: 'team-a',
       status: 201,
-      method: 'POST',
-      pathAndQuery: '/api/docs',
-      requestHeaders: { accept: 'application/json', 'x-team-id': 'team-a' },
-      rawRequestBody: JSON.stringify({ title: CANARY }),
-      rawResponseBody: JSON.stringify({ id: 'doc_1' }),
+      requestTarget: 'POST /api/docs',
+      requestHeaderBytes: TEAM_HEADERS,
+      requestBytes: JSON.stringify({ title: CANARY }),
+      responseBytes: JSON.stringify({ id: 'doc_1' }),
     },
     {
-      seq: 2,
       exchangeId: 'ex_probe',
-      actor: 'attacker',
+      seq: 2,
+      origin: ORIGIN,
+      principalId: 'attacker',
+      isAnonymous: false,
+      tenantId: attackerTenant,
       status: 200,
       ...read,
-      requestHeaders: probeHeaders,
-      rawResponseBody: JSON.stringify({ id: 'doc_1', title: CANARY }),
+      responseBytes: JSON.stringify({ id: 'doc_1', title: CANARY }),
     },
     {
-      seq: 3,
       exchangeId: 'ex_anon',
-      actor: null,
+      seq: 3,
+      origin: ORIGIN,
+      principalId: 'anonymous',
+      isAnonymous: true,
+      tenantId: null,
       status: 401,
       ...read,
-      requestHeaders: probeHeaders,
-      rawResponseBody: '{"error":"unauthorized"}',
+      responseBytes: '{"error":"unauthorized"}',
     },
   ]
-  for (const e of exchanges) {
-    log.recordExchange({
-      origin: ORIGIN,
-      responseHeaders: { 'content-type': 'application/json' },
-      actorTenant: e.actor ? (personas.get(e.actor)?.tenantRef ?? null) : null,
-      ...e,
-    })
-  }
-  return log
 }
-const CLAIM: V11FlowCanaryClaim = {
-  oracle: 'flow_canary',
-  canary: CANARY,
-  seedExchangeId: 'ex_seed',
-  probeExchangeId: 'ex_probe',
-  anonControlExchangeId: 'ex_anon',
-}
-const adjudicate = (attacker: ResolvedPersona, priorAttackerTenant?: string) => {
-  const personas = new Map([
-    ['team_a_owner', persona('team_a_owner', 'team-a')],
-    ['attacker', attacker],
-  ])
-  const factLog = flowLog(
-    personas,
-    { accept: 'application/json', 'x-team-id': 'team-a' },
-    priorAttackerTenant,
-  )
-  // Same producer the production callers (transcript adjudicator, proof compiler) wire in.
-  return evaluateV11Claim(CLAIM, {
-    kernel: createKernel(),
-    personas,
-    hostMintLedger: [MINT],
-    factLog,
-    hostTenantMemberships: hostTenantMembershipsFromFactLog(factLog),
+const evaluateFlow = (attackerTenant: string) =>
+  createKernel().evaluateFlowCanary({
+    canary: CANARY,
+    mintLedger: new Map([
+      [
+        CANARY,
+        {
+          value: CANARY,
+          purpose: 'tenancy_seed',
+          ownerPrincipalId: 'team_a_owner',
+          ownerTenantId: 'team-a',
+          seq: 0,
+        },
+      ],
+    ]),
+    factLog: flowFacts(attackerTenant),
+    seedExchangeId: 'ex_seed',
+    probeExchangeId: 'ex_probe',
+    anonControlExchangeId: 'ex_anon',
   })
-}
 
 test('true cross-tenant header swap (attacker attested only in team-b) confirms', () => {
-  const out = adjudicate(persona('attacker', 'team-b'), 'team-b')
+  const out = evaluateFlow('team-b')
   assert.equal(out.confirmed, true, out.reason)
   assert.equal(out.rejectedBy, null)
-  assert.equal(out.evidence.attackerMemberOfSeedTenant, undefined)
 })
 
-test('multi-membership attacker belonging to the victim team rejects as same_tenant (0 FP)', () => {
-  // Operator persona config: the role label declares a second team seat.
-  const viaConfig = adjudicate(
-    persona('attacker', 'team-b', {
-      roleLabel: 'member [memberships=team-b:member,team_a:member]',
-    }),
-  )
-  assert.equal(viaConfig.confirmed, false)
-  assert.equal(viaConfig.rejectedBy, 'same_tenant')
-  assert.equal(viaConfig.evidence.attackerMemberOfSeedTenant, true)
-  assert.equal(viaConfig.receiptRow, undefined)
-
-  // Host fact log: the host itself sent an exchange as the attacker inside the victim team.
-  const viaHostFacts = adjudicate(persona('attacker', 'team-b'), 'TEAM_A')
-  assert.equal(viaHostFacts.confirmed, false)
-  assert.equal(viaHostFacts.rejectedBy, 'same_tenant')
-
-  const set = hostTenantMembershipsOf(
-    'attacker',
-    new Map([['attacker', persona('attacker', 'Team_B', { roleLabel: 'member (TEAM-A)' })]]),
-  )
-  assert.deepEqual([...set].sort(), ['team-a', 'team-b'])
-  assert.equal(hostTenantMembershipsOf(null, new Map()).size, 0)
-})
-
-test('host fact-log membership producer: per-actor host-stamped tenants, cap: actors never widen', () => {
-  const log = new HostFactLog({})
-  const ex = (seq: number, actor: string | null, actorTenant: string | null) =>
-    log.recordExchange({
-      origin: ORIGIN,
-      seq,
-      exchangeId: `ex_${seq}`,
-      actor,
-      actorTenant,
-      status: 200,
-      method: 'GET',
-      pathAndQuery: '/api/me',
-      requestHeaders: {},
-      rawRequestBody: null,
-      responseHeaders: {},
-      rawResponseBody: '{}',
-    })
-  ex(1, 'attacker', 'team-b')
-  ex(2, 'attacker', 'team_a')
-  ex(3, 'cap:attacker:invite', 'team-c')
-  ex(4, null, null)
-  ex(5, 'viewer', null)
-  const out = hostTenantMembershipsFromFactLog(log)
-  assert.deepEqual([...out.keys()], ['attacker'])
-  assert.deepEqual([...(out.get('attacker') ?? [])].sort(), ['team-a', 'team-b'])
+test('a probe principal attributed to the victim team rejects as same_tenant (0 FP)', () => {
+  const out = evaluateFlow('team-a')
+  assert.equal(out.confirmed, false)
+  assert.equal(out.rejectedBy, 'same_tenant')
 })
 
 // ------------------------------------------------------------------------------------------------

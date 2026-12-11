@@ -1,6 +1,6 @@
 /**
  * Auxiliary storage repositories: canonical terminal-status / method-semantics reuse, workspace scoping on every
- * mutating row access, the emitted budget-stop event kind, and the durable frontier / funnel-ledger lifecycles.
+ * mutating row access, the emitted budget-stop event kind, and the durable frontier lifecycle, and legacy funnel-ledger tables staying inert.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -12,7 +12,6 @@ import test from 'node:test'
 import { BoundaryRowsRepository } from '../src/server/storage/repos/boundary-rows.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
 import { ModelProfilesRepository } from '../src/server/storage/repos/model-profiles.ts'
-import { bindRunFunnelLedger } from '../src/server/storage/repos/run-funnel-ledger.ts'
 import { readRunTelemetrySnapshot } from '../src/server/storage/repos/telemetry-settings.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -212,46 +211,28 @@ test('FrontierStore is write-through: a reopened store sees every row', () => {
   }
 })
 
-test('funnel ledger binding writes nothing after release', () => {
-  const client = new DatabaseSync(':memory:')
-  client.exec("CREATE TABLE runs (id TEXT PRIMARY KEY); INSERT INTO runs VALUES ('r1')")
-  const binding = bindRunFunnelLedger('r1', { client })
-  const emitted: Array<Record<string, unknown>> = []
-  const index = {
-    rows: [
-      {
-        sinkKey: 's',
-        lineKey: 'l',
-        rowKind: 'route' as const,
-        family: null,
-        method: 'GET',
-        pathTemplate: '/a',
-        opId: 'op',
-        operationKey: null,
-        sinkFile: 'a.ts',
-        sinkLine: 1,
-        truncated: false,
-      },
-    ],
-    digest: {
-      routeRows: 1,
-      sinkRows: 0,
-      distinctSinkKeys: 1,
-      distinctLineKeys: 1,
-      sinkKeySetDigest: 'd',
-      byFamily: {},
-      stageTruncatedRows: 0,
-    },
+test('a legacy static_surface_rows table (retired funnel ledger, any columns) never fails store open', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-aux-legacy-funnel-'))
+  try {
+    new Store(dir).close()
+    const raw = new DatabaseSync(join(dir, 'kovo.sqlite'))
+    raw.exec(
+      'CREATE TABLE static_surface_rows (run_id TEXT NOT NULL, sink_key TEXT, legacy_extra TEXT)',
+    )
+    raw.exec('CREATE TABLE swarm_unit_ledger (run_id TEXT NOT NULL)')
+    raw.close()
+    const reopened = new Store(dir)
+    try {
+      const tables = reopened.client
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'static_surface_rows'",
+        )
+        .all()
+      assert.equal(tables.length, 1, 'the legacy table is left in place (no destructive migration)')
+    } finally {
+      reopened.close()
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
-  binding.persistStaticSurface(index, (_k, _m, d) => emitted.push(d))
-  assert.equal(emitted[0]?.storage, 'sqlite')
-  binding.release()
-  binding.release()
-  binding.persistStaticSurface(index, (_k, _m, d) => emitted.push(d))
-  assert.equal(emitted[2]?.storage, 'unavailable')
-  const tables = client
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'swarm_unit_ledger'")
-    .all()
-  assert.deepEqual(tables, [], 'the retired Stage-1 unit lane is never created')
-  client.close()
 })

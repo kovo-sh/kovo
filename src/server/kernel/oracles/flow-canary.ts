@@ -5,6 +5,7 @@
 
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { bindEvidence, evidenceBindingRejectSuffix } from '../support/evidence-binding.ts'
 
 /** `Uint8Array` (read as latin1) or text. */
 export type FlowBytes = string | Uint8Array
@@ -29,6 +30,8 @@ export interface FlowCanaryFact {
   readonly tenantId: string | null
   readonly isAnonymous?: boolean
   readonly status: number
+  /** Host-recorded request origin (the anon control binds to the probe's origin; unparseable = unobserved). */
+  readonly origin: string
   /** `<METHOD> <path-and-query>` */
   readonly requestTarget: string
   /** Non-credential header bytes. */
@@ -77,6 +80,8 @@ export type FlowCanaryReasonCode =
   | 'attacker_prior_reflection'
   | 'canary_custody_taint'
   | 'anon_target_mismatch'
+  | 'anon_origin_unbound'
+  | 'anon_origin_unobserved'
   | 'anon_control_inconclusive'
   | 'anon_window_tainted'
   | 'public_resource'
@@ -396,6 +401,16 @@ export function evaluateFlowCanary(input: FlowCanaryInput): FlowCanaryVerdict {
       'anon control must replay probe target/header/body',
       anon.exchangeId,
     )
+  }
+  const anonOrigin = bindEvidence([
+    { dimension: 'origin', claim: probe.origin, citation: anon.origin },
+  ])
+  if (!anonOrigin.bound) {
+    const code =
+      evidenceBindingRejectSuffix(anonOrigin) === 'origin_unbound'
+        ? 'anon_origin_unbound'
+        : 'anon_origin_unobserved'
+    return verdict(code, 'anon control must replay the probe on its origin', anon.exchangeId)
   }
   if (anon.status < 200 || anon.status >= 500 || anon.status === 408 || anon.status === 429) {
     return verdict(

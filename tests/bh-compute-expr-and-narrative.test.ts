@@ -1,15 +1,12 @@
 /**
  * Bug-hunt fixes: evaluated-expression receipts match the kernel `compute_expr` bar, NoSQL boolean receipts keep their
- * class, flow_canary KIS keeps raw custody, and typed GraphQL / login-redirect denials count as auth-bypass controls.
+ * class, and typed GraphQL / login-redirect denials count as auth-bypass controls.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import test, { describe, it } from 'node:test'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
-import { createKernel, type HostCanaryMintRecord } from '../src/server/kernel/index.ts'
 import {
   evaluateComputeExprOracle,
   rawExpressionEchoExplainsOutput,
@@ -27,22 +24,10 @@ import {
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import {
   authDeniedStatus,
-  evaluateUniversalPrimitive,
+  evaluateAccessDifferential,
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
-import {
-  evaluateV11Claim,
-  type V11FlowCanaryClaim,
-} from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import { evaluateClaim, TranscriptStore } from '../src/server/verify-claims.ts'
-import {
-  captureFlowCanarySnapshot,
-  parseKernelInputSnapshot,
-  saveKernelInputSnapshot,
-  type KernelInputSnapshotV1,
-  type KisStoreLike,
-} from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import type { KernelInputSnapshotRow } from '../src/server/store.ts'
 
 const ORIGIN = 'https://app.example.invalid'
 
@@ -235,168 +220,6 @@ test('BH2-08: a NoSQL boolean differential keeps vulnClass nosqli under the same
 })
 
 // ------------------------------------------------------------------------------------------------
-// BH2-09: flow_canary KIS keeps raw (pre-alignment) custody
-// ------------------------------------------------------------------------------------------------
-
-const CANARY = 'kovo_fc_7d1e3a9b5c2f4e80b6'
-const persona = (handle: string, tenantRef: string): ResolvedPersona =>
-  ({
-    id: handle,
-    handle,
-    roleLabel: 'owner',
-    tenantRef,
-    privilege: 'owner',
-    authKind: 'bearer',
-    secret: 'never-persisted',
-    canaryMarkers: [],
-  }) as unknown as ResolvedPersona
-const PERSONAS = new Map([
-  ['org_a_owner', persona('org_a_owner', 'org_a')],
-  ['org_b_owner', persona('org_b_owner', 'org_b')],
-])
-const MINT: HostCanaryMintRecord = {
-  canary: CANARY,
-  ownerPersona: 'org_a_owner',
-  ownerTenant: 'org-a',
-  purpose: 'victim_seed',
-  mintedInExchangeId: 'seed',
-  mintedSeq: 1,
-}
-function flowLog(): HostFactLog {
-  const log = new HostFactLog({})
-  const authed = {
-    accept: 'application/json',
-    authorization: 'Bearer bh-kis-bearer-credential-5e2a',
-    origin: ORIGIN,
-  }
-  const rows: Omit<HostExchangeFactInput, 'origin' | 'responseHeaders'>[] = [
-    {
-      seq: 1,
-      exchangeId: 'seed',
-      actor: 'org_a_owner',
-      status: 201,
-      method: 'POST',
-      pathAndQuery: '/api/docs',
-      requestHeaders: authed,
-      rawRequestBody: JSON.stringify({ title: CANARY }),
-      rawResponseBody: '{"id":"doc_1"}',
-    },
-    {
-      seq: 2,
-      exchangeId: 'probe',
-      actor: 'org_b_owner',
-      status: 200,
-      method: 'GET',
-      pathAndQuery: '/api/docs/doc_1',
-      requestHeaders: authed,
-      rawRequestBody: null,
-      rawResponseBody: JSON.stringify({ id: 'doc_1', title: CANARY }),
-    },
-    {
-      seq: 3,
-      exchangeId: 'anon',
-      actor: null,
-      status: 401,
-      method: 'GET',
-      pathAndQuery: '/api/docs/doc_1',
-      requestHeaders: { accept: 'application/json' },
-      rawRequestBody: null,
-      rawResponseBody: '{"error":"unauthorized"}',
-    },
-  ]
-  for (const r of rows)
-    log.recordExchange({
-      origin: ORIGIN,
-      responseHeaders: { 'content-type': 'application/json' },
-      actorTenant: r.actor ? (PERSONAS.get(r.actor)?.tenantRef ?? null) : null,
-      ...r,
-    })
-  return log
-}
-
-test('BH2-09: captureFlowCanarySnapshot preserves raw facts, raw verdict and flowEnvelopeAligned', () => {
-  const rows: KernelInputSnapshotRow[] = []
-  const store: KisStoreLike = {
-    insertKernelInputSnapshot: r => {
-      const row = { ...r, id: `kis_${rows.length}`, attemptIndex: rows.length, createdAt: 'now' }
-      rows.push(row)
-      return row
-    },
-  }
-  const claim: V11FlowCanaryClaim = {
-    oracle: 'flow_canary',
-    canary: CANARY,
-    seedExchangeId: 'seed',
-    probeExchangeId: 'probe',
-    anonControlExchangeId: 'anon',
-  }
-  const out = evaluateV11Claim(claim, {
-    kernel: createKernel(),
-    factLog: flowLog(),
-    personas: PERSONAS,
-    hostMintLedger: [MINT],
-    kisSink: { store, runId: 'r' },
-  })
-  assert.equal(
-    out.evidence.flowEnvelopeAligned,
-    true,
-    'fixture exercises the envelope-aligned re-judgement',
-  )
-  assert.equal(
-    out.evidence.probeExchangeId,
-    'probe',
-    'BH2-02: the adjudication carries its explicit probe pointer',
-  )
-  const snap = parseKernelInputSnapshot(rows[0]!.snapshotJson)
-  assert.ok(snap)
-  assert.equal(snap.flowEnvelopeAligned, true)
-  assert.equal(
-    snap.verdict.confirmed,
-    out.confirmed,
-    'facts/verdict stay the adjudicated kernel input',
-  )
-  assert.equal(
-    snap.rawVerdict?.reasonCode,
-    'anon_target_mismatch',
-    'the raw kernel verdict survives',
-  )
-  const rawProbe = snap.rawFacts?.find(f => f.exchangeId === 'probe'),
-    alignedProbe = snap.facts.find(f => f.exchangeId === 'probe')
-  assert.ok(rawProbe && alignedProbe)
-  assert.ok(
-    Object.keys(rawProbe.requestHeaders ?? {}).includes('origin'),
-    'raw custody keeps the pre-alignment envelope header',
-  )
-  assert.ok(!Object.keys(alignedProbe.requestHeaders ?? {}).includes('origin'))
-  assert.ok(
-    !rows[0]!.snapshotJson.includes('bh-kis-bearer-credential-5e2a'),
-    'raw facts are sanitized too',
-  )
-
-  const plain: KernelInputSnapshotV1 = captureFlowCanarySnapshot(
-    {
-      canary: CANARY,
-      mintLedger: new Map(),
-      factLog: [],
-      seedExchangeId: 's',
-      probeExchangeId: 'p',
-      anonControlExchangeId: 'a',
-    },
-    {
-      confirmed: false,
-      reasonCode: 'canary_unminted',
-      rejectedBy: 'flow_canary',
-      reason: 'x',
-      missingFact: null,
-      oracleId: 'flow_canary',
-    } as never,
-  )
-  assert.equal(plain.flowEnvelopeAligned, false)
-  assert.equal(plain.rawFacts, undefined)
-  assert.equal(saveKernelInputSnapshot(store, plain, { runId: 'r' }).saved, true)
-})
-
-// ------------------------------------------------------------------------------------------------
 // BH4-07: typed GraphQL / login-redirect denials are auth-bypass controls
 // ------------------------------------------------------------------------------------------------
 
@@ -471,7 +294,7 @@ test('BH4-07: GraphQL 200 + UNAUTHENTICATED and 302 -> /login are denied auth-by
     null,
   )
 
-  const prim = evaluateUniversalPrimitive('access_differential', {
+  const prim = evaluateAccessDifferential({
     control: rec('c', 1, gqlControl, GQL_BODY),
     variant: rec('v', 2, gqlProbe, GQL_BODY),
     bindRoute: true,
@@ -645,7 +468,7 @@ for (const caseId of [
       if (pin.entryPoint === 'verifyReceipt') confirmed = receiptScenario(pin.scenario!)
       else if (pin.entryPoint === 'evaluateClaim') confirmed = claimScenario(pin.scenario!)
       else {
-        const d = evaluateUniversalPrimitive('access_differential', {
+        const d = evaluateAccessDifferential({
           control: signed(pin.control!),
           variant: signed(pin.variant!),
           bindRoute: true,

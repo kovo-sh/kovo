@@ -4,7 +4,7 @@
  *
  *   1. changed = files of `merge-base(main, tip)..tip` (renames split into delete + add);
  *   2. merged  = `git merge-tree --write-tree main tip` committed as a detached merge (a conflict fails here),
- *      then the gate's commit-message guards (verdict-flip, fix provenance) over the branch's own commits in a
+ *      then the gate's commit-message guards (contract-change, verdict-flip, fix provenance) over the branch's own commits in a
  *      scratch worktree of `merged` (`pre-enqueue-trailer-guards.mts`, gate labels; a missing trailer fails here);
  *   3. in a scratch worktree of `merged` (borrowed node_modules + a COPY of the warm tsc buildinfo):
  *      incremental `tsc --noEmit`, then the fail-closed reverse-import-graph selector (`test-impact.ts`, the
@@ -141,6 +141,7 @@ export interface PreEnqueueJob {
 const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, 'conflict'>, string> = {
   tsc: 'typecheck',
   'fast-test': 'fast behavioral suites (pre-enqueue impacted tests)',
+  'contract-change': trailerGuardPhase('contract-change'),
   'verdict-flip': trailerGuardPhase('verdict-flip'),
   'fix-provenance': trailerGuardPhase('fix-provenance'),
 }
@@ -478,6 +479,7 @@ const FAIL_REASONS: readonly string[] = [
   'tsc',
   'fast-test',
   'conflict',
+  'contract-change',
   'verdict-flip',
   'fix-provenance',
 ] satisfies PreEnqueueFailReason[]

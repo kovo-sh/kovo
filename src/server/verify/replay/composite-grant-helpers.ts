@@ -20,8 +20,6 @@ const CROSS_TENANT_OWNER_CLASS_RE =
   /^(?:bola|idor|cross_tenant)(?:_[a-z0-9_]+)?$|^broken_access_control$/
 const CROSS_TENANT_OWNER_EXCLUDED_RE = /abac|cache|presign|export|stale|temporal/i
 const MULTI_TENANT_ALIAS_RE = /(?:^|[_-])(?:dual|multi[_-]?tenant|cross[_-]?tenant)(?:[_-]|$)|__/i
-const ROUTE_TARGET_TENANT_RE =
-  /(?:^|\/)(?:tenants?|orgs?|organizations?|workspaces?|accounts?)\/([a-z0-9][a-z0-9._-]{1,63})(?:\/|$)/gi
 const UNRESOLVED_TENANT_TOKENS: ReadonlySet<string> = new Set([
   '',
   'unresolved',
@@ -51,30 +49,6 @@ const UNRESOLVED_TENANT_TOKENS: ReadonlySet<string> = new Set([
   'billing',
   'exports',
 ])
-const TARGET_TENANT_QUERY_KEYS: ReadonlySet<string> = new Set([
-  'tenant',
-  'tenantid',
-  'tenant_id',
-  'org',
-  'orgid',
-  'org_id',
-  'organization',
-  'organization_id',
-  'workspace',
-  'workspace_id',
-])
-const TARGET_TENANT_JSON_KEYS: ReadonlySet<string> = new Set([
-  'tenant',
-  'tenantid',
-  'tenant_id',
-  'orgid',
-  'org_id',
-  'organizationid',
-  'organization_id',
-  'workspaceid',
-  'workspace_id',
-])
-
 export interface CrossTenantOwnerCandidate {
   readonly handle: string
   readonly privilege?: string | null
@@ -295,77 +269,6 @@ export function isCrossTenantOwnerEligible(params: {
     if (!target || target === owner.tenant) return false
   }
   return true
-}
-
-/**
- * True iff two distinct named personas form a valid cross-tenant pair where any elevated side is a single-tenant
- * non-global owner in a DIFFERENT known tenant. Both sides must be typed: an untyped persona has no classified
- * tier, so it could be a global/platform authority and never anchors either side of the pair (fail closed).
- */
-export function isCrossTenantOwnerPair(
-  owner: CrossTenantOwnerCandidate,
-  attacker: CrossTenantOwnerCandidate,
-): boolean {
-  const oh = (owner.handle ?? '').trim(),
-    ah = (attacker.handle ?? '').trim()
-  if (
-    isUnauthenticatedPersonaId(oh) ||
-    isUnauthenticatedPersonaId(ah) ||
-    oh.toLowerCase() === ah.toLowerCase()
-  )
-    return false
-  if (owner.multiTenant || attacker.multiTenant) return false
-  if (MULTI_TENANT_ALIAS_RE.test(oh) || MULTI_TENANT_ALIAS_RE.test(ah)) return false
-  if (isRevokedPersona(oh, owner) || isRevokedPersona(ah, attacker)) return false
-  const ownerTenant = resolvePersonaCrossTenant(owner)
-  const attackerTenant = resolvePersonaCrossTenant(attacker)
-  if (!ownerTenant || !attackerTenant || ownerTenant === attackerTenant) return false
-  const ownerCls = classifyPersonaMetadata(personaMetadataOf(oh, owner))
-  const attackerCls = classifyPersonaMetadata(personaMetadataOf(ah, attacker))
-  if (!ownerCls.typed || !attackerCls.typed || ownerCls.multiTenant || attackerCls.multiTenant)
-    return false
-  if (ownerCls.elevated && !resolveSingleTenantOwner(owner).eligible) return false
-  if (attackerCls.elevated && !resolveSingleTenantOwner(attacker).eligible) return false
-  return true
-}
-
-/** Extract an unambiguous target tenant from a recorded exchange's path/query or response JSON (null when absent or ambiguous). */
-export function extractTargetTenantFromExchange(ex?: {
-  readonly pathAndQuery?: string
-  readonly responseJson?: unknown
-}): string | null {
-  if (!ex) return null
-  const found = new Set<string>()
-  const add = (raw?: unknown): void => {
-    if (typeof raw === 'string') {
-      const n = normalizeCrossTenantId(raw)
-      if (n) found.add(n)
-    }
-  }
-  const pq = (ex.pathAndQuery ?? '').trim()
-  if (pq) {
-    const [pPart = '', qPart = ''] = pq.split('?', 2)
-    for (const m of pPart.matchAll(ROUTE_TARGET_TENANT_RE)) add(m[1])
-    if (qPart) {
-      for (const [k, v] of new URLSearchParams(qPart.split('#', 1)[0] ?? '').entries()) {
-        if (TARGET_TENANT_QUERY_KEYS.has(k.trim().toLowerCase())) add(v)
-      }
-    }
-  }
-  const walkJson = (node: unknown, depth: number): void => {
-    if (depth > 2 || !node || typeof node !== 'object') return
-    if (Array.isArray(node)) {
-      // kovo-cap: physical:TARGET_TENANT_JSON_FANOUT_GUARD — per-array fan-out of the depth<=2 untrusted response walk.
-      for (const item of node.slice(0, 8)) walkJson(item, depth + 1)
-      return
-    }
-    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-      if (TARGET_TENANT_JSON_KEYS.has(k.trim().toLowerCase())) add(v)
-      else if (depth < 2 && v && typeof v === 'object') walkJson(v, depth + 1)
-    }
-  }
-  walkJson(ex.responseJson, 0)
-  return found.size === 1 ? [...found][0]! : null
 }
 
 /**

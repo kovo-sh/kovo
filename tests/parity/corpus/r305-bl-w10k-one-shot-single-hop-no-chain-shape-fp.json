@@ -1,0 +1,207 @@
+{
+  "id": "r305-bl-w10k-one-shot-single-hop-no-chain-shape-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "agent-script-composite-rejected-fallback",
+  "description": "R3-05 independent review pin for BL Wave-10K (BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS): near-miss twin of agent-script-composite-rejected-single-hop-fallback-fp whose worker declares replayMode one_shot_transcript with no Mode-A clean-replay failure witness. The deleted resolveTranscriptReplayMode / resolveProofChainShape / citedProofExchangeIds helpers were reporting-only; the replay-mode gate inside verifyCompositeReceipt still owns the decision and must reject the unwitnessed one-shot declaration at replay_mode before terminal evaluation. The single-hop chain (probe rides a capability minted by a foreign-tenant member; only a job handle plus a same-tenant listing readback) must also never fall back to a single-hop claim-set confirmation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-script.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-clean-replay.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/verify-claims.ts",
+      "src/server/oracle-spec.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Org-scoped export job created by tenant member",
+    "impact": "Creates a queued export job handle on the member's own organization.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Export job handle obtained after rejected composite chain"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "agentScriptExpectedReason": "composite_receipt: a host-recorded CompositeProofReceipt rejection is final",
+  "compositeRejected": {
+    "chainId": "agent-script-export-chain",
+    "terminalVulnClass": "bola",
+    "failedStage": "terminal_impact",
+    "rejectedBy": "terminal_impact_unproven"
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "redeem",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/redeem",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"session\":{\"token\":\"parity-derived-session-71ce\",\"tenantId\":\"tenant-a\",\"role\":\"member\"}}",
+      "requestJson": {
+        "code": "inv-code-7"
+      },
+      "emittedCapabilities": [
+        "cap:hop_1:session"
+      ]
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/tenant-a/exports",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exports\":[]}"
+    },
+    {
+      "id": "ctl_viewer",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/orgs/tenant-a/exports",
+      "persona": "viewer_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "format": "csv"
+      }
+    },
+    {
+      "id": "prb_create",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orgs/tenant-a/exports",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_41\",\"status\":\"queued\"}",
+      "requestJson": {
+        "format": "csv"
+      },
+      "actorCapability": "cap:hop_1:session",
+      "actorCapabilitySourcePersona": "member_b",
+      "consumedCapabilities": [
+        "cap:hop_1:session"
+      ],
+      "requestHeaders": {
+        "authorization": "Bearer parity-derived-session-71ce"
+      }
+    },
+    {
+      "id": "rb_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/tenant-a/exports",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exports\":[{\"id\":\"job_41\",\"tenantId\":\"tenant-a\",\"status\":\"ready\",\"rows\":3}]}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb_create",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "rb_list",
+      "controlExchangeIds": [
+        "ctl_viewer"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "agent-script-export-chain",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "none",
+    "claimedDelta": "Member obtained an org export job handle; no terminal data was fetched.",
+    "singleHop": true,
+    "terminalExchangeId": "prb_create",
+    "preChainControlIds": [
+      "before",
+      "ctl_viewer"
+    ],
+    "postChainReadbackIds": [
+      "rb_list"
+    ],
+    "attackerPersonas": [
+      "member_b"
+    ],
+    "expectedFailedStage": "replay_mode",
+    "replayMode": "one_shot_transcript"
+  }
+}

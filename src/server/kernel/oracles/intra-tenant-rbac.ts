@@ -13,6 +13,7 @@ import {
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import {
   ROLE_FIELD_RE,
   assessCapabilityDominance,
@@ -219,7 +220,7 @@ function findInterveningMutationId(
     )
       continue
     const f = graph.exchangesById.get(mut.exchangeId)
-    if (f && !f.isReadOperation && isOk(f)) return mut.exchangeId
+    if (f && !f.isReadOperation) return mut.exchangeId
   }
   return null
 }
@@ -617,7 +618,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
     }
     if (
       !anonControlId &&
-      aFact.operationKey === probeFact.operationKey &&
+      bindEvidence([operationRequirement(probeFact, aFact)]).bound && // C-BIND-2 decoded operation
       (sameConcreteTarget(aFact, probeFact) || twin(aFact)) &&
       isDeniedOrNotFoundFact(aFact) &&
       anonControlSeqOk(anon)

@@ -1,6 +1,7 @@
 /** Pure protocol-decoded readback views shared by the `protocol-state` oracles (sync, zero-I/O, fail-closed). */
 import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
+import { operationRequirement } from '../support/evidence-binding.ts'
 import * as H from './protocol-state-helpers.ts'
 import { decodeOp as decodeArm } from './protocol-state-mass-premise.ts'
 
@@ -45,23 +46,28 @@ function canonicalQuery(pathAndQuery: string): string {
   return pairs.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)).join('&')
 }
 
-/** R3-05: codec sentinels for an undecoded body (unparsed / ambiguous GraphQL, over-bound, malformed frame): no identity. */
-const isOpaqueOp = (opId: string): boolean =>
-  opId === 'gql:truncated' ||
-  opId === 'oversized_body' ||
-  opId === 'engineio:malformed' ||
-  opId === 'engineio:oversized'
+/**
+ * C-BIND-2 shared-mapper operation rejects, spread into each control-binding oracle's table: a decoded contradiction
+ * refutes, an undecoded (sentinel / repeated-key) operation is missing evidence.
+ */
+export const OPERATION_REJECTS = {
+  operation_unbound: ['bound_operation', 'A control ran a different decoded operation.'],
+  operation_unobserved: ['observed_operation_fact', 'A control operation was not decoded.'],
+} as const
 
-/** BH51: a control ran the probe's own operation: same target and canonical query, same decoded non-batch opId. */
-export function sameOperation(a: ProtocolReadArm, b: ProtocolReadArm): boolean {
+/** BH51 route parity: same target and canonical query, neither a batch (operation identity: `armOperation`). */
+export function sameRoute(a: ProtocolReadArm, b: ProtocolReadArm): boolean {
   const [x, y, da, db] = [H.targetOf(a), H.targetOf(b), decodeArm(a), decodeArm(b)]
-  if (!x || !y || !H.sameTarget(x, y) || da.isBatch || db.isBatch || !da.operationKey) return false
-  if (isOpaqueOp(da.opId) || isOpaqueOp(db.opId)) return false
-  return (
-    da.operationKey === db.operationKey &&
-    canonicalQuery(a.pathAndQuery) === canonicalQuery(b.pathAndQuery)
-  )
+  if (!x || !y || !H.sameTarget(x, y) || da.isBatch || db.isBatch) return false
+  return canonicalQuery(a.pathAndQuery) === canonicalQuery(b.pathAndQuery)
 }
+
+/** BH51 `operation` requirement: the control decodes to the probe's own operation (body is the wire `requestJson`). */
+export const armOperation = (probe: ProtocolReadArm, ctrl: ProtocolReadArm) =>
+  operationRequirement(
+    { ...probe, requestBody: probe.requestJson },
+    { ...ctrl, requestBody: ctrl.requestJson },
+  )
 
 /**
  * Read view: REST GET (keyed by path plus canonical query, so every readback reads the same object; JSON or Flight row)

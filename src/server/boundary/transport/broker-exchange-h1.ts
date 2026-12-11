@@ -165,6 +165,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         multipartParts: multipart ? req.multipartParts : undefined,
         personaHandle: includePersona ? (personaHandle ?? null) : null,
         ...(req.allowSessionDestructive === true ? { allowSessionDestructive: true } : {}),
+        ...(s.effectivePersona.isolatedKey !== null ? { isolatedPersonaSession: true } : {}),
         scopeHook: req.scopeHook ?? null,
         redirectHop: true,
         isRaceBurst: options.raceBurst === true,
@@ -507,6 +508,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         pathname: nextUrl.pathname,
         allowSessionDestructive: req.allowSessionDestructive === true,
         hasAuthMutation: Boolean(req.authMutation),
+        isolatedSession: s.effectivePersona.isolatedKey !== null,
       })
       if (blockLogoutHop) return
       s.url = nextUrl

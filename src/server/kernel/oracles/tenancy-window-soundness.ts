@@ -10,7 +10,7 @@
  *    anchor, never prove a deletion.
  *  - `evidenceInvalid`: host-tagged stale-generation exchanges never earn positive (control / readback) credit.
  */
-import { gqlPartialSurvivingData } from '../fact-graph/builder.ts'
+export { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import type { OracleExchangeLike } from './tenancy-visibility.ts'
 
@@ -69,24 +69,6 @@ export function originQuiesceReject(
     default:
       return 'origin_quiesce_proof_invalid'
   }
-}
-
-/**
- * True unless the mutation was cleanly refused: a `4xx` non-`ok` outcome, a codec-classified auth-redirect `3xx` denial (the
- * same signal that credits a denied control), or a `2xx` typed structured denial with no surviving partial data. A PRG /
- * non-auth `3xx` (`ok`), `202` (accepted async), `5xx` (partial commit), a missing status, and `2xx` error envelopes may all
- * have committed, so they stay inside the intervening-mutation window.
- */
-export function mutationMayHaveCommitted(f: FactExchange): boolean {
-  const s = f.status
-  if (s === null || s === 202 || f.semanticOutcome === 'ok') return true
-  if ((s >= 400 && s < 500) || (s >= 300 && s < 400 && f.semanticOutcome === 'denied')) return false
-  return !(
-    s >= 200 &&
-    s < 300 &&
-    f.hasTypedDenialError &&
-    gqlPartialSurvivingData(f.responseJson) === null
-  )
 }
 
 /** ORM / driver delete-result count keys (`deletedCount`, TypeORM `affected`, mysql2 `affectedRows`, `rowCount`, Prisma `count`). */

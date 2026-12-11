@@ -4,7 +4,7 @@
  *
  * One hermetic 127.0.0.1 server exposes a VULNERABLE route family (`/v/...`) and a structurally identical
  * CLEAN-TWIN family (`/c/...`). Every class drives real HTTP exchanges through the
- * `non-authz-dispatch.ts` request builders, and the pure kernel oracles decide: vulnerable twins must confirm, clean twins must reject. The browser class uses a
+ * host custody shapers into `dispatchNonAuthzCustody`, and the pure kernel oracles decide: vulnerable twins must confirm, clean twins must reject. The browser class uses a
  * hermetic host-sink simulator (no Chromium): the "browser" fires the isolated sink binding only when the
  * response renders the sink-call element unescaped.
  */
@@ -15,9 +15,9 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import {
   dispatchNonAuthzCustody,
-  timingDoseCustodyRequest,
   type NonAuthzCustodyOutcome,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { timingDoseTrials } from '../src/server/verify/inline/timing-dose-carriers.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { readOnlyPremises } from './helpers/mass-assign-premise.ts'
 
@@ -326,13 +326,14 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
           `/${fam}/lookup?id=${encodeURIComponent(`1 AND SLEEP(${doses[d]})`)}`,
         )
         const durationMs = transportMs(s.seq, Number(s.headers[APPLIED_DELAY_HEADER] ?? 0))
-        arms.push({ doseSeconds: doses[d]!, exchangeId: s.exchangeId, durationMs })
+        const q = transcript.get(s.exchangeId)?.request
+        const req = q
+          ? { ...q, requestHeaders: q.headers, requestBody: transcript.requestBody(s.exchangeId) }
+          : null
+        arms.push({ seq: s.seq, doseSeconds: doses[d]!, latencyMs: durationMs, req })
       }
-      expectTwin(
-        fam,
-        dispatchNonAuthzCustody(timingDoseCustodyRequest(transcript, 'sqli', arms)),
-        'blind_time_sqli',
-      )
+      const input = { mechanism: 'mysql_sleep', trials: timingDoseTrials(arms) }
+      expectTwin(fam, dispatchNonAuthzCustody({ family: 'timing_dose', input }), 'blind_time_sqli')
     }
   })
 

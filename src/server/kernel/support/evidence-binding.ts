@@ -5,10 +5,12 @@
  * is bound to the claim it supports along each required dimension:
  *   - `object`       the same concrete entity id, never a route family or template (`impact_step`: the same method,
  *                    exact target, decoded operation and canonical arguments, REST body included);
- *   - `principal`    the same credential fingerprint; an anonymous exchange binds no principal;
+ *   - `principal`    the same credential fingerprint (or host-attested actor id); an anonymous exchange binds none;
  *   - `operation`    the same decoded operation (opId on single-endpoint GraphQL / JSON-RPC / tRPC / Socket.IO / Next);
  *   - `requestPlane` header parity apart from credentials and volatile transport headers;
- *   - `delta`        a bound readback bracketing a pre-probe baseline delta; an absent baseline is never a delta.
+ *   - `delta`        a bound readback bracketing a pre-probe baseline delta; an absent baseline is never a delta;
+ *   - `origin`       the same normalized http(s) origin (for citations that carry no decodable request, e.g. browser
+ *                    navigations or host-projected flow facts); an unparseable origin is unobserved.
  *
  * It owns no matching logic: every dimension delegates to the existing kernel binding helper. A `null` fact means the
  * host did not observe it (including a codec sentinel opId) and always fails closed as unbound. Pure and synchronous.
@@ -32,6 +34,7 @@ import {
 } from '../invariants/crypto-forgery.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
 import { protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
+import { normalizeHttpOrigin } from '../oracles/sca-corroborated-cve.ts'
 import type { TenancyCanaryExchange } from '../oracles/tenancy-canary.ts'
 import { targetsExactObject } from '../oracles/tenancy-secondary-fk.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from './request-credentials.ts'
@@ -42,6 +45,7 @@ export type EvidenceBindingDimension =
   | 'operation'
   | 'requestPlane'
   | 'delta'
+  | 'origin'
 
 /** A decoded request plus its host transcript entry when one exists (Next-action header parity needs the entry). */
 export interface OperationEvidence {
@@ -76,6 +80,13 @@ export type EvidenceBindingRequirement =
       readonly citation: FactExchange | null
     }
   | {
+      /** C-BIND-2B: host-attested actor ids (records that carry no credential headers); blank = unobserved. */
+      readonly dimension: 'principal'
+      readonly via: 'actor_id'
+      readonly claimActorId: string | null
+      readonly citationActorId: string | null
+    }
+  | {
       readonly dimension: 'operation'
       readonly claim: OperationEvidence | null
       readonly citation: OperationEvidence | null
@@ -85,6 +96,11 @@ export type EvidenceBindingRequirement =
       readonly claim: HydratableEntry | null
       readonly citation: HydratableEntry | null
       readonly entriesById: ReadonlyMap<string, HydratableEntry>
+    }
+  | {
+      readonly dimension: 'origin'
+      readonly claim: string | null
+      readonly citation: string | null
     }
 
 /** Missing evidence: the host never observed a fact the binding needs, so nothing was judged. Never a refutation. */
@@ -100,6 +116,7 @@ export type EvidenceContradictionReason =
   | 'principal_mismatch'
   | 'operation_mismatch'
   | 'request_plane_mismatch'
+  | 'origin_mismatch'
 
 export type EvidenceUnboundReason = EvidenceGapReason | EvidenceContradictionReason
 
@@ -114,6 +131,7 @@ const UNBOUND_REASON_KIND: Readonly<Record<EvidenceUnboundReason, 'missing' | 'c
     principal_mismatch: 'contradicted',
     operation_mismatch: 'contradicted',
     request_plane_mismatch: 'contradicted',
+    origin_mismatch: 'contradicted',
   })
 const isContradiction = (r: EvidenceUnboundReason): r is EvidenceContradictionReason =>
   UNBOUND_REASON_KIND[r] === 'contradicted'
@@ -168,6 +186,7 @@ const DIMENSION_CODE = Object.freeze({
   operation: 'operation',
   requestPlane: 'request_plane',
   delta: 'delta',
+  origin: 'origin',
 } as const satisfies Record<EvidenceBindingDimension, string>)
 type DimensionCode = (typeof DIMENSION_CODE)[EvidenceBindingDimension]
 
@@ -190,6 +209,16 @@ export function evidenceBindingRejectSuffix(b: UnboundEvidence): EvidenceBinding
     default:
       return assertNeverUnbound(b)
   }
+}
+
+/** {@link evidenceBindingRejectSuffix} of an operation-only binding (`null` when bound); any other suffix is missing. */
+export function operationBindingSuffix(
+  b: EvidenceBinding,
+): 'operation_unbound' | 'operation_unobserved' | null {
+  if (b.bound) return null
+  return evidenceBindingRejectSuffix(b) === 'operation_unbound'
+    ? 'operation_unbound'
+    : 'operation_unobserved'
 }
 
 /** Host-recorded request fields under the fact-graph / oracle exchange naming (absent headers or body = none sent). */
@@ -279,6 +308,17 @@ export const operationRequirement = (
   citation: requestOperation(citation),
 })
 
+/** `principal` requirement over host-attested actor ids: the citation was issued by the claim's actor. */
+export const actorIdRequirement = (
+  claimActorId: string | null | undefined,
+  citationActorId: string | null | undefined,
+): EvidenceBindingRequirement => ({
+  dimension: 'principal',
+  via: 'actor_id',
+  claimActorId: claimActorId ?? null,
+  citationActorId: citationActorId ?? null,
+})
+
 /**
  * Codec sentinel opIds that name no observed operation: over-budget / ambiguous GraphQL documents, unidentified
  * persisted queries, unframeable or binary-only Engine.IO payloads, opaque WebSocket frames, and batch overflow tails (GraphQL, JSON-RPC, Socket.IO). Two requests sharing one never bind.
@@ -330,6 +370,13 @@ function unboundReason(r: EvidenceBindingRequirement): EvidenceUnboundReason | n
       return matchesBoundTerminalControl(r.citation, r.claim, r.context) ? null : 'object_not_exact'
     }
     case 'principal': {
+      if ('via' in r) {
+        const [claimed = '', cited = ''] = [r.claimActorId, r.citationActorId].map(a =>
+          (a ?? '').trim().toLowerCase(),
+        )
+        if (!claimed || !cited) return 'unobserved_fact'
+        return claimed === cited ? null : 'principal_mismatch'
+      }
       if (!r.claim || !r.citation) return 'unobserved_fact'
       const claimed = principalFingerprint(r.claim),
         cited = principalFingerprint(r.citation)
@@ -362,6 +409,12 @@ function unboundReason(r: EvidenceBindingRequirement): EvidenceUnboundReason | n
       return hasBracketingBaselineDelta(r.citation, r.claim, r.entriesById)
         ? null
         : 'absent_baseline_delta'
+    case 'origin': {
+      const claimed = normalizeHttpOrigin(r.claim),
+        cited = normalizeHttpOrigin(r.citation)
+      if (claimed === null || cited === null) return 'unobserved_fact'
+      return claimed === cited ? null : 'origin_mismatch'
+    }
     default:
       return assertNeverRequirement(r)
   }

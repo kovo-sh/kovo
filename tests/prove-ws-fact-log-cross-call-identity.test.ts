@@ -25,6 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { recordingWsSend } from './helpers/recording-ws-send.ts'
 
 const ORIGIN = 'http://127.0.0.1:4311'
 
@@ -42,6 +43,7 @@ function wsResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
+    requestHeaders: { ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) },
     connected: true,
     upgradeStatus: 101,
     upgradeHeaders: {},
@@ -68,7 +70,10 @@ function runHost(factLog: HostFactLog) {
       { id: 'alice', tenant: 't1', role: 'member', authenticated: true },
       { id: 'bob', tenant: 't2', role: 'member', authenticated: true },
     ],
-    sendWebsocket: { kind: 'bound', send: async (_persona, req) => wsResult(req) },
+    sendWebsocket: {
+      kind: 'bound',
+      send: recordingWsSend(factLog, async (_persona, req) => wsResult(req)),
+    },
   })
 }
 

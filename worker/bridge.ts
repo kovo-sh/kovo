@@ -260,17 +260,21 @@ async function execCommand(
 }
 
 async function createSandbox(maxExecutionTimeMs: number) {
+  // `ownedInputDirectory` is set only for a bridge-minted `mkdtemp` dir; the shared evidence symlink target is never owned.
   let inputDirectory: string
+  let ownedInputDirectory: string | null = null
+  let evidenceIsSymlink = false
   try {
-    const lst = lstatSync('/evidence')
-    if (lst.isSymbolicLink()) {
-      await mkdir(EVIDENCE_SYMLINK_TARGET, { recursive: true, mode: 0o700 })
-      inputDirectory = EVIDENCE_SYMLINK_TARGET
-    } else {
-      inputDirectory = await mkdtemp(join(tmpdir(), 'kovo-inputs-'))
-    }
+    evidenceIsSymlink = lstatSync('/evidence').isSymbolicLink()
   } catch {
+    evidenceIsSymlink = false
+  }
+  if (evidenceIsSymlink) {
+    await mkdir(EVIDENCE_SYMLINK_TARGET, { recursive: true, mode: 0o700 })
+    inputDirectory = EVIDENCE_SYMLINK_TARGET
+  } else {
     inputDirectory = await mkdtemp(join(tmpdir(), 'kovo-inputs-'))
+    ownedInputDirectory = inputDirectory
   }
 
   const scratch = new InMemoryFs({}, { maxTotalBytes: maxScratchBytes })
@@ -312,7 +316,22 @@ async function createSandbox(maxExecutionTimeMs: number) {
     python: false,
     javascript: false,
   })
-  return { inputDirectory, scratch, shell }
+  return { inputDirectory, ownedInputDirectory, scratch, shell }
+}
+
+let inputCleanupFailureLogged = false
+
+/** Removes a bridge-minted input dir; a failure is logged once to stderr and never masks the exec result. */
+async function removeOwnedInputDirectory(directory: string | null): Promise<void> {
+  if (!directory) return
+  try {
+    await rm(directory, { recursive: true, force: true })
+  } catch (error) {
+    if (inputCleanupFailureLogged) return
+    inputCleanupFailureLogged = true
+    const reason = error instanceof Error && 'code' in error ? String(error.code) : 'unknown'
+    process.stderr.write(`The evidence worker could not remove its input directory (${reason}).\n`)
+  }
 }
 
 async function runOneShot() {
@@ -320,12 +339,16 @@ async function runOneShot() {
   if (Buffer.byteLength(source) > maxInputBytes) throw new Error('Assignment inputs exceed the worker limit.')
   const job = JSON.parse(source) as OneShotInput
   const effectiveTimeoutMs = clampExecTimeoutMs(job.timeoutMs)
-  const { inputDirectory, scratch, shell } = await createSandbox(effectiveTimeoutMs)
-  for (const input of job.files) {
-    await stageFile(inputDirectory, input.name, input.content)
+  const { inputDirectory, ownedInputDirectory, scratch, shell } = await createSandbox(effectiveTimeoutMs)
+  try {
+    for (const input of job.files) {
+      await stageFile(inputDirectory, input.name, input.content)
+    }
+    const result = await execCommand(shell, scratch, job.command, job.outputs, effectiveTimeoutMs)
+    writeOneShot(result)
+  } finally {
+    await removeOwnedInputDirectory(ownedInputDirectory)
   }
-  const result = await execCommand(shell, scratch, job.command, job.outputs, effectiveTimeoutMs)
-  writeOneShot(result)
 }
 
 /**

@@ -12,6 +12,7 @@ import {
   isHttp2xx,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 
 export interface IdentityBindingClaim {
   readonly canary: string
@@ -116,7 +117,7 @@ export const credKey = (ex: FactExchange): string =>
 const credSurface = (ex: FactExchange): string =>
   `${serialize(ex.requestHeaders)}\n${responseText(ex)}`
 const shape = (ex: FactExchange, cred = credKey(ex)): string =>
-  [ex.origin, ex.method, ex.pathAndQuery, reqBody(ex), cred].join('\u0000')
+  [ex.method, ex.pathAndQuery, reqBody(ex), cred].join('\u0000')
 /** Rotated C': every strong R atom F did not present is minted verbatim in F's response (Set-Cookie / JSON token), never
  * supplied on F's or any earlier request (echoed attacker token) and never seen in a response before F. */
 export function rotationAttested(
@@ -390,8 +391,10 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   }
 
   // Causal control: a same-shape read under C after the mint and before F lacks c; nobody else acts after it.
+  // C-BIND-2D: the control is R's decoded operation on R's origin; shape pins the exact target and credential.
   const sameShape = (x: FactExchange): boolean =>
-    shape(x) === shape(r) || (rotated && shape(x) === shape(r, credKey(f)))
+    (shape(x) === shape(r) || (rotated && shape(x) === shape(r, credKey(f)))) &&
+    bindEvidence([operationRequirement(r, x)]).bound
   const ctl = graph.exchanges
     .filter(
       x =>

@@ -70,6 +70,11 @@ import {
   type OracleSpec,
 } from './oracle-spec.ts'
 import { assertSynchronousVerdict } from './kernel/spi.ts'
+import {
+  actorIdRequirement,
+  bindEvidence,
+  evidenceBindingRejectSuffix,
+} from './kernel/support/evidence-binding.ts'
 import { isHttp2xx } from './kernel/fact-graph/predicates.ts'
 import {
   computeHostExchangeContentDigest,
@@ -179,11 +184,6 @@ export interface TerminalOracleRegistryOptions {
   registerDefaults?: boolean
   extraOracles?: TerminalOracleExtensions
   sealed?: boolean
-}
-
-export interface SingleHopProductionPolicy {
-  signingKey?: string
-  compositeOptions?: Omit<CompositeVerifyOptions, 'signingKey'>
 }
 
 const SINGLE_HOP_RULE_SET: ReadonlySet<string> = new Set(SINGLE_HOP_ORACLE_RULES)
@@ -694,10 +694,46 @@ function defaultV8FamilyHandler(
     policy,
   })
   if (rej) return rejectV8(family, rej.reason, rej.evidence)
+  const unbound = unboundV8PrincipalArm(family, hydrated)
+  if (unbound) return rejectV8(family, unbound)
   return evaluateV8OracleFamily(family, {
     ...hydrated,
     verifySignature,
   } as V8OracleInputMap[typeof family])
+}
+
+/** C-BIND-2B: hydrated v8 arms the judged actor must have issued itself (host actor or capability-handle issuer). */
+const V8_PRINCIPAL_ARMS: Partial<Record<V8OracleFamily, readonly string[]>> = {
+  dual_tenant_abac: [
+    'sourceControlDenied',
+    'transferRecord',
+    'baselineDeniedControl',
+    'bledAccess',
+    'singleForeignControlDenied',
+    'batchRequest',
+  ],
+}
+
+/**
+ * Bind every cited principal arm to the judged actor through `bindEvidence` (`null` = bound or nothing to bind). A
+ * missing actor is left to the family's own `missing_actor_identity`; a blank arm actor is missing evidence.
+ */
+function unboundV8PrincipalArm(
+  family: V8OracleFamily,
+  input: Record<string, unknown>,
+): string | null {
+  const actor = isRecord(input.actor) ? input.actor.actorId : undefined,
+    iss = isRecord(input.capabilityIssuers) ? input.capabilityIssuers : {}
+  const issuerOf = (r: Record<string, unknown>): unknown =>
+    typeof r.id === 'string' && Object.hasOwn(iss, r.id) ? iss[r.id] : r.actorId
+  const cited = (V8_PRINCIPAL_ARMS[family] ?? []).map(k => input[k]).filter(isRecord)
+  if (typeof actor !== 'string' || !actor.trim() || cited.length === 0) return null
+  const b = bindEvidence(
+    cited
+      .map(r => issuerOf(r))
+      .map(id => actorIdRequirement(actor, typeof id === 'string' ? id : null)),
+  )
+  return b.bound ? null : `${family}_${evidenceBindingRejectSuffix(b)}`
 }
 
 /** Confirmed composites must pass the terminal spec's pre-oracle stages, then gain a fix predicate. */
@@ -1460,44 +1496,5 @@ export function evaluateTerminalOracle(
   return assertSynchronousVerdict(
     defaultTerminalOracleBinding.resolve().evaluate(factLog, pointerRef, policyContext),
     'evaluateTerminalOracle',
-  )
-}
-
-/** Authoritative production path for single-hop agent-script receipts: enforces the 1-node composite envelope. */
-export function evaluateSingleHopProductionEnvelope(
-  factLog: HostFactLog,
-  built: {
-    readonly receipt: ProofReceipt
-    readonly armOverrides?: ReadonlyMap<string, ImpactStep['arm']>
-    readonly evidenceRoleOverrides?: ReadonlyMap<string, string>
-  },
-  policy: SingleHopProductionPolicy,
-  registry: TerminalOracleRegistry = defaultTerminalOracleRegistry,
-): TerminalOracleResult {
-  const { attackerPersonas: _attackerAllowlist, ...compositeOptions } =
-    policy.compositeOptions ?? {}
-  return registry.evaluate(
-    factLog,
-    {
-      kind: 'single_hop',
-      receipt: built.receipt,
-      enforceCompositeEnvelope: true,
-      ...opt({
-        armOverrides: built.armOverrides,
-        evidenceRoleOverrides: built.evidenceRoleOverrides,
-      }),
-    },
-    {
-      strictHostDerivation: true,
-      compositeOptions,
-      ...opt({
-        signingKey: policy.signingKey,
-        forbiddenShortcutPersonas: compositeOptions.forbiddenShortcutPersonas,
-        runId: factLog.runId || undefined,
-        trustedOracleEvents: built.receipt.oracleEvents?.length
-          ? built.receipt.oracleEvents
-          : undefined,
-      }),
-    },
   )
 }

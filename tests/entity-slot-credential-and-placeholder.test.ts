@@ -1,6 +1,6 @@
 /**
- * Entity-slot soundness: credential headers never carry entity ids (even with no caller `credentialHeaders`), the one
- * shared placeholder grammar (`placeholderName`) names path template params, and the canonical route normalizer folds
+ * Slot-codec soundness: credential headers are immutable protocol controls (even with no caller `credentialHeaders`),
+ * the one shared placeholder grammar (`placeholderName`) names path template params, and the canonical route normalizer folds
  * ids by value entropy only (no English static-word list).
  */
 import assert from 'node:assert/strict'
@@ -8,8 +8,6 @@ import { existsSync } from 'node:fs'
 import test from 'node:test'
 import { CREDENTIAL_HEADERS } from '../src/server/core/http/credential-headers.ts'
 import { normalizeRouteTemplate, placeholderName } from '../src/server/core/url/route-template.ts'
-import * as entitySlot from '../src/server/protocol/entity-slot.ts'
-import { extractEnvelopeEntityIds } from '../src/server/protocol/entity-slot.ts'
 import * as slotCodec from '../src/server/protocol/slot-codec.ts'
 import { isGraphqlDocument } from '../src/server/protocol/slot-codec-graphql.ts'
 import {
@@ -21,7 +19,7 @@ import {
 const TOKEN = 'tk1a9f3c27e5b8d0'
 const ULID = '01HZX3K9QW8Y7V6T5S4R3P2N1M'
 
-test('every CREDENTIAL_HEADERS name is an immutable control and never carries an entity id', () => {
+test('every CREDENTIAL_HEADERS name is an immutable protocol control', () => {
   for (const name of CREDENTIAL_HEADERS) {
     const tree = decodeWireEnvelope({
       method: 'GET',
@@ -30,12 +28,7 @@ test('every CREDENTIAL_HEADERS name is an immutable control and never carries an
     })
     const node = tree.nodes.get(`header.${name}`)
     assert.equal(node?.meta?.protocolControl, true, `${name} must be a protocol control`)
-    const ids = extractEnvelopeEntityIds({
-      method: 'GET',
-      path: '/api/items',
-      headers: { [name]: TOKEN },
-    })
-    assert.deepEqual(ids, [], `${name} must never carry an entity id`)
+    assert.throws(() => patchWireSlot(tree, `header.${name}`, 'x'), /immutable_control_slot/, name)
   }
 })
 
@@ -78,16 +71,6 @@ test('route normalizer folds ids by entropy only: pure-alpha snake words stay li
   }
 })
 
-test('entity id extraction clips to the registered segment bound', () => {
-  const long = `${'a1'.repeat(200)}`
-  const ids = extractEnvelopeEntityIds({
-    method: 'GET',
-    path: '/api/items',
-    explicitEntityId: long,
-  })
-  assert.equal(ids[0]?.length, 256)
-})
-
 test('dirty body re-encode rewrites Content-Length to the new byte length', () => {
   const body = JSON.stringify({ id: 'x' })
   const tree = decodeWireEnvelope({
@@ -103,25 +86,14 @@ test('dirty body re-encode rewrites Content-Length to the new byte length', () =
   )
 })
 
-test('the dead request compiler, slot resolver, and batch patch/projection paths stay deleted', () => {
-  assert.equal(
-    existsSync(new URL('../src/server/protocol/request-compiler.ts', import.meta.url)),
-    false,
-  )
-  assert.equal('resolveEntitySlots' in entitySlot, false)
+test('the dead request compiler, entity-slot extractor, and batch patch/projection paths stay deleted', () => {
+  for (const mod of ['request-compiler.ts', 'entity-slot.ts'])
+    assert.equal(existsSync(new URL(`../src/server/protocol/${mod}`, import.meta.url)), false, mod)
   for (const name of ['patchWireSlots', 'projectBatchIndex'])
     assert.equal(name in slotCodec, false, name)
 })
 
-test('untyped raw bodies take the GraphQL path only when the spec parser accepts the document', () => {
-  const prose = `Mutation (draft) ${ULID}`
-  assert.equal(isGraphqlDocument(prose), false)
-  assert.deepEqual(extractEnvelopeEntityIds({ method: 'POST', path: '/notes', body: prose }), [])
-
-  const fragmentFirst = `fragment F on U{id} query Q{u(id:"${ULID}"){...F}}`
-  assert.equal(isGraphqlDocument(fragmentFirst), true)
-  assert.deepEqual(
-    extractEnvelopeEntityIds({ method: 'POST', path: '/notes', body: fragmentFirst }),
-    [ULID],
-  )
+test('the spec parser accepts executable GraphQL documents only (never prose)', () => {
+  assert.equal(isGraphqlDocument(`Mutation (draft) ${ULID}`), false)
+  assert.equal(isGraphqlDocument(`fragment F on U{id} query Q{u(id:"${ULID}"){...F}}`), true)
 })

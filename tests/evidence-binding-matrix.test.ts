@@ -377,6 +377,39 @@ describe('bindEvidence dimension matrix (@kernel)', () => {
     )
   })
 
+  it('origin: the same normalized http(s) origin binds; another origin contradicts; an unparseable one is unobserved', () => {
+    const req = (claim: string | null, citation: string | null): EvidenceBindingRequirement => ({
+      dimension: 'origin',
+      claim,
+      citation,
+    })
+    assert.equal(one(req('https://api.example.test', 'HTTPS://API.example.test/')), 'bound')
+    assert.equal(
+      one(req('https://api.example.test', 'https://app.example.test')),
+      'origin_mismatch',
+    )
+    assert.equal(
+      one(req('https://api.example.test', 'https://api.example.test:8443')),
+      'origin_mismatch',
+    )
+    for (const missing of [
+      null,
+      '',
+      'api.example.test',
+      'https://api.example.test/path',
+      'ftp://api.example.test',
+    ])
+      assert.equal(one(req('https://api.example.test', missing)), 'unobserved_fact')
+    const b = bindEvidence([req('https://api.example.test', 'https://app.example.test')])
+    assert.ok(!b.bound && b.kind === 'contradicted')
+    assert.equal(evidenceBindingRejectSuffix(b), 'origin_unbound')
+    const gap = bindEvidence([req('', '')])
+    assert.ok(
+      !gap.bound && gap.kind === 'missing' && gap.missingEvidence === 'observed_origin_fact',
+    )
+    assert.equal(evidenceBindingRejectSuffix(gap), 'origin_unobserved')
+  })
+
   it('delta: a bound readback bracketing a pre-probe baseline binds; a missing baseline or unrelated readback does not', () => {
     const path = `/api/items/${OBJECT_ID}`
     const baseline = transcript('pre', 'GET', path, 200, 1000, { id: OBJECT_ID, name: 'before' })

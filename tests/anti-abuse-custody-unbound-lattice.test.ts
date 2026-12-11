@@ -8,14 +8,11 @@ import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import {
   evaluateAntiAbuseParity,
   type AntiAbuseExchange,
   type AntiAbuseParityInput,
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
-import { evaluateV11Claim } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import {
   classifyKernelRejectCode,
   isKernelRefutation,
@@ -65,31 +62,6 @@ function burstInput(): AntiAbuseParityInput {
   return { invalidBurst, validControl, authCustody }
 }
 
-function adjudicate(input: AntiAbuseParityInput, bindCustody: boolean) {
-  const factLog = new HostFactLog(
-    bindCustody && input.authCustody ? { authCustodyFacts: input.authCustody } : {},
-  )
-  for (const [i, row] of [...input.invalidBurst, input.validControl!].entries()) {
-    const startedAt = BASE_TS + i * 1000
-    factLog.recordExchange({
-      ...row,
-      timestampMs: undefined,
-      startedAt,
-      endedAt: startedAt + 50,
-      rawRequestBody: JSON.stringify(row.requestBody),
-      rawResponseBody: row.responseBody ?? null,
-      requestHeaders: row.requestHeaders ?? {},
-      responseHeaders: row.responseHeaders ?? {},
-    })
-  }
-  const claim = {
-    oracle: 'anti_abuse_parity' as const,
-    invalidBurstExchangeIds: input.invalidBurst.map(row => row.exchangeId),
-    validControlExchangeId: input.validControl!.exchangeId,
-  }
-  return evaluateV11Claim(claim, { kernel: createKernel(), factLog, personas: new Map() })
-}
-
 describe('anti_abuse_parity unbound custody is missing evidence, not a refutation', () => {
   it('confirms the burst when custody is bound (fixture sanity)', () => {
     const verdict = evaluateAntiAbuseParity(burstInput())
@@ -115,15 +87,5 @@ describe('anti_abuse_parity unbound custody is missing evidence, not a refutatio
     })
     assert.equal(verdict.confirmed, false)
     assert.notEqual(verdict.rejectedBy, 'anti_abuse_custody_unbound')
-  })
-
-  it('adjudicator over a host log without bound custody rejects as unbound, not refuted', () => {
-    const input = burstInput()
-    const bound = adjudicate(input, true)
-    assert.equal(bound.confirmed, true, bound.reason)
-    const unbound = adjudicate(input, false)
-    assert.equal(unbound.confirmed, false)
-    assert.equal(unbound.rejectedBy, 'anti_abuse_custody_unbound')
-    assert.equal(isKernelRefutation(unbound.rejectedBy!), false)
   })
 })

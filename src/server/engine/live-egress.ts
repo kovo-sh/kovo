@@ -2,7 +2,6 @@
  * C17 Live Broker Egress — HTTP, synchronized race burst, WebSocket transport adapters,
  * verbatim `hostExchangeId` + `arm` recording, and `HostFactLog` mirroring (split from `live-adapters.ts`).
  */
-import { randomUUID } from 'node:crypto'
 import {
   assertNoCrossTenantSelfGrant,
   CROSS_TENANT_SELF_GRANT_BLOCKED_EVENT,
@@ -78,12 +77,10 @@ import {
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
-import { sendEgressDispatch } from './live-egress-dispatch.ts'
+import { sendEgressDispatch, wsConversationCustody } from './live-egress-dispatch.ts'
 import type { ProveExchangeStamper } from '../verify/coding-prove/prove-exchange-custody.ts'
-import {
-  originDispatchLedgerOf,
-  type OriginDispatch,
-} from '../verify/coding-prove/prove-origin-dispatch-ledger.ts'
+import type { OriginDispatch } from '../verify/coding-prove/prove-origin-dispatch-ledger.ts'
+import { sendRecordedWsConversation } from '../verify/coding-prove/prove-ws-fact.ts'
 
 export type V9CsrfMode = 'auto' | 'omit'
 export type V9EngineHttpRequest = EngineHttpRequest & {
@@ -114,6 +111,8 @@ export interface V9WebSocketRequest {
   readonly timeoutMs?: number
   /** The conversation's origin quiesce admission (a proof round's held lease, or a broker hop lease). */
   readonly quiesce: V9WsQuiesce
+  /** The run dispatch ledger's barrier admission hook (`BrokerWebsocketRequest.onQuiesceAdmitted`). */
+  readonly onQuiesceAdmitted?: () => void
 }
 /** A `kovo.ws` hop on the broker: re-enter the round's held lease (its worker + token) or take a per-hop lease. */
 export type V9WsQuiesce =
@@ -127,6 +126,8 @@ export type V9WebSocketTransport = (
   persona: string | null,
   req: BrokerWebsocketRequest,
   quiesce: V9WsQuiesce,
+  /** The prove host's host-minted round exchange id: the conversation's one run fact is recorded under it. */
+  exchangeId: string,
 ) => Promise<BrokerWebsocketResult>
 export interface V9WebSocketCapableBroker {
   executeWebSocket?(
@@ -366,6 +367,7 @@ export async function executeV9BrokerWebSocket(
       ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
       // A proof round's WS hop re-enters its held lease (never waits on its own exclusive hold).
       ...(req.quiesce.kind === 'round_lease' ? { quiesceHold: req.quiesce.hold } : {}),
+      ...(req.onQuiesceAdmitted ? { onQuiesceAdmitted: req.onQuiesceAdmitted } : {}),
       secrets,
     },
     grant,
@@ -401,43 +403,6 @@ class V9WebSocketRefused extends Error {
   }
 }
 
-/** Mirror one brokered WebSocket conversation into the fact log (frames already broker-redacted; secrets stripped). */
-function recordV9WebSocketExchange(
-  e: V9EgressCtx,
-  actor: string | null,
-  res: BrokerWebsocketResult,
-  sentAtMs: number,
-): void {
-  e.metrics.probesSent += 1
-  if (!e.factLog) return
-  const clean = (v: string): string => stripNamedSecrets(v, e.secrets)
-  const framesOf = (dir: 'sent' | 'received'): string =>
-    JSON.stringify(res.frames.filter(f => f.direction === dir).map(f => clean(f.data)))
-  const clock = liveExchangeWallClock({ sentAtMs, durationMs: res.durationMs })
-  const pRec = actor ? e.grant.personas?.get(actor) : undefined
-  const fact = e.factLog.recordExchange({
-    exchangeId: `${e.run.id}:ws:${randomUUID()}`,
-    origin: res.origin,
-    method: 'GET',
-    pathAndQuery: res.pathAndQuery,
-    status: res.upgradeStatus,
-    requestHeaders: res.originHeader ? { origin: res.originHeader } : {},
-    rawRequestBody: framesOf('sent'),
-    responseHeaders: Object.fromEntries(
-      Object.entries(res.upgradeHeaders).map(([k, v]) => [k, clean(v)]),
-    ),
-    rawResponseBody: framesOf('received'),
-    actor,
-    actorTenant: pRec?.tenantRef ?? null,
-    actorPrivilege: pRec?.privilege ?? null,
-    sessionRole: 'websocket',
-    durationMs: res.durationMs,
-    startedAt: clock.startedAt,
-    endedAt: clock.endedAt,
-  })
-  originDispatchLedgerOf(e.factLog).observe(fact)
-}
-
 /**
  * The seam's brokered WebSocket port (`kovo.ws` on the production seam): the run grant's persona auth, the host
  * timeout breaker (tarpit quarantine), the registered `RUNTIME_PROVE_WS_BUDGETS` envelope (frame / byte caps,
@@ -449,7 +414,7 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
   if (typeof broker.executeWebSocket !== 'function' && typeof broker.probeWebsocket !== 'function')
     return null
   const B = RUNTIME_PROVE_WS_BUDGETS
-  return async (persona, req, quiesce) => {
+  return async (persona, req, quiesce, exchangeId) => {
     assertRunLimit(e.host, e.run.id, e.metrics, e.deadlineMs)
     const actor = persona && persona !== 'anonymous' ? persona : null
     if (actor && !e.grant.personas?.has(actor)) {
@@ -460,22 +425,28 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
       e.host.signal,
       AbortSignal.timeout(timeoutMs + B.admissionGraceMs),
     ])
-    const sentAtMs = Date.now()
-    const res = await viaHostBreaker(e, req.origin, () =>
-      executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
-        origin: req.origin,
-        path: req.pathAndQuery,
-        originHeader: req.originHeader ?? req.origin,
-        ...(req.headers ? { headers: req.headers } : {}),
-        ...(actor ? { principalId: actor } : {}),
-        ...(req.subprotocols ? { subprotocols: req.subprotocols } : {}),
-        ...(req.sendMessages ? { sendMessages: req.sendMessages } : {}),
-        ...(req.graphqlSubscription ? { graphqlSubscription: req.graphqlSubscription } : {}),
-        maxFrames: B.maxFrames,
-        maxBytes: B.maxBytes,
-        timeoutMs,
-        quiesce,
-      }),
+    e.metrics.probesSent += 1
+    const res = await sendRecordedWsConversation(
+      wsConversationCustody(e, actor, exchangeId),
+      { ...req, originHeader: req.originHeader ?? req.origin },
+      sent =>
+        viaHostBreaker(e, sent.origin, () =>
+          executeV9BrokerWebSocket(broker, e.grant, signal, e.secrets, {
+            origin: sent.origin,
+            path: sent.pathAndQuery,
+            originHeader: sent.originHeader ?? sent.origin,
+            ...(sent.headers ? { headers: sent.headers } : {}),
+            ...(actor ? { principalId: actor } : {}),
+            ...(sent.subprotocols ? { subprotocols: sent.subprotocols } : {}),
+            ...(sent.sendMessages ? { sendMessages: sent.sendMessages } : {}),
+            ...(sent.graphqlSubscription ? { graphqlSubscription: sent.graphqlSubscription } : {}),
+            ...(sent.onQuiesceAdmitted ? { onQuiesceAdmitted: sent.onQuiesceAdmitted } : {}),
+            maxFrames: B.maxFrames,
+            maxBytes: B.maxBytes,
+            timeoutMs,
+            quiesce,
+          }),
+        ),
     )
     const gql = res.graphqlWs?.outcome
     const frameBudget = res.receivedFrames >= B.maxFrames || gql === 'frame_budget_exhausted'
@@ -495,7 +466,6 @@ export function createV9BrokerWebSocketTransport(e: V9EgressCtx): V9WebSocketTra
         },
       )
     }
-    recordV9WebSocketExchange(e, actor, res, sentAtMs)
     return res
   }
 }

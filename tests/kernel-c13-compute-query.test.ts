@@ -400,17 +400,19 @@ describe('query_differential oracle guards (@kernel)', () => {
 describe('c13 oracle purity (@kernel)', () => {
   it('imports only pure kernel support (TypedOutcome fold; query_differential adds the boolean-pair carrier guard + shared request decoder + Unicode drift tokens) and never reads clocks, randomness, or I/O', () => {
     const allowed: Record<string, string[]> = {
-      // BH55: the benign control binds to the challenges' decoded operation via the shared protocol-op primitive.
+      // BH55 / C-BIND-2D: the benign control binds to the challenges' decoded operation via bindEvidence; the
+      // operation-ir decode only tells stored-mode REST renders (route-shape ids collapse) from path-addressed ops.
       [COVER.compute_expr]: [
         '../../core/http/next-flight.ts',
         '../../protocol/operation-ir.ts',
-        '../invariants/victim-setup-idor.ts',
+        '../support/evidence-binding.ts',
         '../support/typed-outcome.ts',
       ],
       [COVER.query_differential]: [
         '../support/typed-outcome.ts',
         '../support/boolean-pair.ts',
         '../../protocol/operation-ir.ts',
+        '../support/evidence-binding.ts', // C-BIND-2: arms bind the baseline's decoded operation
         '../wire-leaves.ts',
         '../../core/text/unicode-tokens.ts',
       ],

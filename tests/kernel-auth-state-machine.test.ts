@@ -170,6 +170,41 @@ test('FP: missing / non-failing / unpaired negative control', () => {
     'control_not_paired',
   )
 })
+test('FP: negative control on another decoded operation of a multiplexed route is unbound (bindEvidence); twin confirms', () => {
+  const rpc = (
+    id: string,
+    seq: number,
+    status: number,
+    method: string,
+    params: Record<string, string>,
+    res: unknown,
+  ): Ex =>
+    ex(id, seq, 'mallory', 'POST', '/rpc', status, { jsonrpc: '2.0', id: 1, method, params }, res, {
+      requestHeaders: { authorization: ATT, 'content-type': 'application/json' },
+    })
+  const denied = { jsonrpc: '2.0', id: 1, error: { code: -32003, message: 'forbidden' } }
+  const stepRpc = rpc(
+    'step',
+    3,
+    200,
+    'invitation.accept',
+    { code: 'inv-code-1', role: 'admin' },
+    { jsonrpc: '2.0', id: 1, result: { ok: true } },
+  )
+  const other = rpc('ctl', 2, 403, 'invitation.preview', { code: 'inv-code-1' }, denied)
+  expectReject(
+    run([base(), other, stepRpc, read()]),
+    'auth_state_machine_control_operation_unbound',
+  )
+  const twin = run([
+    base(),
+    rpc('ctl', 2, 403, 'invitation.accept', { code: 'inv-code-1' }, denied),
+    stepRpc,
+    read(),
+  ])
+  assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+})
+
 test('FP: baseline already authorized', () => {
   expectReject(
     run([
@@ -326,6 +361,8 @@ const ENCODED_PIN = 'r305-auth-sm-encoded-param-fp'
 const MFA_TWIN_PIN = 'r305-auth-sm-mfa-clean-twin-fp'
 const GET_LINK_PIN = 'r305-auth-sm-get-action-link-fp'
 const ABSENT_BASE_PIN = 'r305-auth-sm-absent-baseline-fp'
+/** C-BIND-2D R3-05 re-review: N shadows T's JSON-RPC method selector (repeated / escaped key, raw vs parsed). */
+const SHADOWED_OP_PIN = 'r3-05-auth-sm-control-shadowed-operation-selector-fp'
 for (const pin of [
   'r3-05-auth-state-machine-fp',
   OPUS_PIN,
@@ -334,6 +371,7 @@ for (const pin of [
   MFA_TWIN_PIN,
   GET_LINK_PIN,
   ABSENT_BASE_PIN,
+  SHADOWED_OP_PIN,
 ])
   test(`parity corpus ${pin}: rejecting pins reject, TP twins confirm`, () => {
     const doc = JSON.parse(readFileSync(resolve(corpusDir, `${pin}.json`), 'utf8')) as {

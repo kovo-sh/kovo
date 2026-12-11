@@ -108,7 +108,6 @@
     "src/server/discovery/audit/policy-callee-guards.ts": { "COUNT-CAP-CONST": 1, "WORDLIST-REGEX": 3 },
     "src/server/discovery/audit/policy-model-extractor.ts": { "ARBITRARY-SLICE": 1, "WORDLIST-REGEX": 21 },
     "src/server/discovery/graph/world-graph-openapi.ts": { "COUNT-CAP-CONST": 1 },
-    "src/server/discovery/graph/world-graph.ts": { "COUNT-CAP-CONST": 1, "UNPAGED-STORE-READ": 2 },
     "src/server/discovery/surface/subdomain-discovery.ts": { "COUNT-CAP-CONST": 1, "ALIASED-CAP-CONST": 1 },
     "src/server/discovery/workspace-file-budget.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/engine/live-bootstrap.ts": { "COUNT-CAP-CONST": 1, "UNPAGED-STORE-READ": 1 },
@@ -177,7 +176,6 @@
     "src/server/v8-oracle-families.ts": { "ARBITRARY-SLICE": 3, "COUNT-CAP-CONST": 1 },
     "src/server/v8-oracle-hydrate.ts": { "ARBITRARY-SLICE": 6, "ALIASED-CAP-CONST": 1 },
     "src/server/verify-claims.ts": { "ARBITRARY-SLICE": 2, "COUNT-CAP-CONST": 1 },
-    "src/server/verify/adjudicator/v11-claim-adjudicator.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/verify/inline/exec-verify.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/verify/inline/live-tenancy-baseline-helpers.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/worker-session-reader.ts": { "ARBITRARY-SLICE": 1 }

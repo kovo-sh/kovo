@@ -13,7 +13,7 @@
  *   npx tsx scripts/oracle-upper-bound.ts --target-url <origin> --personas <personas.json> --case <id>
  *   npx tsx scripts/oracle-upper-bound.ts --external-case <gt-case.json> [--external-case ...] [--concurrency <n>]
  *     [--farm-dir ~/warm-farm] [--no-whitebox]  (farm OOB relay from `<farmDir>/state/<app>/farm.json`, else the
- *     personas file's state dir; white-box `<farmDir>/repos/<app>[-clean]` as in farm mode)
+ *     personas file's state dir; white-box: the case's `repoDir`, else `<farmDir>/repos/<app>[-clean]` as in farm mode)
  *     (external `kovo.proof-gt-case/v1` cases replace the built-in catalog: `upper-bound-external-case.ts`)
  *
  * Exit codes: 0 >= 1 case ran and every ran case matched `expectedConfirmed`; 1 mismatch / clean-twin FP / error /
@@ -43,10 +43,10 @@ import {
   collectReceiptAttribution,
   designatedProveOracles,
   ExternalCaseError,
-  externalFarmRoot,
   farmStateDir,
   loadExternalCases,
   resolveExternalOobRelay,
+  resolveExternalRepoDir,
   type ExternalUpperBoundCase,
   type UpperBoundAttemptAttribution,
   type UpperBoundUnscoredReason,
@@ -302,10 +302,13 @@ export async function resolveExternalTarget(
   if (!existsSync(ext.personasFile)) return { skip: 'personas_file_missing' }
   const oob = resolveExternalOobRelay(ext, farmDir)
   if ('skip' in oob) return oob
+  const repo = resolveExternalRepoDir(ext, farmDir, noWhitebox, farmRoot =>
+    resolveFarmRepoDir(ext.spec, { farmDir: farmRoot, noWhitebox }),
+  )
+  if ('skip' in repo) return repo
   if (!(await reachable(ext.origin))) return { skip: 'target_unreachable' }
   const personas = parseFarmPersonas(readJson(ext.personasFile))
-  const root = externalFarmRoot(ext, farmDir)
-  const repoDir = root ? resolveFarmRepoDir(ext.spec, { farmDir: root, noWhitebox }) : null
+  const { repoDir } = repo
   return {
     origin: ext.origin,
     personas,

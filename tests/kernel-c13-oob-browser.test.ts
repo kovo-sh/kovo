@@ -297,6 +297,16 @@ describe('browser_exec edge guards (@kernel)', () => {
     assert.equal(JSON.stringify(probe), snapshot)
   })
 
+  it('binds the clean twin to the target origin through bindEvidence (contradiction refutes; same origin confirms)', () => {
+    const input = tpPin('browser_exec')
+    const cleanTwin = { ...input.cleanTwin!, origin: 'https://other.example.test' }
+    assert.equal(
+      evaluateBrowserExec({ ...input, cleanTwin }).reasonCode,
+      'xss_clean_twin_origin_unbound',
+    )
+    assert.equal(evaluateBrowserExec(input).confirmed, true)
+  })
+
   it('rejects a clean twin that reuses the probe navigation id', () => {
     const input = tpPin('browser_exec')
     const cleanTwin = { ...input.cleanTwin!, navigationId: input.probe.navigationId }

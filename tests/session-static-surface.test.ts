@@ -84,43 +84,36 @@ describe('session static surface', () => {
       assignmentId: 'asg_1',
       repoDir: root,
       runtimeServerActions: [],
+      deadlineMs: Number.POSITIVE_INFINITY,
     })
-    try {
-      assert.deepEqual(
-        surface.routeIr.map(r => r.sourceFile.split('/')[1]).sort(),
-        ['docs', 'web'],
-        'the host never guesses a deployed sub-app: both sibling apps contribute route IR',
-      )
-      const kinds = events.map(e => e.kind)
-      assert.equal(kinds.filter(k => k === 'session.static_surface.built').length, 1)
-      assert.equal(
-        kinds.some(k => k.startsWith('session.sink_compiler.hypotheses')),
-        false,
-        'the session surface runs no sink-hypothesis compiler walk',
-      )
-      const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
-      assert.equal(built.routeIrRecords, 2)
-      // Obligation-stage truncation / adapter faults are surfaced as counts, never dropped silently.
-      assert.equal(built.obligationsTruncated, false)
-      assert.equal(built.obligationsDropped, 0)
-      assert.equal(built.obligationAdapterErrors, 0)
-      assert.deepEqual(built.obligationAdapterFaults, [])
-      // Unread static-surface stages stay retired: no restricted-field premise / advisory lead / mount-prefix counts.
-      for (const retired of [
-        'restrictedFieldPremises',
-        'advisoryPolicyLeads',
-        'policyMountPrefixes',
-      ])
-        assert.equal(Object.hasOwn(built, retired), false, `${retired} telemetry retired`)
-      assert.equal(kinds.includes('discovery.restricted_field_premises_extracted'), false)
-      for (const retired of ['obligations', 'restrictedFieldPremises', 'advisoryPolicyLeads'])
-        assert.equal(Object.hasOwn(surface, retired), false, `surface.${retired} retired`)
-      // Secret-free, counts-only telemetry: no repo paths or source text in any event detail.
-      assert.ok(!JSON.stringify(events).includes('apps/'), 'no repo paths in telemetry')
-      assert.equal(kinds.includes('session.advisory_stage.degraded'), false)
-    } finally {
-      surface.release()
-    }
+    assert.deepEqual(
+      surface.routeIr.map(r => r.sourceFile.split('/')[1]).sort(),
+      ['docs', 'web'],
+      'the host never guesses a deployed sub-app: both sibling apps contribute route IR',
+    )
+    const kinds = events.map(e => e.kind)
+    assert.equal(kinds.filter(k => k === 'session.static_surface.built').length, 1)
+    assert.equal(
+      kinds.some(k => k.startsWith('session.sink_compiler.hypotheses')),
+      false,
+      'the session surface runs no sink-hypothesis compiler walk',
+    )
+    const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
+    assert.equal(built.routeIrRecords, 2)
+    // Obligation-stage truncation / adapter faults are surfaced as counts, never dropped silently.
+    assert.equal(built.obligationsTruncated, false)
+    assert.equal(built.obligationsDropped, 0)
+    assert.equal(built.obligationAdapterErrors, 0)
+    assert.deepEqual(built.obligationAdapterFaults, [])
+    // Unread static-surface stages stay retired: no restricted-field premise / advisory lead / mount-prefix counts.
+    for (const retired of ['restrictedFieldPremises', 'advisoryPolicyLeads', 'policyMountPrefixes'])
+      assert.equal(Object.hasOwn(built, retired), false, `${retired} telemetry retired`)
+    assert.equal(kinds.includes('discovery.restricted_field_premises_extracted'), false)
+    for (const retired of ['obligations', 'restrictedFieldPremises', 'advisoryPolicyLeads'])
+      assert.equal(Object.hasOwn(surface, retired), false, `surface.${retired} retired`)
+    // Secret-free, counts-only telemetry: no repo paths or source text in any event detail.
+    assert.ok(!JSON.stringify(events).includes('apps/'), 'no repo paths in telemetry')
+    assert.equal(kinds.includes('session.advisory_stage.degraded'), false)
   })
 
   test('black-box and aborted runs produce an empty surface with zero events', () => {
@@ -131,6 +124,7 @@ describe('session static surface', () => {
       assignmentId: 'asg_3',
       repoDir: null,
       runtimeServerActions: [],
+      deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.equal(empty.routeIr.length + empty.diskSdlOperations.length, 0)
     assert.equal(blackBox.events.length, 0)
@@ -143,6 +137,7 @@ describe('session static surface', () => {
       assignmentId: 'asg_4',
       repoDir: fixture(MONOREPO),
       runtimeServerActions: [],
+      deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.equal(none.routeIr.length, 0)
     assert.equal(aborted.events.length, 0)

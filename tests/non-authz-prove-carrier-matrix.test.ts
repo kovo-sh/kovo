@@ -1,6 +1,5 @@
 /**
  * SL2-12 non-AuthZ `ctx.prove.*` carrier contracts (< 1s, hermetic, zero LLM):
- *   - a placeholder in a query key is never lifted into a template carrier (rendering only rewrites values);
  *   - tRPC is recognized by wire shape on custom mounts while clean REST twins stay REST (F5).
  */
 import assert from 'node:assert/strict'
@@ -10,14 +9,6 @@ import {
   decodeProtocolRequest,
   decodeProtocolResponse,
 } from '../src/server/protocol/operation-ir.ts'
-import { liftTemplateCarriers } from '../src/server/verify/inline/arm-request-document.ts'
-
-describe('SL2-12-F2/F4 template carriers are lifted from values only', () => {
-  test('a placeholder in a query key is never lifted (rendering only rewrites values)', () => {
-    const args = { control: '/x?{{delayToken}}' }
-    assert.equal(liftTemplateCarriers(args), args)
-  })
-})
 
 describe('SL2-12-F5 tRPC by wire shape on custom mounts (clean REST twins stay REST)', () => {
   const sj = encodeURIComponent(JSON.stringify({ json: { id: 7 } }))

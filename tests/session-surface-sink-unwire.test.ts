@@ -2,8 +2,8 @@
  * Session static surface without the sink-hypothesis compiler (hermetic, <5s):
  * - OpenAPI-less Python / Java repos still count as indexed: `reposIndexed` comes from the walked repo topology
  *   (route IR + the policy / obligation walks), not from declared-spec route IR alone.
- * - The session surface, run session, obligation / policy extractors and protocol surface import none of the
- *   sink-hypothesis compiler modules (`sink-digest.ts` route hashing is the only `sink-*` edge kept), and the
+ * - The session surface, run session, obligation / policy extractors and protocol surface import no `sink-*`
+ *   module (the sink-hypothesis compiler and the `sink-digest.ts` funnel-ledger hashing are both retired), and the
  *   retired `SECONDARY_FK_STEMS` table is gone from the obligation module.
  */
 import assert from 'node:assert/strict'
@@ -64,8 +64,8 @@ function builtDetail(repoDir: string): Record<string, unknown> {
     assignmentId: 'asg_unwire',
     repoDir,
     runtimeServerActions: [],
+    deadlineMs: Number.POSITIVE_INFINITY,
   })
-  surface.release()
   const kinds = events.map(e => e.kind)
   assert.equal(kinds.includes('session.advisory_stage.degraded'), false)
   assert.equal(
@@ -120,7 +120,6 @@ describe('session static surface without the sink compiler', () => {
       const sinkEdges = extractResolvedImports(file, config)
         .map(e => e.resolved ?? '')
         .filter(p => p.startsWith('src/server/discovery/audit/sink-'))
-        .filter(p => p !== 'src/server/discovery/audit/sink-digest.ts')
       assert.deepEqual(sinkEdges, [], `${file} imports a sink compiler module`)
     }
     assert.equal(Object.hasOwn(obligations, 'SECONDARY_FK_STEMS'), false)
