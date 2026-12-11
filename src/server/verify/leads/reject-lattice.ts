@@ -184,6 +184,12 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   auth_state_machine_readback_operation_unobserved: F,
   control_operation_unobserved: F,
   xss_clean_twin_origin_unobserved: F,
+  // C-BIND-2: an undecoded control / arm operation (codec sentinel, repeated JSON key) is missing evidence, never a
+  // refutation (query_differential unprefixed; protocol-state oracles prefix their id at runtime).
+  operation_unobserved: F,
+  jwt_oauth_bypass_operation_unobserved: F,
+  csrf_bypass_operation_unobserved: F,
+  step_up_bypass_operation_unobserved: F,
   // C-BIND-2B (terminal registry, `<family>_` prefix): a hydrated dual-tenant arm with no host-attested actor.
   dual_tenant_abac_principal_unobserved: F,
   // C23 W0: malformed / mis-shaped conservation or temporal-revocation evidence (never a lead).

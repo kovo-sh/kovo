@@ -284,6 +284,9 @@
   "field_scope_rls/canary_echo": [
     "k2a-field-scope-rls-opus-bypass-fp"
   ],
+  "field_scope_rls/intervening_grant": [
+    "r305-c-bind-2f-review-field-scope-5xx-share-mask-window-fp"
+  ],
   "field_scope_rls/witness_session_unbound": [
     "k2a-field-scope-rls-r305-cross-origin-mask-fp"
   ],
@@ -334,6 +337,7 @@
   ],
   "intra_tenant_rbac_bfla/missing_anon_denied_control": [
     "v10-intra-tenant-rbac-graphql-create-marker-swap-anon-validation-400-fp",
+    "v10-intra-tenant-rbac-cbind2-anon-control-repeated-operation-key-fp",
     "v10-intra-tenant-rbac-graphql-create-marker-swap-marker-reuse-fp"
   ],
   "intra_tenant_rbac_bfla/missing_principal_role": [
@@ -518,6 +522,9 @@
     "r305-c32-review-foreign-id-alive-forged-subject-fp",
     "r305-c32-review-gql-audit-read-vs-rename-fp",
     "r305-c32-review-idless-alive-forged-subject-fp",
+    "r305-c32-review-intervening-5xx-role-grant-window-fp",
+    "r305-c32-review-intervening-gql-sibling-denied-role-grant-fp",
+    "r305-c32-review-intervening-rpc-error-envelope-readback-window-fp",
     "r305-c32-review-membership-role-only-forged-subject-fp",
     "r305-c32-review-membership-wrapper-forged-subject-fp",
     "r305-c32-review-pmr-deep-listing-custody-anchor-self-mutation-fp",
@@ -551,7 +558,8 @@
     "r305-bh48-disclosure-unattested-api-key-401-peer-fp",
     "r305-bh48-disclosure-unattested-bearer-401-peer-fp",
     "r305-bh48-disclosure-shared-bearer-superset-peer-fp",
-    "r305-bh48-authz-own-delete-post-delete-peer-404-fp"
+    "r305-bh48-authz-own-delete-post-delete-peer-404-fp",
+    "c13-fp-protocol-cbind2-control-operation-unobserved"
   ],
   "proof_receipt/impact:oracle_disagreement:control_origin_mismatch": [
     "c10-fp-tenancy-anon-control-cross-origin-read"
@@ -562,6 +570,7 @@
     "c13-fp-protocol-csrf-no-state-persistence",
     "c13-fp-protocol-mass-assign-server-ignored",
     "c21-mass-assign-graphql-mutation-readback-fp",
+    "c21-r305-cbind2e-stepup-persisted-sentinel-control-fp",
     "c21-r305-stepup-graphql-cross-op-fp",
     "c21-stepup-no-mfa-active-fp",
     "c21-stepup-not-persisted-fp",
@@ -635,6 +644,7 @@
     "c10-fp-abuse-oob-review-bypass",
     "c10-fp-abuse-oob-tarpit-backoff",
     "c13-fp-compute-query-c51-unicode-clock-drift",
+    "c13-fp-compute-query-cbind2-arm-operation-unbound",
     "c13-fp-compute-query-noisy-timestamp-diff",
     "c13-fp-compute-query-r305-c51-review-arm-constant-noise",
     "c13-fp-compute-query-r305-c51-review-same-request-repeats",
@@ -822,7 +832,9 @@
     "bh49-review-fp-tenancy-peer-baseline-sibling-ancestor"
   ],
   "tenancy_canary/missing_same_object_anon_control": [
-    "v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp"
+    "v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp",
+    "v10-tenancy-canary-r305-cbind2-json-only-denied-control-other-operation-fp",
+    "v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp"
   ],
   "tenancy_canary/probe_not_ok_or_empty_data": [
     "v10-tenancy-canary-denied-graphql-error-fp"
