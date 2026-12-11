@@ -213,7 +213,10 @@ test('exactReadKey binds method and keeps a recorded body without raw bytes unbo
     ...over,
   })
   const key = (s: Step, carrierText?: string) =>
-    exactReadKey({ step: s, ...(carrierText ? { carrierText } : {}) }, parseBodyFromCarrierText)
+    exactReadKey(
+      { exchangeId: s.id, step: s, ...(carrierText ? { carrierText } : {}) },
+      parseBodyFromCarrierText,
+    )
   const post = (body: string) => `POST /api/wallet?id=A\n${body}`
   const mutating = step({ method: 'POST' })
   assert.equal(key(step()), key(step({ id: 'x2', actor: { ...step().actor, handle: 'member_a' } })))
@@ -231,4 +234,28 @@ test('exactReadKey binds method and keeps a recorded body without raw bytes unbo
   // Headerless `{}` second line: empty header block or first body line, so it never binds.
   const ambiguous = post('{}\n{"id":"A"}')
   assert.notEqual(key(mutating, ambiguous), key({ ...mutating, id: 'x2' }, ambiguous))
+})
+
+test('conserved_balance unbound readbacks never match through a shared step id (R3-05)', () => {
+  // Cross-wallet, cross-path post-burst readback; every readback's carrier is gone and all four share one step id.
+  const built = buildRaceConservationReceipt(
+    CLAIM,
+    factLogFromScriptExchanges(
+      exchanges(clean({ post: { wallet: 'B', balance: 99 } })).map(ex =>
+        ex.exchangeId === 'ex-post' ? { ...ex, pathAndQuery: '/graphql-alt' } : ex,
+      ),
+    ),
+    ORIGIN,
+    'GraphQL wallet spend burst',
+  )
+  assert.ok(built)
+  const reads = new Set(['ex-base', 'ex-post', 'ex-spre', 'ex-spost'])
+  const entries = (built.transcript.entries ?? []).map(e => {
+    if (!reads.has(e.exchangeId)) return e
+    const { carrierText: _dropped, ...rest } = e
+    return { ...rest, step: { ...e.step, id: 'shared-readback' } }
+  })
+  const v = verifyReceipt(built.receipt, { ...built.transcript, entries })
+  assert.equal(v.confirmed, false, v.reason)
+  assert.match(v.reason, /Baseline and post-burst readbacks must read the exact same resource/)
 })

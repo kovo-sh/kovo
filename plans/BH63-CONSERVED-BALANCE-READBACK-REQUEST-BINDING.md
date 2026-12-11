@@ -60,3 +60,14 @@ after the fix. Non-blocking notes, kept as residuals:
 - WS frame texts are joined with newlines (`prove-ws-fact.ts`), so frame boundaries are not bound. WS readback
   bodies were not bound at all on main.
 - `content-type` (form vs JSON parsing of the same bytes) belongs to the header residual above.
+
+Round 3 (fresh `claude-opus-5-5` session): APPROVED after a minimal fix. Defect (a weakening relative to main): a
+readback whose raw body cannot be recovered was keyed `['unbound', step.id]`, but nothing requires `step.id` to be
+unique or equal to `exchangeId`. Two unrecoverable readbacks on different paths that share a `step.id` therefore
+keyed equal, so a hand-built transcript confirmed `under_debit` where main (which binds the path) rejected it.
+`HostFactLog` always sets `step.id = exchangeId`, so production entries can't reach it. Fix: unbound readbacks key
+on `entry.exchangeId`, which `verifyConservedBalanceReceipt` already dedupes across citations, so an unbound readback
+never matches another one. Pinned by the unit test `conserved_balance unbound readbacks never match through a shared
+step id` (the corpus harness always sets `step.id = exchangeId`, so it can't express this shape). Rejecting corpus pin:
+`r305-bh63-method-selected-post-readback-fp`. Every readback is bodyless on one path under one actor, and only the
+method of the post-burst readback differs. It confirms on main and rejects after the change.

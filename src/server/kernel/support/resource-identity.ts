@@ -48,14 +48,15 @@ function compare(a: string, b: string): number {
  * body, so the key is method + `exactResourceKey` + actor + the raw request body bytes recovered from the host carrier
  * by `parseBody` (the host carrier inverse). Bodies are never decoded (no JSON duplicate-key, number-precision or
  * key-order aliases). Fails closed: a recorded body whose raw bytes cannot be recovered unambiguously keys to its own
- * exchange id, so it never matches another readback. With no recorded headers, a `{}` second carrier line is either an
- * empty header block or the first body line, so that carrier never binds (R3-05).
+ * `exchangeId` (unique per receipt; never the unchecked `step.id`), so it never matches another readback. With no
+ * recorded headers, a `{}` second carrier line is either an empty header block or the first body line, so that carrier
+ * never binds (R3-05).
  */
 export function exactReadKey(
   entry: {
+    readonly exchangeId: string
     readonly carrierText?: string
     readonly step: {
-      readonly id: string
       readonly method: string
       readonly route?: string
       readonly pathAndQuery?: string
@@ -80,7 +81,7 @@ export function exactReadKey(
   const empty = (v: unknown) => v === undefined || v === ''
   const bodyless = !ambiguous && empty(step.requestJson) && empty(step.requestBody)
   const body = raw ?? (bodyless ? '' : null)
-  if (body === null) return JSON.stringify(['unbound', step.id])
+  if (body === null) return JSON.stringify(['unbound', entry.exchangeId])
   const actor = (step.actor.handle ?? '').trim().toLowerCase()
   return JSON.stringify([step.method.toUpperCase(), exactResourceKey(step), actor, body])
 }
