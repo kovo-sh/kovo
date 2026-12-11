@@ -211,16 +211,41 @@ function toCircuitFailureKind(typed: ProviderFailureError | null): ProviderCircu
 }
 
 /** One in-flight provider attempt, tracked so a sibling's stall trip can preempt it. */
-interface InFlightAttempt {
+export interface InFlightAttempt {
   readonly controller: AbortController
   readonly startedAtMs: number
   readonly preemptible: boolean
+  /** Profiles this attempt's turn would fail over to next (empty on its last routed hop or a lone-profile pool). */
+  readonly failoverProfileIds: readonly string[]
   /** True once the stream produced any content/tool/thinking event (a live stream is never preempted). */
   live: boolean
   preempted: boolean
 }
 
 const PREEMPTED_MESSAGE = 'Preempted: a sibling turn observed this provider stall; failing over early.'
+
+/**
+ * Abort sibling attempts still silently waiting on a profile that just tripped on a stall. A sibling is preempted only
+ * when its turn still has a routable (non-cooling, non-hard-failed) failover profile: preempting the LAST routed
+ * profile would exhaust the turn instantly, so that attempt keeps running to its own completion / stall timeout.
+ */
+export function preemptSilentSiblings(
+  inFlight: ReadonlyMap<string, ReadonlySet<InFlightAttempt>>,
+  profileId: string,
+  tripAtMs: number,
+  isRoutable: (profileId: string) => boolean,
+): number {
+  let preempted = 0
+  for (const sibling of inFlight.get(profileId) ?? []) {
+    if (!sibling.preemptible || sibling.live || sibling.preempted || sibling.startedAtMs >= tripAtMs) continue
+    if (!sibling.failoverProfileIds.some(id => id !== profileId && isRoutable(id))) continue
+    sibling.preempted = true
+    preempted += 1
+    const reason = new ProviderFailureError(PREEMPTED_MESSAGE, { kind: 'stall', emitted: false, retryable: true, hard: false, profileId })
+    sibling.controller.abort(reason)
+  }
+  return preempted
+}
 
 interface CandidateAttemptOutcome {
   readonly ok: boolean
@@ -436,17 +461,8 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
   const inFlight = new Map<string, Set<InFlightAttempt>>()
   /** Run-scoped auth / quota-dead profiles: routed around while a non-hard sibling remains (one 402 never ends a turn). */
   const hardFailed = new HardFailedProfiles()
-  /** Abort sibling attempts still silently waiting on a profile that just tripped on a stall. */
-  const preemptSilentSiblings = (profileId: string, tripAtMs: number): number => {
-    let preempted = 0
-    for (const sibling of inFlight.get(profileId) ?? []) {
-      if (!sibling.preemptible || sibling.live || sibling.preempted || sibling.startedAtMs >= tripAtMs) continue
-      sibling.preempted = true
-      preempted += 1
-      sibling.controller.abort(new ProviderFailureError(PREEMPTED_MESSAGE, { kind: 'stall', emitted: false, retryable: true, hard: false, profileId }))
-    }
-    return preempted
-  }
+  /** A failover target is routable while its shared circuit is not cooling and it is outside its hard cooldown. */
+  const isRoutable = (profileId: string): boolean => circuitRouter.getProviderState(profileId) !== 'OPEN' && !hardFailed.excludes(profileId)
   let lastAllCoolingEventMs = 0
   const noteAllCooling = (req: Option7TurnRequest, profileIds: readonly string[]): void => {
     const now = Date.now()
@@ -555,7 +571,10 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
         if (i >= plan.length) break
       }
       const candidate = plan[i]!
-      const attempt: InFlightAttempt = { controller: new AbortController(), startedAtMs: Date.now(), preemptible: !oneShotPlanner, live: false, preempted: false }
+      const attempt: InFlightAttempt = {
+        controller: new AbortController(), startedAtMs: Date.now(), preemptible: !oneShotPlanner,
+        failoverProfileIds: single ? [] : plan.slice(i + 1).map(c => c.id), live: false, preempted: false,
+      }
       const siblings = inFlight.get(candidate.id) ?? new Set<InFlightAttempt>()
       inFlight.set(candidate.id, siblings.add(attempt))
       let outcome: CandidateAttemptOutcome
@@ -602,7 +621,9 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
           ...(kind === 'stall_timeout' ? { isStallTimeout: true, stallDurationMs: outcome.elapsedMs } : {}),
           hard: outcome.hard ?? false,
         }, sessionKey)
-        if (kind === 'stall_timeout' && circuitRouter.getProviderState(candidate.id) === 'OPEN') siblingsPreempted = preemptSilentSiblings(candidate.id, failureAtMs)
+        if (kind === 'stall_timeout' && circuitRouter.getProviderState(candidate.id) === 'OPEN') {
+          siblingsPreempted = preemptSilentSiblings(inFlight, candidate.id, failureAtMs, isRoutable)
+        }
         if (!outcome.profileFailureRecorded) {
           // A driver-level stall abort carries no typed failure: hand `stall` over so the persisted circuit opens.
           const failureKind = outcome.providerFailure?.kind ?? (kind === 'stall_timeout' ? 'stall' : null)
