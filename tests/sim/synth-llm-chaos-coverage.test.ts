@@ -8,7 +8,6 @@
  *      outage / harness-starved exemptions, and the hardened twin stays at `0` FP under the same chaos.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -24,6 +23,7 @@ import { newCoverageLedger } from '../../scripts/lib/synth-llm/policies.ts'
 import { emptySynthTelemetry } from '../../scripts/lib/synth-llm/server.ts'
 import type { SynthRequestView, SynthTelemetry } from '../../scripts/lib/synth-llm/types.ts'
 import { buildSynthPolicy, main } from '../../scripts/synth-llm.ts'
+import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const CLI = join(REPO, 'scripts/synth-llm.ts')
@@ -41,12 +41,17 @@ function cliRun(
   const env: NodeJS.ProcessEnv = { ...process.env }
   delete env.NODE_OPTIONS
   delete env.NODE_TEST_CONTEXT
-  const child = spawn(process.execPath, [CLI, 'run', ...args, '--out', out], {
-    cwd: REPO,
-    env,
-    stdio: 'ignore',
-  })
-  after(() => void child.kill('SIGKILL'))
+  // Process-group child reaped at file teardown (the shared disposable-handle primitive).
+  const { child } = spawnDisposable(
+    { defer: fn => after(fn) },
+    process.execPath,
+    [CLI, 'run', ...args, '--out', out],
+    {
+      cwd: REPO,
+      env,
+      stdio: 'ignore',
+    },
+  )
   return new Promise((done, fail) => {
     child.on('error', fail)
     child.on('close', code => {
