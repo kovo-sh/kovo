@@ -1,6 +1,6 @@
 // @kernel @fixes R3-C-1
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
@@ -10,6 +10,7 @@ import {
   responseHeadersFromRawHeaders,
 } from '../src/server/boundary/egress/gateway.ts'
 import { redactHeaders, redactJsonValue, redactZdrJsonValue } from '../src/server/redact.ts'
+import { execFileAsync, spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const DUNDER_PROTO = `${'__'}proto${'__'}`
@@ -83,7 +84,7 @@ test('R3-C-1: static guard ensures untrusted HTTP/1 paths in egress-gateway.ts a
   assert.doesNotMatch(transportSrc, /\bres\.headers\b/, 'transport.ts must read rawHeaders into null-proto maps instead of IncomingMessage.headers')
 })
 
-test('R3-C-1: raw HTTP/1 server emitting reserved prototype-accessor header never crashes egress-gateway, loopback proxy, broker, or transport (under both --disable-proto=delete and --disable-proto=throw)', () => {
+test('R3-C-1: raw HTTP/1 server emitting reserved prototype-accessor header never crashes egress-gateway, loopback proxy, broker, or transport (under both --disable-proto=delete and --disable-proto=throw)', async t => {
   const probeScript = `
     import assert from 'node:assert/strict';
     import { createServer as createTcpServer } from 'node:net';
@@ -253,21 +254,26 @@ test('R3-C-1: raw HTTP/1 server emitting reserved prototype-accessor header neve
     }
   `
 
-  for (const [label, flags] of [
+  // Each child binds its own ephemeral loopback ports, so both flag modes run concurrently.
+  const modes = [
     ['production (--disable-proto=delete)', PROD_NODE_FLAGS],
     ['strict (--disable-proto=throw)', THROW_PROTO_NODE_FLAGS],
-  ] as const) {
-    const out = execFileSync(process.execPath, [...flags, '--input-type=module', '-e', probeScript], {
-      cwd: REPO_ROOT,
-      env: cleanChildEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }),
-      encoding: 'utf8',
-      timeout: 20_000,
-    })
-    assert.deepStrictEqual(JSON.parse(out.trim()), { ok: true }, `expected clean survival under ${label}`)
+  ] as const
+  const outs = await Promise.all(
+    modes.map(([, flags]) =>
+      execFileAsync(t, process.execPath, [...flags, '--input-type=module', '-e', probeScript], {
+        cwd: REPO_ROOT,
+        env: cleanChildEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }),
+        timeout: 20_000,
+      }),
+    ),
+  )
+  for (const [i, [label]] of modes.entries()) {
+    assert.deepStrictEqual(JSON.parse(outs[i]!.trim()), { ok: true }, `expected clean survival under ${label}`)
   }
 })
 
-test('R3-C-1: redact.ts safely handles reserved prototype keys in headers and JSON under both --disable-proto=delete and --disable-proto=throw', () => {
+test('R3-C-1: redact.ts safely handles reserved prototype keys in headers and JSON under both --disable-proto=delete and --disable-proto=throw', async t => {
   // Direct in-process check
   const untrustedHeaders = JSON.parse(
     `{"${DUNDER_PROTO}":"polluted","constructor":"ctor","Authorization":"Bearer secret_tok_999999","x-ok":"visible"}`,
@@ -312,13 +318,16 @@ test('R3-C-1: redact.ts safely handles reserved prototype keys in headers and JS
     assert.strictEqual(({}).r3Canary, undefined);
     console.log(JSON.stringify({ ok: true }));
   `
-  for (const flags of [PROD_NODE_FLAGS, THROW_PROTO_NODE_FLAGS]) {
-    const out = execFileSync(process.execPath, [...flags, '--input-type=module', '-e', script], {
-      cwd: REPO_ROOT,
-      env: cleanChildEnv(),
-      encoding: 'utf8',
-      timeout: 15_000,
-    })
+  const outs = await Promise.all(
+    [PROD_NODE_FLAGS, THROW_PROTO_NODE_FLAGS].map(flags =>
+      execFileAsync(t, process.execPath, [...flags, '--input-type=module', '-e', script], {
+        cwd: REPO_ROOT,
+        env: cleanChildEnv(),
+        timeout: 15_000,
+      }),
+    ),
+  )
+  for (const out of outs) {
     assert.deepStrictEqual(JSON.parse(out.trim()), { ok: true })
   }
 })
@@ -387,7 +396,8 @@ test('R3-C-1: installHostUncaughtExceptionGuard logs structured JSON, survives i
   assert.deepStrictEqual(JSON.parse(out.trim()), { ok: true })
 })
 
-test('R3-H-11: package.json and Dockerfile enforce hardened Node flags and startup fails closed without linear-regexp fallback', () => {
+test('R3-H-11: package.json and Dockerfile enforce hardened Node flags and startup fails closed without linear-regexp fallback',
+  async t => {
   const pkg = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>
   }
@@ -413,7 +423,7 @@ test('R3-H-11: package.json and Dockerfile enforce hardened Node flags and start
   assert.match(dockerfile, /--enable-experimental-regexp-engine-on-excessive-backtracks/)
   assert.match(dockerfile, /--regexp-backtracks-before-fallback=10000/)
 
-  // 1. hardenHostProcess() and hardenCliProcess() fail closed when linear-regexp flag is absent.
+  // The seven startup checks below are independent children: launch them together, then assert in order.
   const unhardenedCheck = `
     import { hardenHostProcess } from './scripts/serve.ts';
     import { hardenCliProcess } from './scripts/cli.ts';
@@ -428,12 +438,42 @@ test('R3-H-11: package.json and Dockerfile enforce hardened Node flags and start
     }
     console.log(JSON.stringify(results));
   `
-  const unhardenedOut = execFileSync(process.execPath, ['--input-type=module', '-e', unhardenedCheck], {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv(),
-    encoding: 'utf8',
-    timeout: 15_000,
-  })
+  const hardenedCheck = `
+    import { hardenHostProcess } from './scripts/serve.ts';
+    import { hardenCliProcess } from './scripts/cli.ts';
+    console.log(JSON.stringify({
+      host: hardenHostProcess({ quiet: true }),
+      cli: hardenCliProcess({ quiet: true }),
+    }));
+  `
+  const opts = (env: NodeJS.ProcessEnv) => ({ cwd: REPO_ROOT, env, timeout: 15_000 })
+  const [unhardenedOut, cliNoFlag, serveNoFlag, optOutOut, strictOverrideOut, hardenedOut, cliWithFlags] =
+    await Promise.all([
+      execFileAsync(t, process.execPath, ['--input-type=module', '-e', unhardenedCheck], opts(cleanChildEnv())),
+      spawnAsync(t, process.execPath, ['scripts/cli.ts', '--help'], opts(cleanChildEnv())),
+      spawnAsync(t, process.execPath, ['scripts/serve.ts'], opts(cleanChildEnv())),
+      execFileAsync(
+        t,
+        process.execPath,
+        ['--input-type=module', '-e', unhardenedCheck],
+        opts(cleanChildEnv({ KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' })),
+      ),
+      execFileAsync(
+        t,
+        process.execPath,
+        ['--input-type=module', '-e', unhardenedCheck],
+        opts(cleanChildEnv({ KOVO_REQUIRE_HARDENED_NODE: '1', KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' })),
+      ),
+      execFileAsync(
+        t,
+        process.execPath,
+        [...PROD_NODE_FLAGS, '--input-type=module', '-e', hardenedCheck],
+        opts(cleanChildEnv()),
+      ),
+      spawnAsync(t, process.execPath, [...PROD_NODE_FLAGS, 'scripts/cli.ts', '--help'], opts(cleanChildEnv())),
+    ])
+
+  // 1. hardenHostProcess() and hardenCliProcess() fail closed when linear-regexp flag is absent.
   const unhardenedParsed = JSON.parse(unhardenedOut.trim()) as {
     host: { threw: boolean; message?: string }
     cli: { threw: boolean; message?: string }
@@ -444,32 +484,14 @@ test('R3-H-11: package.json and Dockerfile enforce hardened Node flags and start
   assert.match(unhardenedParsed.cli.message ?? '', /--enable-experimental-regexp-engine-on-excessive-backtracks/)
 
   // 2. Direct invocation of scripts/cli.ts and scripts/serve.ts without linear-regexp flag fails fast (exit != 0).
-  const cliNoFlag = spawnSync(process.execPath, ['scripts/cli.ts', '--help'], {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv(),
-    encoding: 'utf8',
-    timeout: 15_000,
-  })
   assert.notStrictEqual(cliNoFlag.status, 0, 'scripts/cli.ts must exit non-zero without linear-regexp flag')
   assert.match(cliNoFlag.stderr, /--enable-experimental-regexp-engine-on-excessive-backtracks/)
 
-  const serveNoFlag = spawnSync(process.execPath, ['scripts/serve.ts'], {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv(),
-    encoding: 'utf8',
-    timeout: 15_000,
-  })
   assert.notStrictEqual(serveNoFlag.status, 0, 'scripts/serve.ts must exit non-zero without linear-regexp flag')
   assert.match(serveNoFlag.stderr, /--enable-experimental-regexp-engine-on-excessive-backtracks/)
 
   // 3. Explicit test opt-out env allows unflagged startup when KOVO_REQUIRE_HARDENED_NODE is unset,
   //    but KOVO_REQUIRE_HARDENED_NODE=1 still fails closed even if opt-out env is set.
-  const optOutOut = execFileSync(process.execPath, ['--input-type=module', '-e', unhardenedCheck], {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv({ KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' }),
-    encoding: 'utf8',
-    timeout: 15_000,
-  })
   const optOutParsed = JSON.parse(optOutOut.trim()) as {
     host: { threw: boolean }
     cli: { threw: boolean }
@@ -477,12 +499,6 @@ test('R3-H-11: package.json and Dockerfile enforce hardened Node flags and start
   assert.strictEqual(optOutParsed.host.threw, false)
   assert.strictEqual(optOutParsed.cli.threw, false)
 
-  const strictOverrideOut = execFileSync(process.execPath, ['--input-type=module', '-e', unhardenedCheck], {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv({ KOVO_REQUIRE_HARDENED_NODE: '1', KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' }),
-    encoding: 'utf8',
-    timeout: 15_000,
-  })
   const strictOverrideParsed = JSON.parse(strictOverrideOut.trim()) as {
     host: { threw: boolean }
     cli: { threw: boolean }
@@ -491,20 +507,6 @@ test('R3-H-11: package.json and Dockerfile enforce hardened Node flags and start
   assert.strictEqual(strictOverrideParsed.cli.threw, true)
 
   // 4. Hardened flags pass both startup checks and CLI execution cleanly.
-  const hardenedCheck = `
-    import { hardenHostProcess } from './scripts/serve.ts';
-    import { hardenCliProcess } from './scripts/cli.ts';
-    console.log(JSON.stringify({
-      host: hardenHostProcess({ quiet: true }),
-      cli: hardenCliProcess({ quiet: true }),
-    }));
-  `
-  const hardenedOut = execFileSync(process.execPath, [...PROD_NODE_FLAGS, '--input-type=module', '-e', hardenedCheck], {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv(),
-    encoding: 'utf8',
-    timeout: 15_000,
-  })
   const hardenedParsed = JSON.parse(hardenedOut.trim()) as {
     host: { linearRegexpFallback: boolean; disableProtoDelete: boolean; warnings: string[] }
     cli: { linearRegexpFallback: boolean; disableProtoDelete: boolean; warnings: string[] }
@@ -516,12 +518,6 @@ test('R3-H-11: package.json and Dockerfile enforce hardened Node flags and start
   assert.strictEqual(hardenedParsed.cli.disableProtoDelete, true)
   assert.deepStrictEqual(hardenedParsed.cli.warnings, [])
 
-  const cliWithFlags = spawnSync(process.execPath, [...PROD_NODE_FLAGS, 'scripts/cli.ts', '--help'], {
-    cwd: REPO_ROOT,
-    env: cleanChildEnv(),
-    encoding: 'utf8',
-    timeout: 15_000,
-  })
   assert.strictEqual(cliWithFlags.status, 0)
   assert.match(cliWithFlags.stdout, /Kovo Headless Security Scanner CLI/)
 })
