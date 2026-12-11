@@ -21,7 +21,6 @@ import {
 } from '../custody/vault.ts'
 import type { BrowserSessionLoginConfig, ResolvedPersona } from '../custody/vault.ts'
 import { BrowserSessionRefreshBlockedError, refreshBrowserSession } from './browser-session-auth.ts'
-import { CAPTCHA_PATTERN } from './persona-auth-tokens.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   installBrowserContextEgressGuards,
@@ -123,11 +122,10 @@ export interface FormLoginRouteGuard {
   pinnedHosts: ReadonlyMap<string, readonly string[]>
   wireBearers: Map<string, Record<string, string>>
   interceptedBearer: Set<string>
-  onCaptchaRoute: () => void
 }
 
 /**
- * Form/OIDC login request router: records in-scope wire bearers, aborts CAPTCHA endpoints, and only
+ * Form/OIDC login request router: records in-scope wire bearers and only
  * continues exact-allowed (or read-only in-scope subresource) requests whose DNS still matches the pins.
  */
 export async function installFormLoginRouteGuard(
@@ -144,11 +142,6 @@ export async function installFormLoginRouteGuard(
       origin => isOriginInScope(origin, guard.originAllowlist),
     )
     if (bearer) guard.interceptedBearer.add(bearer)
-    if (CAPTCHA_PATTERN.test(reqUrl)) {
-      guard.onCaptchaRoute()
-      await route.abort('blockedbyclient')
-      return
-    }
     let parsed: URL
     try {
       parsed = new URL(reqUrl)
