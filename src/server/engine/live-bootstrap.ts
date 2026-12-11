@@ -9,6 +9,7 @@ import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
 import type { RunGraph } from '../core/ports/run-graph.ts'
+import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
 import type { GraphqlSdlOperation } from '../discovery/audit/data-access-obligations.ts'
 import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
@@ -514,8 +515,7 @@ function mapPrivilegeTier(
   elevated: boolean,
   multiTenant: boolean,
 ): GridPrincipal['privilegeTier'] {
-  const handle = p.handle.trim().toLowerCase()
-  if (handle === 'anon' || handle === 'anonymous') return 'anon'
+  if (isUnauthenticatedPersonaId(p.handle)) return 'anon'
   if (multiTenant && !elevated) return 'low'
   return p.privilege === 'admin' || p.privilege === 'owner' || elevated ? 'high' : 'low'
 }
@@ -575,10 +575,7 @@ export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPerson
       ...v9PersonaOriginScope(p),
     }
   })
-  const hasAnon = authPrincipals.some(p => {
-    const id = p.id.toLowerCase()
-    return id === 'anon' || id === 'anonymous'
-  })
+  const hasAnon = authPrincipals.some(p => isUnauthenticatedPersonaId(p.id))
   const principals: GridPrincipal[] = hasAnon
     ? authPrincipals
     : [

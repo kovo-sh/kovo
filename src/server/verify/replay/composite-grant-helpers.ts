@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { CompositeVerifyOptions } from '../../composite-receipt.ts'
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { parsePersonaPrivilegeProfile } from '../../causal-proof-compiler.ts'
 import { parseRoleMemberships, resolvePersonaIdentity, ROLE_RANK } from '../../oracle-invariants.ts'
 import { classifyPersonaMetadata, type PersonaMetadataInput } from '../../persona-privilege.ts'
@@ -129,11 +130,6 @@ function normalizeCrossTenantId(raw: string | null | undefined): string | null {
   return norm.length >= 1 && !UNRESOLVED_TENANT_TOKENS.has(norm) ? norm : null
 }
 
-function isAnonCrossHandle(raw: string | null | undefined): boolean {
-  const n = (raw ?? '').trim().toLowerCase()
-  return !n || n === 'anon' || n === 'anonymous' || n === 'unauthenticated' || n === 'guest'
-}
-
 /**
  * Revocation through the authoritative classifier. Its typed tier ignores label revocation on an elevated
  * privilege (annotations must never lower a tier); as an eligibility veto the untyped annotations are also
@@ -197,7 +193,7 @@ export function isCrossTenantOwnerAuthzClass(
  */
 export function resolvePersonaCrossTenant(actor: CrossTenantOwnerCandidate): string | null {
   const handle = (actor.handle ?? '').trim()
-  if (isAnonCrossHandle(handle) || actor.multiTenant || MULTI_TENANT_ALIAS_RE.test(handle))
+  if (isUnauthenticatedPersonaId(handle) || actor.multiTenant || MULTI_TENANT_ALIAS_RE.test(handle))
     return null
   const roleLabel = actor.roleLabel ?? actor.role ?? null
   const resolved = resolvePersonaIdentity({
@@ -235,7 +231,7 @@ export function resolveSingleTenantOwner(actor: CrossTenantOwnerCandidate): {
 } {
   const handle = (actor.handle ?? '').trim()
   if (
-    isAnonCrossHandle(handle) ||
+    isUnauthenticatedPersonaId(handle) ||
     actor.multiTenant ||
     MULTI_TENANT_ALIAS_RE.test(handle) ||
     isRevokedPersona(handle, actor)
@@ -312,7 +308,7 @@ export function isCrossTenantOwnerPair(
 ): boolean {
   const oh = (owner.handle ?? '').trim(),
     ah = (attacker.handle ?? '').trim()
-  if (isAnonCrossHandle(oh) || isAnonCrossHandle(ah) || oh.toLowerCase() === ah.toLowerCase())
+  if (isUnauthenticatedPersonaId(oh) || isUnauthenticatedPersonaId(ah) || oh.toLowerCase() === ah.toLowerCase())
     return false
   if (owner.multiTenant || attacker.multiTenant) return false
   if (MULTI_TENANT_ALIAS_RE.test(oh) || MULTI_TENANT_ALIAS_RE.test(ah)) return false

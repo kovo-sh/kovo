@@ -14,6 +14,10 @@ import {
   booleanPairBaseValueRejection,
   type BooleanPairStyle,
 } from '../../src/server/kernel/support/boolean-pair.ts'
+import {
+  ANONYMOUS_PERSONA,
+  isUnauthenticatedPersonaId,
+} from '../../src/server/core/auth/unauthenticated-persona.ts'
 import type { JsonRecord, SynthChainStep } from './synth-llm/types.ts'
 
 /** Kernel exchange roles a proof script may tag (`CODING_SWARM_PROOF_API_PREAMBLE`). */
@@ -48,7 +52,6 @@ export interface ProveScriptRequest {
 const CAPTURE_RE = /<capture:(\d+):([^<>]+)>|\{\{step(\d+)\.([^{}]+)\}\}/g
 const EXCHANGE_RE = /^<exchange:(\d+)>$/
 const GUARD_ANCHOR_RE = /^[^\s:][^\s]*:[1-9]\d*$/
-const ANON_PRINCIPALS: ReadonlySet<string> = new Set(['anon', 'anonymous'])
 const BOOLEAN_STYLES: ReadonlySet<string> = new Set(['numeric', 'single_quote', 'double_quote'])
 const QUERY_DIFF_MODES: ReadonlySet<string> = new Set(['sqli_boolean', 'sqli_error', 'nosqli'])
 const COMPUTE_EXPR_MODES: ReadonlySet<string> = new Set(['ssti', 'code_eval', 'cmdi'])
@@ -82,7 +85,7 @@ const asRecord = (v: unknown): JsonRecord | null =>
   v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as JsonRecord) : null
 const normalizePersona = (v: unknown): string => {
   const p = str(v)
-  return !p || ANON_PRINCIPALS.has(p) ? 'anonymous' : p
+  return !p || isUnauthenticatedPersonaId(p) ? ANONYMOUS_PERSONA : p
 }
 
 function stringHeaders(v: unknown): Readonly<Record<string, string>> | undefined {
@@ -208,7 +211,7 @@ function citedRole(
 ): ProveExchangeRole | undefined {
   if (terminal) return 'probe'
   if (first) return 'victimSetup'
-  return ANON_PRINCIPALS.has(r.principalId) ? 'control' : undefined
+  return isUnauthenticatedPersonaId(r.principalId) ? 'control' : undefined
 }
 
 const exchangeStep = (ref: unknown): number | null => {

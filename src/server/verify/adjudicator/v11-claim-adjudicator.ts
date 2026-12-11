@@ -12,6 +12,7 @@
  * bytes plus a mint ledger re-derived from `hostMintLedger` (owner, tenant and mint order are host facts, never claimed).
  */
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { classifyPersonaMetadata } from '../../persona-privilege.ts'
@@ -373,7 +374,7 @@ function envelopeAlignedFlowFacts(facts: readonly FlowCanaryFact[], probe: HostE
 
 /** Host custody record of one signed exchange: every request header + body byte (vetoes only ever get stricter). */
 function toFlowFact(f: HostExchangeFact, personas: ReadonlyMap<string, ResolvedPersona>): FlowCanaryFact {
-  const anonymous = !norm(f.actor) || norm(f.actor) === 'anon' || norm(f.actor) === 'anonymous'
+  const anonymous = isUnauthenticatedPersonaId(f.actor)
   const method = f.method.toUpperCase()
   const requestTarget = `${method} ${f.pathAndQuery}`
   const requestBytes = f.rawRequestBody ?? ''
