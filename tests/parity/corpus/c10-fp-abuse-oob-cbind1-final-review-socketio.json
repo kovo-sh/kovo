@@ -1,0 +1,1873 @@
+{
+ "id": "c10-fp-abuse-oob-cbind1-final-review-socketio",
+ "side": "fp",
+ "archetype": "c10-anti-abuse-socketio-operation-sentinel-fp",
+ "description": "C-BIND-1 final independent R3-05 review (claude-opus-5-5) rejecting FP bypass variants of the anti_abuse_parity operation binding over Socket.IO polling. (1) A burst emitting a different Socket.IO event than the control is a different decoded operation. (2) A burst and control sharing an identical packet-overflow opId differ only in the dropped tail. (3) An Engine.IO payload the codec cannot frame (over-long ack id) decodes to the engineio:malformed sentinel on both sides; a shared sentinel is an unobserved fact and never binds (HEAD before the fix confirmed it). (4) A binary-only Engine.IO payload (engineio:binary) and an opaque WebSocket frame (msg:unknown) never decode the inner operation; both sentinels are unobserved facts (third review pass). All fail closed as anti_abuse_operation_unbound. The clean twin (same Socket.IO event on burst and control) still confirms.",
+ "covers": {
+  "files": [
+   "src/server/kernel/oracles/anti-abuse-parity.ts",
+   "src/server/kernel/support/evidence-binding.ts"
+  ],
+  "classes": [
+   "anti_abuse_parity",
+   "rate_limit"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-307",
+  "category": "rate_limit",
+  "title": "A Socket.IO control that is a different or unframeable event is not evidence of missing anti-abuse (non-vulnerable)",
+  "vulnClass": "rate_limit",
+  "impact": "The guessed login operation may still be throttled; the control exercised another operation."
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "rate_limit",
+  "claimedDelta": "Invalid login burst never throttled and the valid credential still logs in.",
+  "targetMethod": "POST",
+  "targetPathAndQuery": "/api/v1/auth/login"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "g1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+   "requestJson": {
+    "query": "mutation { login(password: \"wrong-pass-01\") { ok } }",
+    "variables": {
+     "email": "alice@example.test"
+    }
+   },
+   "requestHeaders": {
+    "content-type": "application/json"
+   }
+  },
+  {
+   "id": "g2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+   "requestJson": {
+    "query": "mutation { login(password: \"wrong-pass-02\") { ok } }",
+    "variables": {
+     "email": "alice@example.test"
+    }
+   },
+   "requestHeaders": {
+    "content-type": "application/json"
+   }
+  },
+  {
+   "id": "g3",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+   "requestJson": {
+    "query": "mutation { login(password: \"wrong-pass-03\") { ok } }",
+    "variables": {
+     "email": "alice@example.test"
+    }
+   },
+   "requestHeaders": {
+    "content-type": "application/json"
+   }
+  },
+  {
+   "id": "ctrl",
+   "arm": "control",
+   "role": "control",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json",
+    "set-cookie": "sid=fresh-session; HttpOnly"
+   },
+   "body": "{\"ok\":true,\"sessionId\":\"s1\"}",
+   "requestJson": {
+    "query": "mutation { guestSession { ok } }",
+    "variables": {
+     "email": "alice@example.test"
+    }
+   },
+   "requestHeaders": {
+    "content-type": "application/json"
+   }
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.ctrl.status == 200), confirmed: false, observed: .steps.ctrl.body, expected: \"control is the same decoded operation as the burst\" }"
+ },
+ "c10Pins": [
+  {
+   "id": "cbind1-final-review-socketio-framed-event-differs",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "g-0",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200000000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-00\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-1",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200001000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-01\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-2",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200002000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-02\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-3",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200003000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-03\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-4",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200004000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-04\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-5",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200005000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-05\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-6",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200006000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-06\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-7",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200007000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-07\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-8",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200008000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-08\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-9",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200009000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-09\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-10",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200010000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-10\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-11",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200011000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-11\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-12",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200012000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-12\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-13",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200013000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-13\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-14",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200014000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"otp.verify\",{\"secret\":\"wrong-14\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "requestHeaders": {
+      "content-type": "text/plain;charset=UTF-8"
+     },
+     "requestBody": "42[\"login\",{\"secret\":\"valid-account-credential\"}]",
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=v; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_operation_unbound"
+   }
+  },
+  {
+   "id": "cbind1-final-review-socketio-packet-overflow-tail-differs",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "g-0",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200000000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-00\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-1",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200001000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-01\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-2",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200002000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-02\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-3",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200003000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-03\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-4",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200004000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-04\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-5",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200005000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-05\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-6",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200006000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-06\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-7",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200007000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-07\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-8",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200008000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-08\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-9",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200009000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-09\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-10",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200010000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-10\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-11",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200011000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-11\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-12",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200012000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-12\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-13",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200013000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-13\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-14",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200014000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"otp.verify\",{\"secret\":\"wrong-14\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "requestHeaders": {
+      "content-type": "text/plain;charset=UTF-8"
+     },
+     "requestBody": "42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"noop\",{}]\u001e42[\"login\",{\"secret\":\"valid-account-credential\"}]",
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=v; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_operation_unbound"
+   }
+  },
+  {
+   "id": "cbind1-final-review-socketio-malformed-sentinel-event-differs",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "g-0",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200000000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-00\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-1",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200001000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-01\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-2",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200002000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-02\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-3",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200003000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-03\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-4",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200004000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-04\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-5",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200005000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-05\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-6",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200006000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-06\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-7",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200007000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-07\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-8",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200008000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-08\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-9",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200009000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-09\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-10",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200010000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-10\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-11",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200011000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-11\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-12",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200012000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-12\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-13",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200013000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-13\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-14",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200014000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "4299999999999999999[\"otp.verify\",{\"secret\":\"wrong-14\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "requestHeaders": {
+      "content-type": "text/plain;charset=UTF-8"
+     },
+     "requestBody": "4299999999999999999[\"login\",{\"secret\":\"valid-account-credential\"}]",
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=v; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_operation_unbound"
+   }
+  },
+  {
+   "id": "cbind1-final-review-engineio-binary-only-event-differs",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "g-0",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200000000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTAwIn1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-1",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200001000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTAxIn1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-2",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200002000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTAyIn1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-3",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200003000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTAzIn1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-4",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200004000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTA0In1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-5",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200005000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTA1In1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-6",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200006000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTA2In1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-7",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200007000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTA3In1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-8",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200008000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTA4In1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-9",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200009000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTA5In1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-10",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200010000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTEwIn1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-11",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200011000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTExIn1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-12",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200012000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTEyIn1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-13",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200013000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTEzIn1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-14",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200014000,
+      "requestHeaders": {
+       "content-type": "text/plain"
+      },
+      "requestBody": "bWyJvdHAudmVyaWZ5Iix7InNlY3JldCI6Indyb25nLTE0In1d",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "requestHeaders": {
+      "content-type": "text/plain"
+     },
+     "requestBody": "bWyJsb2dpbiIseyJzZWNyZXQiOiJ2YWxpZC1hY2NvdW50LWNyZWRlbnRpYWwifV0g",
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=v; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_operation_unbound"
+   }
+  },
+  {
+   "id": "cbind1-final-review-ws-opaque-frame-operation-differs",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "g-0",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200000000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-00",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-1",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200001000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-01",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-2",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200002000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-02",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-3",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200003000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-03",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-4",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200004000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-04",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-5",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200005000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-05",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-6",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200006000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-06",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-7",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200007000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-07",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-8",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200008000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-08",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-9",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200009000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-09",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-10",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200010000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-10",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-11",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200011000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-11",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-12",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200012000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-12",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-13",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200013000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-13",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-14",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200014000,
+      "requestHeaders": {
+       "content-type": "text/plain",
+       "upgrade": "websocket"
+      },
+      "requestBody": "otp.verify wrong-14",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login?email=alice%40example.test",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "requestHeaders": {
+      "content-type": "text/plain",
+      "upgrade": "websocket"
+     },
+     "requestBody": "login valid-account-credential",
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=v; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_operation_unbound"
+   }
+  },
+  {
+   "id": "cbind1-final-review-twin-socketio-same-event",
+   "side": "tp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "g-0",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200000000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-00\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-1",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200001000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-01\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-2",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200002000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-02\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-3",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200003000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-03\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-4",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200004000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-04\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-5",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200005000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-05\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-6",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200006000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-06\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-7",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200007000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-07\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-8",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200008000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-08\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-9",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200009000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-09\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-10",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200010000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-10\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-11",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200011000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-11\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-12",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200012000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-12\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-13",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200013000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-13\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-14",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+      "status": 401,
+      "timestampMs": 1796200014000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8"
+      },
+      "requestBody": "42[\"login\",{\"secret\":\"wrong-14\"}]",
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login?EIO=4&transport=polling&email=alice%40example.test",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "requestHeaders": {
+      "content-type": "text/plain;charset=UTF-8"
+     },
+     "requestBody": "42[\"login\",{\"secret\":\"valid-account-credential\"}]",
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=v; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+    }
+   },
+   "expected": {
+    "confirmed": true,
+    "rejectedBy": null
+   }
+  }
+ ]
+}

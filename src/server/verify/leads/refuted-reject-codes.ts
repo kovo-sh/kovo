@@ -294,6 +294,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   oob_weak_key: true,
   open_endpoint: true,
   operand_outside_expr: true,
+  // C-BIND-1 (anti_abuse_parity): burst and control are not one decoded operation, like `target_mismatch`.
+  operation_unbound: true,
   order_before_mint: true,
   order_violation: true,
   ordering: true,

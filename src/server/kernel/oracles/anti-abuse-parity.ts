@@ -5,6 +5,7 @@ import {
 } from '../../core/http/auth-custody-facts.ts'
 import { unicodeTokens } from '../../core/text/unicode-tokens.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import {
   CONTROL_OR_SPACE_RE,
   HTTP_METHOD_RE,
@@ -13,7 +14,6 @@ import {
   normalizeHttpOrigin,
   type HostVerifiedExchangeWitness,
 } from './sca-corroborated-cve.ts'
-
 export type RateLimitHeadersLike = Readonly<Record<string, string>> | null | undefined
 export interface AntiAbuseExchange {
   readonly exchangeId: string
@@ -45,7 +45,6 @@ export interface AntiAbuseParityVerdict {
   readonly missingEvidence: readonly string[]
   readonly evidence: Readonly<Record<string, unknown>>
 }
-
 type Obj = Record<string, unknown>
 const MIN_DISTINCT_GUESSES = 15,
   MAX_FIELD_DEPTH = 8,
@@ -83,7 +82,6 @@ const isHeaderBag = (h: unknown): boolean =>
   h === undefined ||
   (typeof h === 'object' &&
     [Object.prototype, null].includes(Object.getPrototypeOf(h) as object | null))
-
 export function getUniqueHeaderCI(
   headers: RateLimitHeadersLike,
   targetLower: string,
@@ -135,7 +133,6 @@ function parseTarget(
     path = normalizeCleanPath(qIdx >= 0 ? rawPq.slice(0, qIdx) : rawPq, false)
   return path ? { origin, method, path, query: qIdx >= 0 ? rawPq.slice(qIdx + 1) : '' } : null
 }
-
 /** Decoded guess fields; a repeated name fails closed. */
 type Fields = Map<string, string>
 const putField = (
@@ -651,6 +648,9 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
   }
   const orderedBurst = [...burstRows].sort((a, b) => a.ex.seq - b.ex.seq),
     ctrl = input.validControl
+  const opBinding = bindEvidence(orderedBurst.map(b => operationRequirement(ctrl, b.ex))) // C-BIND-1
+  if (!opBinding.bound)
+    return rej('operation_unbound', 'single_decoded_burst_operation', 'Burst operation differs.')
   const maxBurstSeq = orderedBurst[orderedBurst.length - 1]!.ex.seq
   if (ctrl.seq <= maxBurstSeq)
     return rej(

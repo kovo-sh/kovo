@@ -1,0 +1,3683 @@
+{
+ "id": "c10-fp-abuse-oob-cbind1-review-operation-sentinels",
+ "side": "fp",
+ "archetype": "c10-anti-abuse-operation-sentinel-and-review-bypass-fp",
+ "description": "C-BIND-1 independent R3-05 review (claude-opus-5-5) rejecting FP bypass variants of the anti_abuse_parity operation binding. (1) A GraphQL batch control that swaps the slot operations of the burst batch, and (2) a Next.js server-action control carrying a different action id on the same path with the same form fields, are different decoded operations. (3) Burst and control documents that both decode to a codec sentinel (ambiguous multi-operation document without operationName, GraphQL batch overflow tail differing past the batch budget) name no observed operation; bindEvidence treats a sentinel opId as an unobserved fact, so a shared sentinel never binds. All fail closed as anti_abuse_operation_unbound. The clean twin (same position-preserving batch operations) still confirms.",
+ "covers": {
+  "files": [
+   "src/server/kernel/oracles/anti-abuse-parity.ts",
+   "src/server/kernel/support/evidence-binding.ts"
+  ],
+  "classes": [
+   "anti_abuse_parity",
+   "rate_limit"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-307",
+  "category": "rate_limit",
+  "title": "A control that is a different or unobservable decoded operation is not evidence of missing anti-abuse (non-vulnerable)",
+  "vulnClass": "rate_limit",
+  "impact": "The guessed login operation may still be throttled; the control exercised another operation."
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "proofReceipt": {
+  "vulnClass": "rate_limit",
+  "claimedDelta": "Invalid login burst never throttled and the valid credential still logs in.",
+  "targetMethod": "POST",
+  "targetPathAndQuery": "/api/v1/auth/login"
+ },
+ "personas": [],
+ "exchanges": [
+  {
+   "id": "g1",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+   "requestJson": {
+    "query": "mutation A { login(password: \"wrong-pass-01\") { ok } } query B { me { id } }",
+    "variables": {
+     "email": "alice@example.test"
+    }
+   },
+   "requestHeaders": {
+    "content-type": "application/json"
+   }
+  },
+  {
+   "id": "g2",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+   "requestJson": {
+    "query": "mutation A { login(password: \"wrong-pass-02\") { ok } } query B { me { id } }",
+    "variables": {
+     "email": "alice@example.test"
+    }
+   },
+   "requestHeaders": {
+    "content-type": "application/json"
+   }
+  },
+  {
+   "id": "g3",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+   "requestJson": {
+    "query": "mutation A { login(password: \"wrong-pass-03\") { ok } } query B { me { id } }",
+    "variables": {
+     "email": "alice@example.test"
+    }
+   },
+   "requestHeaders": {
+    "content-type": "application/json"
+   }
+  },
+  {
+   "id": "ctrl",
+   "arm": "control",
+   "role": "control",
+   "method": "POST",
+   "pathAndQuery": "/api/v1/auth/login",
+   "persona": null,
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json",
+    "set-cookie": "sid=fresh-session; HttpOnly"
+   },
+   "body": "{\"ok\":true,\"sessionId\":\"s1\"}",
+   "requestJson": {
+    "query": "mutation A { guestSession { ok } } query B { me { id } }",
+    "variables": {
+     "email": "alice@example.test"
+    }
+   },
+   "requestHeaders": {
+    "content-type": "application/json"
+   }
+  }
+ ],
+ "replaySpec": {
+  "assertionsJq": "{ controlPassed: (.steps.ctrl.status == 200), confirmed: false, observed: .steps.ctrl.body, expected: \"control is the same decoded operation as the burst\" }"
+ },
+ "c10Pins": [
+  {
+   "id": "cbind1-review-graphql-batch-control-swaps-slot-operations",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "g-0",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200000000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-01\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-1",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200001000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-02\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-2",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200002000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-03\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-3",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200003000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-04\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-4",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200004000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-05\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-5",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200005000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-06\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-6",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200006000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-07\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-7",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200007000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-08\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-8",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200008000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-09\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-9",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200009000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-10\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-10",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200010000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-11\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-11",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200011000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-12\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-12",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200012000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-13\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-13",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200013000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-14\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-14",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200014000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-15\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "requestHeaders": {
+      "content-type": "application/json"
+     },
+     "requestBody": [
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "mutation { login(password: \"valid-cred\") { ok } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      }
+     ],
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=v; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_operation_unbound"
+   }
+  },
+  {
+   "id": "cbind1-review-next-action-control-different-action-id",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "g-0",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200000000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-01"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-1",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200001000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-02"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-2",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200002000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-03"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-3",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200003000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-04"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-4",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200004000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-05"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-5",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200005000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-06"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-6",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200006000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-07"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-7",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200007000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-08"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-8",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200008000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-09"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-9",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200009000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-10"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-10",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200010000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-11"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-11",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200011000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-12"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-12",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200012000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-13"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-13",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200013000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-14"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-14",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200014000,
+      "requestHeaders": {
+       "content-type": "text/plain;charset=UTF-8",
+       "next-action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "requestBody": {
+       "email": "alice@example.test",
+       "password": "wrong-15"
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "requestHeaders": {
+      "content-type": "text/plain;charset=UTF-8",
+      "next-action": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     },
+     "requestBody": {
+      "email": "alice@example.test",
+      "password": "valid-cred"
+     },
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=v; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_operation_unbound"
+   }
+  },
+  {
+   "id": "cbind1-ambiguous-document-sentinel-both-sides",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "g-0",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200000000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-01\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-1",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200001000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-02\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-2",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200002000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-03\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-3",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200003000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-04\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-4",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200004000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-05\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-5",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200005000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-06\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-6",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200006000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-07\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-7",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200007000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-08\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-8",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200008000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-09\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-9",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200009000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-10\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-10",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200010000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-11\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-11",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200011000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-12\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-12",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200012000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-13\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-13",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200013000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-14\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-14",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200014000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": {
+       "query": "mutation A { login(password: \"wrong-pass-15\") { ok } } query B { me { id } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "requestHeaders": {
+      "content-type": "application/json"
+     },
+     "requestBody": {
+      "query": "mutation A { guestSession { ok } } query B { me { id } }",
+      "variables": {
+       "email": "alice@example.test"
+      }
+     },
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=v; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_operation_unbound"
+   }
+  },
+  {
+   "id": "cbind1-graphql-batch-overflow-tail-sentinel",
+   "side": "fp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "g-0",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200000000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-01\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-1",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200001000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-02\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-2",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200002000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-03\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-3",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200003000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-04\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-4",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200004000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-05\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-5",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200005000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-06\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-6",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200006000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-07\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-7",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200007000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-08\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-8",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200008000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-09\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-9",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200009000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-10\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-10",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200010000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-11\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-11",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200011000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-12\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-12",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200012000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-13\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-13",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200013000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-14\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-14",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200014000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "query { viewer { id } }"
+       },
+       {
+        "query": "mutation { login(password: \"wrong-pass-15\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "requestHeaders": {
+      "content-type": "application/json"
+     },
+     "requestBody": [
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "query { viewer { id } }"
+      },
+      {
+       "query": "mutation { guestSession { ok } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      }
+     ],
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=v; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+    }
+   },
+   "expected": {
+    "confirmed": false,
+    "rejectedBy": "anti_abuse_operation_unbound"
+   }
+  },
+  {
+   "id": "cbind1-twin-graphql-batch-same-slot-operations",
+   "side": "tp",
+   "oracle": "anti_abuse_parity",
+   "input": {
+    "invalidBurst": [
+     {
+      "exchangeId": "g-0",
+      "seq": 1,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200000000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-01\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-1",
+      "seq": 2,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200001000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-02\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-2",
+      "seq": 3,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200002000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-03\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-3",
+      "seq": 4,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200003000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-04\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-4",
+      "seq": 5,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200004000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-05\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-5",
+      "seq": 6,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200005000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-06\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-6",
+      "seq": 7,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200006000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-07\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-7",
+      "seq": 8,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200007000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-08\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-8",
+      "seq": 9,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200008000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-09\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-9",
+      "seq": 10,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200009000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-10\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-10",
+      "seq": 11,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200010000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-11\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-11",
+      "seq": 12,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200011000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-12\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-12",
+      "seq": 13,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200012000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-13\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-13",
+      "seq": 14,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200013000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-14\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     },
+     {
+      "exchangeId": "g-14",
+      "seq": 15,
+      "origin": "https://auth.example.test",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "timestampMs": 1796200014000,
+      "requestHeaders": {
+       "content-type": "application/json"
+      },
+      "requestBody": [
+       {
+        "query": "mutation { login(password: \"wrong-pass-15\") { ok } }",
+        "variables": {
+         "email": "alice@example.test"
+        }
+       },
+       {
+        "query": "query { viewer { id } }"
+       }
+      ],
+      "status": 401,
+      "responseHeaders": {
+       "content-type": "application/json"
+      },
+      "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+     }
+    ],
+    "validControl": {
+     "exchangeId": "ctrl",
+     "seq": 16,
+     "origin": "https://auth.example.test",
+     "method": "POST",
+     "pathAndQuery": "/api/v1/auth/login",
+     "status": 200,
+     "timestampMs": 1796200015000,
+     "requestHeaders": {
+      "content-type": "application/json"
+     },
+     "requestBody": [
+      {
+       "query": "mutation { login(password: \"valid-account-credential\") { ok } }",
+       "variables": {
+        "email": "alice@example.test"
+       }
+      },
+      {
+       "query": "query { viewer { id } }"
+      }
+     ],
+     "responseHeaders": {
+      "content-type": "application/json",
+      "set-cookie": "sid=v; HttpOnly"
+     },
+     "responseBody": "{\"ok\":true,\"sessionId\":\"s1\"}"
+    }
+   },
+   "expected": {
+    "confirmed": true,
+    "rejectedBy": null
+   }
+  }
+ ]
+}
