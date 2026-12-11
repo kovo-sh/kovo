@@ -117,15 +117,31 @@ const rejected = (oracle: string, reasonCode: string): ProofScriptOutcome => ({
   reasonCode,
 })
 
+/** Stop a loopback server: every connection torn down, then the listener closed. */
+const stop = (server: Server): Promise<void> =>
+  new Promise<void>(r => {
+    server.closeAllConnections()
+    server.close(() => r())
+  })
+
+/** A loopback port nothing listens on any more (connection refused). */
+async function refusedPort(): Promise<number> {
+  const reserve = createServer()
+  await new Promise<void>(r => reserve.listen(0, '127.0.0.1', r))
+  const port = (reserve.address() as AddressInfo).port
+  reserve.closeAllConnections()
+  await new Promise<void>(r => reserve.close(() => r()))
+  return port
+}
+
 describe('0. provider transport failures keep the fetch rejection contract', () => {
   it('a pre-response reset / refusal rejects TypeError(fetch failed) and types as a provider failure', async t => {
     const resetting = createServer(req => req.socket.destroy())
     await new Promise<void>(r => resetting.listen(0, '127.0.0.1', r))
-    t.after(() => new Promise<void>(r => resetting.close(() => r())))
-    const reserve = createServer()
-    await new Promise<void>(r => reserve.listen(0, '127.0.0.1', r))
-    const refusedPort = (reserve.address() as AddressInfo).port
-    await new Promise<void>(r => reserve.close(() => r()))
+    t.after(() => {
+      resetting.closeAllConnections()
+      return new Promise<void>(r => resetting.close(() => r()))
+    })
     const policy = { allowedLoopbackOnlyHosts: ['127.0.0.1'], timeoutMs: 2_000 }
     const send = (port: number) =>
       settle(
@@ -137,7 +153,7 @@ describe('0. provider transport failures keep the fetch rejection contract', () 
       )
     for (const [port, code, kind] of [
       [(resetting.address() as AddressInfo).port, 'ECONNRESET', 'stream_drop'],
-      [refusedPort, 'ECONNREFUSED', 'server'],
+      [await refusedPort(), 'ECONNREFUSED', 'server'],
     ] as const) {
       const err = await send(port)
       assert.ok(err instanceof TypeError, `fetch envelope, got ${String(err)}`)
@@ -200,18 +216,9 @@ describe('1. multi-profile 429 cooldown storm + stream_drop: the driver waits an
 
 /** A loopback port nothing listens on (connection refused) that `up()` later serves on: the container came back. */
 async function restartingTarget(t: TestContext) {
-  const reserve = createServer()
-  await new Promise<void>(r => reserve.listen(0, '127.0.0.1', r))
-  const port = (reserve.address() as AddressInfo).port
-  await new Promise<void>(r => reserve.close(() => r()))
+  const port = await refusedPort()
   let server: Server | null = null
-  const close = () =>
-    new Promise<void>(r => {
-      if (server === null) return r()
-      server.closeAllConnections()
-      server.close(() => r())
-    })
-  t.after(close)
+  t.after(() => (server === null ? undefined : stop(server)))
   return {
     origin: `http://127.0.0.1:${port}`,
     up: () =>
