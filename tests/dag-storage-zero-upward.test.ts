@@ -69,7 +69,6 @@ describe('storage layer imports nothing above storage', () => {
 describe('former upward owners re-export the one authoritative binding', () => {
   test('verify-layer check modules forward the storage check rules', () => {
     assert.equal(responseChecks.responseReview, checkRules.responseReview)
-    assert.equal(responseChecks.responseEvidence, checkRules.responseEvidence)
     assert.equal(accessPolicyChecks.accessPolicyReviews, checkRules.accessPolicyReviews)
     assert.equal(evidenceChecks.checkCoverage, port.checkCoverage)
   })

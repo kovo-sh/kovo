@@ -59,8 +59,6 @@ export interface LlmJudgeStreamOptions {
   signal?: AbortSignal
   secrets?: readonly NamedSecret[]
   onUsage?: UsageCallback
-  /** Runtime provider-usage telemetry sink (method-declared so typed runtime sinks stay assignable); opaque to boundary code. */
-  onTelemetry?(event: object): void
   fetch?: typeof fetch
 }
 

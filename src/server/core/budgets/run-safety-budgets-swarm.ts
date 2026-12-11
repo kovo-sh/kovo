@@ -14,10 +14,3 @@ export const SWARM_BOARD_ENTRY_TEXT_MAX_BYTES = 2_048
  */
 // kovo-cap: physical:SWARM_DRAIN_FLUSH_GRACE (unwind flush window; a missed flush is counted, teardown proceeds)
 export const SWARM_DRAIN_FLUSH_GRACE_MS = 15_000
-
-/**
- * Witness replay Plane-1 captured readback fallback: newest captured read templates scored when the logged trace offers
- * no same-family readback. Never silent: a clip emits `verify.witness_replay.captured_readback_candidates_truncated`.
- * Captured frames are only request templates — the replayer re-executes the winner live in each isolated round.
- */
-export const WITNESS_CAPTURED_READBACK_MAX_CANDIDATES = 128
