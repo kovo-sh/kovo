@@ -471,7 +471,7 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
 // 4. Sliding-Window 5xx / 429 Defensive Circuit Breaker
 // ============================================================================
 
-test('opens defensive circuit breaker on 5xx and 429 spikes and blocks further traffic', async () => {
+test('opens defensive circuit breaker on 5xx spikes and paces (never breaks) the origin on 429 exhaustion', async () => {
   const audits: string[] = []
   let transportCalls = 0
   const broker5xx = new RequestBroker({
@@ -503,7 +503,7 @@ test('opens defensive circuit breaker on 5xx and 429 spikes and blocks further t
   )
   assert.equal(transportCalls, callsBefore)
 
-  // 429 sliding window threshold (8)
+  // 429 sliding window threshold (8): exhaustion arms an origin pacing cooldown, never the hard breaker
   const broker429 = new RequestBroker({
     resolve: async () => [publicAddr],
     transport: async () => ({ status: 429, headers: { 'content-type': 'text/plain' }, body: 'slow down' }),
@@ -514,11 +514,14 @@ test('opens defensive circuit breaker on 5xx and 429 spikes and blocks further t
     const res = await broker429.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: `/r${i}` }, makeGrant(), AbortSignal.timeout(5_000))
     assert.equal(res.status, 429)
   }
-  await assert.rejects(
-    broker429.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/r7' }, makeGrant(), AbortSignal.timeout(5_000)),
-    err => err instanceof BrokerCircuitOpen,
+  const exhausting = await broker429.executeHttp(
+    { origin: northstar, method: 'GET', pathAndQuery: '/r7' },
+    makeGrant(),
+    AbortSignal.timeout(5_000),
   )
-  assert.equal(broker429.isCircuitOpen(northstar), true)
+  assert.equal(exhausting.status, 429, 'the exhausting 429 is delivered, never a thrown circuit refusal')
+  assert.equal(broker429.isCircuitOpen(northstar), false)
+  assert.ok((broker429.getCircuitState(northstar).retryAfterUntil ?? 0) > Date.now(), 'origin pacing cooldown armed')
 })
 
 // ============================================================================
