@@ -112,6 +112,8 @@ import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { recordDispatchRejection, streamsFromArgv } from './lib/dispatch-rejections.mts'
 import { recordJobDoneHookFailure } from './lib/merge-queue-silent-failures.mts'
 import { NO_AUTO_ESCALATE_FLAG, OPENCODE_TIER, OPENCODE_WORKER_TIER_ARGS, createAutoEscalation, opencodeModeError } from './lib/kovo-dispatch-escalation.mts'
+import { ALLOW_PROACTIVE_CYBER_FLAG, ALLOW_PROACTIVE_CYBER_KEY, PROACTIVE_CYBER_OPT_IN_REQUIRED } from './lib/dispatch-proactive-cyber.mts'
+import { proactiveCyberRefusal } from './lib/dispatch-proactive-cyber.mts'
 
 export const SELF = fileURLToPath(import.meta.url)
 export const SELF_REL = 'scripts/kovo-dispatch.mjs'
@@ -152,6 +154,7 @@ const SHA_RE = /^[0-9a-f]{40}$/
 const RESUME_TIP_ENV = 'KOVO_RESUME_TIP'
 const JOB_KEYS = new Set(['stream', 'promptFile', 'model', 'mode', 'out', 'kernelReview', 'allowKernel', 'targetMirror', 'jobKind', 'lane'])
 JOB_KEYS.add('allowRawSecurityTerms').add('serviceTier').add('title').add('why').add('effort').add('mergePriority').add('autoEscalate')
+JOB_KEYS.add(ALLOW_PROACTIVE_CYBER_KEY)
 for (const key of Object.values(GEMINI_OPT_IN_KEYS)) JOB_KEYS.add(key)
 
 export const USAGE = `Usage:
@@ -162,6 +165,7 @@ export const USAGE = `Usage:
   node scripts/kovo-dispatch.mjs --dag <dag.json> [--pool auto|local|remote] [--effort <level>]
       [--hold] [--kernel-review] [--auto-repair <n>] [--timeout-sec <n>] [--red-lock-wait-sec <n>] [--dry-run [--json]]
       [--target-branch <ref> [--promote-main]] [--preflight-review] [--wave-title <str>] [${NO_AUTO_ESCALATE_FLAG}]
+      [${ALLOW_PROACTIVE_CYBER_FLAG}]
 
 One declarative Claude Code dispatcher for the compute pool (local + the headless workers). Every job (a
 single job too) is placed by scripts/pool-scheduler.mjs on the node with the most headroom and runs
@@ -262,6 +266,9 @@ ${PREFLIGHT_REVIEW_USAGE.trimEnd()}
                          one tier up (opus -> sol-fast -> sol-6 -> neon -> ${OPENCODE_TIER}; AUTO_ESCALATE).
                          AUTH_MISSING (exit 77) alerts, cools the node for this run and retries the same
                          tier on a healthy sibling first. Code/test/gate failures and review/research never escalate.
+  ${ALLOW_PROACTIVE_CYBER_FLAG}  Admit a multi-job batch that requests ${OPUS_CYBER_MODEL} / ${FABLE_CYBER_MODEL} up front (per job:
+                         "${ALLOW_PROACTIVE_CYBER_KEY}": true); otherwise refused pre-spawn (${PROACTIVE_CYBER_OPT_IN_REQUIRED}).
+                         The reactive exit-${HANDOFF_EXIT_CODE} cyber hop never needs it.
   --dry-run              Print the plan without spawning or probing. Single-job plans are JSON.
   --json                 With --dag --dry-run, print worker argv, placement, and merge wiring as JSON.
   -h, --help             Show this help.
@@ -312,7 +319,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     if (typeof raw.out !== 'string' || !raw.out.trim()) throw new KovoDispatchUsageError(`${where} (${stream}): out must be a non-empty path`)
     if (!READ_ONLY_MODES.includes(mode)) throw new KovoDispatchUsageError(`${where} (${stream}): out only applies to research/review/ops (implement results land on agents/${stream})`)
   }
-  for (const key of ['kernelReview', 'allowKernel', ...Object.values(GEMINI_OPT_IN_KEYS), 'autoEscalate']) {
+  for (const key of ['kernelReview', 'allowKernel', ...Object.values(GEMINI_OPT_IN_KEYS), 'autoEscalate', ALLOW_PROACTIVE_CYBER_KEY]) {
     if (raw[key] === undefined || typeof raw[key] === 'boolean') continue
     throw new KovoDispatchUsageError(`${where} (${stream}): ${key} must be a boolean`)
   }
@@ -343,6 +350,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(raw.allowKernel !== undefined ? { allowKernel: raw.allowKernel } : {}),
     ...pickGeminiOptIns(raw),
     ...(raw.autoEscalate !== undefined ? { autoEscalate: raw.autoEscalate } : {}),
+    ...(raw.allowProactiveCyber !== undefined ? { allowProactiveCyber: raw.allowProactiveCyber } : {}),
     ...(allowRaw !== undefined ? { allowRawSecurityTerms: allowRaw } : {}),
     ...(raw.serviceTier !== undefined ? { serviceTier: raw.serviceTier } : {}),
     ...(raw.effort !== undefined ? { effort: raw.effort } : {}),
@@ -377,6 +385,7 @@ BOOL_FLAGS['--no-pre-enqueue-check'] = 'noPreEnqueueCheck'
 BOOL_FLAGS[HOLD_FLAG] = 'hold'
 Object.assign(BOOL_FLAGS, GEMINI_OPT_IN_KEYS)
 BOOL_FLAGS[NO_AUTO_ESCALATE_FLAG] = 'noAutoEscalate'
+BOOL_FLAGS[ALLOW_PROACTIVE_CYBER_FLAG] = 'allowProactiveCyber'
 BOOL_FLAGS[ALLOW_RAW_SECURITY_TERMS_FLAG] = 'allowRawSecurityTerms'
 
 function intFlag(flag, v, min, max) {
@@ -1498,6 +1507,11 @@ export async function runKovoDispatch(argv, deps = {}) {
     if (opts.help) {
       stdout.write(USAGE)
       return 0
+    }
+    const cyberRefusal = proactiveCyberRefusal(opts.jobs, opts.allowProactiveCyber === true) // before any plan/spawn
+    if (cyberRefusal) {
+      stderr.write(`[kovo-dispatch] error: ${cyberRefusal}\n`)
+      return rejected(PROACTIVE_CYBER_OPT_IN_REQUIRED, { message: cyberRefusal })
     }
     // SAFE-PROMPT-ENCODING: lint every brief before any Opus/Fable worker spawns (dry-run reports only).
     const isClaudeJob = (job) => !isLocalCliModel(job.model) // codex / agy briefs skip the Claude-classifier rules
