@@ -19,15 +19,27 @@ const REDACTED = 'redacted'
 const SESSIONS_DIR = 'agent-sessions'
 
 const CODE_RE = /^[A-Za-z0-9_.:-]{1,64}$/
+/** Free-text label filter (directory names). Never applied to codes: canonical kernel codes such as
+ * `oob_token_mismatch` / `secret_disclosed` are identifiers, and credential VALUES are caught by shape below. */
 const SECRETISH_RE =
   /(?:bearer|token|secret|password|passwd|cookie|session=|api[_-]?key|eyJ[A-Za-z0-9])/i
+const JWT_HEADER_PREFIX_RE = /eyJ[A-Za-z0-9]/
 
-/** A stable code or `redacted`: never a URL, path, header value, credential token, or free text. */
+/**
+ * A stable code or `redacted`: never a URL, path, header value, credential token, or free text. Identifier-shaped
+ * codes pass verbatim (the shared `isCredentialShapedCode` rule, as in `kovo-why` / `recall-factory`).
+ */
 export function sanitizeCode(value) {
   if (value === undefined || value === null) return null
   const s = String(value).trim()
-  if (!CODE_RE.test(s) || SECRETISH_RE.test(s) || isCredentialShapedCode(s)) return REDACTED
+  if (!CODE_RE.test(s) || JWT_HEADER_PREFIX_RE.test(s) || isCredentialShapedCode(s)) return REDACTED
   return s
+}
+
+/** `value` as a code when it is one, else `null` (so a prose / credential field never wins a precedence chain). */
+function structuredCode(value) {
+  const c = sanitizeCode(value)
+  return c === REDACTED ? null : c
 }
 
 /** Target labels come from directory names; keep them code-shaped too. */
@@ -175,9 +187,15 @@ export const REJECTION_STAGES = Object.freeze({
   lead: 'lead',
 })
 
-/** Code of a verify rejection; a rejection without any structured code is `uncoded` (never dropped). */
+/**
+ * Code of a verify rejection: the structured `errorCode` / `rejectedBy` verbatim first (a `:`-bearing code is never cut
+ * to its leading word), else the leading code of free-text `reason`; prose-only fields are `redacted`, and a rejection
+ * without any code is `uncoded` (never dropped).
+ */
 const rejectCodeOf = d =>
-  sanitizeCode(d.errorCode ?? leadingCode(d.reason) ?? d.rejectedBy ?? 'uncoded')
+  structuredCode(d.errorCode) ??
+  structuredCode(d.rejectedBy) ??
+  sanitizeCode(leadingCode(d.reason) ?? d.errorCode ?? d.rejectedBy ?? 'uncoded')
 
 const isRejectedVerdict = d =>
   d.confirmed !== true && d.verified !== true && d.outcome !== 'confirmed'
