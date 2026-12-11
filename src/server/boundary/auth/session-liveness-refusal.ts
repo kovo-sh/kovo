@@ -17,7 +17,7 @@ export interface SessionLivenessEvidence {
 }
 
 /** `origin + pathname` of an absolute http(s) URL; everything else (query, hash, userinfo) is dropped. */
-function sanitizedOriginPath(raw: string | undefined, base?: string): string | null {
+export function sanitizedOriginPath(raw: string | undefined, base?: string): string | null {
   if (!raw || !URL.canParse(raw, base)) return null
   const url = new URL(raw, base)
   return url.protocol === 'http:' || url.protocol === 'https:'
@@ -98,12 +98,43 @@ export function describeSessionLivenessRefusal(err: SessionLivenessError): strin
   }
 }
 
+/**
+ * True for a typed liveness refusal, including one constructed by another module copy of `session-liveness.ts`
+ * (bundler chunk split / realm): matched on the class's own typed `name` + `code` + `verdict`, never on message text.
+ */
+export function isSessionLivenessError(err: unknown): err is SessionLivenessError {
+  if (err instanceof SessionLivenessError) return true
+  if (!err || typeof err !== 'object') return false
+  const candidate = err as { name?: unknown; code?: unknown; verdict?: unknown }
+  const verdict = candidate.verdict as { status?: unknown; reason?: unknown } | null | undefined
+  return (
+    candidate.name === 'SessionLivenessError' &&
+    (candidate.code === 'SESSION_DEAD' ||
+      candidate.code === 'SESSION_BLOCKED' ||
+      candidate.code === 'SESSION_INCONCLUSIVE') &&
+    typeof verdict?.status === 'string' &&
+    typeof verdict.reason === 'string'
+  )
+}
+
 /** Fresh typed refusal (same verdict/code/evidence) carrying the redacted operator-facing message. */
 export function sessionLivenessRefusalError(
   err: SessionLivenessError,
   redactMessage: (message: string) => string,
 ): SessionLivenessError {
-  const refusal = new SessionLivenessError(err.verdict, err.evidence)
-  refusal.message = redactMessage(describeSessionLivenessRefusal(err))
+  const refusal = new SessionLivenessError(err.verdict, err.evidence ?? null)
+  refusal.message = redactMessage(describeSessionLivenessRefusal(refusal))
   return refusal
+}
+
+/**
+ * The ONE operator-facing error for a failed persona sign-in check: a liveness refusal keeps its typed code/verdict
+ * and gets the actionable {@link describeSessionLivenessRefusal} text; anything else keeps its (redacted) message.
+ */
+export function personaSignInFailureError(
+  err: unknown,
+  redactMessage: (message: string) => string,
+): Error {
+  if (isSessionLivenessError(err)) return sessionLivenessRefusalError(err, redactMessage)
+  return new Error(redactMessage(err instanceof Error ? err.message : String(err)))
 }

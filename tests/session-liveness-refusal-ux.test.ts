@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { assertBrowserSessionLive } from '../src/server/boundary/auth/browser-session-auth-document.ts'
+import type {
+  BrowserSessionChromiumLaunchOptions,
+  PlaywrightBrowserLike,
+  PlaywrightStorageState,
+} from '../src/server/boundary/auth/browser-session-auth.ts'
 import {
   describeSessionLivenessRefusal,
+  personaSignInFailureError,
   sessionLivenessRefusalError,
 } from '../src/server/boundary/auth/session-liveness-refusal.ts'
-import { SessionLivenessError } from '../src/server/boundary/auth/session-liveness.ts'
+import {
+  fingerprintLoginShell,
+  SessionLivenessError,
+} from '../src/server/boundary/auth/session-liveness.ts'
+import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 
 const APP = 'https://app.example.test'
 const IDP_SIGN_IN = 'https://accounts.example.test/sign-in'
@@ -135,4 +145,163 @@ test('formatted refusal never leaks header, cookie, token, or query fixtures and
       assert.ok(!message.includes(secret), `${secret} leaked into ${message}`)
     }
   }
+})
+
+const AUTHED_HTML =
+  '<html><body><nav>Projects <a href="/logout">Log out</a></nav><main>Dashboard</main></body></html>'
+const LOGIN_SHELL_HTML =
+  '<html><body><h1>Sign in</h1><form><input type="email"><input type="password"><button>Log in</button></form></body></html>'
+const STATE: PlaywrightStorageState = {
+  cookies: [
+    {
+      name: 'sid',
+      value: COOKIE,
+      domain: 'app.example.test',
+      path: '/',
+      expires: -1,
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Lax',
+    },
+  ],
+  origins: [],
+}
+
+interface PostLivenessNavigation {
+  url: string
+  /** `true` = a new main-frame document (redirect/reload); `false` = same-document history update. */
+  newDocument: boolean
+}
+
+/** Live 2xx verify document; `afterLiveness` fires once liveness passed (while the refresher reads storage). */
+function browserWithPostLivenessNavigation(afterLiveness: PostLivenessNavigation) {
+  return async (_opts: BrowserSessionChromiumLaunchOptions): Promise<PlaywrightBrowserLike> => ({
+    async newContext() {
+      const listeners = new Map<string, (value: unknown) => void>()
+      const frame = {}
+      let currentUrl = ''
+      const document = (url: string, status = 200) => ({
+        url: () => url,
+        status: () => status,
+        headers: () => ({ 'content-type': 'text/html' }),
+        text: async () => AUTHED_HTML,
+        request: () => ({
+          isNavigationRequest: () => true,
+          frame: () => frame,
+          method: () => 'GET',
+        }),
+      })
+      const page = {
+        async goto() {
+          currentUrl = `${APP}${VERIFY_PATH}`
+          const response = document(currentUrl)
+          listeners.get('response')?.(response)
+          return response
+        },
+        async waitForLoadState() {},
+        async waitForTimeout() {},
+        url: () => currentUrl,
+        mainFrame: () => frame,
+        async content() {
+          return AUTHED_HTML
+        },
+        on(event: string, fn: (value: unknown) => void) {
+          listeners.set(event, fn)
+        },
+        async close() {},
+      }
+      return {
+        async newPage() {
+          return page
+        },
+        async addInitScript() {},
+        async route() {},
+        async routeWebSocket() {},
+        async storageState() {
+          currentUrl = afterLiveness.url
+          if (afterLiveness.newDocument) listeners.get('response')?.(document(afterLiveness.url))
+          listeners.get('framenavigated')?.(frame)
+          return STATE
+        },
+        async close() {},
+      }
+    },
+    async close() {},
+  })
+}
+
+const refreshWith = (afterLiveness: PostLivenessNavigation) =>
+  refreshBrowserSessionForTest({
+    storageState: STATE,
+    targetOrigin: APP,
+    originAllowlist: [APP],
+    verifyPath: VERIFY_PATH,
+    livenessCalibration: {
+      url: `${APP}${VERIFY_PATH}`,
+      bodySource: 'response',
+      expectedStatus: 200,
+      anonymousStatus: 200,
+      authenticatedBodyFp: fingerprintLoginShell(AUTHED_HTML)!,
+      loginShellFp: fingerprintLoginShell(LOGIN_SHELL_HTML)!,
+    },
+    settleMs: 200,
+    launchBrowser: browserWithPostLivenessNavigation(afterLiveness),
+    resolveHost: async () => ['93.184.216.34'],
+  })
+
+test('post-liveness same-origin same-pathname replaceState (query/hash update) keeps the verified refresh', async () => {
+  for (const url of [`${APP}${VERIFY_PATH}?__sync=${TICKET}`, `${APP}${VERIFY_PATH}#tab`]) {
+    const refreshed = await refreshWith({ url, newDocument: false })
+    assert.equal(refreshed.cookiesCount, 1, url)
+  }
+})
+
+test('post-liveness route or origin change still refuses with sanitized landing evidence', async () => {
+  const cases: Array<[PostLivenessNavigation, string, number | null]> = [
+    [{ url: `${APP}/sign-in?redirect_url=${TICKET}`, newDocument: false }, `${APP}/sign-in`, null],
+    [{ url: `${IDP_SIGN_IN}?token=${TOKEN}`, newDocument: true }, IDP_SIGN_IN, 200],
+    // A new document on the same path was never liveness-checked: still refused.
+    [{ url: `${APP}${VERIFY_PATH}`, newDocument: true }, `${APP}${VERIFY_PATH}`, 200],
+  ]
+  for (const [navigation, landing, httpStatus] of cases) {
+    await assert.rejects(refreshWith(navigation), (err: unknown) => {
+      assert.ok(err instanceof SessionLivenessError, String(err))
+      assert.equal(err.code, 'SESSION_INCONCLUSIVE')
+      assert.equal(err.evidence?.landingOriginPath, landing)
+      assert.equal(err.evidence?.httpStatus, httpStatus)
+      const evidence = JSON.stringify(err.evidence)
+      for (const secret of [TICKET, TOKEN, '?']) assert.ok(!evidence.includes(secret), evidence)
+      return true
+    })
+  }
+})
+
+test('Verify-all formatting turns a refresher refusal into the actionable message with landing and status', async () => {
+  const thrown = await refreshWith({
+    url: `${IDP_SIGN_IN}?token=${TOKEN}`,
+    newDocument: true,
+  }).then(
+    () => assert.fail('expected refusal'),
+    (err: unknown) => err,
+  )
+  const scrub = (message: string) => message.replaceAll(COOKIE, '[redacted]')
+  for (const err of [thrown, { ...(thrown as object), name: 'SessionLivenessError' }]) {
+    const formatted = personaSignInFailureError(err, scrub)
+    assert.ok(formatted instanceof SessionLivenessError)
+    assert.equal(formatted.code, 'SESSION_INCONCLUSIVE')
+    assert.match(
+      formatted.message,
+      /Verify page landed on https:\/\/accounts\.example\.test\/sign-in \(HTTP 200\)/,
+    )
+    assert.ok(!formatted.message.includes('Browser session refresh refused'), formatted.message)
+    assert.ok(!formatted.message.includes(TOKEN), formatted.message)
+  }
+  const bare = personaSignInFailureError(
+    new SessionLivenessError({ status: 'inconclusive', reason: 'unexpected_status' }),
+    scrub,
+  )
+  assert.match(bare.message, /navigation was unstable during settle/)
+  const other = personaSignInFailureError(new Error(`login failed for ${COOKIE}`), scrub)
+  assert.ok(!(other instanceof SessionLivenessError))
+  assert.equal(other.message, 'login failed for [redacted]')
 })

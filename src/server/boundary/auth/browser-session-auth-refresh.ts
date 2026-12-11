@@ -57,6 +57,24 @@ import {
   mainFrameNavigationResponse,
   type BrowserDocumentResponse,
 } from './browser-session-auth-document.ts'
+import { sanitizedOriginPath, sessionLivenessEvidence } from './session-liveness-refusal.ts'
+
+/** Both URLs are http(s) with the same `origin + pathname` (query and fragment ignored). */
+function sameOriginPath(a: string, b: string): boolean {
+  const left = sanitizedOriginPath(a)
+  return left !== null && left === sanitizedOriginPath(b)
+}
+
+/** Status of the main-frame document only when its response URL is the settled page URL (fragment ignored). */
+function boundDocumentStatus(document: unknown, settledUrl: string): number | undefined {
+  const response = document as { url?(): string; status?(): number } | null | undefined
+  const responseUrl = response?.url?.()
+  if (!responseUrl || !URL.canParse(responseUrl) || !URL.canParse(settledUrl)) return undefined
+  const [bound, settled] = [new URL(responseUrl), new URL(settledUrl)]
+  bound.hash = ''
+  settled.hash = ''
+  return bound.href === settled.href ? response?.status?.() : undefined
+}
 
 /** Facade-owned strict egress/scope guards and tunables the unattended refresher routes through. */
 export interface BrowserSessionRefreshHost {
@@ -244,10 +262,9 @@ export async function refreshBrowserSessionWith(
     })
     const verifyEpoch = navigationEpoch
     const landedUrl = page.url()
+    const isSameDocument = () => !tracksDocuments || latestDocument === navResponse
     const isNavigationCurrent = () =>
-      navigationEpoch === verifyEpoch &&
-      verifyPage.url() === landedUrl &&
-      (!tracksDocuments || latestDocument === navResponse)
+      navigationEpoch === verifyEpoch && verifyPage.url() === landedUrl && isSameDocument()
     throwIfRefreshAborted(signal, 'during navigation')
 
     // Wait briefly for networkidle + client-side JS SDK background token refresh (e.g. Clerk/Auth0/Supabase/NextAuth).
@@ -278,8 +295,23 @@ export async function refreshBrowserSessionWith(
 
     const rawFreshState = await context.storageState()
     throwIfRefreshAborted(signal, 'while reading storage state')
-    if (!isNavigationCurrent()) {
-      throw new SessionLivenessError({ status: 'inconclusive', reason: 'unexpected_status' })
+    // A post-liveness same-document history update on the verified origin + pathname (an SDK stripping handshake
+    // query params via `replaceState`) keeps the verified document; any new document or route change refuses.
+    // Without main-frame document tracking the same document cannot be attested, so only an unchanged URL passes.
+    const settledUrl = verifyPage.url()
+    const sameDocumentHistoryUpdate =
+      tracksDocuments && isSameDocument() && sameOriginPath(settledUrl, landedUrl)
+    if (!isNavigationCurrent() && !sameDocumentHistoryUpdate) {
+      throw new SessionLivenessError(
+        { status: 'inconclusive', reason: 'unexpected_status' },
+        sessionLivenessEvidence({
+          status: boundDocumentStatus(latestDocument ?? navResponse, settledUrl),
+          finalUrl: settledUrl,
+          verifyPath,
+          requestOrigin: targetUrl.origin,
+          loginUrl: options.loginUrl,
+        }),
+      )
     }
     const normalizedFreshState = normalizePlaywrightStorageState(rawFreshState)
     const { storageState: freshStorageState } = filterStorageStateForRefresh(normalizedFreshState, {
