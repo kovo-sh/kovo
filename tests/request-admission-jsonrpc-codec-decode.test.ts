@@ -1,12 +1,13 @@
 /**
- * JSON-RPC admission decodes through the shared protocol codec and judges destructive escalation on whole identifier
- * tokens only.
+ * JSON-RPC admission decodes through the shared protocol codec and judges destructive escalation only through the
+ * shared `hasDestructiveActionToken` predicate (no admission-local verb scan).
  *
  * Defensive QA framing: case- or delimiter-segmented destructive verbs (`delete_account`, `deleteAccount`,
- * `wallet.transfer`) classify as `jsonrpc_destructive` with the `high` host approval floor. Unsegmented names are never
- * substring-scanned for verbs: `deleteaccount` and read-style twins (`evaluation`, `executionstatus`, `closestpeer`)
- * all stay plain state-changing `jsonrpc_mutation` for the approval judge to reason about. Undecodable envelopes (mixed
- * batch, invalid method, batch beyond the codec's decoded calls) fail closed as malformed. Pure, in-process.
+ * `wallet.transfer`) classify as `jsonrpc_destructive` with the `high` host approval floor. Single-case segments have
+ * no word boundaries, so the shared predicate fails closed on a leading verb stem (`deleteaccount`, `evaluation`,
+ * `executionstatus`, `closestpeer`). Mixed-case clean twins (`ui.dropdownOptions`, `undeleteDraft`) stay plain
+ * `jsonrpc_mutation`. Undecodable envelopes (mixed batch, invalid method, batch beyond the codec's decoded calls) fail
+ * closed as malformed. Pure, in-process.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -57,13 +58,18 @@ function admit(method: string) {
   return { kind: cls.kind, floor, leaseWithKind, leaseBodyOnly }
 }
 
-describe('segmented destructive verbs escalate', () => {
+describe('destructive verbs escalate via the shared predicate', () => {
   for (const m of [
     'delete_account',
     'deleteAccount',
     'wallet.transfer',
     'rpc_REVOKE_TOKEN',
     'HTTPDelete',
+    // Single-case segments: the shared predicate fails closed on a leading verb stem.
+    'deleteaccount',
+    'evaluation',
+    'executionstatus',
+    'closestpeer',
   ]) {
     test(`${m}: jsonrpc_destructive, high floor, lease-ineligible`, () => {
       const r = admit(m)
@@ -75,17 +81,8 @@ describe('segmented destructive verbs escalate', () => {
   }
 })
 
-describe('unsegmented and clean names stay plain mutations (no substring verb scan)', () => {
-  for (const m of [
-    'getblockcount',
-    'ui.dropdownOptions',
-    'undeleteDraft',
-    'eth_getBalance',
-    'evaluation',
-    'executionstatus',
-    'closestpeer',
-    'deleteaccount',
-  ]) {
+describe('clean names stay plain mutations', () => {
+  for (const m of ['getblockcount', 'ui.dropdownOptions', 'undeleteDraft', 'eth_getBalance']) {
     test(`${m}: jsonrpc_mutation, medium floor`, () => {
       const r = admit(m)
       assert.equal(r.kind, 'jsonrpc_mutation', `${m} classified ${r.kind}`)

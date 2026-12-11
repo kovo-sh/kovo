@@ -92,8 +92,7 @@ export function inspectJsonRpcPayloadWith(
     isJsonRpc: true,
     malformed: false,
     methods,
-    // Whole identifier tokens only (shared verb predicate): an unsegmented name (`deleteaccount`) is never substring-
-    // scanned for verbs; it stays a state-changing mutation for the approval judge to reason about.
+    // Shared verb predicate is the only destructive judge (no admission-local scan); it owns segmentation policy.
     hasDestructiveMethod: methods.some(hasDestructiveActionToken),
     // Fail-closed: the codec never decodes a body-carried procedure as a read.
     hasMutationMethod: !decoded.isReadOperation,
