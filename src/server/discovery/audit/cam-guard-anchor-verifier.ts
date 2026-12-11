@@ -6,7 +6,8 @@
  *   - TS / JS: the TypeScript AST of the exported handler, router registration (`router.post(path, ...mw, fn)`) or
  *     tRPC router procedure (`x: adminProcedure.mutation(...)`) enclosing the anchor line. A guard is an `if` whose
  *     branch DOMINATES a live deny exit and compares a principal value against role constants, or a decorator /
- *     statement-position call / router middleware / procedure-builder root that RESOLVES to a body holding such a check
+ *     statement-position call / router middleware / named terminal handler (the operation's own chain only) /
+ *     procedure-builder root that RESOLVES to a body holding such a check
  *     (role arguments bind to that body's parameters): a same-file definition, or an import binding (named, default,
  *     CommonJS `require`, namespace member) the shared `import-graph.ts` binder walks to an indexed in-repo source file
  *     the run's shared `ImportGraph` resolves (`tsGuardImporter`, depth-bounded, cycle-safe). A guard's name never confers a role:
@@ -157,6 +158,11 @@ interface Handler {
   readonly decs: readonly ts.Decorator[]
   /** Router middleware arguments and tRPC procedure-builder roots guarding the handler. */
   readonly gates: readonly ts.Expression[]
+  /**
+   * A router registration's NAMED terminal handler (`router.post(path, ...mw, updateUser)`): the last hop of the
+   * operation's own `route -> middleware -> handler` chain, resolved to its module-local or imported definition.
+   */
+  readonly terminal: ts.Identifier | null
   /** Route-template parameter names of a router registration (`/x/:id` -> `id`): request entity-ID selectors. */
   readonly routeParams: ReadonlySet<string>
   readonly span: number
@@ -191,6 +197,7 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
     decs: readonly ts.Decorator[],
     gates: readonly ts.Expression[] = [],
     routeParams: ReadonlySet<string> = new Set(),
+    terminal: ts.Identifier | null = null,
   ) => {
     const start = Math.min(
       lineOf(sf, node.getStart(sf)),
@@ -198,7 +205,7 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
     )
     const end = lineOf(sf, node.getEnd())
     if (targetLine >= start && targetLine <= end)
-      out.push({ symbol, node, decs, gates, routeParams, span: end - start })
+      out.push({ symbol, node, decs, gates, routeParams, terminal, span: end - start })
   }
   const addRouterProcedures = (owner: string, init: ts.CallExpression) => {
     for (const arg of init.arguments)
@@ -238,7 +245,7 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
           ])
     } else if (ts.isExpressionStatement(st) && ts.isCallExpression(st.expression)) {
       // Router registration: `router.post('/path', ...middleware, handler)` (the handler is the last arg: an inline
-      // function or a named handler; a named handler's own body is not scanned here, only the middleware gates).
+      // function scanned in place, or a named handler resolved along the operation's own chain as its `terminal`).
       const call = st.expression,
         args = call.arguments,
         last = args[args.length - 1]
@@ -253,6 +260,7 @@ function findHandlerAt(sf: ts.SourceFile, targetLine: number): Handler | null {
         [],
         args.slice(route ? 1 : 0, -1),
         routeParams,
+        ts.isIdentifier(last) ? last : null,
       )
     }
   }
@@ -413,6 +421,14 @@ function findRoleGuardHits(sf: ts.SourceFile, h: Handler, importer: TsGuardImpor
       })
     } else if (ts.isCallExpression(g)) push(g, () => callRoles(g, top))
   }
+  // The named terminal handler's own body (module-local, else its imported definition): only the probed operation's
+  // chain is followed, and a handler with no live deny exit contributes nothing (no role, no vacuous miss).
+  const terminal = h.terminal
+  if (terminal)
+    push(terminal, () => {
+      const def = ra.resolve(terminal)
+      return def && hasAnyDenyExit(def.node) ? definitionRoles(def, [], top, ra) : []
+    })
   const visit = (n: ts.Node): void => {
     if (ts.isIfStatement(n)) {
       if (isFalsy(n.expression)) {

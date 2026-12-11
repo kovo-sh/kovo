@@ -73,6 +73,7 @@ export interface KisRejectTuple {
 export const REASON_REMEDIATION_HINTS: Readonly<Record<string, CounterfactualEdit>> = Object.freeze({
   tenant_missing: 'backfillTenantRef', invalid_tenant_attribution: 'backfillTenantRef', invalid_actor_attribution: 'backfillTenantRef',
   missing_target_tenant_binding: 'backfillTenantRef', seed_principal_mismatch: 'backfillTenantRef',
+  canary_tenant_unbound: 'backfillTenantRef', order_violation: 'freshPass2Canary', // tenancy_handle_squat
   anon_target_mismatch: 'stripEnvelopeHeaders',
   victim_setup_exchange_id_mismatch: 'freshPass2Canary', victim_mint_unbound: 'freshPass2Canary', victim_mint_exchange_missing: 'freshPass2Canary',
   missing_victim_setup_exchange: 'freshPass2Canary', seq_order: 'freshPass2Canary', seed_lacks_canary: 'freshPass2Canary',

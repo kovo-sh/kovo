@@ -71,16 +71,16 @@ const exceptions = (prompt: string): string[] =>
   prompt.split('\n').filter(line => line.startsWith('Unavailable this run '))
 
 describe('Run facts: oracle exceptions follow the attested tenant topology', () => {
-  test('one attested tenant marks only cross_tenant_write unavailable', () => {
+  test('one attested tenant marks only the cross-tenant mutation routes unavailable', () => {
     const prompt = render([ANON, persona('owner', 't1'), persona('member', 't1')])
     assert.deepEqual(exceptions(prompt), [
-      'Unavailable this run (personas attest 1 tenant): cross_tenant_write',
+      'Unavailable this run (personas attest 1 tenant): cross_tenant_write, tenancy_handle_squat',
     ])
   })
 
   test('anonymous-only runs mark cross-tenant mutation unavailable', () => {
     assert.deepEqual(exceptions(render([ANON])), [
-      'Unavailable this run (personas attest 0 tenants): cross_tenant_write',
+      'Unavailable this run (personas attest 0 tenants): cross_tenant_write, tenancy_handle_squat',
     ])
   })
 

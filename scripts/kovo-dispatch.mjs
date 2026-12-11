@@ -172,7 +172,7 @@ export const USAGE = `Usage:
       [--append-window-sec <n>]   (prints run_id=<id>; --append accepted for n s, default ${APPEND_WINDOW_SEC}, 0 = off)
   node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
       --mode ...] [--lease <globs>] [--depends-on <ids>] | --dag <extra.json>) [--no-auto-chain] [--dry-run]
-      [${ALLOW_PROACTIVE_CYBER_FLAG}] [--repo <dir>]
+      [${ALLOW_PROACTIVE_CYBER_FLAG}] [--repo <dir>] [--any-room]   (latest = newest live run of this repo + room)
 
 One declarative Claude Code dispatcher for the compute pool (local + the headless workers). Every job (a
 single job too) is placed by scripts/pool-scheduler.mjs on the node with the most headroom and runs

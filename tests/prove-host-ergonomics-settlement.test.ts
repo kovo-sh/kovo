@@ -376,7 +376,7 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
     assert.equal(adopt('/data/0/id'), 'obj-9')
   })
 
-  it('a script kovo.bind({ guardAnchor }) reaches the real host settlement (no repo => fails closed)', async () => {
+  it('a script kovo.bind({ guardAnchor }) reaches the real host settlement (no repo => advisory, falls through)', async () => {
     const out = await stubHost(new Map()).runProofScript({
       oracle: 'intra_tenant_rbac',
       script: `
@@ -385,7 +385,7 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
         kovo.bind({ control: c, guardAnchor: 'src/routes/teams.ts:4' })`,
     })
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'invalid_whitebox_guard_premise', JSON.stringify(out))
+    assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
     assert.equal(out.failedStage, 'guard_anchor_unavailable', JSON.stringify(out))
   })
 })

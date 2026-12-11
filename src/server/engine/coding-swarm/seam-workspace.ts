@@ -16,6 +16,11 @@
  *                        release for the run-file viewer (the orphan sweep owns retention); without one (or when DooD
  *                        cannot mount it: `workspace.run_scratch_unmountable`) it is ephemeral and removed on release.
  *
+ * Each sticky container also gets the builtin sandbox relay (`builtin-sandbox-relay.ts`): a `/kovo-scratch` Unix socket
+ * plus `kovo-run` / `kovo-board` shims first on the container `PATH`, opened with the first lease and closed on
+ * release; every (re)opened lease rotates its capability token. A relay that cannot open is counted
+ * (`workspace.relay_unavailable.<code>`) and the shell runs on the image `PATH` alone.
+ *
  * Every workspace still open when the bridge closes is released by `dispose()` (deterministic, idempotent); the shared
  * plane is prepared on the first `openWorkspace` and cleaned up by `dispose()` after every workspace released.
  */
@@ -39,6 +44,11 @@ import {
   WORKER_SCRATCH_MOUNT_TARGET,
   WORKER_SHARED_MOUNT_TARGET,
 } from '../../runtime/sandbox/worker-backend-mounts.ts'
+import {
+  type BuiltinSandboxRelay,
+  openBuiltinSandboxRelay,
+  refuseInContainerBuiltin,
+} from './builtin-sandbox-relay.ts'
 import { KOVO_SDK_DOCS } from './kovo-run-render.ts'
 import { writeSharedPlaneReadme } from './shared-plane-readme.ts'
 import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
@@ -184,6 +194,37 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     const mounts: WorkerShellMounts = { scratchDir: scratch.scratchDir, sharedDir: plane.hostDir }
     let lease: Promise<SeamSandboxLease> | null = null
     let released: Promise<void> | null = null
+    let relay: Promise<BuiltinSandboxRelay | null> | null = null
+    // Never (re)opened once released: `closeRelay` owns the one relay this workspace ever opened.
+    const relayOf = (): Promise<BuiltinSandboxRelay | null> =>
+      released
+        ? Promise.resolve(null)
+        : (relay ??= openBuiltinSandboxRelay({
+            scratchDir: scratch.scratchDir,
+            mountedAt: WORKER_SCRATCH_MOUNT_TARGET,
+            dispatch: refuseInContainerBuiltin,
+            bump,
+          }).catch((err: unknown) => {
+            const code = (err as { code?: unknown } | null)?.code
+            bump(`workspace.relay_unavailable.${typeof code === 'string' ? code : 'error'}`)
+            return null
+          }))
+    // A (re)opened sticky container gets a fresh relay token before its first command runs.
+    const openLease = async (): Promise<SeamSandboxLease> => {
+      const [held, r] = await Promise.all([pool.acquire(laneSignal, mounts), relayOf()])
+      try {
+        r?.rotateToken()
+      } catch {
+        // Never leaks the acquired lease: the shims then fail with an explicit token refusal (exit 126).
+        bump('workspace.relay.token_rotate_failed')
+      }
+      return held
+    }
+    const closeRelay = async (): Promise<void> => {
+      const held = relay
+      relay = null
+      await (await held)?.close()
+    }
     const dropLease = async (broken: boolean): Promise<void> => {
       const held = lease
       lease = null
@@ -219,7 +260,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
           bump('workspace.shell_exec.calls')
           if (!lease) {
             bump('workspace.container_opened')
-            lease = pool.acquire(laneSignal, mounts)
+            lease = openLease()
           }
           let held: SeamSandboxLease
           try {
@@ -230,7 +271,10 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
             bump('workspace.lease_open_failed')
             throw err
           }
-          const out = await execOnLease(held, req, laneSignal, bump)
+          const shellPath = (await relayOf())?.shellPath
+          const env =
+            shellPath && req.env?.PATH === undefined ? { ...req.env, PATH: shellPath } : req.env
+          const out = await execOnLease(held, { ...req, env }, laneSignal, bump)
           // A broken sticky container is replaced on the next command; the scratch (and its files) survive.
           if (out.broken || out.err) await dropLease(true)
           if (out.res) return out.res
@@ -240,6 +284,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       release() {
         released ??= openScratchForHost()
           .then(broken => dropLease(broken))
+          .then(closeRelay)
           .finally(() => {
             open.delete(workspace)
             try {

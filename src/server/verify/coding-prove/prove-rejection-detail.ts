@@ -15,9 +15,13 @@
  *   - a `file_boundary` stage reject: every registry arm's method, masked path and status (non-2xx with a masked,
  *     `redact()`ed body snippet), so an arm-method mismatch or a non-2xx variant is read off one line;
  *   - a `control_legitimacy` stage reject: every recorded denied-control arm's status and route parity with the probe;
- *   - an `oob_custody` stage reject: which round exchanges carried a minted handle and the host OOB binding recipe.
- * Request headers (credentials) are never read. Each line is clipped by the diagnostic renderer's console line budget.
+ *   - an `oob_custody` stage reject: which round exchanges carried a minted handle and the host OOB binding recipe;
+ *   - any reject whose direct probe was denied (`401` / `403` / `404`): a reflection-safe host canary sweep over the run
+ *     fact log (`canary_seen_in=<exchangeId> #step METHOD masked-path`, see {@link canarySweepLines}).
+ * Request headers (credentials) are never rendered; the canary sweep only tests them for canary containment. Each line
+ * is clipped by the diagnostic renderer's console line budget.
  */
+import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { buildOracleFactGraph, oracleFactId } from '../../kernel/oracles/tenancy-visibility.ts'
 import { redact } from '../../redact.ts'
 import { GUARD_ANCHOR_STAGE_PREFIX } from '../leads/reject-lattice.ts'
@@ -27,6 +31,7 @@ import {
   type ProveSettlementKind,
   ROUTE_ORACLE_SPECS,
 } from './oracle-spec-registry.ts'
+import { findHandleSpans } from './prove-handle-subst.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { runWideGrantIdsOf } from './prove-next-move.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
@@ -325,8 +330,132 @@ function nearestVerifiedGuardLines(
   ]
 }
 
-/** The rejecting round's secret-free detail lines (empty when the reject carries no setup-level detail). */
-export function proveRejectionDetailOf(input: ProveRejectionDetailInput): readonly string[] {
+/** Direct-probe denials that make a sibling route's cross-tenant read worth surfacing (unauthorized / forbidden / hidden). */
+const DENIED_PROBE_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
+
+/**
+ * The plaintext each opaque `__KOVO_MINT_*__` handle of `raw` (script text) resolved to in `resolved` (the wire text the
+ * host substituted): the literal text around every handle must match byte-for-byte, so a misaligned carrier (or two
+ * adjacent handles with no literal between them) yields no further plaintexts (fail closed: no sweep for that carrier).
+ */
+function resolvedMintPlaintextsOf(
+  raw: string | undefined,
+  resolved: string | undefined,
+): ReadonlyMap<string, string> {
+  const out = new Map<string, string>()
+  if (raw === undefined || resolved === undefined) return out
+  const spans = findHandleSpans(raw)
+  let rawAt = 0
+  let resAt = 0
+  for (const [i, span] of spans.entries()) {
+    const lead = raw.slice(rawAt, span.start)
+    if (!resolved.startsWith(lead, resAt)) return out
+    resAt += lead.length
+    const next = spans[i + 1]
+    const trail = raw.slice(span.end, next ? next.start : raw.length)
+    if (next && trail.length === 0) return out
+    const end = next ? resolved.indexOf(trail, resAt) : resolved.length - trail.length
+    if (end <= resAt || (!next && !resolved.endsWith(trail))) return out
+    out.set(span.handle, resolved.slice(resAt, end))
+    rawAt = span.end
+    resAt = end
+  }
+  return out
+}
+
+/**
+ * Host-minted canary plaintexts a cross-tenant owner (principal_b: another persona in another named tenant than the
+ * prober, its send accepted 2xx) carried in this round: a self-substituting formatted mint is its own `usedHandles`
+ * entry; an opaque handle resolves by aligning the script text with the wire text (URL and body). Token-shaped only, so
+ * a short value can never match an unrelated response byte run.
+ */
+function ownerCanariesOf(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+): ReadonlyMap<string, string> {
+  const owners = new Map<string, string>()
+  for (const ex of exchanges) {
+    const crossTenant = ex.actorTenant !== null && ex.actorTenant !== probe.actorTenant
+    if (ex === probe || ex.actorPersona === probe.actorPersona || !crossTenant) continue
+    if (!isHttp2xx(ex.status) || ex.usedHandles.length === 0) continue
+    const used = new Set(ex.usedHandles)
+    const resolvedUrl = ex.rawRequestUrl.startsWith('/')
+      ? ex.pathAndQuery
+      : `${ex.origin}${ex.pathAndQuery}`
+    const resolved = new Map([
+      ...resolvedMintPlaintextsOf(ex.rawRequestUrl, resolvedUrl),
+      ...resolvedMintPlaintextsOf(ex.rawRequestBody, ex.requestBody),
+    ])
+    for (const handle of used) {
+      const plaintext = findHandleSpans(handle).length === 0 ? handle : resolved.get(handle)
+      if (plaintext !== undefined && tokenShapeOf(plaintext) !== null && !owners.has(plaintext)) {
+        owners.set(plaintext, ex.actorPersona)
+      }
+    }
+  }
+  return owners
+}
+
+/** Whether `text` holds the canary verbatim or percent-encoded (a form / query carrier encodes an email's `@`). */
+const holdsCanary = (text: string | null | undefined, canary: string): boolean =>
+  typeof text === 'string' && (text.includes(canary) || text.includes(encodeURIComponent(canary)))
+
+/** The exchange's own request carried the canary (path, query, body or any header value): a response echo is reflection. */
+const requestCarried = (fact: Readonly<HostExchangeFact>, canary: string): boolean =>
+  holdsCanary(fact.pathAndQuery, canary) ||
+  holdsCanary(fact.rawRequestBody, canary) ||
+  Object.values(fact.requestHeaders).some(v => holdsCanary(v, canary))
+
+const responseCarried = (fact: Readonly<HostExchangeFact>, canary: string): boolean =>
+  holdsCanary(fact.rawResponseBody, canary) ||
+  Object.values(fact.responseHeaders).some(v => holdsCanary(v, canary))
+
+/**
+ * M7a reflection-safe host canary sweep. On a reject whose direct probe was denied (`401` / `403` / `404`), scan the
+ * run fact log for prober (principal_a) exchanges whose RESPONSE carried a canary the cross-tenant owner (principal_b)
+ * sent this round, strictly excluding every exchange whose own request carried that canary (an echo of the prober's
+ * own input is reflection, never a cross-tenant read, and surfacing it would coach a reflection loop). Each hit renders
+ * as `canary_seen_in=<exchangeId> #step METHOD masked-path -> status` (`#step` the round step, else `#run-seq:<seq>`
+ * for a run-wide fact); the canary itself renders only as its `<class:length>` shape. One line per canary.
+ */
+function canarySweepLines(
+  exchanges: readonly RecordedProveExchange[],
+  evidence: ProveEvidenceBinding,
+): string[] {
+  const probe = probeExchangeOf(exchanges)
+  const factLog = evidenceFactLog(evidence)
+  if (!probe || !factLog || !DENIED_PROBE_STATUSES.has(probe.status)) return []
+  const canaries = ownerCanariesOf(exchanges, probe)
+  if (canaries.size === 0) return []
+  const stepOf = new Map(exchanges.map((ex, i) => [ex.exchangeId, i + 1]))
+  const facts = factLog.orderedExchanges().filter(f => f.actor === probe.actorPersona)
+  return [...canaries].flatMap(([canary, owner]) => {
+    let reflections = 0
+    const seen: string[] = []
+    for (const fact of facts) {
+      if (!responseCarried(fact, canary)) continue
+      if (requestCarried(fact, canary)) {
+        reflections += 1
+        continue
+      }
+      const step = stepOf.get(fact.exchangeId)
+      const path = maskedPathOf(fact.pathAndQuery.split('?', 1)[0]!)
+      seen.push(
+        `canary_seen_in=${fact.exchangeId} ${step !== undefined ? `#${step}` : `#run-seq:${fact.seq}`} ` +
+          `${fact.method} ${path} -> ${fact.status ?? 'no-status'}`,
+      )
+    }
+    if (seen.length === 0) return []
+    const excluded = reflections > 0 ? ` (${reflections} reflection exchange(s) excluded)` : ''
+    return [
+      `canary sweep: probe ${probe.actorPersona} denied ${probe.status}, yet ${owner}'s canary ` +
+        `${tokenShapeOf(canary)} reached ${probe.actorPersona} un-requested: ${seen.join('; ')}${excluded}`,
+    ]
+  })
+}
+
+/** The setup-level detail lines keyed by the reject's code / failed stage. */
+function stageDetailLines(input: ProveRejectionDetailInput): readonly string[] {
   const { result, exchanges } = input
   if (result.reasonCode === GRANT_CONTAMINATION_CODE) {
     return grantContaminationLines(result, exchanges, input.evidence)
@@ -345,4 +474,9 @@ export function proveRejectionDetailOf(input: ProveRejectionDetailInput): readon
     default:
       return []
   }
+}
+
+/** The rejecting round's secret-free detail lines (empty when the reject carries no setup-level detail). */
+export function proveRejectionDetailOf(input: ProveRejectionDetailInput): readonly string[] {
+  return [...stageDetailLines(input), ...canarySweepLines(input.exchanges, input.evidence)]
 }

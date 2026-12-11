@@ -42,6 +42,10 @@ from LLM discovery before spending live tokens or editing production code.
   and `cve-distilled-v1` micro-app pairs (keeping distilled pairs strictly off
   scored benchmarks and frozen blind exam targets), and then prove through Gate
   0 above and Gate 1.
+- **Triage escalation (kernel severity floor):** in `CENSUS.md` and judge triage
+  packs, escalate only Critical or High (and clean structural Medium)
+  verification gaps as kernel-oracle requests; track Low and Informational gaps
+  separately and do not file kernel feature requests for them.
 
 ### Gate 1 — Unassisted Paired Sweep (Production North Star)
 

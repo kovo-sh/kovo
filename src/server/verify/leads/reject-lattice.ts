@@ -307,6 +307,10 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   redirect_round_exchange_outside_arms: F,
   redirect_canary_scan_budget_exceeded: F,
   redirect_control_before_variant: F,
+  // OPEN-REDIRECT-CSRF-POST-FP: an unsafe-method variant carrying an anti-forgery header or a session, or one no HTML
+  // form can submit (non-POST, non-form body, custom header), is a self-redirect; resendable as a credential-free form POST.
+  redirect_unsafe_method_csrf_protected: F,
+  redirect_unsafe_method_not_form_deliverable: F,
 })
 
 /** Host (non-kernel) stage codes -> class; any `preflight_*` code is glue as well. Every key here and in

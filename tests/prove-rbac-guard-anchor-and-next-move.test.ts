@@ -1,8 +1,9 @@
 /**
  * Rung-1 (<5s, `$0`, no network) pins for two prove-diagnostic lattice seams:
- *   - every host guard-anchor binding rejection (an open-ended verifier `reason` suffix, a missing source mount, a
- *     CLI / `kovo.bind` anchor conflict) settles under the lattice-registered `invalid_whitebox_guard_premise`
- *     (`premise_gap`), never the unknown-code `refuted` fallback; the dynamic reason rides `failedStage` + the hint;
+ *   - a host guard-anchor verification miss (an open-ended verifier `reason` suffix, a missing source mount) is
+ *     advisory: the round falls through to the kernel and the `guard_anchor_<reason>` stage rides `failedStage` + the
+ *     hint; a CLI / `kovo.bind` anchor conflict still aborts under `invalid_whitebox_guard_premise`; every code is a
+ *     lattice-registered `premise_gap`, never the unknown-code `refuted` fallback;
  *   - `intervening_share_or_grant` (a share/grant reached the attacker in the window) yields `reanchor_retry`
  *     coaching (fresh isolated principal_b canary, never-shared resource), not a dead-end `target_refuted`; a denied
  *     probe still pivots, and the code is a hard-drop setup contamination (`flash_suppliable`: never a lead, never
@@ -65,7 +66,8 @@ async function settle(
   const kernel = {
     evaluateIntraTenantRbac: () => {
       kernelCalls++
-      return { confirmed: false, rejectedBy: 'stub', reason: 'stub', oracleId: 'intra_tenant_rbac' }
+      const code = 'missing_role_restriction_premise'
+      return { confirmed: false, rejectedBy: code, reason: code, oracleId: 'intra_tenant_rbac' }
     },
   } as unknown as BoundKernel
   const out = await settleProveIntraTenantRbac(
@@ -96,9 +98,13 @@ const failingVerifier = (reason: string): ProveGuardAnchorPort => ({
   resolve: () => ({ kind: 'unresolved', reason: 'no_verified_route_guard' }),
 })
 
-describe('guard-anchor rejections settle under a lattice-registered premise_gap code', () => {
+describe('guard-anchor rejections settle under lattice-registered premise_gap codes', () => {
   const anchor: Anchor = { anchor: 'src/routes/teams.ts:4', scope: 'target' }
-  const cases: ReadonlyArray<
+  const nextMoveOf = (reasonCode: string) =>
+    proveNextMoveOf({ reasonCode, fix: [], visibility: null, probe: { status: 200 } }).category
+  // C56 M1: an anchor failing host verification is advisory — the round falls through to the kernel (live witness /
+  // auto-resolution bound nothing here) and the `guard_anchor_<reason>` stage rides `failedStage` as telemetry.
+  const advisory: ReadonlyArray<
     readonly [string, ProveGuardAnchorPort, Anchor | null, Anchor | null]
   > = [
     [
@@ -109,34 +115,34 @@ describe('guard-anchor rejections settle under a lattice-registered premise_gap 
     ],
     ['guard_anchor_vacuous_guard', failingVerifier('vacuous_guard'), null, anchor],
     ['guard_anchor_unavailable', { kind: 'unavailable', reason: 'no_repo' }, anchor, null],
-    [
-      'guard_anchor_conflict',
-      failingVerifier('unused'),
-      anchor,
-      { anchor: 'src/routes/teams.ts:5', scope: 'target' },
-    ],
   ]
-  for (const [stage, port, cli, script] of cases) {
-    it(`${stage} -> invalid_whitebox_guard_premise (premise_gap), stage kept as failedStage`, async () => {
+  for (const [stage, port, cli, script] of advisory) {
+    it(`${stage} -> falls through to the kernel's missing premise, stage kept as failedStage`, async () => {
       const { out, kernelCalls } = await settle(port, cli, script)
       assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'invalid_whitebox_guard_premise', JSON.stringify(out))
+      assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
       assert.equal(out.failedStage, stage)
-      assert.match(out.hint ?? '', new RegExp(`\\(${stage}\\)$`))
-      assert.equal(kernelCalls, 0, 'an unbound anchor never reaches the kernel')
-      assert.equal(isClassifiedRejectCode(out.reasonCode), true)
-      assert.equal(classifyKernelRejectCode(out.reasonCode), 'premise_gap')
-      assert.equal(
-        proveNextMoveOf({
-          reasonCode: out.reasonCode,
-          fix: [],
-          visibility: null,
-          probe: { status: 200 },
-        }).category,
-        'evidence_gap',
-      )
+      assert.match(out.hint ?? '', new RegExp(`guard_anchor_fallthrough=${stage} `))
+      assert.equal(kernelCalls, 1, 'a rejected advisory anchor never aborts the round')
+      for (const code of [out.reasonCode, stage]) {
+        assert.equal(isClassifiedRejectCode(code), true)
+        assert.equal(classifyKernelRejectCode(code), 'premise_gap')
+      }
+      assert.equal(nextMoveOf(out.reasonCode), 'evidence_gap')
     })
   }
+
+  it('guard_anchor_conflict (CLI vs kovo.bind name two guards) still aborts under invalid_whitebox_guard_premise', async () => {
+    const conflicting: Anchor = { anchor: 'src/routes/teams.ts:5', scope: 'target' }
+    const { out, kernelCalls } = await settle(failingVerifier('unused'), anchor, conflicting)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'invalid_whitebox_guard_premise', JSON.stringify(out))
+    assert.equal(out.failedStage, 'guard_anchor_conflict')
+    assert.match(out.hint ?? '', /\(guard_anchor_conflict\)$/)
+    assert.equal(kernelCalls, 0, 'a contradictory anchor pair never reaches the kernel')
+    assert.equal(classifyKernelRejectCode(out.reasonCode), 'premise_gap')
+    assert.equal(nextMoveOf(out.reasonCode), 'evidence_gap')
+  })
 })
 
 describe('intervening_share_or_grant next-move coaching', () => {
