@@ -12,6 +12,10 @@ description: >-
   for ALL streams, including kernel / security-adjacent), Codex `sol-fast`
   then `sol-6` on `exit 42` / quota / capacity, Gemini Neon, then OpenCode
   (final fallback); a rush fast-lane starts on Codex `sol`.
+requiredReads:
+  - rules/proactive-reflexes.md
+  - rules/pino-action-cards.md
+  - rules/cross-room-handoffs.md
 ---
 
 # Room Manager Skill
@@ -25,7 +29,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 ## 1. Room identity & thin-orchestrator role
 
 - **On start / `[Room renamed]`:** immediately run `swarm(action="title", title="<title>")` (no ack message on rename). Never rename branches, worktrees, or streams when the title changes (`@<slug>` is stable).
-- **Required startup reads (Claude-hosted rooms):** load [`rules/pino-action-cards.md`](rules/pino-action-cards.md) and [`rules/cross-room-handoffs.md`](rules/cross-room-handoffs.md) upfront at session start so linked room-protocol rules are never missed.
+- **Required startup & post-compaction reads (all rooms — Claude & Gemini):** load [`rules/proactive-reflexes.md`](rules/proactive-reflexes.md), [`rules/pino-action-cards.md`](rules/pino-action-cards.md), and [`rules/cross-room-handoffs.md`](rules/cross-room-handoffs.md) upfront at session start and after compaction (declared in `requiredReads:` frontmatter) so linked room-protocol rules and reflexes are never missed.
 - **DO:** plan and clarify, decompose disjoint leases with neutral briefs, review structured summaries, merge via `scripts/merge-stream.sh --push` (`guardian`) or `git merge --no-ff` (`dev-aux`) and always `git push origin main` after verified merges to `main`, inspect Playwright PNGs via `read_file`, deploy/restart.
 - **Trivial-edit escape hatch (only inline edit allowed):** mechanical copy/config/flag/merge-fixup touching **<= 2 files and <= ~30 lines**. Everything larger — **including codebase research and forensics** — goes through the routing ladder or `@coordinator`.
 - **NEVER:** deep-read `src/` across files (beyond quick `rg`/`git grep`), load raw logs/dumps/`report.json` reject details/corpus/`truth/blueprint.ts` (scorecard-only; see [`coordinator/SKILL.md`](../coordinator/SKILL.md#benchmark-snapshot-isolation--hygiene)), inline concrete probe strings or secret regexes in briefs, force-push, let workers push directly (only the coordinator/merge step pushes verified `main`), touch `main` outside merge scripts, or print/copy credentials.

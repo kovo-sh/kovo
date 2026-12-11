@@ -1,14 +1,24 @@
 // Pure helpers that turn a Kovo finding (+ replay spec, proof receipt, retest history) into
 // secret-redacted structured facts, a redacted cURL reproduction, and a Markdown fix brief for
 // coding agents. No I/O: every input is plain data from the `runData` Web-RPC projection.
-import { redactSecrets } from './util.mjs'
+import { CliError, redactSecrets } from './util.mjs'
 
 export const SEVERITY_RANK = Object.freeze({ informational: 0, low: 1, medium: 2, high: 3, critical: 4 })
 const REDACTED = '[redacted]'
-const MAX_TEXT = 2_000
-const MAX_SNIPPET = 1_500
-const MAX_BODY = 2_048
-const MAX_CURL_STEPS = 4
+// Render caps for the MCP fix brief; every list cut below leaves an explicit omission marker.
+const MAX_TEXT = 2_000 // kovo-cap: render:lane=mcp-fix-brief
+const MAX_SNIPPET = 1_500 // kovo-cap: render:lane=mcp-fix-brief
+const MAX_BODY = 2_048 // kovo-cap: render:lane=mcp-fix-brief
+const MAX_CURL_STEPS = 4 // kovo-cap: render:lane=mcp-fix-brief
+const MAX_VALUE_ITEMS = 50 // kovo-cap: render:lane=mcp-fix-brief
+const MAX_CAPABILITIES = 8 // kovo-cap: render:lane=mcp-fix-brief
+const MAX_CODE_LOCATIONS = 10 // kovo-cap: render:lane=mcp-fix-brief
+const MAX_RETESTS = 5 // kovo-cap: render:lane=mcp-fix-brief
+
+/** First `max` items plus an `{ omitted: N }` marker when the list was cut. */
+function capList(list, max) {
+  return list.length > max ? [...list.slice(0, max), { omitted: list.length - max }] : list
+}
 
 // --- Redaction ------------------------------------------------------------------------------------
 
@@ -113,7 +123,10 @@ export function redactUrl(value) {
 export function redactValue(value, depth = 0) {
   if (depth > 12) return '[depth limit]'
   if (typeof value === 'string') return redactText(value)
-  if (Array.isArray(value)) return value.slice(0, 50).map(item => redactValue(item, depth + 1))
+  if (Array.isArray(value)) {
+    const kept = value.slice(0, MAX_VALUE_ITEMS).map(item => redactValue(item, depth + 1))
+    return value.length > MAX_VALUE_ITEMS ? [...kept, { omitted: value.length - MAX_VALUE_ITEMS }] : kept
+  }
   if (value && typeof value === 'object') {
     const out = {}
     for (const [key, val] of Object.entries(value)) {
@@ -137,9 +150,9 @@ export function redactHeaders(headers) {
 // --- Finding facts --------------------------------------------------------------------------------
 
 /**
- * Mirrors `projectRunFindings` (src/findings-view.ts): `confirmed` only for runtime-confirmed rows
- * (status `confirmed` with no or a `runtime_confirmed` verification class), `advisory` for
- * static-verified rows, and `unverified` for every lead (needs_review, pending, inconclusive, ...).
+ * Rendering label only (fix-brief heading): `confirmed` for runtime-confirmed rows, `advisory` for
+ * static-verified rows, `unverified` for every lead. List membership and severity come from the
+ * server projection (`findingProjection`), never from this label.
  */
 export function findingDisposition(f) {
   const isStatic = f?.status === 'static_verified' || f?.verificationTier === 'static_verified' || f?.verificationStatus === 'static_advisory'
@@ -148,32 +161,30 @@ export function findingDisposition(f) {
   return f?.status === 'confirmed' && runtimeClass ? 'confirmed' : 'unverified'
 }
 
-export function isVerifiedFinding(f) {
-  return findingDisposition(f) !== 'unverified'
-}
-
 /**
- * Row-level bucket mirroring `projectRunFindings`: superseded duplicates are `excluded` and
- * operator `false_positive` / `accepted_risk` triage is `suppressed`, before the machine disposition.
+ * Server-authoritative `{ disposition, effectiveSeverity, excludedReason }` that `runData` attaches to
+ * every finding (`projectRunFindings` over the run scope: superseded, out-of-scope, disallowed provenance,
+ * tainted fact, merged duplicates, operator suppression, severity override). Fails closed without it.
  */
-export function findingBucket(f) {
-  if (f?.supersededByFindingId) return 'excluded'
-  const triage = f?.operatorTriage?.status
-  if (triage === 'false_positive' || triage === 'accepted_risk') return 'suppressed'
-  return findingDisposition(f)
+export function findingProjection(f) {
+  const p = f?.projection
+  if (!p || typeof p.disposition !== 'string' || !(p.effectiveSeverity in SEVERITY_RANK) || p.excludedReason === undefined) {
+    throw new CliError(`Finding ${f?.id ?? '?'} carries no server finding projection; this Kovo server predates it.`, {
+      hint: 'Upgrade the Kovo server (`kovo up --pull`) so CLI/MCP results match the report and SARIF.',
+    })
+  }
+  return p
 }
 
-/** Reportable = confirmed + static advisory, never superseded or operator-suppressed (the run headline set). */
+/** Listed at all: not excluded from the report (superseded, out of scope, tainted, merged duplicate, ...). */
+export function isListedFinding(f) {
+  return findingProjection(f).excludedReason === null
+}
+
+/** Reportable = the report/SARIF headline set: confirmed or static advisory, never excluded or suppressed. */
 export function isReportableFinding(f) {
-  const bucket = findingBucket(f)
-  return bucket === 'confirmed' || bucket === 'advisory'
-}
-
-/** Severity after any operator override (`info` alias -> `informational`). */
-export function effectiveSeverity(f) {
-  const override = f?.operatorTriage?.severityOverride
-  const sev = override === 'info' ? 'informational' : override || f?.severity
-  return sev in SEVERITY_RANK ? sev : 'informational'
+  const p = findingProjection(f)
+  return p.excludedReason === null && (p.disposition === 'confirmed' || p.disposition === 'advisory')
 }
 
 export function findReplaySpec(runData, finding) {
@@ -287,8 +298,8 @@ export function compositeSummary(finding, spec) {
       hopId: h?.hopId ?? null,
       surface: h?.surface ?? null,
       target: hopTarget(h?.target),
-      produces: Array.isArray(h?.producedCapabilities) ? h.producedCapabilities.slice(0, 8) : [],
-      consumes: Array.isArray(h?.consumedCapabilities) ? h.consumedCapabilities.slice(0, 8) : [],
+      produces: Array.isArray(h?.producedCapabilities) ? capList(h.producedCapabilities, MAX_CAPABILITIES) : [],
+      consumes: Array.isArray(h?.consumedCapabilities) ? capList(h.consumedCapabilities, MAX_CAPABILITIES) : [],
     })),
     verification: {
       confirmed: verification.confirmed ?? null,
@@ -376,12 +387,15 @@ export function curlForRequest(req, { fallbackOrigin } = {}) {
 export function redactedCurl(finding, spec, runData) {
   const steps = replaySteps(spec?.spec)
   if (steps.length) {
-    const ordered = [...steps.filter(s => s.role !== 'cleanup')].slice(0, MAX_CURL_STEPS)
-    return ordered.map(s => {
+    const runnable = steps.filter(s => s.role !== 'cleanup')
+    const blocks = runnable.slice(0, MAX_CURL_STEPS).map(s => {
       const label = [s.role, s.id].filter(Boolean).join(' ')
       const desc = s.description ? ` — ${redactText(s.description, { max: 160 }).replace(/\s+/g, ' ')}` : ''
       return `# ${label || 'step'}${desc}\n${curlForRequest(s.request, { fallbackOrigin: finding?.origin })}`
-    }).join('\n\n')
+    })
+    const omitted = runnable.length - MAX_CURL_STEPS
+    if (omitted > 0) blocks.push(`# … ${omitted} more step(s) omitted; the full chain is in the replay spec (kovo_verify_fix replays all of it).`)
+    return blocks.join('\n\n')
   }
   const exchanges = Array.isArray(runData?.exchangesSummary) ? runData.exchangesSummary : []
   const ex = exchanges.find(e => (finding?.exchangeIds ?? []).includes(e?.id))
@@ -394,7 +408,7 @@ export function redactedCurl(finding, spec, runData) {
 /** One-line list entry for `kovo_list_findings`. */
 export function summarizeFinding(finding, runData, runId) {
   const spec = findReplaySpec(runData, finding)
-  const sev = effectiveSeverity(finding)
+  const sev = findingProjection(finding).effectiveSeverity
   return {
     id: finding.id,
     runId,
@@ -408,7 +422,8 @@ export function summarizeFinding(finding, runData, runId) {
     endpoint: findingEndpoint(finding, spec, runData),
     triageStatus: finding.operatorTriage?.status ?? 'open',
     verificationTier: finding.verificationTier ?? null,
-    replayable: Boolean(finding.replaySpecId ?? spec),
+    // Server invariant `retest_confirmed_only`: Verify Fix replays only confirmed rows with a bound spec.
+    replayable: finding.status === 'confirmed' && Boolean(finding.replaySpecId),
     summary: redactText(finding.reason, { max: 300 }),
   }
 }
@@ -417,6 +432,7 @@ export function summarizeFinding(finding, runData, runId) {
 export function findingDetail(finding, runData, runId) {
   const spec = findReplaySpec(runData, finding)
   const retests = retestHistory(runData, finding.id)
+  const codeLocations = Array.isArray(finding.codeLocations) ? finding.codeLocations : []
   return {
     ...summarizeFinding(finding, runData, runId),
     verificationStatus: finding.verificationStatus ?? null,
@@ -437,7 +453,7 @@ export function findingDetail(finding, runData, runId) {
       notes: redactText(finding.operatorTriage.notes ?? ''),
       updatedAt: finding.operatorTriage.updatedAt ?? null,
     } : null,
-    codeLocations: (Array.isArray(finding.codeLocations) ? finding.codeLocations : []).slice(0, 10).map(loc => ({
+    codeLocations: codeLocations.slice(0, MAX_CODE_LOCATIONS).map(loc => ({
       repo: loc.repo,
       file: loc.file,
       startLine: loc.startLine,
@@ -446,12 +462,16 @@ export function findingDetail(finding, runData, runId) {
       ...(loc.snippet ? { snippet: redactText(loc.snippet, { max: MAX_SNIPPET }) } : {}),
     })),
     proof: proofFacts(finding, spec),
-    retests: retests.slice(0, 5).map(r => ({
+    retests: retests.slice(0, MAX_RETESTS).map(r => ({
       verdict: r.verdict,
       summary: redactText(r.summary, { max: 400 }),
       createdAt: r.createdAt ? new Date(Number(r.createdAt)).toISOString() : null,
       ...(r.patchBrokeHopId ? { patchBrokeHopId: r.patchBrokeHopId } : {}),
     })),
+    omitted: {
+      codeLocations: Math.max(0, codeLocations.length - MAX_CODE_LOCATIONS),
+      retests: Math.max(0, retests.length - MAX_RETESTS),
+    },
     curl: redactedCurl(finding, spec, runData),
   }
 }
@@ -508,7 +528,7 @@ export function formatFixPrompt(detail) {
     sections.push(`## Source locations\n\n${detail.codeLocations.map(loc => {
       const head = `- ${code(`${loc.file}:${loc.startLine}${loc.endLine && loc.endLine !== loc.startLine ? `-${loc.endLine}` : ''}`)} (${loc.repo})${loc.label ? ` — ${loc.label}` : ''}`
       return loc.snippet ? `${head}\n\n\`\`\`\n${loc.snippet.replace(/```/g, "'''")}\n\`\`\`` : head
-    }).join('\n')}`)
+    }).join('\n')}${detail.omitted?.codeLocations ? `\n- … ${detail.omitted.codeLocations} more source location(s) omitted` : ''}`)
   }
 
   const proof = detail.proof ?? {}
@@ -542,7 +562,7 @@ export function formatFixPrompt(detail) {
   const verifyArgs = JSON.stringify({ findingId: detail.id, runId: detail.runId })
   sections.push(detail.replayable
     ? `## Verify the fix\n\nDeploy the fix to the scanned environment, then call the \`kovo_verify_fix\` tool with ${code(verifyArgs)}. Kovo re-runs its recorded replay spec server-side and reports \`fixed: true\` when the issue no longer reproduces. If it is fixed, mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`
-    : `## Verify the fix\n\nThis finding has no declarative replay spec, so one-click \`kovo_verify_fix\` is unavailable. Re-scan the origin (\`kovo scan --origin ${detail.origin ?? '<origin>'}\`) after deploying the fix, then mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`)
+    : `## Verify the fix\n\n${detail.status === 'confirmed' ? 'This finding has no declarative replay spec' : 'Kovo has not confirmed this finding'}, so one-click \`kovo_verify_fix\` is unavailable. Re-scan the origin (\`kovo scan --origin ${detail.origin ?? '<origin>'}\`) after deploying the fix, then mark it with \`kovo_triage_finding\` (\`status: "fixed"\`).`)
 
   // Final defense-in-depth pass: every interpolated field (endpoint, origin, proof lines, cURL) is scrubbed again.
   return `${redactText(sections.join('\n\n'), { max: Number.POSITIVE_INFINITY })}\n`

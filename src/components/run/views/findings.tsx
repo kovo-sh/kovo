@@ -11,7 +11,7 @@
 // Long lists are windowed.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, RefObject } from 'react'
-import type { OperatorTriage, OperatorTriageStatus } from '../../../actions-triage.ts'
+import type { OperatorTriage } from '../../../actions-triage.ts'
 import { ACTIVE_TRIAGE_BUCKETS, indexFindingFixStates, projectTriagedFindings, runFindingsScopeContext } from '../../../findings-view.ts'
 import type { FindingFixState, FindingTriageBucket, TriagedFindingRow } from '../../../findings-view.ts'
 import { Dropdown, FilterBox, Tabs } from '../controls.tsx'
@@ -32,6 +32,8 @@ import { useToast } from '../toast.tsx'
 import { cn, runBtn, runDdItem, RW } from '../tw.ts'
 import { FindingInspector } from './findings-inspector.tsx'
 import { LeadsView } from './leads.tsx'
+import { getTriageStatusMeta } from './triage-draft.ts'
+import type { FindingWithTriage } from './triage-draft.ts'
 
 type Group = 'severity' | 'fix' | 'category' | 'origin' | 'status' | 'none'
 type Sort = 'severity' | 'status' | 'title'
@@ -62,30 +64,6 @@ const ROW_HEIGHT: Record<Density, number> = { comfortable: 36, compact: 30 }
 
 type Row = TriagedFindingRow<FindingRow> & { fix: FindingFixState }
 interface G { key: string; label: string; glyph: ReactNode; items: Row[] }
-
-export type FindingWithTriage = FindingRow & { operatorTriage?: OperatorTriage | null }
-
-export interface TriageStatusOption {
-  value: OperatorTriageStatus
-  label: string
-  short: string
-  tone?: 'accent' | 'warn' | 'solid'
-}
-
-export function getTriageStatusOptions(): readonly TriageStatusOption[] {
-  return [
-    { value: 'open', label: 'Open', short: 'Open' },
-    { value: 'accepted_risk', label: 'Accepted risk', short: 'Accepted risk', tone: 'solid' },
-    { value: 'false_positive', label: 'False positive', short: 'False positive', tone: 'warn' },
-    { value: 'fixed', label: 'Fixed', short: 'Fixed', tone: 'solid' },
-    { value: 'confirmed_by_operator', label: 'Confirmed by operator', short: 'Confirmed (op)', tone: 'accent' },
-  ]
-}
-
-export function getTriageStatusMeta(status: OperatorTriageStatus | string | undefined): TriageStatusOption {
-  const options = getTriageStatusOptions()
-  return options.find(o => o.value === status) ?? options[0]!
-}
 
 function matches(f: FindingRow, q: string) {
   if (!q) return true

@@ -26,6 +26,8 @@ const wire = await load('src/wire.mjs')
 const stack = await load('src/stack.mjs')
 const runs = await load('src/runs.mjs')
 const rpc = await load('src/rpc.mjs')
+const util = await load('src/util.mjs')
+const runStatus = await import('../src/shared/run-status.ts')
 
 const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8'))
 const TOKEN = 'a'.repeat(64)
@@ -246,11 +248,22 @@ test('wire: seroval payload round-trips plain data and rejects cycles / class in
 test('wire: server function ids are sha256("src/actions.ts--<name>_createServerFn_handler") with the right methods', () => {
   // Pinned against the production TanStack Start build (build/server/server.js) of src/actions.ts.
   assert.equal(wire.serverFnId('runData'), '8211890cb2ef70bcbdc8acd02eab08dd3b1c2125aca12899a2ec51d0bd1d696b')
-  assert.deepEqual(wire.SERVER_FN_METHODS, {
-    workspaceData: 'GET', projectData: 'GET', createProject: 'POST', addProjectAsset: 'POST', runData: 'GET',
-    runShellData: 'GET', createRun: 'POST', commandRun: 'POST', downloadReportMarkdown: 'GET', exportSarifAction: 'GET',
-  })
-  for (const name of Object.keys(wire.SERVER_FN_METHODS)) assert.equal(wire.SERVER_FN_MODULES[name], 'src/actions.ts')
+  assert.deepEqual(Object.keys(wire.SERVER_FNS), [
+    'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
+    'downloadReportMarkdown', 'exportSarifAction', 'triageFindingAction',
+  ])
+  // Every module + method is pinned to the real `export const <name> = createServerFn({ method })` in source.
+  for (const [name, { module, method }] of Object.entries(wire.SERVER_FNS) as Array<[string, { module: string; method: string }]>) {
+    const source = readFileSync(join(ROOT, module), 'utf8')
+    const declared = new RegExp(`export const ${name} = createServerFn\\(\\{ method: '(GET|POST)' \\}\\)`).exec(source)
+    assert.ok(declared, `${name} is a createServerFn export of ${module}`)
+    assert.equal(method, declared[1], `${name} HTTP method matches ${module}`)
+    assert.deepEqual(rpc.resolveServerFn(name), { id: wire.serverFnId(name), method, module })
+    assert.equal(wire.SERVER_FN_MODULES[name], module, 'SERVER_FN_MODULES is a view of SERVER_FNS')
+    assert.equal(wire.SERVER_FN_METHODS[name], method, 'SERVER_FN_METHODS is a view of SERVER_FNS')
+  }
+  assert.deepEqual(Object.keys(rpc.EXTRA_SERVER_FNS), ['triageFindingAction'])
+  assert.equal(rpc.resolveServerFn('__proto__'), null)
   assert.throws(() => wire.serverFnId('notAServerFn'), /Unknown Kovo server function/)
 })
 
@@ -452,7 +465,12 @@ function doctorDocker({ sockMount = false, proxyEnv = ['EXEC=0', 'CONTAINERS=1']
       }
     }
     if (sub[0] === 'inspect' && sub[1] === 'kovoid') {
-      return { code: 0, stdout: JSON.stringify([{ Mounts: [{ Source: '/var/lib/docker/volumes/kovo_data/_data', Destination: '/data' }, ...(sockMount ? [{ Source: '/var/run/docker.sock', Destination: '/var/run/docker.sock' }] : [])], HostConfig: { Privileged: false } }]) }
+      const HostConfig = { Privileged: false, SecurityOpt: ['no-new-privileges:true', 'seccomp=default'], CapDrop: ['ALL'] }
+      const Mounts = [
+        { Source: '/var/lib/docker/volumes/kovo_data/_data', Destination: '/data' },
+        ...(sockMount ? [{ Source: '/var/run/docker.sock', Destination: '/var/run/docker.sock' }] : []),
+      ]
+      return { code: 0, stdout: JSON.stringify([{ Mounts, HostConfig }]) }
     }
     if (sub[0] === 'inspect' && sub[1] === 'proxyid') return { code: 0, stdout: JSON.stringify([{ Config: { Env: proxyEnv } }]) }
     if (sub[0] === 'image') return { code: 0, stdout: 'sha256:abc\n' }
@@ -536,9 +554,20 @@ function runPayload({ status = 'complete', phase = 'report', findings = [] as un
   }
 }
 
-const HIGH_CONFIRMED = { id: 'f1', severity: 'high', status: 'confirmed', title: 'Verified issue', origin: 'http://target.test' }
-const HIGH_CANDIDATE = { id: 'f2', severity: 'critical', status: 'candidate', title: 'Unverified lead', origin: 'http://target.test' }
-const MEDIUM_CONFIRMED = { id: 'f3', severity: 'medium', status: 'confirmed', title: 'Medium issue', origin: 'http://target.test' }
+/** Server `runData` placement (`projectRunFindings`) that the CLI reads list membership + severity from. */
+const placed = (disposition: string, effectiveSeverity: string) => ({
+  projection: { disposition, effectiveSeverity, excludedReason: null },
+})
+const HIGH_CONFIRMED = {
+  id: 'f1', severity: 'high', status: 'confirmed', title: 'Verified issue', origin: 'http://target.test', ...placed('confirmed', 'high'),
+}
+const HIGH_CANDIDATE = {
+  id: 'f2', severity: 'critical', status: 'candidate', title: 'Unverified lead', origin: 'http://target.test',
+  ...placed('unverified', 'critical'),
+}
+const MEDIUM_CONFIRMED = {
+  id: 'f3', severity: 'medium', status: 'confirmed', title: 'Medium issue', origin: 'http://target.test', ...placed('confirmed', 'medium'),
+}
 
 test('rpc: session.json must be 0600; token precedence and secrets never leak into errors', async t => {
   const home = join(tempDir(t), 'home')
@@ -581,6 +610,114 @@ test('rpc: session.json must be 0600; token precedence and secrets never leak in
   const written = rpc.writeSession(join(home, 'fresh'), { url: fake.url, token: TOKEN })
   assert.equal(statSync(written).mode & 0o777, 0o600)
   assert.equal(statSync(join(home, 'fresh')).mode & 0o777, 0o700)
+})
+
+test('stack fallback: IPv6 ::1 binds connect over [::1]; wildcard binds over 127.0.0.1; one shared helper', async t => {
+  const home = join(tempDir(t), 'home')
+  mkdirSync(home, { recursive: true })
+  const state = (bind: string | undefined, port = 8123) => writeFileSync(join(home, 'kovo-cli.json'), JSON.stringify({ bind, port }))
+  const ctx = { env: {}, platform: process.platform }
+  for (const [bind, url] of [['::1', 'http://[::1]:8123'], ['127.0.0.2', 'http://127.0.0.2:8123'], ['0.0.0.0', 'http://127.0.0.1:8123'],
+    ['::', 'http://127.0.0.1:8123'], ['localhost', 'http://127.0.0.1:8123'], [undefined, 'http://127.0.0.1:8123']] as const) {
+    state(bind)
+    const conn = rpc.resolveConnection(ctx, { home, token: TOKEN })
+    assert.deepEqual([conn.url, conn.origin, conn.urlSource], [url, 'http://127.0.0.1:8123', 'stack'], `bind ${bind}`)
+  }
+  state('::1', 8000)
+  const config = stack.resolveStackConfig(ctx, home)
+  const expected = ['http://[::1]:8000', 'http://127.0.0.1:8000']
+  assert.deepEqual([config.url, config.origin], expected, 'kovo up/status use the same connect target')
+  assert.equal(rpc.resolveConnection(ctx, { home, url: 'http://127.0.0.1:9' }).urlSource, '--url', '--url beats the stack fallback')
+
+  // End to end: `kovo up --bind ::1` then `kovo runs list --token` without session.json reaches [::1] (no "Invalid Kovo URL").
+  state('::1', 1)
+  const r = await cli(['runs', 'list', '--dir', home, '--token', TOKEN])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /Cannot reach Kovo at http:\/\/\[::1\]:1 /)
+  assert.doesNotMatch(r.stderr, /Invalid Kovo URL/)
+})
+
+test('rpc: owner cookie over cleartext http:// to a non-loopback host warns once per invocation; loopback/https stay quiet', async () => {
+  const run = async (urls: string[]) => {
+    const errs: string[] = []
+    const sent: string[] = []
+    const ctx = {
+      err: (line: string) => errs.push(line),
+      request: async (target: string, opts: { headers: Record<string, string> }) => {
+        sent.push(`${target.slice(0, target.indexOf('/_serverFn'))} ${opts.headers.cookie}`)
+        const text = JSON.stringify(wire.encodePayload({ result: { recentRuns: [] } }).t)
+        return { status: 200, headers: { 'content-type': 'application/json' }, text }
+      },
+    }
+    for (const url of urls) await rpc.rpcCall(ctx, { url, origin: url, token: TOKEN }, 'workspaceData', undefined)
+    return { errs, sent }
+  }
+  const lan = await run(['http://192.168.1.5:8000', 'http://192.168.1.5:8000'])
+  assert.equal(lan.errs.length, 1, 'one warning per CLI invocation')
+  assert.match(lan.errs[0]!, /cleartext http:\/\/ to non-loopback 192\.168\.1\.5:8000/)
+  assert.ok(!lan.errs[0]!.includes(TOKEN), 'the warning never echoes the secret')
+  assert.deepEqual(lan.sent, Array(2).fill(`http://192.168.1.5:8000 kovo_local=${TOKEN}`))
+  const quiet = await run(['http://127.0.0.1:8000', 'http://127.9.0.1:8000', 'http://[::1]:8000', 'http://localhost:8000',
+    'https://kovo.example.test'])
+  assert.deepEqual(quiet.errs, [])
+})
+
+test('rpc: server error text is redacted with the full CLI redactor before it reaches stderr', async t => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJvd25lciJ9.c2lnbmF0dXJlLXZhbHVl'
+  const ghp = 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+  const fake = await fakeKovo(t, {
+    workspaceData: () => { throw new Error(`upstream 502: Authorization: Bearer ${jwt} token=${ghp} kovo_local=${TOKEN}`) },
+  })
+  const r = await cli(['runs', 'list', '--url', fake.url, '--token', TOKEN, '--dir', join(tempDir(t), 'home')])
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /workspaceData: upstream 502: Authorization: \[redacted\]/)
+  for (const secret of [jwt, ghp, TOKEN, 'c2lnbmF0dXJlLXZhbHVl']) assert.ok(!r.stderr.includes(secret), `${secret.slice(0, 8)}… redacted`)
+})
+
+test('run statuses: the CLI non-terminal set mirrors src/shared/run-status.ts (UI upgrade pill + kovo upgrade agree)', () => {
+  assert.deepEqual(
+    [...util.NON_TERMINAL_RUN_STATUSES].sort(),
+    [...runStatus.ACTIVELY_EXECUTING_RUN_STATUSES, ...runStatus.RESUMABLE_NON_TERMINAL_RUN_STATUSES].sort(),
+  )
+  const probes = [...runStatus.RUN_STATUSES, ...runStatus.LEGACY_TERMINAL_RUN_STATUS_ALIASES, 'queued', ' Running ', '', 'nope', null,
+    undefined, 7]
+  for (const status of probes) {
+    assert.equal(util.isNonTerminalRunStatus(status), runStatus.isNonTerminalRunStatus(status as string), `${String(status)}`)
+  }
+})
+
+test('kovo upgrade fails closed when a running server cannot be checked for active scans; --force overrides', async t => {
+  const home = join(tempDir(t), 'stack')
+  stack.materializeStack(home)
+  const fake = await fakeKovo(t, { workspaceData: () => ({ projects: [], recentRuns: [] }) })
+  const calls: string[][] = []
+  const runner = async (_command: string, args: string[]) => {
+    calls.push(args)
+    if (args[0] === 'version') return { code: 0, stdout: JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }), stderr: '' }
+    if (args[0] === 'compose' && args[1] === 'version') return { code: 0, stdout: 'v2.29.1\n', stderr: '' }
+    if (args.includes('exec')) return { code: 1, stdout: '', stderr: 'no such container' }
+    return { code: 0, stdout: '', stderr: '' }
+  }
+  const refused = await cli(['upgrade', '--dir', home, '--port', String(fake.port), '--json'], { runner })
+  assert.equal(refused.code, 1)
+  assert.match(refused.stderr, /Could not check for active scans \(not signed in\) — refusing to restart a running Kovo/)
+  assert.match(refused.stderr, /--force/)
+  assert.ok(!calls.some(a => a[0] === 'pull' || a.includes('up')), 'nothing pulled or restarted')
+
+  const session = join(home, 'session.json')
+  writeFileSync(session, JSON.stringify({ url: fake.url, token: TOKEN }))
+  chmodSync(session, 0o644)
+  const insecure = await cli(['upgrade', '--dir', home, '--port', String(fake.port), '--json'], { runner })
+  assert.equal(insecure.code, 1)
+  assert.match(insecure.stderr, /insecure permissions \(0644\)/, 'an insecure session.json is a hard error, not "not signed in"')
+  rmSync(session)
+
+  const forced = await cli(['upgrade', '--dir', home, '--port', String(fake.port), '--force', '--json'], { runner })
+  assert.equal(forced.code, 0, forced.stderr)
+  const out = JSON.parse(forced.stdout)
+  assert.equal(out.forced, true)
+  assert.deepEqual(out.activeScans, { checked: false, count: 0 })
+  assert.equal(calls.filter(a => a[0] === 'pull').length, 2)
 })
 
 test('kovo runs list / inspect / export over Web-RPC', async t => {

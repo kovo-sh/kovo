@@ -3,6 +3,8 @@
  * shared by FindingInspector, ReportView and the lazily loaded proof viewers.
  */
 import type { ReactNode } from 'react'
+import { resolveCompositeRetestMeta } from '../../../shared/composite-retest-meta.ts'
+import type { CompositeRetestRowLike } from '../../../shared/composite-retest-meta.ts'
 import { Tag } from '../display.tsx'
 import { StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
@@ -56,7 +58,6 @@ export const RETEST_ST: Record<string, string> = {
 }
 export const RETEST_TONE: Record<string, string> = { reproduced: 'text-danger', fixed: 'text-ok' }
 
-const PATCH_BROKE_HOP_FALLBACK_RE = /\bpatchBrokeHopId\s*[:=]\s*["']?([A-Za-z0-9._:-]{1,128})["']?/i
 export const EXCHANGES_PAGE_SIZE = 12
 export const EVIDENCE_PAGE_SIZE = 8
 
@@ -162,11 +163,8 @@ export function extractCompositeProofSummary(
       }
     | null
     | undefined,
-  retests: ReadonlyArray<{
-    verdict?: string | null
-    summary?: string | null
-    patchBrokeHopId?: string | null
-  }> = [],
+  /** Finding-level retests, newest first (`createdAt` desc). */
+  retests: ReadonlyArray<CompositeRetestRowLike> = [],
 ): CompositeDagSummary | null {
   const rawProof = replaySpec?.proofReceipt
   if (!rawProof || typeof rawProof !== 'object') return null
@@ -216,19 +214,9 @@ export function extractCompositeProofSummary(
     }
   }
 
-  const latestRetest = retests[0]
-  let patchBrokeHopId: string | null =
-    typeof envelope.patchBrokeHopId === 'string' && envelope.patchBrokeHopId.trim()
-      ? envelope.patchBrokeHopId.trim()
-      : null
-  if (!patchBrokeHopId && latestRetest) {
-    if (typeof latestRetest.patchBrokeHopId === 'string' && latestRetest.patchBrokeHopId.trim()) {
-      patchBrokeHopId = latestRetest.patchBrokeHopId.trim()
-    } else if (typeof latestRetest.summary === 'string') {
-      const m = PATCH_BROKE_HOP_FALLBACK_RE.exec(latestRetest.summary)
-      if (m?.[1]) patchBrokeHopId = m[1]
-    }
-  }
+  // `retests` is newest-first; the shared resolver is the same fail-closed path the signed export uses.
+  const retestMeta = resolveCompositeRetestMeta(envelope, retests[0])
+  const patchBrokeHopId = retestMeta.patchBrokeHopId
 
   const parsedEdges: CompositeDagEdgeSummary[] = rawEdges
     .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
@@ -358,7 +346,7 @@ export function extractCompositeProofSummary(
           ? terminalImpact.summary
           : '',
     patchBrokeHopId,
-    patchRetestVerdict: typeof latestRetest?.verdict === 'string' ? latestRetest.verdict : null,
+    patchRetestVerdict: retestMeta.patchRetestVerdict,
     hops,
     edges: parsedEdges,
   }

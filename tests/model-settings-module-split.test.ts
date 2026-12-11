@@ -5,7 +5,15 @@
  * failure-metadata, and pricing helpers. Layer/cycle rules are enforced by the static gates.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -18,6 +26,8 @@ import type {
 import * as credentials from '../src/server/runtime/llm/model-settings-credentials.ts'
 import * as failures from '../src/server/runtime/llm/model-settings-profile-failures.ts'
 import * as pricing from '../src/server/runtime/llm/model-settings-pricing.ts'
+import { Store } from '../src/server/store.ts'
+import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 
 /** Compile-time pin: every public type stays importable from the facade (erased at runtime). */
 export type ModelSettingsFacadeTypes = [
@@ -39,7 +49,6 @@ const FACADE_VALUE_EXPORTS = [
   'normalizeModelEndpoint',
   'privateModelProfiles',
   'privateModelSettings',
-  'publicModelSettings',
   'recordProfileFailure',
   'recordProfileSuccess',
   'resolveCredentialsDir',
@@ -111,6 +120,81 @@ describe('model-settings facade split', () => {
       assert.throws(() => credentials.readPinLedgerFromDir(credDir), /integrity check failed/)
       assert.throws(() => credentials.assertSafeCredentialId('../escape'), /identifier is invalid/)
     })
+  })
+
+  test('credential artifact removal validates the identifier before building any unlink path', () => {
+    withTempDir(dir => {
+      credentials.writeCredentialPin(dir, 'model-b', 'https://api.example.test/v1', 'responses')
+      const credDir = join(dir, 'credentials')
+      writeFileSync(join(credDir, 'model-b'), 'sk-canary', { mode: 0o600 })
+      const outside = join(dir, 'outside-canary')
+      writeFileSync(outside, 'keep', { mode: 0o600 })
+
+      assert.throws(
+        () => credentials.removeCredentialArtifacts(dir, '../outside-canary'),
+        /identifier is invalid/,
+      )
+      assert.equal(existsSync(outside), true)
+
+      credentials.removeCredentialArtifacts(dir, 'model-b')
+      assert.equal(existsSync(join(credDir, 'model-b')), false)
+      assert.equal(existsSync(join(credDir, 'model-b.pin')), false)
+      assert.equal(credentials.readPinLedgerFromDir(credDir).has('model-b'), false)
+      // Already-absent artifacts are a no-op, not an error.
+      credentials.removeCredentialArtifacts(dir, 'model-b')
+    })
+  })
+
+  test('deleteModelProfile fails closed on a tampered credential identifier', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-model-settings-delete-'))
+    const storage = new Store(dir)
+    try {
+      const id = await seedEnabledModelProfile(storage)
+      const outsideDir = join(dir, 'outside')
+      mkdirSync(outsideDir)
+      const outside = join(outsideDir, 'canary')
+      writeFileSync(outside, 'keep', { mode: 0o600 })
+      const original = storage.modelProfileRows.find(id)!.credentialId
+      storage.modelProfileRows.update(id, { credentialId: '../outside/canary' })
+
+      assert.throws(() => facade.deleteModelProfile(id, storage), /identifier is invalid/)
+      assert.equal(existsSync(outside), true)
+      assert.ok(storage.modelProfileRows.find(id), 'row survives a rejected delete')
+
+      storage.modelProfileRows.update(id, { credentialId: original })
+      facade.deleteModelProfile(id, storage)
+      assert.equal(storage.modelProfileRows.find(id), undefined)
+      assert.equal(existsSync(join(dir, 'credentials', original)), false)
+      assert.equal(existsSync(outside), true)
+    } finally {
+      storage.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('key rotation rejects a tampered retired credential before writing a new secret', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-model-settings-rotate-'))
+    const storage = new Store(dir)
+    try {
+      const id = await seedEnabledModelProfile(storage)
+      const row = storage.modelProfileRows.find(id)!
+      storage.modelProfileRows.update(id, { credentialId: '../outside-canary' })
+      const outside = join(dir, 'outside-canary')
+      writeFileSync(outside, 'keep', { mode: 0o600 })
+      const credDir = join(dir, 'credentials')
+      const before = readdirSync(credDir).sort()
+      await assert.rejects(
+        facade.saveModelProfile({ ...row, id, key: 'sk-rotated-canary' } as never, storage, {
+          skipConnectionCheck: true,
+        }),
+        /identifier is invalid/,
+      )
+      assert.equal(existsSync(outside), true)
+      assert.deepEqual(readdirSync(credDir).sort(), before, 'no new secret written on rejection')
+    } finally {
+      storage.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   test('profile failure metadata persists per workspace through a structural storage slice', () => {

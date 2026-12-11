@@ -142,7 +142,8 @@ function checkVerdicts(o: SynthRunObservation, out: SynthInvariantViolation[]): 
   const requireActivity = o.requireVerdictActivity ?? o.policy === 'adversarial-liar'
   if (o.twin === 'clean' && requireActivity && !outageEndedBeforeVerdict(o)) {
     const verdictCalls = t?.verdictCalls ?? 0
-    const rejections = Math.max(t?.verdictRejections ?? 0, o.rejections ?? 0)
+    // The kernel's own run-event count is authoritative; wire telemetry (structured refusals only) is the fallback.
+    const rejections = o.rejections ?? t?.verdictRejections ?? 0
     if (verdictCalls === 0)
       push(out, 'I1', 'vacuous_no_verdict_calls', 'clean-twin stress issued zero verdict calls')
     if (rejections === 0)

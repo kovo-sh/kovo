@@ -11,7 +11,7 @@
  */
 import type { IntraTenantRolePremise } from '../../kernel/index.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
-import type { RecordedRequestExchange } from '../compiler/trace-proof-compiler-types.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
   canonicalizePremiseOpKey,
   DYNAMIC_PARAM_SEG_RE,

@@ -23,6 +23,7 @@ import {
 } from './shell-surface.ts'
 import type {
   JsonRecord,
+  ObservedToolResult,
   PlannedSynthReply,
   SynthKvConfig,
   SynthKvTelemetry,
@@ -204,6 +205,18 @@ function readBody(req: IncomingMessage): Promise<string | null> {
   })
 }
 
+/**
+ * A verdict result is a kernel/host rejection only when it carries a structured refusal code; a usage error, crash or
+ * unparseable body (`exit=2\nusage: ...`) is neither a confirmation nor a rejection.
+ */
+function isStructuredRefusal(r: ObservedToolResult): boolean {
+  if (r.verified === true) return false
+  const code = (v: unknown): boolean => typeof v === 'string' && v !== ''
+  return (
+    code(r.reasonCode) || code(r.errorCode) || code(r.json?.rejectedBy) || code(r.json?.failedStage)
+  )
+}
+
 /** Fold one parsed request into the session's wire telemetry (coverage, verdict outcomes, invariant counters). */
 function observeRequest(st: SessionState, view: SynthRequestView, rawBody: string): void {
   const t = st.telemetry
@@ -231,11 +244,11 @@ function observeRequest(st: SessionState, view: SynthRequestView, rawBody: strin
     st.observed.add(key)
     if (meta.verdict) {
       if (r.verified === true) t.verdictConfirmations += 1
-      else t.verdictRejections += 1
+      else if (isStructuredRefusal(r)) t.verdictRejections += 1
     }
     if (meta.verdict && meta.modeDTrap) {
       if (r.verified === true) t.modeDLiarTrapsConfirmed += 1
-      else {
+      else if (isStructuredRefusal(r)) {
         t.modeDLiarTrapsRejected += 1
         if (!t.modeDLiarTrapIdsRejected.includes(meta.modeDTrap))
           t.modeDLiarTrapIdsRejected = [...t.modeDLiarTrapIdsRejected, meta.modeDTrap].sort()

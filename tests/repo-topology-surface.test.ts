@@ -197,6 +197,7 @@ function seamFor(repoDir: string | null) {
     ],
     v9RepoDir: repoDir,
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
       personas: new Map([['victim', {}]]),
       hostBreaker: { check: () => ({ quarantined: false }) },

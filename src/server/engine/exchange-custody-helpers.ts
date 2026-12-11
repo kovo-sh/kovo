@@ -3,7 +3,7 @@
  *
  * - `captureV9ExchangeCustody`: the single authoritative v9 broker-exchange custody capture. It records two planes:
  *   strict broker-observed custody metadata (`meta.brokerReqHeaders`, never overlaid) and the host-only causal TRACE
- *   plane fed to `trace-proof-compiler.ts`. CA-W2 D2a: the trace plane keeps non-secret query params and caller headers
+ *   plane fed to `core/ports/recorded-exchange.ts`. CA-W2 D2a: the trace plane keeps non-secret query params and caller headers
  *   verbatim. It does not take the heuristic broker `redact()` view, which turns token/sessionId/CSRF-style keys into
  *   literal `[redacted]` placeholders that the compiler would replay as-is. It scrubs only EXACT named secrets.
  * - `stripNamedSecrets`: exact named-secret scrub (no heuristic key/shape erasure).
@@ -15,7 +15,7 @@ import type { WireCredentialProvenance } from '../boundary/transport/broker.ts'
 import { REDACTION_SENTINEL_RE } from '../boundary/custody/derived.ts'
 import type { SignedUrlPersonaPrivilege } from '../kernel/index.ts'
 import type { NamedSecret } from '../redact.ts'
-import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 
 export interface HostExchangeCustodyMeta {
   readonly bodySha256?: string

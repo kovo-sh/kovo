@@ -198,10 +198,13 @@ export function getKeyModifiers(event: {
   return mask
 }
 
-/** A captured browser-session persona stores no login email; a `browser_session` email+password login does. */
+/**
+ * A captured browser-session persona stores no login email; a `browser_session` email+password login does.
+ * Legacy / missing adapters canonicalize to `browser_session`, so compare the canonical value.
+ */
 export function isCapturedBrowserSessionPersona(persona: PublicPersona): boolean {
   return (
-    (persona.loginConfig?.adapter as string | undefined) === 'browser_session' &&
+    canonicalPersonaLoginAdapter(persona.loginConfig?.adapter) === 'browser_session' &&
     !persona.loginConfig?.email
   )
 }

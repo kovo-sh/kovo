@@ -1,14 +1,14 @@
 /**
  * Micro-Kernel v2 Cut C3b — `EvidenceFactGraph` AND-Shadowing Harness & Helper Consolidation Guard.
  *
- * Runs `buildEvidenceFactGraph` + `evaluateFactGraphPredicate` in AND-shadowing verification across
+ * Runs `buildEvidenceFactGraph` + the live `hasPublicAccessVeto` predicate in AND-shadowing verification across
  * the entire pinned parity corpus (`tests/parity/corpus/*.json`) and asserts:
  *   1. Deterministic, integrity-clean `EvidenceFactGraph` construction over 100% of corpus cases;
  *   2. Zero FP flips (`confirmed: false` stays `false`) and zero TP losses (`confirmed: true` stays
  *      `true`) under AND-shadowing (`legacyConfirmed && shadowPredicatesOk`);
- *   3. Independent FactGraph predicate rejection across targeted bypass classes (public route /
- *      public-at-creation, intervening share/grant, denied GraphQL 200+errors[], canary reflection,
- *      control-precedes-anchor, readback persona mismatch, innermost object binding, job stubs);
+ *   3. Independent FactGraph rejection across targeted bypass classes (public route / public-at-creation,
+ *      denied GraphQL 200+errors[], canary reflection, innermost object binding, job stubs); bypasses whose
+ *      only shadow predicate was the deleted dead dispatcher pin the production oracle rejection instead;
  *   4. Exact boundary semantics of consolidated pure helpers (`isHttp2xx`, `isHttpAuthDenied`,
  *      `isHttpDeniedOrNotFound`) exported from `src/server/kernel/index.ts`;
  *   5. Manifest registration and the kernel structural guard (every manifest file present; line length is
@@ -25,9 +25,9 @@ import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, typ
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   buildEvidenceFactGraph,
-  evaluateFactGraphPredicate,
   evaluateIntraTenantRbac,
   evaluateTenancyCanary,
+  hasPublicAccessVeto,
   isAuthDenied,
   isFactExchangeArm,
   isHttp2xx,
@@ -35,10 +35,10 @@ import {
   isHttpDeniedOrNotFound,
   isSubstantiveSuccess,
   type FactExchangeArm,
-  type FactGraphPredicateQuery,
   type IntraTenantRbacExchange,
   type IntraTenantRolePremise,
   type MintedCanaryInput,
+  type PublicAccessVetoQuery,
   type RawFactExchangeInput,
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
@@ -48,7 +48,7 @@ import { HostMintedOracle, verifyReceipt, type ReceiptTranscriptEntry } from '..
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
 import { TranscriptStore, evaluateClaims, type VerifyClaim } from '../src/server/verify-claims.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { runKernelGuards } from '../scripts/check-kernel-guards.ts'
 import { loadKernelManifestStrict } from '../scripts/gen-kernel-manifest.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
@@ -366,6 +366,8 @@ interface TenancyShadowSpec {
   anon: string
   seq?: Readonly<Record<string, number>>
   expectFactGraphReject?: boolean
+  /** Bypass rejected by the production oracle only (its shadow predicate was the deleted dead dispatcher). */
+  expectOracleReject?: boolean
   victimCanary?: string
 }
 
@@ -376,7 +378,7 @@ const TENANCY_SHADOW_SPECS: Readonly<Record<string, TenancyShadowSpec>> = {
   },
   'v10-tenancy-canary-denied-graphql-error-fp': { mode: 'read', anchor: 'entitled', anon: 'denied', expectFactGraphReject: true },
   'v10-tenancy-canary-intervening-share-fp': {
-    mode: 'read', anchor: 'entitled', anon: 'denied', seq: { entitled: 1, share: 2, prb: 3, denied: 4 }, expectFactGraphReject: true,
+    mode: 'read', anchor: 'entitled', anon: 'denied', seq: { entitled: 1, share: 2, prb: 3, denied: 4 }, expectOracleReject: true,
   },
   'v10-tenancy-canary-public-route-fp': { mode: 'read', anchor: 'entitled', anon: 'anon', expectFactGraphReject: true },
   'v10-tenancy-canary-reflection-fp': { mode: 'read', anchor: 'entitled', anon: 'denied', expectFactGraphReject: true },
@@ -386,10 +388,10 @@ const TENANCY_SHADOW_SPECS: Readonly<Record<string, TenancyShadowSpec>> = {
   },
   'v10-tenancy-canary-opus-bypass-r3-after-readback-persona-mismatch-fp': {
     mode: 'delete', anchor: 'before', after: 'after_other_persona', anon: 'anon_same_object',
-    seq: { before: 1, anon_same_object: 2, delete_probe: 3, after_other_persona: 4 }, expectFactGraphReject: true,
+    seq: { before: 1, anon_same_object: 2, delete_probe: 3, after_other_persona: 4 }, expectOracleReject: true,
   },
   'v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp': {
-    mode: 'read', anchor: 'setup', anon: 'anon_pre_creation', expectFactGraphReject: true,
+    mode: 'read', anchor: 'setup', anon: 'anon_pre_creation', expectOracleReject: true,
   },
   'v10-tenancy-canary-opus-bypass-r3-innermost-object-binding-fp': {
     mode: 'write', anchor: 'before', after: 'after', anon: 'anon_same_object', expectFactGraphReject: true,
@@ -402,7 +404,7 @@ const TENANCY_SHADOW_SPECS: Readonly<Record<string, TenancyShadowSpec>> = {
   },
   'v10-tenancy-canary-opus-bypass-r3-pre-anchor-membership-grant-fp': {
     mode: 'read', anchor: 'setup', anon: 'anon_same_object',
-    seq: { pre_anchor_grant: 1, setup: 2, prb: 3, anon_same_object: 4 }, expectFactGraphReject: true,
+    seq: { pre_anchor_grant: 1, setup: 2, prb: 3, anon_same_object: 4 }, expectOracleReject: true,
   },
   'v10-tenancy-canary-opus-bypass-r4-create-discoverable-fp': {
     mode: 'read', anchor: 'setup', anon: 'anon_same_object', expectFactGraphReject: true,
@@ -502,40 +504,11 @@ test('C3b AND-shadowing: tenancy-canary & intra-tenant-RBAC corpus (0 TP losses,
     ])
     const probeFact = graph.exchangesById.get(probe.exchangeId)!
     const anchorFact = graph.exchangesById.get(anchor.exchangeId)!
-    const afterFact = after ? graph.exchangesById.get(after.exchangeId) : undefined
-    const anonFact = anon[0] ? graph.exchangesById.get(anon[0].exchangeId) : undefined
     const targetObj = anchorFact.objectIds[0] ?? probeFact.objectIds[0] ?? null
-    const checks: FactGraphPredicateQuery[] = [
-      { kind: 'public_access_veto', query: { probeExchangeId: probe.exchangeId, anchorExchangeId: anchor.exchangeId, targetObjectId: targetObj } },
-      {
-        kind: 'intervening_state_grant',
-        query: {
-          mode: spec?.mode ?? 'read', windowStartSeq: 0, windowEndSeq: afterFact ? afterFact.seq : probeFact.seq,
-          targetObjectId: targetObj, targetTenant: anchor.actorTenant,
-          excludeExchangeIds: [anchor.exchangeId, probe.exchangeId, ...(after ? [after.exchangeId] : [])],
-        },
-      },
+    const checks: PublicAccessVetoQuery[] = [
+      { probeExchangeId: probe.exchangeId, anchorExchangeId: anchor.exchangeId, targetObjectId: targetObj },
     ]
-    if (anonFact && anonFact.seq < probeFact.seq) {
-      checks.push({
-        kind: 'control_before_probe',
-        query: {
-          controlExchangeId: anonFact.exchangeId, probeExchangeId: probe.exchangeId,
-          anchorSeq: anchorFact.seq, targetObjectId: targetObj, anchorPersona: anchor.actorPersona,
-        },
-      })
-    }
-    if (after && (spec?.mode === 'write' || spec?.mode === 'delete') && targetObj && anchor.actorPersona) {
-      checks.push({
-        kind: 'target_bound_readback',
-        query: {
-          mode: spec.mode, probeExchangeId: probe.exchangeId, readbackExchangeId: after.exchangeId,
-          targetObjectId: targetObj, expectedPersona: anchor.actorPersona,
-          expectedMarker: mutationCanary ?? null, anchorExchangeId: anchor.exchangeId, anchorSeq: anchorFact.seq,
-        },
-      })
-    }
-    const outcomes = checks.map(ch => evaluateFactGraphPredicate(graph, ch))
+    const outcomes = checks.map(q => hasPublicAccessVeto(graph, q))
     const probeOk = isSubstantiveSuccess(probeFact) || (spec?.mode === 'delete' && isHttp2xx(probeFact.status))
     const notReflected = (graph.reflectedCanaries.get(probe.exchangeId)?.length ?? 0) === 0
     const shadowOk = graph.integrity.ok && probeOk && notReflected && outcomes.every(o => o.ok)
@@ -544,6 +517,9 @@ test('C3b AND-shadowing: tenancy-canary & intra-tenant-RBAC corpus (0 TP losses,
     assert.equal(andShadowed, c.expected.confirmed, `${c.id}: AND-shadow mismatch (legacy=${legacy.confirmed}, shadowOk=${shadowOk}, outcomes=${JSON.stringify(outcomes)})`)
     if (spec?.expectFactGraphReject) {
       assert.equal(shadowOk, false, `${c.id}: expected FactGraph shadow predicates to independently reject bypass`)
+    }
+    if (spec?.expectOracleReject) {
+      assert.equal(legacy.confirmed, false, `${c.id}: expected the production tenancy-canary oracle to reject bypass`)
     }
   }
 
@@ -566,13 +542,7 @@ test('C3b AND-shadowing: tenancy-canary & intra-tenant-RBAC corpus (0 TP losses,
     transcript: rbacEx.filter(e => e.exchangeId !== 'prb'),
   })
   const rbacGraph = buildFactGraphForCase(rbacTp, rbacSeq)
-  const rbacShadow = [
-    evaluateFactGraphPredicate(rbacGraph, { kind: 'public_access_veto', query: { probeExchangeId: 'prb', anchorExchangeId: 'before' } }),
-    evaluateFactGraphPredicate(rbacGraph, {
-      kind: 'control_before_probe',
-      query: { controlExchangeId: 'owner_rotate', probeExchangeId: 'prb', expectPrivilegedControl: true, requireNamedPersona: true },
-    }),
-  ]
+  const rbacShadow = [hasPublicAccessVeto(rbacGraph, { probeExchangeId: 'prb', anchorExchangeId: 'before' })]
   assert.equal(rbacLegacy.confirmed && rbacShadow.every(o => o.ok), true, 'intra-tenant RBAC TP must stay confirmed under AND-shadowing')
 
   for (const fp of rbacCases.filter(c => c.side === 'fp')) {
@@ -593,16 +563,16 @@ test('C3b AND-shadowing: full composite & evaluateClaims parity corpus (0 FP fli
     // Integrity + non-contradiction shadow predicate over every composite / evaluateClaims case:
     // a broken transcript or a confirmed finding whose probe is non-2xx on a pure HTTP read/write
     // would fail; here we AND-shadow `graph.integrity.ok` plus public-access-veto on private-object TPs.
-    const shadowChecks: FactGraphPredicateQuery[] = []
+    const shadowChecks: PublicAccessVetoQuery[] = []
     if (c.paths.composite && c.composite && !c.composite.singleHop) {
       const h2 = graph.exchangesById.get('hop2_prb')
       const h1 = graph.exchangesById.get('hop1_ex')
       const isPrivateAuthz = /^(?:bola|idor|bfla|dual_tenant_abac|privilege_escalation)$/i.test(c.composite.terminalVulnClass)
       if (h2 && h1 && isPrivateAuthz && !h2.isAnonymous) {
-        shadowChecks.push({ kind: 'public_access_veto', query: { probeExchangeId: h2.exchangeId, anchorExchangeId: h1.exchangeId } })
+        shadowChecks.push({ probeExchangeId: h2.exchangeId, anchorExchangeId: h1.exchangeId })
       }
     }
-    const shadowOk = graph.integrity.ok && shadowChecks.every(q => evaluateFactGraphPredicate(graph, q).ok)
+    const shadowOk = graph.integrity.ok && shadowChecks.every(q => hasPublicAccessVeto(graph, q).ok)
     const andShadowed = legacyConfirmed && shadowOk
 
     assert.equal(andShadowed, c.expected.confirmed, `${c.side.toUpperCase()} ${c.id}: AND-shadow expected=${c.expected.confirmed}, legacy=${legacyConfirmed}, shadowOk=${shadowOk}`)

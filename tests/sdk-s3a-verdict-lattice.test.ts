@@ -100,6 +100,7 @@ describe('lattice-driven prove verdict', () => {
         result: { reasonCode },
         notes: new Map(),
         onCounter: undefined,
+        detail: [],
       })
       assert.doesNotMatch(out.hint ?? '', /\n\s+fix:/, reasonCode)
       assert.doesNotMatch(out.hint ?? '', /verdict: fix_script/, reasonCode)

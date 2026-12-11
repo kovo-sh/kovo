@@ -9,7 +9,7 @@ import {
 import { canonicalAttestedAuthHeaders } from '../../kernel/support/request-credentials.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
-import type { RecordedRequestExchange } from '../compiler/trace-proof-compiler-types.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { isConcreteIdValue } from './role-premise-coverage.ts'
 
 export const DYNAMIC_PREMISE_EVALUATED_COUNTER =
@@ -50,6 +50,11 @@ export interface LiveDynamicDenialWitness {
 export interface DynamicPremiseResolution {
   readonly premise: DynamicRolePremise
   readonly injectedExchanges: readonly RecordedRequestExchange[]
+  /**
+   * Where `memberAliveId` came from: the ledger witness's own post-denial read, or (C52) the probe persona's
+   * custody-anchored read inside the proof round (recorded after every injected witness, so after the denial).
+   */
+  readonly aliveSource: 'ledger' | 'round'
 }
 
 /**
@@ -85,12 +90,14 @@ export type DynamicPremiseOutcome =
   | {
       readonly premise: null
       readonly injectedExchanges: readonly []
+      readonly aliveSource: null
       readonly unresolved: DynamicPremiseUnresolvedReason
     }
 
 const unresolvedOutcome = (unresolved: DynamicPremiseUnresolvedReason): DynamicPremiseOutcome => ({
   premise: null,
   injectedExchanges: [],
+  aliveSource: null,
   unresolved,
 })
 
@@ -183,8 +190,12 @@ export const attestedAuthHeaderNames = (
  * Peers are same-endpoint 2xx reads by other same-tenant principals; custody echoed by the alive request is dropped.
  * `actorSubject` is the smallest injective custody anchor; `null` = unanchored (fail closed).
  */
+type AliveRead = Pick<
+  RecordedRequestExchange,
+  'origin' | 'method' | 'pathAndQuery' | 'persona' | 'responseJson' | 'responseBody'
+>
 function aliveSelfIdentity(
-  alive: RecordedRequestExchange,
+  alive: AliveRead,
   custody: readonly string[],
   all: readonly IntraTenantRbacExchange[],
   tenant: string,
@@ -298,6 +309,56 @@ export function mergeDynamicWitnessExchanges(
   return prefix.length > 0 ? [...prefix, ...existing] : [...existing]
 }
 
+/** A witness that passed the witness-level checks, bound to its `memberAlive` read and the actor's self-identity. */
+interface EligibleWitness {
+  readonly w: LiveDynamicDenialWitness
+  readonly ownerRole: string
+  readonly aliveId: string
+  readonly aliveSource: 'ledger' | 'round'
+  readonly aliveSameGeneration: boolean
+  readonly actorSubject: string
+  readonly selfIds: ReadonlySet<string>
+}
+
+/**
+ * C52: the probe persona's own id-free GET 2xx reads inside the proof round (same origin + tenant, never the probe),
+ * in round order: `memberAlive` candidates when a ledger witness carries none (custody anchoring decided per witness).
+ */
+function roundAliveCandidates(
+  input: ResolveDynamicPremiseInput,
+  probeOrigin: string,
+  probeActor: string,
+  tenant: string,
+): readonly { readonly exchangeId: string; readonly read: AliveRead }[] {
+  return [...input.allExchanges]
+    .filter(
+      e =>
+        e.exchangeId !== input.probe.exchangeId &&
+        e.method.toUpperCase() === 'GET' &&
+        e.status >= 200 &&
+        e.status < 300 &&
+        normOrigin(e.origin) === probeOrigin &&
+        norm(e.actorPersona) === probeActor &&
+        norm(e.actorTenant) === tenant &&
+        !pathSegs(e.path).some(isConcreteIdValue),
+    )
+    .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+    .map(e => ({
+      exchangeId: e.exchangeId,
+      read: {
+        origin: e.origin,
+        method: e.method,
+        pathAndQuery:
+          e.query && Object.keys(e.query).length > 0
+            ? `${e.path}?${new URLSearchParams(e.query).toString()}`
+            : e.path,
+        persona: e.actorPersona ?? '',
+        ...(e.responseJson !== undefined ? { responseJson: e.responseJson } : {}),
+        ...(typeof e.responseBody === 'string' ? { responseBody: e.responseBody } : {}),
+      },
+    }))
+}
+
 /**
  * Resolve a host-attested Tier-1 (`server_page_gate`) or Tier-2 (`dynamic_sibling_denial`) premise, else name the
  * first structural check that failed (`unresolved`).
@@ -305,7 +366,9 @@ export function mergeDynamicWitnessExchanges(
 export function resolveLiveDynamicRolePremise(
   input: ResolveDynamicPremiseInput,
 ): DynamicPremiseOutcome {
-  const { probe, probeReq, witnesses, roleOf, probeRank, tenant } = input
+  const { probe, probeReq, witnesses, roleOf, probeRank } = input
+  // The ledger keys tenants case-folded; the prove host passes the persona's declared spelling.
+  const tenant = norm(input.tenant)
   if (probeReq.isReadOperation) return unresolvedOutcome('probe_is_read_operation')
   if (!tenant) return unresolvedOutcome('missing_probe_tenant')
   if (!probe.actorPersona) return unresolvedOutcome('missing_probe_actor')
@@ -328,20 +391,55 @@ export function resolveLiveDynamicRolePremise(
     if (depth > furthest.depth) Object.assign(furthest, { depth, reason })
     return []
   }
-  const eligible = witnesses.flatMap(w => {
+  const roundAlive = roundAliveCandidates(input, probeOrigin, probeActor, tenant)
+  const eligible = witnesses.flatMap((w): EligibleWitness[] => {
     if (normOrigin(w.origin) !== probeOrigin || norm(w.tenant) !== tenant)
       return failAt(0, 'no_witness_for_probe_origin_tenant')
     if (norm(w.memberExchange.persona) !== probeActor)
       return failAt(1, 'no_witness_for_probe_persona')
-    const ownerInfo = roleOf(w.ownerExchange.persona),
-      alive = w.memberAliveExchange
-    if (!ownerInfo?.role || ownerInfo.roleRank <= probeRank || ownerInfo.tenant !== tenant)
+    const ownerInfo = roleOf(w.ownerExchange.persona)
+    if (!ownerInfo?.role || ownerInfo.roleRank <= probeRank || norm(ownerInfo.tenant) !== tenant)
       return failAt(2, 'owner_does_not_outrank_probe')
-    if (!alive) return failAt(3, 'missing_member_active_exchange')
-    const self = aliveSelfIdentity(alive, w.memberCustody, input.allExchanges, tenant)
-    if (!self) return failAt(4, 'missing_actor_subject')
-    const { actorSubject, selfIds } = self
-    return [{ w, ownerRole: ownerInfo.role, alive, actorSubject, selfIds }]
+    const ledgerAlive = w.memberAliveExchange
+    const ledgerSelf = ledgerAlive
+      ? aliveSelfIdentity(ledgerAlive, w.memberCustody, input.allExchanges, tenant)
+      : null
+    if (ledgerAlive && ledgerSelf) {
+      const { actorSubject, selfIds } = ledgerSelf
+      return [
+        {
+          w,
+          ownerRole: ownerInfo.role,
+          aliveId: ledgerAlive.exchangeId,
+          aliveSource: 'ledger',
+          aliveSameGeneration: w.aliveSameGeneration,
+          actorSubject,
+          selfIds,
+        },
+      ]
+    }
+    // C52: the ledger only pairs a member read AFTER the denial (a run's `/me` read usually precedes it). The probe
+    // persona's custody-anchored id-free read inside the proof round is recorded after every injected witness, so the
+    // untouched kernel re-validates it as the post-denial `memberAlive`; its session generation is unknown, so a 401
+    // witness never bridges through it (`aliveSameGeneration: false`).
+    for (const r of roundAlive) {
+      const self = aliveSelfIdentity(r.read, w.memberCustody, input.allExchanges, tenant)
+      if (!self) continue
+      const { actorSubject, selfIds } = self
+      return [
+        {
+          w,
+          ownerRole: ownerInfo.role,
+          aliveId: r.exchangeId,
+          aliveSource: 'round',
+          aliveSameGeneration: false,
+          actorSubject,
+          selfIds,
+        },
+      ]
+    }
+    if (!ledgerAlive && roundAlive.length === 0) return failAt(3, 'missing_member_active_exchange')
+    return failAt(4, 'missing_actor_subject')
   })
   if (eligible.length === 0) return unresolvedOutcome(furthest.reason)
   // First sibling-shape check that failed across eligible witnesses (diagnostic only).
@@ -363,12 +461,16 @@ export function resolveLiveDynamicRolePremise(
   }
   // Audit #1 P0-2: 403 / typed 2xx denials stand alone; a 401 (Tier 2) or a 401 / redirect page denial (Tier 1) is a
   // role witness only when the same session generation provably survived it (expiry / login redirect never pass).
-  const strictAuthz = (w: LiveDynamicDenialWitness, tier1: boolean): boolean => {
-    const s = w.memberExchange.status
+  const strictAuthz = (e: EligibleWitness, tier1: boolean): boolean => {
+    const s = e.w.memberExchange.status
     if (s === 403) return true
-    if (tier1) return w.aliveSameGeneration
-    return (s >= 200 && s < 300) || (s === 401 && w.aliveSameGeneration)
+    if (tier1) return e.aliveSameGeneration
+    return (s >= 200 && s < 300) || (s === 401 && e.aliveSameGeneration)
   }
+  const witnessExchanges = (e: EligibleWitness): RecordedRequestExchange[] =>
+    e.aliveSource === 'ledger' && e.w.memberAliveExchange
+      ? [e.w.ownerExchange, e.w.memberExchange, e.w.memberAliveExchange]
+      : [e.w.ownerExchange, e.w.memberExchange]
   const custodyOf = (w: LiveDynamicDenialWitness, actorSubject: string) => ({
     actorSubject,
     actorCustody: [...w.memberCustody],
@@ -377,9 +479,10 @@ export function resolveLiveDynamicRolePremise(
       : {}),
   })
   // 1) Tier 1: server_page_gate (Next.js Server Actions or HTML/RSC page gate on exact same route)
-  for (const { w, ownerRole, alive, actorSubject, selfIds } of eligible) {
+  for (const e of eligible) {
+    const { w, ownerRole, aliveId, actorSubject, selfIds } = e
     if (w.kind !== 'page_denial') continue
-    if (!strictAuthz(w, true)) {
+    if (!strictAuthz(e, true)) {
       miss('member_sibling_not_403_or_2xx')
       continue
     }
@@ -413,22 +516,24 @@ export function resolveLiveDynamicRolePremise(
         requiredRole: ownerRole,
         ownerPageId: w.ownerExchange.exchangeId,
         memberDeniedPageId: w.memberExchange.exchangeId,
-        memberAliveId: alive.exchangeId,
+        memberAliveId: aliveId,
         routeExclusiveVerified: true,
         probeEffectRank,
         ...(targetSubject ? { targetSubject } : {}),
         ...custodyOf(w, actorSubject),
       },
-      injectedExchanges: [w.ownerExchange, w.memberExchange, alive],
+      injectedExchanges: witnessExchanges(e),
+      aliveSource: e.aliveSource,
     }
   }
   if (probeReq.transport === 'rest') {
-    for (const { w, ownerRole, alive, actorSubject, selfIds } of eligible) {
+    for (const e of eligible) {
+      const { w, ownerRole, aliveId, actorSubject, selfIds } = e
       if (w.method.toUpperCase() !== 'GET') {
         miss('sibling_not_get')
         continue
       }
-      if (!strictAuthz(w, false)) {
+      if (!strictAuthz(e, false)) {
         miss('member_sibling_not_403_or_2xx')
         continue
       }
@@ -479,18 +584,20 @@ export function resolveLiveDynamicRolePremise(
           scope: 'same_owner_entity',
           ownerSibId: w.ownerExchange.exchangeId,
           memberSibId: w.memberExchange.exchangeId,
-          memberAliveId: alive.exchangeId,
+          memberAliveId: aliveId,
           sibEffectRank: 0,
           probeEffectRank,
           entityId: eid,
           ...custodyOf(w, actorSubject),
         },
-        injectedExchanges: [w.ownerExchange, w.memberExchange, alive],
+        injectedExchanges: witnessExchanges(e),
+        aliveSource: e.aliveSource,
       }
     }
   }
-  for (const { w, ownerRole, alive, actorSubject, selfIds } of eligible) {
-    if (!strictAuthz(w, false)) {
+  for (const e of eligible) {
+    const { w, ownerRole, aliveId, actorSubject, selfIds } = e
+    if (!strictAuthz(e, false)) {
       miss('member_sibling_not_403_or_2xx')
       continue
     }
@@ -548,7 +655,7 @@ export function resolveLiveDynamicRolePremise(
         scope: 'collection_read_gate',
         ownerSibId: w.ownerExchange.exchangeId,
         memberSibId: w.memberExchange.exchangeId,
-        memberAliveId: alive.exchangeId,
+        memberAliveId: aliveId,
         sibEffectRank: 0,
         probeEffectRank,
         entityId: matchedId,
@@ -556,7 +663,8 @@ export function resolveLiveDynamicRolePremise(
         ...(routeModuleId ? { routeModuleId } : {}),
         ...(w.sharedScopeIds?.length ? { sharedScopeIds: w.sharedScopeIds } : {}),
       },
-      injectedExchanges: [w.ownerExchange, w.memberExchange, alive],
+      injectedExchanges: witnessExchanges(e),
+      aliveSource: e.aliveSource,
     }
   }
   return unresolvedOutcome(shape.first ?? 'sibling_collection_missing_probe_id')

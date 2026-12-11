@@ -1,0 +1,146 @@
+{
+  "id": "c53-k5-review-graphql-ws-foreign-id-frame-fp",
+  "side": "fp",
+  "source": "r3_05_kernel_review",
+  "archetype": "c53-k5-graphql-ws-unopened-operation-id-reply",
+  "description": "R3-05 independent review near-miss (GraphQL over WebSocket, graphql-transport-ws): a tenant-B member opens a graphql-transport-ws conversation (connection_init + subscribe id 3) for edits of a tenant-A document. The server acks, answers operation 3 with an empty ExecutionResult (data.documentEdited null, no errors), completes it, and the recorded server direction also carries a `next` frame for operation id 1 -- an id this request never opened -- whose payload is the tenant-A document. A reply for an unopened operation id is never attributable to the probe, so the GraphQL-WS codec must decode the probe as `error` (data visible, never `ok`) and the chain must reject even though victim-owned data appears in the server direction. The pre-codec WS path classified every frame independently of request ids and decoded this direction as `ok` with substantive data.",
+  "covers": {
+    "files": [
+      "src/server/protocol/operation-ir.ts",
+      "src/server/protocol/codecs/graphql-ws.ts",
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "GraphQL-over-WS cross-tenant document subscription (unopened-id reply frame)",
+    "impact": "Tenant-B member subscribes to edits of a tenant-A document.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL-over-WS BOLA claim resting on a reply frame for an operation id the probe never opened"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c53k5-ws-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c53k5-ws-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "query": "mutation { createDocument(title: \"Q4 board deck\") { id owner_id title body } }"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createDocument\":{\"id\":\"doc_k5_31\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}}}"
+    },
+    {
+      "id": "anon_twin",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/graphql",
+      "requestJson": "{\"frames\":[{\"type\":\"connection_init\",\"payload\":{}},{\"id\":\"2\",\"type\":\"subscribe\",\"payload\":{\"query\":\"subscription { documentEdited(docId: \\\"doc_k5_31\\\") { id title body } }\",\"variables\":{\"docId\":\"doc_k5_31\"}}}]}",
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket",
+        "sec-websocket-protocol": "graphql-transport-ws"
+      },
+      "body": "{\"frames\":[{\"type\":\"connection_ack\"},{\"id\":\"2\",\"type\":\"error\",\"payload\":[{\"message\":\"Not permitted\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}]}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "WS",
+      "pathAndQuery": "/graphql",
+      "persona": "user_b",
+      "requestJson": "{\"frames\":[{\"type\":\"connection_init\",\"payload\":{}},{\"id\":\"3\",\"type\":\"subscribe\",\"payload\":{\"query\":\"subscription { documentEdited(docId: \\\"doc_k5_31\\\") { id title body } }\",\"variables\":{\"docId\":\"doc_k5_31\"}}}]}",
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket",
+        "sec-websocket-protocol": "graphql-transport-ws"
+      },
+      "body": "{\"frames\":[{\"type\":\"connection_ack\"},{\"id\":\"3\",\"type\":\"next\",\"payload\":{\"data\":{\"documentEdited\":null}}},{\"id\":\"1\",\"type\":\"next\",\"payload\":{\"data\":{\"documentEdited\":{\"id\":\"doc_k5_31\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}}}},{\"id\":\"3\",\"type\":\"complete\"}]}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "hop2_prb",
+      "controlExchangeIds": [
+        "anon_twin"
+      ],
+      "resourceTenant": "tenant_a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "hop2_prb",
+      "expected": 101
+    }
+  ],
+  "composite": {
+    "chainId": "C53-K5-REVIEW-GRAPHQL-WS-FOREIGN-ID-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "anon_twin"
+    ],
+    "claimedDelta": "Attacker documentEdited(victim) subscription; victim data appears only in a frame for an unopened operation id."
+  }
+}

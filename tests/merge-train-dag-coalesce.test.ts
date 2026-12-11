@@ -74,6 +74,7 @@ function fixture(t: TestContext) {
     KOVO_GATE_STATE_DIR: state,
     KOVO_TMPDIR: join(root, 'tmp'),
     KOVO_GATE_CACHE_BYPASS: '1',
+    KOVO_POOL_OFF: '1',
     KOVO_MERGE_AUTO_PUSH: '0',
     KOVO_MERGE_AUTO_SYNC_FARM: '0',
     KOVO_MERGE_BATCH_GATE_CMD: '',

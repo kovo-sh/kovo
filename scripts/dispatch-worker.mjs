@@ -91,6 +91,10 @@ import { checkpointWorktree, WORKTREE_CHECKPOINT_EXCLUDES } from './lib/kovo-dis
 import { checkpointBeforeOomRetry, planOomEscalation, resolveWorkerHeap, startDeadlineCheckpoint } from './lib/dispatch-safeguards.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import {
+  CYBER_ENV_FILENAME, CYBER_ENV_MISSING_REASON, CYBER_MODELS, CYBER_SHADOWING_ENV, FABLE_CYBER_MODEL, OPUS_CYBER_MODEL,
+  cyberEnvFile, cyberEnvPresent, isCyberModel, loadCyberEnv,
+} from './lib/dispatch-cyber-env.mts'
+import {
   HANDOFF_EXIT_CODE,
   registerWorkerExit,
   registerWorkerModel,
@@ -111,6 +115,7 @@ import {
 } from './lib/dispatch-velocity-preamble.mts'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mts'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsClaudeModeArgs } from './lib/dispatch-ops-mode.mjs'
+import { WORKER_GUARD_ENV } from './lib/claude-hooks.mts'
 import {
   HANDOFF_POSTCOMMIT_STATUS,
   postCommitStop,
@@ -132,6 +137,12 @@ export { HANDOFF_EXIT_CODE }
 export const USAGE_EXIT_CODE = 2
 export const HANDOFF_FILENAME = '.kovo-handoff.json'
 export const DEFAULT_EXPECTED_MODEL = 'claude-opus-5-5'
+/**
+ * Tier-1.5 cyber-verified Claude proxies (`--model opus-cyber|fable-cyber`): custody, model pins and auth parsing live
+ * in scripts/lib/dispatch-cyber-env.mts; only those two models ever read the cyber env file.
+ */
+export { CYBER_ENV_FILENAME, CYBER_ENV_MISSING_REASON, FABLE_CYBER_MODEL, OPUS_CYBER_MODEL, cyberEnvFile, cyberEnvPresent, loadCyberEnv }
+export const CLAUDE_MODELS = Object.freeze(['opus', ...CYBER_MODELS])
 export const OPENCODE_MODEL = 'opencode-go/deepseek-v4.1-flash'
 /** Next rung after an exit-42 handoff (`CODEX-5TIER-LADDER-V2: a`). */
 export const NEXT_TIER = 'sol-fast'
@@ -196,6 +207,11 @@ Options:
   --prompt <str>                       Task prompt (sent to claude on stdin).
   --prompt-file <path>                 Read the task prompt from a UTF-8 file.
   --expected-model <id>                Pinned model id (default: ${DEFAULT_EXPECTED_MODEL}).
+  --model <${CLAUDE_MODELS.join('|')}>  claude alias (default: opus). ${OPUS_CYBER_MODEL} / ${FABLE_CYBER_MODEL}:
+                                       Tier-1.5 cyber proxy; reads KOVO_CYBER_ENV_FILE (default: ${CYBER_ENV_FILENAME} in
+                                       the state root; ANTHROPIC_BASE_URL + ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN),
+                                       KOVO_CYBER_OPUS_MODEL / KOVO_CYBER_FABLE_MODEL pin the model; missing file ->
+                                       ${CYBER_ENV_MISSING_REASON}.
   --mode <implement|review|research>   implement: --permission-mode bypassPermissions;
                                        review: --safe-mode --tools "${REVIEW_TOOLS}"; research: --safe-mode
                                        --tools "${RESEARCH_TOOLS}" (built-in read-only subagents only,
@@ -260,6 +276,7 @@ export const DEFAULT_OPTIONS = Object.freeze({
   prompt: undefined,
   promptFile: undefined,
   expectedModel: DEFAULT_EXPECTED_MODEL,
+  model: 'opus',
   mode: 'implement',
   fallback: 'handoff',
   autoFallback: undefined,
@@ -280,6 +297,7 @@ const VALUE_FLAGS = new Map([
   ['--prompt', 'prompt'],
   ['--prompt-file', 'promptFile'],
   ['--expected-model', 'expectedModel'],
+  ['--model', 'model'],
   ['--mode', 'mode'],
   ['--fallback', 'fallback'],
   ['--auto-fallback', 'autoFallback'],
@@ -340,6 +358,9 @@ export function parseArgs(argv) {
     seen.add(key)
     opts[key] = value
   }
+  if (isCyberModel(opts.model) && seen.has('expectedModel')) {
+    throw new DispatchUsageError(`--model ${opts.model} pins its model from the cyber env file (drop --expected-model)`)
+  }
   return opts.help ? opts : validateOptions(opts)
 }
 
@@ -368,6 +389,7 @@ export function validateOptions(input) {
   assertChoice('--tier', opts.tier, TIERS)
   assertChoice('--mode', opts.mode, MODES)
   assertChoice('--fallback', opts.fallback, FALLBACKS)
+  assertChoice('--model', opts.model, CLAUDE_MODELS)
   if (opts.autoFallback !== undefined) assertChoice('--auto-fallback', opts.autoFallback, AUTO_FALLBACKS)
   if (typeof opts.expectedModel !== 'string' || !opts.expectedModel.trim()) {
     throw new DispatchUsageError('--expected-model must be a non-empty model id')
@@ -441,7 +463,7 @@ export const CLAUDE_EFFORT_BY_MODE = Object.freeze({ implement: 'high', review: 
  */
 export function buildClaudeInvocation({
   mode = 'implement', worktree, prompt, baseEnv = process.env, claudeBin = 'claude', gateEnv = resolveGateBaseEnv(worktree),
-  effort = CLAUDE_EFFORT_BY_MODE[mode],
+  effort = CLAUDE_EFFORT_BY_MODE[mode], claudeModel = 'opus', authEnv = null,
 }) {
   assertChoice('--mode', mode, MODES)
   assertChoice('--effort', effort, CLAUDE_EFFORT_LEVELS)
@@ -453,11 +475,15 @@ export function buildClaudeInvocation({
         : READ_ONLY_MODES.includes(mode)
           ? ['--safe-mode', '--tools', REVIEW_TOOLS]
           : ['--permission-mode', 'bypassPermissions']
-  const args = ['-p', ...modeArgs, '--strict-mcp-config', '--no-session-persistence', '--model', 'opus', '--effort', effort]
+  const args = ['-p', ...modeArgs, '--strict-mcp-config', '--no-session-persistence', '--model', claudeModel, '--effort', effort]
   args.push('--output-format', 'stream-json', '--verbose')
   const envOverrides = { ...CLAUDE_KILL_SWITCH_ENV }
   const workerEnv = resolveWorkerEnv(baseEnv)
-  const env = { ...baseEnv, ...workerEnv, ...gateEnv, ...envOverrides }
+  // Arms the tracked PreToolUse worker guard even outside a linked worktree (`--mode ops` Bash in the main checkout).
+  const env = { ...baseEnv, ...workerEnv, ...gateEnv, [WORKER_GUARD_ENV]: '1', ...envOverrides }
+  // cyber-tier custody: the proxy credentials ride this child env only (never envOverrides, which plans print).
+  if (authEnv) for (const k of CYBER_SHADOWING_ENV) delete env[k]
+  Object.assign(env, authEnv)
   return { command: claudeBin, args, env, envOverrides, workerEnv, gateEnv, cwd: worktree, stdin: prompt }
 }
 
@@ -596,6 +622,9 @@ export function terminateChild(child, graceMs = DEFAULT_KILL_GRACE_MS) {
   child.once?.('close', () => clearTimeout(timer))
 }
 
+/** buildClaudeInvocation model + auth fields for `opts` (plain opus: the `opus` alias, no auth env). */
+const claudeTarget = (opts) => (opts.cyber ? { claudeModel: opts.cyber.model, authEnv: opts.cyber.authEnv } : {})
+
 /** Build the structured `--dry-run` plan (pure). */
 export function buildPlan(opts, { worktree, prompt, workerPrompt = prompt, velocity = null, claudeBin = 'claude', opencodeBin = 'opencode', baseEnv = process.env, memCap = null, opencodeAvailable = null } = {}) {
   const auto = autoFallbackApplicability(opts)
@@ -630,7 +659,9 @@ export function buildPlan(opts, { worktree, prompt, workerPrompt = prompt, veloc
   }
   const { gateEnv } = common
   const opencode = buildOpencodeInvocation({ worktree, prompt: workerPrompt, mode: opts.mode, baseEnv, opencodeBin, gateEnv })
-  const claudeArgs = { mode: opts.mode, worktree, prompt: workerPrompt, baseEnv, claudeBin, gateEnv, effort: common.effort }
+  const claudeArgs = {
+    mode: opts.mode, worktree, prompt: workerPrompt, baseEnv, claudeBin, gateEnv, effort: common.effort, ...claudeTarget(opts),
+  }
   const claudeInv = opts.tier === 'security-adjacent' ? null : buildClaudeInvocation(claudeArgs)
   common.memCap = buildMemCapPlan(memCap, claudeInv ?? opencode, claudeInv ? null : 'opencode')
   const handoffBase = {
@@ -998,7 +1029,8 @@ function sleepUnlessAborted(ms, signal) {
 }
 
 function runClaude({ worktree, prompt, opts, env, claudeBin, spawnImpl, stderr, rawOut, rawErr, killGraceMs, signal, memCap, role }) {
-  const base = buildClaudeInvocation({ mode: opts.mode, worktree, prompt, baseEnv: env, claudeBin, effort: opts.effort })
+  const target = claudeTarget(opts)
+  const base = buildClaudeInvocation({ mode: opts.mode, worktree, prompt, baseEnv: env, claudeBin, effort: opts.effort, ...target })
   const { inv, scope } = memCap?.wrap(base, role) ?? { inv: base, scope: null }
   const parser = createStreamParser(opts.expectedModel)
   return new Promise((resolvePromise) => {
@@ -1119,6 +1151,14 @@ async function runDispatchOnce(options, deps) {
     // Display-only title / why (ACT-TITLES): explicit flags win over KOVO_WORKER_TITLE / KOVO_WORKER_WHY.
     const labels = resolveLabels(normalizeLabels(opts, 'dispatch-worker', DispatchUsageError), env)
     opts = { ...opts, title: labels.title, why: labels.why, autoFallback: resolveAutoFallback(opts, env) }
+    if (isCyberModel(opts.model)) {
+      const cyber = (deps.loadCyberEnv ?? loadCyberEnv)(opts.model, env)
+      if (!cyber.ok) {
+        writeLine(stderr, `[dispatch-worker] ${cyber.reason} (${cyber.detail}): ${cyberEnvFile(env)}`)
+        return { exitCode: 1, action: CYBER_ENV_MISSING_REASON, reason: cyber.reason }
+      }
+      opts = { ...opts, expectedModel: cyber.model, cyber: { model: cyber.model, authEnv: cyber.authEnv } }
+    }
     worktree = resolveWorktree(opts.worktree)
     prompt = resolvePrompt(opts)
     retryDelayMs = deps.transientRetryDelayMs ?? resolveTransientRetryDelayMs(env)

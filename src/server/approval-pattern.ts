@@ -384,6 +384,8 @@ function graphqlEnvelopeMayMutate(item: unknown): boolean {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return false
   const { query, extensions } = item as Record<string, unknown>
   const ext = typeof extensions === 'string' ? parseStrictJson(extensions) : extensions
+  // A string the strict validator rejects (duplicate/escaped key, malformed) may still hide a persisted query.
+  if (typeof extensions === 'string' && extensions.trim() !== '' && ext === undefined) return true
   const persisted =
     ext !== null && typeof ext === 'object' && !Array.isArray(ext) && Object.prototype.hasOwnProperty.call(ext, 'persistedQuery')
   if (typeof query !== 'string') return persisted

@@ -16,15 +16,22 @@ import type {
   RouteIRSourceFile,
   RouteIRTruncation,
 } from './types.ts'
-import { DEFAULT_ROUTE_IR_BUDGET, selectRouteIRFiles, walkRouteIRFiles } from './walker.ts'
+import {
+  DECLARED_SPEC_ROUTE_IR_BUDGET,
+  readRouteIRPaths,
+  selectRouteIRFiles,
+  walkRouteIRFiles,
+} from './walker.ts'
 
 const PROVEN_CONFIDENCE = 0.9
-/** Version marker of an OpenAPI 3.x / Swagger 2.0 document (JSON or YAML key followed by a version literal). */
-const SPEC_VERSION_MARKER_RE = /(?:^|[{,\s])["']?(?:openapi|swagger)["']?\s*:\s*["']?\d/m
 
-/** Where the declared documents come from: a repo root walk or an in-memory source set. */
+/**
+ * Where the declared documents come from: a repo root walk, an already-enumerated repo-relative path list read from
+ * `root` (no second walk; admitted against the budget before each read), or an in-memory source set.
+ */
 export type DeclaredSpecSource =
   | { readonly kind: 'root'; readonly root: string }
+  | { readonly kind: 'listed'; readonly root: string; readonly paths: Iterable<string> }
   | {
       readonly kind: 'files'
       readonly files: Iterable<RouteIRSourceFile> | ReadonlyMap<string, string>
@@ -71,11 +78,19 @@ function inputFiles(source: DeclaredSpecSource, signal: AbortSignal | null) {
       return walkRouteIRFiles(
         source.root,
         'declared_spec',
-        DEFAULT_ROUTE_IR_BUDGET,
+        DECLARED_SPEC_ROUTE_IR_BUDGET,
+        signal ?? undefined,
+      )
+    case 'listed':
+      return readRouteIRPaths(
+        source.root,
+        source.paths,
+        'declared_spec',
+        DECLARED_SPEC_ROUTE_IR_BUDGET,
         signal ?? undefined,
       )
     case 'files':
-      return selectRouteIRFiles(source.files, 'declared_spec', DEFAULT_ROUTE_IR_BUDGET)
+      return selectRouteIRFiles(source.files, 'declared_spec', DECLARED_SPEC_ROUTE_IR_BUDGET)
     default: {
       const never: never = source
       throw new Error(`declared spec routes: unknown source ${String(never)}`)
@@ -87,14 +102,13 @@ function inputFiles(source: DeclaredSpecSource, signal: AbortSignal | null) {
 export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): RouteIRResult {
   const { signal } = options
   const input = inputFiles(options.source, signal)
-  const maxRecords = DEFAULT_ROUTE_IR_BUDGET.maxRecords
+  const maxRecords = DECLARED_SPEC_ROUTE_IR_BUDGET.maxRecords
   const byKey = new Map<string, RouteGuardIRRecord>()
   let dropped = 0
   let parseFailures = 0
   for (const file of input.files) {
     if (signal?.aborted)
       throw signal.reason ?? new DOMException('declared spec routes aborted', 'AbortError')
-    if (!SPEC_VERSION_MARKER_RE.test(file.content)) continue
     const doc = parseJsonOrYaml(file.content)
     if (!isOpenApiDocument(doc)) {
       parseFailures++

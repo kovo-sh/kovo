@@ -310,15 +310,13 @@ test('UI components wire Leases popover, inline RunHeader rename, ProjectOvervie
   assert.match(coordinatorSrc, />\s*Retire\s*<\/button>/, 'AgentsDropdown must render Retire button')
 
   const overviewSrc = readFileSync(join(REPO_ROOT, 'src/components/project/ProjectOverviewTab.tsx'), 'utf8')
-  assert.match(overviewSrc, /listProjectRunLabelsAction/, 'ProjectOverviewTab must load project run labels')
+  const runActionsSrc = readFileSync(join(REPO_ROOT, 'src/components/project/RunRowActions.tsx'), 'utf8')
+  assert.match(runActionsSrc, /listProjectRunLabelsAction/, 'shared run actions must load project run labels')
   assert.match(overviewSrc, /run\.status === 'complete'/, 'ProjectOverviewTab must render Re-run on completed runs')
   assert.match(overviewSrc, /Re-run/, 'ProjectOverviewTab must include Re-run action label')
-  assert.match(overviewSrc, /getRunRerunPresetAction/, 'ProjectOverviewTab Re-run must reuse completed run settings')
+  assert.match(runActionsSrc, /getRunRerunPresetAction/, 'shared Re-run must reuse completed run settings')
 
   const actionsSrc = readFileSync(join(REPO_ROOT, 'src/actions-run-controls.ts'), 'utf8')
-  assert.match(actionsSrc, /export const revokeApprovalLeaseAction/)
-  assert.match(actionsSrc, /export const removeApprovedPatternAction/)
-  assert.match(actionsSrc, /export const renameRunAction/)
   assert.match(actionsSrc, /export const listProjectRunLabelsAction/)
   assert.match(actionsSrc, /export const getRunRerunPresetAction/)
 })

@@ -92,6 +92,28 @@ describe('approval lease GraphQL detection via the spec parser', () => {
     )
   })
 
+  test('string extensions the strict validator rejects fail closed in every carrier', () => {
+    const hash = sha256('mutation { wipe { id } }')
+    const pq = `{"version":1,"sha256Hash":"${hash}"}`
+    const rejected = [
+      `{"persistedQuery":${pq},"persistedQuery":${pq}}`,
+      `{"persisted\\u0051uery":${pq}}`,
+      `{"persistedQuery":${pq}`,
+    ]
+    const form = { 'content-type': 'application/x-www-form-urlencoded' }
+    for (const ext of rejected) {
+      assertRefused('{"name":"qa"}', { path: `${PATH}?extensions=${encodeURIComponent(ext)}` })
+      assertRefused(`extensions=${encodeURIComponent(ext)}`, { headers: form })
+      assertRefused(JSON.stringify({ extensions: ext }))
+      assertRefused(JSON.stringify({ query: '{ me { id } }', extensions: ext }))
+    }
+    // Clean twins: a string with no persisted query, and an empty param, stay eligible.
+    assertEligible(`query=${encodeURIComponent('{ me { id } }')}&extensions=%7B%7D`, {
+      headers: form,
+    })
+    assertEligible(`query=${encodeURIComponent('{ me { id } }')}&extensions=`, { headers: form })
+  })
+
   test('URL query params and form-urlencoded bodies are parsed too', () => {
     const doc = encodeURIComponent('mutation { wipe { id } }')
     assertRefused('{"name":"qa"}', { path: `${PATH}?query=${doc}` })

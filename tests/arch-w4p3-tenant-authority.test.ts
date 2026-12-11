@@ -28,7 +28,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { hasAuthorityInTenant, isPrivilegedActorOrRole, mergePersonaRoleLabel } from '../src/server/v8-oracle-hydrate.ts'
 
 const ORIGIN = 'https://api.example.test'

@@ -27,7 +27,8 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { kernelRoute, matchesTemplate } from '../../core/url/route-shape.ts'
 import type { SwarmBoard } from './swarm-board.ts'
-import { usageError, type CodingSwarmToolOutput } from './tool-surface.ts'
+// Type-only: `tool-surface.ts` imports `KOVO_BOARD_USAGE` from here, so a value import back would be an ESM cycle.
+import type { CodingSwarmToolOutput } from './tool-surface.ts'
 
 /**
  * Consecutive provider empty-response glitches (0 tool calls, 0 text) re-asked before the worker settles as
@@ -225,7 +226,21 @@ export class WorkerActivity {
   }
 }
 
-/** `kovo-board fact <text>` / `kovo-board lead <targetArea> <text>` on the run's one `SwarmBoard` (workers + Coordinator). */
+/**
+ * Every `kovo-board` usage form, 1:1 with the verbs `runKovoBoardCommand` accepts and `renderSwarmBoardEvent` prints.
+ * The ONE copy: the `bash` tool schema (`tool-surface.ts`) and the usage error both render it.
+ */
+export const KOVO_BOARD_USAGE =
+  'kovo-board note <text...> | kovo-board fact <text...> | kovo-board lead <targetArea> <text...>'
+
+/** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: see the type-only import note above). */
+const boardUsageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 2, text })
+
+/**
+ * `kovo-board note|fact <text>` (one untargeted board note, rendered `#N note`) / `kovo-board lead <targetArea> <text>`
+ * (a hand-off to every other worker, rendered `#N lead`) on the run's one `SwarmBoard` (workers + Coordinator).
+ * `note` and `fact` are one verb: both post through `SwarmBoard.postNote`; every word (an area included) is the text.
+ */
 export function runKovoBoardCommand(
   board: SwarmBoard,
   workerId: string,
@@ -233,17 +248,21 @@ export function runKovoBoardCommand(
   stdin: string | undefined,
 ): CodingSwarmToolOutput {
   const [kind, ...rest] = argv
-  if (kind === 'fact') {
+  if (kind === 'note' || kind === 'fact') {
     const text = rest.join(' ') || stdin || ''
-    if (!text.trim()) return usageError('kovo-board fact: empty text')
-    return { exitCode: 0, text: `posted fact #${board.postNote(workerId, text).seq}` }
+    if (!text.trim()) return boardUsageError(`kovo-board ${kind}: empty text`)
+    const { seq } = board.postNote(workerId, text)
+    return {
+      exitCode: 0,
+      text: `posted note #${seq} (untargeted; kovo-board lead <targetArea> <text...> hands off to other workers)`,
+    }
   }
   if (kind === 'lead' && rest.length >= 1) {
     const [targetArea, ...words] = rest
     const text = words.join(' ') || stdin || ''
-    if (!text.trim() || !targetArea!.trim()) return usageError('kovo-board lead: empty text')
+    if (!text.trim() || !targetArea!.trim()) return boardUsageError('kovo-board lead: empty text')
     const e = board.postLead(workerId, targetArea!.trim(), text)
     return { exitCode: 0, text: `posted lead #${e.seq} for area ${targetArea!.trim()}` }
   }
-  return usageError('usage: kovo-board fact <text...> | kovo-board lead <targetArea> <text...>')
+  return boardUsageError(`usage: ${KOVO_BOARD_USAGE}`)
 }

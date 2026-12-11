@@ -180,6 +180,7 @@ test('worker-gate seeds a fresh worktree from KOVO_TSC_CACHE_DIR, falls through 
     [
       'gate-tsc.tsbuildinfo',
       'gate-tsc.tsbuildinfo.origin.json',
+      'gate-tsc.tsbuildinfo.sha',
       'main.tsbuildinfo',
       'main.tsbuildinfo.origin.json',
     ],
@@ -203,7 +204,7 @@ test('worker-gate seeds a fresh worktree from KOVO_TSC_CACHE_DIR, falls through 
   writeFileSync(mainSeed, 'not json')
   const third = await run()
   assert.equal(third.status, 0, third.output)
-  assert.match(third.output, /no usable tsc seed; running cold/)
+  assert.match(third.output, /typecheck: seed=cold distance=-1 tree=-/)
   assert.deepEqual(attempts(), ['warm:main-seed', 'warm:main-seed', 'cold'])
   assert.equal(markerOf(gateCache), 'green')
 })
@@ -619,7 +620,7 @@ const poolNode = (name: string, o: Record<string, unknown> = {}) => {
   }
 }
 
-test('headless rescue: a 10-15% headless node beats an idle local that the scheduler would pick', t => {
+test('headless rescue: a 5-15% headless node beats an idle local that the scheduler would pick', t => {
   const busy = poolNode('kovo-worker-1', { load1: 72, load5: 72 })
   const ratio = ph.computeHeadroom(busy).effectiveFreeRatio
   assert.ok(ratio >= mb.HEADLESS_RESCUE_MIN_RATIO && ratio < 0.15, `fixture headroom ${ratio}`)
@@ -631,11 +632,19 @@ test('headless rescue: a 10-15% headless node beats an idle local that the sched
   )
   const rescue = mb.selectHeadlessRescue(nodes)
   assert.deepEqual([rescue.action, rescue.node, rescue.local], ['place', 'kovo-worker-1', false])
-  const saturated = [poolNode('local'), poolNode('kovo-worker-1', { load1: 76, load5: 76 })]
+  const busier = [poolNode('local'), poolNode('kovo-worker-1', { load1: 76, load5: 76 })]
+  const busierRatio = ph.computeHeadroom(busier[1]).effectiveFreeRatio
+  assert.ok(busierRatio >= 0.05 && busierRatio < 0.1, `fixture headroom ${busierRatio}`)
+  assert.equal(
+    mb.selectHeadlessRescue(busier).node,
+    'kovo-worker-1',
+    '5-10% headless still beats local',
+  )
+  const saturated = [poolNode('local'), poolNode('kovo-worker-1', { load1: 80, load5: 80 })]
   assert.equal(
     mb.selectHeadlessRescue(saturated).action,
     'wait',
-    'below 10% headroom local still wins',
+    'below 5% headroom local still wins',
   )
 
   // The rescue is a real leased placement in the pool-leases ledger.

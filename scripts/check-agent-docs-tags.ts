@@ -17,9 +17,11 @@
  * Exit 0 when clean, 1 on any hit or unreadable doc.
  *   node scripts/check-agent-docs-tags.ts [--json] [--root <repo-dir>]
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { walkFiles } from './lib/source-walk.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
@@ -51,16 +53,6 @@ export interface AgentDocsTagsReport {
   hits: TagHit[]
   /** One `file:line` diagnostic per hit, unclosed fence, or unreadable doc; empty on PASS. */
   errors: string[]
-}
-
-function listMarkdown(dir: string): string[] {
-  const out: string[] = []
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) out.push(...listMarkdown(path))
-    else if (entry.isFile() && entry.name.endsWith('.md')) out.push(path)
-  }
-  return out.sort()
 }
 
 /** Full hyphenated token ending at `tagStart + tag.length` (so `X-ACTION` is never read as `ACTION`). */
@@ -114,7 +106,7 @@ export function checkAgentDocsTags(root: string = REPO_ROOT): AgentDocsTagsRepor
   }
   let paths: string[]
   try {
-    paths = [join(absRoot, 'AGENTS.md'), ...listMarkdown(join(absRoot, '.agents'))]
+    paths = [join(absRoot, 'AGENTS.md'), ...walkFiles(join(absRoot, '.agents'), { exts: ['.md'] })]
   } catch (err) {
     report.errors.push(
       `cannot read ${join(absRoot, '.agents')}: ${err instanceof Error ? err.message : String(err)}`,

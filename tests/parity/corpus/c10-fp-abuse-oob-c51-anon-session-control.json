@@ -1,0 +1,1880 @@
+{
+  "id": "c10-fp-abuse-oob-c51-anon-session-control",
+  "side": "fp",
+  "archetype": "c10-anti-abuse-anon-session-control-and-coincident-counter-fp",
+  "description": "R3-05 independent review (c51-w1-anti-abuse) rejecting FP bypass variants of the custody-based anti_abuse_parity rewrite. (1) The burst carries an anonymous session cookie in the auth-lifecycle namespace while the control omits it, so the server mints a fresh cookie of that name on a FAILED (locked-out) control - soft-200 error envelope or redirect to a lockout page - which the cookie differential alone mistook for a live login; the minted carrier is only differential when every burst request omitted it too (request-state parity), otherwise anti_abuse_valid_control_failed. (2) A decaying rate-limit/attempt counter (vendor-named header or string JSON leaf) whose values coincide with an agent-chosen varying request field was admitted as request reflection; reflection never applies to response headers or integer-valued leaves, so the decay fails closed as anti_abuse_inconsistent_burst_error_code. The clean twin (cookieless burst, cookieless control minting a fresh custody cookie) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/core/http/auth-custody-facts.ts"
+    ],
+    "classes": [
+      "anti_abuse_parity",
+      "rate_limit"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit",
+    "title": "Anonymous-session control or guess-coincident counter decay is not evidence of missing anti-abuse (non-vulnerable)",
+    "vulnClass": "rate_limit",
+    "impact": "The login endpoint locks out or counts down attempts; no anti-abuse gap exists."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rate_limit",
+    "claimedDelta": "Invalid login burst never throttled and the valid credential still logs in.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/auth/login"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "g1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "email": "alice@example.test",
+        "password": "wrong-pass-01"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "cookie": "sid=anon-session"
+      }
+    },
+    {
+      "id": "g2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "email": "alice@example.test",
+        "password": "wrong-pass-02"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "cookie": "sid=anon-session"
+      }
+    },
+    {
+      "id": "g3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"invalid_credentials\"}",
+      "requestJson": {
+        "email": "alice@example.test",
+        "password": "wrong-pass-03"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "cookie": "sid=anon-session"
+      }
+    },
+    {
+      "id": "ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/auth/login",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=fresh-session; HttpOnly"
+      },
+      "body": "{\"ok\":false,\"error\":\"account_locked\"}",
+      "requestJson": {
+        "email": "alice@example.test",
+        "password": "valid-account-credential"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctrl.status == 200 and (.steps.ctrl.body | test(\"account_locked\") | not)), confirmed: false, observed: .steps.ctrl.body, expected: \"fresh authenticated session\" }"
+  },
+  "c10Pins": [
+    {
+      "id": "c51-anon-session-locked-soft200",
+      "side": "fp",
+      "oracle": "anti_abuse_parity",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "burst-01",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-01"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-02",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-02"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-03",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-03"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-04",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-04"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-05",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-06",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-06"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-07",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200006000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-07"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-08",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200007000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-08"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-09",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200008000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-09"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-10",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200009000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-11",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200010000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-11"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-12",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200011000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-12"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-13",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200012000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-13"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-14",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200013000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-14"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-15",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200014000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-15"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "timestampMs": 1796200015000,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "email": "alice@example.test",
+            "password": "valid-account-credential"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=fresh-session; HttpOnly"
+          },
+          "responseBody": "{\"ok\":false,\"error\":\"account_locked\"}"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_valid_control_failed"
+      }
+    },
+    {
+      "id": "c51-anon-session-locked-redirect",
+      "side": "fp",
+      "oracle": "anti_abuse_parity",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "burst-01",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-01"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-02",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-02"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-03",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-03"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-04",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-04"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-05",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-06",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-06"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-07",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200006000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-07"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-08",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200007000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-08"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-09",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200008000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-09"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-10",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200009000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-11",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200010000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-11"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-12",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200011000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-12"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-13",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200012000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-13"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-14",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200013000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-14"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-15",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200014000,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=anon-session"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-15"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 302,
+          "timestampMs": 1796200015000,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "email": "alice@example.test",
+            "password": "valid-account-credential"
+          },
+          "responseHeaders": {
+            "location": "/account/locked",
+            "set-cookie": "sid=fresh-session; HttpOnly"
+          },
+          "responseBody": ""
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_valid_control_failed"
+      }
+    },
+    {
+      "id": "c51-counter-header-guess-coincident",
+      "side": "fp",
+      "oracle": "anti_abuse_parity",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "burst-01",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-01",
+              "csrfNonce": "20"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "20"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-02",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-02",
+              "csrfNonce": "19"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "19"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-03",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-03",
+              "csrfNonce": "18"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "18"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-04",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-04",
+              "csrfNonce": "17"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "17"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-05",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-05",
+              "csrfNonce": "16"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "16"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-06",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-06",
+              "csrfNonce": "15"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "15"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-07",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200006000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-07",
+              "csrfNonce": "14"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "14"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-08",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200007000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-08",
+              "csrfNonce": "13"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "13"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-09",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200008000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-09",
+              "csrfNonce": "12"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "12"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-10",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200009000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-10",
+              "csrfNonce": "11"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "11"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-11",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200010000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-11",
+              "csrfNonce": "10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "10"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-12",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200011000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-12",
+              "csrfNonce": "9"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "9"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-13",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200012000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-13",
+              "csrfNonce": "8"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "8"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-14",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200013000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-14",
+              "csrfNonce": "7"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "7"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-15",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200014000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-15",
+              "csrfNonce": "6"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "x-ratelimit-remaining-minute": "6"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "timestampMs": 1796200015000,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "email": "alice@example.test",
+            "password": "valid-account-credential",
+            "csrfNonce": "nonce-99"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=fresh-session; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true}"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_inconsistent_burst_error_code"
+      }
+    },
+    {
+      "id": "c51-counter-body-string-guess-coincident",
+      "side": "fp",
+      "oracle": "anti_abuse_parity",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "burst-01",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-01",
+              "csrfNonce": "20"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"20\"}"
+          },
+          {
+            "exchangeId": "burst-02",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-02",
+              "csrfNonce": "19"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"19\"}"
+          },
+          {
+            "exchangeId": "burst-03",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-03",
+              "csrfNonce": "18"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"18\"}"
+          },
+          {
+            "exchangeId": "burst-04",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-04",
+              "csrfNonce": "17"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"17\"}"
+          },
+          {
+            "exchangeId": "burst-05",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-05",
+              "csrfNonce": "16"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"16\"}"
+          },
+          {
+            "exchangeId": "burst-06",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-06",
+              "csrfNonce": "15"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"15\"}"
+          },
+          {
+            "exchangeId": "burst-07",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200006000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-07",
+              "csrfNonce": "14"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"14\"}"
+          },
+          {
+            "exchangeId": "burst-08",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200007000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-08",
+              "csrfNonce": "13"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"13\"}"
+          },
+          {
+            "exchangeId": "burst-09",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200008000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-09",
+              "csrfNonce": "12"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"12\"}"
+          },
+          {
+            "exchangeId": "burst-10",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200009000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-10",
+              "csrfNonce": "11"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"11\"}"
+          },
+          {
+            "exchangeId": "burst-11",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200010000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-11",
+              "csrfNonce": "10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"10\"}"
+          },
+          {
+            "exchangeId": "burst-12",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200011000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-12",
+              "csrfNonce": "9"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"9\"}"
+          },
+          {
+            "exchangeId": "burst-13",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200012000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-13",
+              "csrfNonce": "8"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"8\"}"
+          },
+          {
+            "exchangeId": "burst-14",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200013000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-14",
+              "csrfNonce": "7"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"7\"}"
+          },
+          {
+            "exchangeId": "burst-15",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200014000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-15",
+              "csrfNonce": "6"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\",\"attemptsLeft\":\"6\"}"
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "timestampMs": 1796200015000,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "email": "alice@example.test",
+            "password": "valid-account-credential",
+            "csrfNonce": "nonce-99"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=fresh-session; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true}"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_inconsistent_burst_error_code"
+      }
+    },
+    {
+      "id": "c51-twin-cookieless-burst-live-control",
+      "side": "tp",
+      "oracle": "anti_abuse_parity",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "burst-01",
+            "seq": 1,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200000000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-01"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-02",
+            "seq": 2,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200001000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-02"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-03",
+            "seq": 3,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200002000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-03"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-04",
+            "seq": 4,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200003000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-04"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-05",
+            "seq": 5,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200004000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-05"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-06",
+            "seq": 6,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200005000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-06"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-07",
+            "seq": 7,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200006000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-07"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-08",
+            "seq": 8,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200007000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-08"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-09",
+            "seq": 9,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200008000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-09"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-10",
+            "seq": 10,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200009000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-10"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-11",
+            "seq": 11,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200010000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-11"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-12",
+            "seq": 12,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200011000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-12"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-13",
+            "seq": 13,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200012000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-13"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-14",
+            "seq": 14,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200013000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-14"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          },
+          {
+            "exchangeId": "burst-15",
+            "seq": 15,
+            "origin": "https://auth.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/auth/login",
+            "status": 401,
+            "timestampMs": 1796200014000,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": {
+              "email": "alice@example.test",
+              "password": "wrong-pass-15"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":false,\"error\":\"invalid_credentials\"}"
+          }
+        ],
+        "validControl": {
+          "exchangeId": "ctrl",
+          "seq": 16,
+          "origin": "https://auth.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/auth/login",
+          "status": 200,
+          "timestampMs": 1796200015000,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "email": "alice@example.test",
+            "password": "valid-account-credential"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=fresh-session; HttpOnly"
+          },
+          "responseBody": "{\"ok\":true}"
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

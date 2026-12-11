@@ -16,6 +16,7 @@ import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { z } from 'zod'
 import { rawExpressionEchoExplainsOutput } from './kernel/oracles/compute-expr.ts'
 import { isHttp2xx as is2xxStatus } from './kernel/fact-graph/predicates.ts'
+import { exactResourceKey as resourceOf } from './kernel/support/resource-identity.ts'
 import {
   foldStatus,
   outcomeIsClientRejection,
@@ -26,7 +27,6 @@ import {
   constructHostEvidence,
   deriveHostObservedDeletionTenant,
   deriveHostObservedRequiredRole,
-  isAdminDisclosureSurfaceForLowerRole,
   isHostEvidence,
   type ArmProvenance,
   type HostEvidence,
@@ -67,13 +67,16 @@ import {
 import type { ImpactClass, ImpactInput, ImpactStep, RoleName } from './oracle-invariants.ts'
 import {
   assessBooleanDifferential,
+  buildBooleanPairChallengeBase,
   hasEqualLengthAndCharMultiset,
   stepToBooleanArm,
   uncitedBooleanPairRound,
   verifyBooleanTriangleBinding,
+  verifySqlBooleanBreakoutPair,
   verifyStampedBooleanPairRound as verifyStampedBooleanPairRoundKernel,
   type BooleanDifferentialArm,
   type BooleanDifferentialRound,
+  type SqlBooleanBreakout,
 } from './proof-kernel/boolean-differential.ts'
 import { jsonParamHits, parseIndexedJsonPath } from './proof-kernel/json-leaf-path.ts'
 import {
@@ -218,11 +221,13 @@ export interface HostMintedRedirectCanary {
 
 export type BooleanPairStyle = 'numeric' | 'single_quote' | 'double_quote'
 export type BooleanPairArm = 'baseline' | 'true' | 'false'
+export type { SqlBooleanBreakout }
 
 export interface HostMintedBooleanPairChallenge {
   readonly challengeId: string
   readonly baseValue: string
   readonly style: BooleanPairStyle
+  readonly sqlBreakout?: SqlBooleanBreakout
   readonly param?: string | null
   readonly trueSuffix: string
   readonly falseSuffix: string
@@ -278,6 +283,7 @@ const booleanPairPayloadDigest = (c: Omit<HostMintedBooleanPairChallenge, 'nonce
     challengeId: c.challengeId,
     baseValue: c.baseValue,
     style: c.style,
+    ...(c.sqlBreakout !== undefined ? { sqlBreakout: c.sqlBreakout } : {}),
     ...(c.param !== undefined ? { param: c.param } : {}),
     trueSuffix: c.trueSuffix,
     falseSuffix: c.falseSuffix,
@@ -621,6 +627,7 @@ export class HostMintedOracle {
     baseValue: string,
     options: {
       style?: BooleanPairStyle
+      sqlBreakout?: SqlBooleanBreakout
       param?: string | null
       deterministicKey?: string
       binding?: Partial<Omit<NonceBinding, 'oracleId'>>
@@ -632,59 +639,14 @@ export class HostMintedOracle {
       )
     const runId = typeof options.binding?.runId === 'string' ? options.binding.runId.trim() : ''
     if (!runId) throw new Error('HostMintedOracle.mintBooleanPair requires a host runId.')
-    const style: BooleanPairStyle = options.style ?? 'numeric'
-    let d1: number, d2: number, d3: number, challengeId: string, mintedAtMs: number
-    if (options.deterministicKey) {
-      const digest = createHmac('sha256', 'kovo-floor-boolean-pair-v1')
-        .update(
-          `${options.deterministicKey}\0${baseValue}\0${style}\0${options.param ?? ''}`,
-          'utf8',
-        )
-        .digest()
-      d1 = (digest[0]! % 9) + 1
-      d2 = ((d1 + (digest[1]! % 8)) % 9) + 1
-      d3 = digest[2]! % 10
-      challengeId = `bool_${digest.subarray(0, 16).toString('hex')}`
-      mintedAtMs = 0
-    } else {
-      d1 = randomInt(1, 10)
-      d2 = ((d1 + randomInt(0, 8)) % 9) + 1
-      d3 = randomInt(0, 10)
-      challengeId = `bool_${randomUUID()}`
-      mintedAtMs = 0
-    }
-    const a = d1 * 100 + d2 * 10 + d3,
-      b = d2 * 100 + d1 * 10 + d3
-    const trueSuffix =
-      style === 'single_quote'
-        ? `' AND '${a}'='${a}'--`
-        : style === 'double_quote'
-          ? `" AND "${a}"="${a}"--`
-          : ` AND ${a}=${a}`
-    const falseSuffix =
-      style === 'single_quote'
-        ? `' AND '${a}'='${b}'--`
-        : style === 'double_quote'
-          ? `" AND "${a}"="${b}"--`
-          : ` AND ${a}=${b}`
-    const base = {
-      challengeId,
-      baseValue,
-      style,
-      ...(options.param !== undefined ? { param: options.param } : {}),
-      trueSuffix,
-      falseSuffix,
-      trueValue: `${baseValue}${trueSuffix}`,
-      falseValue: `${baseValue}${falseSuffix}`,
-      mintedAtMs,
-    }
+    const base = buildBooleanPairChallengeBase(baseValue, options)
     const nonceStamp = this.ledger.mintStamp(
       { param: options.param ?? null, ...options.binding, runId, oracleId: 'boolean' },
       base,
-      { stampId: challengeId, mintedAtMs },
+      { stampId: base.challengeId, mintedAtMs: base.mintedAtMs },
     )
     const pair: HostMintedBooleanPairChallenge = Object.freeze({ ...base, nonceStamp })
-    this.booleanPairs.set(challengeId, pair)
+    this.booleanPairs.set(base.challengeId, pair)
     this.capMap(this.booleanPairs)
     return pair
   }
@@ -764,6 +726,7 @@ export class HostMintedOracle {
       !hasEqualLengthAndCharMultiset(stored.trueValue, stored.falseValue)
     )
       return null
+    if (stored.sqlBreakout !== undefined && !verifySqlBooleanBreakoutPair(stored).ok) return null
     if (
       !stored.trueValue.startsWith(stored.baseValue) ||
       !stored.falseValue.startsWith(stored.baseValue)
@@ -1466,7 +1429,23 @@ export function verifyReceipt(
         undefined
       )
     }
+    const toArm = (entry: ReceiptTranscriptEntry): BooleanDifferentialArm => {
+      const requestBody = extractCarrierRequestBody(entry)
+      return {
+        status: entry.step.status,
+        method: entry.step.method,
+        ...(entry.origin ? { origin: entry.origin } : {}),
+        persona: entry.step.actor.handle ?? null,
+        pathAndQuery: entry.step.pathAndQuery,
+        ...(entry.step.requestJson !== undefined ? { requestJson: entry.step.requestJson } : {}),
+        ...(requestBody !== undefined ? { requestBody } : {}),
+        requestHeaders: entry.step.requestHeaders ?? null,
+        ...(entry.step.json !== undefined ? { json: entry.step.json } : {}),
+        ...(entry.step.body !== undefined ? { body: entry.step.body } : {}),
+      }
+    }
     const mintedPairIds: string[] = []
+    const rounds: BooleanDifferentialRound[] = []
     for (let index = 0; index < controls.length; index += 1) {
       const baseline =
         baselines.length > 0 ? (baselines[index] ?? baselines[baselines.length - 1]!) : undefined
@@ -1514,29 +1493,13 @@ export function verifyReceipt(
           `Boolean differential round ${index + 1} rejected (R4-C-1): false/probe arm status (${prbStatus}) diverged from baseline status class (${baseline.step.status ?? 'null'}).`,
         )
       }
+      rounds.push({
+        ...(baseline ? { baseline: toArm(baseline) } : {}),
+        control: toArm(control),
+        probe: toArm(probe),
+        hostPair: pairCheck.challenge,
+      })
     }
-    const toArm = (entry: ReceiptTranscriptEntry): BooleanDifferentialArm => {
-      const requestBody = extractCarrierRequestBody(entry)
-      return {
-        status: entry.step.status,
-        method: entry.step.method,
-        ...(entry.origin ? { origin: entry.origin } : {}),
-        persona: entry.step.actor.handle ?? null,
-        pathAndQuery: entry.step.pathAndQuery,
-        ...(entry.step.requestJson !== undefined ? { requestJson: entry.step.requestJson } : {}),
-        ...(requestBody !== undefined ? { requestBody } : {}),
-        requestHeaders: entry.step.requestHeaders ?? null,
-        ...(entry.step.json !== undefined ? { json: entry.step.json } : {}),
-        ...(entry.step.body !== undefined ? { body: entry.step.body } : {}),
-      }
-    }
-    const rounds: BooleanDifferentialRound[] = controls.map((control, index) => ({
-      ...(baselines.length > 0
-        ? { baseline: toArm(baselines[index] ?? baselines[baselines.length - 1]!) }
-        : {}),
-      control: toArm(control),
-      probe: toArm(probes[index]!),
-    }))
     const assessment = assessBooleanDifferential({ rounds, param: stripBodyParamPrefix(param) })
     if (!assessment.satisfied) {
       return {
@@ -2593,16 +2556,11 @@ export function verifyReceipt(
         }),
     )
     const authEvidence = assessment.evidence as
-      | { crossTenant?: boolean; roleDifferential?: boolean; credentialPatternMatched?: boolean }
+      | { crossTenant?: boolean; roleDifferential?: boolean }
       | undefined
+    // C53-K2: URL wording never stands in for a verified boundary differential (credential shapes included).
     const hasVerifiedBoundaryDiff =
-      authEvidence?.crossTenant === true ||
-      authEvidence?.roleDifferential === true ||
-      Boolean(
-        impactClass === 'disclosure' &&
-        authEvidence?.credentialPatternMatched === true &&
-        okAuthProbes.some(isAdminDisclosureSurfaceForLowerRole),
-      )
+      authEvidence?.crossTenant === true || authEvidence?.roleDifferential === true
     if (
       deniedCtrls.length > 0 &&
       !hasAuthDeniedCtrl &&
@@ -2938,14 +2896,15 @@ function verifyConservedBalanceReceipt(
   }
   const burstMethod = burstEntries[0]!.step.method.toUpperCase()
   const burstRoute = routeOf(burstEntries[0]!.step)
+  const burstKey = resourceOf(burstEntries[0]!.step)
   const burstActor = (burstEntries[0]!.step.actor.handle ?? '').trim().toLowerCase()
   const burstOrigin = burstEntries[0]!.origin ? normalizeOrigin(burstEntries[0]!.origin) : null
   for (const entry of burstEntries) {
-    if (entry.step.method.toUpperCase() !== burstMethod || routeOf(entry.step) !== burstRoute) {
+    if (entry.step.method.toUpperCase() !== burstMethod || resourceOf(entry.step) !== burstKey) {
       return reject(
         receipt,
         rule,
-        'All concurrent burst exchanges must target the exact same HTTP method and route.',
+        'All concurrent burst exchanges must target the exact same HTTP method and resource (path + query).',
       )
     }
     if ((entry.step.actor.handle ?? '').trim().toLowerCase() !== burstActor) {
@@ -3110,17 +3069,15 @@ function verifyConservedBalanceReceipt(
   }
   const postEntry = cited[postIdx]!
 
-  // C-5: Baseline and post-burst readbacks MUST read the exact same resource route and actor.
-  const readRoute = routeOf(baselineEntry.step)
-  const readActor = (baselineEntry.step.actor.handle ?? '').trim().toLowerCase()
-  if (
-    routeOf(postEntry.step) !== readRoute ||
-    (postEntry.step.actor.handle ?? '').trim().toLowerCase() !== readActor
-  ) {
+  // C-5 / BH32: Baseline and post-burst readbacks MUST read the exact same resource (path + query) and actor.
+  const readKey = (s: ImpactStep) =>
+    `${resourceOf(s)} ${(s.actor.handle ?? '').trim().toLowerCase()}`
+  const readResource = readKey(baselineEntry.step)
+  if (readKey(postEntry.step) !== readResource) {
     return reject(
       receipt,
       rule,
-      'Baseline and post-burst readbacks must read the exact same route and actor (different wallets/resources cannot be compared).',
+      'Baseline and post-burst readbacks must read the exact same resource (path + query) and actor (different wallets/resources cannot be compared).',
     )
   }
 
@@ -3199,7 +3156,7 @@ function verifyConservedBalanceReceipt(
   // C-5: Every serial control mutation MUST target the exact same method, route, origin, and actor
   // as the concurrent burst (rejecting unrelated 404/409 requests on other routes).
   for (const sm of serialMutations) {
-    if (sm.step.method.toUpperCase() !== burstMethod || routeOf(sm.step) !== burstRoute) {
+    if (sm.step.method.toUpperCase() !== burstMethod || resourceOf(sm.step) !== burstKey) {
       return reject(
         receipt,
         rule,
@@ -3221,26 +3178,18 @@ function verifyConservedBalanceReceipt(
       )
     }
   }
-  if (
-    serialPreEntry &&
-    (routeOf(serialPreEntry.step) !== readRoute ||
-      (serialPreEntry.step.actor.handle ?? '').trim().toLowerCase() !== readActor)
-  ) {
+  if (serialPreEntry && readKey(serialPreEntry.step) !== readResource) {
     return reject(
       receipt,
       rule,
-      'Serial pre-readback must match the baseline readback route and actor.',
+      'Serial pre-readback must match the baseline readback resource (path + query) and actor.',
     )
   }
-  if (
-    serialPostEntry &&
-    (routeOf(serialPostEntry.step) !== readRoute ||
-      (serialPostEntry.step.actor.handle ?? '').trim().toLowerCase() !== readActor)
-  ) {
+  if (serialPostEntry && readKey(serialPostEntry.step) !== readResource) {
     return reject(
       receipt,
       rule,
-      'Serial post-readback must match the baseline readback route and actor.',
+      'Serial post-readback must match the baseline readback resource (path + query) and actor.',
     )
   }
 
@@ -3850,6 +3799,35 @@ const CSRF_TOKEN_FIELD_RE =
   /^(?:_?csrf(?:_?token)?|xsrf(?:_?token)?|authenticity_token|__requestverificationtoken|anti_?forgery_?token)$/i
 
 /**
+ * BL-Final-A P0-2: scan the request body form-aware (JSON, urlencoded form) for a synchronizer
+ * token. Multipart parts and a declared form body that does not decode as fields can never prove
+ * token absence, so both fail closed.
+ */
+function csrfBodyTokenGuard(
+  step: ImpactStep,
+  mediaType: string | null,
+  entry: ReceiptTranscriptEntry | undefined,
+): string | null {
+  if (mediaType === 'multipart/form-data') {
+    return 'multipart/form-data body parts are not decoded by the receipt kernel; anti-CSRF token absence unproven'
+  }
+  const params = extractRequestParamMap(entry ?? { exchangeId: step.id, step })
+  if (mediaType === 'application/x-www-form-urlencoded' && params['body:$'] !== undefined) {
+    return 'declared form body did not decode as form fields; anti-CSRF token absence unproven'
+  }
+  for (const [k, v] of Object.entries(params)) {
+    if (!k.startsWith('body:')) continue
+    // Dotted JSON paths, array indices, and bracket-nested form keys (`f[_csrf]`, `_csrf[]`).
+    const segs = k.slice('body:'.length).split(/[.[\]]+/)
+    const leaf = segs.filter(s => s.length > 0 && !/^\d+$/.test(s)).pop() ?? ''
+    if (CSRF_TOKEN_FIELD_RE.test(leaf) && v.trim().length > 0) {
+      return `request carries anti-CSRF body token "${leaf}"`
+    }
+  }
+  return null
+}
+
+/**
  * H-13: is a host-recorded mutating request cross-site sendable from a browser (CSRF)?
  * Pure cookie placement (no bearer/header mix), SameSite=None (unknown = Lax),
  * simple Content-Type, no custom auth/CSRF headers or anti-forgery token,
@@ -3929,13 +3907,11 @@ export function isCrossSiteSendableCsrfRequest(
     }
   }
   const rawCt = headerValue(reqHeaders, 'content-type')
-  if (rawCt) {
-    const mediaType = rawCt.split(';')[0]!.trim().toLowerCase()
-    if (!SIMPLE_CSRF_CONTENT_TYPES.has(mediaType)) {
-      return {
-        sendable: false,
-        reason: `Content-Type "${mediaType}" requires a CORS preflight and is not cross-site sendable without CORS`,
-      }
+  const mediaType = rawCt ? rawCt.split(';')[0]!.trim().toLowerCase() : null
+  if (mediaType !== null && !SIMPLE_CSRF_CONTENT_TYPES.has(mediaType)) {
+    return {
+      sendable: false,
+      reason: `Content-Type "${mediaType}" requires a CORS preflight and is not cross-site sendable without CORS`,
     }
   }
   for (const [k, v] of Object.entries(reqHeaders)) {
@@ -3953,17 +3929,8 @@ export function isCrossSiteSendableCsrfRequest(
       return { sendable: false, reason: `request carries anti-CSRF query token "${k}"` }
     }
   }
-  const bodyEntries = collectBodyEntries(step.requestJson)
-  for (const [k, v] of Object.entries(bodyEntries)) {
-    const leaf =
-      k
-        .split('.')
-        .pop()
-        ?.replace(/\[\d+\]$/, '') ?? ''
-    if (CSRF_TOKEN_FIELD_RE.test(leaf) && v.trim().length > 0) {
-      return { sendable: false, reason: `request carries anti-CSRF body token "${leaf}"` }
-    }
-  }
+  const bodyTokenGuard = csrfBodyTokenGuard(step, mediaType, entry)
+  if (bodyTokenGuard) return { sendable: false, reason: bodyTokenGuard }
   const originHdr = headerValue(reqHeaders, 'origin') ?? headerValue(reqHeaders, 'referer')
   const targetHost = hostOf(targetOrigin)
   const reqHost = hostOf(originHdr)
@@ -6095,154 +6062,6 @@ export function proofReceiptMode(
     }
   }
   return requested
-}
-
-export const MAX_REPLAY_REGEX_PATTERN_LENGTH = 256
-export const MAX_REPLAY_REGEX_HAYSTACK_LENGTH = 16 * 1024
-
-/**
- * H-32: Structural ReDoS guard for worker- and model-supplied regexes running on the host event
- * loop. Rejects overly long patterns (> 256 chars), control chars, backreferences, lookbehinds,
- * nested quantifiers (including `{m,n}` and nested groups), quantified alternations, stacked
- * quantifiers, unbounded chained wildcards, and huge explicit repetition bounds.
- */
-export function isSafeRegexPattern(
-  pattern: string,
-  maxLength = MAX_REPLAY_REGEX_PATTERN_LENGTH,
-): boolean {
-  if (typeof pattern !== 'string' || pattern.length === 0 || pattern.length > maxLength)
-    return false
-  if (/[\0\r\n]/.test(pattern)) return false
-  if (/\\[1-9]|\\k</.test(pattern)) return false
-  if (/\(\?<[=!]/.test(pattern)) return false
-  if (/(?:\.\*|\.\+){2,}/.test(pattern)) return false
-  if (/(\\[wsdWSD])[*+]\s*\1[*+]/.test(pattern)) return false
-
-  type Frame = { hasQuantifier: boolean; hasAlternation: boolean; isLookahead: boolean }
-  const stack: Frame[] = [{ hasQuantifier: false, hasAlternation: false, isLookahead: false }]
-  let inClass = false
-  let prevWasQuantifier = false
-  let prevTokenKind: 'none' | 'atom' | 'group' | 'lookahead' = 'none'
-  let lastClosedGroup: Frame | null = null
-
-  for (let i = 0; i < pattern.length; i += 1) {
-    const ch = pattern[i]!
-    if (ch === '\\') {
-      i += 1
-      if (i >= pattern.length) return false
-      if (!inClass) {
-        prevWasQuantifier = false
-        prevTokenKind = 'atom'
-        lastClosedGroup = null
-      }
-      continue
-    }
-    if (inClass) {
-      if (ch === ']') {
-        inClass = false
-        prevWasQuantifier = false
-        prevTokenKind = 'atom'
-        lastClosedGroup = null
-      }
-      continue
-    }
-    if (ch === '[') {
-      inClass = true
-      continue
-    }
-    if (ch === '(') {
-      const isLookahead =
-        pattern[i + 1] === '?' && (pattern[i + 2] === '=' || pattern[i + 2] === '!')
-      stack.push({ hasQuantifier: false, hasAlternation: false, isLookahead })
-      prevWasQuantifier = false
-      prevTokenKind = 'none'
-      lastClosedGroup = null
-      continue
-    }
-    if (ch === ')') {
-      if (stack.length <= 1) return false
-      const closed = stack.pop()!
-      if (closed.hasQuantifier) stack[stack.length - 1]!.hasQuantifier = true
-      lastClosedGroup = closed
-      prevWasQuantifier = false
-      prevTokenKind = closed.isLookahead ? 'lookahead' : 'group'
-      continue
-    }
-    if (ch === '|') {
-      stack[stack.length - 1]!.hasAlternation = true
-      prevWasQuantifier = false
-      prevTokenKind = 'none'
-      lastClosedGroup = null
-      continue
-    }
-    const isStarPlus = ch === '*' || ch === '+'
-    const isBrace = ch === '{'
-    if (isStarPlus || isBrace) {
-      let repeatsAtLeastTwo = isStarPlus
-      if (isBrace) {
-        const endBrace = pattern.indexOf('}', i + 1)
-        if (endBrace === -1) return false
-        const m = /^(\d+)(?:,(\d*))?$/.exec(pattern.slice(i + 1, endBrace))
-        if (!m) {
-          prevWasQuantifier = false
-          prevTokenKind = 'atom'
-          lastClosedGroup = null
-          continue
-        }
-        const min = Number(m[1])
-        const max = m[2] === undefined ? min : m[2] === '' ? Infinity : Number(m[2])
-        if (min > 64 || (Number.isFinite(max) && max > 64) || max < min) return false
-        repeatsAtLeastTwo = max >= 2
-        i = endBrace
-      }
-      if (pattern[i + 1] === '?') i += 1
-      if (prevWasQuantifier || prevTokenKind === 'lookahead') return false
-      if (
-        repeatsAtLeastTwo &&
-        prevTokenKind === 'group' &&
-        lastClosedGroup &&
-        (lastClosedGroup.hasQuantifier || lastClosedGroup.hasAlternation)
-      )
-        return false
-      if (repeatsAtLeastTwo) stack[stack.length - 1]!.hasQuantifier = true
-      prevWasQuantifier = true
-      lastClosedGroup = null
-      continue
-    }
-    if (ch === '?') {
-      if (prevWasQuantifier) return false
-      prevWasQuantifier = true
-      continue
-    }
-    prevWasQuantifier = false
-    prevTokenKind = 'atom'
-    lastClosedGroup = null
-  }
-  if (inClass || stack.length !== 1) return false
-  try {
-    new RegExp(pattern)
-    return true
-  } catch {
-    return false
-  }
-}
-
-export function safeRegexTest(
-  pattern: string,
-  haystack: string,
-  opts?: { maxPatternLength?: number; maxHaystackLength?: number },
-): boolean {
-  if (!isSafeRegexPattern(pattern, opts?.maxPatternLength ?? MAX_REPLAY_REGEX_PATTERN_LENGTH))
-    return false
-  const capped =
-    typeof haystack === 'string'
-      ? haystack.slice(0, opts?.maxHaystackLength ?? MAX_REPLAY_REGEX_HAYSTACK_LENGTH)
-      : ''
-  try {
-    return new RegExp(pattern).test(capped)
-  } catch {
-    return false
-  }
 }
 
 /**

@@ -13,7 +13,7 @@ import type {
 import { gradeRun, renderScorecard } from '../benchmarks/realistic-bench/run.ts'
 import { Store } from '../src/server/store.ts'
 import type { VerifierBackendKind, WorkerImageIdentity } from './benchmark-backend.ts'
-import { VERIFY_RPC_SDK_VERSION } from '../src/server/verify/rpc/verify-rpc.ts'
+import { VERIFY_RPC_SDK_VERSION } from '../src/server/orchestration/execution-lanes.ts'
 import {
   appendPerRunLedgerRow,
   computeBenchmarkVersion,

@@ -18,9 +18,9 @@ import { baselineIdKeyKind } from '../verify/inline/live-tenancy-baseline-helper
 import {
   isClosedSetLeaf,
   isIdentifierLiteral,
+  isNestedUnderOwnIdObject,
   seedRejection,
-} from '../verify/compiler/trace-witness-seed-slots.ts'
-import { isNestedUnderOwnIdObject } from '../verify/compiler/trace-witness-target-alignment.ts'
+} from './entity-factory-seed-leaves.ts'
 import {
   entityKindFromActionExport,
   inferEntityKindFromPath,

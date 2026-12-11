@@ -26,6 +26,9 @@ const XML_NAME_START_RE = /^[\p{L}_:]$/u
 const XML_NAME_CHAR_RE = /^[\p{L}\p{M}\p{N}_.:\u00B7-]$/u
 const XML_REF_RE = /^&(?:#x([0-9a-fA-F]+)|#(\d+)|([A-Za-z]+));$/
 const XML_SPACE_RE = /[ \t\r\n]/
+/** Structure-only walk ({@link xmlRefusedForStrictness}): any whitespace separates, names run to a delimiter. */
+const LAX_SPACE_RE = /\s/
+const LAX_NAME_END_RE = /[\s/>=]/
 
 export type XmlNode = string | XmlRecord | XmlNode[]
 export interface XmlRecord {
@@ -65,14 +68,18 @@ function decodeXmlEntities(raw: string): string | null {
   return out + raw.slice(i)
 }
 
-function readName(s: string, i: number): { readonly name: string; readonly end: number } | null {
+function readName(
+  s: string,
+  i: number,
+  lax: boolean,
+): { readonly name: string; readonly end: number } | null {
   if (!XML_NAME_START_RE.test(s[i] ?? '')) return null
   let e = i + 1
-  while (e < s.length && XML_NAME_CHAR_RE.test(s[e]!)) e++
+  while (e < s.length && (lax ? !LAX_NAME_END_RE.test(s[e]!) : XML_NAME_CHAR_RE.test(s[e]!))) e++
   return { name: s.slice(i, e), end: e }
 }
-const skipSpace = (s: string, i: number): number => {
-  while (i < s.length && XML_SPACE_RE.test(s[i]!)) i++
+const skipSpace = (s: string, i: number, lax: boolean): number => {
+  while (i < s.length && (lax ? LAX_SPACE_RE : XML_SPACE_RE).test(s[i]!)) i++
   return i
 }
 
@@ -88,6 +95,22 @@ function doctypeEnd(s: string, lt: number): number {
   }
   return -1
 }
+/**
+ * End (`>` index) of any `<!...>` markup declaration, internal-subset brackets balanced (structure-only walk). Quote-aware
+ * first so it ends every DOCTYPE {@link doctypeEnd} accepts at the same `>` (r305: quoted `>` / `[` in an external id);
+ * stray quotes in non-XML declarations fall back to a quote-blind scan.
+ */
+function markupDeclEnd(s: string, lt: number, quoted = true): number {
+  for (let e = lt + 2, depth = 0, q = ''; e < s.length; e++) {
+    const c = s[e]!
+    if (q) q = c === q ? '' : q
+    else if (quoted && (c === '"' || c === "'")) q = c
+    else if (c === '[') depth++
+    else if (c === ']') depth--
+    else if (c === '>' && depth <= 0) return e
+  }
+  return quoted ? markupDeclEnd(s, lt, false) : -1
+}
 
 /**
  * The ONE well-formedness-checked XML tokenizer (record projection here + kernel wire leaves). Fail-closed
@@ -95,7 +118,15 @@ function doctypeEnd(s: string, lt: number): number {
  * non-predefined or invalid entity reference (never expanded), unquoted / duplicate / `<`-bearing attributes,
  * mismatched or unclosed tags, and anything after the root element. Comments and PIs are skipped.
  */
-export function tokenizeXml(body: string, sink: XmlTokenSink): XmlTokenizeResult {
+export const tokenizeXml = (body: string, sink: XmlTokenSink): XmlTokenizeResult =>
+  walkXml(body, sink, false)
+
+/**
+ * `lax` (structure-only, never a decoder): tolerates every strictness rule above — undecodable entity references,
+ * internal subsets and markup declarations anywhere, non-name characters, duplicate / unseparated / `<`-bearing
+ * attributes — but still requires one tag-balanced root with no text outside it.
+ */
+function walkXml(body: string, sink: XmlTokenSink, lax: boolean): XmlTokenizeResult {
   const open: string[] = []
   let i = 0,
     rootDone = false,
@@ -106,7 +137,7 @@ export function tokenizeXml(body: string, sink: XmlTokenSink): XmlTokenizeResult
     if (seg && open.length === 0) {
       if (seg.trim()) return 'malformed'
     } else if (seg) {
-      const dec = decodeXmlEntities(seg)
+      const dec = decodeXmlEntities(seg) ?? (lax ? seg : null)
       if (dec === null) return 'malformed'
       sink.text(dec)
     }
@@ -126,43 +157,50 @@ export function tokenizeXml(body: string, sink: XmlTokenSink): XmlTokenizeResult
       continue
     }
     if (body.startsWith('<!', lt)) {
-      const e = sawDoctype || rootDone || open.length > 0 ? -1 : doctypeEnd(body, lt)
+      const e = lax
+        ? markupDeclEnd(body, lt)
+        : sawDoctype || rootDone || open.length > 0
+          ? -1
+          : doctypeEnd(body, lt)
       if (e < 0) return 'malformed'
       sawDoctype = true
       i = e + 1
       continue
     }
     if (body[lt + 1] === '/') {
-      const nm = readName(body, lt + 2),
+      const nm = readName(body, lt + 2, lax),
         top = open.pop()
-      const gt = nm ? skipSpace(body, nm.end) : -1
+      const gt = nm ? skipSpace(body, nm.end, lax) : -1
       if (!nm || top !== nm.name || body[gt] !== '>') return 'malformed'
       sink.close(top)
       rootDone = open.length === 0
       i = gt + 1
       continue
     }
-    const nm = rootDone ? null : readName(body, lt + 1)
+    const nm = rootDone ? null : readName(body, lt + 1, lax)
     if (!nm) return 'malformed'
     const attrs: XmlAttr[] = [],
       seen = new Set<string>()
     let j = nm.end,
       selfClose = false
     for (;;) {
-      const k = skipSpace(body, j)
+      const k = skipSpace(body, j, lax)
       if (body[k] === '>' || body.startsWith('/>', k)) {
         selfClose = body[k] === '/'
         j = k + (selfClose ? 2 : 1)
         break
       }
-      const an = k > j ? readName(body, k) : null
-      const eq = an ? skipSpace(body, an.end) : -1
-      const q0 = body[eq] === '=' ? skipSpace(body, eq + 1) : -1
+      const an = k > j || lax ? readName(body, k, lax) : null
+      const eq = an ? skipSpace(body, an.end, lax) : -1
+      const q0 = body[eq] === '=' ? skipSpace(body, eq + 1, lax) : -1
       const q = body[q0]
       const qe = q === '"' || q === "'" ? body.indexOf(q, q0 + 1) : -1
-      const raw = qe < 0 ? '<' : body.slice(q0 + 1, qe)
-      const val = raw.includes('<') ? null : decodeXmlEntities(raw)
-      if (!an || val === null || seen.has(an.name)) return 'malformed'
+      const raw = qe < 0 ? null : body.slice(q0 + 1, qe)
+      const val =
+        raw === null || (raw.includes('<') && !lax)
+          ? null
+          : (decodeXmlEntities(raw) ?? (lax ? raw : null))
+      if (!an || val === null || (seen.has(an.name) && !lax)) return 'malformed'
       seen.add(an.name)
       attrs.push([an.name, val])
       j = qe + 1
@@ -178,9 +216,13 @@ export function tokenizeXml(body: string, sink: XmlTokenSink): XmlTokenizeResult
 }
 
 const XML_STRUCTURE_PROBE: XmlTokenSink = { open: () => true, text: () => {}, close: () => {} }
-/** Well-formed XML that {@link tokenizeXml} refuses only for its entity references (it tokenizes once every `&` is escaped). */
-export const xmlRefusedForEntities = (body: string): boolean =>
-  body.includes('&') && tokenizeXml(body.replaceAll('&', '&amp;'), XML_STRUCTURE_PROBE) === 'ok'
+/**
+ * XML-shaped markup {@link tokenizeXml} refuses only for a strictness rule (entities, DTD subsets / markup declarations,
+ * attribute or name syntax): it tag-balances under the structure-only walk. Unreadable XML, never a leaf-less body.
+ */
+export const xmlRefusedForStrictness = (body: string): boolean =>
+  walkXml(body, XML_STRUCTURE_PROBE, false) === 'malformed' &&
+  walkXml(body, XML_STRUCTURE_PROBE, true) === 'ok'
 
 const localName = (qname: string): string => qname.slice(qname.indexOf(':') + 1)
 

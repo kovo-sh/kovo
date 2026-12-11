@@ -58,8 +58,3 @@ export function DisclosureContent({ className, ...props }: CollapsiblePrimitive.
     />
   )
 }
-
-/** Convenience alias used by the legacy "Advanced configuration" summary. */
-export const AdvancedDisclosure = Disclosure
-export const AdvancedDisclosureTrigger = DisclosureTrigger
-export const AdvancedDisclosureContent = DisclosureContent

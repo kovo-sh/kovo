@@ -10,7 +10,7 @@ import {
   classifyBrowserHttpRequest,
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser.ts'
-import { interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
+import { HOP_LEASE_ONLY, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   WireTapContext,
   WireTapDeps,
@@ -52,6 +52,7 @@ function site(runId: string, broker: RequestBroker): WireTapSite {
     pageOrigin: APP,
     persona: undefined,
     brokerScope: { runId },
+    quiesceOf: HOP_LEASE_ONLY,
     secrets: [],
     timeoutMs: 5_000,
     signal: AbortSignal.timeout(5_000),

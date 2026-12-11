@@ -185,7 +185,7 @@ describe('merge-train queue: atomic concurrent producers / consumers', () => {
       const r = spawnSync(
         process.execPath,
         [LIB, 'enqueue', '--branch', 'agents/cli', '--repo', env.repo],
-        { encoding: 'utf8', env: { ...GIT_ENV, KOVO_STATE_DIR: env.stateDir } },
+        { encoding: 'utf8', env: { ...GIT_ENV, KOVO_STATE_DIR: env.stateDir, KOVO_POOL_OFF: '1' } },
       )
       assert.equal(r.status, 0, r.stderr)
       return JSON.parse(r.stdout)
@@ -279,6 +279,75 @@ describe('merge-train queue: rolling drain through merge-batch runQueuedBatch', 
       assert.equal(reviews, 1)
     })
   }
+
+  test('a post-push settle error is deferred: ticket lands, post-merge review still runs', async t => {
+    const env = setupRepo(t, ['agents/a'])
+    q.enqueueBranch({ branch: 'agents/a', sha: env.head('agents/a') }, { file: env.file })
+    const lines: string[] = []
+    let throws = 1
+    let reviews = 0
+    const s = await mb.runQueuedBatch(
+      { repo: env.repo, stateDir: env.stateDir, remoteGate: 'off' },
+      {
+        gate: async () => ({ ok: true }),
+        kernelReview: okKernel,
+        postMergeReview: () => {
+          reviews++
+          return { started: true }
+        },
+        skipSync: true,
+        settle: {
+          markLanded: (...a: unknown[]) => {
+            if (throws-- > 0) throw new Error('queue lock busy')
+            return q.markLanded(...a)
+          },
+          log: (l: string) => lines.push(l),
+        },
+      },
+      { file: env.file },
+    )
+    assert.deepEqual(s.merged, ['agents/a'])
+    assert.equal(reviews, 1)
+    assert.ok(
+      lines.some(l => /^QUEUE_SETTLE_DEFERRED branch=agents\/a .*queue lock busy/.test(l)),
+      lines.join('\n'),
+    )
+    const e = q.readQueue(env.file).entries.find((x: { branch: string }) => x.branch === 'agents/a')
+    assert.equal(e.state, 'landed', 'cycle-end applyBatchResults settles the deferred ticket')
+  })
+
+  test('a throw after landing never re-queues a claim already contained in main', async t => {
+    const env = setupRepo(t, ['agents/a', 'agents/b'])
+    for (const b of ['agents/a', 'agents/b'])
+      q.enqueueBranch({ branch: b, sha: env.head(b) }, { file: env.file })
+    const lines: string[] = []
+    await assert.rejects(
+      mb.runQueuedBatch(
+        { repo: env.repo, stateDir: env.stateDir, remoteGate: 'off' },
+        {
+          gate: async () => ({ ok: true }),
+          skipSync: true,
+          settle: { log: (l: string) => lines.push(l) },
+          speculative: {
+            runMergeBatch: async () => {
+              env.git('merge', '-q', '--ff-only', 'agents/a') // landed, then the pass crashes
+              throw new Error('post-push crash')
+            },
+          },
+        },
+        { file: env.file },
+      ),
+      /post-push crash/,
+    )
+    const state = (b: string) =>
+      q.readQueue(env.file).entries.find((x: { branch: string }) => x.branch === b).state
+    assert.equal(state('agents/a'), 'landed')
+    assert.equal(state('agents/b'), 'queued')
+    assert.ok(
+      lines.some(l => l.startsWith('QUEUE_RELEASE_LANDED branch=agents/a ')),
+      lines.join('\n'),
+    )
+  })
 
   test('one gate per cycle; a branch arriving mid-gate lands in the very next cycle', async t => {
     const env = setupRepo(t, ['agents/a', 'agents/b', 'agents/late'])

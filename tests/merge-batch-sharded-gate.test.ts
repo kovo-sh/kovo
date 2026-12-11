@@ -12,6 +12,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   defaultShardedGateDeps,
+  poolLibs,
   remoteShardArgv,
   runShardedRemoteGate,
   type Shard,
@@ -302,4 +303,87 @@ test('makeDefaultGate: unpinned gates try the sharded gate first; bisect pins an
     shardedGate: async () => null,
   })
   assert.equal((await single({ baseSha, tipSha, label: 'lbl', hint: 'any' })).host, 'w9')
+})
+
+type LibsLoader = NonNullable<Parameters<typeof defaultShardedGateDeps>[0]>
+type Libs = Awaited<ReturnType<LibsLoader>>
+const LOCK_BUSY = 'pool-leases: lock busy for 5000ms (leases.json.lock)'
+
+/** Collect unhandled rejections for the rest of the test (a listener keeps Node from exiting on them). */
+function watchRejections(t: TestContext) {
+  const seen: unknown[] = []
+  const on = (reason: unknown) => void seen.push(reason)
+  process.on('unhandledRejection', on)
+  t.after(() => process.off('unhandledRejection', on))
+  return async () => {
+    for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r))
+    return seen
+  }
+}
+
+test('a lock-busy lease release after the gate is logged, never an unhandled rejection', async t => {
+  const settle = watchRejections(t)
+  const tried: string[] = []
+  const real = await poolLibs()
+  const libs: LibsLoader = async () => ({
+    ...real,
+    releasePlacementLease: (id: string): boolean => {
+      tried.push(id)
+      throw new Error(LOCK_BUSY)
+    },
+    startLeaseHeartbeat: () => () => {},
+  })
+  const h = harness(t, { nodes: 3 })
+  const prod = defaultShardedGateDeps(libs)
+  const r = await runShardedRemoteGate(h.req, {
+    ...h.deps,
+    release: prod.release,
+    heartbeat: prod.heartbeat,
+  })
+  assert.deepEqual([r?.ok, r?.rc], [true, 0], 'the green verdict survives the release failure')
+  assert.deepEqual(await settle(), [])
+  assert.deepEqual(tried.sort(), ['L1', 'L2', 'L3'])
+  const lone = await runShardedRemoteGate(h.req, {
+    ...h.deps,
+    placeNodes: async () => [nodeOf(1)],
+    release: defaultShardedGateDeps(async () => Promise.reject(new Error('import failed'))).release,
+  })
+  assert.equal(lone, null)
+  assert.deepEqual(await settle(), [], 'a failed lib import is logged too')
+})
+
+test('a ledger throw mid-placement releases every picked lease and falls back to the single-node gate', async t => {
+  const settle = watchRejections(t)
+  const real = await poolLibs()
+  const released: string[] = []
+  let calls = 0
+  const stub: Libs = {
+    ...real,
+    loadPoolConfig: () => [],
+    probePool: async () => ({
+      nodes: ['n1', 'n2', 'n3'].map(name => ({ name, online: true, local: false })),
+    }),
+    transactPlacement: () => {
+      calls++
+      if (calls === 3) throw new Error(LOCK_BUSY)
+      const node = `n${calls}`
+      const decision = { action: 'place', node, host: `h-${node}`, local: false }
+      return { decision, lease: { id: `L${calls}` } }
+    },
+    releasePlacementLease: (id: string) => {
+      released.push(id)
+      if (id === 'L1') throw new Error(LOCK_BUSY) // a failing release must not skip the others
+      return true
+    },
+  }
+  const prod = defaultShardedGateDeps(async () => stub)
+  assert.deepEqual(await prod.placeNodes(3), [])
+  assert.deepEqual(released, ['L1', 'L2'])
+  const h = harness(t, { nodes: 3 })
+  calls = 0
+  released.length = 0
+  const r = await runShardedRemoteGate(h.req, { ...h.deps, placeNodes: prod.placeNodes })
+  assert.equal(r, null, 'merge-batch runs its single-node gate instead of erroring')
+  assert.match(h.logs.join('\n'), /sharded gate skipped .*0 headless node\(s\)/)
+  assert.deepEqual(await settle(), [])
 })

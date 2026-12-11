@@ -132,6 +132,7 @@ describe('provider() wiring through the transport hook seam', () => {
     assert.equal(h.get('authorization'), 'Bearer sk-hook-fixture-secret-0000')
     assert.equal((body as unknown as Record<string, unknown>).prompt_cache_key, 'fallback:run-hook:chain-planner')
     assert.ok(seen.every(ctx => ctx.endpoint === ENDPOINT && ctx.model === 'test-model' && ctx.scenario === 'chain-planner'))
+    assert.equal(seen.length, 1, 'beforeRequest hooks run exactly once per call (makeCallContext), not again in makeFetch')
   })
 
   test('without hooks, no session id is synthesized', async () => {

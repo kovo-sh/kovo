@@ -18,7 +18,6 @@ import { describe, test } from 'node:test'
 import {
   buildEvidenceFactGraph,
   type RawFactExchangeInput,
-  verifyControlBeforeProbe,
 } from '../src/server/kernel/fact-graph/index.ts'
 import {
   decodeProtocolRequest,
@@ -254,7 +253,7 @@ describe('R3-05 review: a re-split multi-frame conversation never aliases anothe
     )
   })
 
-  test('verifyControlBeforeProbe rejects the decoy denial as an operation mismatch', () => {
+  test('fact graph keys the decoy denial to a different operation than the probe', () => {
     const raw = (e: PinEx, seq: number, actorPersona: string): RawFactExchangeInput => ({
       exchangeId: e.id,
       seq,
@@ -271,11 +270,9 @@ describe('R3-05 review: a re-split multi-frame conversation never aliases anothe
     const graph = buildEvidenceFactGraph({
       exchanges: [raw(decoy, 1, 'anonymous'), raw(prb, 2, 'user_b')],
     })
-    const res = verifyControlBeforeProbe(graph, {
-      controlExchangeId: 'anon_decoy',
-      probeExchangeId: 'hop2_prb',
-    })
-    assert.equal(res.ok, false)
-    if (!res.ok) assert.equal(res.rejectedBy, 'control_operation_mismatch')
+    const control = graph.exchangesById.get('anon_decoy')!
+    const probe = graph.exchangesById.get('hop2_prb')!
+    assert.equal(control.origin, probe.origin)
+    assert.notEqual(control.operationKey, probe.operationKey)
   })
 })

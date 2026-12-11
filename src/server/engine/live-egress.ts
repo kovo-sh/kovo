@@ -23,7 +23,6 @@ import {
 } from '../boundary/transport/origin-budget-breaker.ts'
 import type { GraphqlWsSubscriptionPlan } from '../boundary/transport/ws-broker.ts'
 import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
-import { buildPersonaSecretNeedles } from '../boundary/custody/vault.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import {
@@ -35,13 +34,12 @@ import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
 import { BudgetExceededError } from '../runtime/llm/provider.ts'
 import type { Run } from '../store.ts'
-import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
-import { liveExchangeWallClock } from '../verify/compiler/oob-custody-trace-assembly.ts'
 import {
+  liveExchangeWallClock,
   ownScopeOfRecorded,
   registerBaselineIdsFromExchange,
   type HostCanaryMintRecord,
-} from '../verify/inline/live-tenancy-verifier.ts'
+} from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   captureV9ExchangeCustody,
   decodeRecordedResponseJson,
@@ -65,10 +63,14 @@ import {
   type NonProbeArm,
   type RawResponseCapture,
 } from './engine-contracts.ts'
-import { hasDuplicateJsonKey } from '../trace-proof-compiler.ts'
+import {
+  hasDuplicateJsonKey,
+  type RecordedRequestExchange,
+} from '../core/ports/recorded-exchange.ts'
 import {
   brokerBodyFields,
   brokerSessionHandle,
+  currentWireSecrets,
   projectExactScrubbedWireView,
   recordedRequestBody,
   requestBodyTextView,
@@ -143,7 +145,7 @@ export interface V9EgressCtx {
   readonly recordedExchanges: RecordedRequestExchange[]
   readonly exchangeMeta: Map<string, HostExchangeCustodyMeta>
   readonly principalTiers: ReadonlyMap<string, GridPrincipal['privilegeTier']>
-  readonly deadlineMs: number
+  readonly deadlineMs: RunDeadline
   readonly breaker: OriginBudgetBreaker
   readonly factLog?: HostFactLog
   readonly personaLedger?: PersonaObjectLedger
@@ -205,15 +207,22 @@ const hasHeaderCI = (h: Readonly<Record<string, string>>, targetLower: string): 
   Object.keys(h).some(k => k.toLowerCase() === targetLower)
 
 type RunLimitHost = Pick<LiveRunGraph, 'signal' | 'storage'>
+/**
+ * The run deadline an egress hop enforces: a fixed epoch-ms deadline, or a live accessor (e.g. the turn driver's
+ * provider-stall-credited `effectiveDeadlineMs`) re-read on every check so credited stalls extend the egress horizon.
+ */
+export type RunDeadline = number | (() => number)
+const resolveRunDeadlineMs = (deadline: RunDeadline): number =>
+  typeof deadline === 'number' ? deadline : deadline()
 export function checkRunLimit(
   host: RunLimitHost,
   runId: string,
   metrics: V9LiveMetrics,
-  deadlineMs: number,
+  deadline: RunDeadline,
 ): V9TerminationReason | null {
   if (metrics.terminationReason !== 'completed') return metrics.terminationReason
   if (host.signal.aborted) return (metrics.terminationReason = 'aborted')
-  if (Date.now() >= deadlineMs) return (metrics.terminationReason = 'timed_out')
+  if (Date.now() >= resolveRunDeadlineMs(deadline)) return (metrics.terminationReason = 'timed_out')
   return host.storage.checkBudgetExceeded(runId)
     ? (metrics.terminationReason = 'budget_exhausted')
     : null
@@ -222,9 +231,9 @@ export function assertRunLimit(
   host: RunLimitHost,
   runId: string,
   metrics: V9LiveMetrics,
-  deadlineMs: number,
+  deadline: RunDeadline,
 ): void {
-  const reason = checkRunLimit(host, runId, metrics, deadlineMs)
+  const reason = checkRunLimit(host, runId, metrics, deadline)
   if (reason === 'budget_exhausted')
     throw new BudgetExceededError('Run spend or request budget exceeded.')
   if (reason === 'timed_out') throw new Error('Run duration limit reached.')
@@ -699,12 +708,18 @@ function recordV9Exchange(
           : undefined,
     })
   }
-  // Agent wire view: exact-value scrub of Kovo's persona secrets (current grant credentials included) over the raw
-  // capture; target-returned tokens stay readable. Without a capture it falls back to the broker-redacted body.
-  const live = e.grant.personas
-    ? buildPersonaSecretNeedles(e.grant.personas, { refreshFromDisk: false })
-    : []
-  const exact = [...secrets, ...live]
+  // Agent wire view: exact-value scrub of Kovo's persona secrets (current grant credentials and vault cookies the target
+  // rotated via Set-Cookie included) over the raw capture; target-returned tokens stay readable. Without a capture it
+  // falls back to the broker-redacted body.
+  const exact = currentWireSecrets({
+    secrets,
+    personas: e.grant.personas,
+    rotation: {
+      persona: res.personaHandle,
+      rawHeaders: traceHeaders,
+      vaultCookieNames: res.wireCredentialProvenance?.vaultCookieNames ?? [],
+    },
+  })
   return projectExactScrubbedWireView(
     attachRawCapture(
       {

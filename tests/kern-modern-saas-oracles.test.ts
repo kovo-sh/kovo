@@ -470,7 +470,8 @@ describe('Oracle 3: evaluateXffRateLimitBypass (@kernel)', () => {
     const diffRealIp = evaluateXffRateLimitBypass(makeXffInput({
       spoofed: makeXffExchange({ hostWitness: witness('ri-s1'), ts: NOW_MS + 3000, requestHeaders: { 'content-type': 'application/json', 'X-Real-IP': '198.51.100.77', 'X-Forwarded-For': '198.51.100.77' }, responseHeaders: { 'RateLimit-Limit': '10', 'RateLimit-Remaining': '9' } }),
     }))
-    assert.equal(diffRealIp.rejectedBy, 'xff_alt_ip_header_asymmetry')
+    assert.equal(diffRealIp.rejectedBy, 'xff_request_headers_asymmetric')
+    assert.equal(diffRealIp.evidence.header, 'x-real-ip')
 
     const diffBody = evaluateXffRateLimitBypass(makeXffInput({
       spoofed: makeXffExchange({ hostWitness: witness('bd-s1'), ts: NOW_MS + 3000, requestBodyHash: '22222222222222222222222222222222', requestHeaders: { 'content-type': 'application/json', 'X-Forwarded-For': '198.51.100.77' }, responseHeaders: { 'RateLimit-Limit': '10', 'RateLimit-Remaining': '9' } }),

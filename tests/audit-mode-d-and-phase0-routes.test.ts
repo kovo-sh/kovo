@@ -2,8 +2,7 @@
  * Hollow-seam audit guards (P1 #12/#13, credential-header unification):
  *   1. Phase-0 endpoint metadata (`authRequirement`, ownership guard, sinks, code location) survives the v9 route
  *      bootstrap, and `runtime_spa_routes` API calls become live route candidates.
- *   2. One authoritative credential-header vocabulary is shared by the broker, wire provenance, and the
- *      non-AuthZ replay header builder.
+ *   2. One authoritative credential-header vocabulary is shared by the broker and wire provenance.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -25,10 +24,6 @@ import {
   mergePhase0CatalogRoutes,
 } from '../src/server/engine/live-bootstrap.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  buildReplayHeaders,
-  CREDENTIAL_HEADERS as CHOREO_CREDENTIAL_HEADERS,
-} from '../src/server/verify/compiler/non-authz-choreo-primitives.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -155,26 +150,8 @@ describe('Unified CREDENTIAL_HEADERS', () => {
     assert.ok(BROKER_OWNED_HEADERS.has('host') && BROKER_OWNED_HEADERS.has('content-length'))
   })
 
-  test('broker redirect stripping and the non-AuthZ choreography share the same set', () => {
+  test('broker redirect stripping shares the same set', () => {
     assert.equal(crossOriginSensitiveHeaders, CREDENTIAL_HEADERS)
-    assert.equal(CHOREO_CREDENTIAL_HEADERS, CREDENTIAL_HEADERS)
-    const replay = buildReplayHeaders(
-      {
-        'X-Access-Token': 'a',
-        'x-session-token': 'b',
-        authorization: 'c',
-        Host: 'evil.example',
-        'content-length': '3',
-        connection: 'keep-alive',
-        accept: 'application/json',
-      },
-      {},
-    )
-    assert.deepEqual(
-      replay,
-      { accept: 'application/json' },
-      'credential headers never ride a replayed control',
-    )
   })
 
   test('wire provenance and credential fingerprint honour every credential header', () => {

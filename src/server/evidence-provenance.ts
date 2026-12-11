@@ -278,8 +278,6 @@ export const HOST_DISCLOSURE_SECRET_PATTERNS: readonly string[] = Object.freeze(
   HOST_DISCLOSURE_SECRET_REGEXES.map(re => re.source),
 )
 
-const ADMIN_FUNCTION_SURFACE_RE =
-  /\/(?:admin|manage|staff|internal|system|superuser|operator|roles?|permissions?|grants?|impersonat)\b/i
 const HOST_ROLE_RANK: Readonly<Record<string, number>> = {
   viewer: 1,
   member: 2,
@@ -319,17 +317,6 @@ export function deriveHostObservedDeletionTenant(
   return hasBefore ? foreignTenant : null
 }
 
-/**
- * True when an authenticated disclosure probe targets an admin/privileged function surface as a
- * lower-privileged role (`viewer`/`member`, rank < `admin`). Prevents benign self-service API-key
- * readback from receiving credential-pattern boundary credit (`N3'`).
- */
-export function isAdminDisclosureSurfaceForLowerRole(step: ImpactStep): boolean {
-  const rank = HOST_ROLE_RANK[(step.actor.role ?? '').toLowerCase()] ?? 0
-  if (rank <= 0 || rank >= HOST_ROLE_RANK.admin!) return false
-  return ADMIN_FUNCTION_SURFACE_RE.test(step.route ?? step.pathAndQuery ?? '')
-}
-
 /** Host-derived required role strictly from host-recorded transcript steps (zero worker `requiredRole` scalars). */
 export function deriveHostObservedRequiredRole(
   steps: readonly ImpactStep[],
@@ -337,35 +324,6 @@ export function deriveHostObservedRequiredRole(
   mutatingProbe: ImpactStep | undefined,
   routeOfStep: (step: ImpactStep) => string,
 ): RoleName | null {
-  if (
-    mutatingProbe &&
-    mutatingProbe.method.toUpperCase() === 'DELETE' &&
-    ADMIN_FUNCTION_SURFACE_RE.test(mutatingProbe.route ?? mutatingProbe.pathAndQuery ?? '')
-  ) {
-    const probeRank = HOST_ROLE_RANK[(mutatingProbe.actor.role ?? '').toLowerCase()] ?? 0
-    const probeIdx = steps.indexOf(mutatingProbe)
-    const hasPreRead =
-      probeIdx > 0 &&
-      steps.slice(0, probeIdx).some(s => s.method.toUpperCase() === 'GET' && is2xxStep(s.status))
-    const hasTombstone =
-      probeIdx >= 0 &&
-      steps
-        .slice(probeIdx + 1)
-        .some(s => s.method.toUpperCase() === 'GET' && (s.status === 404 || s.status === 410))
-    if (probeRank > 0 && hasPreRead && hasTombstone) {
-      let bestRole: RoleName | null = null
-      let bestRank = probeRank
-      for (const s of steps) {
-        const r = (s.actor.role ?? '').toLowerCase()
-        const rank = HOST_ROLE_RANK[r] ?? 0
-        if (rank > bestRank) {
-          bestRank = rank
-          bestRole = r as RoleName
-        }
-      }
-      if (bestRole) return bestRole
-    }
-  }
   if (impactClass === 'disclosure' && !mutatingProbe) {
     const okProbes = steps.filter(
       s => s.arm === 'probe' && is2xxStep(s.status) && s.actor.handle !== null,

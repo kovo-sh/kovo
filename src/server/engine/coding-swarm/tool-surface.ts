@@ -9,8 +9,8 @@
  *     request crosses the host broker and every verdict is settled by `rt.kernel` — never self-asserted;
  *   - any other command goes to the worker's `shell` handler (workspace sandbox, else a read-only fallback).
  *
- * `parseCodingSwarmCommand` extracts heredocs and validates any builtin pipe before dispatch. Malformed arguments
- * result in a structured tool error (exit 2).
+ * `parseCodingSwarmCommand` extracts heredocs and validates any builtin pipe or pure-builtin `&&` chain before dispatch.
+ * Malformed arguments result in a structured tool error (exit 2).
  */
 import type { Tool } from '@earendil-works/pi-ai'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
@@ -19,8 +19,15 @@ import {
   renderKovoRunProveArgs,
 } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
-import { parseCodingSwarmCommand, stripHeredocBodies } from './builtin-command-parser.ts'
+import {
+  hasProveStep,
+  isProveArgv,
+  parseCodingSwarmCommand,
+  stripHeredocBodies,
+  type BuiltinChainStep,
+} from './builtin-command-parser.ts'
 import { renderKovoRunDiscoveryLine } from './kovo-run-render.ts'
+import { KOVO_BOARD_USAGE } from './worker-activity.ts'
 
 export type CodingSwarmToolOutput = { readonly text: string; readonly exitCode: number }
 
@@ -53,10 +60,11 @@ const BASH_TOOL: SwarmLlmToolDef = {
       '    output is tagged [r<N>]',
       `  kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' script]   verdict (kernel-settled)`,
       renderKovoRunDiscoveryLine(),
-      '  kovo-board fact <text...> | kovo-board lead <targetArea> <text...>',
+      `  ${KOVO_BOARD_USAGE}`,
       'Every kovo-run writes its full output to last-run.out; pipe builtin output to one stdin-only jq or rg filter',
       "in the workspace sandbox (for example `| rg '200'`); pipefail: exit = builtin exit || filter exit.",
-      'Builtin chaining, redirection and shell substitution are refused.',
+      'Host builtins chain with && (`kovo-board note "..." && kovo-run ...`): steps run in order and stop at the',
+      'first non-zero exit. Chaining a builtin with any other command, redirection and shell substitution are refused.',
       // Every tool named here is version-checked by worker/Dockerfile's final smoke RUN (static parity test).
       'Available container tools: rg, jq, python3, ast-grep (sg), opengrep. ' +
         'curl and wget are absent in the --network none container. Use kovo-run for all live HTTP.',
@@ -121,6 +129,7 @@ async function dispatchBash(
   }
   const parsed = parseCodingSwarmCommand(a.command, a.stdin, 'execute')
   if (parsed.kind === 'error') return usageError(parsed.message)
+  if (parsed.kind === 'builtin_chain') return runBuiltinChain(parsed.steps, h)
   if (parsed.kind === 'builtin') {
     const result = await dispatchCodingSwarmBuiltin(
       parsed.builtin,
@@ -137,6 +146,25 @@ async function dispatchBash(
   if (argv === null) return usageError('bash: unbalanced quotes')
   if (argv.length === 0) return usageError('bash: empty command')
   return h.shell(a.command, argv, a.stdin)
+}
+
+/**
+ * `step1 && step2 && ...` over host builtins: each step runs after the previous one settled and only when it exited 0.
+ * Every executed step's output is kept (in order); the exit is the last executed step's exit.
+ */
+async function runBuiltinChain(
+  steps: readonly BuiltinChainStep[],
+  h: CodingSwarmToolHandlers,
+): Promise<CodingSwarmToolOutput> {
+  const texts: string[] = []
+  let exitCode = 0
+  for (const step of steps) {
+    const result = await dispatchCodingSwarmBuiltin(step.builtin, [...step.argv], step.stdin, h)
+    texts.push(result.text.replace(/\n+$/, ''))
+    exitCode = result.exitCode
+    if (exitCode !== 0) break
+  }
+  return { exitCode, text: texts.filter(Boolean).join('\n') }
 }
 
 /**
@@ -173,14 +201,12 @@ function readBashArgs(rawArgs: string): BashArgs {
   return { command: a.command, stdin: a.stdin }
 }
 
-const isProveArgv = (argv: readonly string[]): boolean =>
-  argv.some(a => a === '--prove' || a.startsWith('--prove='))
-
 /**
  * How one call of a multi-call turn is scheduled by `runToolCallBatch`. `ordered`: it runs alone, after every
  * earlier call settled and before any later one starts — a `kovo-run --prove` (its kernel rounds see exactly the
  * live state the calls before it left; cross-worker proves are serialized host-side by the route-family lease) and a
- * piped builtin (its output is staged in the worker's one shared `last-run.out` file). Every other call — including
+ * piped builtin (its output is staged in the worker's one shared `last-run.out` file); a builtin `&&` chain is
+ * `ordered` exactly when one of its steps is a `kovo-run --prove`. Every other call — including
  * a malformed one, which settles as a usage error without side effects — is `concurrent`.
  */
 export type ToolCallScheduling = 'concurrent' | 'ordered'
@@ -190,9 +216,8 @@ export function codingSwarmCallScheduling(call: SwarmLlmToolCall): ToolCallSched
   const a = readBashArgs(call.function.arguments)
   if (typeof a === 'string') return 'concurrent' // dispatch settles it as a usage error (exit 2)
   const parsed = parseCodingSwarmCommand(a.command, a.stdin, 'execute')
-  if (parsed.kind !== 'builtin') return 'concurrent'
-  if (parsed.pipeTail !== undefined) return 'ordered'
-  return parsed.builtin === 'kovo-run' && isProveArgv(parsed.argv) ? 'ordered' : 'concurrent'
+  if (parsed.kind === 'builtin' && parsed.pipeTail !== undefined) return 'ordered'
+  return hasProveStep(parsed) ? 'ordered' : 'concurrent'
 }
 
 /** One turn's tool calls as a batch: `execute` may overlap; `commit` (the transcript append) never does. */

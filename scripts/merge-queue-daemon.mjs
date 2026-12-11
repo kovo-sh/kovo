@@ -11,8 +11,9 @@
  *             `--interval` polling as fallback), takes the shared consumer flock non-blocking, drains one
  *             rolling train, repeats. `main-red.lock` -> idle. SIGINT/SIGTERM finish the current cycle and
  *             exit 0; a second signal kills the in-flight merge-batch process group.
- *   --once    drains queued tickets when any exist (or `--queued-only`). With an EMPTY queue it runs the
- *             legacy direct-train pass below (no enqueue). Both paths share the same consumer flock.
+ *   --once    drains queued tickets when any exist (or `--queued-only`). With an EMPTY queue, or explicit
+ *             `--branches`, it runs the legacy direct-train pass below (no enqueue). Both paths share the same
+ *             consumer flock. `--cleanup-worktrees` without `--branches` on a busy queue is a usage error (exit 2).
  *
  * Legacy `--once` pass (empty queue):
  *   1. Acquire `${KOVO_GATE_STATE_DIR:-$HOME/.config/kovo}/merge-queue.lock` (non-blocking).
@@ -43,8 +44,9 @@
  *   --interval <s>        `--daemon` fallback poll interval when no queue-file change arrives (default 60)
  *   --remote-gate <mode>  auto (default) | local | <host>. Env default: KOVO_MERGE_REMOTE_GATE.
  *
- * Exit codes: 0 idle / merged / BLOCKED_RED_LOCK / LOCK_BUSY (`--once`); 1 a branch failed, a cycle failed,
- * or `--drain` found the consumer lock busy; 2 usage error.
+ * Exit codes: 0 idle / merged / BLOCKED_RED_LOCK / LOCK_BUSY (`--once`); 1 a cycle failed, `--drain` found the
+ * consumer lock busy, or (`--once` only) a branch failed; `--drain` settles failed tickets and still exits 0;
+ * 2 usage error.
  */
 import { spawnSync } from 'node:child_process'
 import {
@@ -57,10 +59,10 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MERGE_STATUS } from './lib/merge-status.mts'
+import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { runQueuedDaemon, spawnGroup } from './lib/merge-queue-consumer.mts'
 import { acquireQueueLock, readQueue, runRollingTrain } from './lib/merge-train-queue.mjs'
 import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
@@ -75,6 +77,7 @@ const STATUS_SCHEMA = 'kovo.merge-queue.status/v2' // v2: silent-failure categor
 const MAX_ERROR_LINES = 40
 const MAX_LINE_CHARS = 300
 const MAX_TRAIN_LOGS = 30
+const PUSH_TIMEOUT_MS = 120_000 // pushBase runs under the consumer flock: a hung remote must not wedge the queue
 // Operator / merge-batch parked verdicts: a ticket that failed with one of these is never re-merged by discovery.
 const PARKED_STATUSES = new Set(['DROPPED', 'HELD_DECISION', MERGE_STATUS.CONFLICT_DEFERRED, MERGE_STATUS.BLOCKED_KERNEL_REVIEW])
 
@@ -144,6 +147,9 @@ export function parseArgs(argv) {
   }
   if (!opts.mode && !opts.help) throw new UsageError('one of --once, --daemon, --status, --drain is required')
   if (opts.branches && opts.branches.length === 0) throw new UsageError('--branches requires at least one branch')
+  if (opts.queuedOnly && (opts.branches || opts.cleanupWorktrees)) {
+    throw new UsageError('--queued-only drains tickets only; it cannot honor --branches / --cleanup-worktrees')
+  }
   if (!/^(auto|local|[A-Za-z0-9][A-Za-z0-9._-]{0,62})$/.test(opts.remoteGate)) {
     throw new UsageError(`invalid --remote-gate '${opts.remoteGate}' (expected auto|local|<host>)`)
   }
@@ -172,12 +178,8 @@ function shellQuote(s) {
 // Paths, logging, git helpers
 // --------------------------------------------------------------------------------------------
 
-export function stateDir() {
-  return process.env.KOVO_GATE_STATE_DIR || join(homedir(), '.config', 'kovo')
-}
-
 function paths() {
-  const dir = stateDir()
+  const dir = resolveKovoStatePath('gate') // KOVO_GATE_STATE_DIR, else ~/.config/kovo
   return {
     dir,
     queueLock: join(dir, 'merge-queue.lock'),
@@ -618,9 +620,11 @@ function pushBase(opts) {
   const r = spawnSync('git', ['-C', opts.repo, '-c', 'credential.helper=!gh auth git-credential', 'push', 'origin', opts.base], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: PUSH_TIMEOUT_MS,
   })
   const ok = r.status === 0
-  if (!ok) log(`push origin ${opts.base} FAILED (rc=${r.status}): ${(r.stderr || '').trim().split('\n').slice(-3).join(' | ')}`)
+  const why = r.error ? r.error.message : (r.stderr || '').trim().split('\n').slice(-3).join(' | ')
+  if (!ok) log(`push origin ${opts.base} FAILED (rc=${r.status}): ${why}`)
   return { ok, rc: r.status }
 }
 
@@ -674,7 +678,9 @@ async function retryFlake(opts, ctx, branch, entry, firstText) {
   const logFile = saveTrainLog(r.output, `retry-${branchSlug(branch)}`)
   const status = parseSingleStatus(r.output)
   ctx.retried.push({ branch, status, log: logFile })
-  if (r.code === 0 && (status === 'PASS' || status === null)) {
+  // No parsed status: trust exit 0 only when the head really is contained in <base>.
+  const contained = () => git(opts.repo, ['merge-base', '--is-ancestor', branch, opts.base], { allowFail: true }).ok
+  if (r.code === 0 && (status === 'PASS' || (status === null && contained()))) {
     ctx.merged.push(branch)
     clearBrief(branch)
     return
@@ -967,8 +973,13 @@ export async function main(argv) {
   // Queue consumers never discover branches: tickets come only from enqueueBranch producers.
   const rolling = { lockPath: p.queueLock, redLock: p.redLock }
   if (opts.mode !== 'once') return runRollingTrain(opts, rolling)
-  if (opts.queuedOnly || readQueue().entries.some(e => e.state === 'queued' || e.state === 'in_flight')) {
-    return runRollingTrain(opts, rolling)
+  // Explicit `--branches` is a direct pass (it skips ticketed heads) under the same consumer flock; the queue
+  // path cannot honor `--branches` / `--cleanup-worktrees`, so it never silently drains in their place.
+  const busy = () => readQueue().entries.some(e => e.state === 'queued' || e.state === 'in_flight')
+  if (!opts.branches && (opts.queuedOnly || busy())) {
+    if (!opts.cleanupWorktrees) return runRollingTrain(opts, rolling)
+    process.stderr.write('merge-queue: --cleanup-worktrees needs --branches while queue tickets are pending\n')
+    return 2
   }
   const result = await runPass(opts)
   printPass(result, opts.json)

@@ -13,7 +13,7 @@ import type { ImpactStep } from '../proof-receipt.ts'
 import { withLabExclusiveLease } from '../runtime/lab/lab-exclusive-lease.ts'
 import { patchRetestKernel } from '../verify/replay/patch-retest-kernel.ts'
 import {
-  buildSafeBaselineCandidate, synthesizeFromDeclarativeSpec, synthesizeFromRecipe,
+  buildSafeBaselineCandidate, controlArmOnly, synthesizeFromDeclarativeSpec, synthesizeFromRecipe,
 } from './patch-workflow-baseline.ts'
 import {
   collectHdrTokens, collectLeafTokens, hasValidCompositeProofDigest, is2xx, safeReadRepoFile,
@@ -113,16 +113,17 @@ export function extractFocusedFileContext(
 /**
  * Gate-6 benign baseline caller: the explicit caller authored with the finding (the replay spec's control request),
  * else the spec's recipe / declarative control step. Every candidate passes the same `buildSafeBaselineCandidate`
- * envelope (GET/HEAD only, grant read scope, CRLF / credential-header strip); no candidate ⇒ `null` (fail closed).
+ * envelope (GET/HEAD only, grant read scope, CRLF / credential-header strip) and `controlArmOnly` custody (never a
+ * probe arm or `authMutation` step); no candidate ⇒ `null` (fail closed).
  */
 export function synthesizeGate6BaselineCaller(params: Gate6BaselineCallerParams): SynthesizedBaselineCaller | null {
   const defaultStatuses = params.explicitExpectStatus ?? [200, 201, 202, 204]
   const explicit = params.explicitBaselineCaller
   const fromExplicit = explicit
-    ? buildSafeBaselineCandidate({
+    ? controlArmOnly(params.replaySpec, buildSafeBaselineCandidate({
       origin: explicit.origin, method: explicit.method, pathAndQuery: explicit.pathAndQuery,
       persona: explicit.persona, headers: explicit.headers, grant: params.grant,
-    })
+    }))
     : null
   if (fromExplicit) return { caller: fromExplicit, expectStatus: defaultStatuses, source: 'explicit' }
 

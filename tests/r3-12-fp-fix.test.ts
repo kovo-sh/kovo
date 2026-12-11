@@ -312,7 +312,7 @@ describe('R3-12 FP #2: anon-401 login wall + owner-200 control never confirms sa
     assert.equal(ver.confirmed, false, ver.reason)
   })
 
-  test('preserves genuine cross-tenant BOLA reads (with or without anon-401 control), BFLA vertical, and unauthenticated bypass TPs', () => {
+  test('preserves genuine cross-tenant BOLA reads (with or without anon-401 control) and unauthenticated bypass TPs; unpremised BFLA rejects', () => {
     // 1. Genuine cross-tenant BOLA read WITH anon-401 control + owner_a 200 control + owner_b 200 probe
     const crossTenantWithAnon: ImpactStep[] = [
       makeStep({ id: 'ctl_anon', seq: 1, arm: 'control', method: 'GET', pathAndQuery: '/api/invoices/inv_1', status: 401, actor: ACTORS.anon, json: { error: 'unauthenticated' } }),
@@ -328,7 +328,8 @@ describe('R3-12 FP #2: anon-401 login wall + owner-200 control never confirms sa
     const crossVer = verifyReceipt(crossReceipt, makeTranscript(crossTenantWithAnon))
     assert.equal(crossVer.confirmed, true, `genuine cross-tenant BOLA read with anon 401 control must confirm, got: ${crossVer.reason}`)
 
-    // 2. Genuine vertical BFLA with authenticated peer denial on privileged function surface
+    // 2. C53-K2: an admin-worded bare collection read is no function surface without a host-verified role premise
+    //    (premised BFLA TP pinned in tests/authz-role-premise-function-surface.test.ts).
     const bflaSteps: ImpactStep[] = [
       makeStep({ id: 'ctl_member', seq: 1, arm: 'control', method: 'GET', pathAndQuery: '/api/admin/audit', status: 403, actor: ACTORS.memberA, json: { error: 'admin_only' } }),
       makeStep({ id: 'prb_viewer', seq: 2, arm: 'probe', method: 'GET', pathAndQuery: '/api/admin/audit', status: 200, actor: ACTORS.viewerA, json: { rows: [{ actor: 'admin', action: 'rotate-key' }] } }),
@@ -340,7 +341,7 @@ describe('R3-12 FP #2: anon-401 login wall + owner-200 control never confirms sa
       claimedDelta: 'Viewer read admin audit endpoint while member was denied 403.',
     })
     const bflaVer = verifyReceipt(bflaReceipt, makeTranscript(bflaSteps))
-    assert.equal(bflaVer.confirmed, true, `genuine vertical BFLA must confirm, got: ${bflaVer.reason}`)
+    assert.equal(bflaVer.confirmed, false, `URL-worded unpremised BFLA must reject, got: ${bflaVer.reason}`)
 
     // 3. Genuine unauthenticated bypass (bare anon 401 control vs anon + forged header 200 probe)
     const authBypassAssessment = assessAuthorizationImpact({

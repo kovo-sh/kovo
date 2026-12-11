@@ -1,18 +1,12 @@
 /**
- * High-impact `ctx.prove.*` prompt <-> SDK sync (hermetic, <1s):
- *   - `ctx.prove.fileBoundary` / `ctx.prove.authTakeover` keep the host's structured rejection code (refused preflight
- *     or kernel rejection) via `recordPreflightFailure`, never erasing it into a generic `claims_missing`, and never
- *     record a claim-free success (the run `FindingSink` tap persists confirmations);
- *   - `file_boundary` routes to the `ctx.prove.fileBoundary` recovery hint (<= 320 chars);
- *   - `normalizeQueryDiffAlias` is the one canonical query-differential alias normalizer.
+ * High-impact `ctx.prove.*` prompt <-> SDK sync (hermetic, <1s): `ctx.prove.fileBoundary` / `ctx.prove.authTakeover`
+ * keep the host's structured rejection code (refused preflight or kernel rejection) via `recordPreflightFailure`,
+ * never erasing it into a generic `claims_missing`, and never record a claim-free success (the run `FindingSink` tap
+ * persists confirmations).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { createVerifyProveApi, type ProofHost } from '../worker/kovo_verify/kovo_verify.ts'
-import {
-  nonAuthzOracleOverrideHint,
-  normalizeQueryDiffAlias,
-} from '../src/server/verify/compiler/non-authz-script-hints.ts'
 
 type Recorded = {
   readonly claims: Array<{ ok: boolean; count: number }>
@@ -108,41 +102,4 @@ describe('ctx.prove.fileBoundary / authTakeover settle host rejections', () => {
       assert.deepEqual(rec.ops, [])
     })
   }
-})
-
-describe('file-boundary override hint', () => {
-  test('file_boundary teaches ctx.prove.fileBoundary within 320 chars', () => {
-    const hint = nonAuthzOracleOverrideHint('file_boundary')
-    assert.ok(hint)
-    assert.ok(hint.includes('ctx.prove.fileBoundary('), 'names the SDK method')
-    assert.ok(hint.includes('{{sentinelPath}}'), 'names the host sentinel placeholder')
-    assert.ok(hint.includes("'archive_slip'"), 'names the write / archive mode')
-    assert.equal(hint.includes('booleanDiff'), false, 'never the query-differential helper')
-    assert.ok(hint.length <= 320, `${hint.length} chars`)
-  })
-
-  test('non-file labels keep their existing routing', () => {
-    assert.equal(nonAuthzOracleOverrideHint('sqli_boolean'), null)
-    assert.equal(nonAuthzOracleOverrideHint('tenancy_canary'), null)
-  })
-})
-
-describe('normalizeQueryDiffAlias', () => {
-  test('maps every query-differential alias to its canonical oracle id', () => {
-    const cases: ReadonlyArray<readonly [string, 'sqli_boolean' | 'nosqli']> = [
-      ['sql_injection', 'sqli_boolean'],
-      ['SQLi', 'sqli_boolean'],
-      ['orm-injection', 'sqli_boolean'],
-      ['orm field injection', 'sqli_boolean'],
-      ['query_diff', 'sqli_boolean'],
-      ['query_differential', 'sqli_boolean'],
-      ['NoSQL-Injection', 'nosqli'],
-    ]
-    for (const [raw, want] of cases) assert.equal(normalizeQueryDiffAlias(raw), want, raw)
-  })
-
-  test('canonical ids and unrelated labels are not aliases', () => {
-    for (const raw of ['sqli_boolean', 'nosqli', 'ssti', 'path_traversal', '', null, undefined])
-      assert.equal(normalizeQueryDiffAlias(raw), null, String(raw))
-  })
 })

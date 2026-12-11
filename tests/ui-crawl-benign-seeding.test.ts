@@ -16,7 +16,7 @@ import {
   BROWSER_HTTPONLY_COOKIE_PLACEHOLDER_PREFIX,
   BrowserWirePlaceholderVault,
 } from '../src/server/boundary/browser/scoped-browser-wire-vault.ts'
-import { interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
+import { HOP_LEASE_ONLY, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   WireTapCapturedFrame,
   WireTapContext,
@@ -134,6 +134,7 @@ function tapSite(frames: WireTapCapturedFrame[]): WireTapSite {
     pageOrigin: APP,
     persona: 'owner',
     brokerScope: {},
+    quiesceOf: HOP_LEASE_ONLY,
     secrets: [],
     timeoutMs: 5_000,
     signal: AbortSignal.timeout(5_000),

@@ -32,6 +32,7 @@ import {
   type ControlLegitimacyExchange,
 } from '../../proof-kernel/control-legitimacy.ts'
 import { assertNever } from '../../run-status.ts'
+import { v8FamilySpecOf, type V8FamilyOracleSpec } from './oracle-spec-registry.ts'
 import { FACT_LOG_UNBOUND, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { oracleNotRoutableHint } from './prove-oracle-routing.ts'
 
@@ -319,12 +320,47 @@ export function selectTerminalTarget(
 const routeOf = (e: TerminalEvidenceExchange): string =>
   `${e.method.toUpperCase()} ${e.pathAndQuery.split('?')[0] ?? ''}`
 
+/**
+ * Control-legitimacy guidance of a registered v8 family: its kernel stage reads the denied control and the probe from
+ * the family's role fields (`ORACLE_SPEC_REGISTRY` sub-rule contracts), never from `control` / `probe` tags.
+ */
+function v8ControlLegitimacyHint(
+  reason: string,
+  spec: V8FamilyOracleSpec,
+  exchanges: readonly TerminalEvidenceExchange[],
+  ev: TerminalEvidence,
+): string {
+  const recorded = new Set(ev.refs)
+  const tagsOf = (role: string): readonly string[] => [
+    role,
+    ...spec.modes.flatMap(m => m.roleAliases[role] ?? []),
+  ]
+  const controlTags = new Set(spec.modes.flatMap(m => m.controlRoles.flatMap(tagsOf)))
+  const bound = exchanges.filter(
+    e => recorded.has(e.exchangeId) && e.roleTag !== undefined && controlTags.has(e.roleTag),
+  )
+  const contracts = spec.modes.map(
+    m =>
+      `${m.mode}: denied control ${m.controlRoles.map(r => `role:'${r}'`).join(' / ')}, probe ` +
+      `role:'${m.probeRole}' (roles ${m.chronologyGroups.map(g => g.join(' ')).join(' > ')})`,
+  )
+  return [
+    `Kernel control-legitimacy stage rejected the round: ${reason}`,
+    `Recorded exchanges tagged with a ${spec.canonicalName} control role field: ${bound.length}.`,
+    `${spec.canonicalName} binds its denied control and probe by kernel role field, not role:'control' /` +
+      ` role:'probe': ${contracts.join('; ')}.`,
+  ].join(' ')
+}
+
 /** Actionable control-legitimacy guidance from the round's recorded `control`-tagged exchanges (counts only). */
 function controlLegitimacyHint(
   reason: string,
   exchanges: readonly TerminalEvidenceExchange[],
   ev: TerminalEvidence,
+  oracle: string,
 ): string {
+  const v8 = v8FamilySpecOf(oracle)
+  if (v8 !== null && v8.modes.length > 0) return v8ControlLegitimacyHint(reason, v8, exchanges, ev)
   const recorded = new Set(ev.refs)
   const controls = exchanges.filter(
     e => recorded.has(e.exchangeId) && e.roleTag === CONTROL_ROLE_TAG,
@@ -371,7 +407,7 @@ function settled(
   )
   const hint =
     failedKernelStage === 'control_legitimacy'
-      ? controlLegitimacyHint(res.reason, exchanges, ev)
+      ? controlLegitimacyHint(res.reason, exchanges, ev, oracle)
       : res.reason ||
         `Kernel ${failedStage} stage rejected ${oracle} (${reasonCode}); compare the recorded trace with the oracle ` +
           'contract in the diagnostic below.'

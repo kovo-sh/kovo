@@ -338,7 +338,7 @@ describe('kovo-dispatch pure helpers', () => {
     assert.equal(v, 'ran')
   })
 
-  it('job-done hook: writes --out from the RESULT marker and runs merge-stream.sh WITHOUT an outer lock (it locks only to land)', async () => {
+  it('job-done hook: writes --out from the RESULT marker; auto-merge defers to the merge train and fails closed without one', async () => {
     const { repo } = makeRepo()
     git(repo, 'branch', 'agents/m')
     const dir = tmp()
@@ -350,7 +350,10 @@ describe('kovo-dispatch pure helpers', () => {
       resultsDir,
       jobs: {
         r: { stream: 'r', mode: 'research', branch: null, baseSha: 'a'.repeat(40), localWorktree: dir, out: join(dir, 'o', 'r.md'), autoMerge: false },
-        m: { stream: 'm', mode: 'implement', branch: 'agents/m', baseSha: 'a'.repeat(40), localWorktree: join(dir, 'wt'), out: null, autoMerge: true },
+        m: {
+          stream: 'm', mode: 'implement', branch: 'agents/m', baseSha: 'a'.repeat(40), localWorktree: join(dir, 'wt'), out: null,
+          autoMerge: true, deferMerge: false,
+        },
       },
     }
     const ctxFile = join(dir, 'ctx.json')
@@ -362,25 +365,21 @@ describe('kovo-dispatch pure helpers', () => {
     assert.equal(readFileSync(ctx.jobs.r.out, 'utf8'), '# Seat report\n')
     assert.equal(JSON.parse(readFileSync(join(resultsDir, 'r.json'), 'utf8')).node, 'kovo-worker-1')
 
-    const calls: string[][] = []
     const logM = join(dir, 'm.log')
     writeFileSync(logM, '[kovo-dispatch] DONE status=clean exit=0\n')
-    await mod.runJobDone(['--ctx', ctxFile], {
-      env: { JOB_NAME: 'm', JOB_EXIT: '0', JOB_LOG: logM },
-      stderr: sink,
-      spawnSync: (cmd: string, args: string[]) => {
-        calls.push([cmd, ...args])
-        assert.ok(!existsSync(ctx.mergeLockDir), 'merge-stream.sh pre-gates speculatively; no outer lock (BH7-06)')
-        return { status: 0, stdout: 'merge-stream: PASS (agents/m)\n', stderr: '' }
-      },
-    })
-    assert.deepEqual(calls, [['bash', 'scripts/merge-stream.sh', 'agents/m', '--remote-gate', 'auto']])
-    const res = JSON.parse(readFileSync(join(resultsDir, 'm.json'), 'utf8'))
-    assert.deepEqual(res.merge, { exit: 0, line: 'merge-stream: PASS (agents/m)' })
+    // An auto-merge job without the parent's merge train is an illegal ctx: the hook rejects (job-done-hook-failed).
+    await assert.rejects(
+      mod.runJobDone(['--ctx', ctxFile], {
+        env: { JOB_NAME: 'm', JOB_EXIT: '0', JOB_LOG: logM },
+        stderr: sink,
+        spawnSync: () => assert.fail('the hook never runs merge-stream.sh itself'),
+      }),
+      /auto-merge job m has no merge train/,
+    )
+    assert.ok(!existsSync(join(resultsDir, 'm.json')))
     assert.ok(!existsSync(ctx.mergeLockDir))
 
     // a 42 never merges
-    calls.length = 0
     await mod.runJobDone(['--ctx', ctxFile], { env: { JOB_NAME: 'm', JOB_EXIT: '42', JOB_LOG: logM }, stderr: sink, spawnSync: () => assert.fail('no merge on 42') })
     assert.equal(JSON.parse(readFileSync(join(resultsDir, 'm.json'), 'utf8')).exit, 42)
 
@@ -407,18 +406,12 @@ describe('kovo-dispatch pure helpers', () => {
     assert.match(err, /MERGE_DEFERRED job=m branch=agents\/m/)
   })
 
-  it('runDeferredMerges: >= 2 branches -> ONE merge-batch.mjs under the lock; 1 -> merge-stream.sh; missing script -> serial fallback', async () => {
+  it('runRepairMerge: merge-stream.sh by default; requireBatch -> ONE locked merge-batch.mjs, fail closed when missing', async () => {
     const dir = tmp()
     const lockDir = join(dir, 'merge.lock')
     const calls: string[][] = []
     const lines: string[] = []
-    const batchJson = JSON.stringify({
-      results: [
-        { branch: 'agents/a', status: 'MERGED', sha: 'a'.repeat(40), note: '' },
-        { branch: 'agents/b', status: 'GATE_FAILED', sha: 'b'.repeat(40), note: 'isolated by bisect' },
-        { branch: 'agents/c', status: 'NOOP', sha: '', note: 'already in main' },
-      ],
-    })
+    const batchJson = JSON.stringify({ results: [{ branch: 'agents/b', status: 'GATE_FAILED', sha: 'b'.repeat(40), note: 'seam gate' }] })
     const spawnSync = (cmd: string, args: string[]) => {
       calls.push([cmd, ...args])
       // merge-batch.mjs runs under the repo-wide lock; merge-stream.sh takes it itself only to land (BH7-06)
@@ -426,33 +419,28 @@ describe('kovo-dispatch pure helpers', () => {
       if (args[0] === 'scripts/merge-batch.mjs') return { status: 1, stdout: `${batchJson}\n`, stderr: '' }
       return { status: 0, stdout: `merge-stream: PASS (${args[1]})\n`, stderr: '' }
     }
-    const base = { repoRoot: dir, lockDir, env: {}, spawnSync, say: (l: string) => lines.push(l) }
+    const base = { repoRoot: dir, lockDir, env: {}, spawnSync, say: (l: string) => lines.push(l), exists: () => true }
 
-    const batch = await mergeResults.runDeferredMerges(['agents/a', 'agents/b', 'agents/c'], { ...base, exists: () => true })
-    assert.deepEqual(calls, [[process.execPath, 'scripts/merge-batch.mjs', 'agents/a', 'agents/b', 'agents/c', '--remote-gate', 'auto', '--json']], 'exactly ONE merge-batch run')
-    assert.deepEqual(Object.fromEntries(Object.entries(batch).map(([k, v]: [string, any]) => [k, [v.exit, v.status]])), {
-      'agents/a': [0, 'MERGED'],
-      'agents/b': [1, 'GATE_FAILED'],
-      'agents/c': [0, 'NOOP'],
-    })
-    assert.match(batch['agents/b'].line, /merge-batch: GATE_FAILED agents\/b bbbbbbbb — isolated by bisect/)
-    assert.ok(!existsSync(lockDir), 'lock released')
-    assert.ok(lines.some((l) => /MERGE_BATCH_DONE exit=1 landed=2\/3/.test(l)))
+    const single = await mergeResults.runRepairMerge('agents/a', base)
+    assert.deepEqual(calls, [['bash', 'scripts/merge-stream.sh', 'agents/a', '--remote-gate', 'auto']])
+    assert.deepEqual(single, { exit: 0, line: 'merge-stream: PASS (agents/a)' })
 
     calls.length = 0
-    const single = await mergeResults.runDeferredMerges(['agents/a'], { ...base, exists: () => true })
-    assert.deepEqual(calls, [['bash', 'scripts/merge-stream.sh', 'agents/a', '--remote-gate', 'auto']])
-    assert.deepEqual(single['agents/a'], { exit: 0, line: 'merge-stream: PASS (agents/a)' })
+    const batch = await mergeResults.runRepairMerge('agents/b', { ...base, requireBatch: true })
+    const batchCmd = [process.execPath, 'scripts/merge-batch.mjs', 'agents/b', '--remote-gate', 'auto', '--json']
+    assert.deepEqual(calls, [batchCmd], 'exactly ONE merge-batch run')
+    assert.deepEqual([batch.exit, batch.status], [1, 'GATE_FAILED'])
+    assert.match(batch.line, /merge-batch: GATE_FAILED agents\/b bbbbbbbb — seam gate/)
+    assert.ok(!existsSync(lockDir), 'lock released')
+    assert.ok(lines.some((l) => /MERGE_BATCH_DONE exit=1 landed=0\/1/.test(l)))
 
     calls.length = 0
     lines.length = 0
-    const fallback = await mergeResults.runDeferredMerges(['agents/a', 'agents/b'], { ...base, exists: () => false })
-    assert.equal(calls.length, 2)
-    assert.ok(calls.every((c) => c[1] === 'scripts/merge-stream.sh'))
-    assert.equal(fallback['agents/b'].exit, 0)
-    assert.ok(lines.some((l) => /MERGE_BATCH_UNAVAILABLE/.test(l)), 'the fallback is announced, never silent')
-
-    assert.deepEqual(await mergeResults.runDeferredMerges([], { ...base, spawnSync: () => assert.fail('nothing to merge') }), {})
+    const missing = await mergeResults.runRepairMerge('agents/b', { ...base, requireBatch: true, exists: () => false })
+    assert.equal(calls.length, 0, 'never falls back to merge-stream.sh without the seam gate')
+    assert.equal(missing.exit, 1)
+    assert.match(missing.line, /UNAVAILABLE scripts\/merge-batch\.mjs missing/)
+    assert.ok(lines.some((l) => /MERGE_BATCH_REQUIRED_UNAVAILABLE/.test(l)))
   })
 
   it('parseMergeBatchResult fails every branch closed on unparseable output', () => {
@@ -781,7 +769,7 @@ describe('kovo-dispatch PRE_GATE_OXFMT never skips remote / no-worktree branches
     const ctxFile = join(dir, 'ctx.json')
     const job = {
       stream: 'pulled', mode: 'implement', branch: 'agents/pulled', baseSha: head,
-      localWorktree: join(dir, 'absent'), out: null, autoMerge: true,
+      localWorktree: join(dir, 'absent'), out: null, autoMerge: true, deferMerge: true,
     }
     writeFileSync(ctxFile, JSON.stringify({ repoRoot: repo, mergeLockDir: join(dir, 'lock'), resultsDir, jobs: { pulled: job } }))
     const log = join(dir, 'pulled.log')

@@ -263,6 +263,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
 
         const maxResponseBytes = Math.min(req.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)
         ctx.hop.method = req.method
+        s.wireRequestBody = s.prepared.preparedBody ?? null
         ctx.hop.wire = {
           protocol: 'h2',
           url: s.url,

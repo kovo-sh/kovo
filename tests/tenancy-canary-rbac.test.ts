@@ -6,8 +6,7 @@
  *   - `tenancy-canary`: host-minted 128-bit cross-tenant read/write/delete proofs, object-bound
  *     anonymous controls, host-complete canary provenance, encoded/folded anti-reflection (B1-B5);
  *   - `intra-tenant-rbac`: operation-bound role premise, honest privileged control, marker-attributed
- *     before/after readback (B6-B8);
- *   - `matrix-sweep`: the default-ON deterministic planner driven into the live app.
+ *     before/after readback (B6-B8).
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -20,13 +19,6 @@ import {
   evaluateIntraTenantRbac, type IntraTenantRbacExchange, type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { PersonaObjectLedger, type PersonaObjectEntry } from '../src/server/engine/persona-object-ledger.ts'
-import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
-import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
-import { executeAutorizeReplay } from '../src/server/engine/autorize-replay.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { GridPrincipal } from '../src/server/engine/proxy-grid.ts'
-import type { DataAccessObligation } from '../src/server/discovery/audit/data-access-obligations.ts'
 
 // Host-minted, >=128-bit, non-degenerate canaries (32 hex chars after the prefix).
 const READ_CANARY = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
@@ -939,106 +931,6 @@ test('v10 intra-tenant RBAC R3-05 B13/N2/N3: control ordering, marker provenance
   assert.equal(code({ ...delBase(delAnonBetween), afterReadExchange: delAfterAt6, transcript: [delPriv, reusedProbeIdDelete] }),
     'intervening_role_mutation')
 })
-
-function ledgerEntry(entry: Omit<PersonaObjectEntry, 'mintSource'>): PersonaObjectEntry {
-  return { ...entry, mintSource: 'live_create' }
-}
-
-test('v10 matrix-sweep: unconditional deterministic plan feeds the live tenancy oracle', async t => {
-  const origin = await startServer(t, { items: new Map(), keys: new Map(), nextKey: 0 })
-
-  const setup = await call(origin, 'POST', '/api/items', owner, { secret: READ_CANARY, name: 'matrix-target' })
-  const itemId = (setup.responseJson as { id: string }).id
-
-  const vault = new CapturedWireVault()
-  const catalog = new WireTemplateCatalog({ vault })
-  catalog.record({ origin, method: 'GET', path: `/api/items/${itemId}`, responseStatus: 200, responseBody: JSON.stringify(setup.responseJson), personaLabel: 'org-a:owner' })
-  catalog.record({ origin, method: 'POST', path: '/api/orgs/org-a/api-keys/rotate', requestBody: JSON.stringify({ label: 'x' }),
-    responseStatus: 200, responseBody: JSON.stringify({ keys: [{ id: 'key_9' }] }), personaLabel: 'org-a:owner' })
-
-  const ledger = new PersonaObjectLedger({ principals: PERSONAS.map(p => ({ id: p.handle, tenantId: p.tenant, role: p.role })) })
-  ledger.record(ledgerEntry({ resourceId: itemId, entityKind: 'item', ownerPersona: 'org-a:owner', tenant: 'org-a', role: 'owner',
-    fieldName: 'id', sampleReadTemplate: `/api/leaky/items/${itemId}` }))
-  ledger.record(ledgerEntry({ resourceId: itemId, entityKind: 'item', ownerPersona: 'org-a:owner', tenant: 'org-a', role: 'owner',
-    fieldName: 'environmentId', sampleMutateTemplate: `/api/leaky/items/${itemId}` }))
-
-  const obligations: DataAccessObligation[] = [
-    { id: 'obl_primary', language: 'typescript', kind: 'unscoped_entity_lookup', model: 'item', file: 'src/app/api/items/[id]/route.ts', line: 21,
-      enclosingSymbol: 'GET', missingPredicates: ['organizationId'], secondaryFkFields: [], severityHint: 'high', summary: 'unscoped item lookup' },
-    { id: 'obl_secondary', language: 'typescript', kind: 'unverified_secondary_fk_binding', model: 'item', file: 'src/app/api/items/[id]/route.ts', line: 33,
-      enclosingSymbol: 'PATCH', missingPredicates: ['organizationId'], secondaryFkFields: ['environmentId'], severityHint: 'high', summary: 'unverified secondary FK' },
-    { id: 'obl_mass', language: 'typescript', kind: 'permissive_schema_mass_assignment', model: 'organization', file: 'src/app/api/orgs/[org]/settings/route.ts', line: 18,
-      enclosingSymbol: 'POST', missingPredicates: ['organizationId'], secondaryFkFields: ['role'], severityHint: 'high', summary: 'permissive mass assignment' },
-  ]
-
-  assert.equal(obligations.length, 3)
-  const leakySeed = await call(origin, 'GET', `/api/leaky/items/${itemId}`, owner)
-  assert.equal(leakySeed.status, 200)
-  const leakyFrame = vault.record({
-    origin,
-    method: 'GET',
-    path: `/api/leaky/items/${itemId}`,
-    requestHeaders: { accept: 'application/json' },
-    responseStatus: leakySeed.status,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: JSON.stringify(leakySeed.responseJson ?? {}),
-    personaLabel: 'org-a:owner',
-    hostExchangeId: leakySeed.exchangeId,
-  })
-  assert.ok(leakyFrame)
-  const gridPrincipals: readonly GridPrincipal[] = [
-    ...PERSONAS.map(p => ({
-      id: p.handle,
-      tenantId: p.tenant,
-      role: p.role,
-      privilegeTier: (p.role === 'owner' ? 'high' : 'low') as 'high' | 'low',
-      authState: 'active' as const,
-      multiTenant: false,
-    })),
-    { id: 'anon', tenantId: 'public', role: 'anon', privilegeTier: 'anon', authState: 'unverified', multiTenant: false },
-  ]
-  const resolvedPersonas = new Map<string, ResolvedPersona>(
-    PERSONAS.map(p => [
-      p.handle,
-      { id: p.handle, handle: p.handle, tenantRef: p.tenant, originAllowlist: [origin] } as unknown as ResolvedPersona,
-    ]),
-  )
-  const replay = await executeAutorizeReplay({
-    vault,
-    personaLedger: ledger,
-    principals: gridPrincipals,
-    personas: resolvedPersonas,
-    allowedOrigins: [origin],
-    transport: async req => {
-      const actor = req.persona ? PERSONAS.find(p => p.handle === req.persona) : undefined
-      const r = actor
-        ? await call(req.origin, req.method, req.pathAndQuery, actor)
-        : await anonCall(req.origin, req.method, req.pathAndQuery)
-      return {
-        status: r.status,
-        responseHeaders: { 'content-type': 'application/json' },
-        responseBody: JSON.stringify(r.responseJson ?? {}),
-        hostExchangeId: r.exchangeId,
-      }
-    },
-  })
-  const primary = replay.anomalies.find(
-    a => a.kind === 'ANOMALY_CROSS_TENANT_READ' && a.pathAndQuery === `/api/leaky/items/${itemId}`,
-  )
-  assert.ok(primary)
-  assert.equal(primary.attackerTenant, 'org-b')
-  const probe = await call(origin, primary.method, primary.pathAndQuery, attacker)
-  assert.equal(probe.status, 200, `${primary.captureId} ${primary.pathAndQuery}`)
-  const anon = await anonCall(origin, primary.method, primary.pathAndQuery)
-  const verdict = evaluateTenancyCanary({
-    priorRunGrants: [],
-    mode: 'read', victimCanary: READ_CANARY, hostMintLedger: mintLedger(setup.exchangeId),
-    victimSetupExchange: toTenancy(setup, 1), probeExchange: toTenancy(probe, 2), anonExchanges: [toTenancy(anon, 3)], transcript: [],
-  })
-  assert.equal(verdict.confirmed, true, verdict.reason)
-  assert.equal(verdict.operationKey, primary.operationKey)
-})
-
 test('v10 kernel upgrade #2: intra-tenant RBAC enum-role escalation, benign PATCH readback, and capability-unlock', () => {
   const memPath = '/api/orgs/org-a/members/mem_a1'
   const memOp = opKey('PATCH', memPath)

@@ -61,7 +61,10 @@ export abstract class StoreSessionCore {
     this.workspace = config.workspace
     this.directory = config.directory
     // Preserve write ordering: never open a transaction while exchange writes are pending.
-    this.dbContext = new DbContext(this.client, { beforeOuterBegin: () => this.flushNow() })
+    this.dbContext = new DbContext(this.client, {
+      beforeOuterBegin: () => this.flushNow(),
+      busyDeadlineMs: config.busyDeadlineMs,
+    })
     this.runEvents = new RunEventSink({
       db: this.db,
       workspaceId: this.workspace.id,

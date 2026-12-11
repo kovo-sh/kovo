@@ -36,6 +36,8 @@ import {
   parseReviewedByTrailers,
 } from './contract-change-trailers.ts'
 import { parseUnifiedDiff } from './contract-change-diff.ts'
+import { gitTrailerLines } from './lib/kernel-post-review.ts'
+import { gateOverrideReviewFailures } from './lib/override-attestation.ts'
 
 function parseCorpusCaseFromDiffFile(
   fileEntry: ParsedDiffFile,
@@ -293,8 +295,15 @@ function evaluateSingleDiffParityGateCore(
   const parityCaseTrailers = parseParityCaseTrailers(opts.commitMessages)
   const loosening = isKernelLooseningChange(opts.commitMessages)
   const reviewedByTrailers = parseReviewedByTrailers(opts.commitMessages)
-  const overrideTrailers = parseKernelGateOverrideTrailers(opts.commitMessages)
-  const rawOverrideLinePresent = /^\s*Kernel-gate-override:/im.test(opts.commitMessages)
+  // The override is read from git trailer paragraphs only: an indented / body-prose mention is not an override.
+  const trailerText = gitTrailerLines(opts.commitMessages).join('\n')
+  const overrideTrailers = parseKernelGateOverrideTrailers(trailerText)
+  const rawOverrideLinePresent = /^Kernel-gate-override:/im.test(trailerText)
+  // A-9: an audited override still needs an independent concrete `Reviewed-by:` citing an FP corpus case.
+  const overrideReviewFailures =
+    overrideTrailers.length > 0
+      ? gateOverrideReviewFailures(opts.commitMessages, id => opts.corpusById.get(id)?.side ?? null)
+      : []
 
   if (kernelFilesTouched.length === 0) {
     return {
@@ -317,7 +326,7 @@ function evaluateSingleDiffParityGateCore(
     }
   }
 
-  if (overrideTrailers.length > 0) {
+  if (overrideTrailers.length > 0 && overrideReviewFailures.length === 0) {
     return {
       sha: opts.sha,
       required: true,
@@ -340,7 +349,9 @@ function evaluateSingleDiffParityGateCore(
 
   if (rawOverrideLinePresent) {
     const reason =
-      'Malformed Kernel-gate-override trailer (requires "<ticket> <justification>" with >= 2 tokens and >= 12 chars).'
+      overrideTrailers.length > 0
+        ? `Unreviewed Kernel-gate-override: ${overrideReviewFailures.join('; ')}.`
+        : 'Malformed Kernel-gate-override trailer (requires "<ticket> <justification>" with >= 2 tokens and >= 12 chars).'
     return {
       sha: opts.sha,
       required: true,

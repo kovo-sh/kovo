@@ -1,5 +1,7 @@
 // Static vocabulary for the run workspace: views, severities, statuses,
 // coverage categories and phases. Shared by every view; extend additively.
+import type { ResponseCheckId } from '../../domain.ts'
+import { categoryToOwaspCoverageCategory } from '../../shared/coverage-category.ts'
 import { OWASP_CATEGORY_META, type OwaspCategoryMeta } from '../../vuln-taxonomy.ts'
 import { runLifecycleLabel } from '../run-state.ts'
 import type { IconName } from './icons.tsx'
@@ -66,12 +68,8 @@ export const CATS: [string, string, string, string][] = (Object.entries(OWASP_CA
   .map(([id, meta]): [string, string, string, string] => [id, meta.label, meta.letter, meta.short])
   .sort((a, b) => a[2].localeCompare(b[2]))
 export const CAT_IDX: Record<string, number> = Object.fromEntries(CATS.map((c, i) => [c[0], i]))
-/** Finding category (free text) → coverage category. D's heuristic, extended. */
-export const FCAT: Record<string, string> = {
-  'Transport security': 'crypto-tls-transport', 'Browser hardening': 'misconfig-exposure',
-  'UI redress protection': 'cors-client-side', 'Information exposure': 'misconfig-exposure', 'dom-xss': 'injection-input',
-}
-export const covCat = (c: string | null | undefined) => c == null ? null : CAT_IDX[c] != null ? c : (FCAT[c] ?? null)
+/** Finding category (free text, class, or baseline label) → coverage category: the server's own projection. */
+export const covCat = categoryToOwaspCoverageCategory
 const CATL: Record<string, string> = Object.fromEntries(CATS.map(c => [c[0], c[1]]))
 export const prettyCat = (c: string | null | undefined) => (c && CATL[c]) || c || '—'
 
@@ -94,12 +92,12 @@ export const PHASE_LABEL: Record<string, string> = {
 /** Worker phase order (columns in the workflow graph). */
 export const PHASE_ORDER: Record<string, number> = { discovery: 0, threat_model: 1, investigation: 2, verification: 3, retest: 4 }
 
-export const TIER_SHORT: Record<number, string> = { 0: 'Offline', 1: 'Read-only', 2: 'Authenticated', 3: 'Active, with approval' }
-
-/** Response headers each baseline check inspects (for highlighting in exchange headers). */
-export const CHECK_HEADERS: Record<string, string[]> = {
+/** Response headers each baseline check inspects (for highlighting in exchange headers); exhaustive over check ids. */
+export const CHECK_HEADERS: Readonly<Record<string, readonly string[]>> = {
   hsts: ['strict-transport-security'], nosniff: ['x-content-type-options'],
   'content-security-policy': ['content-security-policy', 'content-security-policy-report-only'],
   'frame-protection': ['x-frame-options', 'content-security-policy'], 'referrer-policy': ['referrer-policy'],
   'server-disclosure': ['server', 'x-powered-by', 'via'],
-}
+  'cors-policy': ['access-control-allow-origin', 'access-control-allow-credentials'],
+  'error-exposure': [], 'session-cookie': ['set-cookie'],
+} satisfies Record<ResponseCheckId, readonly string[]>

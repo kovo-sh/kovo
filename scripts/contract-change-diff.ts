@@ -2,21 +2,36 @@
 import type { ContractChangeHit, ParsedDiffFile, ParsedDiffHunk } from './contract-change-types.ts'
 import { isGateOrKernelTestFile, isTunableSourceFile } from './contract-change-trailers.ts'
 
-const SCREAMING_TUNABLE_EXPORT_RE =
-  /^\s*export\s+(?:const|let)\s+((?:[A-Z][A-Z0-9_]*_(?:DEFAULTS?|BUDGET|MS|CAP|IN_FLIGHT|RPS|LIMIT)|(?:[A-Z][A-Z0-9_]*_)?MAX_[A-Z0-9_]+))\b[^=]*=\s*(.+)$/
+/**
+ * One shared suffix vocabulary for SCREAMING tunables: scalar constants (`*_MS`, `*_CAP`, ...) and
+ * multi-line tunable objects (`*_DEFAULTS`, `*_BUDGETS`, `*_HARD_CEILINGS`, `*_BOUNDS`).
+ */
+const TUNABLE_OBJECT_SUFFIX = 'DEFAULTS?|BUDGETS?|CEILINGS?|BOUNDS?'
+const TUNABLE_SCALAR_SUFFIX = `${TUNABLE_OBJECT_SUFFIX}|MS|CAP|IN_FLIGHT|RPS|LIMIT`
+/** Module-private tunables count too, but only at top level (column 0) with an explicit tunable prefix. */
+const LOCAL_TUNABLE_PREFIX_RE = /^(?:DEFAULT|MAX|HARD)_/
+const SCREAMING_TUNABLE_DECL_RE = new RegExp(
+  String.raw`^(\s*export\s+|)(?:const|let)\s+` +
+    String.raw`((?:[A-Z][A-Z0-9_]*_(?:${TUNABLE_SCALAR_SUFFIX})|(?:[A-Z][A-Z0-9_]*_)?(?:MAX|DEFAULT|HARD)_[A-Z0-9_]+))` +
+    String.raw`\b[^=]*=\s*(.+)$`,
+)
 const CAMEL_TUNABLE_EXPORT_RE =
   /^\s*export\s+(?:const|let)\s+((?:(?:default|max)[A-Z][A-Za-z0-9]*|[a-z][A-Za-z0-9]*(?:Default|Budget|Ms|Cap|InFlight|Rps|Limit)))\b[^=]*=\s*(.+)$/
 /**
- * Opener of a multi-line exported `*_DEFAULTS` object (`export const FOO_DEFAULTS = {` /
- * `= Object.freeze({`). Property lines inside it are tunables keyed by the object symbol.
+ * Opener of a multi-line tunable object (`export const FOO_DEFAULTS = {` / `= Object.freeze({`,
+ * `FOO_HARD_CEILINGS`, `FOO_BUDGETS`, `FOO_BOUNDS`; exported or top-level module-private).
+ * Property lines inside it are tunables keyed by the object symbol.
  */
-const DEFAULTS_OBJECT_OPEN_RE =
-  /^\s*export\s+(?:const|let)\s+([A-Z][A-Z0-9_]*_DEFAULTS)\b[^=]*=\s*(?:Object\.freeze\(\s*)?\{\s*(?:\/\/.*)?$/
+const DEFAULTS_OBJECT_OPEN_RE = new RegExp(
+  String.raw`^(?:\s*export\s+)?(?:const|let)\s+([A-Z][A-Z0-9_]*_(?:${TUNABLE_OBJECT_SUFFIX}))\b` +
+    String.raw`[^=]*=\s*(?:Object\.freeze\(\s*)?\{\s*(?:\/\/.*)?$`,
+)
 /** A non-indented, non-blank, non-comment line closes any enclosing top-level object. */
 const TOP_LEVEL_LINE_RE = /^[^\s/*]/
-/** Git truncates funcname sections (~80 bytes); a truncated `*_DEFAULTS` opener still seeds scope. */
-const DEFAULTS_OBJECT_SECTION_PREFIX_RE =
-  /^\s*export\s+(?:const|let)\s+([A-Z][A-Z0-9_]*_DEFAULTS)\b[^}]*$/
+/** Git truncates funcname sections (~80 bytes); a truncated tunable-object opener still seeds scope. */
+const DEFAULTS_OBJECT_SECTION_PREFIX_RE = new RegExp(
+  String.raw`^(?:\s*export\s+)?(?:const|let)\s+([A-Z][A-Z0-9_]*_(?:${TUNABLE_OBJECT_SUFFIX}))\b[^}]*$`,
+)
 const COMMENT_ONLY_LINE_RE = /^\s*(?:\/\/|\/\*|\*)/
 const OBJECT_PROPERTY_LINE_RE = /^\s+([A-Za-z_$][\w$]*|'[^']*'|"[^"]*")\s*:\s*(.*)$/
 const FUNCTION_RHS_RE = /^(?:async\s+)?(?:\(|function\b|<[^>]+>\s*\()/
@@ -111,8 +126,9 @@ function detectDefaultsObjectEdits(file: string, hunk: ParsedDiffHunk): Contract
 }
 
 function matchTunableExport(line: string): { symbol: string; rhs: string } | null {
-  const m1 = SCREAMING_TUNABLE_EXPORT_RE.exec(line)
-  if (m1) return { symbol: m1[1]!, rhs: m1[2]!.trim() }
+  const m1 = SCREAMING_TUNABLE_DECL_RE.exec(line)
+  if (m1 && (m1[1] !== '' || LOCAL_TUNABLE_PREFIX_RE.test(m1[2]!)))
+    return { symbol: m1[2]!, rhs: m1[3]!.trim() }
   const m2 = CAMEL_TUNABLE_EXPORT_RE.exec(line)
   if (m2) {
     const rhs = m2[2]!.trim()

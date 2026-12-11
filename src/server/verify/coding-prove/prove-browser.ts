@@ -5,10 +5,13 @@
  * (the port projection is header-free and secret-scrubbed), and returns a frozen, plain-data copy. C-8 attestation:
  * a script that plants a payload BEFORE the visit mints its own `attestationNonce`, embeds
  * `__kovoAttestExecution(nonce)` in that payload and passes the same nonce here; `c8Attested` is true only when the
- * rendered page presented it through the host binding from the approved origin.
+ * rendered page presented it through the host binding from the approved origin. Round mint handles in the url,
+ * `attestationNonce` and fill values resolve to host plaintext (`ProveBrowserCustody`), so a host-minted
+ * `kovo.mint('browserExecNonce')` handle arms the visit; every armed navigation (with its `role` slot and the host
+ * attestor's own counters) is recorded on the round for the `browser_exec` settlement. Unknown option keys fail closed.
  *
- *   await kovo.browser.visit(persona, url, { attest?, attestationNonce?, timeoutMs? })
- *   await kovo.browser.session(persona, url, [step, ...], { attest?, attestationNonce?, timeoutMs? })   // SESSION_USAGE
+ *   await kovo.browser.visit(persona, url, { attest?, attestationNonce?, role?, timeoutMs? })
+ *   await kovo.browser.session(persona, url, [step, ...], { attest?, attestationNonce?, role?, timeoutMs? })
  *
  * Every same-origin XHR/fetch the page issued is reported to `onCapturedExchange` (wire-catalog seeding) and counted
  * in `wire_catalog.from_browser`; every visit counts `coding_prove.browser.visits`. With a bound scratch dir every
@@ -25,30 +28,62 @@ import type {
   RuntimeBrowserVisitResult,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import {
   MIN_CALLER_ATTESTATION_NONCE_CHARS,
   type ScopedBrowserRuntime,
+  type ScopedBrowserVisitOptions,
 } from '../../boundary/browser/scoped-browser-grant.ts'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
+import type { BrowserAttestationRecord } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
+const VISIT_OPTS =
+  "{ attest?: boolean, attestationNonce?: string, role?: 'probe' | 'control', timeoutMs?: number }"
 const VISIT_USAGE =
-  'await kovo.browser.visit(persona, url, { attest?: boolean, attestationNonce?: string, timeoutMs?: number }) — ' +
-  `attestationNonce (>= ${MIN_CALLER_ATTESTATION_NONCE_CHARS} unpredictable chars, implies attest) is the value your ` +
-  `planted payload passes to ${KOVO_EXECUTION_ATTESTATION_BINDING}(nonce); c8Attested reports whether it executed`
+  `await kovo.browser.visit(persona, url, ${VISIT_OPTS}) — attestationNonce (a kovo.mint('browserExecNonce') ` +
+  `handle, or >= ${MIN_CALLER_ATTESTATION_NONCE_CHARS} unpredictable chars; implies attest) is the value your ` +
+  `planted payload passes to ${KOVO_EXECUTION_ATTESTATION_BINDING}(nonce); c8Attested reports whether it executed; ` +
+  "role ('probe' | 'control', needs attestationNonce) is the browser_exec settlement slot of the navigation"
 const SESSION_USAGE =
   "await kovo.browser.session(persona, url, [{ kind: 'fill' | 'selectOption', selector, value } | " +
   "{ kind: 'click', selector } | { kind: 'waitForSelector', selector, timeoutMs? } | " +
   "{ kind: 'waitForXhr', urlPattern?, timeoutMs? } | { kind: 'navigate', url } | { kind: 'domSnapshot' }], " +
-  '{ attest?: boolean, attestationNonce?: string, timeoutMs?: number }?)'
+  `${VISIT_OPTS}?)`
 
 export type ProveBrowserPort = ScopedBrowserRuntime
 
+/** Settlement slots of an armed navigation (the `browser_exec` probe and its clean twin). */
+export const PROVE_BROWSER_ROLES = ['probe', 'control'] as const
+export type ProveBrowserRole = (typeof PROVE_BROWSER_ROLES)[number]
+const VISIT_OPTION_KEYS: ReadonlySet<string> = new Set([
+  'attest',
+  'attestationNonce',
+  'role',
+  'timeoutMs',
+])
+
 export interface ProveBrowserVisitOptions {
   readonly attest?: boolean
-  /** Script-minted C-8 nonce its planted payload presents to the host binding (implies `attest`). */
+  /** C-8 nonce (a `browserExecNonce` mint handle or script-made) the planted payload presents (implies `attest`). */
   readonly attestationNonce?: string
+  /** `browser_exec` settlement slot of this armed navigation (requires `attestationNonce`). */
+  readonly role?: ProveBrowserRole
   readonly timeoutMs?: number
+}
+
+/**
+ * Round custody of `kovo.browser` navigations: mint handles resolve to host plaintext before any lease opens, and
+ * every attestation-armed navigation is recorded on the round (`recordBrowserAttestation`).
+ */
+export interface ProveBrowserCustody {
+  /** Swap round mint handles in an already origin-checked absolute url (path, query and fragment). */
+  readonly resolveUrl: (href: string) => string
+  /** Swap round mint handles in a plain value (`attestationNonce`, fill / selectOption values). */
+  readonly resolveText: (text: string) => string
+  /** Recorded round exchanges so far: only these completed before a navigation that starts now. */
+  readonly exchangeCount: () => number
+  readonly recordNavigation: (nav: Omit<BrowserAttestationRecord, 'navigationId'>) => void
 }
 
 export interface ProveBrowserApi {
@@ -71,8 +106,9 @@ export interface CreateProveBrowserApiOptions {
   readonly onCapturedExchange: (persona: string, exchange: RuntimeBrowserExchange) => void
   /** Canonical approved origins; a relative `url` resolves against the first. */
   readonly allowedOrigins: readonly string[]
-  /** Persona handles the round may drive. */
+  /** Configured persona handles the round may drive (unauthenticated aliases resolve to `anonymous`). */
   readonly personas: readonly string[]
+  readonly custody: ProveBrowserCustody
   /** Round cancellation: aborting tears down any open browser lease. */
   readonly signal?: AbortSignal
   /** Explore scratch (`/kovo-scratch/browser`): per-visit HAR JSONL + DOM snapshots. Absent => no `har`. */
@@ -104,6 +140,7 @@ function requiredString(s: Record<string, unknown>, key: string, i: number, kind
 function validateSteps(
   raw: unknown,
   resolveUrl: (url: unknown) => string,
+  resolveText: (text: string) => string,
   hasScratch: boolean,
 ): RuntimeBrowserStep[] {
   if (!Array.isArray(raw) || raw.length === 0)
@@ -118,7 +155,7 @@ function validateSteps(
         const selector = requiredString(s, 'selector', i, s.kind)
         if (typeof s.value !== 'string')
           misuse(`steps[${i}].value must be a string for ${s.kind}`, SESSION_USAGE)
-        return { kind: s.kind, selector, value: s.value }
+        return { kind: s.kind, selector, value: resolveText(s.value) }
       }
       case 'waitForSelector':
         return {
@@ -155,23 +192,33 @@ function validateSteps(
   })
 }
 
+interface ValidVisitOptions {
+  readonly port: { attest?: true; attestationNonce?: string; timeoutMs?: number }
+  readonly role: ProveBrowserRole | null
+}
+
 /**
- * Validated C-8 / timeout options shared by `visit` and `session` (fail closed before any lease opens):
- * `attestationNonce` (>= the host floor, untrimmed) implies `attest`; `timeoutMs` must be > 0.
+ * Validated C-8 / role / timeout options shared by `visit` and `session` (fail closed before any lease opens): only
+ * known keys; `attestationNonce` (handles resolved, >= the host floor, untrimmed) implies `attest`; `role` needs an
+ * `attestationNonce` (an unarmed navigation can never fill a settlement slot); `timeoutMs` must be > 0.
  */
 function visitOptionsOf(
   opts: unknown,
   usage: string,
-): { attest?: true; attestationNonce?: string; timeoutMs?: number } {
-  if (opts === undefined) return {}
+  resolveText: (text: string) => string,
+): ValidVisitOptions {
+  if (opts === undefined) return { port: {}, role: null }
   if (opts === null || typeof opts !== 'object' || Array.isArray(opts))
     misuse('options must be a plain object', usage)
   const o = opts as Record<string, unknown>
+  const unknownKeys = Object.keys(o).filter(k => !VISIT_OPTION_KEYS.has(k))
+  if (unknownKeys.length > 0) misuse(`unknown option(s): ${unknownKeys.join(', ')}`, usage)
   const t = o.timeoutMs
   if (t !== undefined && (typeof t !== 'number' || !(t > 0))) misuse('timeoutMs must be > 0', usage)
   if (o.attest !== undefined && typeof o.attest !== 'boolean')
     misuse('attest must be a boolean', usage)
-  const nonce = o.attestationNonce
+  const nonce =
+    typeof o.attestationNonce === 'string' ? resolveText(o.attestationNonce) : o.attestationNonce
   if (
     nonce !== undefined &&
     (typeof nonce !== 'string' ||
@@ -182,10 +229,18 @@ function visitOptionsOf(
       `attestationNonce must be a string of >= ${MIN_CALLER_ATTESTATION_NONCE_CHARS} chars`,
       usage,
     )
+  const role = o.role
+  if (role !== undefined && !PROVE_BROWSER_ROLES.includes(role as ProveBrowserRole))
+    misuse(`role must be one of ${PROVE_BROWSER_ROLES.join(' | ')}`, usage)
+  if (role !== undefined && nonce === undefined)
+    misuse('role needs attestationNonce (only an armed navigation fills a settlement slot)', usage)
   return {
-    ...(o.attest === true || nonce !== undefined ? { attest: true as const } : {}),
-    ...(typeof nonce === 'string' ? { attestationNonce: nonce } : {}),
-    ...(typeof t === 'number' ? { timeoutMs: t } : {}),
+    port: {
+      ...(o.attest === true || nonce !== undefined ? { attest: true as const } : {}),
+      ...(typeof nonce === 'string' ? { attestationNonce: nonce } : {}),
+      ...(typeof t === 'number' ? { timeoutMs: t } : {}),
+    },
+    role: (role as ProveBrowserRole | undefined) ?? null,
   }
 }
 
@@ -211,6 +266,7 @@ function plainCopy(r: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult {
     console: Object.freeze(r.console.map(m => Object.freeze({ type: m.type, text: m.text }))),
     steps: Object.freeze(r.steps.map(s => Object.freeze({ ...s }))),
     c8Attested: r.c8Attested === true,
+    c8Attestation: r.c8Attestation === null ? null : Object.freeze({ ...r.c8Attestation }),
     ...(r.har
       ? {
           har: Object.freeze({
@@ -224,7 +280,7 @@ function plainCopy(r: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult {
 }
 
 export function createProveBrowserApi(options: CreateProveBrowserApiOptions): ProveBrowserApi {
-  const { browserPort, emitCounter, onCapturedExchange, signal } = options
+  const { browserPort, emitCounter, onCapturedExchange, signal, custody } = options
   if (options.allowedOrigins.length === 0 || !options.allowedOrigins.every(isCanonicalHttpOrigin)) {
     throw new TypeError(
       'createProveBrowserApi: allowedOrigins must be non-empty canonical http(s) origins',
@@ -239,6 +295,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         dir: options.scratch.dir,
         containerDir: options.scratch.containerDir,
         shared: options.scratch.shared,
+        bundles: options.scratch.bundles,
         onCounter: emitCounter,
       })
     : undefined
@@ -258,15 +315,73 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     return abs.href
   }
 
+  /**
+   * `kovo.http` parity (`dispatchPersonaOf`): a configured round persona passes as-is, an explicit unauthenticated
+   * alias canonicalises to {@link ANONYMOUS_PERSONA} (the grant binding drives it with NO persona, so zero credentials
+   * attach and the broker never resolves it), and any other handle fails closed before a lease opens.
+   */
+  const drivablePersona = (persona: unknown, usage: string): string => {
+    if (typeof persona === 'string') {
+      if (personas.has(persona)) return persona
+      if (canonicalPersonaId(persona) === ANONYMOUS_PERSONA) return ANONYMOUS_PERSONA
+    }
+    const valid = [...new Set([...personas, ANONYMOUS_PERSONA])].sort().join(', ')
+    return misuse(
+      `persona must be a round persona handle (valid: ${valid})`,
+      usage,
+      'browser_persona_denied',
+    )
+  }
+
   const resolve = (
     persona: unknown,
     url: unknown,
     usage: string,
   ): { persona: string; href: string } => {
-    if (typeof persona !== 'string' || !personas.has(persona)) {
-      misuse('persona must be one of the round persona handles', usage, 'browser_persona_denied')
+    return {
+      persona: drivablePersona(persona, usage),
+      href: custody.resolveUrl(resolveUrl(url, usage)),
     }
-    return { persona, href: resolveUrl(url, usage) }
+  }
+
+  /** Drive one navigation; an armed one is recorded on the round with the host attestor's own counters. */
+  const navigate = async (
+    target: { persona: string; href: string },
+    valid: ValidVisitOptions,
+    drive: (opts: ScopedBrowserVisitOptions) => Promise<RuntimeBrowserVisitResult>,
+  ): Promise<RuntimeBrowserVisitResult> => {
+    const priorExchangeCount = custody.exchangeCount()
+    const startedAtMs = Date.now()
+    const result = await drive({
+      ...valid.port,
+      ...(signal ? { signal } : {}),
+      ...(scratch ? { scratch } : {}),
+    })
+    const nonce = valid.port.attestationNonce
+    if (nonce !== undefined) {
+      // A port that returned no attestor snapshot for an armed visit attested nothing (zero counters, unverified).
+      // Witness provenance is the attestor's verified-callback source frame, never the page URL; absent = null.
+      const a = result.c8Attestation
+      const verified = result.c8Attested && a !== null && a.verified
+      const callback =
+        verified && a.frameOrigin !== null && a.attestedAtMs !== null
+          ? { frameOrigin: a.frameOrigin, attestedAtMs: a.attestedAtMs }
+          : null
+      custody.recordNavigation({
+        url: target.href,
+        persona: target.persona,
+        roleTag: valid.role,
+        attestationNonce: nonce,
+        callback,
+        callbackCount: a?.callbackCount ?? 0,
+        rejectedAttempts: a?.rejectedAttempts ?? 0,
+        startedAtMs,
+        endedAtMs: Date.now(),
+        priorExchangeCount,
+      })
+      emitCounter('coding_prove.browser.attestation_recorded')
+    }
+    return record(target.persona, result)
   }
 
   const record = (
@@ -285,12 +400,8 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
   return Object.freeze({
     async visit(persona: string, url: string, opts?: ProveBrowserVisitOptions) {
       const target = resolve(persona, url, VISIT_USAGE)
-      const result = await browserPort.visitPage(target.persona, target.href, {
-        ...visitOptionsOf(opts, VISIT_USAGE),
-        ...(signal ? { signal } : {}),
-        ...(scratch ? { scratch } : {}),
-      })
-      return record(target.persona, result)
+      const valid = visitOptionsOf(opts, VISIT_USAGE, custody.resolveText)
+      return navigate(target, valid, o => browserPort.visitPage(target.persona, target.href, o))
     },
     async session(
       persona: string,
@@ -299,13 +410,16 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
       opts?: ProveBrowserVisitOptions,
     ) {
       const target = resolve(persona, url, SESSION_USAGE)
-      const valid = validateSteps(steps, u => resolveUrl(u, SESSION_USAGE), scratch !== undefined)
-      const result = await browserPort.runSession(target.persona, target.href, valid, {
-        ...visitOptionsOf(opts, SESSION_USAGE),
-        ...(signal ? { signal } : {}),
-        ...(scratch ? { scratch } : {}),
-      })
-      return record(target.persona, result)
+      const valid = validateSteps(
+        steps,
+        u => custody.resolveUrl(resolveUrl(u, SESSION_USAGE)),
+        custody.resolveText,
+        scratch !== undefined,
+      )
+      const armed = visitOptionsOf(opts, SESSION_USAGE, custody.resolveText)
+      return navigate(target, armed, o =>
+        browserPort.runSession(target.persona, target.href, valid, o),
+      )
     },
   })
 }

@@ -815,7 +815,8 @@ function hasAnonymousSameRoutePublicAccess(
   const probeReq = decodeStepRequest(probe)
   if (!probeRoute || !isStepSemanticSuccess(probe, probeReq)) return { public: false, reason: '' }
   const probeOpLabel = probeReq.transport !== 'rest' ? probeReq.operationKey : probeRoute
-  const probeKey = payloadKey(probe)
+  const probeKey = payloadKey(probe),
+    probeIsRead = isStepReadOp(probe, probeReq)
   const isUnauthBypassSurface =
     spec.id === 'impact:signed_url_mint' ||
     spec.id === 'auth_bypass' ||
@@ -841,8 +842,14 @@ function hasAnonymousSameRoutePublicAccess(
     if (stepCarriesAuthOrSignatureArtifact(step)) continue
     if (!hasPayload(step)) continue
     const sameVerb = step.method.toUpperCase() === probe.method.toUpperCase()
-    const readAccess = isStepReadOp(step, stepReq)
-    if (!sameVerb && !readAccess) continue
+    const stepIsRead = isStepReadOp(step, stepReq)
+    if (!sameVerb && !stepIsRead) continue
+    // SE-53-09: a bare anonymous read dismisses only a read probe (a GET 200 never vetoes a mutating probe on
+    // its own); cross-verb reads still dismiss on an identical payload via `bodyMatches`. R3-05: a mutating
+    // v8 probe is dismissed by a bare anonymous same-verb mutation 2xx (the write surface itself is public).
+    const publicAccess = probeIsRead
+      ? stepIsRead
+      : !stepIsRead && sameVerb && spec.kind === 'v8_family'
     // signed_url_mint: an anonymous baseline mint is benign only under a probe traversal/separator differential (B2c).
     if (spec.id === 'impact:signed_url_mint' && probeCarrier) {
       const stepCarrier = normalizeRequestCarrier({
@@ -855,7 +862,7 @@ function hasAnonymousSameRoutePublicAccess(
     const anonKey = payloadKey(step)
     const bodyMatches = Boolean(probeKey && anonKey && probeKey === anonKey)
     // B2c: on unauth-bypass surfaces a same-verb anonymous 2xx payload proves public access even if minted tokens differ.
-    if (readAccess || bodyMatches || (isUnauthBypassSurface && sameVerb)) {
+    if (publicAccess || bodyMatches || (isUnauthBypassSurface && sameVerb)) {
       return {
         public: true,
         referenceId: step.id,

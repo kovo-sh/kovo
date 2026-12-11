@@ -232,7 +232,7 @@ describe('coding-swarm shared primitives: board + tool surface', () => {
     assert.throws(() => b.postLead('w2', '  ', 'no target'), /target area is required/)
     const d2 = b.readDeltaSince(d1.cursor)
     assert.equal(d2.cursor, 2)
-    assert.deepEqual(d2.events.map(renderSwarmBoardEvent), ['#2 note (w2) lead -> b: follow'])
+    assert.deepEqual(d2.events.map(renderSwarmBoardEvent), ['#2 lead (w2) -> b: follow'])
     assert.deepEqual(b.readDeltaSince(0).events[0], d1.events[0])
     assert.throws(() => ((d1.events[0] as { text: string }).text = 'mutated'))
     assert.deepEqual(b.readDeltaSince(b.head).events, [], 'a cursor at the head is an empty delta')
@@ -399,8 +399,8 @@ describe('runMinimalCodingWorker (shared by the Root session and every sub-worke
     const f = fakeRuntime(llm.port)
     await runMinimalCodingWorker(baseOpts(llm.port, f))
     const expected = [
-      'exit=2\nkovo-run --prove: provide the proof script',
-      "exit=2\nkovo-run: unknown or evicted explore script 'r9'",
+      'exit=2\n{\n  "confirmed": false,\n  "oracle": "bola",\n  "usageError": "provide the proof script',
+      'exit=2\n{\n  "confirmed": false,\n  "oracle": "bola",\n  "usageError": "unknown or evicted explore script \'r9\'',
       'exit=2\nkovo-run: --mode is only valid with --prove',
       'exit=2\nbash: invalid_args: "stdin" must be a string',
     ]

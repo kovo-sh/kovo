@@ -221,7 +221,7 @@ describe('timing-dose carrier provenance gate (@kernel)', () => {
     assert.notEqual(code(flat), BARE)
     assert.equal(
       code({ ...clamped, mechanism: 'sqlite_randomblob' }),
-      'timing_dose_mechanism_banned',
+      'timing_dose_mechanism_unknown',
     )
   })
 })

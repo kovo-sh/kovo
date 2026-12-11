@@ -23,6 +23,16 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 const SCRIPTS_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 export const CHECK_KERNEL_REVIEW_SCRIPT = join(SCRIPTS_DIR, 'check-kernel-review.ts')
 const SELF = fileURLToPath(import.meta.url)
+/**
+ * Wall-clock ceiling for one checker child (bls-04 C-7, operator-approved BL-R3-SCRIPTS-B). The child runs
+ * under the merge-train consumer lock, so a hung checker (stuck git/oxfmt) would stall every queued ticket;
+ * on expiry the child is SIGKILLed and the review fails closed (BLOCKED_KERNEL_REVIEW with a timeout note).
+ * A healthy check takes ~1s; 10 min leaves ample headroom. Operator override:
+ * KOVO_MERGE_KERNEL_REVIEW_TIMEOUT_MS (positive integer ms; anything else fails the review closed).
+ */
+// kovo-cap: physical:MERGE_TRAIN_KERNEL_REVIEW_WALL_CLOCK
+export const KERNEL_REVIEW_CHILD_TIMEOUT_MS = 10 * 60 * 1000
+export const KERNEL_REVIEW_TIMEOUT_ENV = 'KOVO_MERGE_KERNEL_REVIEW_TIMEOUT_MS'
 
 type ReviewJson = {
   readonly ok: boolean
@@ -52,12 +62,31 @@ function parseReview(stdout: string): ReviewJson | null {
   }
 }
 
+/** Operator override of the checker wall clock; invalid values are reported, never silently defaulted. */
+function childTimeoutMs(env: NodeJS.ProcessEnv): number | string {
+  const raw = env[KERNEL_REVIEW_TIMEOUT_ENV]
+  if (raw === undefined || raw === '') return KERNEL_REVIEW_CHILD_TIMEOUT_MS
+  const ms = Number(raw)
+  if (Number.isSafeInteger(ms) && ms > 0) return ms
+  return `${KERNEL_REVIEW_TIMEOUT_ENV} must be a positive integer (got '${raw}')`
+}
+
 function runChild(args: readonly string[], label: string): ChildReview {
+  const env = ensureKovoTmpEnv()
+  const timeout = childTimeoutMs(env)
+  if (typeof timeout === 'string') return { kind: 'error', note: `${label}: ${timeout}` }
   const r = spawnSync(process.execPath, args, {
-    env: ensureKovoTmpEnv(),
+    env,
     encoding: 'utf8',
     maxBuffer: 16 << 20,
+    timeout,
+    killSignal: 'SIGKILL',
   })
+  if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
+    return {
+      kind: 'error',
+      note: `${label}: timed out after ${timeout}ms (killed; review fails closed)`,
+    }
   if (r.error) return { kind: 'error', note: `${label}: spawn failed: ${r.error.message}` }
   const review = parseReview(r.stdout || '')
   // A JSON verdict that disagrees with the exit code is untrusted: fail closed with the raw evidence.

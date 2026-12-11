@@ -10,7 +10,7 @@ import { authorizeStateChange, type StateChangeApprovalContext } from '../bounda
 import type { BrokerAuditMeta, Grant } from '../boundary/transport/broker.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import type { Assignment, Run, Store } from '../store.ts'
-import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import type { CrownJewelAsset } from './engine-types.ts'
 import { findDeterministicHeaderViolation, normalizeOriginAllowlist, personaAllowsOrigin, V9BrokerPolicyRejection } from './broker-policy.ts'
 import { hostCoverageOutcome, normalizeBreakerOrigin, type OriginBudgetBreaker } from '../boundary/transport/origin-budget-breaker.ts'

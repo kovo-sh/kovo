@@ -103,6 +103,7 @@ describe('merge-train-queue.mjs enqueue runs the pre-enqueue check (real process
   it('a clean branch is checked (selected + elapsed reported) and ticketed at its head', () => {
     const r = enqueue('ok')
     assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /POST_JOB_PLACEMENT job=agents\/ok kind=pre-enqueue-check host=local/)
     assert.match(
       r.stderr,
       /PRE_ENQUEUE_CHECK branch=agents\/ok sha=[0-9a-f]{12} ok=1 selected=2 elapsed_ms=\d+ tsc=ok/,

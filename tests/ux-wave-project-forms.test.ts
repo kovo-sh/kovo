@@ -340,10 +340,10 @@ test('A8/B6: Inventory unifies reversible toggle + delete & hides Prepared JSON;
   assert.match(invSrc, /Delete host/)
   assert.match(invSrc, /onDeleteAsset/)
 
-  // Overview: Approve write rules removed from Finish setup; run delete uses isActive
+  // Overview: Approve write rules removed from Finish setup; run delete (shared) stops runs the server would block
   assert.doesNotMatch(ovSrc, /Approve write rules/)
   assert.doesNotMatch(ovSrc, /AllowlistSetupSvg/)
-  assert.match(ovSrc, /runToDelete\.isActive/)
+  assert.match(readSrc('src/components/project/RunRowActions.tsx'), /isRunDeleteBlocked\(run\.activity\)/)
 
   // Guardrails: GET removed from write-rules method selector while POST/PUT/PATCH remain
   assert.match(grdSrc, /<option value="POST">POST<\/option>/)

@@ -257,7 +257,7 @@ test('typecheck: a tree-seed cache miss runs the full tsc (never skips) and publ
   const { repo, treeSeed, gate } = tscRepo(t)
   const res = await gate()
   assert.equal(res.status, 0, res.output)
-  assert.match(res.output, /no tree seed for base HEAD \(cache miss; continuing the seed chain\)/)
+  assert.match(res.output, /typecheck: seed=cold distance=-1 tree=-/)
   assert.ok(existsSync(join(repo, 'tsc-ran')), 'tsc ran on a cache miss')
   assert.ok(!existsSync(join(repo, 'seen.json')), 'cold: tsc started without any buildinfo')
   assert.match(res.output, /PASS: typecheck/)
@@ -291,7 +291,7 @@ test('typecheck: a tree-seed hit seeds tsc from the base tree before the increme
   assert.equal(pub.status, 0, pub.output)
   const res = await gate()
   assert.equal(res.status, 0, res.output)
-  assert.match(res.output, /typecheck: seeded from base tree [0-9a-f]{12}/)
+  assert.match(res.output, /typecheck: seed=exact-local distance=0 tree=[0-9a-f]{12}/)
   assert.equal(
     JSON.parse(readFileSync(join(repo, 'seen.json'), 'utf8')).marker,
     'tree-seed',

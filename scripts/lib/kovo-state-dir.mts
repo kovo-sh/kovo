@@ -2,10 +2,13 @@
  * kovo-state-dir: the ONE resolver for host merge/review/gate state (`$KOVO_STATE_DIR`, default `~/.config/kovo`).
  *
  * Every named location keeps its historical override env, and each one falls back to the single root
- * `KOVO_STATE_DIR` (via the kovo-paths layout contract, `envLayoutPath('state')`) before `$HOME/.config/kovo`:
+ * `KOVO_STATE_DIR` (via the kovo-paths layout contract, `envLayoutPath('state')`) before `$HOME/.config/kovo` --
+ * except `gate` (`followsStateRoot: false`), which never follows `KOVO_STATE_DIR`: its writers (merge-batch,
+ * merge-stream.sh, merge-queue-daemon) use `KOVO_GATE_STATE_DIR || ~/.config/kovo`, so a reader that followed the
+ * root would read a ledger/lock nobody writes and the post-merge backstop would pass open on an empty file.
  *
  *   location        override env                 fallback under the state root
- *   gate            KOVO_GATE_STATE_DIR          <state>                (main-red.lock, post-merge-reviews.jsonl)
+ *   gate            KOVO_GATE_STATE_DIR          ~/.config/kovo         (main-red.lock, post-merge-reviews.jsonl)
  *   ciHeal          KOVO_CI_HEAL_STATE_DIR       <state>                (ci-heal-state.json, ci-heal.pid)
  *   reviewQueue     KOVO_REVIEW_QUEUE_FILE       <state>/review-queue.json
  *   recallQueue     KOVO_RECALL_QUEUE_PATH       <state>/recall-queue.json
@@ -33,9 +36,16 @@ export function resolveKovoStateDir(env: Env = process.env): string {
   return envLayoutPath('state', env)
 }
 
-/** One named state location: its override env, else its fixed path under the state root (absolute). */
+/**
+ * One named state location: its override env, else its fixed path under the state root (absolute). A location with
+ * `followsStateRoot: false` resolves under the canonical root and ignores `KOVO_STATE_DIR`.
+ */
 export function resolveKovoStatePath(location: KovoStateLocation, env: Env = process.env): string {
   const spec = KOVO_STATE_LOCATIONS[location]
   const override = nonEmpty(env[spec.env])
-  return override ? resolve(override) : join(resolveKovoStateDir(env), spec.rel)
+  if (override) return resolve(override)
+  const root = spec.followsStateRoot
+    ? resolveKovoStateDir(env)
+    : resolveKovoStateDir({ HOME: env.HOME })
+  return join(root, spec.rel)
 }

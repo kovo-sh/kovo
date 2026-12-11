@@ -18,7 +18,7 @@ import { withSuffixGraphqlOperations } from '../src/server/engine/matrix-sweep-g
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import type { RuntimeServerAction } from '../src/server/engine/probing-helpers.ts'
 import type { GridRoute } from '../src/server/engine/proxy-grid.ts'
-import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/live-tenancy-verifier.ts'
+import { buildHostRolePremisesFromPolicy } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 
 const O = 'http://app.local'
 const ACTION_ID = 'a'.repeat(39) + '1'

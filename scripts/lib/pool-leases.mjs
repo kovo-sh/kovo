@@ -243,7 +243,11 @@ function withLeaseLock(path, fn) {
       if (err?.code !== 'EEXIST') throw err
       reclaimStaleLock(lock)
       if (Date.now() > deadline)
-        throw new Error(`pool-leases: lock busy for ${LOCK_TIMEOUT_MS}ms (${lock})`)
+        // A coded I/O-class error, like the fs errors: pickWithLeases maps coded errors to a ledger-unavailable wait.
+        throw Object.assign(
+          new Error(`pool-leases: lock busy for ${LOCK_TIMEOUT_MS}ms (${lock})`),
+          { code: 'ELEASELOCKBUSY' },
+        )
       sleepSync(LOCK_RETRY_MS)
       continue
     }

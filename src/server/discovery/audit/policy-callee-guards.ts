@@ -105,21 +105,23 @@ const sameModulePath = (mod: string, imp: string): boolean =>
   mod.length > 0 && (mod === imp || imp.endsWith(`/${mod}`) || mod.endsWith(`/${imp}`))
 
 /**
- * Lazily built TS / JS import graph over the files the callee search touches (+ barrels), with alias configs and workspace
- * package manifests from disk. Every walked TS / JS file is a module-existence target (a specifier resolving to a walked
- * file is never "unresolved"), only `rels` are parsed.
+ * THE repo TS / JS import graph builder (policy callee guards + guard-anchor cross-file guards): the shared RouteIR
+ * `ImportGraph` over the walked files, with alias configs (`tsconfig.json` / `jsconfig.json` of `configDirs`, default the
+ * parsed files' ancestors) and workspace package manifests from disk. Every walked TS / JS file is a module-existence
+ * target (a specifier resolving to a walked file is never "unresolved"), only `rels` are parsed.
  */
-function tsImportGraph(
+export function repoTsImportGraph(
   rels: ReadonlySet<string>, fileText: ReadonlyMap<string, string>, repoRoot: string | undefined,
+  configDirs: ReadonlySet<string> = ancestorDirs(rels),
 ): { readonly graph: ImportGraph; readonly manifestsTruncated: number } {
   const sources = [...rels].sort().flatMap(rel => {
     const text = fileText.get(rel)
     return text === undefined ? [] : [{ path: rel, sf: ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, false) }]
   })
-  const configs: RouteIRSourceFile[] = [], dirs = ancestorDirs(rels)
+  const configs: RouteIRSourceFile[] = []
   const moduleFiles = [...fileText.keys()].filter(rel => TS_LIKE_RE.test(rel))
   const ws = repoRoot ? readWorkspaceManifests(repoRoot, ancestorDirs(moduleFiles)) : { manifests: [], truncated: 0 }
-  for (const d of repoRoot ? dirs : []) {
+  for (const d of repoRoot ? configDirs : []) {
     for (const name of ['tsconfig.json', 'jsconfig.json']) {
       const abs = join(repoRoot!, d, name)
       if (!existsSync(abs)) continue
@@ -211,7 +213,7 @@ export function collectCalleeGuards<U extends CalleeUnitLike>(
   const buildGraph = (rels: Set<string>): ImportGraph => {
     for (const u of unresolvedCands.keys()) rels.add(u.file)
     for (const [rel, text] of fileText) if (TS_LIKE_RE.test(rel) && BARREL_RE.test(text)) rels.add(rel)
-    const built = tsImportGraph(rels, fileText, opts.repoRoot)
+    const built = repoTsImportGraph(rels, fileText, opts.repoRoot)
     manifestsTruncated = built.manifestsTruncated
     return built.graph
   }

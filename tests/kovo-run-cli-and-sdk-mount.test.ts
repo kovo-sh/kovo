@@ -42,7 +42,6 @@ import { MOUNTS } from '../src/server/runtime/sandbox/mount-manifest.ts'
 import {
   prepareRunSharedDir,
   resolveScratchMountArgs,
-  WORKER_SDK_MOUNT_TARGET,
 } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
@@ -271,7 +270,7 @@ describe('read-only /kovo-sdk mount', () => {
     try {
       const args = resolveScratchMountArgs({ sharedDir: plane.sharedDir }, {}, process.getgid!())
       const sdk = realpathSync(join(plane.sharedDir, 'kovo-sdk'))
-      assert.equal(MOUNTS.sdk.target, WORKER_SDK_MOUNT_TARGET)
+      assert.equal(MOUNTS.sdk.target, '/kovo-sdk')
       assert.ok(
         args.includes(`type=bind,source=${sdk},target=/kovo-sdk,readonly`),
         JSON.stringify(args),

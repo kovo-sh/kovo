@@ -311,11 +311,13 @@ describe('R2-H-2: Provider pool per-candidate API key isolation', () => {
     const r2 = await s2.result()
     assert.notEqual(r2.stopReason, 'error', r2.errorMessage ?? 'unexpected error')
 
-    assert.equal(calls.length, 3)
-    assert.ok(calls[2]!.url.startsWith('https://openrouter.ai/api/v1/messages'))
-    assert.equal(calls[2]!.auth, `Bearer ${openRouterKey}`)
-    assert.equal(calls[2]!.xApiKey, null)
-    assert.equal(calls[2]!.apiKey, null)
+    // The quota-dead (402) primary is routed around for its hard cooldown: Anthropic (401) -> OpenRouter.
+    assert.equal(calls.length, 2)
+    assert.ok(calls[0]!.url.startsWith('https://backup-anthropic.test/v1/messages'))
+    assert.ok(calls[1]!.url.startsWith('https://openrouter.ai/api/v1/messages'))
+    assert.equal(calls[1]!.auth, `Bearer ${openRouterKey}`)
+    assert.equal(calls[1]!.xApiKey, null)
+    assert.equal(calls[1]!.apiKey, null)
   })
 
   test('single provider() strips caller-injected apiKey / x-api-key / api-key headers in makeFetch', async () => {

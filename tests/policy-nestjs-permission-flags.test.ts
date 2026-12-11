@@ -13,7 +13,7 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/live-tenancy-verifier.ts'
+import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/role-premise-projection.ts'
 
 type Files = Readonly<Record<string, string>>
 /** Generic access-policy guard that enforces whatever flags the policy declares (the enforcement evidence). */

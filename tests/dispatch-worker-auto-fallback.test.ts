@@ -146,12 +146,19 @@ function calls(bins: Bins): CallLog[] {
   return readFileSync(bins.log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as CallLog)
 }
 
+const SAFETY_STOP_LEDGER = 'safety-stop-ledger.jsonl'
+
+/**
+ * Spawn dispatch-worker with a per-call temp KOVO_STATE_DIR: under `--test-isolation=none` (no NODE_TEST_CONTEXT) the
+ * worker's safety-stop ledger would otherwise append `af-test` rows to the operator's ~/.config/kovo ledger.
+ */
 function runCli(args: string[], bins: Bins, extraEnv: Record<string, string> = {}) {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined && !k.startsWith('CLAUDE_CODE_') && !k.startsWith('KOVO_')) env[k] = v
   }
   Object.assign(env, GIT_ENV, {
+    KOVO_STATE_DIR: tmp('kovo-af-state-'),
     KOVO_DISPATCH_CLAUDE_BIN: bins.claude,
     KOVO_DISPATCH_OPENCODE_BIN: bins.opencode,
     KOVO_DISPATCH_LOG_DIR: tmp('kovo-af-logs-'),
@@ -269,9 +276,16 @@ describe('dispatch-worker auto-fallback: CLI', () => {
     const bins = makeBins()
     const wt = makeGitWorktree()
     const head = git(wt, ['rev-parse', 'HEAD'])
-    const r = runCli(implementArgs(wt), bins, { MOCK_CLAUDE_WIP: '1' })
+    const state = tmp('kovo-af-ledger-')
+    const r = runCli(implementArgs(wt), bins, { MOCK_CLAUDE_WIP: '1', KOVO_STATE_DIR: state })
     assert.equal(r.status, 42, r.stderr)
     assert.match(doneLine(r.stdout), /^\[dispatch-worker\] DONE status=handoff exit=42 mode=implement /)
+    const rows = readFileSync(join(state, SAFETY_STOP_LEDGER), 'utf8').trim().split('\n')
+    assert.deepEqual(
+      rows.map((l) => JSON.parse(l).stream),
+      ['af-test'],
+      'the af-test safety stop lands in the temp KOVO_STATE_DIR ledger, never ~/.config/kovo',
+    )
     assert.doesNotMatch(r.stdout, /fallback=/)
     const h = readHandoff(join(wt, mod.HANDOFF_FILENAME))
     assert.match(String(h.reason), /safety_stops:1/)

@@ -6,10 +6,14 @@ import {
   paramShapeHash,
   type CoverageActor,
   type HostCoverageLedgerPorts,
-  type RouteSurfaceSeed,
 } from '../src/server/core/coverage/host-coverage-ledger.ts'
 import { indexSourceModules } from '../src/server/core/coverage/source-map-frontier.ts'
 import type { CoverageObligationSignature } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  discoveryEdge,
+  registerRoutes,
+  type RegisteredRoute,
+} from './helpers/coverage-ledger-seed.ts'
 
 const ORIGIN = 'https://app.test'
 const ANON: CoverageActor = { role: 'anonymous', authenticated: false }
@@ -34,15 +38,17 @@ function newLedger(
 const route = (
   method: string,
   pathTemplate: string,
-  extra: Partial<RouteSurfaceSeed> = {},
-): RouteSurfaceSeed => ({
-  method,
-  pathTemplate,
-  sourceFile: 'src/routes/items.ts',
-  guardChain: [],
-  paramSlots: [],
-  ...extra,
-})
+  extra: Partial<RegisteredRoute> = {},
+): RegisteredRoute => ({ method, pathTemplate, guarded: false, paramSlots: [], ...extra })
+
+const seed = (
+  ledger: HostCoverageLedger,
+  actors: readonly CoverageActor[],
+  routes: readonly RegisteredRoute[],
+): number => registerRoutes(ledger, { origin: ORIGIN, actors, families: ['authz'] }, routes)
+
+const discover = (ledger: HostCoverageLedger, ...routes: [string | null, string][]): number =>
+  ledger.observeDiscoveryEdges(routes.map(([method, path]) => discoveryEdge(ORIGIN, method, path)))
 
 const sig = (
   method: string,
@@ -67,30 +73,20 @@ function drain(ledger: HostCoverageLedger) {
 }
 
 describe('impact tiers and frontier ordering', () => {
-  test('state-changing, sink-bound, and anonymous-vs-guarded attempts rank Tier 0 ahead of CRUD and static reads', () => {
+  test('state-changing and anonymous-vs-guarded attempts rank Tier 0 ahead of CRUD and static reads', () => {
     const ledger = newLedger([ANON, MEMBER])
-    ledger.seedRouteIr(ORIGIN, [
-      route('GET', '/static/about'),
-      route('GET', '/items/:id', {
-        guardChain: ['requireSession'],
-        paramSlots: [{ name: 'id', location: 'path' }],
-      }),
-      route('POST', '/items', { paramSlots: [{ name: 'title', location: 'body' }] }),
-    ])
-    ledger.seedSinkHypotheses(ORIGIN, [
-      {
-        operationKey: 'http:GET /search',
-        entrypointFile: 'src/routes/search.ts',
-        suggestedOracle: 'query_injection',
-        unboundParams: ['q'],
-      },
-      {
-        operationKey: 'no-method-token',
-        entrypointFile: 'x.ts',
-        suggestedOracle: 'o',
-        unboundParams: [],
-      },
-    ])
+    seed(
+      ledger,
+      [ANON, MEMBER],
+      [
+        route('GET', '/static/about'),
+        route('GET', '/items/:id', {
+          guarded: true,
+          paramSlots: [{ name: 'id', location: 'path' }],
+        }),
+        route('POST', '/items', { paramSlots: [{ name: 'title', location: 'body' }] }),
+      ],
+    )
     const tierOf = (method: string, path: string, role: string) =>
       ledger
         .frontier()
@@ -101,7 +97,6 @@ describe('impact tiers and frontier ordering', () => {
     assert.equal(tierOf('GET', '/items/:id', 'anonymous'), 0)
     assert.equal(tierOf('GET', '/items/:id', 'member'), 1)
     assert.equal(tierOf('POST', '/items', 'member'), 0)
-    assert.equal(tierOf('GET', '/search', 'member'), 0)
 
     const tiers = ledger.openWork().map(w => (w.kind === 'obligation' ? w.obligation.tier : -1))
     assert.deepEqual(
@@ -110,12 +105,8 @@ describe('impact tiers and frontier ordering', () => {
       'open work is handed out best tier first',
     )
     const summary = ledger.exportSummary()
-    assert.equal(
-      summary.seedsRejected,
-      1,
-      'an unparseable sink operation key is rejected, not wildcarded',
-    )
-    assert.equal(summary.byTier[0].open, 5)
+    assert.equal(summary.seedsRejected, 0)
+    assert.equal(summary.byTier[0].open, 3)
     assert.equal(summary.byTier[2].open, 2)
   })
 })
@@ -138,7 +129,6 @@ describe('framework-blind-spot falsifier: 0 AST routes on a white-box scan', () 
 
   test('uninspected handler modules block a premature exit; passive inspection earns convergence', () => {
     const ledger = newLedger([MEMBER])
-    ledger.seedRouteIr(ORIGIN, [])
     ledger.seedSourceModules(index.modules)
 
     assert.deepEqual(
@@ -165,11 +155,42 @@ describe('framework-blind-spot falsifier: 0 AST routes on a white-box scan', () 
     )
   })
 
-  test('the module gate does not apply once Route-IR found routes', () => {
+  test('known routes never stand in for unread handler modules; black-box scans are not gated', () => {
     const ledger = newLedger([MEMBER])
-    ledger.seedRouteIr(ORIGIN, [route('GET', '/health')])
+    discover(ledger, ['GET', '/health'])
     ledger.seedSourceModules(index.modules)
-    assert.equal(drain(ledger), 'coverage_converged')
+    assert.equal(
+      drain(ledger),
+      'continue',
+      'route obligations settled, handler modules still unread',
+    )
+    assert.equal(ledger.openWork()[0]?.kind, 'source_module')
+    assert.equal(ledger.exportSummary().sourceModules.gatesCompletion, true)
+
+    const blackBox = newLedger([MEMBER], { whiteBox: false })
+    discover(blackBox, ['GET', '/health'])
+    blackBox.seedSourceModules(index.modules)
+    assert.equal(drain(blackBox), 'coverage_converged')
+    assert.equal(blackBox.exportSummary().sourceModules.gatesCompletion, false)
+  })
+
+  test('no static route-table seeding API or route-count state survives (no hollow seed path)', () => {
+    const ledger = newLedger([MEMBER])
+    assert.equal('seedRouteIr' in ledger, false, 'static Route-IR rows have no live producer')
+    discover(ledger, ['GET', '/health'])
+    const wire = JSON.parse(JSON.stringify(ledger.exportSnapshot()))
+    assert.equal('routeIrRecords' in wire, false, 'snapshots carry no route-count gate input')
+    assert.ok(
+      ledger.frontier().pending.every(o => o.kind === 'blackbox_frontier'),
+      'discovery seeds stay black-box frontier rows',
+    )
+    const legacy = structuredClone(wire)
+    legacy.obligations[0].kind = 'route_ir'
+    assert.throws(
+      () => HostCoverageLedger.hydrateFromSnapshot(legacy, ports([MEMBER])),
+      /unknown obligation kind/,
+      'a producer-less obligation kind fails closed on resume',
+    )
   })
 })
 
@@ -182,12 +203,16 @@ describe('multi-step anti-over-closure falsifier: exact-signature $0 witness cac
 
   test('a GET 403 never short-circuits a PUT body-field or a different-role attempt on the same route', () => {
     const ledger = newLedger([MEMBER, OWNER])
-    ledger.seedRouteIr(ORIGIN, [
-      route('GET', '/docs/:id', {
-        guardChain: ['auth'],
-        paramSlots: [{ name: 'id', location: 'path' }],
-      }),
-    ])
+    seed(
+      ledger,
+      [MEMBER, OWNER],
+      [
+        route('GET', '/docs/:id', {
+          guarded: true,
+          paramSlots: [{ name: 'id', location: 'path' }],
+        }),
+      ],
+    )
     const settled = ledger.recordProveAttempt(sig('get', '/docs/:id', 'member', getShape), {
       confirmed: false,
       reasonCode: 'control_blocked_cleanly',
@@ -269,42 +294,29 @@ describe('multi-step anti-over-closure falsifier: exact-signature $0 witness cac
 })
 
 describe('post-confirm expansion and progress-driven yield decisions', () => {
-  test('a confirm spawns only same-handler VARIANT_SWEEP rows and advances the epoch', () => {
+  test('a confirm spawns only same-route VARIANT_SWEEP rows and advances the epoch', () => {
     const ledger = newLedger([MEMBER, OWNER], {
       oracleFamiliesFor: s => (s.pathTemplate === '/tokens' ? ['credential_exposure'] : ['authz']),
     })
-    ledger.seedRouteIr(ORIGIN, [
-      route('GET', '/tokens', { sourceFile: 'src/routes/tokens.ts', guardChain: ['auth'] }),
-      route('GET', '/tokens/:id', {
-        sourceFile: 'src/routes/tokens.ts',
-        guardChain: ['auth'],
-        paramSlots: [{ name: 'id', location: 'path' }],
-      }),
-      route('GET', '/admin/settings', { sourceFile: 'src/routes/admin.ts', guardChain: ['auth'] }),
-    ])
-    // Everything but the member's credential-exposure attempt on `/tokens` is already settled.
-    for (const o of ledger.frontier().pending) {
-      if (o.pathTemplate === '/tokens' && o.actorRole === 'member') continue
-      ledger.settle(o.key, 'enforced_control', null, null)
-    }
-    const claimed = ledger.openWork()[0]
-    assert.ok(claimed?.kind === 'obligation' && claimed.obligation.pathTemplate === '/tokens')
+    discover(ledger, ['GET', '/tokens'], ['GET', '/admin/settings'])
+    for (const o of ledger.frontier().pending) ledger.settle(o.key, 'enforced_control', null, null)
+    const bodyShape = paramShapeHash([{ name: 'scope', location: 'body' }])
     const before = ledger.epoch
-    const confirmedKey = claimed.obligation.key
-    ledger.settle(confirmedKey, 'confirmed', 'ok', 'rcpt-tok')
+    const confirmed = ledger.recordProveAttempt(
+      sig('PUT', '/tokens', 'member', bodyShape, 'credential_exposure'),
+      { confirmed: true, receiptId: 'rcpt-tok' },
+    )
+    assert.equal(confirmed?.outcome, 'confirmed')
     assert.ok(ledger.epoch > before, 'a confirmation expansion is progress')
 
     const summary = ledger.exportSummary()
-    assert.ok(summary.expansions.variantSweep > 0, 'confirm spawns same-handler variant sweeps')
+    assert.ok(summary.expansions.variantSweep > 0, 'confirm spawns same-route variant sweeps')
     const spawned = ledger.frontier().pending
-    assert.ok(spawned.every(o => o.tier === 0 && o.parentKey === confirmedKey))
+    assert.ok(spawned.every(o => o.tier === 0 && o.parentKey === confirmed?.key))
     assert.deepEqual(
-      spawned.map(o => `${o.kind} ${o.pathTemplate} ${o.actorRole} ${o.oracleFamily}`),
-      [
-        'variant_sweep /tokens/:id member credential_exposure',
-        'variant_sweep /tokens/:id owner credential_exposure',
-      ],
-      'variant sweeps stay on the confirmed handler and family, across every actor; nothing else is minted',
+      spawned.map(o => `${o.kind} ${o.method} ${o.pathTemplate} ${o.actorRole} ${o.oracleFamily}`),
+      ['variant_sweep PUT /tokens owner credential_exposure'],
+      'variant sweeps stay on the confirmed route and family, across every actor; settled siblings are not re-opened',
     )
     assert.equal(drain(ledger), 'coverage_converged')
     ledger.dispose()
@@ -357,7 +369,7 @@ describe('post-confirm expansion and progress-driven yield decisions', () => {
 
   test('only blocked prerequisites with zero progress is a blocked fixed point; progress re-opens them', () => {
     const ledger = newLedger([MEMBER])
-    ledger.seedRouteIr(ORIGIN, [route('GET', '/a'), route('GET', '/b')])
+    discover(ledger, ['GET', '/a'], ['GET', '/b'])
     const [a, b] = ledger.frontier().pending
     ledger.settle(b!.key, 'enforced_control', null, null)
     ledger.settle(a!.key, 'blocked_missing_prereq', 'no_attacker_tenant', null)
@@ -378,13 +390,17 @@ describe('--resume-run snapshot falsifier', () => {
 
   function populated(): HostCoverageLedger {
     const ledger = newLedger([MEMBER, OWNER], { dynamicDiscovery: true })
-    ledger.seedRouteIr(ORIGIN, [
-      route('GET', '/docs/:id', {
-        guardChain: ['auth'],
-        paramSlots: [{ name: 'id', location: 'path' }],
-      }),
-      route('DELETE', '/docs/:id', { paramSlots: [{ name: 'id', location: 'path' }] }),
-    ])
+    seed(
+      ledger,
+      [MEMBER, OWNER],
+      [
+        route('GET', '/docs/:id', {
+          guarded: true,
+          paramSlots: [{ name: 'id', location: 'path' }],
+        }),
+        route('DELETE', '/docs/:id', { paramSlots: [{ name: 'id', location: 'path' }] }),
+      ],
+    )
     ledger.seedSourceModules([
       {
         rel: 'src/a.ts',
@@ -425,7 +441,9 @@ describe('--resume-run snapshot falsifier', () => {
     assert.equal(resumed.witnessFor(sig('GET', '/docs/:id', 'owner', shape)), null)
 
     const handed = new Set<string>()
-    for (let w = resumed.openWork()[0]; w?.kind === 'obligation'; w = resumed.openWork()[0]) {
+    // White-box: the uninspected handler module is claimable work too; hand out the obligations only.
+    const nextObligation = () => resumed.openWork().find(w => w.kind === 'obligation')
+    for (let w = nextObligation(); w?.kind === 'obligation'; w = nextObligation()) {
       handed.add(`${w.obligation.method} ${w.obligation.actorRole} ${w.obligation.outcome}`)
       resumed.settle(w.obligation.key, 'enforced_control', null, null)
     }
@@ -464,7 +482,7 @@ describe('--resume-run snapshot falsifier', () => {
 describe('model route-family ranks are run-scoped ledger state', () => {
   test('ranks are copied on install, order the frontier, and stay out of snapshots', () => {
     const ledger = newLedger([MEMBER])
-    ledger.seedRouteIr(ORIGIN, [route('POST', '/a'), route('POST', '/b'), route('POST', '/c')])
+    discover(ledger, ['POST', '/a'], ['POST', '/b'], ['POST', '/c'])
     const families = () => ledger.frontier().pending.map(o => o.pathTemplate)
     assert.deepEqual(families(), ['/a', '/b', '/c'])
     const ranks = new Map([

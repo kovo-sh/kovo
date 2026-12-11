@@ -5,15 +5,13 @@
 // coverage by category, threat-model ranking, open proof gaps, patch
 // proposals, gaps and methodology. Evidence opens in the inspector.
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
-import { downloadReportMarkdown, exportSarifAction, generatePatchAction } from '../../../actions.ts'
+import { downloadReportMarkdown, exportReportTextAction, exportSarifAction, generatePatchAction } from '../../../actions.ts'
 import type { CapabilityTier, Finding as ReportFinding } from '../../../domain.ts'
-import { redactCredentialText } from '../../../secret-redaction.ts'
 import { indexFindingFixStates, projectTriagedFindings, resolveSavedReportTriage, runTaintedFactIds } from '../../../findings-view.ts'
-import type { FindingsViewInputRow, TriageBucketCounts } from '../../../findings-view.ts'
+import type { FindingsViewInputRow } from '../../../findings-view.ts'
 import {
-  capabilityTierLabel, checkLabels, findingVerificationTier,
-  owaspCategoryTitles, owaspStatusLabels, reportEvidenceSource, reportHighlights, reportPlanLabel,
+  capabilityTierLabel, findingVerificationTier,
+  reportEvidenceSource, reportHighlights, reportPlanLabel,
   retestVerdictLabels, verificationTierLabels,
 } from '../../../report-summary.ts'
 import { capabilityTierMeta } from '../../run-state.ts'
@@ -21,18 +19,17 @@ import { Dropdown } from '../controls.tsx'
 import { useRun, useRunModel, useVerdict } from '../data.tsx'
 import { usePatchInFlight } from '../patch-inflight.ts'
 import { Disclosure, EmptyState, Tag } from '../display.tsx'
-import { fmtDate, fmtN, fmtUsd, host, plural, readRunUrlParam, short, syncRunUrlParam } from '../format.ts'
-import { CovSwatch, FixStatePill, SevGlyph, StatusGlyph, TierBars } from '../glyphs.tsx'
+import { fmtDate, fmtN, fmtUsd, host, plural, readRunUrlParam, syncRunUrlParam } from '../format.ts'
+import { FixStatePill, SevGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
-import { CATS, COV_L, FSTAT_ORDER, normFStatus, PHASE_LABEL, prettyCat, RISKL, SEV, SEV_COL, SEV_LABEL, SEV_ORDER, stLabel } from '../meta.ts'
-import type { RiskTier } from '../meta.ts'
+import { FSTAT_ORDER, normFStatus, PHASE_LABEL, prettyCat, SEV, SEV_COL, SEV_LABEL, SEV_ORDER, stLabel } from '../meta.ts'
 import { reducedMotion } from '../motion.tsx'
 import { useLinks, useNav, useViewState } from '../nav.tsx'
 import { usePaletteCommands } from '../palette.tsx'
 import type { InspectorMap } from '../pane.tsx'
 import { useToast } from '../toast.tsx'
 import { LocalTime } from '../turn-format.ts'
-import { cn, runBtn, runDdItem, runIconBtn, RW } from '../tw.ts'
+import { cn, runBtn, runDdItem, RW } from '../tw.ts'
 import {
   canGeneratePatch,
   canVerifyFix,
@@ -43,61 +40,14 @@ import {
 } from './findings-inspector.tsx'
 import type { CompositeDagSummary } from './findings-inspector.tsx'
 import { ReportLeadsSection } from './leads.tsx'
+import { safeReportText } from './report-text.ts'
+import { Dl, ReportBaselineChecks, ReportCoverageByCategory, ReportOpenProofGaps, ReportThreatRanking, Tile, TriageCounts } from './report-sections.tsx'
+import type { Rep } from './report-sections.tsx'
+import { CALLOUT, CMP_L, CMP_R, DD_ITEM, DD_MENU, DL, DOC_P, GHOST_MAX, H2, LEG, LINK_NONE, MONO_12, OBSERVED_PRE, ROW_BTN, ROW_HOVER, ROW_TOP, TD_EXP } from './report-styles.ts'
 
-const H2 = 'm-0 mb-2.5 mt-[30px] text-[12px] font-semibold uppercase tracking-[0.02em] text-fg-subtle'
-const DL = 'm-0 mb-2.5 grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12.5px] leading-[19px] [&_dt]:text-fg-subtle [&_dd]:m-0 [&_dd]:break-words [&_dd]:text-fg-muted'
-const DOC_P = 'm-0 mb-2.5 text-[12.5px] leading-5 text-fg-muted'
-const TILE_L = 'text-[11.5px] text-fg-subtle'
-const TILE_V = 'text-[18px] font-[550] leading-[26px] tracking-[-0.02em] text-fg'
-const BL = 'border-b border-line'
-const TH_B = `whitespace-nowrap ${BL} px-1 py-1.5 text-[11.5px] font-medium text-fg-subtle`
-const TD_B = `whitespace-nowrap ${BL} px-1 py-1`
-const TD_C = `whitespace-nowrap ${BL} px-0.5 py-[3px]`
-const TD_Y = `${BL} py-[7px] align-top`
-const TBL = 'w-full border-collapse'
-const LEG = 'inline-flex items-center gap-1.5'
-const LEGS = 'mt-2.5 flex flex-wrap gap-3.5 text-[12px] text-fg-subtle'
-const ROW_TOP = 'w-[26px] pb-[7px] pt-2.5 align-top'
-const ROW_HOVER = 'cursor-pointer hover:bg-hover'
-const GHOST_MAX = cn(runBtn({ variant: 'ghost' }), 'max-w-full')
-const LINK_NONE = runBtn({ variant: 'link', size: 'none' })
-const CALLOUT = 'flex gap-2 rounded-[7px] bg-sunk px-2.5 py-2 text-[12px] leading-[19px] text-fg-muted shadow-[inset_0_0_0_1px_var(--line)]'
-const CMP_L = 'min-w-0 border-r border-line bg-sunk px-2.5 py-[7px] text-fg-subtle'
-const CMP_R = 'min-w-0 px-2.5 py-[7px]'
-const XS_BTN = runIconBtn({ size: 'xs' })
-/** Title-cell button for table rows: a real keyboard target (Tab + Enter/Space) that reads as plain text. */
-const ROW_BTN = [
-  'block h-auto w-full min-w-0 cursor-pointer whitespace-normal rounded-[3px] border-0 bg-transparent p-0 text-left',
-  'text-[length:inherit] font-normal leading-[inherit] shadow-none hover:bg-transparent active:scale-100',
-].join(' ')
-const OBSERVED_PRE =
-  'm-0 max-h-40 overflow-auto whitespace-pre-wrap break-normal [overflow-wrap:anywhere] font-mono text-[12px] leading-[18px] text-fg'
-const DD_ITEM = runDdItem()
-const DD_MENU = 'top-[30px] w-[200px] p-1.5'
-const TD_EXP = `${BL} pb-3.5 pt-0.5 align-top`
-const MONO_12 = 'font-mono text-[12px]'
 const hOrU = (o?: string | null) => o ? host(o) : 'unknown'
-const Tile = ({ l, v, s }: { l: string; v: ReactNode; s?: ReactNode }) => (
-  <div className="py-2.5"><div className={TILE_L}>{l}</div><div className={TILE_V}>{v}{s && <span className="text-[12px] font-normal tracking-normal text-fg-subtle">{s}</span>}</div></div>
-)
-const Dl = ({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) =>
-  v ? <><dt>{k}</dt><dd className={mono ? MONO_12 : undefined}>{v}</dd></> : null
 
-/** Projection-backed triage tallies (same buckets as the Findings tabs): confirmed · needs review · dismissed · suppressed. */
-function TriageCounts({ counts }: { counts: TriageBucketCounts }) {
-  const parts: [keyof TriageBucketCounts, string][] = [['confirmed', 'confirmed'], ['needs_review', 'needs review'], ['dismissed', 'dismissed'], ['suppressed', 'suppressed']]
-  return <p data-slot="report-triage-counts" className="m-0 mt-1 text-[12px] leading-[19px] tabular-nums text-fg-subtle">
-    {parts.map(([k, l], i) => <Fragment key={k}>{i > 0 && ' · '}<span data-count={k}>{fmtN(counts[k])}</span> {l}</Fragment>)}
-  </p>
-}
-
-/** Safely coerce potentially null/object/malformed report fields into text so React never throws. */
-export function safeReportText(value: unknown, fallback = ''): string {
-  if (value == null) return fallback
-  if (typeof value === 'string') return value
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  try { return JSON.stringify(value) } catch { return fallback || String(value) }
-}
+export { safeReportText }
 
 /**
  * Structured "Observed" values (objects, arrays, or JSON-encoded strings) pretty-printed with 2-space indents;
@@ -151,14 +101,6 @@ export function normalizeReportBody(rawBody: Partial<Rep['body']> | null | undef
   } as Rep['body']
 }
 
-/**
- * Client-side export filename, matching the server's Markdown / SARIF stem
- * (`kovo-report-<shortRunId>-v<version>.<ext>`), e.g. `kovo-report-1a2b3c4d-v3.txt`.
- */
-export function reportExportFilename(runId: string, version: number, ext: string): string {
-  return `kovo-report-${short(runId) || 'run'}-v${version}.${ext.replace(/^\./, '')}`
-}
-
 function download(content: string, filename: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }))
   const a = document.createElement('a')
@@ -168,11 +110,6 @@ function download(content: string, filename: string, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-const CHECK_SHORT: Record<string, string> = {
-  hsts: 'HSTS', nosniff: 'nosniff', 'referrer-policy': 'Referrer', 'content-security-policy': 'CSP', 'frame-protection': 'Frames',
-  'server-disclosure': 'Server', 'cors-policy': 'CORS', 'error-exposure': 'Errors', 'session-cookie': 'Cookies', 'access-policy': 'Access',
-}
-const checkGlyph = (st: string) => st === 'met' ? 'complete' : st === 'gap' ? 'needs_follow_up' : st === 'inconclusive' ? 'inconclusive' : st === 'untested' ? 'untested' : 'not_applicable'
 const REPLAY: Record<string, string> = {
   http_chain: 'HTTP chain replay', dns_takeover: 'DNS takeover replay', tls_audit: 'TLS audit replay', browser_dom: 'Browser DOM replay',
   browser_chain: 'Interactive browser chain', race_burst: 'Race-condition burst', rce_proof: 'Non-destructive execution proof',
@@ -220,8 +157,6 @@ export function ReportView() {
   return <ReportDoc key={rep.id} rep={rep} versions={reports.map(x => x.version).sort((a, b) => b - a)} setVersion={setVersion} />
 }
 
-type Rep = ReturnType<typeof useRun>['detail']['reports'][number]
-
 export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: number[]; setVersion: (v: number) => void }) {
   const { detail, send, pending, refresh } = useRun()
   const model = useRunModel()
@@ -234,9 +169,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   const [exporting, setExporting] = useState(false)
   const [open, setOpen] = useViewState<Record<string, boolean>>('report.open', {})
   const [allF, setAllF] = useState(false)
-  const [allT, setAllT] = useState(false)
   const [expandedEvidence, setExpandedEvidence] = useState<Record<string, boolean>>({})
-  const [expandedTags, setExpandedTags] = useState<Record<string, boolean>>({})
   const patchInFlight = usePatchInFlight(detail.run.id)
 
   // BH1-05: same triage precedence as the Markdown/SARIF exports (live row wins, snapshot is the fallback).
@@ -360,42 +293,8 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   }
   const exportMd = () => runExport(downloadReportMarkdown, 'text/markdown; charset=utf-8', 'Markdown', 'Kovo could not export this report. Try again.')
   const exportSarif = () => runExport(exportSarifAction, 'application/sarif+json; charset=utf-8', 'SARIF 2.1.0', 'Kovo could not export SARIF 2.1.0 for this report. Try again.')
-  const exportText = () => {
-    const t = safeReportText
-    const lines = [
-      `Kovo ${rep.partial ? 'partial' : 'complete'} report • Version ${rep.version}`, '',
-      verdict.hed, ...(covLine ? [covLine] : []), '', b.goal, '',
-      reportEvidenceSource(detail.run.sourceMode, b.selectedChecks, b.capabilityTier),
-      `Testing mode: ${modeName}`, `Scope revision ${b.scopeRevision} · Goal revision ${b.goalRevision}`,
-      ...(reportPlanLabel(b.selectedChecks) ? [reportPlanLabel(b.selectedChecks)!] : []),
-      ...b.scope.map(a => t(a.origin)),
-      ...(threat.length ? ['', 'Threat model', ...threat.map(e => `${t(e.origin)} · ${t(e.riskTier)} · [${(Array.isArray(e.surfaceTags) ? e.surfaceTags : []).join(', ')}] · ${t(e.rationale)}`)] : []),
-      ...(priority ? ['', 'Fix first', priority.label, ...(priority.finding ? [t(priority.finding.origin), t(priority.finding.remediation)] : [])] : []),
-      '', 'Findings',
-      ...projectedRows.flatMap(({ finding: f, effectiveSeverity: sev }) => {
-        const rt = retests.get(f.id)?.[0]
-        return [
-          `${f.title} · ${f.origin} · ${sev} · ${f.status}${f.findingKind === 'multi_step_chain' ? ' · multi-step chain' : ''}`,
-          ...(f.category ? [`Class: ${f.category}${f.cwe ? ` · ${t(f.cwe)}` : ''}`] : []),
-          ...(f.confidence ? [`Confidence: ${t(f.confidence)}`] : []),
-          ...(f.check ? [`Observed: ${t(f.check.observed, 'Unavailable')}`, `Expected: ${t(f.check.expected)}`] : []),
-          f.reason, ...(f.impact ? [`Impact: ${t(f.impact)}`] : []), ...(f.verification ? [`Verification: ${t(f.verification)}`] : []),
-          `Remediation: ${f.remediation}`, ...(f.recheck ? [`Check the fix: ${t(f.recheck)}`] : []),
-          ...(rt ? [`Latest Verify Fix retest: ${retestVerdictLabels[rt.verdict] ?? rt.verdict} — ${t(rt.summary)}`] : []),
-          `Evidence ${f.evidenceIds.join(', ')}`, '',
-        ]
-      }),
-      ...(owasp.length ? ['OWASP / API Top 10 coverage', ...owasp.map(x => `${t(x.origin)} · ${owaspCategoryTitles[x.category as keyof typeof owaspCategoryTitles] ?? x.category} · ${owaspStatusLabels[x.status as keyof typeof owaspStatusLabels] ?? x.status} · ${t(x.summary)}`), ''] : []),
-      'Coverage',
-      ...b.coverage.flatMap(c => [[t(c.origin), t(c.status), c.evidenceId && `Evidence ${c.evidenceId}`].filter(Boolean).join(' · '),
-        ...(Array.isArray(c.checks) ? c.checks : []).flatMap(ch => [`  ${t(ch.title)} · ${checkLabels[ch.status] ?? ch.status}`, ...(ch.status === 'untested' ? [] : [`    Observed: ${t(ch.observed, 'Unavailable')}`]), `    Expected: ${t(ch.expected)}`, `    ${t(ch.reason)}`])]),
-      '', 'Coverage gaps', ...b.gaps,
-    ]
-    const filename = reportExportFilename(detail.run.id, rep.version, 'txt')
-    // Titles, reasons, remediation and coverage gaps bypass `t`; scrub the whole export with the canonical redactor.
-    download(redactCredentialText(lines.join('\n')), filename, 'text/plain; charset=utf-8')
-    toast.show('Exported plain text', { icon: 'download', sub: filename })
-  }
+  const exportText = () => runExport(exportReportTextAction, 'text/plain; charset=utf-8', 'plain text',
+    'Kovo could not export this report as plain text. Try again.')
   const patch = (f: ReportFinding) => patchInFlight.run(f.id, async () => {
     try {
       await generatePatchAction({ data: { runId: detail.run.id, findingId: f.id, repo: f.codeLocations?.[0]?.repo } })
@@ -409,7 +308,7 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
   usePaletteCommands([
     { id: 'rep.md', section: 'Actions', label: 'Export the report as Markdown', icon: 'download', run: () => void exportMd() },
     { id: 'rep.sarif', section: 'Actions', label: 'Export the report as SARIF 2.1.0', icon: 'download', run: () => void exportSarif() },
-    { id: 'rep.txt', section: 'Actions', label: 'Export the report as plain text', icon: 'download', run: exportText },
+    { id: 'rep.txt', section: 'Actions', label: 'Export the report as plain text', icon: 'download', run: () => void exportText() },
   ])
 
   const shownF = allF ? projectedRows : projectedRows.slice(0, 40)
@@ -431,7 +330,9 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
         {close => <>
           <button type="button" role="menuitem" className={DD_ITEM} disabled={exporting} onClick={() => { close(); void exportMd() }}><Icon name="report" className="text-fg-subtle" />Markdown with evidence</button>
           <button type="button" role="menuitem" className={DD_ITEM} disabled={exporting} onClick={() => { close(); void exportSarif() }}><Icon name="shield" className="text-fg-subtle" />SARIF 2.1.0</button>
-          <button type="button" role="menuitem" className={DD_ITEM} onClick={() => { close(); exportText() }}><Icon name="list" className="text-fg-subtle" />Plain text</button>
+          <button type="button" role="menuitem" className={DD_ITEM} disabled={exporting} onClick={() => { close(); void exportText() }}>
+            <Icon name="list" className="text-fg-subtle" />Plain text
+          </button>
         </>}
       </Dropdown>
     </div>
@@ -613,118 +514,13 @@ export function ReportDoc({ rep, versions, setVersion }: { rep: Rep; versions: n
       ))}
     </>}
 
-    {checks.length > 0 && checkRows.length > 0 && <>
-      <h2 className={H2}>Baseline checks by origin</h2>
-      <div className="overflow-x-auto"><table className={TBL}>
-        <thead><tr>
-          <th className={cn(TH_B, 'text-left')}>Origin</th>
-          {checks.map(c => <th key={c} className={cn(TH_B, 'text-center')}>{CHECK_SHORT[c] ?? c}</th>)}
-          <th className={cn(TH_B, 'text-right')}>Evidence</th>
-        </tr></thead>
-        <tbody>{checkRows.map(cv => {
-          const map = new Map((Array.isArray(cv.checks) ? cv.checks : []).filter(Boolean).map(ch => [ch.id as string, ch]))
-          return <tr key={cv.origin}>
-            <td className={cn(TD_B, 'max-w-[220px] truncate text-left font-mono text-[12px] text-fg-muted')}>{cv.origin ? host(cv.origin) : 'unknown'}</td>
-            {checks.map(id => {
-              const ch = map.get(id)
-              const st = ch?.status ?? 'not-applicable'
-              return <td key={id} className={cn(TD_B, 'text-center')} title={`${safeReportText(ch?.title, id)}: ${checkLabels[st as keyof typeof checkLabels] ?? st}${ch?.observed != null ? ' — observed ' + safeReportText(ch.observed) : ''}${ch ? '\nExpected: ' + safeReportText(ch.expected) + '\n' + safeReportText(ch.reason) : ''}`}>
-                <span className="mx-auto inline-flex size-3.5 items-center justify-center"><StatusGlyph status={checkGlyph(st)} /></span>
-              </td>
-            })}
-            <td className={cn(TD_B, 'text-right')}>
-              {cv.evidenceId && <button type="button" className={XS_BTN} title="Open evidence" onClick={() => ev(cv.evidenceId!)}><Icon name="fact" /></button>}
-              {cv.analysisEvidenceId && <button type="button" className={XS_BTN} title="Derived evidence" onClick={() => ev(cv.analysisEvidenceId!)}><Icon name="sparkle" /></button>}
-              {cv.accessEvidence && <button type="button" className={XS_BTN} title={'Access records' + (cv.accessEvidence.recordedAt ? ' · ' + cv.accessEvidence.recordedAt : '')} onClick={() => ev(cv.accessEvidence!.id)}><Icon name="lock" /></button>}
-            </td>
-          </tr>
-        })}</tbody>
-      </table></div>
-      <div className={LEGS}>{([['complete', 'Met'], ['needs_follow_up', 'Gap'], ['inconclusive', 'Inconclusive'], ['not_applicable', 'Not applicable']] as const).map(([s, l]) => <span key={s} className={LEG}><StatusGlyph status={s} />{l}</span>)}</div>
-    </>}
+    {checks.length > 0 && checkRows.length > 0 && <ReportBaselineChecks checks={checks} checkRows={checkRows} ev={ev} />}
 
-    {covHosts.length > 0 && <>
-      <h2 className={H2}>Coverage by category</h2>
-      <div className="overflow-x-auto"><table className={TBL}>
-        <thead><tr>
-          <th className={cn(TH_B, 'text-left')}>Origin</th>
-          {CATS.map(c => <th key={c[0]} className={cn(TH_B, 'text-center')} title={c[1]}>{c[2]}</th>)}
-        </tr></thead>
-        <tbody>{covHosts.map(([o, cats]) => <tr key={o}>
-          <td className={cn(TD_C, 'max-w-[220px] truncate text-left font-mono text-[12px] text-fg-muted')}>{host(o)}</td>
-          {CATS.map(c => {
-            const x = cats.get(c[0])
-            const st = x?.status ?? 'untested'
-            const cellLabel = `${c[1]} on ${host(o) || 'unknown host'}: ${COV_L[st] ?? (safeReportText(st) || 'Not yet charted')}`
-            return <td key={c[0]} className={cn(TD_C, 'text-center')} title={`${c[1]}: ${COV_L[st]}${x ? '\n' + safeReportText(x.summary) : ''}${x?.enforcingControl ? '\nControl: ' + safeReportText(x.enforcingControl) : ''}${x?.proofGapReason ? '\nProof gap: ' + safeReportText(x.proofGapReason) : ''}`}>
-              <button
-                type="button"
-                className="inline-grid h-auto cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0.5 shadow-none transition-transform duration-[var(--d1)] ease-kovo hover:-translate-y-px hover:bg-transparent"
-                aria-label={cellLabel}
-                onClick={() => links.cell(o, c[0])}
-              >
-                <CovSwatch status={st} size={[16, 12]} />
-              </button>
-            </td>
-          })}
-        </tr>)}</tbody>
-      </table></div>
-      <div className={LEGS}>{(['reported', 'needs_follow_up', 'no_issue_found', 'ruled_out', 'not_applicable'] as const).map(s => <span key={s} className={LEG}><CovSwatch status={s} size={[14, 11]} />{COV_L[s]}</span>)}</div>
-    </>}
+    {covHosts.length > 0 && <ReportCoverageByCategory covHosts={covHosts} />}
 
-    {threat.length > 0 && <>
-      <h2 className={H2}>Threat model ranking</h2>
-      <table className={TBL}><tbody>{(allT ? threat : threat.slice(0, 8)).map((e, i) => {
-        const tags = Array.isArray(e.surfaceTags) ? e.surfaceTags.filter(Boolean) : []
-        const key = e.origin ?? String(i)
-        const openHost = () => { if (e.origin) links.host(e.origin) }
-        return <tr key={key} data-threat-row={key} className={e.origin ? ROW_HOVER : undefined} onClick={openHost}>
-          <td className={cn('w-[22px] pb-[7px] pt-[9px] align-top text-[11.5px] tabular-nums text-fg-subtle', BL)}>{i + 1}</td>
-          <td className={cn(ROW_TOP, BL)}><TierBars tier={e.riskTier as RiskTier} /></td>
-          <td className={TD_Y}>
-            <div className="text-fg">
-              {e.origin
-                ? <button
-                  type="button"
-                  data-slot="report-row-open"
-                  className={cn(ROW_BTN, 'inline w-auto font-mono text-[12px] text-fg')}
-                  title={`Open ${host(e.origin)} in Surface`}
-                  onClick={evClick => { evClick.stopPropagation(); openHost() }}
-                >{host(e.origin)}</button>
-                : <span className="font-mono text-[12px]">unknown</span>}
-              {' '}<span className="text-fg-subtle">· {RISKL[e.riskTier as RiskTier] ?? safeReportText(e.riskTier)}</span>
-            </div>
-            <div className="mt-0.5 text-[12px] leading-[18px] text-fg-subtle">{safeReportText(e.rationale)}</div>
-            {tags.length > 0 && <div className="mb-0.5 mt-1.5 flex flex-wrap items-center gap-[5px]">
-              {(expandedTags[key] ? tags : tags.slice(0, 6)).map(t => <Tag key={safeReportText(t)}>{safeReportText(t)}</Tag>)}
-              {tags.length > 6 && <button type="button" className={cn(LINK_NONE, 'text-[11.5px]')} onClick={evClick => { evClick.stopPropagation(); setExpandedTags(prev => ({ ...prev, [key]: !prev[key] })) }}>{expandedTags[key] ? 'Show first 6' : `Show all ${tags.length} items`}</button>}
-            </div>}
-          </td>
-        </tr>
-      })}</tbody></table>
-      {threat.length > 8 && <button type="button" className={cn(LINK_NONE, 'mt-1')} onClick={() => setAllT(v => !v)}>{allT ? 'Show the top 8' : `Show all ${threat.length} ranked hosts`}</button>}
-    </>}
+    {threat.length > 0 && <ReportThreatRanking threat={threat} />}
 
-    {gapsOpen.length > 0 && <>
-      <h2 className={H2}>Open proof gaps</h2>
-      <table className={TBL}><tbody>{gapsOpen.map((g, i) => <tr
-        key={safeReportText(g.origin) + safeReportText(g.category) + i}
-        data-gap-row=""
-        className={ROW_HOVER}
-        onClick={() => links.cell(g.origin, g.category)}
-      >
-        <td className={cn(ROW_TOP, BL)}><StatusGlyph status="needs_follow_up" /></td>
-        <td className={TD_Y}>
-          <button
-            type="button"
-            data-slot="report-row-open"
-            className={cn(ROW_BTN, 'text-fg')}
-            onClick={evClick => { evClick.stopPropagation(); links.cell(g.origin, g.category) }}
-          >{safeReportText(g.proofGapReason)}</button>
-          <div className="text-[12px] text-fg-subtle"><span className="font-mono">{g.origin ? host(g.origin) : 'unknown'}</span> · {owaspCategoryTitles[g.category as keyof typeof owaspCategoryTitles] ?? prettyCat(g.category)}{g.summary && g.summary !== g.proofGapReason ? ' · ' + safeReportText(g.summary) : ''}</div>
-        </td>
-      </tr>)}</tbody></table>
-    </>}
+    {gapsOpen.length > 0 && <ReportOpenProofGaps gapsOpen={gapsOpen} />}
 
     {patches.length > 0 && <>
       <h2 className={H2}>Verified patch diffs</h2>

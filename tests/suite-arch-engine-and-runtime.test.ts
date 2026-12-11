@@ -9,10 +9,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { createHash, createHmac } from 'node:crypto'
-import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
 import { createServer as createH2Server } from 'node:http2'
 import type { ServerHttp2Session, ServerHttp2Stream } from 'node:http2'
 import type { AddressInfo } from 'node:net'
@@ -27,7 +24,6 @@ import {
   resolveCanonicalPath,
   validateLedgerEntries,
 } from '../scripts/lib/path-aliases.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   BrokerApprovalRequired,
   BrokerCircuitOpen,
@@ -68,26 +64,13 @@ import type {
 } from '../src/server/boundary/transport/spi.ts'
 import { signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
 import type { HostSignedTranscript, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import { Execution, runV8AgentScriptProof } from '../src/server/execution.ts'
+import { Execution } from '../src/server/execution.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { ExecWorkerRunner } from '../src/server/orchestration/assignments/exec-worker-runner.ts'
-import type {
-  VerifyScriptRequest,
-  VerifyScriptResult,
-  WorkerBackend,
-  WorkerSession,
-  WorkerSessionOptions,
-} from '../src/server/runtime/sandbox/worker-backend.ts'
+import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../src/server/store.ts'
 import type { Run } from '../src/server/store.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VERIFY_RPC_SOCKET_NAME,
-  VERIFY_RPC_TOKEN_NAME,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import { retestPersistedAgentScript, runAgentScriptProof } from '../src/server/verify/script/agent-script-proof.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun, stopExecution } from './v4-tier-helpers.ts'
 
@@ -155,41 +138,6 @@ describe('A1 core engine quick wins (agent-script proof, ledger, composite recei
       },
     }
     return { ...entry, hostSignature: signHostRecord(entry, SIGNING_KEY) }
-  }
-
-  function rpcCall(
-    socketPath: string,
-    token: string,
-    nonce: string,
-    op: string,
-    args: Record<string, unknown>,
-  ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
-    const payload = JSON.stringify({ op, args })
-    return new Promise((resolvePromise, rejectPromise) => {
-      const req = httpRequest({
-        socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(payload),
-          [VERIFY_RPC_HEADER]: token,
-          [VERIFY_NONCE_HEADER]: nonce,
-        },
-      }, res => {
-        const chunks: Buffer[] = []
-        res.on('data', (c: Buffer) => chunks.push(c))
-        res.on('end', () => {
-          try {
-            resolvePromise(JSON.parse(Buffer.concat(chunks).toString('utf8')) as { ok: boolean; result?: unknown; error?: string })
-          } catch (err) {
-            rejectPromise(err)
-          }
-        })
-      })
-      req.on('error', rejectPromise)
-      req.end(payload)
-    })
   }
 
   // ============================================================================
@@ -316,212 +264,6 @@ describe('A1 core engine quick wins (agent-script proof, ledger, composite recei
       replayMode: 'fresh_clean_replay',
     }, pivotTranscript, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
     assert.equal(multiSurfacePass.confirmed, true, multiSurfacePass.reason)
-  })
-
-  // ============================================================================
-  // 3. Deliverable 3: Unified runAgentScriptProof & v8 Composite Patch Retest
-  // ============================================================================
-
-  test('A1.3: runV8AgentScriptProof is collapsed into unified runAgentScriptProof (zero monkey-patch) and retestPersistedAgentScript handles v8 CompositeProofReceipt (reproduced unpatched, fail-closed inconclusive when patched)', async (t) => {
-    // Exact same function reference, zero monkey-patching in exec-verify.ts or agent-script-proof.ts!
-    assert.equal(runV8AgentScriptProof, runAgentScriptProof)
-    const execVerifySrc = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/exec-verify.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
-    const agentProofSrc = readFileSync(join(REPO_ROOT, 'src/server/verify/script/agent-script-proof.ts'), 'utf8')
-    assert.equal(execVerifySrc.includes('server.verifyComposite ='), false, 'exec-verify.ts must not monkey-patch server.verifyComposite')
-    assert.equal(agentProofSrc.includes('server.verifyComposite ='), false, 'agent-script-proof.ts must not monkey-patch server.verifyComposite')
-
-    // Live loopback target toggleable between vulnerable and patched.
-    let patched = false
-    const rawSalt = 's_a1_retest_signing_salt_9876543210fedcba'
-    const srv = createServer((req, res) => {
-      const auth = req.headers.authorization ?? ''
-      if (req.url === '/api/meta' && auth === 'Bearer tok_member_a') {
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ signingSalt: rawSalt, buildNonce: 'bn_public_build_nonce_5544332211' }))
-        return
-      }
-      if (req.url === '/api/vault/export') {
-        const m = /^Bearer\s+([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(auth)
-        if (!patched && m) {
-          const expected = createHmac('sha256', rawSalt).update(`${m[1]}.${m[2]}`, 'utf8').digest('base64url')
-          if (expected === m[3]) {
-            res.writeHead(200, { 'content-type': 'application/json' })
-            res.end(JSON.stringify({ tenantId: 'org_victim', records: [{ id: 'v1', balanceCents: 99900 }] }))
-            return
-          }
-        }
-        res.writeHead(403, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ error: 'forbidden' }))
-        return
-      }
-      res.writeHead(404)
-      res.end()
-    })
-    srv.listen(0, '127.0.0.1')
-    await once(srv, 'listening')
-    t.after(async () => {
-      srv.closeAllConnections()
-      await new Promise<void>(done => srv.close(() => done()))
-    })
-    const addr = srv.address()
-    assert.ok(addr && typeof addr !== 'string')
-    const origin = `http://127.0.0.1:${addr.port}`
-
-    const persona: ResolvedPersona = {
-      id: 'p-member-a',
-      handle: 'member_a',
-      roleLabel: 'member (org_a)',
-      originAllowlist: [origin],
-      authKind: 'bearer',
-      headerName: null,
-      secret: 'tok_member_a',
-      canaryMarkers: [],
-    }
-    const grant: Grant = {
-      canRead: (url) => { try { return new URL(url).origin === origin } catch { return false } },
-      audit: () => undefined,
-      allowLocalLab: true,
-      tier: 3,
-      isStateChangeApproved: () => true,
-      personas: new Map([[persona.handle, persona]]),
-    }
-    const broker = new RequestBroker()
-
-    const backend: WorkerBackend = {
-      async run() { return { stdout: '', stderr: '', exitCode: 0, outputs: {}, timedOut: false } },
-      async verifyStaticAst() { return { findings: [], errors: [], durationMs: 1 } as never },
-      async openSession(_id: string, _signal: AbortSignal, opts?: WorkerSessionOptions): Promise<WorkerSession> {
-        const mount = opts?.rpcMountDir ?? ''
-        const socketPath = join(mount, VERIFY_RPC_SOCKET_NAME)
-        const token = readFileSync(join(mount, VERIFY_RPC_TOKEN_NAME), 'utf8').trim()
-        return {
-          async exec() { return { stdout: '', stderr: '', exitCode: 0, outputs: {}, timedOut: false } },
-          async stage(name: string) { return name },
-          async runScript() { return { runtime: 'node' as const, stdout: '', stderr: '', exitCode: 0, durationMs: 1, timedOut: false } },
-          async verifyStaticAst() { return { findings: [], errors: [], durationMs: 1 } as never },
-          async verifyScript(req: VerifyScriptRequest): Promise<VerifyScriptResult> {
-            const rpc = (op: string, args: Record<string, unknown>) => rpcCall(socketPath, token, req.nonce, op, args)
-            const ctrl = await rpc('http.send', { origin, method: 'GET', path: '/api/vault/export', persona: 'member_a', sessionGroupRole: 'control' })
-            const ctrlId = (ctrl.result as { exchangeId: string }).exchangeId
-            const h1 = await rpc('http.send', { origin, method: 'GET', path: '/api/meta', persona: 'member_a', sessionGroupRole: 'probe' })
-            const h1Id = (h1.result as { exchangeId: string }).exchangeId
-            const sealed = await rpc('capability.seal', { exchangeId: h1Id, hopReceiptId: 'r1', slot: 'salt', jsonPath: 'signingSalt', kind: 'signing_salt', allowedOrigins: [origin] })
-            const saltHandle = (sealed.result as { handle: string }).handle
-            const minted = await rpc('crypto.jwtSign', { secretHandle: saltHandle, claims: { sub: 'member_a', scope: 'export' }, alg: 'HS256', hopReceiptId: 'r2', slot: 'jwt', allowedOrigins: [origin] })
-            const mintedObj = minted.result as { exchangeId: string; derivedHandle: string }
-            // Tampered-signature control: the same export route with a JWT signed by a WRONG key (a
-            // public build nonce) is denied, proving the server enforces signatures (host-attested digest).
-            const wrongKey = await rpc('capability.seal', { exchangeId: h1Id, hopReceiptId: 'r0', slot: 'wrong_key', jsonPath: 'buildNonce', kind: 'signing_salt', allowedOrigins: [origin] })
-            const wrongKeyHandle = (wrongKey.result as { handle: string }).handle
-            const tamperedJwt = await rpc('crypto.jwtSign', { secretHandle: wrongKeyHandle, claims: { sub: 'member_a', scope: 'export' }, alg: 'HS256', hopReceiptId: 'r0', slot: 'tampered_jwt', allowedOrigins: [origin] })
-            const tamperedHandle = (tamperedJwt.result as { derivedHandle: string }).derivedHandle
-            const tampered = await rpc('http.send', { origin, method: 'GET', path: '/api/vault/export', capability: { handle: tamperedHandle, target: 'bearer' }, sessionGroupRole: 'control' })
-            const tamperedId = (tampered.result as { exchangeId: string }).exchangeId
-            const h3 = await rpc('http.send', { origin, method: 'GET', path: '/api/vault/export', capability: { handle: mintedObj.derivedHandle, target: 'bearer' }, sessionGroupRole: 'probe' })
-            const h3Id = (h3.result as { exchangeId: string }).exchangeId
-
-            const compositeReceipt = {
-              chainId: 'chain-a1-retest-composite',
-              terminalVulnClass: 'cryptographic_scope_replay',
-              replayMode: 'fresh_clean_replay',
-              hops: [
-                { hopId: 'hop_1', surface: 'http', target: { origin, method: 'GET', pathAndQuery: '/api/meta' }, exchangeIds: [h1Id], producedCapabilities: [saltHandle], claimedDelta: 'Leaked signing salt handle.' },
-                // The host records crypto.jwtSign as a signed host-op exchange (`JWT_SIGN /crypto/jwt/<alg>`),
-                // not an HTTP request: transcript_integrity rejects a hop target method that disagrees with
-                // it, and the schema only admits HTTP verbs, so a host-op hop omits `method` (as the SDK's
-                // normalizeHopTarget does) and binds by path.
-                { hopId: 'hop_2', surface: 'http', target: { origin, pathAndQuery: '/crypto/jwt/HS256' }, exchangeIds: [mintedObj.exchangeId], consumedCapabilities: [saltHandle], producedCapabilities: [mintedObj.derivedHandle], claimedDelta: 'Minted HS256 JWT handle.' },
-                { hopId: 'hop_3', surface: 'http', target: { origin, method: 'GET', pathAndQuery: '/api/vault/export' }, exchangeIds: [h3Id], consumedCapabilities: [mintedObj.derivedHandle], claimedDelta: 'Read foreign org_victim vault export.' },
-              ],
-              causalEdges: [
-                { kind: 'derived_crypto_binding', fromHopId: 'hop_1', toHopId: 'hop_2', sourceCapabilityId: saltHandle, derivedCapabilityId: mintedObj.derivedHandle, alg: 'HS256' },
-                { kind: 'value_binding', fromHopId: 'hop_2', toHopId: 'hop_3', capabilityHandle: mintedObj.derivedHandle },
-              ],
-              terminalImpact: {
-                terminalHopId: 'hop_3',
-                summary: 'Derived HS256 JWT bypassed authorization to read foreign org_victim vault export.',
-                terminalExchangeId: h3Id,
-                preChainControlExchangeIds: [ctrlId, tamperedId],
-                // Current contract: cryptographic_scope_replay is a v8 oracle family and requires a
-                // role-named oracleInput; every operand/digest is re-derived from host records.
-                oracleFamily: 'cryptographic_scope_replay',
-                oracleInput: { tamperedSignatureControlExchangeId: tamperedId, sourceValidIssuanceExchangeId: h1Id, replayedAcceptanceExchangeId: h3Id },
-              },
-            }
-            const verified = await rpc('composite.verify', { receipt: compositeReceipt })
-            const verObj = verified.result as { confirmed: boolean; verificationId?: string }
-            return {
-              runtime: req.runtime,
-              result: {
-                sdk: 'kovo_verify.ts',
-                title: 'Composite JWT scope replay',
-                claims: verObj.verificationId ? [{ kind: 'composite_receipt', verificationId: verObj.verificationId, chainId: compositeReceipt.chainId, terminalVulnClass: compositeReceipt.terminalVulnClass, exchangeIds: [ctrlId, h1Id, mintedObj.exchangeId, h3Id] }] : [],
-              },
-              stdout: '',
-              stderr: '',
-              exitCode: 0,
-              durationMs: 10,
-              timedOut: false,
-            }
-          },
-          async close() {},
-        }
-      },
-    }
-
-    const script = '// synthetic composite proof script'
-    const envelope = {
-      kind: 'agent_script' as const,
-      runtime: 'ts' as const,
-      script,
-      scriptSha256: createHash('sha256').update(script).digest('hex'),
-      verdict: 'confirmed' as const,
-      exchangeIds: ['ex-1'],
-      vulnClass: 'cryptographic_scope_replay',
-      transcriptDigests: [],
-      confirmedAt: Date.now(),
-    }
-
-    // (a) Unpatched target -> retestPersistedAgentScript reproduces the multi-hop CompositeProofReceipt!
-    const unpatchedRetest = await retestPersistedAgentScript(envelope, {
-      spec: { origin, agentScript: envelope },
-      origin,
-      broker,
-      grant,
-      backend,
-      runId: 'a1-retest-unpatched',
-      assignmentId: 'a1-retest-1',
-      signal: new AbortController().signal,
-      compositeVerifyOptions: { attackerPersonas: ['member_a'] },
-    })
-    assert.equal(unpatchedRetest.verdict, 'reproduced', unpatchedRetest.replay.outcome.reason ?? 'expected reproduced')
-    assert.equal(unpatchedRetest.replay.verdict, 'confirmed')
-    assert.ok((unpatchedRetest.replay.evidencePayload as Record<string, unknown>).compositeReceipt)
-
-    // (b) Patched target -> the terminal hop is denied, so the host rejects the CompositeProofReceipt
-    //     at 'terminal_impact'. A host-recorded composite rejection is final and NOT fixed-eligible
-    //     (agent-script-proof A1 + retest-health R3-14): the retest is 'inconclusive' — never
-    //     'reproduced', and never a false 'fixed' from a rejected chain.
-    patched = true
-    const patchedRetest = await retestPersistedAgentScript(envelope, {
-      spec: { origin, agentScript: envelope },
-      origin,
-      broker,
-      grant,
-      backend,
-      runId: 'a1-retest-patched',
-      assignmentId: 'a1-retest-2',
-      signal: new AbortController().signal,
-      compositeVerifyOptions: { attackerPersonas: ['member_a'] },
-    })
-    assert.equal(patchedRetest.verdict, 'inconclusive', patchedRetest.replay.outcome.reason ?? 'expected inconclusive')
-    assert.equal(patchedRetest.replay.verdict, 'inconclusive')
-    assert.equal(patchedRetest.replay.outcome.confirmed, false)
-    assert.equal(patchedRetest.replay.receipt, undefined)
-    assert.ok(
-      (patchedRetest.replay.outcome.reason ?? '').includes("rejected at stage 'terminal_impact'"),
-      patchedRetest.replay.outcome.reason ?? 'missing retest outcome reason',
-    )
   })
 })
 

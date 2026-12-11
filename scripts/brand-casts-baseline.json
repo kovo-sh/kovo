@@ -62,9 +62,7 @@
     "src/server/storage/store-projects.ts": 4,
     "src/server/store.ts": 1,
     "src/server/verify-claims.ts": 4,
-    "src/server/verify/compiler/protocol-input-scope.ts": 1,
     "src/server/verify/replay/kernel-input-snapshot.ts": 2,
-    "src/server/verify/script/verify-runner.ts": 2,
     "src/server/worker-session-reader.ts": 1,
     "src/shared/worker-rpc.ts": 1
   },

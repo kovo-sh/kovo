@@ -256,6 +256,7 @@ describe('redaction parity: one adversarial vector, every surface', () => {
       id: 'f-1', title: `Signed URL leak ${S.stripe}`, status: 'confirmed', severity: 'high', origin: 'https://storage.example.test',
       reason: VECTOR, impact: `Bearer ${S.bearer}`, remediation: `Rotate ${S.githubPat}.`, verification: `Replayed with ${S.jwt}`,
       category: 'upload-storage', exchangeIds: ['ex-1'], replaySpecId: 'rs-1',
+      projection: { disposition: 'confirmed', effectiveSeverity: 'high', excludedReason: null },
       codeLocations: [{ repo: 'acme/api', file: 'src/upload.ts', startLine: 3, endLine: 3, snippet: `const k = '${S.google}'` }],
     }
     const spec = {

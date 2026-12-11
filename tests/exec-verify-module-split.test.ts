@@ -12,7 +12,7 @@ import * as identity from '../src/server/verify/inline/exec-verify-finding-ident
 import * as findingStore from '../src/server/verify/inline/exec-verify-finding-store.ts'
 import * as replayFeedback from '../src/server/replay-feedback.ts'
 import * as replayVerifier from '../src/server/verify/replay/replay-verifier.ts'
-import { persistedAgentScriptOf } from '../src/server/verify/script/agent-script-proof.ts'
+import { persistedAgentScriptOf } from '../src/server/verify/replay/replay-verifier.ts'
 import type { Candidate, Finding } from '../src/domain.ts'
 import type { EvidenceReview } from '../src/server/evidence-checks.ts'
 import type { Run } from '../src/server/store.ts'

@@ -29,7 +29,7 @@ import { WORKER_IPC_CONTAINER_DIR } from './worker-ipc.ts'
 /** Non-root UID every worker container runs as (`--user 10001:10001`). */
 export const WORKER_UID = 10001
 
-export interface MountSpec {
+interface MountSpec {
   /** Absolute container path. */
   readonly target: string
   readonly readonly: boolean
@@ -138,24 +138,23 @@ export function allocateMountDir(
   return realpathSync(mkdtempSync(join(tmpdir(), input.prefix)))
 }
 
-/** Per-container `/kovo-ptc` host dir, tracked for process-exit cleanup. */
-export function allocatePtcHostDir(host: WorkerHost, sessionId: string): string {
-  const dir = allocateMountDir(host.env, { sessionId, subdir: 'ptc', prefix: 'kovo-ptc-' })
+/** A read-only-mounted backing dir (`allocateMountDir`), tracked for process-exit cleanup and handed to UID 10001. */
+function allocateTrackedRoDir(host: WorkerHost, input: Parameters<typeof allocateMountDir>[1]) {
+  const dir = allocateMountDir(host.env, input)
   host.trackLiveStagedRepoDir(dir)
   normalizePermissions(dir, 'ro-dir', resolveWorkerSharedGid(host.env))
   return dir
 }
 
+/** Per-container `/kovo-ptc` host dir, tracked for process-exit cleanup. */
+export function allocatePtcHostDir(host: WorkerHost, sessionId: string): string {
+  return allocateTrackedRoDir(host, { sessionId, subdir: 'ptc', prefix: 'kovo-ptc-' })
+}
+
 /** Per-run verify-root host dir mounted read-only at `MOUNTS.verifyRoot`, tracked for process-exit cleanup. */
 export function allocateVerifyRootDir(host: WorkerHost): string {
-  const dir = allocateMountDir(host.env, {
-    sessionId: `vr-${randomUUID().slice(0, 12)}`,
-    subdir: 'rpc',
-    prefix: 'kovo-vr-',
-  })
-  host.trackLiveStagedRepoDir(dir)
-  normalizePermissions(dir, 'ro-dir', resolveWorkerSharedGid(host.env))
-  return dir
+  const sessionId = `vr-${randomUUID().slice(0, 12)}`
+  return allocateTrackedRoDir(host, { sessionId, subdir: 'rpc', prefix: 'kovo-vr-' })
 }
 
 /** Explicit modes of a staged read-only `/repos` tree (owner-only when the host already is UID 10001). */

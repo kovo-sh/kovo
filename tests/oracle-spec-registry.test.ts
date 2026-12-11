@@ -97,7 +97,7 @@ describe('required oracles are routable and documented', () => {
       assert.match(path!, /^\/(?:srv\/)?fixture-[a-d]\b/, `${name} neutral route ${path}`)
   }
 
-  it('xss_* are one registry route settled by browser_exec (no side table); browser_exec itself is no name', () => {
+  it('xss_* are one registry route settled by browser_exec (no side table); browser_exec is no oracle name, only a mint', () => {
     for (const name of ['xss_stored', 'xss_reflected', 'XSS_DOM ']) {
       const route = resolveOracleRoute(name)!
       assert.equal(route.canonical, 'xss_stored', name)
@@ -107,7 +107,11 @@ describe('required oracles are routable and documented', () => {
     assert.deepEqual(resolveOracleRoute('xss_stored')!.aliases, ['xss_reflected', 'xss_dom'])
     assert.ok(CANONICAL_PROVE_ORACLES.includes('xss_stored'))
     assert.equal(resolveOracleRoute('browser_exec'), null)
-    assert.ok(!Object.hasOwn(SDK_MINT_SPECS, 'browserExecNonce'))
+    // The sink nonce is a host-tracked handle mint, never a catalog dialect premise (no side route).
+    const nonce = SDK_MINT_SPECS.browserExecNonce
+    assert.equal(nonce.returns, 'handle')
+    assert.equal(nonce.dialectPremise, false)
+    assert.ok(!ALLOWED_MINT_KINDS.has('browserExecNonce'))
   })
 
   it('settledKernelClass reads mode, then oracle name, then registry modes; fails closed outside the domain', () => {

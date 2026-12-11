@@ -3,8 +3,8 @@ import {
   updateProjectLabConfigAction,
   updateProjectSandboxAllowlistAction,
 } from '../../actions.ts'
-import type { IastRuntime, LabServiceConfig } from '../../domain.ts'
-import { iastRuntimes } from '../../domain.ts'
+import type { IastRuntime } from '../../domain.ts'
+import { iastRuntimes, labConfigSchema } from '../../domain.ts'
 import { FormError, useAction } from '../common.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
@@ -50,14 +50,13 @@ function GuardrailsEmptyIllustration() {
   )
 }
 
-const LAB_ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/
-
 export function formatLabEnv(env: Record<string, string> | undefined): string {
   if (!env) return ''
   return Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n')
 }
 
-export function parseLabEnv(raw: string): Record<string, string> | undefined {
+/** Splits KEY=VALUE lines (or a JSON object); key/value rules are enforced by `labConfigSchema`. */
+export function parseLabEnv(raw: string): Record<string, unknown> | undefined {
   const trimmed = raw.trim()
   if (!trimmed) return undefined
   if (trimmed.startsWith('{')) {
@@ -65,17 +64,7 @@ export function parseLabEnv(raw: string): Record<string, string> | undefined {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('Environment variables JSON must be an object of KEY: value strings.')
     }
-    const out: Record<string, string> = {}
-    for (const [key, val] of Object.entries(parsed)) {
-      if (!LAB_ENV_KEY_RE.test(key)) {
-        throw new Error(`Invalid environment variable key "${key}". Use uppercase letters, digits, and underscores.`)
-      }
-      if (typeof val !== 'string' || val.length > 1024) {
-        throw new Error(`Environment variable "${key}" value must be a string up to 1024 characters.`)
-      }
-      out[key] = val
-    }
-    return Object.keys(out).length > 0 ? out : undefined
+    return Object.keys(parsed).length > 0 ? (parsed as Record<string, unknown>) : undefined
   }
   const out: Record<string, string> = {}
   for (const rawLine of trimmed.split(/\r?\n/)) {
@@ -85,15 +74,7 @@ export function parseLabEnv(raw: string): Record<string, string> | undefined {
     if (eq <= 0) {
       throw new Error(`Invalid environment line "${line}". Expected KEY=VALUE or JSON object.`)
     }
-    const key = line.slice(0, eq).trim()
-    const val = line.slice(eq + 1)
-    if (!LAB_ENV_KEY_RE.test(key)) {
-      throw new Error(`Invalid environment variable key "${key}". Use uppercase letters, digits, and underscores.`)
-    }
-    if (val.length > 1024) {
-      throw new Error(`Environment variable "${key}" value exceeds 1024 characters.`)
-    }
-    out[key] = val
+    out[line.slice(0, eq).trim()] = line.slice(eq + 1)
   }
   return Object.keys(out).length > 0 ? out : undefined
 }
@@ -122,7 +103,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
   const [labSeedCommand, setLabSeedCommand] = useState(() => project.labConfig?.seedCommand ?? '')
   const [labIastEnabled, setLabIastEnabled] = useState(() => Boolean(project.labConfig?.iastEnabled))
   const [labIastRuntime, setLabIastRuntime] = useState<IastRuntime>(() => project.labConfig?.iastRuntime ?? 'node')
-  const [labHealthPath, setLabHealthPath] = useState(() => project.labConfig?.healthPath ?? '/health')
+  const [labHealthPath, setLabHealthPath] = useState(() => project.labConfig?.healthPath ?? '/')
   const [labInternalPort, setLabInternalPort] = useState(() =>
     project.labConfig?.internalPort ? String(project.labConfig.internalPort) : '8080',
   )
@@ -149,7 +130,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
     setLabSeedCommand('')
     setLabIastEnabled(false)
     setLabIastRuntime('node')
-    setLabHealthPath('/health')
+    setLabHealthPath('/')
     setLabInternalPort('8080')
     setLabRepo('')
     setLabStartCommand('')
@@ -167,23 +148,31 @@ export function ProjectGuardrailsTab({ data }: Props) {
         onSubmit={event => {
           event.preventDefault()
           setLabNotice('')
-          let parsedServices: LabServiceConfig[] | undefined
-          let parsedEnv: Record<string, string> | undefined
-          let parsedPids: number | undefined
+          const optional = (value: string) => value.trim() || undefined
+          const optionalNumber = (value: string) => (value.trim() ? Number(value.trim()) : undefined)
+          let candidate: Record<string, unknown>
           try {
             const servicesTrimmed = labServicesJson.trim()
-            if (servicesTrimmed) {
-              const raw = JSON.parse(servicesTrimmed) as unknown
-              if (!Array.isArray(raw)) throw new Error('Services must be a JSON array.')
-              parsedServices = raw as LabServiceConfig[]
-            }
-            parsedEnv = parseLabEnv(labEnvText)
-            if (labPidsLimit.trim()) {
-              const n = Number(labPidsLimit.trim())
-              if (!Number.isInteger(n) || n < 16 || n > 1024) {
-                throw new Error('PIDs limit must be an integer between 16 and 1024.')
-              }
-              parsedPids = n
+            candidate = {
+              // Spread the stored config first so fields this form does not render
+              // (timeouts, allowPublicRegistryDeps opt-out) survive a save.
+              ...project.labConfig,
+              enabled: labEnabled,
+              repo: optional(labRepo),
+              startCommand: optional(labStartCommand),
+              dockerfile: optional(labDockerfile),
+              dockerComposeFile: optional(labComposeFile),
+              image: optional(labImage),
+              env: parseLabEnv(labEnvText),
+              memoryLimit: optional(labMemoryLimit),
+              cpus: optional(labCpus),
+              pidsLimit: optionalNumber(labPidsLimit),
+              services: servicesTrimmed ? (JSON.parse(servicesTrimmed) as unknown) : undefined,
+              seedCommand: optional(labSeedCommand),
+              iastEnabled: labIastEnabled,
+              iastRuntime: labIastRuntime,
+              healthPath: optional(labHealthPath),
+              internalPort: optionalNumber(labInternalPort),
             }
           } catch (err) {
             void labAction.submit(async () => {
@@ -191,36 +180,17 @@ export function ProjectGuardrailsTab({ data }: Props) {
             })
             return
           }
-          const parsedPort = labInternalPort.trim() ? Number(labInternalPort.trim()) : undefined
+          const parsed = labConfigSchema.safeParse(candidate)
+          if (!parsed.success) {
+            const issue = parsed.error.issues[0]
+            const message = issue ? `${issue.path.join('.') || 'labConfig'}: ${issue.message}` : 'Invalid lab configuration.'
+            void labAction.submit(async () => {
+              throw new Error(message)
+            })
+            return
+          }
           void labAction.submit(() => updateProjectLabConfigAction({
-            data: {
-              requestId: crypto.randomUUID(),
-              projectId: project.id,
-              labConfig: {
-                enabled: labEnabled,
-                ...(labRepo.trim() ? { repo: labRepo.trim() } : {}),
-                ...(labStartCommand.trim() ? { startCommand: labStartCommand.trim() } : {}),
-                ...(labDockerfile.trim() ? { dockerfile: labDockerfile.trim() } : {}),
-                ...(labComposeFile.trim() ? { dockerComposeFile: labComposeFile.trim() } : {}),
-                ...(labImage.trim() ? { image: labImage.trim() } : {}),
-                ...(parsedEnv ? { env: parsedEnv } : {}),
-                ...(labMemoryLimit.trim() ? { memoryLimit: labMemoryLimit.trim() } : {}),
-                ...(labCpus.trim() ? { cpus: labCpus.trim() } : {}),
-                ...(parsedPids !== undefined ? { pidsLimit: parsedPids } : {}),
-                ...(parsedServices ? { services: parsedServices } : {}),
-                ...(labSeedCommand.trim() ? { seedCommand: labSeedCommand.trim() } : {}),
-                ...(project.labConfig?.buildTimeoutMs !== undefined
-                  ? { buildTimeoutMs: project.labConfig.buildTimeoutMs }
-                  : {}),
-                ...(project.labConfig?.healthTimeoutMs !== undefined
-                  ? { healthTimeoutMs: project.labConfig.healthTimeoutMs }
-                  : {}),
-                iastEnabled: labIastEnabled,
-                iastRuntime: labIastRuntime,
-                healthPath: labHealthPath.trim() || '/health',
-                ...(parsedPort !== undefined && Number.isFinite(parsedPort) ? { internalPort: parsedPort } : {}),
-              },
-            },
+            data: { requestId: crypto.randomUUID(), projectId: project.id, labConfig: parsed.data },
           }), () => setLabNotice('Lab runner settings saved.'))
         }}
       >
@@ -303,7 +273,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
                 value={labHealthPath}
                 disabled={!labAllowed || labAction.pending}
                 onChange={e => setLabHealthPath(e.target.value)}
-                placeholder="/health"
+                placeholder="/"
               />
             </label>
             <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
@@ -401,7 +371,7 @@ export function ProjectGuardrailsTab({ data }: Props) {
                 </label>
               </div>
               <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-                Environment variables (KEY=VALUE or JSON)
+                Environment variables (KEY=VALUE or JSON; stored values show as ******** and are kept)
                 <Textarea
                   className="w-full font-mono text-[12px]"
                   name="env"

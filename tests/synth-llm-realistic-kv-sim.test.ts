@@ -5,13 +5,23 @@
  *   2. Anthropic breakpoint caching: a breakpoint on the stable prefix reads cache; one on an ephemeral trailing item
  *      never does.
  *   3. A simulated 32K context window returns a realistic HTTP 400 overflow the product classifies as `context_overflow`.
- *   4. `check-no-arbitrary-caps.ts --audit-render-exemptions --json` inventories known blind spots while the default
- *      ratchet stays green.
+ *   4. `runRenderAudit()` (in-process, one repo scan) inventories known blind spots while the default ratchet stays
+ *      green; one real-process `--strict-render` run over a tiny fixture root pins the CLI exit-code wiring.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
-import { scanRenderBlindSpotsSource } from '../scripts/check-no-arbitrary-caps.ts'
+import { fileURLToPath } from 'node:url'
+import {
+  DEFAULT_BASELINE_REL,
+  EMPTY_BASELINE,
+  loadBaseline,
+  runRenderAudit,
+  scanRenderBlindSpotsSource,
+} from '../scripts/check-no-arbitrary-caps.ts'
 import type { SynthPolicy } from '../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer, type SynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { JsonRecord, SynthKvConfig } from '../scripts/lib/synth-llm/types.ts'
@@ -189,21 +199,23 @@ test('contextWindowTokens = 32_000 returns HTTP 400 context overflow once exceed
   assert.equal(t.faultsByKind['kv:context_overflow'], 1)
 })
 
-const capsCheck = (...args: string[]) =>
-  spawnSync(process.execPath, ['scripts/check-no-arbitrary-caps.ts', ...args], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  })
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// Fixture roots never contain the gate's base commit: an inherited KOVO_GATE_BASE_REF must not leak into the child.
+const { KOVO_GATE_BASE_REF: _inheritedGateBase, ...CLI_ENV } = process.env
+const capsCheck = (root: string, ...args: string[]) =>
+  spawnSync(
+    process.execPath,
+    [join(REPO_ROOT, 'scripts/check-no-arbitrary-caps.ts'), '--root', root, ...args],
+    { encoding: 'utf8', env: CLI_ENV, maxBuffer: 64 * 1024 * 1024 },
+  )
 
-test('arbitrary-caps render audit inventories blind spots while the default ratchet stays green', () => {
-  assert.equal(capsCheck().status, 0)
-  const audit = capsCheck('--audit-render-exemptions', '--json')
-  assert.equal(audit.status, 0, 'diagnostic mode never fails the default gate')
-  const report = JSON.parse(audit.stdout) as {
-    ratchetOk: boolean
-    hits: Array<{ rule: string; file: string; line: number }>
-  }
-  assert.equal(report.ratchetOk, true)
+test('arbitrary-caps render audit inventories blind spots while the default ratchet stays green', t => {
+  const baseline = loadBaseline(join(REPO_ROOT, DEFAULT_BASELINE_REL))
+  // One in-process scan: `ratchetOk` is the default ratchet verdict, `ok` the non-strict audit exit verdict.
+  const report = runRenderAudit(REPO_ROOT, baseline ?? EMPTY_BASELINE, false)
+  assert.equal(report.ratchetOk, true, 'default ratchet stays green')
+  assert.equal(report.ok, true, 'diagnostic mode never fails the default gate')
+  assert.ok(report.hits.length > 0, 'strict mode fails until C22-W1 cleans the render caps')
   const at = (file: string, rule: string): number[] =>
     report.hits.filter(h => h.file.endsWith(file) && h.rule === rule).map(h => h.line)
   // C22-W1 retired the fixed-window WorkingSetMemo render caps: the ContextCompactor is token-metered.
@@ -219,8 +231,18 @@ test('arbitrary-caps render audit inventories blind spots while the default ratc
     'live-adapters capacity clamp',
   )
   assert.equal(at('engine/app-knowledge-index.ts', 'EVASIVE-CAP-CONST').length, 0)
+  // Real-process CLI wiring over a tiny fixture root: a render blind spot fails `--strict-render` with exit 1.
+  const root = mkdtempSync(join(tmpdir(), 'kovo-render-audit-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const [rel, text] of [
+    ['src/server/engine/x.ts', 'export const ITEMS_PER_PAGE = 8\n'],
+    [DEFAULT_BASELINE_REL, JSON.stringify(EMPTY_BASELINE)],
+  ] as const) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    writeFileSync(join(root, rel), text)
+  }
   assert.equal(
-    capsCheck('--strict-render').status,
+    capsCheck(root, '--strict-render').status,
     1,
     'strict mode fails until C22-W1 cleans the render caps',
   )

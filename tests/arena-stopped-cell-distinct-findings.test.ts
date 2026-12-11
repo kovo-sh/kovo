@@ -33,6 +33,7 @@ function stopRuntime(
     allowedOrigins: [target],
     broker: { send: offline, factLogCount: () => 0 },
     kernel: {
+      postSourceLead: () => {}, // no durable run board in this harness
       prove: offline,
       listOracles: () => [],
       runProofScript: offline,
@@ -44,7 +45,7 @@ function stopRuntime(
   }
 }
 
-/** Stop a cell whose engine never settles with SIGTERM and return its stop-path result. */
+/** Stop a cell with SIGTERM (its engine unwinds on the stop) and return its stop-path result. */
 async function stopCell(t: test.TestContext, rt: ArenaStopRuntime) {
   const proc = new EventEmitter()
   const race = createArenaRaceStop(proc)
@@ -52,8 +53,8 @@ async function stopCell(t: test.TestContext, rt: ArenaStopRuntime) {
   const cell = race.cell(rt, { target, engineId: 'minimal' })
   t.after(() => cell.dispose())
   const engine = Promise.withResolvers<KovoEngineResult>()
-  // Settled after the test so the abandoned-run tracker drains.
-  t.after(() => engine.reject(new Error('fixture ended')))
+  // The engine unwinds on the cell stop (inside the registered flush grace), like the production engine.
+  cell.engineStop.signal.addEventListener('abort', () => engine.reject(new Error('aborted')))
   const stopped = cell.run(engine.promise)
   proc.emit('SIGTERM')
   return stopped

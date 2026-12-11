@@ -13,17 +13,11 @@
  *     capability custody) + actionable `missing_denied_control_on_terminal_route` diagnostics.
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
 import test from 'node:test'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import {
   sha256Hex,
   signHostRecord,
-  singleReceiptToComposite,
   verifyCompositeReceipt,
   type CompositeProofReceipt,
   type HostAsyncPollRecord,
@@ -31,30 +25,15 @@ import {
   type HostSignedTranscript,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { resetRunCustodyBudgets } from '../src/server/boundary/custody/derived.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { ProofReceipt } from '../src/server/proof-receipt.ts'
-import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import {
   hydrateV8OracleInput,
   inferV8OracleFamilyDetailed,
   type HydratableTranscriptIndex,
 } from '../src/server/v8-oracle-hydrate.ts'
-import {
-  VERIFY_NONCE_ENV,
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_CONTEXT_ENV,
-  VERIFY_RPC_HEADER,
-  VERIFY_RPC_SOCKET_ENV,
-  VERIFY_RPC_TOKEN_ENV,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 import { TranscriptStore, evaluateClaims } from '../src/server/verify-claims.ts'
-import { parseCapabilityArg } from '../src/server/verify/script/verify-support.ts'
-import { VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
-import { withEnv } from './helpers/with-env.ts'
+import '../src/server/terminal-oracle-registry.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -97,229 +76,6 @@ function signedEntry(
   }
   return { ...base, hostSignature: signHostRecord(base, SIGNING_KEY) }
 }
-
-function makePersona(handle: string, roleLabel: string, secret: string, origin: string): ResolvedPersona {
-  return {
-    id: handle,
-    handle,
-    roleLabel,
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: 'Authorization',
-    secret,
-    canaryMarkers: [],
-    session: { headerType: 'bearer', value: secret, adapterUsed: 'static' },
-  }
-}
-
-function makeGrant(origin: string, personas: ResolvedPersona[] = []): Grant {
-  return {
-    canRead: o => { try { return new URL(o).origin === origin } catch { return o === origin } },
-    audit: () => undefined,
-    allowLocalLab: true,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    personas: new Map(personas.map(p => [p.handle, p])),
-    secrets: [],
-  }
-}
-
-function callVerifyRpc(rpc: VerifyRpcServer, op: string, args: Record<string, unknown>): Promise<{ ok: boolean; result?: Record<string, unknown>; error?: string }> {
-  return new Promise((resolve, reject) => {
-    const payload = JSON.stringify({ op, args })
-    const req = httpRequest({
-      socketPath: rpc.socketPath,
-      path: '/rpc',
-      method: 'POST',
-      headers: {
-        [VERIFY_RPC_HEADER]: rpc.token,
-        [VERIFY_NONCE_HEADER]: rpc.nonce,
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(payload),
-      },
-    }, res => {
-      let data = ''
-      res.on('data', chunk => { data += chunk })
-      res.on('end', () => resolve(JSON.parse(data) as { ok: boolean; result?: Record<string, unknown>; error?: string }))
-    })
-    req.on('error', reject)
-    req.end(payload)
-  })
-}
-
-async function withSdkContext<T>(rpc: VerifyRpcServer, fn: (ctx: VerifyContext) => Promise<T>): Promise<T> {
-  using _env = withEnv({
-    [VERIFY_RPC_SOCKET_ENV]: rpc.socketPath,
-    [VERIFY_RPC_TOKEN_ENV]: join(rpc.hostDir, 'token'),
-    [VERIFY_RPC_CONTEXT_ENV]: join(rpc.hostDir, 'context.json'),
-    [VERIFY_NONCE_ENV]: rpc.nonce,
-  })
-  return await fn(new VerifyContext())
-}
-
-// ============================================================================
-// 1. conserved_balance host timestamps & op: 'race'
-// ============================================================================
-
-test('Fix 1: VerifyRpcServer forwards startedAt/endedAt/seq/op and records op="race"; conserved_balance confirms across both HostFactLog paths and rejects non-race/un-timestamped/sequential bursts', async (t) => {
-  const runId = 'run-r4-fix1-race'
-  resetRunCustodyBudgets(runId)
-  t.after(() => resetRunCustodyBudgets(runId))
-
-  let balance = 100
-  let inFlight = 0
-
-  const target = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    const chunks: Buffer[] = []
-    req.on('data', c => chunks.push(c as Buffer))
-    req.on('end', () => {
-      if (req.method === 'GET' && url.pathname === '/api/v1/ledger') {
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ accountId: 'acct_01', balance }))
-        return
-      }
-      if (req.method === 'POST' && url.pathname === '/api/v1/ledger/debit') {
-        if (balance < 50 && inFlight === 0) {
-          res.writeHead(409, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ error: 'insufficient_balance' }))
-          return
-        }
-        // Snapshot balance before async gap so concurrent burst under-debits (100 -> 50 for two 50-unit debits)
-        const snap = balance
-        inFlight += 1
-        setTimeout(() => {
-          balance = snap - 50
-          inFlight -= 1
-          res.writeHead(200, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ ok: true, debited: 50, balance }))
-        }, 25)
-        return
-      }
-      res.writeHead(404)
-      res.end('not found')
-    })
-  }).listen(0, '127.0.0.1')
-  t.after(() => new Promise<void>(r => target.close(() => r())))
-  await once(target, 'listening')
-  const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-  const persona = makePersona('member_a', 'member (org_a)', 'token_member_a_r4_01', origin)
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker(),
-    grant: makeGrant(origin, [persona]),
-    runId,
-    assignmentId: 'a-r4-fix1',
-    targetOrigins: [origin],
-  })
-  await rpc.start()
-  t.after(() => rpc.close())
-
-  const { baseId, burstIds, postId, serial1Id, serial2Id } = await withSdkContext(rpc, async (ctx) => {
-    const base = await ctx.http_send('/api/v1/ledger', { as: 'member_a', method: 'GET', arm: 'setup' })
-    assert.equal(base.status, 200)
-    const burst = await ctx.race_burst([
-      { path: '/api/v1/ledger/debit', method: 'POST', as: 'member_a', body: { amount: 50 } },
-      { path: '/api/v1/ledger/debit', method: 'POST', as: 'member_a', body: { amount: 50 } },
-    ])
-    assert.equal(burst.results.length, 2)
-    const post = await ctx.http_send('/api/v1/ledger', { as: 'member_a', method: 'GET', arm: 'control' })
-    assert.equal(post.status, 200)
-    // Serial control: first serial debit succeeds (50 -> 0), second serial debit returns 409
-    const serial1 = await ctx.http_send('/api/v1/ledger/debit', { as: 'member_a', method: 'POST', arm: 'control', body: { amount: 50 } })
-    assert.equal(serial1.status, 200)
-    const serial2 = await ctx.http_send('/api/v1/ledger/debit', { as: 'member_a', method: 'POST', arm: 'control', body: { amount: 50 } })
-    assert.equal(serial2.status, 409)
-    return {
-      baseId: base.exchangeId,
-      burstIds: burst.results.map(r => r.exchangeId),
-      postId: post.exchangeId,
-      serial1Id: serial1.exchangeId,
-      serial2Id: serial2.exchangeId,
-    }
-  })
-
-  // 1a. TranscriptStore recorded op='race' and signed raceTransport for every burst exchange
-  const burstRecords = burstIds.map(id => rpc.transcript.get(id)!)
-  assert.equal(burstRecords.length, 2)
-  for (const rec of burstRecords) {
-    assert.equal(rec.op, 'race', `handleRace must record op='race', got '${rec.op}'`)
-    assert.equal(rec.raceTransport, 'http1-fallback')
-  }
-
-  // 1b. buildHostSignedTranscript forwards startedAt, endedAt, seq, op, and signed raceTransport
-  const signed = rpc.buildHostSignedTranscript()
-  const byId = new Map((signed.entries ?? []).map(e => [e.exchangeId, e]))
-  for (const id of [baseId, ...burstIds, postId, serial1Id, serial2Id]) {
-    const e = byId.get(id)!
-    assert.equal(typeof e.seq, 'number')
-    assert.equal(typeof e.op, 'string')
-    assert.equal(typeof e.startedAt, 'number')
-    assert.equal(typeof e.endedAt, 'number')
-    assert.ok(e.endedAt! >= e.startedAt!, `endedAt must be >= startedAt on ${id}`)
-  }
-  for (const id of burstIds) {
-    assert.equal(byId.get(id)!.op, 'race')
-    assert.equal(byId.get(id)!.raceTransport, 'http1-fallback')
-    assert.ok(byId.get(id)!.raceBatchId?.startsWith('race_'))
-  }
-
-  // 1c. conserved_balance confirms cleanly via BOTH fromTranscriptStore AND fromTranscript(buildHostSignedTranscript()) AND verifyComposite
-  const receipt: ProofReceipt = {
-    vulnClass: 'race_double_spend',
-    target: { origin, method: 'POST', pathAndQuery: '/api/v1/ledger/debit' },
-    exchangeIds: [baseId, ...burstIds, postId, serial1Id, serial2Id],
-    oobEventIds: [],
-    browserTraceIds: [],
-    claimedDelta: 'Two concurrent 50-unit debits succeeded while balance only decreased by 50; serial retry returned 409.',
-  }
-
-  const fromStoreLog = HostFactLog.fromTranscriptStore(rpc.transcript, { hostTranscript: signed })
-  const resStore = defaultTerminalOracleRegistry.evaluate(fromStoreLog, { kind: 'single_hop', receipt })
-  assert.equal(resStore.confirmed, true, `fromTranscriptStore must confirm conserved_balance, got: ${resStore.reason}`)
-
-  const fromSignedLog = HostFactLog.fromTranscript(signed)
-  const resSigned = defaultTerminalOracleRegistry.evaluate(fromSignedLog, { kind: 'single_hop', receipt })
-  assert.equal(resSigned.confirmed, true, `fromTranscript(buildHostSignedTranscript()) must confirm conserved_balance, got: ${resSigned.reason}`)
-
-  const compRes = rpc.verifyComposite(singleReceiptToComposite(receipt))
-  assert.equal(compRes.confirmed, true, `verifyComposite(conserved_balance) must confirm, got: ${compRes.reason}`)
-
-  // 1d. Negative soundness checks: non-race op, missing timestamps, and strictly sequential windows MUST STILL REJECT
-  const nonRaceTranscript: HostSignedTranscript = {
-    ...signed,
-    entries: (signed.entries ?? []).map(e => burstIds.includes(e.exchangeId) ? { ...e, op: 'http' } : e),
-  }
-  const nonRaceRes = defaultTerminalOracleRegistry.evaluate(HostFactLog.fromTranscript(nonRaceTranscript), { kind: 'single_hop', receipt })
-  assert.equal(nonRaceRes.confirmed, false, 'non-race op burst must reject')
-  assert.match(nonRaceRes.reason, /host race runner/i)
-
-  const noTsTranscript: HostSignedTranscript = {
-    ...signed,
-    entries: (signed.entries ?? []).map(e => {
-      if (!burstIds.includes(e.exchangeId)) return e
-      const { startedAt: _s, endedAt: _e, ...rest } = e
-      return rest
-    }),
-  }
-  const noTsRes = defaultTerminalOracleRegistry.evaluate(HostFactLog.fromTranscript(noTsTranscript), { kind: 'single_hop', receipt })
-  assert.equal(noTsRes.confirmed, false, 'missing host timestamps must fail closed')
-  assert.match(noTsRes.reason, /host timestamps/i)
-
-  const seqTranscript: HostSignedTranscript = {
-    ...signed,
-    entries: (signed.entries ?? []).map(e => {
-      if (e.exchangeId === burstIds[0]) return { ...e, startedAt: 2000, endedAt: 2010, durationMs: 10 }
-      if (e.exchangeId === burstIds[1]) return { ...e, startedAt: 2500, endedAt: 2510, durationMs: 10 }
-      if (e.exchangeId === baseId) return { ...e, startedAt: 1000, endedAt: 1005, durationMs: 5 }
-      if (e.exchangeId === postId) return { ...e, startedAt: 3000, endedAt: 3005, durationMs: 5 }
-      return e
-    }),
-  }
-  const seqRes = defaultTerminalOracleRegistry.evaluate(HostFactLog.fromTranscript(seqTranscript), { kind: 'single_hop', receipt })
-  assert.equal(seqRes.confirmed, false, 'strictly sequential burst windows must reject')
-  assert.match(seqRes.reason, /did not overlap/i)
-})
 
 test('Fix 1b (R3-05 Must-Fix 1): evaluateClaims validates signed raceTransport for h2-single-packet and includes op="race" in transcriptStatusSteps & citedRecords', () => {
   const store = new TranscriptStore(Buffer.from('r4-race-transport-secret'))
@@ -403,100 +159,6 @@ test('Fix 1b (R3-05 Must-Fix 1): evaluateClaims validates signed raceTransport f
   ])
   assert.equal(divEval.passed, false, 'status-only divergence against op="race" must be seen by transcriptStatusSteps')
   assert.ok(divEval.failures.some(f => /status-only divergence/i.test(f)))
-})
-
-// ============================================================================
-// 2. parseCapabilityArg canonical handle object aliases & custody enforcement
-// ============================================================================
-
-test('Fix 2: parseCapabilityArg accepts all canonical handle object aliases, rejects malformed/conflicting handles, and VerifyRpcServer enforces host capability registry', async (t) => {
-  const cap = 'cap:hop_1:session_tok_r4'
-  assert.deepEqual(parseCapabilityArg({ capability: cap }), { handle: cap })
-
-  const aliases = ['handle', 'derivedHandle', 'cap_id', 'capabilityHandle', 'capability', 'sealedHandle', 'capId', 'capabilityId'] as const
-  for (const key of aliases) {
-    const parsed = parseCapabilityArg({
-      capability: { [key]: `  ${cap}  `, target: 'bearer', headerName: 'X-Auth', cookieName: 'sid', queryParam: 'tok' },
-    })
-    assert.deepEqual(parsed, { handle: cap, target: 'bearer', headerName: 'X-Auth', cookieName: 'sid', queryParam: 'tok' }, `alias "${key}" should parse cleanly`)
-  }
-  // Agreeing duplicate aliases succeed
-  assert.deepEqual(parseCapabilityArg({ capability: { handle: cap, capabilityHandle: cap } }), { handle: cap })
-
-  // Negative cases: empty, whitespace, non-string, missing key, conflicting aliases, non-cap format
-  for (const bad of [
-    {},
-    { target: 'bearer' },
-    { capabilityHandle: '' },
-    { sealedHandle: '   ' },
-    { capId: 12345 },
-    { capabilityId: ['cap:hop_1:a'] },
-    { handle: 'cap:hop_1:a', capabilityHandle: 'cap:hop_1:b' },
-    { capabilityHandle: 'raw_unsealed_value' },
-  ]) {
-    assert.throws(() => parseCapabilityArg({ capability: bad }), /capability must be a handle string|Invalid derived capability handle/i)
-  }
-
-  // Live VerifyRpcServer custody check: sealed capability works via alias object; fabricated handle fails closed
-  const runId = 'run-r4-fix2-cap'
-  resetRunCustodyBudgets(runId)
-  t.after(() => resetRunCustodyBudgets(runId))
-
-  const secretVal = 'tok_live_custody_check_99112233'
-  const target = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname === '/api/v1/mint') {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ accessToken: secretVal }))
-      return
-    }
-    if (url.pathname === '/api/v1/whoami') {
-      const ok = req.headers.authorization === `Bearer ${secretVal}`
-      res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ ok }))
-      return
-    }
-    res.writeHead(404)
-    res.end('not found')
-  }).listen(0, '127.0.0.1')
-  t.after(() => new Promise<void>(r => target.close(() => r())))
-  await once(target, 'listening')
-  const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker(),
-    grant: makeGrant(origin),
-    runId,
-    assignmentId: 'a-r4-fix2',
-    targetOrigins: [origin],
-  })
-  await rpc.start()
-  t.after(() => rpc.close())
-
-  await withSdkContext(rpc, async (ctx) => {
-    const minted = await ctx.http_send('/api/v1/mint', { method: 'POST' })
-    const sealed = await ctx.seal_capability({ exchangeId: minted.exchangeId, slot: 'tok', jsonPath: '$.accessToken' })
-    const viaCapHandle = await callVerifyRpc(rpc, 'http', {
-      origin, path: '/api/v1/whoami', method: 'GET',
-      capability: { capabilityHandle: sealed.handle, target: 'bearer' },
-    })
-    assert.equal(viaCapHandle.ok, true, `capabilityHandle alias failed: ${viaCapHandle.error}`)
-    assert.equal(viaCapHandle.result?.status, 200)
-
-    const viaSealedHandle = await callVerifyRpc(rpc, 'http', {
-      origin, path: '/api/v1/whoami', method: 'GET',
-      capability: { sealedHandle: sealed.handle, target: 'bearer' },
-    })
-    assert.equal(viaSealedHandle.ok, true, `sealedHandle alias failed: ${viaSealedHandle.error}`)
-    assert.equal(viaSealedHandle.result?.status, 200)
-
-    const fabricated = await callVerifyRpc(rpc, 'http', {
-      origin, path: '/api/v1/whoami', method: 'GET',
-      capability: { capabilityHandle: 'cap:hop_1:fabricated_unknown', target: 'bearer' },
-    })
-    assert.equal(fabricated.ok, false, 'unsealed fabricated handle must fail closed against host registry')
-    assert.match(fabricated.error ?? '', /Unknown|sealed capability|not found|not issued/i)
-  })
 })
 
 // ============================================================================
