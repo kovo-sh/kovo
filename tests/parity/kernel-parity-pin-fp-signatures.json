@@ -449,6 +449,7 @@
   ],
   "proof_receipt/conserved_balance:oracle_disagreement": [
     "bh32-conserved-balance-cross-query-readback-fp",
+    "bh63-conserved-balance-graphql-cross-wallet-readback-fp",
     "c13-fp-protocol-r305-race-throttled-serial-twin",
     "c13-fp-protocol-race-idempotent-serial-allowed",
     "c13-fp-protocol-race-no-barrier-overlap",
@@ -460,6 +461,11 @@
     "r305-bh32-invalid-percent-escape-readback-fp",
     "r305-bh32-leading-space-key-alias-readback-fp",
     "r305-bh32-plus-vs-pct20-space-value-readback-fp",
+    "r305-bh63-duplicate-variable-first-wins-readback-fp",
+    "r305-bh63-form-body-baseline-cross-wallet-readback-fp",
+    "r305-bh63-jsonrpc-bigint-serial-pre-readback-fp",
+    "r305-bh63-method-selected-post-readback-fp",
+    "r305-bh63-response-echo-unbound-readback-fp",
     "r305-lens04-conserved-balance-cross-origin-cited-fp",
     "r305-review-conserved-balance-off-origin-readbacks-fp"
   ],

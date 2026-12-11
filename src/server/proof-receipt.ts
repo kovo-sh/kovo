@@ -16,7 +16,7 @@ import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { z } from 'zod'
 import { rawExpressionEchoExplainsOutput } from './kernel/oracles/compute-expr.ts'
 import { isHttp2xx as is2xxStatus } from './kernel/fact-graph/predicates.ts'
-import { exactResourceKey as resourceOf } from './kernel/support/resource-identity.ts'
+import { exactReadKey, exactResourceKey as resourceOf } from './kernel/support/resource-identity.ts'
 import { requestPlaneParityGap } from './kernel/support/signed-url-exchange.ts'
 import {
   foldStatus,
@@ -3060,15 +3060,14 @@ function verifyConservedBalanceReceipt(
   }
   const postEntry = cited[postIdx]!
 
-  // C-5 / BH32: Baseline and post-burst readbacks MUST read the exact same resource (path + query) and actor.
-  const readKey = (s: ImpactStep) =>
-    `${resourceOf(s)} ${(s.actor.handle ?? '').trim().toLowerCase()}`
-  const readResource = readKey(baselineEntry.step)
-  if (readKey(postEntry.step) !== readResource) {
+  // C-5 / BH32 / BH63: every readback MUST share method, resource (path + query), actor and raw body bytes.
+  const readKey = (entry: ReceiptTranscriptEntry) => exactReadKey(entry, parseBodyFromCarrierText)
+  const readResource = readKey(baselineEntry)
+  if (readKey(postEntry) !== readResource) {
     return reject(
       receipt,
       rule,
-      'Baseline and post-burst readbacks must read the exact same resource (path + query) and actor (different wallets/resources cannot be compared).',
+      'Baseline and post-burst readbacks must read the exact same resource (path + query), method, request body and actor (different wallets/resources cannot be compared).',
     )
   }
 
@@ -3169,18 +3168,18 @@ function verifyConservedBalanceReceipt(
       )
     }
   }
-  if (serialPreEntry && readKey(serialPreEntry.step) !== readResource) {
+  if (serialPreEntry && readKey(serialPreEntry) !== readResource) {
     return reject(
       receipt,
       rule,
-      'Serial pre-readback must match the baseline readback resource (path + query) and actor.',
+      'Serial pre-readback must match the baseline readback resource (path + query), method, request body and actor.',
     )
   }
-  if (serialPostEntry && readKey(serialPostEntry.step) !== readResource) {
+  if (serialPostEntry && readKey(serialPostEntry) !== readResource) {
     return reject(
       receipt,
       rule,
-      'Serial post-readback must match the baseline readback resource (path + query) and actor.',
+      'Serial post-readback must match the baseline readback resource (path + query), method, request body and actor.',
     )
   }
 
