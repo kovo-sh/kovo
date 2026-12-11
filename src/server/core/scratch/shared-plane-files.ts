@@ -10,7 +10,17 @@
  * its private mount mode (`prepareRunSharedDir`), so only the worker uid / shared group can reach these files.
  */
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  constants,
+  copyFileSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname } from 'node:path'
 
 /** Host-created shared dirs: traversable by the container uid, writable only by the host. */
@@ -25,6 +35,25 @@ export function writeFileAtomic(path: string, data: string | Buffer, mode: numbe
     writeFileSync(tmp, data, { mode, flag: 'wx' })
     chmodSync(tmp, mode)
     renameSync(tmp, path)
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    throw err
+  }
+}
+
+/**
+ * Atomic kernel-side copy (`copyFileSync`: the bytes never pass through this process's heap) to a `wx` temp file,
+ * chmod-ed to `mode` umask-independently, then renamed over `dest`; readers never see a torn file. Returns the copied
+ * size so callers can assert it against their recorded provenance.
+ */
+export function copyFileAtomic(src: string, dest: string, mode: number): number {
+  const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    copyFileSync(src, tmp, constants.COPYFILE_EXCL)
+    chmodSync(tmp, mode)
+    const { size } = statSync(tmp)
+    renameSync(tmp, dest)
+    return size
   } catch (err) {
     rmSync(tmp, { force: true })
     throw err

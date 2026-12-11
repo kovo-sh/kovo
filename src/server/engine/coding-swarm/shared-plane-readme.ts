@@ -76,6 +76,14 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     oneLiner: "rg -n 'route|controller' repo-files.txt",
   },
   {
+    path: 'external-report[.<ext>]',
+    writer:
+      'operator --report runs only: a verbatim copy of an external report. Every entry is an UNVERIFIED hypothesis ' +
+      '(prove each claim with kovo-run --prove; never cite it as evidence); the run is not benchmark-eligible',
+    schema: "the external tool's own format (JSON / SARIF / markdown / text)",
+    oneLiner: 'wc -lc external-report*',
+  },
+  {
     path: 'kovo-sdk/{kovo.d.ts,recipes.md}',
     writer: 'plane preparation: exact kovo.* types + oracle recipes (also at /kovo-sdk)',
     schema: 'TypeScript declarations / markdown',

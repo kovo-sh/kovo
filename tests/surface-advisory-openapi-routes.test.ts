@@ -101,6 +101,7 @@ describe('advisory openapi-routes.jsonl', () => {
     const seamCounters: Record<string, number> = {}
     const surface = createSeamSurface({
       repoRoot: repo,
+      externalReport: null,
       listTemplates: () => [],
       rolePairs: () => [],
       bump: (name, delta = 1) => void (seamCounters[name] = (seamCounters[name] ?? 0) + delta),
