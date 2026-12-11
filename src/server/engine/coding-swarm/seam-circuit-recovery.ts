@@ -6,9 +6,11 @@
  *
  *   - transient: an ORIGIN-scoped `BrokerCircuitOpen` the broker raised with `wire: 'unsent'` (admission refused the
  *     exchange before its first dispatch; half-open after its exponential cooldown) or a timeout quarantine
- *     (`HostQuarantinedError`, refused before `send`). An open tripped by this exchange's own response / wire error,
- *     or raised on a later redirect / re-auth hop, is `wire: 'sent'`: the target may already have acted, so it
- *     propagates untouched (never a silent second write). A route-scoped open is that route's own 5xx circuit (never
+ *     (`HostQuarantinedError`, refused before `send`) of an origin that answered earlier in the run (`provenLive`). A
+ *     quarantined origin that never answered (a dead host / tarpit, e.g. an inherited Phase-0 dead-host verdict) is no
+ *     restart: it fails fast with zero network, never re-dialled after its cooldown. An open tripped by this
+ *     exchange's own response / wire error, or raised on a later redirect / re-auth hop, is `wire: 'sent'`: the
+ *     target may already have acted, so it propagates untouched (never a silent second write). A route-scoped open is that route's own 5xx circuit (never
  *     an origin restart) and a throttle is the prove host's own pacing: both propagate untouched too.
  *   - socket loss (`socketLossOf`: the raw transport `code`, never message text): only a connect refusal
  *     (`unconnected`: zero bytes left) is re-admitted, and only for a single-hop request ({@link ResendScope}). A
@@ -82,7 +84,7 @@ export function resendScopeOf(followRedirects: boolean): ResendScope {
 /** A pre-wire origin outage the breaker half-opens on its own: worth waiting out. */
 export function isTransientOriginOpen(err: unknown): boolean {
   if (err instanceof BrokerThrottled) return false
-  if (err instanceof HostQuarantinedError) return true
+  if (err instanceof HostQuarantinedError) return err.provenLive
   return err instanceof BrokerCircuitOpen && err.scope === 'origin' && err.wire === 'unsent'
 }
 
