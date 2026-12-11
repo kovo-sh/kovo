@@ -9,10 +9,8 @@ import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   confirmedCategoryFamily,
-  openChainHoldForRun,
   structuredCoverageKey,
 } from '../src/server/orchestration/assignments/exec-dispatch.ts'
-import type { Run, Store } from '../src/server/store.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 
@@ -43,45 +41,6 @@ describe('confirmedCategoryFamily maps via the canonical taxonomy', () => {
       structuredCoverageKey({ ...base, vulnClass: 'idor' }),
       structuredCoverageKey({ ...base, vulnClass: 'sqli' }),
     )
-  })
-})
-
-describe('open-chain stop hold ignores unconverted code-audit suspects', () => {
-  const run = {
-    id: 'run_hold',
-    goalRevision: 1,
-    createdAt: Date.now(),
-    spentUsd: 0,
-    budgetUsd: 10,
-    spentRequests: 0,
-    budgetRequests: 100,
-  } as unknown as Run
-  const suspectFact = {
-    id: 'fact_s1',
-    kind: 'code_audit_suspect',
-    summary: 'Missing owner check on /api/items/:id',
-    tainted: false,
-    createdAt: 1,
-    data: {
-      subkind: 'code_audit_suspect',
-      file: 'svc/a.ts',
-      line: 3,
-      routeOrAction: 'GET /api/items/:id',
-    },
-  }
-  const storeWith = (steps: unknown[]) =>
-    ({
-      listFacts: (_runId: string, opts: { kind?: string }) =>
-        opts.kind === 'code_audit_suspect' ? [suspectFact] : [],
-      listChainSteps: () => steps,
-      capabilityLedger: () => ({ listCausalEdges: () => [], getCapability: () => null }),
-    }) as unknown as Store
-
-  test('an open suspect with no converted step releases the queue', () => {
-    assert.deepEqual(openChainHoldForRun(storeWith([]), run, { maxDurationMs: 600_000 }), {
-      hold: false,
-      reason: 'no_open_work',
-    })
   })
 })
 

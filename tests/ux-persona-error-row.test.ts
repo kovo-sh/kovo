@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import test from 'node:test'
-import ts from 'typescript'
-import type { PersonaTestState } from '../src/components/project/types.ts'
+import { formatPersonaTestStatusLabel } from '../src/components/project/persona-test-status.ts'
+import type { PersonaAuthTestOutcome } from '../src/domain.ts'
 import {
   createProjectPersona,
   listProjectPersonas,
@@ -22,62 +22,34 @@ function readSrc(relPath: string): string {
   return readFileSync(join(REPO_ROOT, relPath), 'utf8')
 }
 
-function evalExportedFunctions<T extends Record<string, unknown>>(relPath: string, fnNames: string[]): T {
-  const src = readSrc(relPath)
-  const sf = ts.createSourceFile(relPath, src, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
-  const snippets: string[] = []
-  for (const fnName of fnNames) {
-    const decl = sf.statements.find(
-      (stmt): stmt is ts.FunctionDeclaration => ts.isFunctionDeclaration(stmt) && stmt.name?.text === fnName,
-    )
-    assert.ok(decl, `Expected export function ${fnName} in ${relPath}`)
-    snippets.push(src.slice(decl.getStart(sf), decl.end).replace(/^export\s+/, ''))
+test('persona test pill labels come from the typed server outcome, never the message text', () => {
+  const expected = {
+    ok: 'Verified',
+    inconclusive: 'Inconclusive',
+    expired: 'Session expired',
+    blocked: 'Blocked',
+    rejected: 'Auth rejected',
+    failed: 'Check failed',
+  } satisfies Record<PersonaAuthTestOutcome, string>
+  for (const [outcome, label] of Object.entries(expected) as [PersonaAuthTestOutcome, string][]) {
+    assert.equal(formatPersonaTestStatusLabel({ status: outcome === 'ok' ? 'ok' : 'warn', outcome, message: 'x' }), label)
   }
-  const js = ts.transpileModule(snippets.join('\n\n'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText
-  return new Function(`${js}\nreturn { ${fnNames.join(', ')} };`)() as T
-}
 
-test('classifyPersonaTestError & formatPersonaTestStatusLabel produce crisp 2-word pills for failures', () => {
-  const { classifyPersonaTestError, formatPersonaTestStatusLabel } = evalExportedFunctions<{
-    classifyPersonaTestError: (message: string) => string
-    formatPersonaTestStatusLabel: (t: PersonaTestState) => string
-  }>('src/components/project/ProjectPersonasTab.tsx', [
-    'classifyPersonaTestError',
-    'formatPersonaTestStatusLabel',
-  ])
-
+  // Former regex mislabels: the message wording no longer decides the pill.
   assert.equal(
-    classifyPersonaTestError('Authentication aborted: Multi-factor authentication (MFA / second factor) is required for user@example.com.'),
-    'MFA required',
+    formatPersonaTestStatusLabel({ status: 'warn', outcome: 'expired', message: 'HTTP 403 (12ms) · Session expired (HTTP 403)' }),
+    'Session expired',
   )
-  assert.equal(
-    classifyPersonaTestError('Authentication aborted: CAPTCHA / Cloudflare Turnstile challenge detected on https://app.example.com.'),
-    'CAPTCHA blocked',
-  )
-  assert.equal(classifyPersonaTestError('Request timed out after 15000ms'), 'Timed out')
-  assert.equal(classifyPersonaTestError('HTTP 403 Forbidden from target'), 'Blocked')
-  assert.equal(classifyPersonaTestError('HTTP 401 (95ms) · Invalid email or password'), 'Invalid login')
-  assert.equal(classifyPersonaTestError('fetch failed: ECONNREFUSED 127.0.0.1:3000'), 'Network error')
-  assert.equal(classifyPersonaTestError('HTTP 502 Bad Gateway'), 'Server error')
-  assert.equal(classifyPersonaTestError('Unexpected sign-in failure'), 'Auth failed')
-
   assert.equal(
     formatPersonaTestStatusLabel({
-      status: 'error',
-      message: 'Authentication aborted: Multi-factor authentication (MFA / second factor) is required for a@b.com.',
+      status: 'warn',
+      outcome: 'inconclusive',
+      message: 'HTTP 200 (9ms) · Session verification inconclusive (server_error)',
     }),
-    'MFA required',
+    'Inconclusive',
   )
-  assert.equal(
-    formatPersonaTestStatusLabel({ status: 'warn', message: 'HTTP 401 (42ms) · Unauthorized' }),
-    'Invalid login',
-  )
-  assert.equal(
-    formatPersonaTestStatusLabel({ status: 'ok', message: 'HTTP 200 (88ms) · imported (auto-refresh 35s)' }),
-    'HTTP 200 (88ms) · imported (auto-refresh 35s)',
-  )
+  assert.equal(formatPersonaTestStatusLabel({ status: 'error', message: 'Authentication aborted: MFA required' }), 'Sign-in failed')
+  assert.equal(formatPersonaTestStatusLabel({ status: 'testing', message: 'Checking access…' }), 'Checking access…')
 })
 
 test('ProjectPersonasTab renders full-width inline error callout with Edit account, Retry, Copy, and dismiss controls', () => {

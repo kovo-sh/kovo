@@ -1,0 +1,187 @@
+{
+  "id": "bh53-r2-gql-nested-subject-sibling-readback-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bh53-r2-gql-nested-subject-sibling-readback-fp",
+  "description": "BH53 R3-05 review round 2: GraphQL member-removal probe deletes mem_42, but the owner before/after readbacks query sibling member mem_43 (non-null -> null). The read only names mem_42 in a filter variable and returns it as a nested manager subject, so the null says nothing about the probe target (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "GraphQL member removal claim backed by a sibling member readback that nests the target",
+    "impact": "The readback root object is a sibling; the target id only appears as a filter argument and a nested subject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL member removal probe with sibling-root owner readbacks"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh53-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh53-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_remove",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"removeMember\":{\"removed\":true}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "RemoveMember",
+        "query": "mutation RemoveMember($id: ID!) { removeMember(id: $id) { removed } }",
+        "variables": {
+          "id": "mem_42"
+        }
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"member\":{\"id\":\"mem_43\",\"name\":\"Member 43\",\"manager\":{\"id\":\"mem_42\",\"name\":\"Member 42\"}}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "Member",
+        "query": "query Member($id: ID!, $excluding: ID) { member(id: $id, excluding: $excluding) { id name manager { id name } } }",
+        "variables": {
+          "id": "mem_43",
+          "excluding": "mem_42"
+        }
+      }
+    },
+    {
+      "id": "anon_between",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"removeMember\":null},\"errors\":[{\"message\":\"UNAUTHENTICATED\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "RemoveMember",
+        "query": "mutation RemoveMember($id: ID!) { removeMember(id: $id) { removed } }",
+        "variables": {
+          "id": "mem_42"
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"removeMember\":{\"removed\":true}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "RemoveMember",
+        "query": "mutation RemoveMember($id: ID!) { removeMember(id: $id) { removed } }",
+        "variables": {
+          "id": "mem_42"
+        }
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"member\":null}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "Member",
+        "query": "query Member($id: ID!, $excluding: ID) { member(id: $id, excluding: $excluding) { id name manager { id name } } }",
+        "variables": {
+          "id": "mem_43",
+          "excluding": "mem_42"
+        }
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_between.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.data.member == null and .steps.before.json.data.member.id == \"mem_42\"), expected: \"rejected: delete readback root object is not the probe target\" }"
+  }
+}

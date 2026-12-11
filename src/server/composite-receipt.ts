@@ -20,6 +20,7 @@ import {
   inferV8OracleFamilyFromInput,
   isCleanDeniedExactTextTerminalControl,
   isDynamicResourceIdSegment,
+  isBoundModeAReplay,
   isHighEntropyBindingToken,
   matchesBoundTerminalControl,
   matchesNormalizedCtrlPath,
@@ -147,12 +148,6 @@ import {
   type TerminalContractKind,
 } from './v8-oracle-hydrate.ts'
 export { TERMINAL_CLASS_CONTRACT, type TerminalContractKind }
-import type {
-  CompiledVerifyFixPredicate,
-  PolicyJudgeDecision,
-  PolicyJudgeOptions,
-  PolicyJudgeVerdict,
-} from './policy-judge.ts'
 
 type StrOpt = string | null
 type StrMaybe = string | null | undefined
@@ -402,7 +397,6 @@ export interface CompositeVerifyOptions {
   personaRoleLabels?: StrMap
   accountAliases?: StrMap
   tenantAliases?: StrMap
-  policyJudge?: PolicyJudgeOptions
   autoDagAugmenter?: (
     r: CompositeProofReceipt,
     fl: HostFactLog,
@@ -450,9 +444,6 @@ export interface CompositeReceiptVerification {
   terminalOrigin?: StrOpt
   terminalVerification?: ReceiptVerification
   evidence?: AnyRec
-  verdict?: PolicyJudgeVerdict
-  policyJudgeDecision?: PolicyJudgeDecision
-  compiledPredicate?: CompiledVerifyFixPredicate
 }
 export const resolveTranscriptReplayMode = (
   v: Pick<CompositeReceiptVerification, 'replayMode' | 'failedStage'> | null | undefined,
@@ -2526,9 +2517,11 @@ function verifyReplayMode(c: ReceiptCtx): ReplayGate {
   if (!c.ti.modeAFailureExchangeId)
     return no('Mode B requires terminalImpact.modeAFailureExchangeId.')
   const failEx = c.exOf(c.ti.modeAFailureExchangeId)!,
-    st = failEx.step.status
-  if (failEx.replayAttempt !== 'mode_a' && failEx.cleanSession !== true)
-    return no('modeAFailureExchangeId was not a clean-session Mode-A replay.')
+    st = failEx.step.status,
+    termProbes = c.termHop.exchangeIds.map(c.exOf).filter(e => e!.step.arm === 'probe') as Ex[],
+    modeBAnchor = termProbes[0] ?? c.exOf(c.ti.terminalExchangeId ?? c.termHop.exchangeIds[0] ?? '')
+  if (!isBoundModeAReplay(failEx, [modeBAnchor, ...termProbes], c.sameCred))
+    return no('modeAFailureExchangeId: not a bound clean Mode-A replay.')
   if (
     !(
       st === 409 ||
@@ -2543,9 +2536,6 @@ function verifyReplayMode(c: ReceiptCtx): ReplayGate {
   if (!c.preIds.length)
     return no('Mode B requires a pre-chain denied control on the terminal target.')
   if (!c.rbIds.length) return no('Mode B requires a post-chain readback proving persisted impact.')
-  const termProbes = c.termHop.exchangeIds
-    .map(id => c.exOf(id)!)
-    .filter(e => e.step.arm === 'probe')
   const probeTs = termProbes.flatMap(e => (isFiniteTs(e.timestampMs) ? [e.timestampMs] : []))
   const refTs = probeTs.length ? Math.min(...probeTs) : null,
     termFam = routeFamily(c.termHop.target.pathAndQuery ?? ''),
@@ -2581,8 +2571,6 @@ function verifyReplayMode(c: ReceiptCtx): ReplayGate {
     )
   })
   if (!hasPre) return no('Mode B requires a pre-chain 401/403 control on the terminal target.')
-  const modeBAnchor =
-    termProbes[0] ?? c.exOf(c.ti.terminalExchangeId ?? c.termHop.exchangeIds[0] ?? '')
   const hasRead = c.rbIds.some(id => {
     const e = preSet.has(id) ? undefined : c.exOf(id)
     if (

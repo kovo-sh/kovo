@@ -22,11 +22,6 @@ export abstract class ExecutionContract {
   protected abstract readonly coordinator: Execution['coordinator']
   protected abstract readonly threatModeling: Execution['threatModeling']
   protected abstract readonly plannerTasks: Execution['plannerTasks']
-  protected abstract readonly dryStreakObserved: Execution['dryStreakObserved']
-  protected abstract readonly deferredAuditSuspects: Execution['deferredAuditSuspects']
-  protected abstract readonly dispatchFunnels: Execution['dispatchFunnels']
-  protected abstract readonly strandedReadyEvents: Execution['strandedReadyEvents']
-  protected abstract readonly reinvestigationGuards: Execution['reinvestigationGuards']
   protected abstract readonly circuitNotified: Execution['circuitNotified']
   protected abstract readonly runAuthStarted: Execution['runAuthStarted']
   protected abstract readonly runAuthInFlight: Execution['runAuthInFlight']
@@ -107,7 +102,4 @@ export abstract class ExecutionContract {
   protected abstract recordAssignmentMetrics(
     ...args: Parameters<Execution['recordAssignmentMetrics']>
   ): ReturnType<Execution['recordAssignmentMetrics']>
-  protected abstract recordDispatchFunnelSummary(
-    ...args: Parameters<Execution['recordDispatchFunnelSummary']>
-  ): ReturnType<Execution['recordDispatchFunnelSummary']>
 }

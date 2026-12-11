@@ -58,6 +58,8 @@ export const boardSystemHandles = [
   'broker',
   'canary',
 ] as const
+/** Handles no specialist may claim: system actors plus the `system` author and `@all` broadcast handles. */
+export const boardReservedHandles: readonly string[] = [...boardSystemHandles, 'system', 'all']
 
 export const specialistHandleByProfile: Record<SpecialistProfile, string> = {
   'bola-bfla-specialist': 'bola',

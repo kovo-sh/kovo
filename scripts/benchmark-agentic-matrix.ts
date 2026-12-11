@@ -635,7 +635,14 @@ export function cellChildArgs(cell: MatrixCell, args: MatrixArgs): string[] {
     // The matrix writes the authoritative per-run ledger rows from collected cells; a child row is a double write.
     '--no-ledger',
   ]
-  if (cell.seedSet === 'held-out') childArgs.push('--held-out')
+  if (cell.seedSet === 'held-out') {
+    // The child records exposure through the same helper: same registry, same HMAC domain (no-op once recorded here).
+    childArgs.push('--held-out', '--exposed-seeds', args.exposedSeedsPath ?? EXPOSED_SEEDS_PATH)
+    if (args.heldoutDraw?.domain === 'smoke') {
+      // Bounds let the child re-derive (and so verify) the smoke claim instead of trusting it.
+      childArgs.push('--heldout-smoke-draw', `${args.heldoutDraw.startIndex}:${args.heldoutDraw.endIndex}`)
+    }
+  }
   if (args.noLlm) {
     childArgs.push('--no-llm')
   } else if (dataDir) {

@@ -1,6 +1,6 @@
 /**
  * R2-04: Canonical shared retest-health assessor for the remaining retest engines
- * (compiled verify-fix predicate, patch-retest kernel, and agent-script proof engine).
+ * (the patch-retest kernel).
  *
  * Truthfulness invariant:
  *   - `'claim_not_reproduced'` is the ONLY non-reproduction failure reason eligible to map
@@ -12,15 +12,6 @@
  */
 import { semanticHttpStatus } from './protocol/investigator-status.ts'
 import { decodeProtocolResponse, type ProtocolRequestInput, type ProtocolTransport } from './protocol/operation-ir.ts'
-import type { ScriptProofExchange } from './proof-receipt.ts'
-import { resolveRetestClassBoundary } from './retest-class-boundary.ts'
-import {
-  isCompositeRejectedOracleCode,
-  isPositiveRemediationOracleCode,
-  isTypedOracleRemediationCode,
-  isUnbuildableReceiptOracleCode,
-  type OracleFailureCode,
-} from './retry-governor.ts'
 
 export type RetestFailureReason =
   | 'claim_not_reproduced'
@@ -130,11 +121,9 @@ const RETEST_ARM_OUTCOMES = [
 ] as const
 export type RetestArmOutcome = (typeof RETEST_ARM_OUTCOMES)[number]
 
-/** Outcomes that are a definitive refusal of the request (auth-class ones are session drift on an authenticated arm). */
-const DENIAL_OUTCOMES: ReadonlySet<RetestArmOutcome> = new Set(['unauthenticated', 'auth_redirect', 'forbidden', 'not_found'])
+/** Auth-class refusals: session drift when observed on an authenticated arm. */
 const UNAUTH_OUTCOMES: ReadonlySet<RetestArmOutcome> = new Set(['unauthenticated', 'auth_redirect'])
 
-export function isDeniedRetestOutcome(outcome: RetestArmOutcome): boolean { return DENIAL_OUTCOMES.has(outcome) }
 export function isUnauthenticatedRetestOutcome(outcome: RetestArmOutcome): boolean { return UNAUTH_OUTCOMES.has(outcome) }
 /** Outcomes a deleted / already-consumed target produces exactly like a fix (unlike a typed 401/403/auth-redirect refusal). */
 const TARGET_GONE_OUTCOMES: ReadonlySet<RetestArmOutcome> = new Set(['not_found', 'conflict', 'invalid'])
@@ -153,25 +142,6 @@ export function retestOutcomeFromStatus(status: number | null): RetestArmOutcome
   if (status === 400 || status === 422) return 'invalid'
   if (status === 409) return 'conflict'
   return 'client_error'
-}
-
-/** Canonical status-code encoding of patched outcomes (persisted predicate vocabulary). */
-const OUTCOME_STATUS_CODES: Readonly<Partial<Record<RetestArmOutcome, readonly number[]>>> = {
-  unauthenticated: [401], forbidden: [403], not_found: [404], invalid: [400, 422], conflict: [409],
-}
-export function encodeRetestOutcomesAsStatuses(outcomes: readonly RetestArmOutcome[]): number[] {
-  return [...new Set(outcomes.flatMap(o => OUTCOME_STATUS_CODES[o] ?? []))].sort((a, b) => a - b)
-}
-/** Decode a persisted status vocabulary into the outcome set it denotes (`401` also admits a login `auth_redirect`). */
-export function decodeRetestStatusesAsOutcomes(statuses: readonly number[]): ReadonlySet<RetestArmOutcome> {
-  const out = new Set<RetestArmOutcome>()
-  for (const st of statuses) {
-    const o = retestOutcomeFromStatus(st)
-    if (o === 'served' || o === 'redirect') continue
-    out.add(o)
-    if (o === 'unauthenticated') out.add('auth_redirect')
-  }
-  return out
 }
 
 export interface RetestExchangeInput {
@@ -460,185 +430,4 @@ export function assessRetestHealth(
   }
 
   return { healthy: true, code: 'healthy', failureReason: 'claim_not_reproduced', reason: null }
-}
-
-/**
- * Entitled-control view for adapters whose control arms are untyped (any served control arm is the entitled one).
- * Without one the entitlement stays unknown: a typed refusal can still be `fixed`, a target-gone-shaped probe cannot.
- */
-function entitledControlOf(
-  controlArms: readonly RetestArmObservation[],
-): Pick<RetestBaselineInput, 'entitledControlPresent' | 'entitledControlOutcome'> {
-  const served = controlArms.some(arm => retestArmOutcome(arm) === 'served')
-  return served ? { entitledControlPresent: true, entitledControlOutcome: 'served' } : {}
-}
-
-function isReadOnlyMethod(method: string | undefined): boolean {
-  const m = (method ?? 'GET').toUpperCase()
-  return m === 'GET' || m === 'HEAD'
-}
-
-/**
- * Build canonical `(baseline, probeArms, session)` inputs for `assessRetestHealth` from an
- * agent-script retest run.
- */
-export function buildAgentScriptRetestInputs(input: {
-  confirmed: boolean
-  verdictReason: string
-  verdictDetail?: string | null
-  attempts: readonly { exitCode: number; signaturesValid: boolean; nonceMismatch: boolean; oraclePassed: boolean }[]
-  exchanges: readonly ScriptProofExchange[]
-  compositeRejectedStage?: string | null
-  vulnClass?: string | null
-}): { baseline: RetestBaselineInput; probeArms: RetestProbeArmsInput; session: RetestSessionInput } {
-  const setupArms: RetestArmObservation[] = []
-  const controlArms: RetestArmObservation[] = []
-  const probeArmsList: RetestArmObservation[] = []
-
-  for (const ex of input.exchanges) {
-    const role = ex.sessionRole ?? null
-    const arm = observeRetestArm({
-      role: role ?? ex.exchangeId,
-      authenticated: Boolean(ex.personaHandle && ex.personaHandle.trim()),
-      allowDenied: role === 'control',
-      method: ex.method,
-    }, {
-      status: ex.status ?? null, method: ex.method, pathAndQuery: ex.pathAndQuery, requestBody: ex.requestBody ?? null,
-      requestHeaders: ex.requestHeaders ?? null, responseHeaders: ex.responseHeaders ?? null, body: ex.body ?? null,
-    })
-    if (role === 'setup') setupArms.push(arm)
-    else if (role === 'control') controlArms.push(arm)
-    else if (role === 'probe') probeArmsList.push(arm)
-  }
-
-  const sessionIntegrityBroken = input.attempts.length === 0
-    || input.attempts.some(att => att.nonceMismatch || !att.signaturesValid)
-  const executionBroken = input.attempts.some(att => att.exitCode !== 0)
-
-  const receiptUnbuildable = input.verdictReason === 'receipt_unbuildable'
-    || input.verdictReason === 'claims_missing'
-  const compositeRejectedStage = input.verdictReason === 'composite_stage_rejected'
-    ? (input.compositeRejectedStage ?? 'unknown')
-    : input.compositeRejectedStage ?? null
-  const sessionDrifted = input.verdictReason === 'session_drifted'
-    || input.verdictReason === 'nonce_mismatch'
-    || input.verdictReason === 'nonce_reuse'
-    || sessionIntegrityBroken
-  const typedProbeUnhealthy = input.verdictReason === 'probe_unhealthy'
-  const typedBaselineUnhealthy = input.verdictReason === 'baseline_unhealthy'
-
-  const nonRemediationReason = !receiptUnbuildable
-    && !compositeRejectedStage
-    && !sessionDrifted
-    && !typedProbeUnhealthy
-    && !typedBaselineUnhealthy
-    && input.verdictReason !== 'claim_not_reproduced'
-
-  // Canonical taxonomy lookup (never regex over the raw label). An unresolved class fails closed: it still reaches
-  // the target-gone gate, so a 404/409/400 probe without a served entitled control can never certify a fix.
-  const classBoundary = resolveRetestClassBoundary(input.vulnClass)
-  const isAuthBoundary = classBoundary === 'auth_boundary'
-  const isAccessRead = classBoundary === 'access_read'
-    && probeArmsList.length > 0
-    && probeArmsList.every(arm => isReadOnlyMethod(arm.method))
-
-  return {
-    baseline: {
-      setupArms,
-      controlArms,
-      requireControlArm: true,
-      missingControlReason: 'Agent-script retest executed no control arm to prove baseline health.',
-      accessBoundary: isAccessRead || classBoundary === 'unresolved',
-      ...entitledControlOf(controlArms),
-    },
-    probeArms: {
-      arms: probeArmsList,
-      requireProbeArm: true,
-      missingProbeReason: 'Agent-script retest executed no probe arm.',
-      allowRedirect: classBoundary === 'redirect',
-      requireDefinitiveDenial: isAccessRead || (isAuthBoundary && probeArmsList.length > 0),
-      disallowNotFoundDenial: isAuthBoundary,
-    },
-    session: {
-      confirmed: input.confirmed,
-      failureReason: receiptUnbuildable
-        ? 'receipt_unbuildable'
-        : compositeRejectedStage
-          ? 'composite_stage_rejected'
-          : sessionDrifted
-            ? 'session_drifted'
-            : typedProbeUnhealthy
-              ? 'probe_unhealthy'
-              : (typedBaselineUnhealthy || nonRemediationReason)
-                ? 'baseline_unhealthy'
-                : 'claim_not_reproduced',
-      failureDetail: input.verdictDetail ?? null,
-      receiptUnbuildable,
-      compositeRejectedStage,
-      sessionDrifted,
-      harnessFailed: executionBroken || nonRemediationReason,
-      harnessCode: 'recipe_error',
-    },
-  }
-}
-
-/**
- * R3-14 fail-closed classifier for non-confirming `agent-script-proof` oracle failures.
- *
- * Emits `'claim_not_reproduced'` ONLY when composite/session/receipt checks pass, the host
- * receipt oracle emitted a positive remediation `OracleFailureCode`, AND canonical
- * `assessRetestHealth(...)` confirms healthy control + definitive probe execution.
- * Any missing, unknown, structural, or unhealthy failure fails closed to a typed inconclusive
- * reason (`'receipt_unbuildable'`, `'session_drifted'`, `'composite_stage_rejected'`,
- * `'baseline_unhealthy'`, or `'probe_unhealthy'`) — NEVER fail-open `'claim_not_reproduced'`.
- */
-export function classifyAgentScriptOracleFailure(input: {
-  hasCompositeFailure: boolean
-  drifted: boolean
-  hasCaptureWithClaims: boolean
-  receiptBuilt: boolean
-  verdictReason?: string | null
-  oracleFailureCode?: OracleFailureCode | null
-  rejectedByReceipt?: boolean
-  verdictDetail?: string | null
-  attempts: readonly { exitCode: number; signaturesValid: boolean; nonceMismatch: boolean; oraclePassed: boolean }[]
-  exchanges: readonly ScriptProofExchange[]
-  vulnClass?: string | null
-}): RetestFailureReason {
-  if (input.hasCompositeFailure || isCompositeRejectedOracleCode(input.oracleFailureCode)) {
-    return 'composite_stage_rejected'
-  }
-  if (input.drifted) return 'session_drifted'
-  if (
-    !input.hasCaptureWithClaims
-    || !input.receiptBuilt
-    || input.verdictReason === 'claims_missing'
-    || input.verdictReason === 'receipt_unbuildable'
-    || isUnbuildableReceiptOracleCode(input.oracleFailureCode)
-  ) {
-    return 'receipt_unbuildable'
-  }
-  const hasPositiveRemediation = isPositiveRemediationOracleCode(input.oracleFailureCode)
-  const candidateInputs = buildAgentScriptRetestInputs({
-    confirmed: false,
-    verdictReason: hasPositiveRemediation
-      ? 'claim_not_reproduced'
-      : (input.verdictReason === 'probe_unhealthy' || input.verdictReason === 'baseline_unhealthy')
-        ? input.verdictReason
-        : 'claim_not_reproduced',
-    verdictDetail: input.verdictDetail ?? null,
-    attempts: input.attempts,
-    exchanges: input.exchanges,
-    vulnClass: input.vulnClass ?? null,
-  })
-  const assessment = assessRetestHealth(
-    candidateInputs.baseline,
-    candidateInputs.probeArms,
-    candidateInputs.session,
-  )
-  if (!assessment.healthy) return assessment.failureReason
-  if (!hasPositiveRemediation) {
-    return input.rejectedByReceipt ? 'receipt_unbuildable' : 'probe_unhealthy'
-  }
-  return 'claim_not_reproduced'
 }

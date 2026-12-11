@@ -41,18 +41,61 @@ const ORIGIN_OUTAGE_REASON_CODES: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * Wire phase of a socket loss, keyed by the structural `code` the node / undici transport raised (never message
+ * text): `unconnected` = the connect was refused, so zero bytes of the exchange reached the target; `mid_flight` =
+ * the connection dropped (reset, broken pipe, socket closed) after the request may already have been written. Both
+ * are transport-indeterminate (a target restart cut the exchange), never a target answer the kernel could judge.
+ */
+export type SocketLossPhase = 'unconnected' | 'mid_flight'
+
+const SOCKET_LOSS_PHASE: ReadonlyMap<string, SocketLossPhase> = new Map([
+  ['ECONNREFUSED', 'unconnected'],
+  ['ECONNRESET', 'mid_flight'],
+  ['EPIPE', 'mid_flight'],
+  ['UND_ERR_SOCKET', 'mid_flight'],
+])
+
+/** Socket-loss phase of a transport `code` (`ws_` prefix = the same over `kovo.ws`), else `null`. */
+export function socketLossPhaseOf(code: string): SocketLossPhase | null {
+  return SOCKET_LOSS_PHASE.get(code.startsWith('ws_') ? code.slice(3) : code) ?? null
+}
+
+/**
+ * The error's own non-empty string `code`, else the first one on its `cause` chain (cycle-guarded): `fetch`'s
+ * `TypeError('fetch failed', { cause })` carries the socket code on its cause. `null` when none carries one.
+ */
+export function errorCodeOf(err: unknown): string | null {
+  const seen = new Set<unknown>()
+  for (let cur: unknown = err; cur !== null && typeof cur === 'object' && !seen.has(cur);) {
+    const { code, cause } = cur as { code?: unknown; cause?: unknown }
+    if (typeof code === 'string' && code.length > 0) return code
+    seen.add(cur)
+    cur = cause
+  }
+  return null
+}
+
+/** Socket-loss phase of a raw transport error (its own or its cause chain's `code`), else `null`. */
+export function socketLossOf(err: unknown): SocketLossPhase | null {
+  const code = errorCodeOf(err)
+  return code === null ? null : socketLossPhaseOf(code)
+}
+
+/**
  * A verdict no kernel round produced — a `dryRun` contract checklist (`PROVE_DRY_RUN_STAGE`: `dry_run_ready` /
- * `dry_run_contract_gaps`), a preflight refusal, or a round cut short by an origin outage (a transient target restart
- * the seam's recovery wait did not outlast) — is never an obligation attempt: settling one would count an `attempts`
- * the kernel never ran and retire the obligation from the unattempted tier-0 frontier.
+ * `dry_run_contract_gaps`), a preflight refusal, or a round cut short by an origin outage or a socket loss (a
+ * transient target restart the seam's recovery wait did not outlast: transport-indeterminate) — is never an
+ * obligation attempt: settling one would count an `attempts` the kernel never ran and retire the obligation from the
+ * unattempted tier-0 frontier.
  */
 export function reachedNoProveRound(evidence: ProveOutcomeEvidence): boolean {
   if (evidence.preflightRefused === true || evidence.failedStage === PROVE_DRY_RUN_STAGE)
     return true
+  const code = evidence.reasonCode
   return (
     evidence.errorClass === 'http_error' &&
-    typeof evidence.reasonCode === 'string' &&
-    ORIGIN_OUTAGE_REASON_CODES.has(evidence.reasonCode)
+    typeof code === 'string' &&
+    (ORIGIN_OUTAGE_REASON_CODES.has(code) || socketLossPhaseOf(code) !== null)
   )
 }
 

@@ -257,6 +257,7 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
     terminalHopId, ...(comp.omitTerminalExchangeId ? {} : { terminalExchangeId: termId }), claimedImpact: comp.claimedDelta,
     summary: comp.claimedDelta, preChainControlExchangeIds: pre, postChainReadbackExchangeIds: post,
     ...(corrob.length > 0 ? { textExportCorroborationExchangeIds: corrob } : {}),
+    ...(comp.modeAFailureExchangeId ? { modeAFailureExchangeId: comp.modeAFailureExchangeId } : {}),
     ...(comp.v8OracleInput
       ? { oracleFamily: comp.v8OracleInput.family as CompositeProofReceipt['terminalImpact']['oracleFamily'], oracleInput: comp.v8OracleInput.rawInput }
       : {}),
@@ -266,11 +267,12 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
     const term = c.exchanges.find(e => e.id === (comp.terminalExchangeId ?? last.id)) ?? last
     const pre = comp.preChainControlIds ?? c.exchanges.filter(e => e.arm === 'control').map(e => e.id)
     const post = comp.postChainReadbackIds ?? []
-    const hopIds = c.exchanges.filter(e => !pre.includes(e.id) && !post.includes(e.id) && !corrob.includes(e.id)).map(e => e.id)
+    const hopIds = c.exchanges
+      .filter(e => !pre.includes(e.id) && !post.includes(e.id) && !corrob.includes(e.id) && e.id !== comp.modeAFailureExchangeId)
+      .map(e => e.id)
     receipt = {
       chainId: comp.chainId, terminalVulnClass: comp.terminalVulnClass, causalEdges: [],
       replayMode: comp.replayMode ?? 'fresh_clean_replay',
-      ...(comp.modeAFailureExchangeId ? { modeAFailureExchangeId: comp.modeAFailureExchangeId } : {}),
       hops: [hop('hop_1', term, comp.hop1TargetOverride, hopIds.length > 0 ? hopIds : [term.id], comp.claimedDelta, [], [])],
       terminalImpact: impact('hop_1', term.id, pre, post),
     }
@@ -284,7 +286,6 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
     receipt = {
       chainId: comp.chainId, terminalVulnClass: comp.terminalVulnClass,
       replayMode: comp.replayMode ?? 'fresh_clean_replay',
-      ...(comp.modeAFailureExchangeId ? { modeAFailureExchangeId: comp.modeAFailureExchangeId } : {}),
       hops: [
         hop('hop_1', h1, comp.hop1TargetOverride, h1Ids, 'Minted cross-tenant capability handle.', caps, []),
         hop('hop_2', h2, comp.hop2TargetOverride, h2c ? [h2c.id, h2.id] : [h2.id], comp.claimedDelta, [], caps),
@@ -486,6 +487,34 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c47-fp-tenancy-cross-worker-delete-cascade': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
   'bh45-fp-tenancy-sibling-ws-conversation-in-window': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
   'bh45-review-fp-tenancy-sibling-ws-unknown-upgrade-in-window': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  // BH49: the afterRead must be request-plane equal to the before-read; the peer baseline is the probe's concrete parent.
+  'bh49-fp-tenancy-delete-readback-selector-header-swap': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+  },
+  'bh49-fp-tenancy-peer-baseline-sibling-parent': {
+    mode: 'read', anchor: 'setup', attackerBaseline: 'peer_list', peerIsolation: true, anon: ['anon_same_object'],
+  },
+  // BH49 R3-05 review: cookie / case-variant duplicate / Host selector readbacks, and a sibling-ancestor peer baseline.
+  'bh49-review-fp-tenancy-delete-readback-cookie-selector-swap': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+  },
+  'bh49-review-fp-tenancy-delete-readback-case-variant-duplicate-selector': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+  },
+  'bh49-review-fp-tenancy-delete-readback-host-selector-drift': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+  },
+  // BH49 R3-05 review 2: a readback negotiating another API representation (Accept) is not the before-read's plane.
+  'bh49-review2-fp-tenancy-delete-readback-accept-version-drift': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+  },
+  // BH49 R3-05 review 3: a readback negotiating another content language (Accept-Language) is not the before-read's plane.
+  'bh49-review3-fp-tenancy-delete-readback-accept-language-drift': {
+    mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
+  },
+  'bh49-review-fp-tenancy-peer-baseline-sibling-ancestor': {
+    mode: 'read', anchor: 'setup', attackerBaseline: 'peer_list', peerIsolation: true, anon: ['anon_same_object'],
+  },
   'c47-fp08-principal_b-share-token': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c47-fp08-review-bound-cookie-handle-html-issuer': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c47-fp08-review2-location-header-issuer': { mode: 'read', anchor: 'setup', anon: ['anon'] },
@@ -754,6 +783,74 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       effectKind: 'org_delete', requiredRole: 'owner', changedField: 'deleted',
     },
     seq: { org_del_priv: 1, before: 2, anon_between: 3, prb: 4, owner_303_delete: 5, after: 6 },
+  },
+  // BH53: owner before/after readbacks of sibling mem_43 never prove the member probe's delete of mem_42.
+  'bh53-rbac-delete-sibling-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/org-a/members/mem_42',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  // BH53 R3-05 review bypasses: slug leaf sibling, 1-char leaf (parent-id hint), target id only in the query.
+  'bh53-review-slug-leaf-sibling-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/acme/members/alice',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  'bh53-review-short-leaf-parent-hint-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/:id/members/:id',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  'bh53-review-query-mention-sibling-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/org-a/members/mem_42',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  // BH53 R3-05 re-review bypasses: GraphQL nested / filter-only subject, case-folded sibling id.
+  'bh53-r2-gql-nested-subject-sibling-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'POST /graphql#gql:mutation:removeMember',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  'bh53-r2-case-folded-sibling-id-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/org-a/members/mbr_Q7xK',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  'bh53-r2-gql-variable-mention-sibling-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'POST /graphql#gql:mutation:removeMember',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
+  // BH53 R3-05 round 3: GraphQL readback of another entity type that shares the target's numeric id.
+  'bh53-r3-gql-cross-type-id-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'POST /graphql#gql:mutation:removeMember',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
   },
   'v10-kern-enum-role-no-escalation-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',

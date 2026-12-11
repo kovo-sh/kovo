@@ -1,3 +1,4 @@
+import { SECRET_QUERY_PARAM_RE } from '../secret-redaction.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from './redact.ts'
 
 export const QA_ANOMALIES_MAX_ENTRIES = 200
@@ -58,7 +59,11 @@ const DISALLOWED_DETAIL_KEY_RE =
   /cookie|set[-_]?cookie|authorization|proxy[-_]?authorization|auth[-_]?header|token|jwt|secret|password|passwd|api[-_]?key|credential|session[-_]?(?:id|key|cookie|token|state)|storage[-_]?state|bootstrap|private[-_]?key|csrf|xsrf|headers?|req[-_]?headers?|resp[-_]?headers?|request[-_]?headers?|response[-_]?headers?|body|raw[-_]?body|http[-_]?body|request[-_]?body|response[-_]?body|body[-_]?preview|html|raw[-_]?html|payload/i
 
 const INLINE_AUTH_OR_COOKIE_RE = /\b(?:cookie|set-cookie2?|authorization|proxy-authorization|x-api-key|x-auth-token|x-access-token|x-session-token|x-csrf-token|x-xsrf-token)\s*[:=]\s*[^\n\r;,]*/gi
-const QUERY_SECRET_RE = /([?&](?:bootstrap|token|access_token|refresh_token|id_token|code|ticket|session|session_id|key|api_key|apikey|secret|password|auth|sig|signature|jwt)=)[^&#\s]+/gi
+/**
+ * Anomaly-only query parameters on top of the canonical `SECRET_QUERY_PARAM_RE` (signed-URL signatures, `client_secret`,
+ * tokens, …): one-time OAuth `code` / CAS `ticket`, bootstrap links, and raw `jwt` values never reach an anomaly summary.
+ */
+const ANOMALY_EXTRA_QUERY_SECRET_RE = /([?&;][ \t]?(?:bootstrap|code|ticket|jwt)=)[^&#\s]+/gi
 const HTML_DOC_RE = /<(?:!doctype|html|head|body|script|style|form)\b[\s\S]*/i
 
 export function isQaAnomaliesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -77,7 +82,8 @@ function stripSensitiveSubstrings(raw: string): string {
   if (htmlMatch && htmlMatch.index >= 0) {
     out = `${out.slice(0, htmlMatch.index).trim()} [body-omitted]`.trim()
   }
-  out = out.replace(QUERY_SECRET_RE, '$1[redacted]')
+  out = out.replace(SECRET_QUERY_PARAM_RE, (_m: string, lead: string, name: string) => `${lead}${name}=[redacted]`)
+  out = out.replace(ANOMALY_EXTRA_QUERY_SECRET_RE, '$1[redacted]')
   out = out.replace(INLINE_AUTH_OR_COOKIE_RE, '[redacted]')
   out = redact(out)
   return normalizeControlChars(out)

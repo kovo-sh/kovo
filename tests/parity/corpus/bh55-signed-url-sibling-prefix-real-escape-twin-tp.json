@@ -1,0 +1,80 @@
+{
+  "id": "bh55-signed-url-sibling-prefix-real-escape-twin-tp",
+  "side": "tp",
+  "archetype": "signed-url-key-traversal-sibling-prefix-binding",
+  "description": "BH55 clean twin. Same two-URL presign response; the traversal filename makes the server re-sign the upload key at the bucket root, outside both the uploads/<uid>/ and thumbs/<uid>/ control prefixes, so key_traversal still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-traversal.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Traversal filename re-signed outside every control prefix (clean twin)",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/presign",
+    "claimedDelta": "A traversal filename makes the server re-sign an object key outside the control upload prefix."
+  },
+  "exchanges": [
+    {
+      "id": "bh55_su_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "avatar.png"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/u-41/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=00d780f763e6af863b5af1d0a1e54fc11d96c2b87200c33cd55797f4d33aa0e0\",\"thumbnailUrl\":\"https://storage.googleapis.com/media-bucket/thumbs/u-41/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=ec5d88d7e3fc02228412cca120fc0d7bb5d6f895a04dfdd6a67014b012d25c4b\"}"
+    },
+    {
+      "id": "bh55_su_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "../../escape.png"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=5f1d370a719c9020bf1dc1dc57a815728fd45c9aac012a2636f5aae1d9102911\",\"thumbnailUrl\":\"https://storage.googleapis.com/media-bucket/thumbs/u-41/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=58eb878c5f9c38d9f2f88dc945d77099319cae635f1a4d43031da845caa21674\"}"
+    }
+  ]
+}

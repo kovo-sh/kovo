@@ -1,8 +1,7 @@
 /**
  * fx-4 — one authoritative per-run teardown engine.
  *
- *  - The orchestration `RunScope` (`createRunScope`) is a keyed adapter over the native Effect-Lite
- *    `core/fx` `RunScope` (`AsyncDisposableStack`); `scope.native` joins the same LIFO stack.
+ *  - The native Effect-Lite `core/fx` `RunScope` (`AsyncDisposableStack`) is the only per-run scope.
  *  - Live per-run pools join the run's fx scope: `ScopedBrowser` run contexts via `deferRunCleanup`, LIFO-disposed
  *    on completion, abort, or throw.
  */
@@ -14,7 +13,6 @@ import { test } from 'node:test'
 
 import { RunScope as NativeRunScope } from '../src/server/core/fx/index.ts'
 import { Execution } from '../src/server/execution.ts'
-import { createRunScope, RunTombstonedError } from '../src/server/orchestration/scope/run-scope.ts'
 import { deferRunCleanup, disposeRunScope, getOrCreateRunScope, liveRunScope } from '../src/server/run-disposers.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../src/server/store.ts'
@@ -25,38 +23,8 @@ const nextRunId = () => `fx4-run-${process.pid}-${++seq}`
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
 
 // ---------------------------------------------------------------------------
-// Unified engine: orchestration RunScope over the native core/fx RunScope
+// Native core/fx RunScope
 // ---------------------------------------------------------------------------
-
-test('orchestration RunScope is backed by the native core/fx RunScope: keyed + native resources share one LIFO stack', async () => {
-  const scope = createRunScope('fx4-unified')
-  assert.ok(scope.native instanceof NativeRunScope)
-  assert.equal(scope.signal, scope.native.signal, 'one cancellation signal for both views')
-  const order: string[] = []
-  scope.registerDisposer('keyed-1', () => { order.push('keyed-1') })
-  scope.native.use({ [Symbol.asyncDispose]: async () => { order.push('native-use') } })
-  await scope.native.acquire(() => 'pool', res => { order.push(`native-acquire:${res}`) })
-  scope.own('keyed-2', () => 'v', v => { order.push(`keyed-2:${v}`) })
-
-  const report = await scope.dispose('completed')
-  assert.deepEqual(order, ['keyed-2:v', 'native-acquire:pool', 'native-use', 'keyed-1'])
-  assert.deepEqual(report.disposedKeys, ['keyed-2', 'keyed-1'])
-  assert.deepEqual(report.errors, [])
-  assert.equal(scope.native.disposed, true)
-  assert.ok(scope.signal.reason instanceof RunTombstonedError, 'tombstone reason flows through the native abort')
-})
-
-test('native resource failures surface in the drain report without skipping keyed disposers', async () => {
-  const scope = createRunScope('fx4-native-throw')
-  const order: string[] = []
-  scope.registerDisposer('after', () => { order.push('after') })
-  scope.native.defer(() => { throw new Error('native boom') })
-  scope.registerDisposer('before', () => { order.push('before'); throw new Error('keyed boom') })
-  const report = await scope.dispose('throw')
-  assert.deepEqual(order, ['before', 'after'])
-  assert.deepEqual(report.disposedKeys, ['after'])
-  assert.deepEqual(report.errors, [{ key: 'before', error: 'keyed boom' }, { key: 'native', error: 'native boom' }])
-})
 
 test('core RunScope.dispose(abortReason) sets signal.reason on the first call only', async () => {
   const scope = new NativeRunScope()

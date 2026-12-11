@@ -208,7 +208,11 @@ describe('late OOB receipt promotion binds by (spec, class)', () => {
     const proof = storage.replaySpecProof(run.id, spec.id)
     assert.equal(proof?.findingId, f1)
     assert.equal(proof?.receipt?.receipt.vulnClass, 'xxe')
-    assert.deepEqual(proof?.receipt?.compiledPredicate, f1Receipt.compiledPredicate)
+    // Historical rows may still carry the retired `compiledPredicate` JSON key; it round-trips as opaque data.
+    assert.deepEqual(
+      (proof?.receipt as unknown as Record<string, unknown> | undefined)?.compiledPredicate,
+      f1Receipt.compiledPredicate,
+    )
     const rows = findingRows(storage)
     const boundToSpec = rows.filter(row => row.replaySpecId === spec.id).map(row => row.id)
     assert.deepEqual(boundToSpec, [f1])

@@ -1368,11 +1368,13 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
     const redirRes = await testPersonaAuth(storage, broker, { projectId: project.id, personaId: persona.id, origin, path: verifyPath })
     assert.equal(redirRes.ok, false)
     assert.equal(redirRes.status, 302)
+    assert.equal(redirRes.outcome, 'expired')
     assert.match(redirRes.authHint, /Session expired \(redirected to login\)/)
 
     const forbiddenRes = await testPersonaAuth(storage, broker, { projectId: project.id, personaId: persona.id, origin, path: '/api/data' })
     assert.equal(forbiddenRes.ok, false)
     assert.equal(forbiddenRes.status, 403)
+    assert.equal(forbiddenRes.outcome, 'expired')
     assert.match(forbiddenRes.authHint, /Session expired \(HTTP 403\)/)
   })
 })

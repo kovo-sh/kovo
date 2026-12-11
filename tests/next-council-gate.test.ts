@@ -81,10 +81,20 @@ const cliff = {
   rejectionClusters: [{ reasonCode: 'missing_premise', total: 12, apps: ['grafana', 'twenty'] }],
 }
 
+/** Corpus manifest placing every canonical app in `train` (the gate firewalls unknown labels fail-closed). */
+const TRAIN_MANIFEST = {
+  schema: 'kovo.oss-corpus-manifest/v1',
+  heldOutPct: 20,
+  repos: Object.fromEntries(
+    ALL_APPS.map(app => [`${app}/${app}`, { cohort: 'train', assignedAt: NOW }]),
+  ),
+}
+
 function sandbox() {
   const dir = mkdtempSync(join(tmpdir(), 'next-council-gate-'))
   tmpRoots.push(dir)
   mkdirSync(join(dir, 'state'))
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(TRAIN_MANIFEST))
   return {
     dir,
     ledger: join(dir, 'state', 'next-council-ledger.json'),
@@ -106,6 +116,8 @@ function cli(sb: ReturnType<typeof sandbox>, args: string[]) {
       sb.priorities,
       '--now',
       NOW,
+      '--corpus-manifest',
+      join(sb.dir, 'manifest.json'),
       ...args,
     ],
     { encoding: 'utf8', cwd: sb.dir },
@@ -419,24 +431,27 @@ describe('next-council-gate priorities + death-map parsing', () => {
   })
 
   it('projects death-map clusters, UB gaps, recall, and clean-twin FP', () => {
-    const dm = gate.deathMapSignals({
-      targets: [
-        {
-          target: 'grafana',
-          confirmed: 1,
-          ubCeiling: 2,
-          top3Rejections: [{ reasonCode: 'r1', count: 3 }],
-        },
-        {
-          target: 'twenty',
-          confirmed: 2,
-          ubCeiling: 2,
-          top3Rejections: [{ reasonCode: 'r1', count: 4 }],
-        },
-        { target: 'grafana-twin', confirmed: 0, top3Rejections: [] },
-        { target: 'xwiki', confirmed: 0, firewalled: true, top3Rejections: [] },
-      ],
-    })
+    const dm = gate.deathMapSignals(
+      {
+        targets: [
+          {
+            target: 'grafana',
+            confirmed: 1,
+            ubCeiling: 2,
+            top3Rejections: [{ reasonCode: 'r1', count: 3 }],
+          },
+          {
+            target: 'twenty',
+            confirmed: 2,
+            ubCeiling: 2,
+            top3Rejections: [{ reasonCode: 'r1', count: 4 }],
+          },
+          { target: 'grafana-twin', confirmed: 0, top3Rejections: [] },
+          { target: 'xwiki', confirmed: 0, firewalled: true, top3Rejections: [] },
+        ],
+      },
+      TRAIN_MANIFEST,
+    )
     assert.deepEqual(dm.rejectionClusters, [
       { reasonCode: 'r1', total: 7, apps: ['grafana', 'twenty'] },
     ])

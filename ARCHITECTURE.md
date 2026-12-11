@@ -43,9 +43,8 @@ Everything below follows from taking that seriously:
    model-written summary, or a declarative spec is never evidence. Confirmation is re-derived
    from the host transcript, twice, with fresh nonces.
 3. **Ephemeral workers make recovery cheap.** Containers are disposable (`WarmWorkerPool` reuses
-   them but never trusts state across assignments). The causal attack graph (`CapabilityLedger`)
-   and the hop checkpoints live on the host, so a worker that times out loses its turns, not its
-   progress.
+   them but never trusts state across assignments). Proof state lives on the host, so a worker
+   that times out loses its turns, not its progress.
 
 Three layers (unchanged since v6; v8 deepens them and does not add a fourth):
 
@@ -128,8 +127,7 @@ flowchart TD
   end
   PA --> PB
   subgraph PB["Phase B (dynamic scheduler)"]
-    FW["FrontierWaveController<br/>exec-dispatch.ts + frontier-scheduler.ts"] --> WK["Specialist worker sessions<br/>exec-worker-runner.ts"]
-    WK -->|"wall-clock settle → v8.hop_checkpoint.v1"| FW
+    WK["Specialist worker sessions<br/>exec-worker-runner.ts"]
   end
   PB --> L3["Layer-3 coding-prove<br/>prove-host round settlement (settleRound)"]
   L3 --> CF["Confirmation: verifyCompositeReceipt / verifyReceipt"]
@@ -158,24 +156,18 @@ patterns, JS request shapes, tRPC procedures, OpenAPI/GraphQL specs and manifest
   was deleted in Tier-B PR-N3, and `verify/floor/*` was deleted in C42 W1-06: Verify-Fix / Gate-6 retests re-execute a
   finding's persisted coding-prove artifact (`retestProveScript`); stored floor findings without one retest `inconclusive`.
 
-**Phase B: dynamic multi-hop scheduler.** `FrontierWaveController` (`exec-dispatch.ts`) drives the
-pure primitives in `frontier-scheduler.ts`:
-
-- a bounded beam (depth 1..6, width 8..16) ranked by `EVI = P(next_hop) × TerminalImpactWeight × SurfaceNovelty / (1 + attempts)`;
-- wave quotas that keep depth ≥2 partial chains from being starved by flat route sweeps, plus a reserved discovery slice;
-- progress-aware termination (`evaluateWaveProgress`) instead of a flat dry-round limit;
-- 2-strike dead-end pruning and negative-edge memoization (target: ≤5% re-probe waste).
+**Phase B: dynamic multi-hop scheduler (retired).** The `exec-dispatch.ts` wave-controller binding,
+dispatch funnel, stop guard, and reinvestigation cap were deleted as dead bookkeeping, and bl-w8-2 deleted
+the orphaned `frontier-scheduler.ts` primitives (beam/EVI ranking, wave quotas, negative-edge pruning) plus
+the runtime `CapabilityLedger` API. Only the capability-ledger SQLite schema remains (migrations + run-delete
+cascade).
 
 > **Kill-v8 Stage 2:** the v8 Phase-B dispatch loop, chain planner, World-Graph planner rounds and specialist
 > worker loop were deleted; pure v9 Option 7 (`src/server/engine/`) owns every live run and `--no-llm` keeps the
 > deterministic floor. The remaining Phase-B primitives below are retained for the floor and Stage-3 cleanup.
 
-Typed `ChainHop` artifacts (`extractChainHops`) are mirrored into `CapabilityLedger`. The v8 wall-clock
-settlement hand-off (`wallClockSettlementMs`, `settlementDue` in `agent-prompts.ts`) and its canonical
-**`v8.hop_checkpoint.v1`** brief (`CapabilityLedger` → `finalizeHopCheckpointBrief`, ≤2 KB, opaque
-handles only, `nextGoal`, `targetHop`) are being retired: Purge D2 deleted the v8 assignment-brief
-seeding (`assignmentBriefForStep`) and the frontier dispatcher that consumed them (C17-P3 deleted the brief builder), so these primitives
-are unwired pending Stage-3 deletion.
+The v8 wall-clock settlement hand-off (`wallClockSettlementMs`, `settlementDue` in `agent-prompts.ts`) is
+being retired; its `v8.hop_checkpoint.v1` brief finalizer was deleted with the runtime `CapabilityLedger`.
 
 **Layer-3 verification: coding-prove.** Workers submit proof scripts to the coding-prove host
 (`src/server/verify/coding-prove/prove-host.ts`); every round settles through `settleRound` and the confirmation kernel.
@@ -212,13 +204,12 @@ slices only (see `AGENTS.md`).
 | File                               |  LOC | Role                                                                                                                                                                                 | Key symbols                                                                                     |
 | ---------------------------------- | ---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | `src/server/execution.ts`          | 4363 | Run lifecycle, phase sequencing, budgets, finalize                                                                                                                                   | `Execution`, `execution`, `ExecutionCheckpoint`, `resolvePhaseAFloorWallClockMs`                |
-| `src/server/exec-dispatch.ts`      | 3596 | Scheduling policy, probe selection, frontier wave control                                                                                                                            | `FrontierWaveController`, `evaluateDispatchStop`, `resolvePhaseRequestBudgets`                  |
+| `src/server/exec-dispatch.ts`      | 3596 | Scheduling policy, origin-unavailability reconciliation, per-run orchestration state store                                                                                           | `RunOrchestrationStateStore`, `reconcileUnavailableOriginSteps`, `resolvePhaseRequestBudgets`   |
 | `src/server/exec-worker-runner.ts` |   50 | Terminal assignment handoff + persona-clone disposal (v5–v8 worker plumbing deleted in KILL-DEAD-ENGINE Tier A)                                                                      | `ExecWorkerRunner`, `ExecWorkerHost`                                                            |
 | `src/server/exec-verify.ts`        | 2769 | Bridges agent submissions to the proof kernel                                                                                                                                        | `ExecVerifier`, `runAgentScriptProof`, `syncVerifyArtifactsToLedger`, `extractAgentProofTarget` |
 | `src/server/exec-recon-planner.ts` | 3730 | Phase 0 recon, origin quarantine, post-confirmation variant sweep (v8 invariant seeding / assignment briefs deleted in Purge D2)                                                     | —                                                                                               |
-| `src/server/frontier-scheduler.ts` |  725 | Pure beam/EVI/quotas/termination                                                                                                                                                     | `selectNextWaveAssignments`, `evaluateWaveProgress`, `DEAD_END_STRIKE_LIMIT`                    |
 | `src/server/graph-coordinator.ts`  |  762 | Typed chain hops and dispatch-plan validation (`extractChainHops` unwired since Purge D2, being retired)                                                                             | `extractChainHops`, `ChainHop`                                                                  |
-| `src/server/world-graph.ts`        |  749 | Bounded World Graph snapshot primitives (v8 planner consumer deleted in Kill-v8 Stage 2)                                                                                             | —                                                                                               |
+| `src/server/world-graph.ts`        |  749 | Open-chain hypothesis parser (open-chain stop-hold consumer deleted; unit-tested only, being retired)                                                                                | —                                                                                               |
 | `src/server/agent-session.ts`      |  317 | Coordinator-chat LLM turn (durable transcript, profile failover); the v5–v8 host worker loop + tool surface was deleted in KILL-DEAD-ENGINE Tier A                                   | `agentTurn`                                                                                     |
 | `src/server/agent-prompts.ts`      |  526 | Coordinator scenario prompts, host tiering, det-lead summaries, specialist routing, wall-clock settlement thresholds (`wallClockSettlementMs` unwired since Purge D2, being retired) | `wallClockSettlementMs`, `classifyHostTier`, `coordinatorPrompt`                                |
 
@@ -229,20 +220,17 @@ flowchart TD
   execution --> exec-dispatch
   execution --> exec-recon-planner
   exec-dispatch --> agent-session
-  exec-dispatch --> frontier-scheduler
   exec-dispatch --> graph-coordinator
   exec-dispatch --> world-graph
   exec-recon-planner --> agent-session
   exec-recon-planner --> graph-coordinator
-  frontier-scheduler --> capability-ledger
   agent-session --> agent-prompts
   exec-verify --> composite-receipt
 ```
 
 **Opinion.** `execution.ts` should own _sequencing and budgets_ only. The `exec-*` split exists so that
 policy (`exec-dispatch`), worker plumbing (`exec-worker-runner`) and the proof bridge
-(`exec-verify`) can be tested and owned separately. `frontier-scheduler.ts` is deliberately pure
-(it imports only `capability-ledger` types), so the scheduling math can be unit-tested deterministically.
+(`exec-verify`) can be tested and owned separately.
 
 ### 4.2 Host verification kernel
 
@@ -266,7 +254,7 @@ flowchart TD
 | `src/server/v8-oracle-hydrate.ts`   |  393 | `hydrateV8OracleInput`, `selectStateTransitionPair`, `extractCanonicalEntityTokens` (fail-closed: never forges missing records)                                                                                                            |
 | `src/server/finding-fingerprint.ts` |  246 | `computeFindingFingerprint`, `normalizeEndpointTemplate`, `ORIGIN_WIDE_CWES` (zero `src/server` deps, which breaks the `dedupe → model-settings → store` cycle)                                                                            |
 | `src/server/proof-receipt.ts`       | 1759 | `verifyReceipt`, `buildProofReceipt`, `buildAgentScriptReceipt`, `buildOobReceipt` (single-finding path)                                                                                                                                   |
-| `src/server/capability-ledger.ts`   |  893 | `CapabilityLedger`, `CAUSAL_EDGE_BINDING_KINDS`, `ALWAYS_QUARANTINED_KINDS`, `finalizeHopCheckpointBrief`                                                                                                                                  |
+| `src/server/capability-ledger.ts`   |   60 | `initCapabilityLedgerSchema` (schema only; runtime ledger API deleted in bl-w8-2)                                                                                                                                                          |
 
 `verifyCompositeReceipt` fails closed at a named stage, in this order: `schema → dag_topology →
 transcript_integrity → edge_binding → attacker_provenance → replay_mode → terminal_impact`. Every
@@ -308,7 +296,7 @@ so retiring the Python SDK removes code without changing behavior.
 
 ```mermaid
 flowchart TD
-  store["store.ts (1722)<br/>Store facade, WAL pragmas, CapabilityLedger factory"]
+  store["store.ts (1722)<br/>Store facade, WAL pragmas"]
   runs["store-runs.ts (2852)<br/>RunsRepository, tenant isolation, tenant_audit_log"]
   findings["store-findings.ts (2251)<br/>FindingsRepository, evidence, exchanges, FTS5"]
   projects["store-projects.ts (568)<br/>ProjectsRepository"]
@@ -335,8 +323,6 @@ flowchart TD
 - `tenant_audit_log` (`schema.ts` ~L777): append-only and **hash-chained**. Each entry stores `prev_hash` and
   `entry_hash`, and the detail is PII/secret-scrubbed (`store-runs.ts` ~L2736).
 - Confirmation integrity: `assertConfirmedVerificationClass`, `replayVerdictConfirmsRuntime`, `InvariantError`.
-- `CapabilityLedger` is created by `Store` on the same WAL connection (`store.ts` ~L1239). The causal graph is
-  persisted alongside findings, so hop checkpoints survive worker rotation and process restarts.
 
 ### 4.5 Web UI
 
@@ -388,7 +374,7 @@ Each row: the invariant, where it is enforced, and the failure it prevents.
 | I1  | **Host-settled proof rounds.** Every proof round is executed and settled by the coding-prove host against host-recorded exchanges                                                                                                                                                                                                                                                                                | `settleRound` (`verify/coding-prove/prove-host-settlement.ts`)                     | Flaky or one-off observations, stale state, scripts that hard-code a lucky run, replayed transcripts        |
 | I2  | **Stdout is never evidence.** Claims reference host exchange IDs. The oracle re-evaluates them against the signed transcript                                                                                                                                                                                                                                                                                     | `evaluateClaims`                                                                   | Fabricated `passed: true`, model-written summaries                                                          |
 | I3  | **Raw bytes are host-only.** `onRawResponse` → `DerivedCapabilityVault`. The worker sees redacted views + `cap:hop_<id>:<slot>`                                                                                                                                                                                                                                                                                  | `broker.ts`, `derived-custody.ts`, `redact.ts`                                     | Credential/token exfiltration through prompt injection. Model context poisoning with secrets                |
-| I4  | **Monotonic causal DAG.** Hops are topologically ordered with monotonic timestamps. Cycles are rejected. Every edge has one of 4 binding kinds                                                                                                                                                                                                                                                                   | `CapabilityLedger`, `verifyCompositeReceipt` (`dag_topology`, `edge_binding`)      | "Chains" that are really a set of independent findings stitched together after the fact                     |
+| I4  | **Monotonic causal DAG.** Hops are topologically ordered with monotonic timestamps. Cycles are rejected. Every edge has one of 4 binding kinds                                                                                                                                                                                                                                                                   | `verifyCompositeReceipt` (`dag_topology`, `edge_binding`)                          | "Chains" that are really a set of independent findings stitched together after the fact                     |
 | I5  | **Edge binding semantics.** `value_binding` (hop j consumed a handle sealed from hop i), `derived_crypto_binding` (host HMAC/JWT derivation attested), `state_transition_binding` (same entity on both hops **plus a clean-session ablation control that is denied**: `ablationExchangeIds`, `replayAttempt: "ablation_control"`), `async_pivot_binding` (bounded poll convergence on a host-recorded async job) | `composite-receipt.ts` edge schemas, `v8-oracle-hydrate.selectStateTransitionPair` | Correlation passed off as causation. The ablation shows that the effect disappears without the precondition |
 | I6  | **Attacker provenance.** The chain must trace back to an attacker-eligible persona, with no privileged shortcuts                                                                                                                                                                                                                                                                                                 | `traceProvenanceToAttacker` (ledger), `attacker_provenance` stage                  | Chains that "work" only because an admin persona was used mid-chain                                         |
 | I7  | **Six terminal oracle families.** `dual_tenant_abac`, `temporal_revocation`, `economic_conservation`, `cryptographic_scope_replay`, `parser_cache_differential`, `cross_surface_pivot`                                                                                                                                                                                                                           | `v8-oracle-families.ts` `evaluateV8OracleFamily`                                   | Terminal impact claimed by assertion instead of by a typed oracle over host records                         |

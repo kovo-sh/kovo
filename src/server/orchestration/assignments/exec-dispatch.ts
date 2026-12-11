@@ -2,25 +2,19 @@
  * Exec dispatch scheduler facade. Public API is unchanged: types live in `exec-dispatch-types.ts`,
  * planning primitives in `exec-dispatch-plan.ts`, pure helpers in `exec-dispatch-helpers.ts`, and the
  * per-run state shape in `exec-dispatch-runner.ts`; all are re-exported below. This module keeps the
- * store-backed and env-backed entry points, origin-unavailability reconciliation, the
- * re-investigation guard, the open-chain stop hold, and `RunOrchestrationStateStore`.
+ * store-backed and env-backed entry points, origin-unavailability reconciliation, and
+ * `RunOrchestrationStateStore`.
  */
 import { normalizeEndpointTemplate } from '../../core/dedup/index.ts'
 import { resolveTargetLoadPolicy } from '../../target-load-policy.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
-import {
-  collectOpenChainHypotheses,
-  evaluateOpenChainHold,
-  type OpenChainHoldDecision,
-} from '../../discovery/graph/world-graph.ts'
 import { isTerminalStepStatus } from '../../../step-status.ts'
-import type { ChainStep, Run, Store } from '../../store.ts'
+import type { ChainStep, Store } from '../../store.ts'
 import type {
   OriginQuarantineReason,
   PhaseRequestBudgets,
   ReconcileUnavailableOriginStepsInput,
   ReconcileUnavailableOriginStepsResult,
-  ReinvestigationVerdict,
   StructuredStepTarget,
 } from './exec-dispatch-types.ts'
 import { isStepOriginUnavailable } from './exec-dispatch-plan.ts'
@@ -34,35 +28,21 @@ import {
   type RunBooleanField,
   type RunOptionalField,
   type RunOrchestrationState,
-  type RunSubMapField,
   type RunSubSetField,
 } from './exec-dispatch-runner.ts'
 
 export type {
-  AssignmentBolaQueueInput, AssignmentBudgetClass, AssignmentStepDescriptor, AssignmentThroughputMetrics,
-  BolaConsumerVariant, BolaTestQueueItem, CodeLeadTarget, CoordinatorSchedulerState, DetLeadEvidenceGate,
-  DetectQuarantinedOriginsInput, DetectQuarantinedOriginsResult, DispatchFunnelCountKey, DispatchFunnelCounts,
-  DispatchFunnelStep, DispatchLane, DispatchLaneStep, DispatchStopEvaluation, DispatchStopReason,
-  EffectivePhaseBConcurrencyInput, HighRiskEndpointCandidate, LlmPlannerGateDecision, LlmPlannerGateInput,
-  LlmPlannerGateReason, OriginQuarantineReason, PassOneCoverage, PassOneCoverageStep,
-  PerOriginFairnessOptions, PhaseBConcurrencyControllerOptions, PhaseBConcurrencySnapshot, PhaseBPressureKind,
-  PhaseRequestBudgets, ProbeSelection, QuarantineObservedExchange, QuarantinedOriginRecord,
-  ReconcileUnavailableOriginStepsInput, ReconcileUnavailableOriginStepsResult, ReinvestigationVerdict,
-  StepOriginSource, StructuredStepTarget, TransientProviderRetryDecision, TransientProviderRetryInput,
-  TurnLatencySummary, TypedStepDispatchMeta, WorkerSessionExitStatus,
+  AssignmentThroughputMetrics, DetectQuarantinedOriginsInput, DetectQuarantinedOriginsResult, DispatchFunnelStep,
+  OriginQuarantineReason, PhaseRequestBudgets, QuarantineObservedExchange, QuarantinedOriginRecord,
+  ReconcileUnavailableOriginStepsInput, ReconcileUnavailableOriginStepsResult, StructuredStepTarget,
+  TurnLatencySummary,
 } from './exec-dispatch-types.ts'
 export {
-  DISPATCH_FUNNEL_COUNT_KEYS, FrontierWaveController, STRANDED_READY_STOP_REASONS, circuitBreakAction,
-  dispatchableReadySteps, emptyDispatchFunnel, evaluateDispatchStop,
-  isStepOriginUnavailable, normalizeDispatchStopReason, permanentlyBlockedStepIds,
-} from './exec-dispatch-plan.ts'
-export type {
-  FrontierDispatchOptions, FrontierDispatchPlan, FrontierWaveControllerOptions, RoundRobinDispatchOptions,
-  RoundRobinDispatchPlan,
+  circuitBreakAction, dispatchableReadySteps, isStepOriginUnavailable, permanentlyBlockedStepIds,
 } from './exec-dispatch-plan.ts'
 export {
   PROVIDER_STALL_TURN_MS, classifyWorkerErrorToStepStatus, collectAllPages, confirmedCategoryFamily,
-  detectQuarantinedOrigins, hasAuthenticatedPersonaForOrigin, isDetLeadDispatchStep,
+  detectQuarantinedOrigins, hasAuthenticatedPersonaForOrigin,
   isLiveNon401HttpStatus, percentile, summarizeTurnLatencies,
 } from './exec-dispatch-helpers.ts'
 export {
@@ -70,7 +50,7 @@ export {
 } from './exec-dispatch-runner.ts'
 export type {
   DisposeRunStateHooks, RunAgenticLaneJob, RunGapValidationCounts, RunOobDrainSummary, RunOrchestrationState,
-  RunPlannerErrorState, RunProofObligationCounts,
+  RunProofObligationCounts,
 } from './exec-dispatch-runner.ts'
 
 export const hardChainStepsCeiling = 300
@@ -300,66 +280,9 @@ export function reconcileUnavailableOriginSteps(
   }
 }
 
-/**
- * v7 precision guard: a `(normalizedRoute, vulnClass)` pair may be re-investigated at most this
- * many times unless new chain-primitive/parent evidence unlocks another pass. Tail-scraping the
- * same route/class is the dominant source of late-run false positives.
- */
-export const REINVESTIGATION_CAP = 2
-
-/**
- * Deterministic per-route+class reinvestigation counter. Pure bookkeeping: a caller records the
- * attempt and obeys `allowed`. `unlocked` (new chain primitive or parent evidence) lets the
- * investigation proceed beyond {@link REINVESTIGATION_CAP}.
- */
-export class ReinvestigationGuard {
-  private readonly counts = new Map<string, number>()
-  private capped = 0
-  readonly cap: number
-
-  constructor(cap = REINVESTIGATION_CAP) {
-    this.cap = Math.max(1, Math.floor(cap))
-  }
-
-  countFor(key: string): number {
-    return this.counts.get(key) ?? 0
-  }
-
-  /** Record one investigation attempt for the route/class key. */
-  record(key: string, unlocked = false): ReinvestigationVerdict {
-    const previous = this.countFor(key)
-    const allowed = unlocked || previous < Math.max(1, this.cap)
-    if (!allowed) {
-      this.capped += 1
-      return { allowed: false, count: previous, capped: true, unlocked }
-    }
-    const count = previous + 1
-    this.counts.set(key, count)
-    return { allowed: true, count, capped: false, unlocked }
-  }
-
-  cappedCount(): number {
-    return this.capped
-  }
-
-  /** Snapshot of the capped counter and per-key counts (telemetry only). */
-  snapshot(): { capped: number; counts: Record<string, number> } {
-    return { capped: this.capped, counts: Object.fromEntries([...this.counts.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) }
-  }
-}
-
 /** Explicit operator env override (`KOVO_PHASE_B_CONCURRENCY` or `KOVO_WORKER_CONCURRENCY`) via `resolveTargetLoadPolicy().lanes` (DD-05). */
 export function parseEnvPhaseBConcurrencyOverride(env: NodeJS.ProcessEnv = process.env): number | undefined {
   return resolveTargetLoadPolicy({ env }).lanes.phaseBConcurrencyOverride ?? undefined
-}
-
-/** Lever 1 stop hold: converted open chain hypotheses keep the high-priority queue open within run bounds. */
-export function openChainHoldForRun(storage: Store, run: Run, opts: { maxDurationMs: number }): OpenChainHoldDecision {
-  const openChainCount = collectOpenChainHypotheses(storage, run).filter(c => c.converted && !c.exhausted).length
-  return evaluateOpenChainHold({
-    openChainCount, deferredSuspectCount: 0, elapsedMs: Date.now() - run.createdAt, maxDurationMs: opts.maxDurationMs,
-    budgetUsdSpent: run.spentUsd, budgetUsdLimit: run.budgetUsd, requestsSpent: run.spentRequests, requestBudget: run.budgetRequests,
-  })
 }
 
 /**
@@ -452,27 +375,6 @@ export class RunOrchestrationStateStore {
         return true
       },
       clear: () => { for (const state of byRun.values()) state[field] = false },
-    })
-  }
-
-  /** Live `Map<prefixedKey, V>` projection where keys carry `${runId}${delimiter}...`. */
-  prefixedMapView<V, K extends RunSubMapField<V>>(field: K, delimiter: ':' | '\0'): Map<string, V> {
-    const byRun = this.byRun
-    const sub = (key: string) => byRun.get(extractPrefixedRunId(key, delimiter))?.[field] as Map<string, V> | undefined
-    return makeBackedMap<V>({
-      *entries() {
-        for (const state of byRun.values()) yield* (state[field] as Map<string, V>).entries()
-      },
-      size() {
-        let n = 0
-        for (const state of byRun.values()) n += (state[field] as Map<string, V>).size
-        return n
-      },
-      get: key => sub(key)?.get(key),
-      has: key => Boolean(sub(key)?.has(key)),
-      set: (key, value) => { (this.ensure(extractPrefixedRunId(key, delimiter))[field] as Map<string, V>).set(key, value) },
-      delete: key => Boolean(sub(key)?.delete(key)),
-      clear: () => { for (const state of byRun.values()) (state[field] as Map<string, V>).clear() },
     })
   }
 

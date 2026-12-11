@@ -60,6 +60,7 @@ import {
   type RaceStateCustody,
 } from './non-authz-custody-observations.ts'
 import { raceArmRequestIdentity } from './race-twin-request-identity.ts'
+import { stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
 import { timingDoseTrials } from './timing-dose-carriers.ts'
 
 export type NonAuthzOracleFamily =
@@ -527,7 +528,10 @@ export function browserExecCustodyRequest(args: {
 
 // ===== C21 host-claim custody: step-up factor bypass + signed-URL upload policy =====
 
-/** Host-chosen step-up arm roles; the factor tag is host-known because the host built each request itself. */
+/**
+ * Host-recorded step-up arms. The factor tags are never taken from script role tags: they are stamped only when the
+ * wire attests the wrong-factor control is the probe's request plus the presented factor (`stepUpFactorTwinAttested`).
+ */
 export interface StepUpCustodyArms {
   readonly effect: 'factor_removal' | 'resource_deletion' | 'secret_rotation' | 'identity_rebind'
   readonly statePath: readonly string[]
@@ -567,8 +571,12 @@ function stepUpArmOf(
   }
 }
 
-/** Shape the 5-arm `step_up_bypass` request (protocol-state family) from host-choreographed exchanges. */
-export function stepUpBypassCustodyRequest(a: StepUpCustodyArms): NonAuthzCustodyRequest {
+/**
+ * Shape the 5-arm `step_up_bypass` request (protocol-state family) from host-recorded exchanges; `null` = the factor
+ * tags are unattested (the wrong-factor control is not the probe's factor twin), so nothing reaches the kernel.
+ */
+export function stepUpBypassCustodyRequest(a: StepUpCustodyArms): NonAuthzCustodyRequest | null {
+  if (!stepUpFactorTwinAttested(a.wrongFactorControl, a.factorlessProbe)) return null
   const fp = a.credentialFingerprintOf
   return {
     family: 'protocol_state',

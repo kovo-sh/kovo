@@ -4,8 +4,10 @@ import {
   isHttpAuthDenied,
   isHttpDeniedOrNotFound,
 } from './kernel/fact-graph/predicates.ts'
-import { extractCsvOrKvTenantMarkers } from './kernel/invariants/baseline-disclosure.ts'
-import { isZeroDeltaPostMutationReadback } from './kernel/invariants/state-witness.ts'
+import {
+  isZeroDeltaPostMutationReadback,
+  TENANT_SCOPE_PATH_NOUN_RE,
+} from './kernel/invariants/state-witness.ts'
 import {
   decodeEntryRequest,
   protocolOperationsAgree,
@@ -17,6 +19,7 @@ import {
   resolveRoleMutationAnchor,
   withDeniedControlRetryHint,
 } from './kernel/support/conversion-guards.ts'
+import { isOwnerTenantKey } from './kernel/support/tenant-nouns.ts'
 import { isCleanDeniedExactTextTerminalControl } from './kernel/support/text-export-evidence.ts'
 import {
   parseRoleMemberships,
@@ -45,6 +48,8 @@ import {
   extractHostTargetMarkers,
   isPrivilegedActorOrRole,
   resolveEntryIdentity,
+  TENANT_SCOPE_KEY_RE,
+  tenantRouteOwnerSegRe,
   type CapOriginIndex,
   type EconomicAutoHydrateContext,
   type HydratableEntry,
@@ -199,10 +204,6 @@ export function normalizeCompositeTerminalEndpoint(
 }
 
 const DUAL_ABAC_MODES: ReadonlySet<string> = new Set(DUAL_TENANT_ABAC_MODES)
-const OWNER_TENANT_KEYS = ws(
-  'ownertenantid owner_tenant_id ownerorgid owner_org_id destinationtenant destination_tenant ' +
-    'desttenantid dest_tenant_id tenantid tenant_id tenant orgid org_id',
-)
 const PROTO_KEYS = ws('__proto__ constructor prototype')
 
 function findOwnerTenantField(val: unknown, d = 0): string {
@@ -216,8 +217,7 @@ function findOwnerTenantField(val: unknown, d = 0): string {
   }
   const obj = val as Record<string, unknown>
   for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === 'string' && v.trim() && OWNER_TENANT_KEYS.has(k.toLowerCase()))
-      return v.trim().toLowerCase()
+    if (typeof v === 'string' && v.trim() && isOwnerTenantKey(k)) return v.trim().toLowerCase()
   }
   for (const v of Object.values(obj)) {
     if (v && typeof v === 'object') {
@@ -560,8 +560,6 @@ export function collectCitedReceiptExchanges(
   return { allIds, extraProvenanceTargets: [...targets.values()] }
 }
 
-const ROUTE_TENANT_SEG_RE =
-  /(?:^|\/)(?:tenants?|orgs?|organizations?|workspaces?|accounts?|merchants?)\/([a-z0-9][a-z0-9._-]{1,63})(?:\/|$)/gi
 const QUERY_TENANT_KEYS = ws(
   'tenant tenantid tenant_id org orgid org_id organization organizationid organization_id workspace workspaceid workspace_id',
 )
@@ -618,7 +616,7 @@ function extractRouteTenantMarkers(
   const [pPart = '', qPart = ''] = raw.split('?', 2),
     cleanP = pPart.split('#', 1)[0] ?? '',
     normP = normalizeGuardPath(raw)
-  for (const m of normP.matchAll(ROUTE_TENANT_SEG_RE)) {
+  for (const m of normP.matchAll(tenantRouteOwnerSegRe())) {
     const n = normMatrixSeg(m[1]!)
     if (n && (!isDyn(n) || known?.has(n))) out.add(n)
   }
@@ -637,15 +635,19 @@ function extractRouteTenantMarkers(
   return out
 }
 
-const respTenants = (e: Entry): Set<string> =>
-  new Set([
-    ...jsonTenants(e),
-    ...(e.step.json === undefined ? extractCsvOrKvTenantMarkers(e.step.body) : []),
-  ])
+/** Response JSON markers plus host-known CSV/TSV/KV text markers (text fallback is inert without `known`). */
+const respTenants = (e: Entry, known?: StrSet): Set<string> =>
+  extractTenantMarkers(e.step.json, e.step.body, false, known)
+
+/** Veto-scope known set: every CSV/TSV/KV body token counts, so a non-host-known text tenant value stays a marker. */
+const withTextTokens = (known: StrSet, e: Entry): StrSet =>
+  e.step.json === undefined && typeof e.step.body === 'string'
+    ? new Set([...known, ...e.step.body.toLowerCase().split(/[^\w.@-]+/)])
+    : known
 
 /** Extract host-attested tenant markers from response JSON/CSV/KV, falling back to route/query markers. */
 export function extractEntryTenantMarkers(entry: Entry, knownTenants?: StrSet): Set<string> {
-  const resp = respTenants(entry)
+  const resp = respTenants(entry, knownTenants)
   return resp.size > 0 ? resp : extractRouteTenantMarkers(rawPath(entry), knownTenants)
 }
 
@@ -687,11 +689,23 @@ export function evaluateExchangeTenantPrivilege(
   const routeTs = new Set(
     [...extractRouteTenantMarkers(rawPath(entry), profile.allTenants)].map(canon),
   )
-  const rTs = new Set([...respTenants(entry)].map(canon))
+  const rTs = new Set([...respTenants(entry, profile.allTenants)].map(canon))
   const hostTs = extractHostTargetMarkers(
     entry,
     profile.allTenants,
     e => extractEntryTenantMarkers(e, profile.allTenants),
+    opts.mintedEntityIds,
+    al,
+  )
+  // Host-known gating narrows only resolution: the ambiguity veto also counts non-host-known text tenant values (as the
+  // JSON path does), so an unknown CSV/KV tenant beside a host-bound tenant fails closed.
+  const vetoTs = extractHostTargetMarkers(
+    entry,
+    profile.allTenants,
+    e => {
+      const r = respTenants(e, withTextTokens(profile.allTenants, e))
+      return r.size > 0 ? r : extractRouteTenantMarkers(rawPath(e), profile.allTenants)
+    },
     opts.mintedEntityIds,
     al,
   )
@@ -713,7 +727,8 @@ export function evaluateExchangeTenantPrivilege(
     return !opts.isTermHop && opts.allowDualAbacPrimeHop
       ? allow(adminHit)
       : forbid(adminMsg(adminHit), adminHit)
-  if (hostTs.size > 1) return forbid(ambig(` (${[...hostTs].sort().join(', ')})`))
+  const ambigTs = new Set([...hostTs, ...vetoTs])
+  if (ambigTs.size > 1) return forbid(ambig(` (${[...ambigTs].sort().join(', ')})`))
   if (hostTs.size === 1) return allow([...hostTs][0]!)
   if (opts.isTermHop || !opts.isDualTenantAbac)
     return forbid(ambig(' (no host-bound route or response tenant)'))
@@ -862,17 +877,13 @@ export function matchesBoundTerminalControl(
   )
 }
 
-const SCOPE_KEY_A_RE =
-  /tenant|org|organi[sz]ation|workspace|account|merchant|compan(?:y|ies)|team|customer|realm|owner|group|partner|client|domain/i
 const SCOPE_KEY_B_RE =
   /user|member|principal|role|perm|scope|acl|project|namespace|env|admin|priv|subject|actor|grant|entitlement/i
 const SCOPE_KEY_C_RE = /file|path|resource|entity|object|record|doc|target|bucket|repo|folder/i
 const isScopeQueryKey = (k: string): boolean =>
-  SCOPE_KEY_A_RE.test(k) || SCOPE_KEY_B_RE.test(k) || SCOPE_KEY_C_RE.test(k)
+  TENANT_SCOPE_KEY_RE.test(k) || SCOPE_KEY_B_RE.test(k) || SCOPE_KEY_C_RE.test(k)
 const EPHEMERAL_HANDLE_KEY_RE =
   /^(?:job|task|run|handle|ticket|nonce|request|batch|export|download|upload|cursor|attempt|operation)(?:ids?)?$/
-const TENANT_SCOPE_SEG_RE =
-  /^(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?)$/
 const SELF_GENERIC_SLUG_RE =
   /^(?:me|self|mine|my|current|default|public|shared|all|any|global|system|internal|none|null|undefined|active|primary)$/
 const NON_ALIAS_TOKENS = ws(
@@ -901,7 +912,7 @@ export function deriveHostTenantAliases(
     !/^[a-z0-9][a-z0-9._:-]{0,63}$/.test(t) ||
     SELF_GENERIC_SLUG_RE.test(t) ||
     NON_ALIAS_TOKENS.has(t) ||
-    TENANT_SCOPE_SEG_RE.test(t) ||
+    TENANT_SCOPE_PATH_NOUN_RE.test(t) ||
     /^v\d{1,3}$/.test(t)
   const add = (rawS: unknown, rawT: unknown): void => {
     const s = norm(rawS),
@@ -976,7 +987,7 @@ function extractScopedForeignPathInfo(
     slugs: string[] = []
   let lastIdx = -1
   for (let i = 0; i < segs.length - 1; i++) {
-    if (!TENANT_SCOPE_SEG_RE.test(segs[i]!)) continue
+    if (!TENANT_SCOPE_PATH_NOUN_RE.test(segs[i]!)) continue
     const slug = segs[i + 1]!
     if (
       !slug ||
@@ -1032,7 +1043,7 @@ export function bindsAcrossEphemeralQuery(
     for (const t of jsonTenants(e)) known.add(tl(t))
     const segs = splitCleanSegs(rawPath(e))
     for (let i = 0; i < segs.length - 1; i++)
-      if (TENANT_SCOPE_SEG_RE.test(segs[i]!) && segs[i + 1]) known.add(segs[i + 1]!)
+      if (TENANT_SCOPE_PATH_NOUN_RE.test(segs[i]!) && segs[i + 1]) known.add(segs[i + 1]!)
   }
   const bindsHandles = (): boolean => {
     const valsOf = (ps: Array<[string, string, string]>, lk: string) =>
@@ -1194,7 +1205,7 @@ function concreteResourceIdsOf(e: Entry, tenantSet: StrSet): Set<string> {
   const segs = splitCleanSegs(rawPath(e))
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i]!
-    if (!(i > 0 && TENANT_SCOPE_SEG_RE.test(segs[i - 1]!)) && isDyn(s) && !tenantSet.has(s))
+    if (!(i > 0 && TENANT_SCOPE_PATH_NOUN_RE.test(segs[i - 1]!)) && isDyn(s) && !tenantSet.has(s))
       out.add(s)
   }
   return out
@@ -1557,9 +1568,43 @@ function isProtectedEffectExercise(
       c.cleanSession !== false &&
       originsAgree(c, rb) &&
       epKeyOf(c, cs!) === key &&
+      protocolOperationsAgree(decodeEntryRequest(c), decodeEntryRequest(rb), c, rb) &&
       p.sameActor(c, rb)
     )
   })
+}
+
+const capSetKey = (e: Entry): string => [...new Set(e.consumedCapabilities ?? [])].sort().join('\n')
+/**
+ * BH54: a Mode-B Mode-A failure is a later clean-session Mode-A replay of every terminal probe's own operation, target
+ * and principal (same actor, or for a persona-less capability-derived probe the same host-tracked consumed capabilities).
+ */
+export const isBoundModeAReplay = (
+  f: Entry,
+  anchors: readonly (Entry | undefined)[],
+  sameActor: (a: Entry, b: Entry) => boolean,
+): boolean => {
+  const as = anchors.filter((a): a is Entry => Boolean(a) && a!.exchangeId !== f.exchangeId)
+  return (
+    f.replayAttempt === 'mode_a' &&
+    f.cleanSession === true &&
+    as.length > 0 &&
+    as.every(
+      a =>
+        isStrictlyAfter(f, a) &&
+        originsAgree(f, a) &&
+        f.step.method.trim().toUpperCase() === a.step.method.trim().toUpperCase() &&
+        protocolOperationsAgree(decodeEntryRequest(f), decodeEntryRequest(a), f, a) &&
+        cleanExactPath(rawPath(f)) === cleanExactPath(rawPath(a)) &&
+        canonicalNonAuthQuery(rawPath(f)) === canonicalNonAuthQuery(rawPath(a)) &&
+        (!a.entityId?.trim() || entryMatchesEntity(f, a.entityId.trim())) &&
+        (sameActor(f, a) ||
+          (!f.actorPersona &&
+            !a.actorPersona &&
+            capSetKey(a) !== '' &&
+            capSetKey(f) === capSetKey(a))),
+    )
+  )
 }
 
 const observedReadKey = (e: Entry, recId: string): string | null => {

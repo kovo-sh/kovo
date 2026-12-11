@@ -7,7 +7,6 @@ import { drizzle } from 'drizzle-orm/node-sqlite'
 import { purgeExpiredArtifacts } from './storage/artifact-ttl.ts'
 import type { ArtifactTtlPurgeRequest, ArtifactTtlPurgeResult } from './storage/artifact-ttl.ts'
 import type { NamedSecret } from './redact.ts'
-import { CapabilityLedger, type CapabilityLedgerOptions } from './capability-ledger.ts'
 import { cancelOobDrainForRun } from './core/ports/oob-drain.ts'
 import { listStoredProjectPersonas } from './storage/store-facade-personas.ts'
 import { recordStoreStartupReclaimedContainers } from './core/ports/lifecycle.ts'
@@ -339,14 +338,6 @@ export class Store {
       try { this.processLock.close() } catch { /* ignore */ }
       throw error
     }
-  }
-
-  /**
-   * Return a run-scoped v8 `CapabilityLedger` bound directly to this Store's shared WAL
-   * `DatabaseSync` handle (zero extra SQLite connections; closing the returned view is a no-op).
-   */
-  capabilityLedger(runId: string, options: Omit<CapabilityLedgerOptions, 'runId'> = {}): CapabilityLedger {
-    return new CapabilityLedger(this.client, { ...options, runId })
   }
 
   close() {

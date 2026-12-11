@@ -1,51 +1,24 @@
 /**
- * Typed semantic protocol outcomes (C8-S2) for retest health, Verify Fix predicates, and session expiry.
+ * Typed semantic protocol outcomes (C8-S2) for retest health and session expiry.
  *
  *   - GraphQL / tRPC `200` FORBIDDEN / UNAUTHENTICATED envelopes are denials (patched), never a served bypass;
  *   - a 302 to the auth target (codec-recognized or calibrated against the anon control) is a healed boundary;
  *   - 429 throttling is inconclusive, never fixed;
- *   - clean twin (non-vulnerable GraphQL app answering `200` + FORBIDDEN) is never `reproduced` / confirmed;
  *   - session expiry covers protocol UNAUTHENTICATED + SPA soft-200 login shells, never RBAC FORBIDDEN;
  *   - re-auth returns a typed `ReauthOutcome` instead of an erased `false`.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { signHostRecord, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import { assessRetestHealth, calibrateAnonRedirects, classifyRetestArmOutcome, decodeRetestStatusesAsOutcomes, encodeRetestOutcomesAsStatuses, observeRetestArm } from '../src/server/retest-health.ts'
-import { compileVerifyFixPredicate, evaluateCompiledVerifyFixPredicate } from '../src/server/verify-fix-predicate.ts'
+import { assessRetestHealth, calibrateAnonRedirects, classifyRetestArmOutcome, observeRetestArm } from '../src/server/retest-health.ts'
 import { detectSessionExpiry, fingerprintLoginShell, PersonaAuthManager, reauthSucceeded } from '../src/server/boundary/auth/persona-auth.ts'
 import { poolRefreshToReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 
-const KEY = 'c8-s2-signing-key-0123456789abcdef'
-const RETEST_KEY = 'c8-s2-retest-key-fedcba9876543210'
 const ORIGIN = 'https://gql.example.test'
 const GQL_PATH = '/graphql'
 const GQL_REQ = { query: 'query Doc($id: ID!) { doc(id: $id) { id owner title } }', variables: { id: '42' }, operationName: 'Doc' }
 const DOC = { data: { doc: { id: '42', owner: 'tenant-b', title: 'Quarterly plan' } } }
 const gqlDenied = (code: string) => ({ data: { doc: null }, errors: [{ message: code === 'FORBIDDEN' ? 'Forbidden' : 'Not authenticated', path: ['doc'], extensions: { code } }] })
-
-interface EntryOpts {
-  id: string; stepId?: string; status: number | null; persona?: string | null; arm: 'control' | 'probe'; ts: number
-  path?: string; method?: string; json?: unknown; requestJson?: unknown; responseHeaders?: Record<string, string>
-}
-function entry(o: EntryOpts, key: string): HostTranscriptEntry {
-  const path = o.path ?? GQL_PATH
-  const base: HostTranscriptEntry = {
-    exchangeId: o.id, origin: ORIGIN, timestampMs: o.ts, actorPersona: o.persona ?? null,
-    step: {
-      id: o.stepId ?? o.id, arm: o.arm, method: o.method ?? 'POST', route: path, pathAndQuery: path, status: o.status,
-      actor: { handle: o.persona ?? null, role: 'member', tenant: null, auth: 'cookie', sameSite: null },
-      ...(o.json !== undefined ? { json: o.json, body: JSON.stringify(o.json) } : {}),
-      ...(o.requestJson !== undefined ? { requestJson: o.requestJson } : {}),
-      requestHeaders: { accept: 'application/json', 'content-type': 'application/json' },
-      ...(o.responseHeaders ? { responseHeaders: o.responseHeaders } : {}),
-    },
-  }
-  return { ...base, hostSignature: signHostRecord(base, key) }
-}
-
-const receipt = { chainId: 'c8', terminalVulnClass: 'idor', hops: [{ hopId: 'hop_1', exchangeIds: ['ex-probe'] }], causalEdges: [], terminalImpact: { terminalHopId: 'hop_1', preChainControlExchangeIds: ['ex-ctrl'], postChainReadbackExchangeIds: [] }, replayMode: 'fresh_clean_replay' } as unknown as CompositeProofReceipt
 
 /* ───────────── classifier ───────────── */
 
@@ -63,8 +36,6 @@ test('classifyRetestArmOutcome decodes protocol envelopes, auth redirects, and t
   assert.equal(classifyRetestArmOutcome({ status: 302, responseHeaders: { location: '/dashboard' } }).outcome, 'redirect')
   assert.equal(classifyRetestArmOutcome({ status: 429 }).outcome, 'throttled')
   assert.equal(classifyRetestArmOutcome({ status: null }).outcome, 'transport_error')
-  assert.deepEqual(encodeRetestOutcomesAsStatuses(['invalid', 'unauthenticated', 'forbidden', 'not_found', 'conflict']), [400, 401, 403, 404, 409, 422], 'canonical encoding is stable with pre-C8 predicates')
-  assert.ok(decodeRetestStatusesAsOutcomes([401, 403, 404]).has('auth_redirect'))
 })
 
 /* ───────────── assessRetestHealth ───────────── */
@@ -107,68 +78,6 @@ test('assessRetestHealth: GraphQL 200 UNAUTHENTICATED on an authenticated arm is
 /* ───────────── Verify Fix predicate (GraphQL) ───────────── */
 
 /** `controlStatus` 200 = denial carried only by the GraphQL envelope; 403 = GraphQL server that also sets the HTTP status. */
-function compileGql(probePersona: string | null = 'alice', controlStatus = 403) {
-  const confirmed = [
-    entry({ id: 'ex-ctrl', status: controlStatus, persona: 'alice', arm: 'control', ts: 1_000, json: gqlDenied('FORBIDDEN'), requestJson: GQL_REQ }, KEY),
-    entry({ id: 'ex-probe', status: 200, persona: probePersona, arm: 'probe', ts: 2_000, json: DOC, requestJson: GQL_REQ }, KEY),
-  ]
-  const p = compileVerifyFixPredicate(receipt, { entries: confirmed }, { confirmed: true, signingKey: KEY })
-  assert.ok(p, 'GraphQL access receipt compiles')
-  return p
-}
-const gqlRetest = (probe: Partial<EntryOpts>, probePersona: string | null = 'alice', controlStatus = 403) => ({
-  entries: [
-    entry({ id: 'rt-ctrl', stepId: 'ex-ctrl', status: controlStatus, persona: 'alice', arm: 'control', ts: 10_000, json: gqlDenied('FORBIDDEN'), requestJson: GQL_REQ }, RETEST_KEY),
-    entry({ id: 'rt-probe', stepId: 'ex-probe', status: 200, persona: probePersona, arm: 'probe', ts: 11_000, requestJson: GQL_REQ, ...probe }, RETEST_KEY),
-  ],
-})
-
-test('Verify Fix: a GraphQL 200 control denial compiles as a denied control (semantic, not status)', () => {
-  const p = compileGql('alice', 200)
-  assert.equal(p.steps.find(s => s.id === 'ex-ctrl')!.expectDenied, true)
-  assert.deepEqual(p.expectedPatchedStatuses, [403, 404])
-  const fixed = evaluateCompiledVerifyFixPredicate(p, gqlRetest({ json: gqlDenied('FORBIDDEN') }, 'alice', 200), RETEST_KEY)
-  assert.equal(fixed.health?.healthy, true, 'a 200 GraphQL denial keeps the denied control healthy')
-  assert.equal(fixed.verdict, 'fixed', fixed.reason)
-  const stillServed = evaluateCompiledVerifyFixPredicate(p, gqlRetest({ json: DOC }, 'alice', 200), RETEST_KEY)
-  assert.notEqual(stillServed.verdict, 'fixed', 'a served probe is never fixed')
-})
-
-test('Verify Fix: GraphQL 200 FORBIDDEN probe -> fixed', () => {
-  const r = evaluateCompiledVerifyFixPredicate(compileGql(), gqlRetest({ json: gqlDenied('FORBIDDEN') }), RETEST_KEY)
-  assert.equal(r.verdict, 'fixed', r.reason)
-  assert.equal(r.health?.healthy, true)
-})
-
-test('Verify Fix: 302 auth redirect on an anonymous probe -> healthy + fixed', () => {
-  const p = compileGql(null)
-  assert.deepEqual(p.expectedPatchedStatuses, [401, 403, 404])
-  const r = evaluateCompiledVerifyFixPredicate(p, gqlRetest({ status: 302, json: undefined, responseHeaders: { location: '/login?next=%2Fgraphql' } }, null), RETEST_KEY)
-  assert.equal(r.health?.healthy, true, r.health?.reason ?? '')
-  assert.equal(r.verdict, 'fixed', r.reason)
-})
-
-test('Verify Fix: 429 throttled probe -> inconclusive (never fixed)', () => {
-  const r = evaluateCompiledVerifyFixPredicate(compileGql(), gqlRetest({ status: 429, json: { errors: [{ message: 'slow down' }] } }), RETEST_KEY)
-  assert.equal(r.verdict, 'inconclusive')
-  assert.equal(r.health?.code, 'probe_status_unhealthy')
-})
-
-test('Verify Fix: GraphQL 200 UNAUTHENTICATED on the authenticated probe -> inconclusive session drift, not fixed', () => {
-  const r = evaluateCompiledVerifyFixPredicate(compileGql(), gqlRetest({ json: gqlDenied('UNAUTHENTICATED') }), RETEST_KEY)
-  assert.equal(r.verdict, 'inconclusive')
-  assert.equal(r.health?.code, 'session_drifted')
-})
-
-test('Verify Fix: still-vulnerable GraphQL probe -> reproduced; clean twin (200 + FORBIDDEN) -> reproduced=false', () => {
-  const vuln = evaluateCompiledVerifyFixPredicate(compileGql(), gqlRetest({ json: DOC }), RETEST_KEY)
-  assert.equal(vuln.verdict, 'reproduced', vuln.reason)
-  const twin = evaluateCompiledVerifyFixPredicate(compileGql(), gqlRetest({ json: gqlDenied('FORBIDDEN') }), RETEST_KEY)
-  assert.notEqual(twin.verdict, 'reproduced', 'a 200 status carrying a typed denial is never a bypass')
-})
-
-/* ───────────── session expiry + typed re-auth ───────────── */
-
 test('detectSessionExpiry: GraphQL/tRPC 200 UNAUTHENTICATED expires; FORBIDDEN (RBAC) never does', () => {
   const body = (j: unknown) => JSON.stringify(j)
   assert.deepEqual(detectSessionExpiry({ status: 200, body: body(gqlDenied('UNAUTHENTICATED')) }), { expired: true, reason: 'protocol_unauthenticated' })

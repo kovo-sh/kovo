@@ -7,7 +7,7 @@ import {
   roleAffinities,
   thinkingLevels,
 } from '../../domain.ts'
-import type { ProviderProtocol, PublicModelProfile, RoleAffinity, ThinkingLevel } from '../../domain.ts'
+import type { PublicModelProfile, RoleAffinity, ThinkingLevel } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { useAction } from '../common.tsx'
 import { Icon } from '../run/icons.tsx'
@@ -23,6 +23,7 @@ import {
   autoLimitPrefill,
   pickOption,
   type ProfileFormDefaults,
+  PROTOCOL_LABEL,
   readAutoLimitFields,
 } from './model-profile-form.ts'
 import { CLOSE_ICON_CLASS } from './settings-ui-shared.tsx'
@@ -77,11 +78,6 @@ function CustomProviderIllustration() {
   )
 }
 
-const PROTOCOL_LABEL: Record<ProviderProtocol, string> = {
-  responses: 'OpenAI Responses',
-  'chat-completions': 'OpenAI Chat Completions',
-  messages: 'Anthropic Messages',
-}
 const ROLE_LABEL: Record<RoleAffinity, string> = {
   reasoning: 'Reasoning (audit, repair, patch)',
   tactical: 'Tactical (specialists, planner)',

@@ -34,6 +34,7 @@ import {
   type CounterfactualEdit, type CounterfactualStats, type CounterfactualUnlockSummary, type KisRejectTuple,
 } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { parseKernelInputSnapshot, type KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { isCredentialShapedCode } from './lib/secret-code-sanitizer.mts'
 
 export const KOVO_WHY_SCHEMA = 'kovo.why/v1'
 export const USAGE = 'Usage: node scripts/kovo-why.ts --db <path/to/kovo.sqlite> [--json] [--top 10] [--run <runId>] [--max-snapshots <n>]'
@@ -106,10 +107,10 @@ const OP_METHOD_RE = /^[A-Z]{3,10}$/
 
 /** Run ids are opaque identifiers (uuid / slug); anything else collapses to `redacted`. */
 const safeRunId = (v: string): string => (/^[A-Za-z0-9_.:-]{1,80}$/.test(v) ? v : 'redacted')
-/** Identifier-shaped enum codes only; anything else collapses to `redacted`. */
+/** Identifier-shaped enum codes only; credential tokens and anything else collapse to `redacted`. */
 export function safeCode(v: unknown): string {
   if (v === undefined || v === null || v === '') return 'unknown'
-  return typeof v === 'string' && CODE_RE.test(v) ? v : 'redacted'
+  return typeof v === 'string' && CODE_RE.test(v) && !isCredentialShapedCode(v) ? v : 'redacted'
 }
 /** `METHOD /templated/path[#op]` only: no query, no origin, opaque segments folded to `:opaque`. */
 export function safeOpId(v: unknown): string {

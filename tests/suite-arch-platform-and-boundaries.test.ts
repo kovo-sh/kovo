@@ -52,14 +52,7 @@ import { execution, Execution } from '../src/server/execution.ts'
 import { bindLabSignalHooks, LabRunner } from '../src/server/lab-runner.ts'
 import * as resourceHarvest from '../src/server/resource-harvest.ts'
 import * as kernelRetryGovernor from '../src/server/retry-governor.ts'
-import {
-  deriveBooleanRemediationCode,
-  deriveImpactRemediationCode,
-  isCompositeRejectedOracleCode,
-  isPositiveRemediationOracleCode,
-  isTypedOracleRemediationCode,
-  isUnbuildableReceiptOracleCode,
-} from '../src/server/retry-governor.ts'
+import { deriveBooleanRemediationCode, deriveImpactRemediationCode } from '../src/server/retry-governor.ts'
 import {
   clampRateLimitCooldownMs,
   decideProfileCooldown,
@@ -411,16 +404,16 @@ describe('A2 platform lifecycle and signal hooks', () => {
       'broker.allowed',
       'broker.denied',
       'broker.route_circuit',
-      'surface.probe',
+      'evidence.reused',
       'fact.recorded',
       'board.message',
       'board.wakeup',
       'worker.started',
       'worker.complete',
-      'planner.round',
+      'chain_step.created',
       'phase0.discovery',
-      'sast.run',
-      'graph.compacted',
+      'phase0.stage',
+      'agentic.assignment_metrics',
     ]) {
       assert.equal(shouldRefreshRunShell(kind), false, `Expected ${kind} NOT to refresh runShellData`)
     }
@@ -759,7 +752,7 @@ describe('C3 store facade and extracted repositories', () => {
     assert.equal(s.listProjectSpecs(created.id).length, 1)
     assert.equal(s.getProjectSpec(created.id, spec.id).name, 'openapi.json')
 
-    // Runs repo parity: createRun, discover, scope, runShellSummary, runDetail, capabilityLedger.
+    // Runs repo parity: createRun, discover, scope, runShellSummary, runDetail.
     const runCreated = s.createRun(newRun.parse({
       requestId: randomUUID(),
       projectId: created.id,
@@ -844,10 +837,6 @@ describe('C3 store facade and extracted repositories', () => {
     assert.equal(detail.run.id, run.id)
     assert.equal(detail.exchangesSummary.length, 1)
     assert.equal(detail.paging?.totals?.exchanges, 1)
-
-    // CapabilityLedger shared-handle wiring preserved.
-    const ledger = s.capabilityLedger(run.id)
-    assert.equal(ledger.db, s.client)
 
     // Tenant audit log append-only immutability preserved across deleteRun/deleteProject.
     s.setProjectTenant(created.id, 'tenant-alpha')
@@ -1756,21 +1745,7 @@ describe('W1-C runtime/llm, runtime/sandbox and retry-governor split', () => {
     assert.deepEqual(Object.keys(kernelRetryGovernor).sort(), [
       'deriveBooleanRemediationCode',
       'deriveImpactRemediationCode',
-      'isCompositeRejectedOracleCode',
-      'isPositiveRemediationOracleCode',
-      'isTypedOracleRemediationCode',
-      'isUnbuildableReceiptOracleCode',
     ])
-    assert.equal(isPositiveRemediationOracleCode('remediation_access_denied'), true)
-    assert.equal(isPositiveRemediationOracleCode('oracle_disagreement'), false)
-    assert.equal(isPositiveRemediationOracleCode(undefined), false)
-    assert.equal(isTypedOracleRemediationCode('boolean_or_timing', 'boolean', 'remediation_boolean_no_delta'), true)
-    assert.equal(isTypedOracleRemediationCode('boolean_or_timing', 'timing', 'remediation_boolean_no_delta'), false)
-    assert.equal(isTypedOracleRemediationCode('disclosure', 'any', 'remediation_access_denied'), true)
-    assert.equal(isTypedOracleRemediationCode('unknown_recipe', 'any', 'remediation_access_denied'), false)
-    assert.equal(isCompositeRejectedOracleCode('composite_stage_rejected'), true)
-    assert.equal(isUnbuildableReceiptOracleCode('receipt_unbuildable'), true)
-    assert.equal(isUnbuildableReceiptOracleCode('composite_stage_rejected'), false)
     const stable = { baselineStable: true, controlStable: true, probeStable: true, trueMatchesBaseline: true }
     assert.equal(deriveBooleanRemediationCode({ ...stable, changedPaths: [] }), 'remediation_boolean_no_delta')
     assert.equal(deriveBooleanRemediationCode({ ...stable, changedPaths: [], echoedOnly: true }), 'oracle_disagreement')

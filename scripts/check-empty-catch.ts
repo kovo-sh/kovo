@@ -52,15 +52,15 @@ export const PRE_R3_07_EMPTY_CATCH_TOTAL = 188
  */
 export const BASELINE_EMPTY_CATCH_BY_FILE: Readonly<Record<string, number>> = Object.freeze({
   'src/server/assignment-claim.ts': 0,
-  'src/server/execution.ts': 1,
+  'src/server/execution.ts': 0,
   'src/server/orchestration/assignments/exec-dispatch.ts': 6,
   'src/server/orchestration/assignments/exec-worker-runner.ts': 0,
   'src/server/orchestration/exec-exchange.ts': 0,
   'src/server/orchestration/execution-grants.ts': 1,
   'src/server/orchestration/execution-lanes.ts': 2,
   'src/server/orchestration/execution-patch-workflow.ts': 0,
-  'src/server/orchestration/execution-run-lifecycle.ts': 13,
-  'src/server/orchestration/execution-scheduling.ts': 1,
+  'src/server/orchestration/execution-run-lifecycle.ts': 12,
+  'src/server/orchestration/execution-scheduling.ts': 0,
   'src/server/orchestration/execution-wake.ts': 0,
   'src/server/orchestration/frontier/exec-board.ts': 10,
   'src/server/orchestration/planner/exec-recon-planner.ts': 3,

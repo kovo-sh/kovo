@@ -3,6 +3,9 @@
  * host-minted products (>= 6 digits) answered in their own 2xx responses after a clean prior benign control.
  * C27-W1-K1 `mode: 'stored'`: each challenge is persisted by a store exchange and evaluated on a later render.
  */
+import { nextActionHeadersAgree } from '../../core/http/next-flight.ts'
+import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
+import { protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
 import {
   exchangeIsPostRedirectGet,
   foldOutcome,
@@ -78,7 +81,7 @@ const REASONS = {
     'challenge factors/product are trivial (< 6 digits, leading zero, factor inside product)',
   challenge_product_mismatch: 'expected is not the product of the factors embedded in expr',
   challenge_not_distinct: 'challenges must be independent (distinct expr, factors, answers)',
-  route_mismatch: 'control and challenges must share method and path',
+  route_mismatch: 'control and challenges must share method, path and protocol operation',
   control_not_prior: 'benign control must precede both challenges',
   answer_in_request: 'request bytes carry a challenge answer',
   challenge_not_sent: 'challenge request does not carry its expression',
@@ -353,6 +356,19 @@ const routeKey = (ex: ComputeExprExchange): string => {
   return `${ex.method.trim().toUpperCase()} ${q >= 0 ? ex.pathAndQuery.slice(0, q) : ex.pathAndQuery}`
 }
 
+const decodeOp = (ex: ComputeExprExchange): DecodedRequest =>
+  decodeProtocolRequest({
+    origin: ex.origin ?? undefined,
+    method: ex.method,
+    path: ex.pathAndQuery,
+    headers: ex.requestHeaders ?? undefined,
+    body: ex.requestJson !== undefined ? ex.requestJson : (ex.requestBody ?? undefined),
+  })
+/** Shared decoded operation (GraphQL / tRPC / JSON-RPC op id, Next-Action id): one multiplexed route is many ops. */
+const sameOperation = (a: ComputeExprExchange, b: ComputeExprExchange): boolean =>
+  nextActionHeadersAgree(a.requestHeaders, b.requestHeaders) &&
+  protocolOperationsAgree(decodeOp(a), decodeOp(b))
+
 function wellFormedExchange(ex: unknown): ex is ComputeExprExchange {
   if (!ex || typeof ex !== 'object') return false
   const e = ex as ComputeExprExchange
@@ -478,7 +494,9 @@ export function evaluateComputeExprOracle(
   const [eA, eB] = [A.expected, B.expected]
   if (A.expr === B.expr || factorKey(A) === factorKey(B) || eA.includes(eB) || eB.includes(eA))
     return no('challenge_not_distinct', B.exchange)
-  const offRoute = exs.find(e => routeKey(e) !== routeKey(C.exchange))
+  const offRoute = exs.find(
+    e => routeKey(e) !== routeKey(C.exchange) || !sameOperation(e, C.exchange),
+  )
   if (offRoute) return no('route_mismatch', offRoute)
   if (!(C.exchange.seq < A.exchange.seq && C.exchange.seq < B.exchange.seq))
     return no('control_not_prior', C.exchange)
@@ -536,6 +554,9 @@ const routeShape = (ex: ComputeExprExchange): string =>
     .map(seg => ([...seg].some(ch => isDigitCode(ch.charCodeAt(0))) ? ':id' : seg))
     .join('/')
 
+const sameRoute = (a: ComputeExprExchange, b: ComputeExprExchange): boolean =>
+  routeShape(a) === routeShape(b) && sameOperation(a, b)
+
 /** Two-step stored/workflow custody differential (first defect wins); witness on confirm is B's eval. */
 function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVerdict {
   const { challengeA: A, challengeB: B, inertControl: C, baselineRender: base } = input
@@ -568,8 +589,8 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
   const offOrigin = exs.find(e => origin === null || normOrigin(e) !== origin)
   if (offOrigin) return no('origin_mismatch', offOrigin)
   const offRoute =
-    steps.find(s => routeShape(s.storeExchange) !== routeShape(C.storeExchange))?.storeExchange ??
-    exs.find(e => !steps.some(s => s.storeExchange === e) && routeShape(e) !== routeShape(base))
+    steps.find(s => !sameRoute(s.storeExchange, C.storeExchange))?.storeExchange ??
+    exs.find(e => !steps.some(s => s.storeExchange === e) && !sameRoute(e, base))
   if (offRoute) return no('route_mismatch', offRoute)
   const firstStore = Math.min(A.storeExchange.seq, B.storeExchange.seq)
   const misordered =

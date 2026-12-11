@@ -23,7 +23,6 @@ import { test } from 'node:test'
 import { evaluateTier3Approval, createSafetyJudgeLlmCall } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   classifyWorkerErrorToStepStatus,
-  normalizeDispatchStopReason,
 } from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import {
@@ -444,7 +443,6 @@ test('R2-13.4: single typed classifier drives classifyWorkerErrorToStepStatus an
   assert.equal(server503Classified.retryable, true)
 
   assert.equal(classifyProviderFailure('The operation was aborted by user'), null)
-  assert.equal(normalizeDispatchStopReason('provider_paused'), 'provider_paused')
 })
 
 // ============================================================================

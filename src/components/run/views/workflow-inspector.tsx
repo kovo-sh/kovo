@@ -27,7 +27,7 @@ import {
 import type { Round0PipelineState, Round0PipelineStep, Round0StageKey } from '../format.ts'
 import { LiveGlyph, SevGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
-import { normFStatus, PHASE_LABEL, prettyCat, stLabel } from '../meta.ts'
+import { normFStatus, PHASE_LABEL, prettyCat, stepLabel, stLabel } from '../meta.ts'
 import { aggStatus, buildTurnTimeline, matchesTurnFilter, toolOpenByDefault, traceWindow } from '../model.ts'
 import type { Assignment, ChainStep, Fact, FindingRow, TimelineRow, ToolStatus, TurnFilter } from '../model.ts'
 import { Meter } from '../motion.tsx'
@@ -515,7 +515,7 @@ function CancelFooter({ step, label }: { step: ChainStep; label?: ReactNode }) {
   const c = useCancelStep(step)
   if (!c.can && !c.pending) return null
   return <PaneFooter stamped={c.pending ? <><Icon name="stop" />Canceling step #{step.seq}…</> : undefined}>
-    <span className="min-w-0 truncate text-[12px] text-fg-subtle">{label ?? <>Step #{step.seq} · {stLabel(step.status)}</>}</span>
+    <span className="min-w-0 truncate text-[12px] text-fg-subtle">{label ?? <>Step #{step.seq} · {stepLabel(step.status, 'step')}</>}</span>
     <span className="flex-1" />
     <button type="button" className={runBtn()} onClick={c.cancel} title="Cancel this chain step (the worker stops and the step is not retried)"><Icon name="stop" />Cancel step</button>
   </PaneFooter>
@@ -913,7 +913,7 @@ export function WorkerInspector({ sel }: InspectorProps) {
         {!facts.length && !exs.length && !nArts && <p className={WF_NONE}>{session.loading ? 'Loading…' : 'No facts, artifacts or exchanges recorded by this worker.'}</p>}
       </>}
     </div></PaneBody>
-    {step && <CancelFooter step={step} label={<>Step #{step.seq} · {isLive(a) ? stLabel(a.status) : stLabel(step.status)}</>} />}
+    {step && <CancelFooter step={step} label={<>Step #{step.seq} · {isLive(a) ? stLabel(a.status) : stepLabel(step.status, 'step')}</>} />}
   </>
 }
 
@@ -1007,7 +1007,8 @@ export function StepsInspector() {
       extra={<button type="button" className={runIconBtn()} title="Center in graph" aria-label="Center in graph" onClick={() => requestCamera({ type: 'center', id: QUEUE_ID })}><Icon name="fit" /></button>}
     />
     <PaneBody><div className={RW.detail}>
-      <div className={WF_META}>{[...byStatus.entries()].map(([k, n]) => <Tag key={k} className="tabular-nums"><StatusGlyph status={k} />{n} {stLabel(k).toLowerCase()}</Tag>)}
+      <div className={WF_META}>{[...byStatus.entries()].map(([k, n]) => <Tag key={k} className="tabular-nums">
+        <StatusGlyph status={k} />{n} {stepLabel(k, 'step').toLowerCase()}</Tag>)}
         {canceled > 0 && <Tag className="tabular-nums"><StatusGlyph status="canceled" />{canceled} canceled</Tag>}</div>
       <h2 className={WF_H2}>Planned chain steps, not yet dispatched</h2>
       <p className="-mt-1 mb-3.5 text-[12.5px] leading-[19px] text-fg-muted">The coordinator queued these steps; each becomes a worker when its dependencies are met and the run is running. Open one to review its hypothesis or cancel it.</p>
@@ -1031,7 +1032,7 @@ export function StepInspector({ sel }: InspectorProps) {
     <PaneHeader title="Step" sub={'#' + s.seq} />
     <PaneBody><div className={RW.detail}>
       <div className={WF_META}>
-        <Tag><StatusGlyph status={s.status} />{stLabel(s.status)}</Tag>
+        <Tag><StatusGlyph status={s.status} />{stepLabel(s.status, 'step')}</Tag>
         <Tag className="tabular-nums">Step #{s.seq} · P{s.priority}</Tag>
         <Tag>{prettyCat(s.category)}</Tag>
         {s.specialistProfile && <Tag>{s.specialistProfile}</Tag>}

@@ -13,7 +13,10 @@ import {
   type CustodyRaceArm,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import type { RaceStateCustody } from '../src/server/verify/inline/non-authz-custody-observations.ts'
-import { raceArmRequestIdentity } from '../src/server/verify/inline/race-twin-request-identity.ts'
+import {
+  raceArmRequestIdentity,
+  raceReadbackTargetIdentity,
+} from '../src/server/verify/inline/race-twin-request-identity.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
@@ -23,6 +26,7 @@ interface Req {
   readonly path: string
   readonly body?: string
   readonly contentType?: string
+  readonly headers?: Readonly<Record<string, string>>
   /** Stored body differs from the recorded digest (truncated / unreadable custody). */
   readonly tamper?: boolean
 }
@@ -46,7 +50,7 @@ function record(
       origin: ORIGIN,
       method,
       pathAndQuery: req.path,
-      headers: req.contentType ? { 'Content-Type': req.contentType } : {},
+      headers: { ...req.headers, ...(req.contentType ? { 'Content-Type': req.contentType } : {}) },
       bodyBytes: Buffer.byteLength(body),
       bodySha256: sha256(req.tamper ? `${body}-full` : body),
       personaHandle: 'alice',
@@ -204,6 +208,39 @@ describe('serial_twin_race twin guard binds full request identity', () => {
       () => ({ path: '/act', contentType: 'text/plain', body: 'redeem B' }),
     )
     assert.equal(text.reasonCode, 'serial_twin_race_twin_request_mismatch')
+  })
+
+  it('rejects twins that dispatch different header-selected operations on one page', () => {
+    const action = (id: string) => (): Req => ({
+      path: '/p',
+      contentType: 'text/plain;charset=UTF-8',
+      headers: { 'Next-Action': id },
+      body: '["x"]',
+    })
+    const crossed = race(action('a1b2c3d4'), action('e5f6a7b8'))
+    assert.equal(crossed.confirmed, false)
+    assert.equal(crossed.reasonCode, 'serial_twin_race_twin_request_mismatch')
+    // Clean twin: the same action id on both batches still confirms.
+    const same = race(action('a1b2c3d4'), action('A1B2C3D4'))
+    assert.equal(same.confirmed, true, same.reason)
+  })
+
+  it('binds the decoded operation into readback identity, own fresh token abstracted', () => {
+    const t = new TranscriptStore(undefined, { runId: 'run-bh36-readback' })
+    const at = (headers: Record<string, string>, path = '/p') =>
+      record(t, 'POST', { path, headers, contentType: JSON_CT, body: '[]' }, 200, {}, 1, 1)
+    const a = at({ 'Next-Action': 'a1b2c3d4' }),
+      b = at({ 'Next-Action': 'e5f6a7b8' })
+    assert.notEqual(
+      raceReadbackTargetIdentity(t, a.exchangeId, null),
+      raceReadbackTargetIdentity(t, b.exchangeId, null),
+    )
+    const ownA = at({}, '/posts/tok-A?id=tok-A'),
+      ownB = at({}, '/posts/tok-B?id=tok-B')
+    assert.equal(
+      raceReadbackTargetIdentity(t, ownA.exchangeId, 'tok-A'),
+      raceReadbackTargetIdentity(t, ownB.exchangeId, 'tok-B'),
+    )
   })
 
   it('fails closed when any arm request body is not readable from host custody', () => {

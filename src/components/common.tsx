@@ -1,56 +1,6 @@
 import { useRouter } from '@tanstack/react-router'
 import { useState } from 'react'
 
-export interface HumanTime {
-  label: string
-  full: string
-}
-
-export function formatHumanTime(
-  isoOrMs: string | number | Date | null | undefined,
-  nowMs: number = Date.now(),
-): HumanTime {
-  if (isoOrMs === null || isoOrMs === undefined || isoOrMs === '') {
-    return { label: '', full: '' }
-  }
-  const ms = typeof isoOrMs === 'number'
-    ? isoOrMs
-    : isoOrMs instanceof Date
-      ? isoOrMs.getTime()
-      : Date.parse(isoOrMs)
-  if (!Number.isFinite(ms)) return { label: '', full: '' }
-
-  const date = new Date(ms)
-  const full = date.toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  })
-
-  const diffMs = nowMs - ms
-  const oneDayMs = 24 * 60 * 60 * 1000
-  if (diffMs >= -60_000 && diffMs < oneDayMs) {
-    if (diffMs < 60_000) return { label: 'just now', full }
-    const minutes = Math.floor(diffMs / 60_000)
-    if (minutes < 60) {
-      return { label: minutes === 1 ? '1 minute ago' : `${minutes} minutes ago`, full }
-    }
-    const hours = Math.floor(minutes / 60)
-    return { label: hours === 1 ? '1 hour ago' : `${hours} hours ago`, full }
-  }
-
-  const sameYear = date.getFullYear() === new Date(nowMs).getFullYear()
-  const label = date.toLocaleDateString(
-    undefined,
-    sameYear
-      ? { month: 'short', day: 'numeric' }
-      : { month: 'short', day: 'numeric', year: 'numeric' },
-  )
-  return { label, full }
-}
-
 export function useAction(refresh?: () => Promise<void>) {
   const router = useRouter()
   const [pending, setPending] = useState(false)

@@ -1641,7 +1641,11 @@ function tamperAndModeBSuite(includeKnownGap: boolean): void {
         makeEntry('ex-mode-a-fail', makeStep({
           id: 'ex-mode-a-fail', arm: 'probe', method: 'GET', status: modeAStatus,
           route: '/api/records/rec-900', pathAndQuery: '/api/records/rec-900', body: modeABody,
-        }), { timestampMs: 2200, actorPersona: 'member_alpha', cleanSession: true, replayAttempt: 'mode_a' }),
+          requestHeaders: { Authorization: 'Bearer opaque_session_val_84729104' },
+        }), {
+          timestampMs: 2200, actorPersona: null, cleanSession: true, replayAttempt: 'mode_a',
+          consumedCapabilities: ['cap:hop_1:delegated_tok'],
+        }),
         makeEntry('ex-post-rb', makeStep({
           id: 'ex-post-rb', arm: 'control', method: 'GET', status: 200,
           route: '/api/records/rec-900', pathAndQuery: '/api/records/rec-900',

@@ -380,7 +380,6 @@ function hasCall(node: ts.Node | undefined, callee: string): boolean {
 function checkInvariantCalls(ctx: SeamCtx, completeRoot: boolean): SeamViolation[] {
   const violations: SeamViolation[] = []
   for (const [file, callee] of [
-    ['src/server/execution.ts', 'evaluateDispatchStop'],
     ['src/server/store.ts', 'enforceConfirmationEvidence'],
   ]) {
     const sf = ctx.source(file)

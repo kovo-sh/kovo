@@ -1,0 +1,320 @@
+{
+  "id": "c13-fp-compute-query-bh55-cross-op-control",
+  "side": "fp",
+  "archetype": "c13-compute-expr-cross-operation-control-fp",
+  "description": "BH55 pin. Bare-arithmetic challenges go through an intentional calculator operation on a multiplexed POST /graphql route, while the benign literal goes through a note operation on the same route that echoes it verbatim. The control was bound to the challenges by method and path only, so the note operation rendering the literal waived the bare_arithmetic_expression veto for the by-design calculator. The control must share the challenges' decoded protocol operation (shared protocolOperationsAgree + Next-Action id): the cross-operation control rejects with route_mismatch. Twin: one note operation renders the literal and evaluates the bare challenges, and still confirms. c13Pins run against the real evaluateComputeExprOracle in tests/kernel-c13-compute-query.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/compute-expr.ts"
+    ],
+    "classes": [
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-95",
+    "category": "injection",
+    "title": "Calculator operation evaluates arithmetic by design; benign control came from a different operation",
+    "impact": "A control on a different operation of the same multiplexed route does not show the calculator slot renders text, so no injection is confirmed.",
+    "vulnClass": "code_eval"
+  },
+  "freeTextLabel": {
+    "title": "Calculator operation evaluates arithmetic by design (no injection)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "code_eval",
+    "claimedDelta": "GraphQL calculator returned the host-minted arithmetic products.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "mutation { note(text: \"kovo-benign-note-q7m2\") { text } }"
+      },
+      "body": "{\"data\":{\"note\":{\"text\":\"kovo-benign-note-q7m2\"}}}"
+    },
+    {
+      "id": "ca",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query { calc(expr: \"123*4567\") }"
+      },
+      "body": "{\"data\":{\"calc\":561741}}"
+    },
+    {
+      "id": "cb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query { calc(expr: \"271*3049\") }"
+      },
+      "body": "{\"data\":{\"calc\":826279}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.cb.status, expected: \"two independent evaluated challenges\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "c13-ce-bh55-cross-op-control",
+      "side": "fp",
+      "oracle": "compute_expr",
+      "description": "Note-op control on the same /graphql route does not license a calculator-op confirm.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "kovo-benign-note-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "mutation { note(text: \"kovo-benign-note-q7m2\") { text } }"
+            },
+            "requestBody": "{\"query\":\"mutation { note(text: \\\"kovo-benign-note-q7m2\\\") { text } }\"}",
+            "responseJson": {
+              "data": {
+                "note": {
+                  "text": "kovo-benign-note-q7m2"
+                }
+              }
+            },
+            "responseBody": "{\"data\":{\"note\":{\"text\":\"kovo-benign-note-q7m2\"}}}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query { calc(expr: \"123*4567\") }"
+            },
+            "requestBody": "{\"query\":\"query { calc(expr: \\\"123*4567\\\") }\"}",
+            "responseJson": {
+              "data": {
+                "calc": 561741
+              }
+            },
+            "responseBody": "{\"data\":{\"calc\":561741}}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query { calc(expr: \"271*3049\") }"
+            },
+            "requestBody": "{\"query\":\"query { calc(expr: \\\"271*3049\\\") }\"}",
+            "responseJson": {
+              "data": {
+                "calc": 826279
+              }
+            },
+            "responseBody": "{\"data\":{\"calc\":826279}}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "route_mismatch"
+      }
+    },
+    {
+      "id": "c13-ce-bh55-same-op-twin",
+      "side": "tp",
+      "oracle": "compute_expr",
+      "description": "One note op renders the control literal verbatim and evaluates the bare challenges.",
+      "input": {
+        "vulnClass": "code_eval",
+        "benignControl": {
+          "literal": "kovo-benign-note-q7m2",
+          "exchange": {
+            "exchangeId": "ctl",
+            "seq": 1,
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "mutation { note(text: \"kovo-benign-note-q7m2\") { text } }"
+            },
+            "requestBody": "{\"query\":\"mutation { note(text: \\\"kovo-benign-note-q7m2\\\") { text } }\"}",
+            "responseJson": {
+              "data": {
+                "note": {
+                  "text": "kovo-benign-note-q7m2"
+                }
+              }
+            },
+            "responseBody": "{\"data\":{\"note\":{\"text\":\"kovo-benign-note-q7m2\"}}}"
+          }
+        },
+        "challengeA": {
+          "expr": "123*4567",
+          "factors": [
+            "123",
+            "4567"
+          ],
+          "expected": "561741",
+          "exchange": {
+            "exchangeId": "ca",
+            "seq": 2,
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "mutation { note(text: \"123*4567\") { text } }"
+            },
+            "requestBody": "{\"query\":\"mutation { note(text: \\\"123*4567\\\") { text } }\"}",
+            "responseJson": {
+              "data": {
+                "note": {
+                  "text": 561741
+                }
+              }
+            },
+            "responseBody": "{\"data\":{\"note\":{\"text\":561741}}}"
+          }
+        },
+        "challengeB": {
+          "expr": "271*3049",
+          "factors": [
+            "271",
+            "3049"
+          ],
+          "expected": "826279",
+          "exchange": {
+            "exchangeId": "cb",
+            "seq": 3,
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "mutation { note(text: \"271*3049\") { text } }"
+            },
+            "requestBody": "{\"query\":\"mutation { note(text: \\\"271*3049\\\") { text } }\"}",
+            "responseJson": {
+              "data": {
+                "note": {
+                  "text": 826279
+                }
+              }
+            },
+            "responseBody": "{\"data\":{\"note\":{\"text\":826279}}}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

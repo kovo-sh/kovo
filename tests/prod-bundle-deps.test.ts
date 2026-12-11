@@ -85,7 +85,7 @@ test('fails closed on a static import of a devDependency (the v0.0.3 typescript 
     packageJson: PKG,
     lock: LOCK,
     sources: [
-      { rel: 'src/server/verify/policy-loader.ts', text: "import ts from 'typescript'\nexport const k = ts.SyntaxKind" },
+      { rel: 'src/server/discovery/audit/trpc-router-keys.ts', text: "import ts from 'typescript'\nexport const k = ts.SyntaxKind" },
       { rel: 'build/server/server.js', text: "import ts from 'typescript';\nexport * from 'vite';\nconsole.log(ts)" },
     ],
   })
@@ -93,7 +93,7 @@ test('fails closed on a static import of a devDependency (the v0.0.3 typescript 
     report.violations.map(v => [v.pkg, v.file, v.line, v.reason]),
     [
       ['typescript', 'build/server/server.js', 1, 'dev-dependency'],
-      ['typescript', 'src/server/verify/policy-loader.ts', 1, 'dev-dependency'],
+      ['typescript', 'src/server/discovery/audit/trpc-router-keys.ts', 1, 'dev-dependency'],
       ['vite', 'build/server/server.js', 2, 'dev-dependency'],
     ],
   )
@@ -263,7 +263,7 @@ test('real repo: every static runtime package import is reachable under npm ci -
   const lock = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8')) as PackageLockLike
   const { sources } = realRepoScanSources()
   assert.ok(sources.some(s => s.rel === 'scripts/serve.ts'), 'scan set must include scripts/serve.ts')
-  assert.ok(sources.some(s => s.rel === 'src/server/verify/policy-loader.ts'), 'scan set must include src/server/**')
+  assert.ok(sources.some(s => s.rel === 'src/server/discovery/audit/trpc-router-keys.ts'), 'scan set must include src/server/**')
   assert.equal(sources.some(s => /\.test\.ts$/.test(s.rel)), false, 'tests must be excluded')
   const report = checkProdDeps({ sources, packageJson, lock })
   assert.deepEqual(report.violations.map(v => `${v.file}:${v.line} ${v.pkg} ${v.reason}`), [])

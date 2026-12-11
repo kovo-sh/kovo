@@ -22,11 +22,8 @@ import {
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import {
-  containsExactTenantToken,
-  matchesExactTenantIdentifier,
-  resolveEconomicActionRecords,
-} from '../src/server/own-org-terminal-guard.ts'
+import { containsExactTenantToken, matchesExactTenantIdentifier } from '../src/server/v8-oracle-families.ts'
+import { resolveEconomicActionRecords } from '../src/server/v8-oracle-hydrate.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 

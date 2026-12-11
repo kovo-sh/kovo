@@ -16,48 +16,10 @@ import {
 } from '../ui/dialog.tsx'
 import { EmptyState } from '../ui/empty-state.tsx'
 import { PersonaFormModal } from './PersonaFormModal.tsx'
+import { formatPersonaTestStatusLabel } from './persona-test-status.ts'
 import { personaAccessRows, personaAccessSummary } from './persona-access.ts'
 import type { PersonaTestState, ProjectLoaderData } from './types.ts'
 import { formatPersonaAuthBadge, safeHost } from './types.ts'
-
-/**
- * Derive a concise 2–3 word status pill label from a persona auth error or warning message.
- * Keeps the row badge compact while the full error text renders in the inline callout below.
- */
-export function classifyPersonaTestError(message: string): string {
-  const text = message.trim()
-  if (!text) return 'Auth failed'
-  if (/mfa|second factor|two[- ]?factor|totp|needs_second_factor|multi[- ]?factor/i.test(text)) {
-    return 'MFA required'
-  }
-  if (/captcha|turnstile|anti[- ]?bot|verify you are human|bot_detected/i.test(text)) {
-    return 'CAPTCHA blocked'
-  }
-  if (/timed?\s*out|timeout|aborted/i.test(text) && !/authentication aborted/i.test(text)) {
-    return 'Timed out'
-  }
-  if (/blocked|forbidden|rate[- ]?limit|waf|\bhttp\s*403\b|\bhttp\s*429\b/i.test(text)) {
-    return 'Blocked'
-  }
-  if (/invalid|incorrect|wrong password|unauthorized|bad credentials|\bhttp\s*401\b/i.test(text)) {
-    return 'Invalid login'
-  }
-  if (/network|econn|enotfound|dns|fetch failed|unreachable|connection/i.test(text)) {
-    return 'Network error'
-  }
-  if (/\bhttp\s*5\d\d\b|server error/i.test(text)) {
-    return 'Server error'
-  }
-  return 'Auth failed'
-}
-
-/** Format the concise status chip label for a persona verification state. */
-export function formatPersonaTestStatusLabel(test: PersonaTestState): string {
-  if (test.status === 'error' || test.status === 'warn') {
-    return classifyPersonaTestError(test.message)
-  }
-  return test.message
-}
 
 interface Props {
   data: ProjectLoaderData
@@ -383,7 +345,7 @@ export function ProjectPersonasTab({ data, assets, personaTests, onTestPersona, 
                           title={isFailure || test.status === 'ok' ? test.message : undefined}
                         >
                           {/* The badge carries the verdict; the check detail stays on the row's meta line. */}
-                          {test.status === 'ok' ? 'Verified' : formatPersonaTestStatusLabel(test)}
+                          {formatPersonaTestStatusLabel(test)}
                         </Badge>
                       )}
                     </div>

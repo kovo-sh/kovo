@@ -1,7 +1,7 @@
 import { cva } from 'class-variance-authority'
 import { useMemo, useState } from 'react'
 import { cn } from '../../lib/cn.ts'
-import { formatHumanTime } from '../common.tsx'
+import { formatFullDateTime, formatRelativeTime } from '../shell/AppShell.tsx'
 import { Icon } from '../run/icons.tsx'
 import { Checkbox } from '../ui/checkbox.tsx'
 import type { DiscoveredGithubRepo } from './types.ts'
@@ -400,7 +400,8 @@ export function GroupedRepoPicker({
                       const checked = selectedSet.has(repo.fullName)
                       const atCap = !checked && selectedRepos.length >= maxSelectable
                       const isRowDisabled = atCap || disabled
-                      const updated = isDetailed ? formatHumanTime(repo.updatedAt) : null
+                      const updatedMs = isDetailed ? Date.parse(repo.updatedAt ?? '') : Number.NaN
+                      const updated = formatRelativeTime(updatedMs)
 
                       return (
                         <label
@@ -440,12 +441,12 @@ export function GroupedRepoPicker({
                                 >
                                   {repo.defaultBranch}
                                 </span>
-                                {updated?.label && (
+                                {updated && (
                                   <span
                                     className="whitespace-nowrap text-[11.5px] tabular-nums text-fg-subtle"
-                                    title={updated.full}
+                                    title={formatFullDateTime(updatedMs)}
                                   >
-                                    Updated {updated.label}
+                                    Updated {updated}
                                   </span>
                                 )}
                               </span>
