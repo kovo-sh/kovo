@@ -1010,6 +1010,7 @@
     "r305-bh62-r5-casefold-path-control-fp",
     "r305-bh62-r5-self-mint-accept-negotiation-control-fp",
     "r305-bh62-r6-self-mint-second-query-delimiter-control-fp",
+    "r305-bh62-r8-self-mint-precision-collapsed-body-control-fp",
     "r305-bh62-self-mint-query-sibling-control-fp",
     "r305-bh9-flight-dangling-root-get-readback-fp",
     "r305-bl-dedup-reflected-unknown-tenant-plaintext-echo-fp",
