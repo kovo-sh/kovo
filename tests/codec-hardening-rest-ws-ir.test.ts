@@ -104,18 +104,29 @@ describe('REST codec: auth redirects (RJ-05, WD-19)', () => {
     '/login;jsessionid=ABC123',
     '/login.php?next=/x',
     '/#/login',
-    'https://app.example/#!/signin?r=1',
-    '//idp.example/login',
-    'https://idp.example/realms/acme/protocol/openid-connect/auth?client_id=x',
+    '/#!/signin?r=1',
+    'https://idp.example/realms/acme/protocol/openid-connect/auth?client_id=x&response_type=code',
     '/account/login',
     '/en/login',
     '/users/sign_in',
-    'https://accounts.example/o/oauth2/v2/auth',
-    '/dashboard/login',
+    'https://accounts.example/o/oauth2/v2/auth?response_type=code&client_id=x',
     '/en/account/login',
-    '/products/sso',
   ]
-  const no = ['//login.example/products', '/dashboard', '', '/blog/auth-guide']
+  // BL-UNIFY-FLIGHT-REST-AUTH-DENIAL: REST shares the Next positional rule (a deep `/products/sso` or `/docs/auth/...`
+  // page is not a login wall) and, with no request origin, reads absolute targets only by OAuth / SAML grammar.
+  const no = [
+    '//login.example/products',
+    '/dashboard',
+    '',
+    '/blog/auth-guide',
+    '/docs/auth/overview',
+    '/products/sso',
+    '/dashboard/login',
+    '//idp.example/login',
+    'https://app.example/#!/signin?r=1',
+    'https://idp.example/realms/acme/protocol/openid-connect/auth?client_id=x',
+    'https://accounts.example/o/oauth2/v2/auth',
+  ]
   test('login / SSO / IdP targets are auth redirects', () => {
     for (const l of yes) assert.equal(isAuthRedirect(l), true, l)
   })

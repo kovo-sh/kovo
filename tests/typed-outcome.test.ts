@@ -60,7 +60,9 @@ describe('TypedOutcome wire fold', () => {
     const r = (location: string, pathAndQuery = '/app/items') =>
       foldOutcome({ status: 302, method: 'GET', pathAndQuery, responseHeaders: { Location: location } }) as Extract<TypedOutcome, { kind: 'redirect' }>
     assert.equal(r('/login?next=/app/items').redirect, 'auth_sink')
-    assert.equal(r('https://idp.example.test/oauth2/authorize').redirect, 'auth_sink')
+    assert.equal(r('https://idp.example.test/oauth2/authorize?response_type=code&client_id=c').redirect, 'auth_sink')
+    // BL-UNIFY-FLIGHT-REST-AUTH-DENIAL: an origin-less cross-origin hop is an auth sink only by OAuth / SAML grammar.
+    assert.equal(r('https://idp.example.test/oauth2/authorize').redirect, 'other')
     assert.equal(r('/app/items/').redirect, 'canonical')
     assert.equal(r('https://app.example.test/app/items').redirect, 'canonical')
     assert.equal(r('/app/other').redirect, 'other')
@@ -196,7 +198,7 @@ describe('structured unauthenticated-vs-forbidden denial reasons', () => {
     })
   }
   /** Explicit partition of EVERY codec denial code: a new code must be classified here deliberately (no silent 403 drift). */
-  const UNAUTH_CODES = ['UNAUTHENTICATED', 'UNAUTHORIZED', 'UNAUTHORISED', 'NOT_AUTHENTICATED', 'AUTH_REQUIRED', 'AUTHENTICATION_REQUIRED', 'LOGIN_REQUIRED', 'SESSION_EXPIRED']
+  const UNAUTH_CODES = ['UNAUTHENTICATED', 'UNAUTHORIZED', 'UNAUTHORISED', 'NOT_AUTHENTICATED', 'AUTH_REQUIRED', 'AUTHENTICATION_REQUIRED', 'LOGIN_REQUIRED', 'SESSION_EXPIRED', 'INVALID_SESSION']
   const FORBIDDEN_CODES = ['FORBIDDEN', 'ACCESS_DENIED', 'PERMISSION_DENIED', 'NOT_AUTHORIZED', 'INSUFFICIENT_PERMISSIONS']
   test('every codec DENIAL_CODES entry is partitioned unauthenticated|forbidden, in every spelling and through the envelope fold', () => {
     assert.deepEqual([...DENIAL_CODES].sort(), [...UNAUTH_CODES, ...FORBIDDEN_CODES].sort(), 'codec DENIAL_CODES drifted: partition the new code here')
