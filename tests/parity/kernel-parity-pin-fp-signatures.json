@@ -453,6 +453,7 @@
     "c13-fp-protocol-bh51-control-operation-unbound",
     "c13-fp-protocol-csrf-unauth-route",
     "c13-fp-protocol-mass-assign-value-preexisting",
+    "c13-fp-protocol-r305-bh51-opaque-operation-sentinel",
     "c13-fp-protocol-r305-csrf-bearer-header-credential",
     "c21-rbac-tenant-admin-no-sibling-guard-fp",
     "c21-rbac-tenant-admin-self-pref-fp",
