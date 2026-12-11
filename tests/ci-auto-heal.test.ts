@@ -98,6 +98,13 @@ function initEmptyRepo(cwd: string) {
   return head
 }
 
+function attemptLog(sb: ReturnType<typeof sandbox>) {
+  return readFileSync(join(sb.env.KOVO_CI_HEAL_STATE_DIR, 'ci-heal-log.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line))
+}
+
 function attemptEvents(sb: ReturnType<typeof sandbox>) {
   return readFileSync(join(sb.env.KOVO_CI_HEAL_STATE_DIR, 'ci-heal-log.jsonl'), 'utf8')
     .trim()
@@ -272,30 +279,66 @@ describe('ci-auto-heal classification', () => {
     assert.ok(readFileSync(other.lockFile, 'utf8').includes(`sha=${HEAD}`))
   })
 
-  it('IN_PROGRESS: a newer queued/in_progress run supersedes an older failure (no false lock)', () => {
+  const NEWER = 'e'.repeat(40)
+  const pendingRun = (id = 902, sha = NEWER) => ({
+    databaseId: id,
+    headSha: sha,
+    status: 'in_progress',
+    conclusion: '',
+    createdAt: '2026-12-04T11:00:00Z',
+  })
+  // origin/main is ahead of the failed head and descends from it (the busy merge-train shape).
+  const originAhead: Responder = (cmd, args) => {
+    if (cmd === 'git' && args.includes('merge-base')) return { code: 0 }
+    if (cmd === 'git' && args.includes('rev-parse')) return { stdout: `${NEWER}\n` }
+    return undefined
+  }
+
+  it('IN_PROGRESS starvation: a pending newest run never hides a completed failure behind it', () => {
     const sb = sandbox()
-    const runs = [
-      {
-        databaseId: 903,
-        headSha: HEAD,
-        status: 'completed',
-        conclusion: 'cancelled',
-        createdAt: '2026-12-04T12:00:00Z',
-      },
-      {
-        databaseId: 902,
-        headSha: HEAD,
-        status: 'in_progress',
-        conclusion: '',
-        createdAt: '2026-12-04T11:00:00Z',
-      },
-      failedRun(901, OLD),
-    ]
-    const { exec, calls } = fakeExec(runs)
+    const cancelled = { ...pendingRun(903), status: 'completed', conclusion: 'cancelled' }
+    const runs = [cancelled, pendingRun(), failedRun(901, OLD), greenRun]
+    const { exec, calls } = fakeExec(runs, ghFailure(realJobs, realLog, originAhead))
+    const res = run(sb, ['--check', '--json'], exec)
+    assert.equal(res.code, 1)
+    assert.equal(res.json.status, 'FAILED')
+    assert.equal(res.json.runId, '901')
+    assert.equal(res.json.headSha, OLD)
+    const newerInProgress = { runId: '902', headSha: NEWER, status: 'in_progress' }
+    assert.deepEqual(res.json.newerInProgress, newerInProgress)
+    assert.deepEqual(res.json.dossier.newerInProgress, newerInProgress)
+    const lock = readFileSync(sb.lockFile, 'utf8')
+    assert.ok(lock.includes(`sha=${OLD}`) && lock.includes('run #901'))
+    assert.ok(calls.some(c => c.args[1] === 'view' && c.args[2] === '901'))
+    assert.equal(calls.some(isMutating), false)
+    const failed = attemptLog(sb).find(e => e.type === 'failed')
+    assert.deepEqual(failed?.newerInProgress, newerInProgress)
+    // The heal plan targets the completed run and tells the healer a newer run is pending.
+    const dry = run(
+      sandbox(),
+      ['--heal', '--dry-run', '--json'],
+      fakeExec(runs, ghFailure(realJobs, realLog, originAhead)).exec,
+    )
+    assert.equal(dry.json.status, 'HEAL_OPUS')
+    assert.equal(dry.json.runId, '901')
+    assert.match(
+      readFileSync(dry.json.promptFile, 'utf8'),
+      /Newer run 902 at `e{40}` is still pending/,
+    )
+  })
+
+  it('IN_PROGRESS: a pending newest run over a completed green run stays NOOP_IN_PROGRESS', () => {
+    const sb = sandbox()
+    const { exec, calls } = fakeExec([
+      pendingRun(),
+      greenRun,
+      { ...failedRun(700, OLD), createdAt: '2026-12-04T08:00:00Z' },
+    ])
     const res = run(sb, ['--heal', '--json'], exec)
     assert.equal(res.code, 0)
     assert.equal(res.json.status, 'NOOP_IN_PROGRESS')
     assert.equal(res.json.runId, '902')
+    assert.equal(res.json.newerInProgress, undefined)
     assert.equal(existsSync(sb.lockFile), false)
     assert.equal(
       calls.some(c => c.args[1] === 'view' || isMutating(c)),
@@ -305,6 +348,55 @@ describe('ci-auto-heal classification', () => {
       mod.classifyRuns([{ ...failedRun(), status: 'queued', conclusion: null }]).state,
       'IN_PROGRESS',
     )
+  })
+
+  it('IN_PROGRESS: an all-cancelled tail behind a pending run has no verdict (no lock)', () => {
+    const sb = sandbox()
+    const cancelled = (id: number) => ({ ...failedRun(id, OLD), conclusion: 'cancelled' })
+    const { exec, calls } = fakeExec([pendingRun(), cancelled(901), cancelled(900)])
+    const res = run(sb, ['--heal', '--json'], exec)
+    assert.equal(res.json.status, 'NOOP_IN_PROGRESS')
+    assert.equal(res.json.runId, '902')
+    assert.equal(existsSync(sb.lockFile), false)
+    assert.equal(
+      calls.some(c => c.args[1] === 'view' || isMutating(c)),
+      false,
+    )
+  })
+
+  it('IN_PROGRESS CLI: the real script locks main for a failure behind a pending run', () => {
+    const sb = sandbox()
+    const replies = {
+      list: JSON.stringify([pendingRun(), failedRun(901, OLD)]),
+      jobs: JSON.stringify(realJobs),
+      '--log-failed': realLog,
+    }
+    const gh = join(sb.dir, 'fake-gh')
+    writeFileSync(
+      gh,
+      [
+        `#!${process.execPath}`,
+        `const replies = ${JSON.stringify(replies)}`,
+        "const key = process.argv[3] === 'list' ? 'list' : process.argv.at(-1)",
+        'process.stdout.write(replies[key])',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    const args = [
+      join(REPO_ROOT, 'scripts/ci-auto-heal.mjs'),
+      '--root',
+      sb.root,
+      '--check',
+      '--json',
+    ]
+    const env = { ...process.env, ...sb.env, KOVO_GH_BIN: gh }
+    const result = spawnSync(process.execPath, args, { env, encoding: 'utf8', timeout: 4_000 })
+    assert.equal(result.status, 1, result.error?.message ?? result.stderr)
+    const out = JSON.parse(result.stdout.trim().split('\n').pop()!)
+    assert.equal(out.status, 'FAILED')
+    assert.equal(out.runId, '901')
+    assert.equal(out.newerInProgress.runId, '902')
+    assert.ok(readFileSync(sb.lockFile, 'utf8').includes(`sha=${OLD}`))
   })
 
   it('FAILED (--check): exits 1, records state + lock, extracts structured tuples only', () => {
