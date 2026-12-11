@@ -2418,14 +2418,8 @@ export function inferInjectionFamily(
   claims: readonly VerifyClaim[],
 ): InjectionFamily | null {
   // Typed signals only: worker-authored title/description prose never selects a family.
-  return (
-    ctx.injectionFamily ??
-    injectionFamilyFromTyped({
-      cwe: ctx.cwe,
-      vulnClass: claimVulnClass(claims),
-      category: ctx.category,
-    })
-  )
+  const typed = { cwe: ctx.cwe, vulnClass: claimVulnClass(claims), category: ctx.category }
+  return ctx.injectionFamily ?? injectionFamilyFromTyped(typed)
 }
 
 const DERIVED_BOUNDARY_IMPACTS: ReadonlySet<string> = new Set([
@@ -2670,6 +2664,8 @@ export function evaluateClaims(
         return r !== undefined && ctrls.some(k => k.route === r && !!k.body?.includes(c.text))
       })
     if (ctrlNoise) failures.push('confirmation: probe text recurs in a same-route control.')
+    else if (!effClaimed && okChecks.every(c => ['status', 'body_contains'].includes(c.claim.kind)))
+      failures.push('confirmation: status/body text alone carries no impact class.')
   }
   const authState = okChecks.some(
     c => c.claim.kind === 'boundary' && c.observed?.arm === AUTH_STATE_ARM,

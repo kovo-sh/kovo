@@ -179,6 +179,9 @@
     "missing-auth-unconditional-login-bounce-guard-fp",
     "r3-14-claude-bypass-review-fp"
   ],
+  "claims/confirmation": [
+    "r305-k3-prose-only-sqli-search-miss-body-diff-fp"
+  ],
   "claims/confirmation+impact+terminal_impact_unproven": [
     "r305-blk-p1-smuggling-label-5xx-exemption-fp"
   ],
