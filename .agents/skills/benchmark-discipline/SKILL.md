@@ -2,13 +2,16 @@
 name: benchmark-discipline
 description: >-
   Permanent 4-Gate Warm-Farm Benchmark Practice across @coordinator,
-  @foundry-warm-farm-ops, and @research-saas-recall-agent-sdk. Enforces Gate 0
-  ($0 pre-sweep direct-GT proof-feasibility), Gate 1 (unassisted paired sweep
-  at strict 0.0% clean-twin FP), Gate 2 ($0 automatic post-wave trajectory
-  autopsy via bench-trajectory-digest.mts + CLOSE/PARTIAL/LOST lenses), and
-  Gate 3 (~/foundry-only controlled 3-arm ablation with zero ~/guardian GT
-  contamination). Use before any warm-farm cohort spend, after any 0-confirmed
-  PROVABLE_0FP run, or before seating a recall council.
+  @foundry-warm-farm-ops (owns Gates 0–3 end-to-end), and
+  @research-saas-recall-agent-sdk (structural-cluster 5-seat recall councils
+  only). Enforces Gate 0 ($0 pre-sweep direct-GT proof-feasibility), Gate 1
+  (unassisted paired sweep at strict 0.0% clean-twin FP), Gate 2 ($0 automatic
+  post-wave trajectory autopsy via bench-trajectory-digest.mts + parallel
+  read-only Opus --mode research CLOSE/PARTIAL/LOST lenses in
+  @foundry-warm-farm-ops with 1-hop scorecard + file:line action pack to
+  @coordinator), and Gate 3 (~/foundry-only controlled 3-arm ablation with zero
+  ~/guardian GT contamination). Use before any warm-farm cohort spend, after
+  any 0-confirmed PROVABLE_0FP run, or before seating a recall council.
 ---
 
 # Benchmark Discipline (4-Gate Warm-Farm Practice)
@@ -53,11 +56,15 @@ from LLM discovery before spending live tokens or editing production code.
   ```bash
   node scripts/bench-trajectory-digest.mts --runs-dir <dir> --out-dir <out>
   ```
-- **Step 2b (parallel lenses):** `@research-saas-recall-agent-sdk` fans out
-  parallel read-only trajectory-closeness lenses scoring each failing app as
+- **Step 2b (parallel lenses + 1-hop delivery):** `@foundry-warm-farm-ops` fans
+  out parallel read-only Opus `--mode research` trajectory-closeness lenses as
+  soon as any `0`-confirmed app finishes, scoring each failing app as
   **`CLOSE`** / **`PARTIAL`** / **`LOST`**, pinpointing the exact derailment
   turn, `file:line`, and structural root cause (universal primitive gap vs.
-  discovery gap vs. prompt/runtime drift).
+  discovery gap vs. prompt/runtime drift), and sends **ONE consolidated
+  scorecard + `file:line` action pack straight to `@coordinator` in 1 hop**.
+  `@research-saas-recall-agent-sdk` is only looped in when a structural cluster
+  triggers a 5-seat recall council — never for routine per-app Gate-2 forensics.
 
 ### Gate 3 — Controlled 3-Arm Ablation (`~/foundry`-Only, Zero `~/guardian` Contamination)
 
@@ -75,11 +82,11 @@ from LLM discovery before spending live tokens or editing production code.
 
 ## Room Ownership & Handoff Matrix
 
-| Room                              | Gates Owned       | Responsibilities & Output                                                                                                                                 |
-| --------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@foundry-warm-farm-ops`          | Gate 0, Gate 1, 3 | Pre-sweep `PROVABLE_0FP` gate, canary + babysitter paired sweeps, `~/foundry`-only 3-arm ablations; returns compact scorecards only.                      |
-| `@research-saas-recall-agent-sdk` | Gate 2            | Runs `bench-trajectory-digest.mts` + parallel read-only `CLOSE`/`PARTIAL`/`LOST` lenses; delivers derailment turn, `file:line`, and structural synthesis. |
-| `@coordinator`                    | Post-Gate Fixes   | Owns resulting `~/guardian` coding DAGs, disjoint file leases, SDK/host/kernel blockers, and cross-stream integration (zero inline edits).                |
+| Room                              | Gates Owned     | Responsibilities & Output                                                                                                                                                                                                                                                                                                                   |
+| --------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@foundry-warm-farm-ops`          | Gate 0, 1, 2, 3 | End-to-end owner: pre-sweep `PROVABLE_0FP` gate, canary + babysitter paired sweeps, Gate-2 `bench-trajectory-digest.mts` + parallel read-only Opus `--mode research` `CLOSE`/`PARTIAL`/`LOST` lenses, and `~/foundry`-only 3-arm ablations; sends ONE consolidated scorecard + `file:line` action pack straight to `@coordinator` in 1 hop. |
+| `@research-saas-recall-agent-sdk` | Recall Councils | Only looped in when a structural cluster triggers a 5-seat recall council (never for routine per-app Gate-2 forensics).                                                                                                                                                                                                                     |
+| `@coordinator`                    | Post-Gate Fixes | Owns resulting `~/guardian` coding DAGs, disjoint file leases, SDK/host/kernel blockers, and cross-stream integration (zero inline edits).                                                                                                                                                                                                  |
 
 ## Hard Invariants
 
