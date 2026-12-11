@@ -13,8 +13,7 @@
  * `scope.signal`, disposes run-scoped resources in strict LIFO order, then drains the
  * module-level `registerRunDisposer` registry as the base of the stack (its first-in, last-out).
  *
- * fx-4: there is ONE teardown engine. The orchestration `RunScope` (`orchestration/scope/run-scope.ts`)
- * is a keyed adapter over the same native `core/fx` scope, and live per-run pools (the run's
+ * fx-4: there is ONE teardown engine — the native `core/fx` scope. Live per-run pools (the run's
  * `ScopedBrowser` contexts) join this run's scope through
  * `liveRunScope` / `deferRunCleanup`, so they are LIFO-disposed when the run completes, aborts, or throws.
  */
