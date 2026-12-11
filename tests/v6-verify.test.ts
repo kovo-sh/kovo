@@ -10,15 +10,12 @@ import { createServer as createHttpServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer as createH2Server } from 'node:http2'
 import type { ServerHttp2Stream } from 'node:http2'
-import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
-import { fileURLToPath } from 'node:url'
 import type { VerifyCanaryBroker } from '../src/server/verify-claims.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 
 const execFile = promisify(execFileCb)
-const SDK_DIR = join(dirname(fileURLToPath(import.meta.url)), '../worker/kovo_verify')
 
 // The broker only permits loopback when the operator explicitly opted into a local lab.
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'

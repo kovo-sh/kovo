@@ -10,9 +10,8 @@ import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { type DeclarativeReplaySpec, declarativeReplaySpecSchema } from '../src/replay-spec.ts'
 import {
   generateTotp,
@@ -1435,7 +1434,6 @@ describe('v6-verify-loop', () => {
 
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-  const SDK_DIR = join(dirname(fileURLToPath(import.meta.url)), '../worker/kovo_verify')
   const ALICE_SECRET = 'alice-secret-tool-8f21'
   const BOB_SECRET = 'bob-secret-tool-3c77'
 

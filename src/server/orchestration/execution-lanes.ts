@@ -35,7 +35,7 @@ import {
   type RunTokenTelemetrySummary,
 } from '../runtime/llm/token-telemetry.ts'
 
-/** Worker verification SDK version recorded in `run.effective_config` (pairs with `worker/kovo_verify` `KOVO_VERIFY_SDK_VERSION`). */
+/** Proof-contract version recorded in `run.effective_config` (bench-ledger provenance key `sdkVersion`). */
 export const VERIFY_RPC_SDK_VERSION = 'kovo_verify/v8'
 
 export abstract class ExecutionLanes extends ExecutionGrants {

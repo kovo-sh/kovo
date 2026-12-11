@@ -52,28 +52,13 @@ describe('O1/O2 single-source prompt contract and ChainBuilder SDK', () => {
    * Move O1 + O2 Regression Tests — Single-Source Prompt Contract & Stateful `ChainBuilder` SDK.
    *
    * Verifies (Docker-free, synthetic loopback fixtures, zero benchmark contamination):
-   *  1. Move O2 (`worker/kovo_verify/kovo_verify.ts`):
-   *     - File stays strictly <= 800 LOC while keeping full backward compatibility.
-   *     - `ctx.chain(...)` / `ChainBuilder` auto-tracks hops, exchangeIds, targets, produced/consumed
-   *       capabilities, crypto attestations, and async polls, auto-wiring `value_binding`,
-   *       `derived_crypto_binding`, and `async_pivot_binding` edges into a `compositeProofReceiptSchema`-valid DAG.
-   *     - `state_transition_binding` is NEVER auto-guessed and strictly requires explicit non-empty
-   *       `entityId` + `ablationExchange` / `ablationExchangeIds`.
-   *     - `prove_persisted_mutation` checks custom `expectDelta` BEFORE pushing `res.claim` into `ctx.claims`.
-   *  2. Move O1 (`src/server/agent-prompts.ts`):
+   *  1. Move O1 (`src/server/agent-prompts.ts`):
    *     - Eliminates duplicated boilerplate walls (`KOVO_VERIFY_SIGNATURES` removed) and keeps net LOC
    *       <= 2,550, maintaining zero benchmark contamination.
    */
 
   const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-  const SDK_PATH = join(REPO_ROOT, 'worker/kovo_verify/kovo_verify.ts')
   const PROMPTS_PATH = join(REPO_ROOT, resolveCanonicalPath('src/server/agent-prompts.ts', loadRepoMoveLedger(REPO_ROOT)))
-
-  test('O2.1: worker/kovo_verify/kovo_verify.ts stays strictly <= 800 LOC', () => {
-    const sdk = readFileSync(SDK_PATH, 'utf8')
-    const loc = sdk.trimEnd().split('\n').length
-    assert.ok(loc <= 800, `kovo_verify.ts must be <= 800 LOC, got ${loc}`)
-  })
 
   test('O1.1: single-source prompt contract trims agent-prompts.ts LOC by >500 and eliminates duplicate blocks', () => {
     const promptsSrc = readFileSync(PROMPTS_PATH, 'utf8')

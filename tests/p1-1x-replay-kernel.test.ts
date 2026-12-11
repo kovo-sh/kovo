@@ -25,7 +25,6 @@
  * Defensive QA framing: pure loopback + in-memory verification tests only.
  */
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
 import test from 'node:test'
 import {
   signHostRecord,
@@ -42,7 +41,6 @@ import '../src/server/terminal-oracle-registry.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-const SDK_DIR = join(process.cwd(), 'worker', 'kovo_verify')
 const SIGNING_KEY = 'p1-1x-replay-kernel-test-signing-key'
 
 function mkStep(overrides: Partial<ImpactStep> & { id: string }): ImpactStep {

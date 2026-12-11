@@ -1,7 +1,0 @@
-{
-  "route": "/api/objects/OBJECT_ID",
-  "method": "GET",
-  "controlPersona": "principal_a",
-  "probePersona": "principal_b",
-  "expectControlDenied": false
-}
