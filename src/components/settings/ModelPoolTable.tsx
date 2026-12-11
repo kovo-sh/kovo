@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { formatHumanTime } from '../common.tsx'
 import { Icon } from '../run/icons.tsx'
+import { formatFullDateTime, formatRelativeTime } from '../shell/AppShell.tsx'
 import { Button } from '../ui/button.tsx'
 import { Card } from '../ui/card.tsx'
 import type { PublicModelProfile } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { failoverRoleLabel } from '../../model-pool-presets.ts'
 import { toneDotClass } from './model-pool-live.ts'
+import { PROTOCOL_LABEL } from './model-profile-form.ts'
 
 export function ModelProfilesEmptyIllustration() {
   return (
@@ -143,12 +144,6 @@ function statusTextClass(tone: 'ok' | 'warn' | 'bad' | 'off'): string {
   }
 }
 
-function protocolLabel(protocol: PublicModelProfile['protocol']): string {
-  if (protocol === 'messages') return 'Anthropic Messages'
-  if (protocol === 'chat-completions') return 'OpenAI Chat Completions'
-  return 'OpenAI Responses'
-}
-
 // Each item carries its own leading "·" in a fixed 15px box; the row is
 // shifted left by that box inside an overflow-hidden wrapper, so the dot of
 // whichever item starts a line is clipped and no line starts or ends with an
@@ -159,17 +154,12 @@ const META_LINE_CLASS = [
 ].join(' ')
 
 /** Protocol · endpoint · role · updated, with separators that travel with their items. */
-function ProfileMetaLine({
-  profile,
-  updated,
-}: {
-  profile: PublicModelProfile
-  updated: { label: string; full: string }
-}) {
+function ProfileMetaLine({ profile }: { profile: PublicModelProfile }) {
+  const updated = formatRelativeTime(profile.updatedAt)
   return (
     <div className="min-w-0 overflow-hidden" data-slot="profile-meta">
       <div className={META_LINE_CLASS}>
-        <span>{protocolLabel(profile.protocol)}</span>
+        <span>{PROTOCOL_LABEL[profile.protocol]}</span>
         <span
           className="min-w-0 max-w-[260px] truncate font-mono text-[11.5px]"
           title={profile.endpoint}
@@ -177,9 +167,9 @@ function ProfileMetaLine({
           {shortEndpointHost(profile.endpoint)}
         </span>
         <span>Role: {profile.roleAffinity ?? 'any'}</span>
-        {updated.label && (
-          <span className="tabular-nums" title={updated.full}>
-            Updated {updated.label}
+        {updated && (
+          <span className="tabular-nums" title={formatFullDateTime(profile.updatedAt)}>
+            Updated {updated}
           </span>
         )}
       </div>
@@ -447,7 +437,6 @@ function ModelPoolRow({
   onDelete,
   onMove,
 }: ModelPoolRowProps) {
-  const updated = formatHumanTime(profile.updatedAt)
   return (
     <tr
       data-enabled={profile.enabled}
@@ -473,7 +462,7 @@ function ModelPoolRow({
               {profile.model}
             </span>
           </div>
-          <ProfileMetaLine profile={profile} updated={updated} />
+          <ProfileMetaLine profile={profile} />
           {profile.lastError && <LastErrorLine error={profile.lastError} />}
         </div>
       </td>

@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { assetOrigin, id } from './domain.ts'
 
 export const maxAccessPolicyBytes = 512 * 1024
+/** Import-form copy for an empty or oversized file; derived from the cap so the two cannot drift. */
+export const accessPolicyFileSizeError = `Choose a JSON file up to ${maxAccessPolicyBytes / 1024} KiB.`
 export const maxAccessPolicyCases = 512
 
 export const accessCaseLabel = z.string().trim().regex(/^[a-z0-9][a-z0-9_.-]{0,59}$/i)

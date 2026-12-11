@@ -18,7 +18,8 @@ import { maxSpecBytes } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { GITHUB_REPO_LIST_MAX, GITHUB_SYNC_REPO_MAX } from '../../shared/github-limits.ts'
 import type { ProjectMountedRepo } from '../../shared/github-types.ts'
-import { formatHumanTime, FormError, useAction } from '../common.tsx'
+import { FormError, useAction } from '../common.tsx'
+import { formatFullDateTime, formatRelativeTime } from '../shell/AppShell.tsx'
 import { Icon } from '../run/icons.tsx'
 import { Badge } from '../ui/badge.tsx'
 import { Button, buttonVariants } from '../ui/button.tsx'
@@ -38,7 +39,7 @@ import { Input, NativeSelect, Textarea } from '../ui/input.tsx'
 import { GithubInstallBanner } from './GithubInstallBanner.tsx'
 import { GroupedRepoPicker } from './GroupedRepoPicker.tsx'
 import type { DiscoveredGithubRepo, ProjectLoaderData } from './types.ts'
-import { safeHost } from './types.ts'
+import { formatGithubPatBadge, safeHost } from './types.ts'
 
 /** Above this many specs the list gets a name / kind / host filter. */
 const SPEC_FILTER_THRESHOLD = 5
@@ -72,11 +73,6 @@ function SourcesEmptyIllustration() {
       <circle cx="147" cy="43" r="2.2" fill="var(--accent)" />
     </svg>
   )
-}
-
-function formatGithubConnectionBadge(status: ProjectLoaderData['githubPatStatus']): string {
-  if (!status.configured) return 'Not connected'
-  return status.login ? `GitHub connected · @${status.login}` : 'GitHub connected'
 }
 
 /** "Installed on 3 accounts" */
@@ -491,7 +487,7 @@ export function ProjectSourcesTab({ data }: Props) {
               variant={liveGithubStatus.configured ? 'ok' : 'neutral'}
               className={!liveGithubStatus.configured ? 'bg-sunk' : undefined}
             >
-              {formatGithubConnectionBadge(liveGithubStatus)}
+              {formatGithubPatBadge(liveGithubStatus)}
             </Badge>
           </div>
           <p
@@ -641,7 +637,7 @@ export function ProjectSourcesTab({ data }: Props) {
             ) : (
               <div>
                 {linkedRepos.map(repo => {
-                  const updated = formatHumanTime(repo.updatedAt)
+                  const updated = formatRelativeTime(repo.updatedAt)
                   const isResyncing = repoAction.pending && resyncingRepoSlug === repo.fullName
                   return (
                     <div
@@ -660,10 +656,10 @@ export function ProjectSourcesTab({ data }: Props) {
                         </div>
                         <div className="text-[12px] tabular-nums text-fg-subtle">
                           {Math.max(1, Math.round(repo.sizeBytes / 1024))} KiB
-                          {updated.label && (
+                          {updated && (
                             <>
                               {' · '}
-                              <span title={updated.full}>Updated {updated.label}</span>
+                              <span title={formatFullDateTime(repo.updatedAt)}>Updated {updated}</span>
                             </>
                           )}
                         </div>
@@ -758,7 +754,7 @@ export function ProjectSourcesTab({ data }: Props) {
       ) : specs.length > 0 ? (
         <div className="border-t border-line" ref={specListRef} data-slot="spec-list">
           {visibleSpecs.map(spec => {
-            const imported = formatHumanTime(spec.createdAt)
+            const imported = formatRelativeTime(spec.createdAt)
             const confirming = specPendingDelete === spec.id
             return (
               <div
@@ -784,10 +780,10 @@ export function ProjectSourcesTab({ data }: Props) {
                   </div>
                   <div className="text-[12px] tabular-nums text-fg-subtle">
                     {Math.max(1, Math.round(spec.bytes / 1024))} KiB
-                    {imported.label && (
+                    {imported && (
                       <>
                         {' · '}
-                        <span title={imported.full}>Imported {imported.label}</span>
+                        <span title={formatFullDateTime(spec.createdAt)}>Imported {imported}</span>
                       </>
                     )}
                   </div>

@@ -1,7 +1,8 @@
 /**
  * Canonical `project_assets.source` provenance stamped by the automated subdomain classifier writers
- * (`discovery/surface/subdomain-discovery*.ts`). One copy shared by discovery scope ranking and storage asset
- * reclassification (`storage/store-projects-classification.ts`) so the two layers cannot drift.
+ * (`server/discovery/surface/subdomain-discovery*.ts`). One copy shared by discovery scope ranking, storage asset
+ * reclassification (`server/storage/store-projects-classification.ts`) and the Inventory tab's Source label so the
+ * layers cannot drift.
  */
 const AUTOMATED_SUBDOMAIN_SOURCES: ReadonlySet<string> = new Set([
   'subdomain_discovery',

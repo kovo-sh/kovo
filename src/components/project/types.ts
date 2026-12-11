@@ -1,6 +1,7 @@
 import type { projectData } from '../../actions.ts'
 import { canonicalPersonaLoginAdapter } from '../../domain.ts'
-import type { PersonaLoginAdapter, PublicPersona } from '../../domain.ts'
+import type { PersonaAuthTestOutcome, PersonaLoginAdapter, PublicPersona } from '../../domain.ts'
+import { isDiscoveredSubdomainSource } from '../../shared/subdomain-source.ts'
 
 export type ProjectTabId = 'overview' | 'runs' | 'inventory' | 'personas' | 'sources' | 'guardrails'
 
@@ -19,10 +20,10 @@ export function isProjectTab(value: unknown): value is ProjectTabId {
 
 export type ProjectLoaderData = Awaited<ReturnType<typeof projectData>>
 
-export interface PersonaTestState {
-  status: 'testing' | 'ok' | 'warn' | 'error'
-  message: string
-}
+/** `ok`/`warn` carry the server's typed check outcome; `error` is a thrown sign-in failure. */
+export type PersonaTestState =
+  | { status: 'testing' | 'error'; message: string }
+  | { status: 'ok' | 'warn'; outcome: PersonaAuthTestOutcome; message: string }
 
 export interface DiscoveredGithubRepo {
   fullName: string
@@ -62,9 +63,12 @@ export function formatGithubPatBadge(status: ProjectLoaderData['githubPatStatus'
   return status.login ? `GitHub connected · @${status.login}` : 'GitHub connected'
 }
 
-export function formatIsoDay(iso: string | null): string | null {
-  if (!iso) return null
-  const ms = Date.parse(iso)
-  if (!Number.isFinite(ms)) return null
-  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+const SOURCE_LABELS: Record<string, string> = { 'Project seed': 'Seed', 'Manual entry': 'Manual' }
+
+/** Compact, human source label for the Inventory Source column (raw value stays in the tooltip). */
+export function formatAssetSource(source: string | null | undefined): string {
+  const raw = (source ?? '').trim()
+  if (!raw) return 'Unknown'
+  if (isDiscoveredSubdomainSource(raw)) return 'Subdomain discovery'
+  return SOURCE_LABELS[raw] ?? raw
 }

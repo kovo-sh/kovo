@@ -533,13 +533,14 @@ test('C2: testPersonaAuth flags identical 200 SPA shells as inconclusive and fol
   // 1. Identical 200 SPA shell -> inconclusive (NOT false-green!)
   const spaRes = await testPersonaAuth(storage, broker, { projectId, personaId: persona.id, origin, path: '/spa' })
   assert.equal(spaRes.ok, false)
-  assert.equal(spaRes.inconclusive, true)
+  assert.equal(spaRes.outcome, 'inconclusive')
   assert.equal(spaRes.status, 200)
   assert.match(spaRes.authHint, /Inconclusive.*identical HTTP 200/i)
 
   // 2. Same-origin 302 -> /dashboard followed 1 hop and confirmed against anon 302 -> /login
   const dashRes = await testPersonaAuth(storage, broker, { projectId, personaId: persona.id, origin, path: '/start' })
   assert.equal(dashRes.ok, true)
+  assert.equal(dashRes.outcome, 'ok')
   assert.equal(dashRes.status, 200)
   assert.equal(dashRes.path, '/dashboard')
   assert.match(dashRes.authHint, /redirect -> \/dashboard/)

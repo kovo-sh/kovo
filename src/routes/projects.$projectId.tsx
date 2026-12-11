@@ -401,6 +401,7 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
         ...prev,
         [persona.id]: {
           status: res.ok ? 'ok' : 'warn',
+          outcome: res.outcome,
           message: `HTTP ${res.status} (${res.durationMs}ms) · ${res.authHint}`,
         },
       }))
