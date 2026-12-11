@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, chownSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
+import { awaitOriginRecovery } from './boundary/transport/origin-recovery-probe.ts'
 import { parseComposeDocument } from './compose-parse.ts'
 import { dockerEnv as workerDockerEnv } from './runtime/sandbox/worker-backend.ts'
 import { MAX_SERVICE_COUNT } from './core/compose/compose-parse-limits.ts'
@@ -365,32 +365,10 @@ export async function waitForHealthCheck(
 ): Promise<void> {
   const path = healthPath.startsWith('/') ? healthPath : '/' + healthPath
   const url = `${origin}${path}`
-  const deadline = Date.now() + timeoutMs
-  let lastError = 'No response received'
-
-  while (Date.now() < deadline) {
-    signal?.throwIfAborted()
-    try {
-      const res = await fetch(url, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: AbortSignal.any([
-          AbortSignal.timeout(2_500),
-          ...(signal ? [signal] : []),
-        ]),
-      })
-      if (res.status < 500) {
-        await res.body?.cancel().catch(() => undefined)
-        return
-      }
-      lastError = `HTTP ${res.status}`
-      await res.body?.cancel().catch(() => undefined)
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err)
-    }
-    await delay(250, undefined, { signal }).catch(() => undefined)
-  }
-
+  const outcome = await awaitOriginRecovery(url, timeoutMs, signal)
+  if (outcome.kind === 'recovered') return
+  signal?.throwIfAborted()
+  const lastError = outcome.kind === 'unrecovered' ? outcome.lastError : 'aborted'
   throw new Error(`Lab target health check timed out after ${timeoutMs}ms at ${url} (${lastError}).`)
 }
 

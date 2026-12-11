@@ -319,3 +319,19 @@ export function resolveMaxActiveJarsPerRun(explicit?: number, env?: Readonly<Rec
   const [fallback, hard] = [ORIGIN_ISOLATION_BUDGET_DEFAULTS[key], ORIGIN_ISOLATION_BUDGET_HARD_CEILINGS[key]]
   return resolveBoundedBudgetCap(explicit, ORIGIN_ISOLATION_BUDGET_ENV_KEYS[key], fallback, hard, env)
 }
+
+// ---- Target-origin restart grace (`boundary/transport/origin-recovery-probe.ts`, `coding-swarm/origin-liveness.ts`) ----
+/** One anonymous recovery-probe attempt's timeout and the pause between attempts (lab health checks reuse both). */
+export const ORIGIN_RECOVERY_PROBE_BUDGETS = { attemptTimeoutMs: 2_500, pollIntervalMs: 250 } as const
+/**
+ * How long a re-opened origin breaker may stay unanswered before the run declares `origin_liveness_lost`: a target
+ * container restart (5-15s) re-opens the breaker after its 1s half-open probe but answers again inside this window.
+ * The run's own end (deadline / abort / finish) cancels the wait earlier.
+ */
+const ORIGIN_RESTART_GRACE_BUDGET = { defaultMs: 30_000, hardMaxMs: 120_000 } as const
+const ORIGIN_RESTART_GRACE_ENV_KEY = 'KOVO_ORIGIN_RESTART_GRACE_MS'
+/** `KOVO_ORIGIN_RESTART_GRACE_MS` > default, clamped to `[1, hardMaxMs]`. */
+export function resolveOriginRestartGraceMs(env?: Readonly<Record<string, string | undefined>>): number {
+  const { defaultMs, hardMaxMs } = ORIGIN_RESTART_GRACE_BUDGET
+  return resolveBoundedBudgetCap(undefined, ORIGIN_RESTART_GRACE_ENV_KEY, defaultMs, hardMaxMs, env)
+}
