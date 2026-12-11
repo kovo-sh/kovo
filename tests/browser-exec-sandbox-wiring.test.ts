@@ -137,7 +137,10 @@ function host() {
     ...proveHostTestPorts(),
     runId: 'da2-browser-exec-wiring',
     targetOrigin: origin,
-    personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
+    personas: [
+      { id: 'alice', tenant: 't-a', role: 'member', authenticated: true },
+      { id: 'bob', tenant: 't-a', role: 'member', authenticated: true },
+    ],
     send: async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
       const res = await fetch(new URL(req.url, origin), {
         method: req.method,
@@ -156,15 +159,15 @@ function host() {
   })
 }
 
-/** Stored-XSS proof: plant the minted handle, visit it as the probe, visit a benign comment as the clean twin. */
-const storedXssScript = (nonce: string) => `
+/** Stored-XSS proof: alice plants the minted handle; the viewer visits it (probe) and a benign comment (clean twin). */
+const storedXssScript = (nonce: string, viewer = 'bob') => `
   const n = ${nonce}
   const planted = await kovo.post('alice', '/comments', {
     json: { text: '<script>${BINDING}("' + n + '")</script>' },
   })
-  await kovo.browser.visit('alice', '/comments/' + planted.json().id, { attestationNonce: n, role: 'probe' })
+  await kovo.browser.visit('${viewer}', '/comments/' + planted.json().id, { attestationNonce: n, role: 'probe' })
   const benign = await kovo.post('alice', '/comments', { json: { text: 'plain benign comment' } })
-  await kovo.browser.visit('alice', '/comments/' + benign.json().id, { attestationNonce: n, role: 'control' })
+  await kovo.browser.visit('${viewer}', '/comments/' + benign.json().id, { attestationNonce: n, role: 'control' })
 `
 const HOST_MINTED = "kovo.mint('browserExecNonce')"
 
@@ -185,6 +188,16 @@ describe('browser_exec wiring: kovo.mint(browserExecNonce) + kovo.browser role -
     assert.equal(fp.confirmed, false, JSON.stringify(fp))
     // The kernel itself rejects: the planted payload never executed, so no isolated-binding witness exists.
     assert.equal(fp.reasonCode, 'xss_no_sink_witness', JSON.stringify(fp))
+  })
+
+  it('rejects the writer rendering its own stored content (self-render, 0 FP)', async () => {
+    twin = 'vulnerable'
+    const self = await host().runProofScript({
+      oracle: 'xss_stored',
+      script: storedXssScript(HOST_MINTED, 'alice'),
+    })
+    assert.equal(self.confirmed, false)
+    assert.match(String(self.reasonCode), /xss_stored_self_render/)
   })
 
   it('rejects a script-made (forged) nonce even when the page executes it', async () => {

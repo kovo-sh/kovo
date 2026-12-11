@@ -509,6 +509,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   xss_clean_twin_fired: true,
   xss_clean_twin_injected: true,
   xss_clean_twin_not_same_page: true,
+  xss_clean_twin_persona_mismatch: true,
   xss_no_sink_witness: true,
   xss_not_isolated_binding: true,
   xss_origin_mismatch: true,
@@ -517,8 +518,10 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   xss_reflected_navigation_lacks_payload: true,
   xss_stored_missing_write: true,
   xss_stored_not_after_write: true,
+  xss_stored_persona_missing: true,
   xss_stored_render_carries_payload: true,
   xss_stored_same_context: true,
+  xss_stored_self_render: true,
   xss_weak_nonce: true,
   xss_witness_out_of_navigation: true,
 })

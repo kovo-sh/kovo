@@ -609,7 +609,7 @@ await kovo.get('anonymous', '/fixture-a/admin', { headers: { 'X-User-Id': '1' },
     ],
   },
   {
-    personas: 'any',
+    personas: 'distinct_principals',
     route: 'xss_stored browser_exec browser_exec',
     aliases: ['xss_reflected', 'xss_dom'],
     summary:

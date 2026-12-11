@@ -159,7 +159,8 @@ export async function settleRound(
       return settleTimingDose(state, input, (src, swaps) => replayExchange(core, state, src, swaps))
     // Attested browser execution only: an `xss_*` oracle never falls through to a weaker single-hop settlement.
     case 'browser_exec': {
-      const host = { runId: core.runId, targetOrigin: core.targetOrigin }
+      const credentialOf = (persona: string) => credentialFingerprintOf(core, persona)
+      const host = { runId: core.runId, targetOrigin: core.targetOrigin, credentialOf }
       const oracle = input.oracle.trim().toLowerCase()
       return settleBrowserExecRound(state, { ...input, oracle }, host)
     }

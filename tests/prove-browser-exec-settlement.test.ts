@@ -160,6 +160,7 @@ async function visit(
   roleTag: string,
   armed: string,
   frame: CallbackFrame = 'page',
+  persona = 'bob',
 ): Promise<void> {
   const startedAtMs = Date.now()
   const priorExchangeCount = state.exchanges.length
@@ -174,7 +175,7 @@ async function visit(
   const attestedAtMs = frame === 'after_window' ? endedAtMs + 1_000 : endedAtMs
   recordBrowserAttestation(state, {
     url: `${origin}${path}`,
-    persona: 'bob',
+    persona,
     roleTag,
     attestationNonce: armed,
     callback: callbackCount > 0 && frame !== 'no_provenance' ? { frameOrigin, attestedAtMs } : null,
@@ -191,7 +192,8 @@ const settle = (state: RoundState) =>
   settleBrowserExecRound(
     state,
     { oracle: 'xss_stored', script: '' },
-    { runId: RUN_ID, targetOrigin: origin },
+    // `carol` is a second persona handle aliasing alice's credential session.
+    { runId: RUN_ID, targetOrigin: origin, credentialOf: p => `fp-${p === 'carol' ? 'alice' : p}` },
   )
 
 /** Stored-XSS round: plant the minted nonce + a benign twin comment, visit both (probe / clean twin). */
@@ -201,6 +203,8 @@ async function storedRound(
     readonly forge?: boolean
     readonly twinCallsForeignNonce?: boolean
     readonly probeFrame?: CallbackFrame
+    readonly viewer?: string
+    readonly twinViewer?: string
   } = {},
 ) {
   const state = newState()
@@ -214,8 +218,9 @@ async function storedRound(
       ? payload(randomBytes(24).toString('base64url'))
       : 'hello'
   const benign = await plant(state, twinText, [])
-  await visit(state, `/comments/${evil}`, 'probe', armed, opts.probeFrame)
-  await visit(state, `/comments/${benign}`, 'control', armed)
+  const viewer = opts.viewer ?? 'bob'
+  await visit(state, `/comments/${evil}`, 'probe', armed, opts.probeFrame, viewer)
+  await visit(state, `/comments/${benign}`, 'control', armed, 'page', opts.twinViewer ?? viewer)
   return state
 }
 
@@ -299,6 +304,43 @@ describe('browser_exec settlement (Rung-1 loopback, paired vulnerable / clean tw
     const out = settle(await storedRound({ probeFrame: 'after_window' }))
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'xss_witness_out_of_navigation')
+  })
+
+  it('rejects the writer rendering its own stored content (self-render, 0 FP)', async () => {
+    twin = 'vulnerable'
+    const out = settle(await storedRound({ viewer: 'alice' }))
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'xss_stored_self_render')
+  })
+
+  it("reaches xss_stored_same_context when the viewer handle shares the writer's credential session", async () => {
+    twin = 'vulnerable'
+    const out = settle(await storedRound({ viewer: 'carol' }))
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'xss_stored_same_context')
+  })
+
+  it('rejects a viewer self-plant masked by a later writer request carrying the handle', async () => {
+    twin = 'vulnerable'
+    const state = newState()
+    const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
+    const evil = await plant(state, payload(mint.nonce), [mint.handle])
+    // Re-attribute the planting write to the viewer, then the writer touches the handle afterwards.
+    Object.assign(state.exchanges[0]!, { actorPersona: 'bob', credentialFingerprint: 'fp-bob' })
+    await plant(state, 'mentions the handle only', [mint.handle])
+    const benign = await plant(state, 'hello', [])
+    await visit(state, `/comments/${evil}`, 'probe', mint.nonce)
+    await visit(state, `/comments/${benign}`, 'control', mint.nonce)
+    const out = settle(state)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'browser_exec_write_actor_ambiguous')
+  })
+
+  it('rejects a clean twin rendered by a persona other than the probe viewer', async () => {
+    twin = 'vulnerable'
+    const out = settle(await storedRound({ twinViewer: 'dave' }))
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'xss_clean_twin_persona_mismatch')
   })
 
   it('rejects stored XSS without the planting write (probe recorded before any write)', async () => {

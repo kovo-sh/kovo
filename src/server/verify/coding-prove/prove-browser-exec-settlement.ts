@@ -11,7 +11,9 @@
  * Host custody fails closed BEFORE the kernel only when the evidence cannot be shaped at all: no host-minted nonce,
  * a probe armed with a nonce the host never minted (forged), or a clean twin armed with another nonce. Stored XSS
  * names the planting write host-side: the recorded exchange whose request carried the minted nonce handle and that
- * completed before the probe navigation started. The script's return value is never consulted.
+ * completed before the probe navigation started. Every write / navigation context is the actor's real credential
+ * session (an authenticated persona's HTTP sends and browser leases share it), so a render under the writer's own
+ * credential reaches the kernel's `xss_stored_same_context`. The script's return value is never consulted.
  */
 import { randomBytes } from 'node:crypto'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -39,9 +41,10 @@ const PROBE_TAG = 'probe'
 const CLEAN_TWIN_TAG = 'control'
 
 const BROWSER_EXEC_HINT =
-  'Plant the browserExecNonce handle in the payload (kovo.http), then kovo.browser.visit the rendering page with ' +
-  "attestationNonce = that handle and role 'probe', plus a role 'control' visit of the same page template that " +
-  'does not carry the payload, armed with the same handle. vulnClass: kovo.bind({ params: { vulnClass } }) or ' +
+  'Plant the browserExecNonce handle in the payload (kovo.http as writer a; stored XSS: viewer b must be a ' +
+  'DIFFERENT persona), then kovo.browser.visit the rendering page with ' +
+  "attestationNonce = that handle and role 'probe', plus a role 'control' visit (same persona) of the same page " +
+  'template that does not carry the payload, armed with the same handle. vulnClass: kovo.bind({ params: { vulnClass } }) or ' +
   'the oracle name (xss_stored | xss_reflected | xss_dom).'
 
 /** Mint the round's `browser_exec` sink nonce: 32 base64url chars (192 bits) under a substitution handle. */
@@ -100,18 +103,25 @@ const originOf = (url: string): string | null => (URL.canParse(url) ? new URL(ur
 const pathOf = (url: string): string => (URL.canParse(url) ? new URL(url).pathname : url)
 
 /**
+ * Real context identity of a write / navigation: an authenticated actor's credential session (shared by its HTTP
+ * sends and its browser leases); a credential-less actor holds only its own single exchange / navigation.
+ */
+const contextOf = (credential: string | null, own: string): string =>
+  credential === null ? own : `credential:${credential}`
+
+/**
  * Kernel navigation of one recorded attestation; only a verified callback with the armed nonce AND its host-observed
  * source-frame provenance is a witness (the frame origin is never inferred from the page URL).
  */
 function attestedNavigationOf(
   rec: BrowserAttestationRecord,
   mint: BrowserExecNonceMintRecord,
+  credentialOf: BrowserExecHost['credentialOf'],
 ): CustodyAttestedNavigation {
   const cb = rec.callback
   return {
     navigationId: rec.navigationId,
-    // One scoped-browser lease per navigation: its context never served the HTTP write.
-    browserContextId: `browser:${rec.navigationId}`,
+    browserContextId: contextOf(credentialOf(rec.persona), `browser:${rec.navigationId}`),
     persona: rec.persona,
     origin: originOf(rec.url) ?? rec.url,
     pathTemplate: normalizePathTemplate(pathOf(rec.url)),
@@ -144,11 +154,18 @@ function navigationTagged(
   return hits[0] ?? null
 }
 
+/** Host facts of a `browser_exec` settlement; `credentialOf` = the persona's host credential identity. */
+export interface BrowserExecHost {
+  readonly runId: string
+  readonly targetOrigin: string
+  readonly credentialOf: (persona: string) => string | null
+}
+
 /** `browser_exec` -> shaped host custody -> the untouched `evaluateBrowserExec` verdict, relayed. */
 export function settleBrowserExecRound(
   state: RoundState,
   input: ProofScriptInput,
-  host: { readonly runId: string; readonly targetOrigin: string },
+  host: BrowserExecHost,
 ): RoundExecutionResult {
   const fallbackPath = inferPathTemplate(input, state.exchanges)
   const reject = (code: string, path = fallbackPath, hint = BROWSER_EXEC_HINT) => {
@@ -170,10 +187,14 @@ export function settleBrowserExecRound(
     return reject('browser_exec_callback_provenance_missing')
   }
 
-  const write = state.exchanges
+  const writes = state.exchanges
     .slice(0, probe.priorExchangeCount)
     .filter(e => e.usedHandles.includes(mint.handle))
-    .at(-1)
+  // One planting principal: handle-carrying writes by several actors leave the writer unattributable (fail closed).
+  if (new Set(writes.map(e => `${e.actorPersona}\0${e.credentialFingerprint}`)).size > 1) {
+    return reject('browser_exec_write_actor_ambiguous')
+  }
+  const write = writes.at(-1)
   const vulnClass = String(effectiveProveArgs(state.bindings)['vulnClass'] ?? input.oracle)
   const kernelInput = attestedBrowserExecInput({
     runId: host.runId,
@@ -182,15 +203,15 @@ export function settleBrowserExecRound(
     custody: {
       runId: mint.runId,
       sinkNonce: mint.nonce,
-      probe: attestedNavigationOf(probe, mint),
-      cleanTwin: twin === null ? null : attestedNavigationOf(twin, mint),
+      probe: attestedNavigationOf(probe, mint, host.credentialOf),
+      cleanTwin: twin === null ? null : attestedNavigationOf(twin, mint, host.credentialOf),
       // Completed before the probe started (it was recorded when the navigation began).
       write:
         write === undefined
           ? null
           : {
               exchangeId: write.exchangeId,
-              browserContextId: `http:${state.session}`,
+              browserContextId: contextOf(write.credentialFingerprint, `http:${write.exchangeId}`),
               persona: write.actorPersona,
               completedAtMs: probe.startedAtMs,
             },
