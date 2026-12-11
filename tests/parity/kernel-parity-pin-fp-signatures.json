@@ -557,6 +557,7 @@
     "c13-fp-protocol-csrf-no-state-persistence",
     "c13-fp-protocol-mass-assign-server-ignored",
     "c21-mass-assign-graphql-mutation-readback-fp",
+    "c21-r305-cbind2e-stepup-persisted-sentinel-control-fp",
     "c21-r305-stepup-graphql-cross-op-fp",
     "c21-stepup-no-mfa-active-fp",
     "c21-stepup-not-persisted-fp",
