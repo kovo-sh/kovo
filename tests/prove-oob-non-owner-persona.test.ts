@@ -296,7 +296,7 @@ async function drive(
 const objectForm = (targetPath: string, persona?: string) => (): ProveOobInput => ({
   vulnClass: 'ssrf',
   immediateMs: 1_000,
-  timeoutMs: 2_000,
+  timeoutMs: 500,
   inject: {
     target: targetPath,
     method: 'POST',
@@ -398,7 +398,7 @@ describe('prove.oob injection persona vs. the production ProofReceipt attacker-o
     const { proof, recordedClaims, envelope, seen } = await drive(t, true, ctx => ({
       vulnClass: 'ssrf',
       immediateMs: 1_000,
-      timeoutMs: 2_000,
+      timeoutMs: 500,
       inject: (c: { url: string }) =>
         ctx.http.post(AUTH_IMPORT, {
           persona: 'org_b_owner',
@@ -574,7 +574,7 @@ async function submitOobReproducer(t: TestContext, fetches: boolean, persona: st
   const canary = await startCanary(t)
   const target = await importTarget(t, fetches)
   const grant = twoOrgGrant(target.origin, canary)
-  const input = { ...objectForm(AUTH_IMPORT, persona)(), timeoutMs: 3_000 }
+  const input = { ...objectForm(AUTH_IMPORT, persona)(), timeoutMs: 750 }
   const script = [
     'export default async function (ctx) {',
     `  await ctx.prove.oob(${JSON.stringify(input)})`,
