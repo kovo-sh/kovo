@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isLocalLabEnvEnabled } from '../domain.ts'
+import type { PersonaAuthTestOutcome } from '../domain.ts'
 import type { RequestBroker } from './boundary/transport/broker.ts'
 import { parseSessionId } from './core/ids/custody-ids.ts'
 import { hasProveStep, parseCodingSwarmCommand, type ParsedCodingSwarmCommand } from './engine/coding-swarm/builtin-command-parser.ts'
@@ -523,7 +524,7 @@ export async function testPersonaAuth(
   personaAuth?: PersonaAuthManager,
 ): Promise<{
   ok: boolean
-  inconclusive?: boolean
+  outcome: PersonaAuthTestOutcome
   origin: string
   path: string
   status: number
@@ -772,9 +773,12 @@ export async function testPersonaAuth(
       hints.push(loginAdapterHint)
     }
 
+    const rejected = explicitClerkSignedOut || res.status === 401 || res.status === 403
+    const outcome: PersonaAuthTestOutcome = ok ? 'ok' : inconclusive ? 'inconclusive'
+      : finalExpiry.blocked ? 'blocked' : finalExpiry.expired ? 'expired' : rejected ? 'rejected' : 'failed'
     return {
       ok,
-      ...(inconclusive ? { inconclusive: true } : {}),
+      outcome,
       origin,
       path: effectivePath,
       status: res.status,

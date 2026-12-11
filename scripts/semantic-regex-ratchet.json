@@ -81,6 +81,18 @@
     {
       "identifier": "CodeAuditorUsdCeiling",
       "reason": "zero-caller dead path retired (bl-w3-2): the Code Auditor USD ceiling shape had no producer or reader; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "formatHumanTime",
+      "reason": "ambient-locale duplicate date formatters retired (bl-w7-3): UI timestamps use formatRelativeTime/formatFullDateTime (pinned en-US, no SSR hydration drift); do not resurrect"
+    },
+    {
+      "identifier": "formatIsoDay",
+      "reason": "ambient-locale duplicate date formatters retired (bl-w7-3): UI timestamps use formatRelativeTime/formatFullDateTime (pinned en-US, no SSR hydration drift); do not resurrect"
+    },
+    {
+      "identifier": "classifyPersonaTestError",
+      "reason": "persona sign-in message-regex pill classifier retired (bl-w7-3): the pill maps the server's typed PersonaAuthTestOutcome through an exhaustive Record in persona-test-status.ts; do not resurrect"
     }
   ],
   "files": {

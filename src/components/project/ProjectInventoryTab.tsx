@@ -10,7 +10,8 @@ import {
 import { cn } from '../../lib/cn.ts'
 import { safeHostname } from '../../shared/origin-host.ts'
 import { AccessPolicyImport } from '../access-policy-import.tsx'
-import { formatHumanTime, FormError, useAction } from '../common.tsx'
+import { FormError, useAction } from '../common.tsx'
+import { formatRelativeTime } from '../shell/AppShell.tsx'
 import { DnsInventoryImport } from '../dns-inventory-import.tsx'
 import { Icon } from '../run/icons.tsx'
 import { Badge } from '../ui/badge.tsx'
@@ -35,7 +36,7 @@ import {
 import { EmptyState } from '../ui/empty-state.tsx'
 import { Input } from '../ui/input.tsx'
 import type { ProjectLoaderData } from './types.ts'
-import { safeHost } from './types.ts'
+import { formatAssetSource, safeHost } from './types.ts'
 
 interface Props {
   data: ProjectLoaderData
@@ -75,19 +76,6 @@ export function toggleVisibleSelection(selected: ReadonlySet<string>, visibleIds
     else next.delete(id)
   }
   return next
-}
-
-const SOURCE_LABELS: Record<string, string> = {
-  phase0_subdomain_discovery: 'Subdomain discovery',
-  'Project seed': 'Seed',
-  'Manual entry': 'Manual',
-}
-
-/** Compact, human source label for the Source column (raw value stays in the tooltip). */
-export function formatAssetSource(source: string | null | undefined): string {
-  const raw = (source ?? '').trim()
-  if (!raw) return 'Unknown'
-  return SOURCE_LABELS[raw] ?? raw
 }
 
 // ☐ | Host | Source | Subdomains | In scope | ⋯ . Below a 640px table width (container query)
@@ -320,14 +308,12 @@ export function ProjectInventoryTab({ data, onDeleteAsset }: Props) {
     const isDefaultApproved = approvedOriginSet.has(asset.origin)
     const isSelected = effectiveSelectedIds.has(asset.id)
     const hostLabel = safeHost(asset.origin)
-    const policyRecorded = asset.accessPolicy?.recordedAt
-      ? formatHumanTime(asset.accessPolicy.recordedAt)
-      : null
+    const policyRecorded = formatRelativeTime(Date.parse(asset.accessPolicy?.recordedAt ?? ''))
     const subdomainsAvailable = project.environment === 'public' && !asset.thirdParty
     const sourceTitle = [
       asset.source,
       asset.dnsSource?.zone ? `zone ${asset.dnsSource.zone}` : '',
-      policyRecorded?.label ? `access policy recorded ${policyRecorded.label}` : '',
+      policyRecorded ? `access policy recorded ${policyRecorded}` : '',
     ].filter(Boolean).join(' · ')
     return (
       <div

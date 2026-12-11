@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { accessPolicySnapshot, maxAccessPolicyBytes } from '../access-policy.ts'
+import { accessPolicyFileSizeError, accessPolicySnapshot, maxAccessPolicyBytes } from '../access-policy.ts'
 import type { AccessPolicySnapshot } from '../access-policy.ts'
 import { importProjectAccessPolicy } from '../actions.ts'
 import type { Candidate } from '../domain.ts'
-import { formatHumanTime, FormError, useAction } from './common.tsx'
+import { FormError, useAction } from './common.tsx'
+import { formatFullDateTime, formatRelativeTime } from './shell/AppShell.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { Card, CardBody, CardFooter, CardHeader } from './ui/card.tsx'
@@ -33,7 +34,7 @@ export function AccessPolicyImport({ projectId, assets, cancel, imported }: {
     event.preventDefault()
     const file = new FormData(event.currentTarget).get('records')
     if (!(file instanceof File) || !file.size || file.size > maxAccessPolicyBytes) {
-      setError('Choose a JSON file up to 64 KiB.')
+      setError(accessPolicyFileSizeError)
       return
     }
     setReading(true)
@@ -60,7 +61,7 @@ export function AccessPolicyImport({ projectId, assets, cancel, imported }: {
     const { snapshot, requestId } = preview
     const replacement = assets.some(asset => asset.origin === snapshot.origin && asset.accessPolicy)
     const ratedCases = snapshot.expected.filter(item => item.impactIfAllowed).length
-    const recorded = formatHumanTime(snapshot.recordedAt)
+    const recordedMs = Date.parse(snapshot.recordedAt)
     return (
       <Card className="overflow-hidden border-line" aria-label="Access policy import preview">
         <CardHeader className="items-center py-2.5">
@@ -88,8 +89,8 @@ export function AccessPolicyImport({ projectId, assets, cancel, imported }: {
           </div>
           <p className="m-0 text-[12px] text-fg-subtle">
             Recorded{' '}
-            <span className="tabular-nums" title={recorded.full || undefined}>
-              {recorded.label || snapshot.recordedAt}
+            <span className="tabular-nums" title={formatFullDateTime(recordedMs) || undefined}>
+              {formatRelativeTime(recordedMs) || snapshot.recordedAt}
             </span>.
             {' '}Available during the next discovery pass.
           </p>

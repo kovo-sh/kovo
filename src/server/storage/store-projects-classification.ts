@@ -3,7 +3,7 @@
  * operator-owned `project_assets` rows) and the reclassification input/result contracts.
  */
 import type { DnsSource } from '../../domain.ts'
-import { isDiscoveredSubdomainSource } from '../core/discovery/subdomain-source.ts'
+import { isDiscoveredSubdomainSource } from '../../shared/subdomain-source.ts'
 
 /**
  * Asset classification provenance (no schema column): a `project_assets` row is
@@ -14,7 +14,7 @@ import { isDiscoveredSubdomainSource } from '../core/discovery/subdomain-source.
  * `updateProjectAsset`) is operator-owned and is never silently flipped.
  *
  * Writers: the automated subdomain classifiers (canonical `isDiscoveredSubdomainSource` in
- * `core/discovery/subdomain-source.ts`, shared with discovery scope ranking) and passive DNS
+ * `src/shared/subdomain-source.ts`, shared with discovery scope ranking) and passive DNS
  * import (`shared/passive-dns.ts` `parseDnsInventory` → `DNS export · <types>`). Drift between
  * these writers and this list is pinned by `tests/asset-reconcile-3p.test.ts`.
  */

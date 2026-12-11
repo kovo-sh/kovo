@@ -372,7 +372,7 @@ test('testPersonaAuth fails closed (inconclusive) when the anonymous differentia
     }
   })
   assert.equal(res.ok, false)
-  assert.equal(res.inconclusive, true)
+  assert.equal(res.outcome, 'inconclusive')
   assert.match(res.authHint, /Inconclusive: anonymous comparison request failed/)
 })
 
@@ -383,6 +383,6 @@ test('testPersonaAuth does not trust a target-supplied signed-in status header o
     body: '<html><body><div id="app"></div></body></html>',
   }))
   assert.equal(res.ok, false)
-  assert.equal(res.inconclusive, true)
+  assert.equal(res.outcome, 'inconclusive')
   assert.match(res.authHint, /identical HTTP 200/)
 })

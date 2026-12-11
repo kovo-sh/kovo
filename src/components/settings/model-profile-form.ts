@@ -1,5 +1,12 @@
 /** Settings → model profile sheet: pure form-value helpers (no React) behind `ModelProfileSheet`. */
-import type { PublicModelProfile } from '../../domain.ts'
+import type { ProviderProtocol, PublicModelProfile } from '../../domain.ts'
+
+/** Operator-facing name of each provider wire protocol (profile sheet + pool table). */
+export const PROTOCOL_LABEL: Record<ProviderProtocol, string> = {
+  responses: 'OpenAI Responses',
+  'chat-completions': 'OpenAI Chat Completions',
+  messages: 'Anthropic Messages',
+}
 
 /**
  * Fields the server derives when a save omits them: the context window via `discoverContextWindow`, prices via
