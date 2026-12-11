@@ -12,7 +12,11 @@
  * `prove-host-settlement.ts` and `prove-host-sandbox.ts`.
  */
 import type { Context } from 'node:vm'
-import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import {
+  PROVE_DRY_RUN_STAGE,
+  type ProofScriptInput,
+  type ProofScriptOutcome,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import {
   closeAndDrainScope,
   isProveTimeoutError,
@@ -481,7 +485,7 @@ export class CodingProveHost {
       confirmed: false,
       oracle: input.oracle,
       round: 1,
-      failedStage: 'dry_run',
+      failedStage: PROVE_DRY_RUN_STAGE,
       reasonCode,
       hint: [lead, ...checklist.lines].join('\n'),
       ...(checklist.expectedRoles ? { expectedRoles: checklist.expectedRoles } : {}),

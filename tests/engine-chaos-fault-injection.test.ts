@@ -15,6 +15,8 @@
  *      read-only op -> repeated `finish_scan` calls are all held with the concrete raw host facts of the unattempted
  *      leads until the Root proves every one (the run never ends on the storm); a Root that never proves is held
  *      until the budget is spent, then the run ends cleanly;
+ *      Reflex #19: `--dry-run` checklists on every open tier-0 lead (tapped onto the REAL host coverage ledger) are
+ *      never attempts: `tier0_unattempted` stays and `finish_scan` stays held with the unexploited-runway facts;
  *   0. (the class-1 root cause) the provider SSE transport `egressFetchStream` rejects a pre-response connection
  *      reset / refusal in `fetch`'s `TypeError('fetch failed', { cause })` contract, so it types as a provider
  *      `stream_drop` / `server` failure (a bare node error typed `other`: no sibling wait, the Root died `root_failed`);
@@ -37,10 +39,11 @@ import type { BrokerLoadEvent } from '../src/server/boundary/transport/broker-ty
 import { EgressGateway } from '../src/server/boundary/egress/gateway.ts'
 import { brokerLoadEventFeed } from '../src/server/boundary/transport/run-keyed-feed.ts'
 import type { CoverageSummary } from '../src/server/core/coverage/coverage-summary.ts'
-import type {
-  KovoEngineConfig,
-  ProofScriptInput,
-  ProofScriptOutcome,
+import {
+  PROVE_DRY_RUN_STAGE,
+  type KovoEngineConfig,
+  type ProofScriptInput,
+  type ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { OriginLivenessLostError } from '../src/server/engine/coding-swarm/origin-liveness.ts'
@@ -64,6 +67,7 @@ import {
   synthPool,
   type RootBrain,
 } from './helpers/engine-chaos-harness.ts'
+import { tier0CoverageBinding } from './helpers/coverage-tier0-binding.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
@@ -491,6 +495,82 @@ describe('3. premature finish_scan storm with open tier-0 obligations (Wave-4 re
     assert.equal(frontier.pending.length, 20)
     const ended = (h.c('stop.finished') ?? 0) + (h.c('stop.usd_budget') ?? 0)
     assert.equal(ended, 1, 'the run ends on the spent budget (accepted finish or the budget stop)')
+  })
+})
+
+describe('3b. Reflex #19: dry-run preflights never count as tier-0 attempts (Wave-5 Gate-2)', () => {
+  it('dry_run_contract_gaps / dry_run_ready on every tier-0 lead: tier0_unattempted stays, finish_scan held', async t => {
+    const server = await synthServer(t)
+    const runId = chaosRunId('finish-dry-run')
+    t.after(() => runAllRunDisposers(runId))
+    const cov = tier0CoverageBinding({
+      origin: TARGET,
+      oracle: 'cross_tenant_read',
+      actor: 'alice',
+      n: 3,
+    })
+    const finishOutputs: string[] = []
+    let dryRuns = 0
+    let turns = 0
+    const brain: RootBrain = view => {
+      if (view.conversationTurn > 0 && view.priorCalls.at(-1)?.name === 'finish_scan')
+        finishOutputs.push(lastResult(view))
+      // Reflection, then a `--dry-run` checklist on each tier-0 lead, then repeated finish_scan calls.
+      if (view.conversationTurn === 0 || dryRuns >= 3) return finishReply('storm')
+      const op = `GET /api/o${dryRuns++}`
+      return bashReply(`dry ${op}`, `kovo-run --prove cross_tenant_read --op "${op}" --dry-run`, '')
+    }
+    const { pool } = synthPool(server, brain, [() => undefined])
+    const { llm } = seamLlm(runId, pool, TARGET)
+    const h = chaosRuntime({
+      runId,
+      target: TARGET,
+      llm,
+      spendUsd: () => Math.min(10, 4 + 0.25 * turns),
+      getCoverageSummary: () => {
+        turns += 1 // every Root turn reads the frontier: the stub's spend advances per turn
+        return cov.binding.port.getSummary()
+      },
+      kernel: {
+        // A host that taps every verdict (dry runs included) onto the ledger: the guard is the ledger fold point.
+        runProofScript: async input => {
+          const i = /\/api\/o(\d+)$/.exec(input.opId ?? '')![1]
+          const reasonCode = i === '0' ? 'dry_run_ready' : 'dry_run_contract_gaps'
+          const out: ProofScriptOutcome = input.dryRun
+            ? {
+                confirmed: false,
+                oracle: input.oracle,
+                round: 1,
+                failedStage: PROVE_DRY_RUN_STAGE,
+                reasonCode,
+              }
+            : rejected(input.oracle, 'insufficient')
+          cov.binding.observeProofScript(out, `ex-${i}`)
+          return out
+        },
+      },
+    })
+    await runEngine(h.rt, TARGET, { deadlineMs: Date.now() + 1_260_000 })
+
+    assert.equal(dryRuns, 3)
+    assert.deepEqual(cov.attempts(), [0, 0, 0], 'no dry run counted as an obligation attempt')
+    assert.equal(cov.counters['coverage.prove_outcomes_no_round'], 3)
+    const held = finishOutputs.filter(o => HELD_FINISH.test(o))
+    assert.ok(
+      held.length >= 1,
+      `finish_scan held after the dry runs: ${finishOutputs.join('\n---\n')}`,
+    )
+    for (const out of held) {
+      assert.match(out, / tier0_unattempted=3 \(since the previous finish_scan: proves_since=0 /)
+      assert.match(
+        out,
+        /\n\[host facts\] runway_unexploited: board_leads_unclaimed=0 tier0_open_rejected_agent_side=0 repeated_reject_classes=none\n/,
+      )
+    }
+    assert.equal(h.c('root.finish.accepted_idle_covers_tier0_cost'), undefined)
+    const ended = (h.c('stop.finished') ?? 0) + (h.c('stop.usd_budget') ?? 0)
+    assert.equal(ended, 1, 'the run ends once')
+    assert.ok(4 + 0.25 * turns >= 10, 'only on the spent budget, never a premature non-budget stop')
   })
 })
 
