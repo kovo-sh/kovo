@@ -119,6 +119,8 @@ export interface MathMintRecord {
   readonly benignLiteral: string
   readonly openDelim: string
   readonly closeDelim: string
+  /** Caller `{a}` / `{b}` operand-slot syntax (`null`: delimited `a*b`); a host-minted sibling reuses it. */
+  readonly template: string | null
   readonly challenge: HostMintedExpressionChallenge
 }
 

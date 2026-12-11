@@ -43,7 +43,12 @@ const OPERAND_FMT = ['numeric', 'alphanumeric']
 export const SDK_MINT_SPECS = Object.freeze({
   victimCanary: sdkMint('handle', true, ['format'], 'Victim canary (cross-tenant reach).', FMT),
   mutationCanary: sdkMint('handle', true, [], 'Attacker value a readback must carry.'),
-  mathChallenge: sdkMint('record', true, ['openDelim', 'closeDelim', 'mode'], '{ expr, benign }'),
+  mathChallenge: sdkMint(
+    'record',
+    true,
+    ['openDelim', 'closeDelim', 'template', 'mode'],
+    '{ expr, benign }',
+  ),
   booleanPair: sdkMint(
     'record',
     true,
@@ -367,6 +372,9 @@ await kovo.get(b.id, '/fixture-a/projects/' + pid, { role: 'afterRead' })`,
     route: 'compute_expr compute_expr ssti',
     aliases: ['template_eval', 'ssti', 'cmdi', 'code_eval'],
     summary: 'A host-minted arithmetic expression evaluates server-side; its benign twin does not.',
+    note:
+      "No infix '*' in the target syntax: kovo.mint('mathChallenge', { template }) takes the whole expression with " +
+      'exactly one {a} and one {b} slot (helper / filter / prefix call); the host fills both factors itself.',
     modes: (
       [
         ['compute_expr_template', 'ssti', '{{', '}}'],
