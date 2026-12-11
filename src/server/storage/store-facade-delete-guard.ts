@@ -80,6 +80,19 @@ const isRunActiveForDelete = (
   runId: string,
 ) => getRunDeleteActivity(db, exec, labRunner, runId).hasLiveWork
 
+/**
+ * Re-reads the run after a failed stop command: true when it reached a terminal status (or vanished) concurrently,
+ * so the stop race is benign. Decided from stored run state, never from the error message text.
+ */
+function runEndedOrDeletedConcurrently(db: Store, runId: string): boolean {
+  try {
+    return isTerminalRunStatus(db.run(runId).status)
+  } catch (reread) {
+    if (isDeletedRunRaceError(reread)) return true
+    throw reread
+  }
+}
+
 async function stopRunsBeforeDelete(
   db: Store,
   exec: DeleteExecutionControl,
@@ -97,8 +110,7 @@ async function stopRunsBeforeDelete(
       }
     } catch (error) {
       // Run may already be stopped, ended, or concurrently deleted; never swallow unexpected storage bugs.
-      const msg = error instanceof Error ? error.message : ''
-      if (!isDeletedRunRaceError(error) && !/already ended/i.test(msg)) throw error
+      if (!isDeletedRunRaceError(error) && !runEndedOrDeletedConcurrently(db, runId)) throw error
     }
     const report = await exec.disposeRun(runId, {
       terminalState: 'canceled',

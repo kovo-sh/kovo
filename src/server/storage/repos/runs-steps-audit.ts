@@ -27,6 +27,7 @@ import {
   type TenantAuditOutcome,
 } from '../store-session.ts'
 import { RunsEventsRepository } from './runs-events.ts'
+import { SQLITE_CONSTRAINT_UNIQUE } from '../store-facade-migrations.ts'
 
 type TerminalParentDisposition = 'satisfies' | 'kills' | 'blocks'
 
@@ -54,6 +55,18 @@ function isOriginQuarantinedBlockedParent(
   )
 }
 
+
+/** True when `error` (or any error in its `.cause` chain) carries SQLite's typed `SQLITE_CONSTRAINT_UNIQUE` code. */
+function isSqliteUniqueViolation(error: unknown): boolean {
+  const seen = new Set<unknown>()
+  for (let cur: unknown = error; cur && typeof cur === 'object' && !seen.has(cur); ) {
+    seen.add(cur)
+    const rec = cur as { errcode?: unknown; cause?: unknown }
+    if (rec.errcode === SQLITE_CONSTRAINT_UNIQUE) return true
+    cur = rec.cause
+  }
+  return false
+}
 export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
   listChainSteps(runId: string, goalRevision?: number): ChainStep[] {
     this.assertTenantRun(runId)
@@ -463,12 +476,8 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
           { behavior: 'immediate' },
         )
       } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error)
-        const isChainRace =
-          /UNIQUE constraint failed: tenant_audit_log\.tenant_id, tenant_audit_log\.prev_hash/i.test(
-            msg,
-          )
-        if (!isChainRace || attempt >= maxAttempts) throw error
+        // Concurrent appenders racing on the (tenant_id, prev_hash) chain link surface as a typed UNIQUE violation.
+        if (!isSqliteUniqueViolation(error) || attempt >= maxAttempts) throw error
       }
     }
   }

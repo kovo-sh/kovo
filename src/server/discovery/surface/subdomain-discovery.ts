@@ -2,6 +2,7 @@ import { resolve4, resolve6 } from 'node:dns/promises'
 import { isMultiTenantPublicSuffix, registrableApex } from '../../public-suffix.ts'
 import type { EndpointSource } from '../../../domain.ts'
 import type { Store } from '../../store.ts'
+import { isDiscoveredSubdomainSource } from '../../core/discovery/subdomain-source.ts'
 import { discoverApexSubdomains, type ApexDiscoveryPass } from './subdomain-discovery-apex.ts'
 import { buildDnsSource } from './subdomain-discovery-apply.ts'
 import {
@@ -29,6 +30,7 @@ import type {
 } from './subdomain-discovery-types.ts'
 
 export { icannRegistrableDomain, isMultiTenantPublicSuffix, registrableApex } from '../../public-suffix.ts'
+export { isDiscoveredSubdomainSource }
 export { applyDiscoveredSubdomainsToRun, type AppliedSubdomainDiscovery } from './subdomain-discovery-apply.ts'
 export { collapseSprawlCandidates } from './subdomain-discovery-candidates.ts'
 export {
@@ -101,14 +103,6 @@ function canonicalOriginKey(origin: string): string {
   } catch {
     return origin.trim().toLowerCase().replace(/\/+$/, '')
   }
-}
-
-export function isDiscoveredSubdomainSource(source?: string): boolean {
-  return (
-    source === 'subdomain_discovery'
-    || source === 'phase0_ct_discovery'
-    || source === 'phase0_subdomain_discovery'
-  )
 }
 
 /**
