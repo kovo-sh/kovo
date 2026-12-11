@@ -36,6 +36,7 @@ import { assertValidRunId } from '../../run-context.ts'
 import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'
 import { detailToCanaryHit } from './canary-broker-callback.ts'
 import { CanaryBrokerLedgerBase } from './canary-broker-ledger.ts'
+import { isPrivateOrInternalHost } from './canary-broker-listeners.ts'
 import {
   CANARY_BUSY_RETRY,
   reportCanaryStageFailure,
@@ -45,6 +46,7 @@ import type {
   CanaryCheckResult,
   CanaryDnsListenerOptions,
   CanaryHit,
+  CanaryImdsListenerOptions,
   CanaryListenerInfo,
   CanaryListenerOptions,
   MintedCanary,
@@ -52,10 +54,12 @@ import type {
 } from './canary-broker-types.ts'
 
 export type {
+  CanaryAddressClass,
   CanaryCheckResult,
   CanaryDnsListenerOptions,
   CanaryHit,
   CanaryImdsListenerOptions,
+  CanaryInternalSentinel,
   CanaryListenerInfo,
   CanaryListenerOptions,
   MintedCanary,
@@ -333,10 +337,21 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       })
     }
 
-    const imdsListener = canaryImdsListenerConfig(options.imds)
-    if (imdsListener && !this.imdsServer) await this.startImdsListener(imdsListener)
+    const internal = canaryImdsListenerConfig(options.imds) ?? this.dedicatedInternalListener(options)
+    if (internal && !this.imdsServer) await this.startImdsListener(internal)
 
     return this.listenerInfo()
+  }
+
+  /**
+   * Unconfigured internal listener: the external bind host on its OWN ephemeral port (internal routes are never served
+   * by the external listener), only without a public base and only when the external host is itself private/internal.
+   */
+  private dedicatedInternalListener(options: CanaryListenerOptions): CanaryImdsListenerOptions | null {
+    if (this.publicBaseUrl || !this.localBaseUrl) return null
+    if (!isPrivateOrInternalHost(new URL(this.localBaseUrl).hostname)) return null
+    const { host, advertiseHost } = canaryListenerHosts(options)
+    return { host, port: 0, ...(advertiseHost ? { advertiseHost } : {}) }
   }
 
   /** Backwards-compatible alias returning the effective callback base URL. */

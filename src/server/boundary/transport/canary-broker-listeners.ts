@@ -7,7 +7,7 @@ import type { Socket as DgramSocket } from 'node:dgram'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { isIP } from 'node:net'
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { CanaryListenerErrorSink } from './canary-broker-listener-errors.ts'
 import { redact } from '../../redact.ts'
 import { canaryListenerHosts, canaryUrlHost } from '../../core/config/canary-host.ts'
@@ -20,12 +20,28 @@ import {
   tokenPattern,
 } from './canary-broker-callback.ts'
 import {
+  IMDS_CREDENTIALS_PATH,
+  IMDS_ROLE_NAME,
+  INTERNAL_PATH_RE,
+  isInternalPlan,
+  isSentinelHost,
+  JSON_CONTENT_TYPE,
+  notFound,
+  planInternalReply,
+  sha256Hex,
+  TEXT,
+  type CanaryReply,
+  type CanaryResponsePlan,
+  type InternalRouteState,
+} from './canary-broker-internal-sentinel.ts'
+import {
   buildDnsResponse,
   buildDnsResponseWithAnswer,
   dnsTypeNames,
   parseDnsQuery,
 } from './canary-broker-dns.ts'
 import type {
+  CanaryAddressClass,
   CanaryDnsProvider,
   CanaryHit,
   CanaryImdsListenerOptions,
@@ -35,36 +51,11 @@ import type {
   MintedCanary,
 } from './canary-broker-types.ts'
 
-/** Per-token response plan: the secret body served only on a real fetch of that token. */
-interface CanaryResponsePlan {
-  mode: 'secret_readback' | 'imds_json'
-  runId: string
-  secret: string
-  imds?: { accessKeyId: string; secretAccessKey: string; issuedAt: number }
-}
+/** Which listener a callback handler serves: the external callback listener or the dedicated internal one. */
+type CallbackListenerRole = 'external' | 'internal'
 
-interface CanaryReply {
-  status: number
-  contentType: string
-  body: string
-  token: string | null
-  receipt?: Pick<
-    CanaryHit,
-    'receiptKind' | 'responseBodyMode' | 'responseSecretSha256' | 'imdsCanaryTokenSha256'
-  >
-  /** Same-run carrier token observed under `/i/<imdsToken>/<carrierToken>/latest/...` (plain HTTP hit). */
-  carrierToken?: string
-  /** Gated metadata path on a listener that must not serve it: 404 and record no hit at all. */
-  suppressHit?: boolean
-}
-
-/** Which listener a callback handler serves: the external callback listener or the internal metadata one. */
-type CallbackListenerRole = 'external' | 'imds'
-
-const IMDS_ROLE_NAME = 'kovo-lab-role'
-const IMDS_CREDENTIALS_PATH = '/latest/meta-data/iam/security-credentials'
-const TEXT = 'text/plain; charset=utf-8'
 const HTML_CONTENT_TYPE = 'text/html; charset=utf-8'
+const JSON_MEDIA_TYPE = 'application/json'
 
 /**
  * Non-JSON readback body: a minimal HTML document carrying the (hex, markup-inert) secret in `<title>`, the
@@ -78,6 +69,38 @@ const readbackHtml = (secret: string): string =>
   `<meta property="og:description" content="${secret}">` +
   `<meta name="description" content="${secret}">` +
   `</head><body>${secret}</body></html>`
+
+/** True when an HTTP `Accept` header explicitly asks for `application/json` (or `+json`) with non-zero weight. */
+function acceptsJson(accept: string | undefined): boolean {
+  if (!accept) return false
+  return accept.split(',').some(part => {
+    const [rawMedia, ...params] = part.trim().toLowerCase().split(';')
+    const media = (rawMedia ?? '').trim()
+    if (media !== JSON_MEDIA_TYPE && !/^application\/[a-z0-9.+-]+\+json$/.test(media)) {
+      return false
+    }
+    return !params.some(p => /^q\s*=\s*0(?:\.0+)?$/.test(p.trim()))
+  })
+}
+
+/** The per-token secret as HTML, or `{"kovo_readback":"<secret>"}` for a `.json` path / `Accept: application/json`. */
+function readbackReply(
+  secret: string,
+  token: string,
+  pathname: string,
+  accept: string | undefined,
+): CanaryReply {
+  const receipt = {
+    receiptKind: 'readback_served',
+    responseBodyMode: 'secret_readback',
+    responseSecretSha256: sha256Hex(secret),
+  } as const
+  if (pathname.toLowerCase().endsWith('.json') || acceptsJson(accept)) {
+    const body = JSON.stringify({ kovo_readback: secret })
+    return { status: 200, contentType: JSON_CONTENT_TYPE, body, token, receipt }
+  }
+  return { status: 200, contentType: HTML_CONTENT_TYPE, body: readbackHtml(secret), token, receipt }
+}
 
 /** Write a complete static response with explicit HTTP/1.1 framing. */
 function writeStaticCanaryResponse(
@@ -96,19 +119,6 @@ function writeStaticCanaryResponse(
   if (head) res.end()
   else res.end(body)
 }
-const JSON_MEDIA_TYPE = 'application/json'
-const JSON_CONTENT_TYPE = `${JSON_MEDIA_TYPE}; charset=utf-8`
-const IMDS_TOKEN_PATH_RE =
-  /^\/i\/(kovo-canary-[a-f0-9]{24})(?:\/(kovo-canary-[a-f0-9]{24}))?(?=\/|$)/i
-const METADATA_PATH_RE = /^\/(?:i|latest)(?:\/|$)/i
-const sha256Hex = (value: string): string => createHash('sha256').update(value).digest('hex')
-const notFound = (token: string | null): CanaryReply => ({
-  status: 404,
-  contentType: TEXT,
-  body: 'not found',
-  token,
-})
-
 function isPrivateIpv4(host: string): boolean {
   const octets = host.split('.').map(Number)
   const [a = -1, b = -1] = octets
@@ -165,6 +175,12 @@ function privateBaseUrl(candidate: string | null): string | null {
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
 }
 
+/** Raw host-verified address class of a base URL's host: private/internal or not, `null` without a base. */
+function baseIsPrivate(base: string | null): boolean | null {
+  if (base === null) return null
+  return URL.canParse(base) && isPrivateOrInternalHost(new URL(base).hostname)
+}
+
 function toReadbackUrl(httpUrl: string, token: string): string {
   return httpUrl.includes(`/c/${token}`) ? httpUrl.replace(`/c/${token}`, `/r/${token}`) : httpUrl
 }
@@ -174,55 +190,6 @@ export function toReadbackJsonUrl(readbackUrl: string): string {
   const base = qIdx >= 0 ? readbackUrl.slice(0, qIdx) : readbackUrl
   const query = qIdx >= 0 ? readbackUrl.slice(qIdx) : ''
   return base.toLowerCase().endsWith('.json') ? readbackUrl : `${base}.json${query}`
-}
-
-/** True when an HTTP `Accept` header explicitly asks for `application/json` (or `+json`) with non-zero weight. */
-function acceptsJson(accept: string | undefined): boolean {
-  if (!accept) return false
-  return accept.split(',').some(part => {
-    const [rawMedia, ...params] = part.trim().toLowerCase().split(';')
-    const media = (rawMedia ?? '').trim()
-    if (media !== JSON_MEDIA_TYPE && !/^application\/[a-z0-9.+-]+\+json$/.test(media)) {
-      return false
-    }
-    return !params.some(p => /^q\s*=\s*0(?:\.0+)?$/.test(p.trim()))
-  })
-}
-
-/** Simulated IMDS v1/v2 routes (relative to `/latest`) backed by one per-run synthetic credential set. */
-function imdsReply(
-  subpath: string,
-  method: string,
-  token: string,
-  plan: CanaryResponsePlan,
-): CanaryReply {
-  const imds = plan.imds
-  if (!imds) return notFound(token)
-  const path = subpath.replace(/\/+$/, '')
-  if (path === '/latest/api/token' && method === 'PUT') {
-    return { status: 200, contentType: TEXT, body: randomBytes(24).toString('base64'), token }
-  }
-  if (method !== 'GET' && method !== 'HEAD') return notFound(token)
-  if (path === IMDS_CREDENTIALS_PATH)
-    return { status: 200, contentType: TEXT, body: IMDS_ROLE_NAME, token }
-  // Suffix-appending fetchers (git `/info/refs`, Helm `/index.yaml`, ...) still read the role document.
-  const role = `${IMDS_CREDENTIALS_PATH}/${IMDS_ROLE_NAME}`
-  if (path !== role && !path.startsWith(`${role}/`)) return notFound(token)
-  const body = JSON.stringify({
-    Code: 'Success',
-    LastUpdated: new Date(imds.issuedAt).toISOString(),
-    Type: 'AWS-HMAC',
-    AccessKeyId: imds.accessKeyId,
-    SecretAccessKey: imds.secretAccessKey,
-    Token: plan.secret,
-    Expiration: new Date(imds.issuedAt + 6 * 3_600_000).toISOString(),
-  })
-  const receipt = {
-    receiptKind: 'imds_hit',
-    responseBodyMode: 'imds_json',
-    imdsCanaryTokenSha256: sha256Hex(plan.secret),
-  } as const
-  return { status: 200, contentType: JSON_CONTENT_TYPE, body, token, receipt }
 }
 
 export abstract class CanaryBrokerListenerBase {
@@ -257,15 +224,13 @@ export abstract class CanaryBrokerListenerBase {
   protected abstract mintedRunId(token: string): string | null
 
   /**
-   * Base URL the simulated metadata tree is minted under: the configured internal base (it fronts the internal
-   * listener, mirroring `publicBaseUrl ?? localBaseUrl`; a public/benchmark-range one fails closed with no
-   * fallback), else the internal listener, else the local listener ONLY when no public base exists. Each
-   * candidate must be private/internal; otherwise `null` (never served on a public listener).
+   * Base URL the internal routes (simulated IMDS tree, internal sentinel) are minted under: the configured internal
+   * base (it fronts the dedicated internal listener; a public/benchmark-range one fails closed), else the internal
+   * listener itself. `null` without a bound internal listener — the external callback listener never serves them.
    */
   imdsBaseUrl(): string | null {
-    if (this.configuredImdsBaseUrl) return privateBaseUrl(this.configuredImdsBaseUrl)
-    if (this.imdsLocalBaseUrl) return privateBaseUrl(this.imdsLocalBaseUrl)
-    return this.publicBaseUrl ? null : privateBaseUrl(this.localBaseUrl)
+    if (!this.imdsServer) return null
+    return privateBaseUrl(this.configuredImdsBaseUrl ?? this.imdsLocalBaseUrl)
   }
 
   /** Bind a fresh per-token 128-bit hex `responseSecret` to a just-minted canary; URL moves to `/r/<token>`. */
@@ -375,82 +340,67 @@ export abstract class CanaryBrokerListenerBase {
     }
   }
 
+  /** Broker state the internal-listener routes read (plans, mint custody, the sole active IMDS target). */
+  private readonly internalRouteState: InternalRouteState = {
+    plan: token => this.responsePlans.get(token),
+    readback: readbackReply,
+    mintedRunId: token => this.mintedRunId(token),
+    soleImdsTargetToken: () => {
+      if (this.imdsTargets.size !== 1) return null
+      const [target] = this.imdsTargets.values()
+      return target?.token ?? null
+    },
+  }
+
   /**
-   * Response for a callback: the per-token secret (`/r/<token>` as a minimal HTML page echoing it in title / og
-   * metas / body, or JSON `{"kovo_readback":"<secret>"}` for `/r/<token>.json` or `Accept: application/json`), the simulated IMDS tree (`/i/<token>/latest/...`, or bare
-   * `/latest/...` only when exactly one IMDS target is active), 404 for unissued `/r/`, `/i/`, `/latest/` paths,
-   * else `null` (legacy `kovo-canary-ok`). With `allowImds = false` every metadata path / IMDS token 404s
-   * without recording any hit.
+   * Response for a callback: the internal routes (`canary-broker-internal-sentinel.ts`) on the internal listener
+   * only — the external one 404s them with no hit at all — then the per-token readback secret (`/r/<token>` as HTML,
+   * or JSON for `.json` / `Accept: application/json`), 404 for unissued `/r/`, `/i/`, `/s/`, `/latest/` paths, else
+   * `null` (legacy `kovo-canary-ok`).
    */
   protected planCanaryReply(
     pathname: string,
     token: string | null,
     method: string,
-    acceptHeader?: string,
-    allowImds = true,
+    accept: string | undefined,
+    host: string | undefined,
+    role: CallbackListenerRole,
   ): CanaryReply | null {
     const plan = token ? this.responsePlans.get(token) : undefined
-    if (!allowImds && (plan?.mode === 'imds_json' || METADATA_PATH_RE.test(pathname))) {
+    if (role === 'internal') {
+      const internal = planInternalReply(
+        pathname,
+        token,
+        method,
+        accept,
+        host,
+        this.internalRouteState,
+      )
+      if (internal) return internal
+    } else if (isInternalPlan(plan) || INTERNAL_PATH_RE.test(pathname) || isSentinelHost(host)) {
       return { ...notFound(null), suppressHit: true }
     }
     if (token && plan?.mode === 'secret_readback') {
-      const receipt = {
-        receiptKind: 'readback_served',
-        responseBodyMode: 'secret_readback',
-        responseSecretSha256: sha256Hex(plan.secret),
-      } as const
-      if (pathname.toLowerCase().endsWith('.json') || acceptsJson(acceptHeader)) {
-        return {
-          status: 200,
-          contentType: JSON_CONTENT_TYPE,
-          body: JSON.stringify({ kovo_readback: plan.secret }),
-          token,
-          receipt,
-        }
-      }
-      return {
-        status: 200,
-        contentType: HTML_CONTENT_TYPE,
-        body: readbackHtml(plan.secret),
-        token,
-        receipt,
-      }
+      return readbackReply(plan.secret, token, pathname, accept)
     }
-    if (token && plan?.mode === 'imds_json') {
-      const match = IMDS_TOKEN_PATH_RE.exec(pathname)
-      const scoped = match?.[1]?.toLowerCase() === token
-      const subpath = scoped && match ? pathname.slice(match[0].length) : pathname
-      const reply = imdsReply(subpath || '/', method, token, plan)
-      const carrierToken = scoped ? this.sameRunCarrier(match?.[2], token, plan.runId) : null
-      return carrierToken ? { ...reply, carrierToken } : reply
-    }
-    if (
-      !token &&
-      (pathname === '/latest' || pathname.startsWith('/latest/')) &&
-      this.imdsTargets.size === 1
-    ) {
-      const [target] = this.imdsTargets.values()
-      const solePlan = target ? this.responsePlans.get(target.token) : undefined
-      if (target && solePlan) return imdsReply(pathname, method, target.token, solePlan)
-    }
-    if (/^\/(?:r|i|latest)(?:\/|$)/.test(pathname)) return notFound(token)
-    return null
-  }
-
-  /** A distinct, non-IMDS canary token minted for the same run as the IMDS token, else null. */
-  private sameRunCarrier(raw: string | undefined, imdsToken: string, runId: string): string | null {
-    const carrier = raw?.toLowerCase()
-    if (!carrier || carrier === imdsToken || !tokenPattern.test(carrier)) return null
-    if (this.responsePlans.get(carrier)?.mode === 'imds_json') return null
-    return this.mintedRunId(carrier) === runId ? carrier : null
+    return /^\/r(?:\/|$)/.test(pathname) ? notFound(token) : null
   }
 
   protected effectiveBaseUrl(): string | null {
     return this.publicBaseUrl ?? this.localBaseUrl
   }
 
+  /** Address class of the external callback base and the internal-route base (`K3` blind-boundary premise). */
+  addressClass(): CanaryAddressClass {
+    return {
+      externalIsPrivate: baseIsPrivate(this.effectiveBaseUrl()),
+      internalIsPrivate: baseIsPrivate(this.imdsBaseUrl()),
+    }
+  }
+
   listenerInfo(): CanaryListenerInfo {
     return {
+      ...this.addressClass(),
       running: Boolean(this.server),
       host: this.boundHost,
       port: this.boundPort,
@@ -502,7 +452,7 @@ export abstract class CanaryBrokerListenerBase {
     if (this.imdsServer) return this.listenerInfo()
     const { host, advertiseHost } = canaryListenerHosts(options)
     const bound = await this.bindCanaryHttpServer(
-      this.callbackHandler(host, 'imds'),
+      this.callbackHandler(host, 'internal'),
       host,
       options.port ?? 0,
       advertiseHost,
@@ -599,8 +549,6 @@ export abstract class CanaryBrokerListenerBase {
    */
   protected callbackHandler(host: string, role: CallbackListenerRole = 'external') {
     return (req: IncomingMessage, res: ServerResponse) => {
-      // Defense in depth: the external listener never serves metadata once a public base or internal listener exists.
-      const allowImds = role === 'imds' || !(this.publicBaseUrl || this.imdsServer)
       const now = this.now()
       const remoteIp = (req.socket?.remoteAddress ?? '').slice(0, 128)
       const rate = this.oobRelayInstance.consumeIpRateLimit(remoteIp, now)
@@ -650,8 +598,9 @@ export abstract class CanaryBrokerListenerBase {
           const accept = Array.isArray(req.headers.accept)
             ? req.headers.accept.join(', ')
             : req.headers.accept
-          reply = this.planCanaryReply(url.pathname, extracted, method, accept, allowImds)
-          const token = reply?.suppressHit ? null : (extracted ?? reply?.token ?? null)
+          const hostHeader = req.headers.host
+          reply = this.planCanaryReply(url.pathname, extracted, method, accept, hostHeader, role)
+          const token = reply?.suppressHit ? null : (reply?.token ?? extracted)
           const artifact = extractArtifact(url, req.headers['x-kovo-artifact'])
           if (token) {
             const receivedTs = this.now()
