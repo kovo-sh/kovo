@@ -30,7 +30,7 @@ description: >-
 
 Use when a problem needs **five independent, read-only architectural proposals** from five distinct models across four families, triangulated into one bold, falsifiable, parallel-DAG blueprint.
 
-- **Orchestrator & room ownership (Always Gemini Neon):** audit fan-out orchestration, 5-seat result collection, Step 4b Bitter-Lesson red-team coordination, and council blueprint synthesis MUST always be orchestrated by **Gemini Neon** in the matching topic-scoped Research room — `@research-kernel-soundness`, `@research-saas-recall-agent-sdk`, or `@research-infra-sandbox-benchmark` ([`cross-repo-delegation.md`](../room-manager/rules/cross-repo-delegation.md)) — **never** Claude and **never** clogging `@coordinator`. Once approved, hand the execution DAG to `@coordinator`.
+- **Orchestrator & ownership (Fresh ephemeral Gemini subagent):** audit fan-out orchestration, 5-seat result collection, Step 4b Bitter-Lesson red-team coordination, and council blueprint synthesis MUST always be orchestrated by a **fresh ephemeral Gemini subagent** spawned by `@coordinator` starting at 0 context (read-only), which writes the blueprint artifact and is **killed immediately on completion** ([`cross-repo-delegation.md`](../room-manager/rules/cross-repo-delegation.md)) — **never** Claude and **never** clogging `@coordinator`'s main thread. Once approved, hand the execution DAG to `@coordinator`.
 
 > Full Seam-Edge / Recall-Council / Kernel checklists, manifest JSON, and Step 1–5 templates: **[`reference.md`](reference.md)**.
 
