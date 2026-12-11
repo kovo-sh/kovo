@@ -8,6 +8,9 @@
  *   - Capability token: every lease (`rotateToken`) mints a fresh 256-bit token at `.kovo-relay/token`; a frame
  *     carrying any other token is refused (`workspace.relay.token_rejected`), so a replaced container's leftovers and
  *     anything else that can reach the socket file without the current lease's token are inert.
+ *   - Hostile scratch: the container can rename / plant entries anywhere under the scratch, so every host write there
+ *     is anchored on a `O_NOFOLLOW` directory fd (`/proc/self/fd/<fd>/...`), creates its file `O_EXCL|O_NOFOLLOW` and
+ *     sets mode / owner on that fd; a planted symlink or leftover fails the write closed, never redirects it.
  *   - Wire: one HTTP `POST` over the socket (the shared `listenDisposable` listener: tracked sockets, bounded close)
  *     with a JSON body `{"v":1,"token","builtin","argv","stdin"?}` answered by `{"exitCode","text"}`. A body over the
  *     registered command ceiling (`MAX_SHELL_COMMAND_BYTES`) is refused with `workspace.relay.frame_over_ceiling`,
@@ -23,6 +26,9 @@ import {
   chmodSync,
   chownSync,
   closeSync,
+  constants as fsc,
+  fchmodSync,
+  fchownSync,
   mkdirSync,
   openSync,
   renameSync,
@@ -125,6 +131,36 @@ interface RelayReply {
 function grantWorker(path: string, mode: number): void {
   chmodSync(path, mode)
   if (process.getuid?.() === 0) chownSync(path, WORKER_UID, WORKER_UID)
+}
+
+function grantWorkerFd(fd: number, mode: number): void {
+  fchmodSync(fd, mode)
+  if (process.getuid?.() === 0) fchownSync(fd, WORKER_UID, WORKER_UID)
+}
+
+/**
+ * Run `use` against a container-writable directory pinned by a `O_NOFOLLOW` fd: `use` gets `/proc/self/fd/<fd>`, so a
+ * symlink planted at `path` (or a rename racing the write) can never point the host's write anywhere else.
+ */
+function withAnchoredDir<T>(path: string, use: (dir: string, fd: number) => T): T {
+  const fd = openSync(path, fsc.O_RDONLY | fsc.O_DIRECTORY | fsc.O_NOFOLLOW)
+  try {
+    return use(`/proc/self/fd/${fd}`, fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** Create a fresh worker-readable file: `O_EXCL|O_NOFOLLOW` (a planted entry fails closed), mode/owner set on the fd. */
+function writeWorkerFile(path: string, text: string, mode: number): void {
+  const flags = fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW
+  const fd = openSync(path, flags, 0o600)
+  try {
+    writeFileSync(fd, text)
+    grantWorkerFd(fd, mode)
+  } finally {
+    closeSync(fd)
+  }
 }
 
 /** The in-container shim: reads the lease token, sends one request frame, prints the reply, exits with its code. */
@@ -232,8 +268,6 @@ export async function openBuiltinSandboxRelay(
 ): Promise<BuiltinSandboxRelay> {
   const { bump } = o
   const relayDir = join(o.scratchDir, RELAY_DIRNAME)
-  const binDir = join(relayDir, 'bin')
-  const tokenFile = join(relayDir, 'token')
   const socketFile = join(o.scratchDir, RELAY_SOCKET_NAME)
   const shown = `${o.mountedAt}/${RELAY_DIRNAME}`
   const controller = new AbortController()
@@ -305,17 +339,19 @@ export async function openBuiltinSandboxRelay(
   // The listener scope owns the socket handles: `close()` disposes it (tracked sockets destroyed, bounded close).
   const scope = new RunScope()
   try {
-    mkdirSync(binDir, { recursive: true, mode: 0o750 })
-    grantWorker(relayDir, 0o750)
-    grantWorker(binDir, 0o750)
-    for (const builtin of CODING_SWARM_HOST_BUILTINS) {
-      const shim = join(binDir, builtin)
-      writeFileSync(
-        shim,
-        shimSource(builtin, `${o.mountedAt}/${RELAY_SOCKET_NAME}`, `${shown}/token`),
-      )
-      grantWorker(shim, 0o750)
-    }
+    // Non-recursive: a pre-existing (possibly planted) relay dir fails the open closed.
+    mkdirSync(relayDir, { mode: 0o750 })
+    withAnchoredDir(relayDir, (relay, relayFd) => {
+      grantWorkerFd(relayFd, 0o750)
+      mkdirSync(join(relay, 'bin'), { mode: 0o750 })
+      withAnchoredDir(join(relay, 'bin'), (bin, binFd) => {
+        grantWorkerFd(binFd, 0o750)
+        for (const builtin of CODING_SWARM_HOST_BUILTINS) {
+          const src = shimSource(builtin, `${o.mountedAt}/${RELAY_SOCKET_NAME}`, `${shown}/token`)
+          writeWorkerFile(join(bin, builtin), src, 0o750)
+        }
+      })
+    })
     rmSync(socketFile, { force: true })
     await withBindPath(o.scratchDir, RELAY_SOCKET_NAME, async socketPath => {
       await listenDisposable(scope, onRequest, { socketPath })
@@ -333,12 +369,17 @@ export async function openBuiltinSandboxRelay(
     shellPath: `${shown}/bin:${WORKER_IMAGE_SHELL_PATH}`,
     rotateToken() {
       if (controller.signal.aborted) throw new Error('kovo relay is closed.')
-      const next = randomBytes(32)
-      const tmp = `${tokenFile}.${process.pid}.tmp`
-      writeFileSync(tmp, `${next.toString('hex')}\n`, { mode: 0o600 })
-      grantWorker(tmp, 0o640)
-      renameSync(tmp, tokenFile)
-      token = Buffer.from(next.toString('hex'), 'utf8')
+      // Revoke first: a rotation that fails (hostile leftovers in the scratch) leaves no live token behind.
+      token = Buffer.alloc(0)
+      const next = randomBytes(32).toString('hex')
+      // The previous container could have planted anything under the scratch: anchor on the relay dir fd, create an
+      // unpredictable temp `O_EXCL|O_NOFOLLOW`, rename inside that same directory (rename never follows a symlink).
+      withAnchoredDir(relayDir, dir => {
+        const tmp = join(dir, `token.${randomBytes(16).toString('hex')}.tmp`)
+        writeWorkerFile(tmp, `${next}\n`, 0o640)
+        renameSync(tmp, join(dir, 'token'))
+      })
+      token = Buffer.from(next, 'utf8')
       bump('workspace.relay.token_rotated')
     },
     close() {

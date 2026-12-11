@@ -10,13 +10,17 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -177,6 +181,61 @@ test('capability token: refused before the first lease and after rotation; frame
   assert.match(huge.text, /command ceiling \(refused, not sliced\)/)
   assert.equal(counts['workspace.relay.frame_over_ceiling'], 1)
   assert.equal(counts['workspace.relay.dispatch.usage_refused'], 1)
+})
+
+test('hostile scratch: planted relay-dir / token symlinks fail closed, never redirect host writes', async t => {
+  const scratch = join(base, 's')
+  const victim = join(base, 'victim')
+  mkdirSync(victim)
+  writeFileSync(join(victim, 'token'), 'host secret\n', { mode: 0o600 })
+  const victimFile = join(victim, 'precious')
+  writeFileSync(victimFile, 'keep me\n', { mode: 0o600 })
+  const untouched = () => {
+    assert.equal(readFileSync(join(victim, 'token'), 'utf8'), 'host secret\n')
+    assert.equal(readFileSync(victimFile, 'utf8'), 'keep me\n')
+    assert.equal(statSync(victimFile).mode & 0o777, 0o600)
+    assert.deepEqual(readdirSync(victim).sort(), ['precious', 'token'])
+  }
+  const { relay, counts } = await openRelay(t, scratch, async () => ({
+    outcome: 'relay_builtin',
+    exitCode: 0,
+    text: 'ok',
+  }))
+  const frame = (token: string) =>
+    `${JSON.stringify({ v: 1, token, builtin: 'kovo-run', argv: [] })}\n`
+  relay.rotateToken()
+  const leaked = tokenOf(scratch)
+  // A broken container left `token` as a symlink at a host file: rename replaces the link, the target is untouched.
+  const relayDir = join(scratch, RELAY_DIRNAME)
+  rmSync(join(relayDir, 'token'))
+  symlinkSync(victimFile, join(relayDir, 'token'))
+  relay.rotateToken()
+  assert.equal(lstatSync(join(relayDir, 'token')).isFile(), true)
+  untouched()
+  // ...or swapped the whole relay dir for a symlink into a host dir: rotation throws and revokes every token.
+  const fresh = tokenOf(scratch)
+  renameSync(relayDir, join(scratch, 'moved'))
+  symlinkSync(victim, relayDir)
+  assert.throws(() => relay.rotateToken(), /ENOTDIR|ELOOP/)
+  untouched()
+  for (const tok of [leaked, fresh])
+    assert.equal((await rawFrame(scratch, frame(tok))).exitCode, 126)
+  assert.equal(counts['workspace.relay.token_rotated'], 2)
+
+  // A planted relay dir at open time fails the open closed: no shim is ever written through the link.
+  const planted = join(base, 'p')
+  mkdirSync(planted)
+  symlinkSync(victim, join(planted, RELAY_DIRNAME))
+  await assert.rejects(
+    openBuiltinSandboxRelay({
+      scratchDir: planted,
+      mountedAt: planted,
+      dispatch: refuseInContainerBuiltin,
+      bump: () => {},
+    }),
+    { code: 'EEXIST' },
+  )
+  untouched()
 })
 
 test('wave-0 dispatch refuses in-container builtins as usage_refused; close() unplugs the shims', async t => {
