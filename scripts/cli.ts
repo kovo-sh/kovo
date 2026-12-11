@@ -12,6 +12,9 @@ import { autoCertifyAdvisoriesForRun, runAdvisoryCli } from '../src/server/app/c
 import { loadKnownAdvisoriesFile, type KnownAdvisoryRecord } from '../src/server/app/export/advisory-export.ts'
 import { loadExportRedactionPolicy } from '../src/server/app/export/export-redaction-policy.ts'
 import { armRunSeedSurface, disarmRunSeedSurface, parseSeedSurfaceLeads, type SeedSurfaceLead } from '../src/server/engine/seed-surface.ts'
+import {
+  inspectExternalReport, stampExternalReportIntake, type ExternalReportIntake,
+} from '../src/server/discovery/external-report-intake.ts'
 import { Execution, productionTurnTimeouts } from '../src/server/execution.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { assertLocalLabAllowed, getSharedLabRunner, LabRunner } from '../src/server/lab-runner.ts'
@@ -218,6 +221,15 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
     return 1
   }
 
+  // External report intake: validate fail-fast before touching SQLite (stamped on the run once it exists).
+  let externalReport: ExternalReportIntake | null = null
+  try {
+    externalReport = opts.reportPath ? inspectExternalReport(opts.reportPath) : null
+  } catch (err) {
+    console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
+    return 1
+  }
+
   mkdirSync(opts.outputDir, { recursive: true, mode: 0o700 })
   const dataDir = join(opts.outputDir, 'data')
   mkdirSync(dataDir, { recursive: true, mode: 0o700 })
@@ -335,6 +347,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
       workerMaxTurns: CLI_WORKER_MAX_TURNS,
     })
     scanSentinel.attach(runId)
+    if (externalReport) stampExternalReportIntake(storage, runId, externalReport) // durable: never benchmark-eligible
     if (resume) console.error(`[kovo] --resume-run ${resume.priorRunId}: ${JSON.stringify(hydrateCliResumeRun(storage, runId, resume))}`)
     if (opts.auditorBackend) armRunCodeAuditorBackend((auditorRunId = runId), opts.auditorBackend)
 

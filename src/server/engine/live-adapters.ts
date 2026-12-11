@@ -13,6 +13,7 @@ import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds
 import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../run-safety-budgets.ts'
 import { resolvePoolMinContextWindow, resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
+import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
 import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
@@ -252,6 +253,7 @@ export function buildV9LiveSeam(
       workerShellPool,
       // DooD-aware worker scratch for the run-file viewer
       runScratchDir: resolveRunScratchRoot(host.storage.directory, run.id, runtimeConfigEnv()),
+      externalReport: readExternalReportIntake(host.storage, run.id), // operator `--report`: staged on /kovo-shared
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),

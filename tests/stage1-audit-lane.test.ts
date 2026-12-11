@@ -73,6 +73,7 @@ describe('stage-1 structural index', () => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
       repoRoot: writeRepo(),
+      externalReport: null,
       listTemplates: () => [],
       rolePairs: () => [],
       bump: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
@@ -113,6 +114,7 @@ describe('stage-1 structural index', () => {
     const blackShared = tmp('kovo-stage1-bb-')
     createSeamSurface({
       repoRoot: null,
+      externalReport: null,
       listTemplates: () => [],
       rolePairs: () => [],
       bump: () => {},

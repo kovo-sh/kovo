@@ -30,6 +30,10 @@ import {
   type RepoTopologyDigest,
 } from '../../discovery/repo-topology.ts'
 import {
+  stageExternalReport,
+  type ExternalReportIntake,
+} from '../../discovery/external-report-intake.ts'
+import {
   buildStage1StructuralIndex,
   bumpStage1StructuralIndex,
   writeStage1StructuralIndex,
@@ -118,11 +122,16 @@ export interface SeamSurfaceDeps {
   readonly listTemplates: KovoScanRuntime['vault']['listTemplates']
   readonly rolePairs: () => readonly LiveRoleDenialPair[]
   readonly bump: (name: string, delta?: number) => void
+  /** The run's stamped operator `--report` intake (`null` = none): staged onto the plane for black- and white-box. */
+  readonly externalReport: ExternalReportIntake | null
 }
 
 export interface SeamSurfaceBinding {
   readonly port: KovoScanRuntime['surface']
-  /** Write the topology docs into the run-shared plane's host dir (no-op for black-box runs; write failures throw). */
+  /**
+   * Write the topology docs (white-box only) and the stamped external report (any mode) into the run-shared plane's
+   * host dir; write failures throw.
+   */
   seedSharedPlane(sharedDir: string): void
 }
 
@@ -154,6 +163,10 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   return {
     port: { read },
     seedSharedPlane(sharedDir) {
+      if (deps.externalReport !== null) {
+        stageExternalReport(deps.externalReport, sharedDir)
+        deps.bump('surface.external_report.staged')
+      }
       if (topology === null || index === null) return
       writeSurfaceTopologyDocs(topology, sharedDir, row => row)
       writeStage1StructuralIndex(index, sharedDir)

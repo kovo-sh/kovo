@@ -63,6 +63,7 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
     assert.equal(publishRepoTree(plane, '# canary tree\n'), '/kovo-shared/repo-tree.md')
     createSeamSurface({
       repoRoot: repo,
+      externalReport: null,
       listTemplates: () => [],
       rolePairs: () => [],
       bump: () => {},
