@@ -26,6 +26,7 @@ import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
 import {
   entryRefsEntity,
   findEntityCreationExchange,
+  findNonErrorBatchRecord,
   isOk,
   normalizeGuardPath,
   originsAgree,
@@ -316,6 +317,26 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
 /** State-slice fingerprint for baseline bracketing (default: whole readback body). */
 type ReadbackStateFp = (e: HydratableEntry) => string | null
 const wholeStateFp: ReadbackStateFp = e => readbackStateFingerprint(e.step.json, e.step.body)
+const refsAnyId = (n: unknown, ids: ReadonlySet<string>, d = 0): boolean =>
+  typeof n === 'string' || typeof n === 'number'
+    ? ids.has(String(n).trim().toLowerCase())
+    : d < 32 &&
+      n !== null &&
+      typeof n === 'object' &&
+      Object.values(n).some(v => refsAnyId(v, ids, d + 1))
+/**
+ * BH38-R: `fid`'s record slice of a readback; null (no delta, fail closed) when that slice also names another batch
+ * id (e.g. an own record linking `fid` under a reference key), so a legitimate own-record write never masquerades.
+ */
+export function batchRecordSliceFp(fid: string, batchIds: unknown): ReadbackStateFp {
+  const f = fid.trim().toLowerCase(),
+    ids = Array.isArray(batchIds) ? batchIds.filter((x): x is string => typeof x === 'string') : []
+  const others = new Set(ids.map(id => id.trim().toLowerCase()).filter(id => id && id !== f))
+  return e => {
+    const r = findNonErrorBatchRecord(e.step.json, e.step.body, fid)
+    return r && !refsAnyId(r, others) ? readbackStateFingerprint(r) : null
+  }
+}
 /**
  * R3-05 N1 / C1 (sole implementation, re-exported by state-witness): `rb`'s state fingerprint plus those of every
  * earlier (pre-`target`, else pre-`rb`) same-origin/route/method/actor 2xx baseline read; null when `rb` has no
@@ -388,7 +409,8 @@ export function isBoundReadbackDelta(
   return (
     isFiniteTs(rTs) &&
     isFiniteTs(tTs) &&
-    (rTs > tTs || (rTs === tTs && (target.seq ?? Infinity) < (rb.seq ?? -Infinity))) &&
+    (rTs > tTs ||
+      (rTs === tTs && isFiniteTs(target.seq) && isFiniteTs(rb.seq) && target.seq < rb.seq)) &&
     isReadbackBoundToTarget(rb, target) &&
     hasBracketingBaselineDelta(rb, target, entriesById, fp)
   )

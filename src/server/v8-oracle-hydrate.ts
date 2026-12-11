@@ -8,6 +8,7 @@ import {
 } from './kernel/fact-graph/predicates.ts'
 import {
   hasBracketingBaselineDelta,
+  batchRecordSliceFp,
   hasSignatureCarrier,
   isBoundReadbackDelta,
   isReadbackBoundToTarget,
@@ -48,7 +49,6 @@ import {
   normalizeGuardPath,
   normalizeTerminalVulnClass,
   originsAgree,
-  readbackStateFingerprint,
   resolveEntityLessReadStateTransition,
   type HostAuthzDimension,
   type HostSignedRecord,
@@ -1828,10 +1828,7 @@ function hydrateDualTenant(h: HCtx): void {
         fid &&
         !stepReadsState(bE.step) &&
         !isHydratedStub(mutRb) &&
-        isBoundReadbackDelta(rbE, bE, h.idx.entriesById, e => {
-          const r = findNonErrorBatchRecord(e.step.json, e.step.body, fid)
-          return r && readbackStateFingerprint(r)
-        }),
+        isBoundReadbackDelta(rbE, bE, h.idx.entriesById, batchRecordSliceFp(fid, out.requestedIds)),
       )
     const rFor = new Set<string>([
       ...(matched ? extractTenantMarkers(matched, undefined, true) : []),

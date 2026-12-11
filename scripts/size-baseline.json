@@ -10,7 +10,7 @@
     "src/server/proof-receipt.ts": 6202,
     "src/server/public-suffix-list.ts": 9049,
     "src/server/v8-oracle-families.ts": 3678,
-    "src/server/v8-oracle-hydrate.ts": 3837,
+    "src/server/v8-oracle-hydrate.ts": 3834,
     "src/server/verify-claims.ts": 3462
   },
   "functions": {
