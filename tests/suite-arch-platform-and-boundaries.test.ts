@@ -759,7 +759,7 @@ describe('C3 store facade and extracted repositories', () => {
     assert.equal(s.listProjectSpecs(created.id).length, 1)
     assert.equal(s.getProjectSpec(created.id, spec.id).name, 'openapi.json')
 
-    // Runs repo parity: createRun, discover, scope, runShellSummary, runDetail, capabilityLedger.
+    // Runs repo parity: createRun, discover, scope, runShellSummary, runDetail.
     const runCreated = s.createRun(newRun.parse({
       requestId: randomUUID(),
       projectId: created.id,
@@ -844,10 +844,6 @@ describe('C3 store facade and extracted repositories', () => {
     assert.equal(detail.run.id, run.id)
     assert.equal(detail.exchangesSummary.length, 1)
     assert.equal(detail.paging?.totals?.exchanges, 1)
-
-    // CapabilityLedger shared-handle wiring preserved.
-    const ledger = s.capabilityLedger(run.id)
-    assert.equal(ledger.db, s.client)
 
     // Tenant audit log append-only immutability preserved across deleteRun/deleteProject.
     s.setProjectTenant(created.id, 'tenant-alpha')

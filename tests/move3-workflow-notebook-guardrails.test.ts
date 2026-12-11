@@ -1,8 +1,5 @@
 /**
  * Move 3 class-level guardrails:
- *  1. Cross-round secret-free `workflowNotebook` in `HopCheckpointBrief` (`<= 2 KB` cap,
- *     secret scrubbing, `triedRecipes -> discoveredRoutes -> openHypotheses` trimming before
- *     dropping `verifiedHops` / `capabilityHandles`).
  *  2. Low-privilege-first persona ordering (`SF-C3`) across `sortPersonasLowPrivFirst`,
  *     `personasPub`, and prompt directives.
  *  3. Anti-premature-`ruled_out` / `no_issue_found` guardrail (`SF-C2`, `SF-C4`) backed by
@@ -11,11 +8,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import {
-  DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES,
-  finalizeHopCheckpointBrief,
-  type HopCheckpointBrief,
-} from '../src/server/capability-ledger.ts'
 import {
   sortPersonasLowPrivFirst,
 } from '../src/server/orchestration/planner/exec-recon-planner.ts'
@@ -59,92 +51,6 @@ function seedExchange(
     durationMs: 8,
   })
 }
-
-// ============================================================================
-// 1. Workflow Notebook scrubbing, 2 KB cap & trimming order
-// ============================================================================
-
-test('Move3.1: finalizeHopCheckpointBrief scrubs secrets, keeps cap:hop_* handles, and trims notebook before verifiedHops/capabilityHandles', () => {
-  const rawJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEiLCJyb2xlIjoiYWRtaW4ifQ.sig1234567890'
-  const rawBrief: HopCheckpointBrief = {
-    schema: 'v8.hop_checkpoint.v1',
-    branchKey: 'cont:wf-1:d1',
-    depth: 1,
-    targetHop: 3,
-    mode: 'pivot',
-    evi: 0.9,
-    verifiedHops: [
-      {
-        hop: 1,
-        receiptId: 'hop:1',
-        capId: 'cap:hop_1:tok',
-        kind: 'scoped_token',
-        surface: 'http',
-        service: ORIGIN,
-        tenant: 'tenant-b',
-        actor: 'member_b',
-        at: 'POST /api/drafts',
-      },
-    ],
-    capabilityHandles: ['cap:hop_1:tok'],
-    nextGoal: {
-      targetSurfaceKey: `${ORIGIN}|http|/api/approvals`,
-      surface: 'http',
-      service: ORIGIN,
-      endpoint: '/api/approvals',
-      method: 'POST',
-      hypothesisClass: 'workflow',
-      goal: 'Advance approval transition with sealed handle',
-    },
-    workflowNotebook: {
-      discoveredRoutes: [
-        'POST /api/drafts',
-        'GET /api/approvals',
-        'POST /api/approvals/submit',
-        'POST /api/approvals/finalize',
-        'GET /api/audit-trail',
-        'GET /api/export/status',
-      ],
-      verifiedHypotheses: [
-        `Sealed cap:hop_1:tok from draft creation (ignored Authorization: Bearer ${rawJwt})`,
-        'sessionid=supersecretcookievalue12345 must be redacted while keeping workflow state',
-      ],
-      triedRecipes: [
-        'POST /api/drafts [member_b] -> 201',
-        'POST /api/approvals/submit [member_b] -> 200',
-        'POST /api/approvals/finalize [member_b] -> 403',
-        'GET /api/audit-trail [member_b] -> 200',
-        'GET /api/export/status [member_b] -> 202',
-        'POST /api/approvals/reopen [member_b] -> 400',
-      ],
-      openHypotheses: [
-        'Check whether approval skip works when reviewer token is replayed on finalize endpoint',
-        'Test cross-tenant export status transition after draft state moves to pending_review',
-        'Verify whether batch submit endpoint bypasses creator-approver separation invariant',
-      ],
-    },
-    doNotRediscover: true,
-  }
-
-  // (a) Standard 2 KB cap preserves notebook, strips secrets, keeps opaque handle.
-  const full = finalizeHopCheckpointBrief(rawBrief, DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES)
-  assert.ok(full.checkpointBytes <= DEFAULT_CHECKPOINT_BRIEF_MAX_BYTES)
-  assert.ok(!full.checkpointJson.includes(rawJwt), 'raw JWT must never survive in workflowNotebook')
-  assert.ok(!full.checkpointJson.includes('supersecretcookievalue12345'), 'raw cookie value must be scrubbed')
-  assert.ok(full.checkpointJson.includes('cap:hop_1:tok'), 'opaque cap:hop_* handle must be preserved')
-  assert.ok((full.brief.workflowNotebook?.discoveredRoutes?.length ?? 0) >= 5)
-
-  // (b) Tight cap trims triedRecipes -> discoveredRoutes -> openHypotheses BEFORE dropping verifiedHops or capabilityHandles.
-  const tightCap = 980
-  const tight = finalizeHopCheckpointBrief(rawBrief, tightCap)
-  assert.ok(tight.checkpointBytes <= tightCap, `expected <= ${tightCap} bytes, got ${tight.checkpointBytes}`)
-  assert.equal(tight.brief.verifiedHops.length, 1, 'verifiedHops must remain intact while notebook trims first')
-  assert.deepEqual(tight.brief.capabilityHandles, ['cap:hop_1:tok'], 'capabilityHandles must remain intact while notebook trims first')
-  assert.ok(
-    (tight.brief.workflowNotebook?.triedRecipes?.length ?? 0) < rawBrief.workflowNotebook!.triedRecipes!.length,
-    'triedRecipes must trim first under tight budget',
-  )
-})
 
 // ============================================================================
 // 3. Low-Priv-First Exploration Guardrail (SF-C3)

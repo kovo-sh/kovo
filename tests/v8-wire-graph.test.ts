@@ -1,18 +1,8 @@
 /**
- * v8 M0/M2/M3 Graph & Orchestrator Wiring Integration Suite.
- *
- * End-to-end verification (real Store SQLite WAL DB, zero Docker, zero benchmark literals):
- *  1. `Store` initializes CapabilityLedger schema at startup & exposes run-scoped
- *     `store.capabilityLedger(runId)` bound to the shared WAL `DatabaseSync` handle (no extra connection).
- *  2. Zero v8 benchmark literals appear in our wired `src/server/` modules.
- *  3. (Retired: the v8 `ExecReconPlanner` invariant-seeding path was deleted as dead code.)
- *  4. A depth-4 causal DAG in `CapabilityLedger` yields a strictly bounded <= 2 KB hop-checkpoint brief.
- *  5. `FrontierWaveController` enforces:
- *     - Frontier-progress termination (continue when verified `HopReceipt` expands reach even
- *       before terminal confirmation),
- *     - 2-strike dead-end pruning persisted as negative edges in `CapabilityLedger` and suppressed
- *       from follow-on wave selections,
- *     - Pre-hydrated `<= 2 KB` hop-checkpoint briefs on depth `>= 2` assignments.
+ * v8 graph wiring integration suite (real Store SQLite WAL DB, zero Docker, zero benchmark literals):
+ *  1. Zero v8 benchmark literals appear in our wired `src/server/` modules.
+ *  2. `Store` initializes the capability-ledger schema at startup (the tables stay for migrations and
+ *     the run-delete cascade; the runtime ledger API retired with the frontier scheduler).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -24,7 +14,6 @@ import { makeStore } from './v4-tier-helpers.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
-const ORIGIN_APP = 'https://app.wire-synth.invalid'
 
 describe('v8 M0/M2/M3 Graph & Orchestrator Wiring', () => {
   test('zero benchmark literals exist in wired src/server modules', () => {
@@ -52,7 +41,7 @@ describe('v8 M0/M2/M3 Graph & Orchestrator Wiring', () => {
     }
   })
 
-  test('Store initializes CapabilityLedger schema on startup and exposes WAL-safe shared-handle store.capabilityLedger(runId)', async (t) => {
+  test('Store initializes the capability-ledger schema on startup on its WAL connection', async (t) => {
     const { storage } = makeStore(t, 'kovo-v8-wire-store-')
     const tables = (storage.client.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'capability_%' ORDER BY name",
@@ -61,27 +50,5 @@ describe('v8 M0/M2/M3 Graph & Orchestrator Wiring', () => {
 
     const journal = storage.client.prepare('PRAGMA journal_mode').get() as { journal_mode: string }
     assert.equal(journal.journal_mode.toLowerCase(), 'wal')
-
-    const ledgerA = storage.capabilityLedger('run-wire-a')
-    const ledgerB = storage.capabilityLedger('run-wire-b')
-    assert.equal(ledgerA.db, storage.client, 'CapabilityLedger must bind directly to Store DatabaseSync handle')
-    assert.equal(ledgerB.db, storage.client)
-
-    const negative = {
-      preconditionCapIds: ['cap:hop_w1:session_a'],
-      targetSurfaceKey: `${ORIGIN_APP}|http|/api/export`,
-      hypothesisClass: 'cross_tenant_read',
-      falsifiedByExchangeIds: ['ex-w1'],
-      reason: 'control_blocked_cleanly' as const,
-    }
-    ledgerA.recordNegativeEdge(negative)
-    assert.equal(ledgerA.listNegativeEdges().length, 1)
-    assert.equal(ledgerB.listNegativeEdges().length, 0, 'run-scoped ledgers must stay isolated by runId')
-
-    // Closing a run-scoped ledger view must NOT close Store's shared connection.
-    ledgerA.close()
-    const reopened = storage.capabilityLedger('run-wire-a')
-    const { preconditionCapIds, targetSurfaceKey, hypothesisClass } = negative
-    assert.equal(reopened.getNegativeEdge(preconditionCapIds, targetSurfaceKey, hypothesisClass)?.attemptCount, 1)
   })
 })
