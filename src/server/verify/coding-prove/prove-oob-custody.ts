@@ -98,7 +98,9 @@ export const OOB_CALLBACK_UNATTRIBUTED = 'oob_callback_unattributed'
 
 /** The round's reject code: `oob_no_hit` is a refutation only when the broker drain observed no callback at all. */
 export function oobRejectCodeOf(kernelCode: string, observedCallbacks: number): string {
-  return kernelCode === 'oob_no_hit' && observedCallbacks >= 1 ? OOB_CALLBACK_UNATTRIBUTED : kernelCode
+  return kernelCode === 'oob_no_hit' && observedCallbacks >= 1
+    ? OOB_CALLBACK_UNATTRIBUTED
+    : kernelCode
 }
 
 export const OOB_MINT_USAGE =
