@@ -69,6 +69,7 @@ function harness(
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
+    forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     openFrontier: () => ({ tier0Open: state.tier0.map((attempts, i) => lead(i, attempts)) }),
     sourceModulesProgress: () => ({ inspected: 2, total: 9 }),
     spendUsd: () => state.spend,

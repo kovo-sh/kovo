@@ -6,7 +6,8 @@
  *       (`coverage.prove_outcomes_no_round` instead); a real rejection on the same probe exchange does;
  *   (b) `ProveRejectTally` surfaces only repeated machine reject codes, most frequent first;
  *   (c) every `finish_scan` reply (reflection, delta, tier-0 hold) carries the raw unexploited-runway facts:
- *       `board_leads_unclaimed`, `tier0_open_rejected_agent_side`, `repeated_reject_classes` (lists truncation-counted).
+ *       `board_leads_unclaimed`, `tier0_open_rejected_agent_side`, `repeated_reject_classes` (lists truncation-counted);
+ *   (d) Reflex #19: `hostFacts` carries the raw `status_403=<n>/<sends>` share of the run ledger's brokered sends.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -17,6 +18,8 @@ import {
 import {
   ProveRejectTally,
   renderFinishLedgerFacts,
+  renderForbiddenShare,
+  type ForbiddenShare,
   type RejectClassCount,
 } from '../src/server/engine/coding-swarm/root-finish-runway.ts'
 import {
@@ -26,6 +29,8 @@ import {
   type RootToolOutcome,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { tier0CoverageBinding } from './helpers/coverage-tier0-binding.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -62,6 +67,30 @@ describe('(a) a verdict no kernel round produced is never an obligation attempt'
     binding.observeProofScript(verdict({ reasonCode: 'script_error' }), 'ex-0')
     assert.deepEqual(attempts(), [1, 0], 'the real (kernel-run) rejection is the one attempt')
     assert.equal(counters['coverage.prove_outcomes_classified'], 1)
+  })
+
+  it('Reflex #19: a round cut short by an origin outage (BROKER_CIRCUIT_OPEN) is never an attempt', () => {
+    const { binding, counters, attempts } = tier0CoverageBinding({
+      origin: ORIGIN,
+      oracle: ORACLE,
+      actor: 'alice',
+      n: 2,
+    })
+    const outage = (reasonCode: string) =>
+      verdict({ failedStage: 'http_error', errorClass: 'http_error', reasonCode })
+    binding.observeProofScript(outage('BROKER_CIRCUIT_OPEN'), 'ex-0')
+    binding.observeProofScript(outage('HOST_QUARANTINED'), 'ex-1')
+    binding.observeProofScript(outage('ws_BROKER_CIRCUIT_OPEN'), 'ex-1')
+    assert.deepEqual(
+      attempts(),
+      [0, 0],
+      'a transient origin restart never drains tier0_unattempted',
+    )
+    assert.equal(counters['coverage.prove_outcomes_no_round'], 3)
+    // Clean twin: any other transport failure is a settled (transient) attempt, as before.
+    binding.observeProofScript(outage('ECONNRESET'), 'ex-0')
+    assert.deepEqual(attempts(), [1, 0])
+    assert.equal(counters['coverage.prove_outcome.transient_error'], 1)
   })
 })
 
@@ -122,7 +151,11 @@ const lead = (i: number, attempts: number): RootFrontierLead => ({
   outcome: 'open',
 })
 
-function harness(tier0: readonly number[], repeated: readonly RejectClassCount[]) {
+function harness(
+  tier0: readonly number[],
+  repeated: readonly RejectClassCount[],
+  share: ForbiddenShare = { forbidden: 0, sends: 0 },
+) {
   const board = new SwarmBoard(() => {})
   const host: RootOrchestrationHost = {
     launch: () => {},
@@ -134,6 +167,7 @@ function harness(tier0: readonly number[], repeated: readonly RejectClassCount[]
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => repeated,
+    forbiddenShare: () => share,
     openFrontier: () => ({ tier0Open: tier0.map((attempts, i) => lead(i, attempts)) }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 4,
@@ -160,7 +194,7 @@ function harness(tier0: readonly number[], repeated: readonly RejectClassCount[]
         arguments: JSON.stringify({ disposition: 'inconclusive', summary: 'done' }),
       },
     })
-  return { board, finish }
+  return { board, finish, root }
 }
 
 const textOf = (r: RootToolOutcome): string => (r.kind === 'output' ? r.text : '')
@@ -178,5 +212,28 @@ describe('(c) finish_scan replies carry the unexploited-runway host facts', () =
     const held = textOf(await h.finish())
     assert.match(held, /^\[host facts\] finish_scan not applied: tier0_unattempted=1 /)
     assert.ok(held.split('\n').includes(facts), held)
+  })
+})
+
+describe('(d) Reflex #19: hostFacts carries the raw HTTP 403 share of the run ledger sends', () => {
+  it('status_403=<n>/<sends> (<pct>%) once any send was denied; absent before', () => {
+    assert.equal(renderForbiddenShare({ forbidden: 0, sends: 12 }), '')
+    assert.equal(renderForbiddenShare({ forbidden: 0, sends: 0 }), '')
+    assert.equal(renderForbiddenShare({ forbidden: 9, sends: 12 }), ' status_403=9/12 (75%)')
+    const share = { forbidden: 0, sends: 4 }
+    const h = harness([0], [], share)
+    assert.doesNotMatch(h.root.hostFacts(), /status_403=/)
+    share.forbidden = 3
+    share.sends = 4
+    assert.match(h.root.hostFacts(), / non_authz=0\) status_403=3\/4 \(75%\) tier0_open=1 /)
+  })
+
+  it('the run ledger tallies 403 answers on the shared send fold (floor and worker explore alike)', () => {
+    const ledger = createSwarmRunLedger()
+    for (const status of [200, 403, 403, 404, 201]) tallyLedgerSend(ledger, status)
+    assert.deepEqual(
+      { sends: ledger.sends, sends2xx: ledger.sends2xx, sends403: ledger.sends403 },
+      { sends: 5, sends2xx: 2, sends403: 2 },
+    )
   })
 })
