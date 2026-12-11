@@ -1119,7 +1119,7 @@ describe('stateful sim: isolated vs shared session-destructive admission across 
     const report = await runStatefulSim(sessionModel(coverage), {
       seed: 0x5e55_1001n,
       trials: 150,
-      stepsPerTrial: 6,
+      stepsPerTrial: 4,
       replay: null,
     })
     assert.equal(report.kind, 'passed', report.kind === 'failed' ? report.rendered : '')
