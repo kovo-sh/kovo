@@ -275,6 +275,7 @@
     "mk-c5j-host-fact-samesite-origin-binding-fp",
     "r3-12-claude-bypass-review-fp",
     "r305-bh68-review8-business-logic-delete-outsider-404-readback-fp",
+    "r305-bh68-review9-business-logic-delete-peer-404-predates-probe-fp",
     "r305-bl3-k1-gql-fragment-spread-mutation-echo-fp",
     "r305-c31-host-fact-log-multiplex-body-drop-fp",
     "r305-c31-review-graphql-batch-third-sibling-echo-fp",

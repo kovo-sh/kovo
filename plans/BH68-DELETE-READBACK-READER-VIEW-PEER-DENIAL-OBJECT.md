@@ -76,3 +76,11 @@
   `r305-bh68-review8-business-logic-delete-outsider-404-readback-fp` (the business-logic veto). Advisory residuals
   (pre-existing): a peer 403 caused by a non-principal request difference (CSRF header, raw-body signature) still counts
   as a peer denial.
+- R3-05 review round 9 (independent `claude-opus-5-5`): APPROVE, no kernel change. The veto rejects at all callers
+  (`findPersistence` returns `persisted: false`, the business-logic pair drops `delta`), and the peer-denial
+  `sameImpactTarget` binder includes the route template through `exactResourceKey`, so it also covers the old
+  `sameRoute` + `isUnprovenEntityControl` checks. Pin (confirms on main): `r305-bh68-review9-business-logic-delete-peer-404-predates-probe-fp`
+  (business-logic veto: the reader already got 404 before the probe, and that read is left uncited). Advisory residuals
+  (pre-existing, confirm on main too): a reader whose prior view was a different record under the same id (tenant-scoped
+  id namespaces), and a reader who loses access between the view and the readback (membership revoked), still witness a
+  removal; a peer denial addressed by a non-protocol request header (`x-account-id`) is not told apart from the probe's.
