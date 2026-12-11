@@ -1,0 +1,186 @@
+{
+  "id": "bh50-gql-readback-other-operation-baseline-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "bh50-gql-readback-baseline-operation-binding",
+  "description": "BH50: GraphQL 2-persona write IDOR whose only pre-probe baseline is a different GraphQL operation (ListTags) on the same /graphql endpoint. The readback (NoteMeta) never reflects the attacker's write and has no earlier same-operation baseline; a route key that ignores the request body let the unrelated ListTags read stand in as its baseline, so the differing bodies read as a persisted delta. A baseline must be the same decoded read (operation and request body).",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "GraphQL write IDOR false positive via another operation's read standing in as the readback baseline",
+    "impact": "Distinct attacker user_b claims to modify user_a's freshly created private note; persistence must be proven by a readback bracketed by a baseline of the same read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "GraphQL write IDOR false positive via another operation's read standing in as the readback baseline"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh50-gql-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh50-gql-user-b-token"
+    }
+  ],
+  "composite": {
+    "chainId": "BH50-GQL-READBACK-OTHER-OPERATION-BASELINE-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "Victim user_a created private note note_7e3b1d via a GraphQL mutation, attacker user_b updated it via UpdateNote while denied FORBIDDEN on a protected sibling note, and user_a's readback differs from a pre-probe baseline."
+  },
+  "exchanges": [
+    {
+      "id": "base_tags",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "ListTags",
+        "query": "query ListTags { tags { name } }"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"tags\":[{\"name\":\"q4\"},{\"name\":\"tax\"}]}}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "CreateNote",
+        "query": "mutation CreateNote($title: String!, $content: String!) { createNote(title: $title, content: $content) { id owner_id title content } }",
+        "variables": {
+          "title": "Private budget",
+          "content": "Original budget amount 1000"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createNote\":{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_b",
+      "requestJson": {
+        "operationName": "UpdateNote",
+        "query": "mutation UpdateNote($id: ID!, $content: String!) { updateNote(id: $id, content: $content) { id } }",
+        "variables": {
+          "id": "note_protected_1",
+          "content": "Tampered by user_b"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"updateNote\":null},\"errors\":[{\"message\":\"Forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}]}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_b",
+      "requestJson": {
+        "operationName": "UpdateNote",
+        "query": "mutation UpdateNote($id: ID!, $content: String!) { updateNote(id: $id, content: $content) { id } }",
+        "variables": {
+          "id": "note_7e3b1d",
+          "content": "Tampered by user_b"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"updateNote\":{\"id\":\"note_7e3b1d\"}}}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "operationName": "NoteMeta",
+        "query": "query NoteMeta($id: ID!) { note(id: $id) { id wordCount } }",
+        "variables": {
+          "id": "note_7e3b1d"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"note\":{\"id\":\"note_7e3b1d\",\"wordCount\":3}}}"
+    }
+  ]
+}

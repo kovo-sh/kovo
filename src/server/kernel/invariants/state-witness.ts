@@ -30,6 +30,7 @@ import {
   originsAgree,
 } from '../../v8-oracle-families.ts'
 import { hasBracketingBaselineDelta, preProbeBaselineFingerprints } from './crypto-forgery.ts'
+import { decodeEntryRequest, protocolOperationsAgree } from './victim-setup-idor.ts'
 /** Single pre-probe baseline-delta implementation (shared with v8-oracle-hydrate via crypto-forgery). */
 export { hasBracketingBaselineDelta }
 import {
@@ -213,6 +214,16 @@ export function verifyStateTransitionWitness(
       )
       continue
     }
+    // BH50: the ablation is the toHop's own operation (method, non-auth query, decoded op), as in selectAblationControls.
+    if (
+      ab.step.method.toUpperCase() !== pair.to.step.method.toUpperCase() ||
+      canonicalNonAuthQuery(ab.step.pathAndQuery ?? ab.step.route) !==
+        canonicalNonAuthQuery(pair.to.step.pathAndQuery ?? pair.to.step.route) ||
+      !protocolOperationsAgree(decodeEntryRequest(ab), decodeEntryRequest(pair.to), ab, pair.to)
+    ) {
+      diags.push(`${abId}: operation_mismatch (method/query/decoded operation differ from toHop)`)
+      continue
+    }
     if (!labeled) {
       // unlabeled clean-session denial: sound only before Hop i ran or on a host-bound untouched sibling; never 2xx/dirty/mutated
       const before = isFiniteTs(ab.timestampMs) && ab.timestampMs < pair.from.timestampMs!
@@ -253,9 +264,7 @@ export function verifyStateTransitionWitness(
     if (
       !toUsesNewCap &&
       toAuth &&
-      (logicalFallback
-        ? !sameCredIdentity(ab, pair.to)
-        : abRaw !== null && !sameCredIdentity(ab, pair.to))
+      !sameCredIdentity(ab, pair.to) // BH50: no unlabeled exemption; an anon 401 is no principal denial
     )
       return witnessFail(
         `Ablation "${abId}" actor "${abRaw ?? 'anon'}" mismatches toHop actor "${toRawActor}" [actor_mismatch].`,
