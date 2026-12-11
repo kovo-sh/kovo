@@ -247,6 +247,7 @@ export function createSeamSend(
       ...(req.session !== undefined ? { session: req.session } : {}),
       ...(anonymous ? {} : { principalId: persona }),
       ...(proveHop ? { followRedirects: follow } : {}),
+      ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(custody ? { hostCustody: custody } : {}),
       // The prove round's held exclusive quiesce lease (its worker + token ride the broker request).
       ...(hold ? { quiesce: hold } : {}),
