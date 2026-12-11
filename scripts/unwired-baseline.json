@@ -207,7 +207,6 @@
     "src/server/verify/inline/role-premise-coverage.ts::classifyExchangePremiseCoverage",
     "src/server/verify/inline/role-premise-projection.ts::bindsThroughCandidate",
     "src/server/verify/inline/role-premise-projection.ts::premiseKeyCandidates",
-    "src/server/verify/leads/reject-lattice.ts::finalRbacPremiseRejectCode",
     "src/server/verify/replay/composite-grant-helpers.ts::extractTargetTenantFromExchange",
     "src/server/verify/replay/composite-grant-helpers.ts::isCrossTenantOwnerPair"
   ],
@@ -1092,12 +1091,6 @@
       "key": "src/server/verify/inline/role-premise-projection.ts::premiseKeyCandidates",
       "owner": "del-legacy-w2b",
       "ticket": "DLV-W2B-1-ORPHAN-CASCADE",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/verify/leads/reject-lattice.ts::finalRbacPremiseRejectCode",
-      "owner": "dlv-w1-del-preswarm-and-autorize",
-      "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
     },
     {

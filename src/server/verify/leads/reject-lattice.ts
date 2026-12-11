@@ -105,11 +105,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   burst_not_concurrent: F,
   twin_windows_interleave: F,
   anon_control_invalid: F,
-  downgraded_role_control_invalid: F,
   // BH6-C23: a caller-labelled logout / token revocation without a host revocation witness or witnessed effect is suppliable.
   revocation_effect_unwitnessed: F,
-  // Host RBAC pre-reject: only marker-differing non-REST privileged controls exist (a byte-identical, marker-free control is suppliable).
-  priv_control_marker_conflict: F,
   // C32-W0-K1 dynamic RBAC premises: missing/mis-ordered denial or post-denial alive witness is host-resuppliable.
   denial_witness_not_before_probe: F,
   denial_witness_session_unproven: F,
@@ -239,28 +236,12 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   nonce_in_control_request: F,
 })
 
-/**
- * Host (non-kernel) stage codes -> class. The glue entries mirror the engine verify-reject glue set (parity-pinned in
- * the lattice test against `isGlueOrPreflightVerifyReject`); any `preflight_*` code is glue as well.
- */
+/** Host (non-kernel) stage codes -> class; any `preflight_*` code is glue as well. Every key here and in
+ * `KERNEL_CODE_CLASS` must have a live `src/` emitter (reverse totality pinned in tests/reject-lattice-live-emitters). */
 const HOST_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
-  glue_preflight: G,
-  host_preflight: G,
-  option7_preflight: G,
-  trace_compiler: G,
-  script_runtime: G,
-  trace_compile_failed: G,
-  script_execution_error: G,
   verify_backend_unavailable: G,
-  exchange_capture_missing: G,
-  exchange_match_missing: G,
   claims_missing: G,
   selector_undecodable: G,
-  v9_kernel_compile_failed: G,
-  v9_kernel_script_error: G,
-  v9_no_verify_backend: G,
-  v9_no_recorded_exchanges: G,
-  v9_no_matched_host_exchanges: G,
   // A terminal prove round settled with no bound host fact log: host wiring, never a kernel refutation.
   fact_log_unbound: G,
   // Prove-host settlement never reached a kernel verdict: the victim setup / canary plumbing broke (a non-2xx setup,
@@ -275,7 +256,6 @@ const HOST_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   // OOB settlement: the host drain observed >= 1 broker callback on the round's canaries that the kernel probe carrier
   // never bound (or a kernel-confirmed callback the carrier re-drain lost). Unattributed evidence, never a refutation.
   oob_callback_unattributed: I,
-  singleton_destructive_unprovable: S,
   body_destructive_mutation: S,
   destructive_payload: S,
   // C20 W0: transient throttling is a host scheduling artifact, not a kernel refutation (never poisons escrow).
@@ -292,26 +272,7 @@ const HOST_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   protocol_state_benign_read_path_unresolved: F,
   race_burst_missing: F,
   race_fresh_state_unbound: F,
-  // The static policy model extracted the probed operation with NO restricting guard: a role premise cannot apply (final).
-  premise_not_applicable: 'refuted',
 })
-
-/** Missing-premise codes a structural `op_unguarded` coverage settles as final `premise_not_applicable`. */
-const MISSING_PREMISE_CODES: ReadonlySet<string> = new Set([
-  'missing_role_restriction_premise',
-  'unverified_role_restriction_premise',
-])
-
-/** Final RBAC reject code: a missing role premise on a policy-extracted operation that carries no restricting guard
- * (`op_unguarded`) is `premise_not_applicable`; guarded / unbound operations keep their `premise_gap` code. */
-export function finalRbacPremiseRejectCode(
-  code: string,
-  premiseCoverage: string | null | undefined,
-): string {
-  return premiseCoverage === 'op_unguarded' && MISSING_PREMISE_CODES.has(code.trim().toLowerCase())
-    ? 'premise_not_applicable'
-    : code
-}
 
 /** Shared-object reject that is `refuted` unless paired with a same-object host `anon -> 401/403` witness. */
 const VICTIM_ANCHOR_PUBLIC_OR_SHARED = 'victim_anchor_public_or_shared'

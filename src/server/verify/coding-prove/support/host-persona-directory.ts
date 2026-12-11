@@ -5,6 +5,7 @@
  * so the live seam's `host-tenancy-helpers.ts` keeps one authoritative persona-directory / own-scope builder.
  */
 import type { ResolvedPersona } from '../../../boundary/custody/vault.ts'
+import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
 import type { RecordedRequestExchange } from '../../../core/ports/recorded-exchange.ts'
 import { classifyPersonaMetadata } from '../../../persona-privilege.ts'
 import type { BaselineOwnScopeOf } from '../../inline/live-tenancy-baseline-helpers.ts'
@@ -29,23 +30,6 @@ const PUBLIC_TENANTS: ReadonlySet<string> = new Set([
   'unknown',
   'none',
   'null',
-])
-const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set(
-  'authorization proxy-authorization cookie x-api-key x-auth-token'.split(' '),
-)
-/** Request headers that never discriminate a tenant (credentials, transport, tracing, CSRF, framework routing). */
-const NON_TENANT_HEADERS: ReadonlySet<string> = new Set([
-  ...CREDENTIAL_HEADERS,
-  ...'host accept accept-encoding accept-language content-type content-length user-agent'.split(
-    ' ',
-  ),
-  ...'origin referer connection cache-control pragma next-action next-router-state-tree rsc'.split(
-    ' ',
-  ),
-  ...'x-requested-with x-forwarded-for x-forwarded-host x-forwarded-proto x-request-id'.split(' '),
-  ...'x-correlation-id x-trace-id traceparent tracestate idempotency-key x-csrf-token x-xsrf-token'.split(
-    ' ',
-  ),
 ])
 export const HOST_MARKER_RE = /^(?:kovo_rb_|kovo_tc_)[A-Za-z0-9_-]{16,128}$/
 const norm = (s: string | null | undefined): string =>
@@ -88,35 +72,55 @@ type ScopeExchange = {
   readonly persona: string | null
   readonly requestHeaders?: Readonly<Record<string, string>> | null
 }
+/** Exchanges per tenant that must repeat one header value before it is admitted as that tenant's own scope. */
+const MIN_TENANT_VALUE_REPEATS = 2
+
 /**
  * Attested caller-own scope per reading persona: the persona's vault tenant ref plus each tenant's own value of a
- * tenant-discriminating request header (>= 2 tenants with distinct values; `NON_TENANT_HEADERS` never). Feeds
- * `isCleanEmptyQueryGet(ex, ownScope)` in the live exchange-time baseline harvest.
+ * tenant-discriminating request header. Admission is structural, never a header-name list: credentials (the shared
+ * `CREDENTIAL_HEADERS` vocabulary) never; a header whose value varies across one persona's exchanges (per-request
+ * tracing / routing / nonces) never; a tenant's value only once repeated on >= 2 of its exchanges, and only when >= 2
+ * tenants send distinct values. Feeds `isCleanEmptyQueryGet(ex, ownScope)` in the live exchange-time baseline harvest.
  */
 function buildOwnScopes(
   personas: ReadonlyMap<string, ResolvedPersona>,
   dir: ReadonlyMap<string, HostPersonaIdentity>,
   exchanges: readonly ScopeExchange[],
 ): BaselineOwnScopeOf {
-  const perHdr = new Map<string, Map<string, Set<string>>>(),
+  /** header -> tenant -> value -> exchange count */
+  const perHdr = new Map<string, Map<string, Map<string, number>>>(),
     byTenant = new Map<string, Set<string>>()
+  /** header -> persona -> first value seen; a second distinct value marks the header per-request varying. */
+  const personaValue = new Map<string, Map<string, string>>(),
+    varying = new Set<string>()
   for (const ex of exchanges) {
-    const t = dir.get(norm(ex.persona))?.tenant
+    const persona = norm(ex.persona)
+    const t = dir.get(persona)?.tenant
     if (!t) continue
     for (const [k, raw] of Object.entries(ex.requestHeaders ?? {})) {
       const lc = norm(k),
         v = raw.trim()
-      if (!v || NON_TENANT_HEADERS.has(lc)) continue
+      if (!v || CREDENTIAL_HEADERS.has(lc) || varying.has(lc)) continue
+      const seen = personaValue.get(lc) ?? personaValue.set(lc, new Map()).get(lc)!
+      if ((seen.get(persona) ?? v) !== v) {
+        varying.add(lc)
+        perHdr.delete(lc)
+        continue
+      }
+      seen.set(persona, v)
       const tm = perHdr.get(lc) ?? perHdr.set(lc, new Map()).get(lc)!
-      ;(tm.get(t) ?? tm.set(t, new Set()).get(t)!).add(v)
+      const counts = tm.get(t) ?? tm.set(t, new Map()).get(t)!
+      counts.set(v, (counts.get(v) ?? 0) + 1)
     }
   }
   for (const tm of perHdr.values()) {
-    const uniq = [...tm.values()].filter(vs => vs.size === 1).map(vs => [...vs][0]!)
+    const uniq = [...tm.values()].filter(vs => vs.size === 1).map(vs => [...vs.keys()][0]!)
     if (tm.size < 2 || new Set(uniq).size < 2) continue
     for (const [t, vs] of tm) {
-      const own = vs.size === 1 ? [...vs] : [...vs].filter(v => !uniq.includes(v))
-      if (own.length === 1) (byTenant.get(t) ?? byTenant.set(t, new Set()).get(t)!).add(own[0]!)
+      const own = [...vs].filter(
+        ([v, n]) => n >= MIN_TENANT_VALUE_REPEATS && (vs.size === 1 || !uniq.includes(v)),
+      )
+      if (own.length === 1) (byTenant.get(t) ?? byTenant.set(t, new Set()).get(t)!).add(own[0]![0])
     }
   }
   const refs = new Map<string, string>()

@@ -62,6 +62,7 @@ import type {
 import { camGuardAnchorPortOf } from '../../discovery/audit/cam-guard-anchor-verifier.ts'
 import { buildPersistedProveArtifact } from '../../verify/coding-prove/prove-artifact.ts'
 import { settleSingleHopProve } from '../../verify/coding-prove/prove-single-hop.ts'
+import { personaPrivilegeLookup } from '../../verify/coding-prove/prove-persona-privilege.ts'
 import {
   bindRecordedEvidence,
   createProveHostKernel,
@@ -601,6 +602,7 @@ export function createSeamKernelPort(
         origin: allowedOrigins[0]!,
         factLog,
         kernel,
+        personaPrivilegeOf: personaPrivilegeLookup(personas),
         isRecorded: id => factLog.getExchange(id) != null,
       },
       input,

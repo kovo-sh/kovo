@@ -127,10 +127,7 @@ test('lattice is total over every kernel oracle reject literal; unknown codes fa
   assert.equal(classifyKernelRejectCode('missing_role_restriction_premise'), 'premise_gap')
   assert.equal(classifyKernelRejectCode('missing_privileged_control'), 'flash_suppliable')
   assert.equal(classifyKernelRejectCode('graph_integrity'), 'integrity')
-  assert.equal(
-    classifyKernelRejectCode('singleton_destructive_unprovable'),
-    'safety_blocked_destructive',
-  )
+  assert.equal(classifyKernelRejectCode('body_destructive_mutation'), 'safety_blocked_destructive')
 })
 
 test('victim_anchor_public_or_shared is refuted unless a same-object anon 401/403 witness is bound', () => {
@@ -486,7 +483,7 @@ test('hard drops: flash-suppliable, glue, integrity, refuted, bare shared anchor
   const rich = { exchanges: [PROBE, ANON_DENIED, VIEWER_403] }
   for (const [code, cls] of [
     ['missing_privileged_control', 'flash_suppliable'],
-    ['trace_compile_failed', 'glue'],
+    ['fact_log_unbound', 'glue'],
     ['transcript_integrity_failed', 'integrity'],
     ['public_operation_veto', 'refuted'],
     ['victim_anchor_public_or_shared', 'refuted'],
@@ -589,7 +586,7 @@ test('safety_blocked_destructive is never admitted on wireSent:false alone', () 
     { source: 'missing_role_guard' as const, operationKey: OP, requiredRoles: ['owner'] },
   ]
   const base = candidate({
-    reasonCode: 'singleton_destructive_unprovable',
+    reasonCode: 'body_destructive_mutation',
     kernelSnapshot: null,
     exchanges: [blocked],
     staticGuards: guard,
