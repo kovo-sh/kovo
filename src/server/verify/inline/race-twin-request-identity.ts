@@ -3,8 +3,11 @@
  *
  * The kernel twin guard (`twinSignature`) binds each arm's principal and `requestJson`, and `sameTarget` binds
  * origin + method + path. This module supplies the rest of the request identity from host custody, so two different
- * operations on one multiplexed path (GraphQL operations, RPC methods, action parameters) never pass as twins:
+ * operations on one multiplexed path (GraphQL operations, RPC methods, header-selected actions, action parameters)
+ * never pass as twins:
  *
+ *   - the decoded protocol operation (`transport` + `opId` from the shared `decodeProtocolRequest` codecs, so an
+ *     operation selected by a header such as `Next-Action` is bound, not just the query / body shape);
  *   - the canonical query (pairs stably sorted by key, duplicate keys and their relative order preserved);
  *   - the request media type (parameters dropped);
  *   - the host-recorded request body, decoded once: JSON, else a url-encoded form, else the raw text (tagged, so no
@@ -22,6 +25,7 @@
  * fresh object, or one shared resource that carries no twin token.
  */
 import { createHash } from 'node:crypto'
+import { decodeProtocolRequest, type ProtocolTransport } from '../../protocol/operation-ir.ts'
 import type { TranscriptStore } from '../../verify-claims.ts'
 
 const FORM_MEDIA_TYPE = 'application/x-www-form-urlencoded'
@@ -52,6 +56,7 @@ export type RaceArmBody =
 
 /** One race arm's request identity, forwarded as the kernel arm's `requestJson`. */
 export interface RaceArmRequestIdentity {
+  readonly operation: { readonly transport: ProtocolTransport; readonly opId: string }
   readonly query: readonly (readonly [string, string])[]
   readonly mediaType: string
   readonly body: RaceArmBody
@@ -86,12 +91,39 @@ export function raceArmRequestIdentity(
   const raw = transcript.requestBody(exchangeId) ?? ''
   if (sha256(raw) !== req.bodySha256) return null
   const abstract = (v: string): string => (freshToken && v === freshToken ? FRESH_STATE : v)
-  const q = req.pathAndQuery.indexOf('?')
-  const query = [...new URLSearchParams(q >= 0 ? req.pathAndQuery.slice(q + 1) : '')]
-    .map(([k, v]) => [k, abstract(v)] as const)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const { path, rawQuery } = splitPathAndQuery(req.pathAndQuery, freshToken)
+  const pairs = [...new URLSearchParams(rawQuery)].map(([k, v]) => [k, abstract(v)] as const)
   const mediaType = requestMediaTypeOf(req.headers)
-  return { query, mediaType, body: decodeBody(raw, mediaType, abstract) }
+  // The operation decodes from the token-abstracted target, so a twin's own token never splits its opId.
+  const { transport, opId } = decodeProtocolRequest({
+    origin: req.origin,
+    method: req.method,
+    path: `${path.join('/') || '/'}?${new URLSearchParams(pairs.map(([k, v]) => [k, v]))}`,
+    headers: req.headers,
+    body: raw,
+  })
+  return {
+    operation: { transport, opId },
+    query: pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    mediaType,
+    body: decodeBody(raw, mediaType, abstract),
+  }
+}
+
+/** Path segments (the twin's own fresh-state token abstracted) and the raw query string of a recorded target. */
+function splitPathAndQuery(
+  pathAndQuery: string,
+  freshToken: string | null,
+): { readonly path: readonly string[]; readonly rawQuery: string } {
+  const q = pathAndQuery.indexOf('?')
+  const path = (q >= 0 ? pathAndQuery.slice(0, q) : pathAndQuery)
+    .split('/')
+    .map(seg =>
+      freshToken && (seg === freshToken || seg === encodeURIComponent(freshToken))
+        ? FRESH_STATE
+        : seg,
+    )
+  return { path, rawQuery: q >= 0 ? pathAndQuery.slice(q + 1) : '' }
 }
 
 /**
@@ -106,13 +138,6 @@ export function raceReadbackTargetIdentity(
   const req = transcript.get(exchangeId)?.request
   const identity = raceArmRequestIdentity(transcript, exchangeId, freshToken)
   if (!req || !identity) return null
-  const q = req.pathAndQuery.indexOf('?')
-  const path = (q >= 0 ? req.pathAndQuery.slice(0, q) : req.pathAndQuery)
-    .split('/')
-    .map(seg =>
-      freshToken && (seg === freshToken || seg === encodeURIComponent(freshToken))
-        ? FRESH_STATE
-        : seg,
-    )
+  const { path } = splitPathAndQuery(req.pathAndQuery, freshToken)
   return JSON.stringify({ origin: req.origin, method: req.method.toUpperCase(), path, ...identity })
 }
