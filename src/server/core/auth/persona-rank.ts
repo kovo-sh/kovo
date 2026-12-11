@@ -3,7 +3,7 @@
  * the untouched kernel's intra-tenant ladder (`kernel/oracles/intra-tenant-rbac-helpers.ts` `ROLE_RANK`): higher number
  * = more privilege, an undeclared / opaque role ranks `-1` and never orders anything. Parity with the kernel table is
  * pinned by `tests/persona-rank-and-guard-anchor-soundness.test.ts` (core cannot import the kernel). Every host role
- * order (persona order, principal topology, the C21 privilege-tier ladder) reads THIS table.
+ * order (persona order, principal topology) reads THIS table.
  *
  * Persona order (`createPersonaRankPort`) is SUBTRACTIVE over declared ranks: a declared rank may only VETO a pair, and
  * only host-recorded behavioral evidence (`LiveRoleDenialLedger` same-tenant denial witnesses) ever promotes one. An
@@ -46,24 +46,6 @@ export function rankRole(role: string | null | undefined): number {
 
 /** True when a declared role ranks strictly above the member tier (a role guard can restrict a member to it). */
 export const isPrivilegedRole = (role: string): boolean => rankRole(role) > MEMBER_RANK
-
-/**
- * Declared-role ladder for the C21 privilege-tier lattice (structurally a discovery `RoleLadder`): canonical roles
- * most privileged first (ties lexical); ranks `<= adminRank` are at or above `admin`.
- */
-export const DECLARED_ROLE_LADDER: {
-  readonly roles: readonly string[]
-  readonly adminRank: number
-} = (() => {
-  const roles = Object.keys(CANONICAL_RANK).sort(
-    (a, b) => CANONICAL_RANK[b]! - CANONICAL_RANK[a]! || a.localeCompare(b),
-  )
-  const admin = CANONICAL_RANK.admin!
-  return Object.freeze({
-    roles: Object.freeze(roles),
-    adminRank: roles.filter(r => CANONICAL_RANK[r]! >= admin).length - 1,
-  })
-})()
 
 /** One host-recorded same-tenant denial witness (`LiveDynamicDenialWitness`): owner 2xx where member was denied. */
 export interface PersonaDenialWitness {
