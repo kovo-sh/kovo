@@ -1047,7 +1047,6 @@
   "tests/seam-protocol-compiler-adts.test.ts": 100,
   "tests/seam-rules-parity.test.ts": 200,
   "tests/seam-wire-parity-ws-multipart.test.ts": 300,
-  "tests/search-repo-budget-propagation.test.ts": 300,
   "tests/secondary-fk-routing-and-monorepo-index.test.ts": 400,
   "tests/security-entry-guards.test.ts": 6900,
   "tests/self-grant-jsonrpc-ws-frame-clean-twin.test.ts": 100,
