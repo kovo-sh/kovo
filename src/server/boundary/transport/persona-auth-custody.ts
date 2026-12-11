@@ -13,14 +13,15 @@
  * - Rotation escrow: a `2xx` persona mutation returning a fresh credential shaped like the persona's live one is
  *   escrowed; on confirmed death each candidate is probed against the liveness template and the first alive one is
  *   adopted atomically (grant persona credential + `PersonaSessionPool.rotate()` for every clone).
- * - Quarantine: the persona's last accepted mutation preceding a confirmed death is quarantined for the run.
+ * - Quarantine / evidence (`persona-death-attribution.ts`): a confirmed death first blames the persona's last exchange
+ *   of ANY method whose response cleared / rewrote its session cookie; only credential-dependent `2xx` proves alive.
  * - Health: an unrecoverable death publishes ONE `broker.persona_auth.degraded` per (persona, generation) on the
  *   run-keyed {@link personaAuthHealthFeed}; a later heal publishes `broker.persona_auth.healed`.
  * - Generation check: an expiry whose request was SENT before the persona's latest heal is stale-generation evidence
  *   (`evidenceInvalid: 'stale_generation'`): it is retried once with the current credential and never confirms death,
  *   promotes a template or quarantines a mutation.
- * - Blame: the newest accepted mutation on the dead persona's origin (any persona, `host.now()` clock) after the dead
- *   persona's last success is quarantined; a death a single-session sibling re-mint explains is never self-brick.
+ * - Blame: else the newest accepted mutation on the dead persona's origin (any persona, `host.now()` clock) after its
+ *   last success is quarantined; a death a single-session sibling re-mint explains is never self-brick.
  */
 import type { PersonaSessionPool } from '../auth/persona-auth-pool.ts'
 import {
@@ -41,6 +42,7 @@ import {
 } from './persona-credential-carrier.ts'
 import { RunKeyedFeed } from './run-keyed-feed.ts'
 import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
+import { PersonaDeathAttribution, type SuspectMutation } from './persona-death-attribution.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
   classifySessionConcurrency,
@@ -249,16 +251,6 @@ export async function runPersonaSessionSentinel(
   return result.ok ? result : null
 }
 
-/** An accepted persona mutation that may have bricked a session (blamed on a later confirmed death). */
-interface SuspectMutation {
-  readonly personaKey: string
-  readonly handle: string
-  readonly method: string
-  readonly template: string
-  /** `host.now()` when the mutation's response was observed. */
-  readonly at: number
-}
-
 /**
  * Run-scoped shared-persona auth custody, keyed by `personaSessionKeeperKey` (`runKey\0` prefix): the persona's
  * known-2xx liveness template, the newest rotation-escrow candidates, the last accepted mutation per persona and per
@@ -269,6 +261,7 @@ export class PersonaAuthCustody {
   readonly bindings = new Map<string, RunPersonaCustodyBinding>()
   /** Differentially attested own principal ids of each shared persona (self-credential rotation shield). */
   readonly selfPrincipals = new PersonaSelfPrincipalLedger()
+  private readonly attribution = new PersonaDeathAttribution()
   private readonly liveness = new Map<string, LivenessTemplate>()
   private readonly escrow = new Map<string, readonly string[]>()
   private readonly suspects = new Map<string, SuspectMutation>()
@@ -320,18 +313,19 @@ export class PersonaAuthCustody {
   ): void {
     const pk = x.personaKey
     const ok = x.status >= 200 && x.status < 300
-    if (ok) this.lastOkSentAt.set(pk, Math.max(this.lastOkSentAt.get(pk) ?? 0, x.startedAt))
+    const evidence = this.attribution.observe(x, response.headers, host)
+    if (evidence) this.lastOkSentAt.set(pk, Math.max(this.lastOkSentAt.get(pk) ?? 0, x.startedAt))
     if (ok) this.notePoolSuccess(x)
     if (ok && x.method.toUpperCase() === 'GET') {
-      if (!this.liveness.has(pk)) this.liveness.set(pk, livenessOf(x))
-      this.noteOkGet(x, host)
+      if (evidence && !this.liveness.has(pk)) this.liveness.set(pk, livenessOf(x))
+      if (evidence) this.noteOkGet(x, host)
       this.selfPrincipals.observe(x, response, host)
     }
     if (ok && this.degraded.has(pk) && this.liveness.get(pk)?.template === x.template)
       this.healed(x, 'liveness_success', null, host)
     if (!x.mutating) {
       const suspect = this.suspects.get(pk)
-      if (ok && suspect && x.startedAt > suspect.at) this.suspects.delete(pk)
+      if (evidence && suspect && x.startedAt > suspect.at) this.suspects.delete(pk)
       return
     }
     if (x.status < 400) {
@@ -585,7 +579,7 @@ export class PersonaAuthCustody {
         t.template !== x.template
       )
         if (!this.demotedLiveness.has(key)) witness = t
-    if (!witness) return true
+    if (!witness) return (this.attribution.noteWitnessMissing(x, liveness, host), true)
     const verdict = await host.probe(witness, null)
     if (verdict === 'dead') return true
     if (verdict === 'alive') this.lastAliveProbeAt.set(pk, host.now())
@@ -740,7 +734,8 @@ export class PersonaAuthCustody {
     const lastOk = this.lastOkSentAt.get(pk) ?? Number.NEGATIVE_INFINITY
     const onOrigin = this.originSuspects.get(`${x.runKey}\0${x.origin}`)
     const cross = onOrigin && onOrigin.personaKey !== pk && onOrigin.at > lastOk ? onOrigin : null
-    const suspect = own && (!cross || own.at >= cross.at) ? own : cross
+    const killer = this.attribution.takeCookieKill(pk, lastOk)
+    const suspect = killer ?? (own && (!cross || own.at >= cross.at) ? own : cross)
     if (!suspect) return
     if (this.suspects.get(suspect.personaKey) === suspect) this.suspects.delete(suspect.personaKey)
     if (onOrigin === suspect) this.originSuspects.delete(`${x.runKey}\0${x.origin}`)
@@ -762,6 +757,7 @@ export class PersonaAuthCustody {
         blamedPersona: suspect.handle,
         method: suspect.method,
         template: suspect.template,
+        cause: killer ? `session_cookie_${killer.effect}` : 'mutation',
       },
     )
   }
@@ -773,6 +769,7 @@ export class PersonaAuthCustody {
   disposeRun(runKey: string): void {
     this.bindings.delete(runKey)
     this.selfPrincipals.disposeRun(runKey)
+    this.attribution.disposeRun(runKey)
     const prefix = `${runKey}\0`
     for (const store of [
       this.liveness,
