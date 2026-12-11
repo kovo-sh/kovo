@@ -45,8 +45,8 @@ import { HostMintedOracle, receiptRuleFor, verifyReceipt } from '../src/server/p
 import type { ReceiptTranscript, ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { Store } from '../src/server/store.ts'
 import { evaluateClaims } from '../src/server/verify-claims.ts'
-import { TranscriptStore } from '../src/server/verify/rpc/verify-rpc.ts'
-import type { VerifyClaim } from '../src/server/verify/rpc/verify-rpc.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
+import type { VerifyClaim } from '../src/server/verify-claims.ts'
 
 // Consolidated from tests/v7-spec-submission.test.ts.
 describe('false-positive evidence capture', () => {

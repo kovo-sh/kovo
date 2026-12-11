@@ -12,15 +12,8 @@
  *     conserving benign control) — rejecting bare single benign captures fail-closed.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import { once } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import test from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { makeLabGrant } from './v4-tier-helpers.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,
@@ -28,11 +21,9 @@ import {
   type HostSignedTranscript,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { DerivedCapabilityVault } from '../src/server/boundary/custody/derived.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
-import { VerifyRpcServer, VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER } from '../src/server/verify/rpc/verify-rpc.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -78,187 +69,6 @@ function verify(receipt: CompositeProofReceipt, entries: HostTranscriptEntry[]) 
     personaRoleLabels: { member_a: 'member (org_alpha)' },
   })
 }
-
-async function rpcPost(
-  socketPath: string,
-  token: string,
-  nonce: string,
-  op: string,
-  args: Record<string, unknown>,
-): Promise<{ ok: boolean; result?: unknown; error?: string }> {
-  const http = await import('node:http')
-  return await new Promise((resolve, reject) => {
-    const payload = JSON.stringify({ op, args })
-    const req = http.request({
-      socketPath,
-      path: '/rpc',
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(payload),
-        [VERIFY_RPC_HEADER]: token,
-        [VERIFY_NONCE_HEADER]: nonce,
-      },
-    }, res => {
-      let body = ''
-      res.on('data', c => { body += c })
-      res.on('end', () => {
-        try { resolve(JSON.parse(body)) } catch (e) { reject(e) }
-      })
-    })
-    req.on('error', reject)
-    req.write(payload)
-    req.end()
-  })
-}
-
-// ============================================================================
-// 2. VerifyRpcServer: Auto-Lift `as`/`persona: "cap:..."` + Fail-Closed Unknown
-// ============================================================================
-
-test('2: VerifyRpcServer auto-lifts sealed cap:* passed via as/persona (http & race), stamps seal metadata headers, and fails closed on unknown/conflicting/out-of-scope cap:*', async () => {
-  const seenAuths: string[] = []
-  const seenCookies: string[] = []
-  const server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname === '/v1/mint-token') {
-      res.setHeader('set-cookie', 'sid=cookie_secret_val_998877; Path=/; HttpOnly')
-      res.end(JSON.stringify({ access_token: 'sealed_bearer_val_112233' }))
-      return
-    }
-    if (url.pathname === '/v1/protected') {
-      const auth = String(req.headers.authorization ?? '')
-      seenAuths.push(auth)
-      if (auth === 'Bearer sealed_bearer_val_112233') {
-        res.end(JSON.stringify({ ok: true, nested: { key: 'nested_secret_445566' } }))
-      } else {
-        res.statusCode = 401
-        res.end(JSON.stringify({ error: 'unauthorized' }))
-      }
-      return
-    }
-    if (url.pathname === '/v1/cookie-protected') {
-      const ck = String(req.headers.cookie ?? '')
-      seenCookies.push(ck)
-      if (ck.includes('sid=cookie_secret_val_998877')) {
-        res.end(JSON.stringify({ ok: true, via: 'cookie' }))
-      } else {
-        res.statusCode = 401
-        res.end(JSON.stringify({ error: 'unauthorized' }))
-      }
-      return
-    }
-    res.statusCode = 404
-    res.end(JSON.stringify({ error: 'not_found' }))
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const port = (server.address() as { port: number }).port
-  const targetOrigin = `http://127.0.0.1:${port}`
-
-  const scratch = mkdtempSync(join(tmpdir(), 'kovo-r9-rpc-'))
-  const vault = new DerivedCapabilityVault({ runId: 'run-r9-rpc-2' })
-  const broker = new RequestBroker({ rejectUnauthorized: false })
-  const personas = new Map([
-    ['member_a', {
-      id: 'member_a', handle: 'member_a', roleLabel: 'member (org_alpha)', tenantRef: 'org_alpha', privilege: 'member' as const,
-      originAllowlist: [targetOrigin], authKind: 'bearer' as const, headerName: null, secret: 'base_member_tok', canaryMarkers: [],
-      session: { headerType: 'bearer' as const, value: 'base_member_tok', adapterUsed: 'static' },
-    }],
-  ])
-  const grant = makeLabGrant(targetOrigin, { tier: 3, personas })
-
-  const rpc = new VerifyRpcServer({
-    broker, grant, runId: 'run-r9-rpc-2', assignmentId: 'asg-r9-2',
-    targetOrigins: [targetOrigin], capabilityVault: vault,
-  })
-  try {
-    const started = await rpc.start()
-    const { socketPath, token, nonce } = started
-
-    // Mint + seal bearer token & cookie
-    const mintRes = await rpcPost(socketPath, token, nonce, 'http.send', {
-      origin: targetOrigin, method: 'POST', path: '/v1/mint-token', as: 'member_a', sessionGroupRole: 'probe',
-    })
-    assert.equal(mintRes.ok, true)
-    const mintId = (mintRes.result as { exchangeId: string }).exchangeId
-
-    const sealBearer = await rpcPost(socketPath, token, nonce, 'capability.seal', {
-      exchangeId: mintId, hopReceiptId: 'login', slot: 'tok', jsonPath: '$.access_token', kind: 'bearer_token', allowedOrigins: [targetOrigin],
-    })
-    assert.equal(sealBearer.ok, true)
-    const bearerHandle = (sealBearer.result as { handle: string }).handle
-
-    const sealCookie = await rpcPost(socketPath, token, nonce, 'capability.seal', {
-      exchangeId: mintId, hopReceiptId: 'login', slot: 'sid', setCookie: 'sid', kind: 'cookie', allowedOrigins: [targetOrigin],
-    })
-    assert.equal(sealCookie.ok, true)
-    const cookieHandle = (sealCookie.result as { handle: string }).handle
-
-    // Auto-lift `as: "cap:..."` into bearer capability injection
-    const viaAs = await rpcPost(socketPath, token, nonce, 'http.send', {
-      origin: targetOrigin, method: 'GET', path: '/v1/protected', as: bearerHandle, sessionGroupRole: 'probe',
-    })
-    assert.equal(viaAs.ok, true, `Expected as: cap:* to auto-lift cleanly, got error: ${viaAs.error}`)
-    const viaAsObj = viaAs.result as { status: number; exchangeId: string; consumedCapabilityId: string }
-    assert.equal(viaAsObj.status, 200)
-    assert.equal(viaAsObj.consumedCapabilityId, bearerHandle)
-
-    // Auto-lift `persona: "cap:..."` into cookie capability injection
-    const viaPersonaCookie = await rpcPost(socketPath, token, nonce, 'http.send', {
-      origin: targetOrigin, method: 'GET', path: '/v1/cookie-protected', persona: cookieHandle, sessionGroupRole: 'probe',
-    })
-    assert.equal(viaPersonaCookie.ok, true, `Expected persona: cap:* cookie to auto-lift, got error: ${viaPersonaCookie.error}`)
-    assert.equal((viaPersonaCookie.result as { status: number }).status, 200)
-
-    // Auto-lift `as: "cap:..."` inside `race` burst
-    const viaRace = await rpcPost(socketPath, token, nonce, 'race', {
-      requests: [
-        { origin: targetOrigin, method: 'GET', path: '/v1/protected', as: bearerHandle },
-        { origin: targetOrigin, method: 'GET', path: '/v1/protected', as: bearerHandle },
-      ],
-    })
-    assert.equal(viaRace.ok, true, `Expected race with as: cap:* to auto-lift, got error: ${viaRace.error}`)
-    const raceResults = (viaRace.result as { results: Array<{ status: number }> }).results
-    assert.equal(raceResults.length, 2)
-    assert.ok(raceResults.every(r => r.status === 200))
-
-    // Seal a nested capability from the `viaAs` response (whose personaHandle is ephemeral `bearerHandle`)
-    const sealNested = await rpcPost(socketPath, token, nonce, 'capability.seal', {
-      exchangeId: viaAsObj.exchangeId, hopReceiptId: 'nested', slot: 'k', jsonPath: '$.nested.key', kind: 'api_token', allowedOrigins: [targetOrigin],
-    })
-    assert.equal(sealNested.ok, true)
-
-    // Fail-closed: unknown `cap:*` handle NOT in vault -> clear diagnostic
-    const unknownCap = await rpcPost(socketPath, token, nonce, 'http.send', {
-      origin: targetOrigin, method: 'GET', path: '/v1/protected', as: 'cap:hop_missing:nope',
-    })
-    assert.equal(unknownCap.ok, false)
-    assert.match(unknownCap.error ?? '', /Unknown capability handle.*seal it first and pass \{ capability: handle \}/)
-
-    // Fail-closed: conflicting `as: capA` + `capability: capB`
-    const conflictingCap = await rpcPost(socketPath, token, nonce, 'http.send', {
-      origin: targetOrigin, method: 'GET', path: '/v1/protected', as: bearerHandle, capability: cookieHandle,
-    })
-    assert.equal(conflictingCap.ok, false)
-    assert.match(conflictingCap.error ?? '', /capability handle/i)
-
-    // Fail-closed: out-of-scope origin still rejected even when auto-lifted
-    const outOfScope = await rpcPost(socketPath, token, nonce, 'http.send', {
-      origin: 'https://disallowed.example.invalid', method: 'GET', path: '/v1/protected', as: bearerHandle,
-    })
-    assert.equal(outOfScope.ok, false)
-
-    // Verify real credentials were sent on the wire (not base persona token)
-    assert.ok(seenAuths.length >= 3 && seenAuths.every(a => a === 'Bearer sealed_bearer_val_112233'))
-    assert.ok(seenCookies.some(c => c.includes('sid=cookie_secret_val_998877')))
-  } finally {
-    await rpc.close()
-    server.closeAllConnections()
-    await new Promise<void>(r => server.close(() => r()))
-    rmSync(scratch, { recursive: true, force: true })
-  }
-})
 
 // ============================================================================
 // 3. Economic Conservation (`balance_minting`): Per-Entity Dedup & Soundness

@@ -711,11 +711,11 @@ test('R3-04 Kernel-change: loosening requires BOTH TP and FP cases, supports Rev
 // 5. Semantic @kernel / @fixes test tag protection
 // ============================================================================
 
-test('R3-04 semantic test tags: 14/14 r4-*.test.ts suites carry @kernel+@fixes and are protected regardless of filename', (t) => {
+test('R3-04 semantic test tags: 13/13 r4-*.test.ts suites carry @kernel+@fixes and are protected regardless of filename', (t) => {
   const r4Files = readdirSync(join(REPO_ROOT, 'tests'))
     .filter(f => f.startsWith('r4-') && f.endsWith('.test.ts'))
     .sort()
-  assert.equal(r4Files.length, 14, `expected 14 r4-*.test.ts suites, found ${r4Files.length}`)
+  assert.equal(r4Files.length, 13, `expected 13 r4-*.test.ts suites, found ${r4Files.length}`)
 
   for (const file of r4Files) {
     const rel = `tests/${file}`

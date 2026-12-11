@@ -288,13 +288,11 @@ test('RpcEnvelope + AsyncAwaitResult are discriminated unions: illegal reply sta
   assert.equal([convergedNoExchange, contradictory].length, 2)
 })
 
-test('wire op map is pinned to real SDK call sites and host dispatchers', () => {
-  // The PTC runtime (host `PtcRpcServer`, worker `ptc_client.ts`, bridge `op: 'ptc'`) is retired; every wire op is a
-  // live `VerifyRpcServer` dispatch sent by the kovo_verify SDK.
-  const sdk = read(SDK_TS), verifyRpc = read(join(REPO_ROOT, 'src/server/verify/rpc/verify-rpc.ts'))
+test('wire op map is pinned to real SDK call sites', () => {
+  // The PTC runtime and the legacy host `VerifyRpcServer` (DEL-LEGACY) are retired; every wire op is still sent by the SDK.
+  const sdk = read(SDK_TS)
   for (const [op, wire] of Object.entries(sharedContract.WORKER_RPC_WIRE_OPS)) {
     assert.ok(sdk.includes(`'${wire}'`), `kovo_verify.ts must send '${wire}' for ${op}`)
-    assert.ok(verifyRpc.includes(`'${wire}'`), `verify-rpc.ts must dispatch '${wire}' for ${op}`)
   }
 })
 

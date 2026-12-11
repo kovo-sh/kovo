@@ -65,14 +65,6 @@ export const VERDICT_TRIPWIRE_ALLOWLIST: readonly VerdictTripwireAllowEntry[] = 
       'Scheduler re-investigation cap bookkeeping (`ReinvestigationVerdict` = allowed/capped counter); decides whether to queue work, never whether a finding is confirmed.',
   },
   {
-    file: 'src/server/verify/script/verify-runner.ts',
-    rule: 'verdict-return-type',
-    context: 'verifyScript',
-    maxHits: 1,
-    justification:
-      'W4-A3 demoted I/O runner (layer `verify`): runs the isolated script attempts and returns the kernel `evaluateScriptReplayVerdict` (`src/server/kernel/receipts/script-replay.ts`) result verbatim; relay, never a producer.',
-  },
-  {
     file: 'src/server/retest-health.ts',
     rule: 'kernel-export-name',
     context: 'assessRetestHealth',

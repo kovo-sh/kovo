@@ -107,12 +107,11 @@ import {
 } from './gen-kernel-manifest.ts'
 
 /**
- * @deprecated Historical R3-05 snapshot of the original kernel set (verify/floor since deleted), kept ONLY as a frozen
+ * @deprecated Historical R3-05 snapshot of the original kernel set (verify/floor, verify/rpc, verify/script since deleted), kept ONLY as a frozen
  * export for legacy assertions. It is NEVER consulted for membership: `scripts/kernel-manifest.json`
  * is the single fail-closed source (W0-B).
  */
 export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = Object.freeze([
-  'src/server/verify/script/agent-script-proof.ts',
   'src/server/causal-proof-compiler.ts',
   'src/server/composite-autodag.ts',
   'src/server/composite-receipt.ts',
@@ -127,9 +126,6 @@ export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = Object.free
   'src/server/v8-oracle-hydrate.ts',
   'src/server/verify-claims.ts',
   'src/server/verify-prove-handlers.ts',
-  'src/server/verify/rpc/verify-rpc.ts',
-  'src/server/verify/script/verify-runner.ts',
-  'src/server/verify/script/verify-support.ts',
 ])
 
 export interface KernelManifestInfo {

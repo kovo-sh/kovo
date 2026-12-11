@@ -4,11 +4,8 @@
  * sentinel mounts on every compose service, and refusal on an origin mismatch.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -21,7 +18,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test, type TestContext } from 'node:test'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { type DockerRunner, LabRunner } from '../src/server/lab-runner.ts'
 import {
   acquireScanFsSentinel,
@@ -33,8 +29,6 @@ import {
 } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import { closeSharedUntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
-import type { HostFsSentinelView } from '../src/server/verify/rpc/verify-rpc-types.ts'
-import { VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const ORIGIN = 'http://127.0.0.1:41873'
@@ -44,7 +38,6 @@ const HANDOFF_MODULE = pathToFileURL(
 const LAB_RUNNER_MODULE = pathToFileURL(
   join(import.meta.dirname, '..', 'src/server/lab-runner.ts'),
 ).href
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
 
 function scratch(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-fsb-wiring-'))
@@ -86,103 +79,6 @@ test('descriptor round-trip: 0600, secret kept out of env + JSON, env entry cons
 
   chmodSync(path, 0o644)
   assert.throws(() => readLabFsSentinelDescriptor(path), /mode 0600/)
-})
-
-test('cross-process hand-off: the scan child resolves the run sentinel for the proof seam', async t => {
-  const work = scratch(t)
-  const mount = mintLabFsSentinel({ baseDir: work })
-  const path = join(mount.hostDir, 'handoff.json')
-  writeLabFsSentinelDescriptor(path, mount, ORIGIN)
-  const child = join(work, 'child.mjs')
-  writeFileSync(
-    child,
-    [
-      `import { createHash } from 'node:crypto'`,
-      `const m = await import(${JSON.stringify(HANDOFF_MODULE)})`,
-      `const lr = await import(${JSON.stringify(LAB_RUNNER_MODULE)})`,
-      `const [origin, baseDir] = process.argv.slice(2)`,
-      `const runner = lr.getSharedLabRunner()`,
-      `const s = m.acquireScanFsSentinel({ bootLab: false, origins: [origin], baseDir, env: process.env, runner })`,
-      `s.attach('run-child-scan')`,
-      // The exact lookup `agent-script-proof` uses when `params.fsSentinel` is absent.
-      `const v = lr.peekSharedLabRunner()?.fsSentinelFor('run-child-scan')`,
-      `const sha = v ? createHash('sha256').update(v.readSecret).digest('hex') : null`,
-      `const envCleared = !(m.LAB_FS_SENTINEL_FILE_ENV in process.env)`,
-      `console.log(JSON.stringify({ sha, readPath: v?.readPath ?? null, envCleared }))`,
-      `s.release()`,
-    ].join('\n'),
-  )
-  const res = spawnSync(
-    process.execPath,
-    ['--disable-warning=ExperimentalWarning', child, ORIGIN, work],
-    {
-      encoding: 'utf8',
-      env: {
-        PATH: process.env.PATH,
-        KOVO_LAB_STATE_DIR: join(work, 'state'),
-        [LAB_FS_SENTINEL_FILE_ENV]: path,
-      },
-      timeout: 20_000,
-    },
-  )
-  assert.equal(res.status, 0, res.stderr.slice(0, 400))
-  const out = JSON.parse(res.stdout.trim().split('\n').at(-1) ?? '{}')
-  assert.deepEqual(out, {
-    sha: sha256(mount.readSecret),
-    readPath: mount.readPath,
-    envCleared: true,
-  })
-  assert.ok(
-    existsSync(mount.hostDir),
-    'an adopted (not minted) sentinel is never removed by the child',
-  )
-
-  // In-process: the adopted view feeds `params.fsSentinel`, so `host.fsSentinel()` is non-null and origin-bound.
-  const runner = new LabRunner({ docker: async () => '', stateDir: join(work, 'state'), env: {} })
-  const scan = acquireScanFsSentinel({
-    bootLab: false,
-    origins: [ORIGIN],
-    baseDir: work,
-    env: { [LAB_FS_SENTINEL_FILE_ENV]: path },
-    runner,
-  })
-  scan.attach('run-proof-seam')
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  emitLabFsSentinelAvailability(
-    (kind, _m, detail) => events.push({ kind, detail }),
-    runner.fsSentinelFor('run-proof-seam'),
-  )
-  assert.deepEqual(events, [
-    { kind: 'lab.fs_sentinel.available', detail: { available: true, writeEntriesAtStart: 0 } },
-  ])
-  const grant: Grant = {
-    canRead: o => o.startsWith(ORIGIN),
-    audit: () => undefined,
-    allowLocalLab: true,
-    tier: 3,
-  }
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant,
-    runId: 'run-proof-seam',
-    assignmentId: 'a-proof-seam',
-    targetOrigins: [ORIGIN],
-    fsSentinel: runner.fsSentinelFor('run-proof-seam'),
-  })
-  const host = (
-    rpc as unknown as { universalProveHost(): { fsSentinel?(): HostFsSentinelView | undefined } }
-  ).universalProveHost()
-  const view = host.fsSentinel?.()
-  assert.equal(view?.origin, ORIGIN)
-  assert.equal(view?.readSecret, mount.readSecret)
-  await runner.stopAll()
-  scan.release()
-  assert.equal(
-    runner.fsSentinelFor('run-proof-seam'),
-    undefined,
-    'stopAll drops the adopted binding',
-  )
-  assert.ok(existsSync(mount.hostDir), 'release leaves an adopted sentinel to its launcher')
 })
 
 function fakeComposeDocker(): {

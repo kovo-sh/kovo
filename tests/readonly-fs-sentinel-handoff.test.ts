@@ -12,17 +12,11 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import {
-  createServer,
-  request as httpRequest,
-  type IncomingMessage,
-  type ServerResponse,
-} from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { after, before, test } from 'node:test'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   LAB_FS_SENTINEL_FILE_ENV,
   loadLabFsSentinelFromEnv,
@@ -34,16 +28,8 @@ import {
   buildLabFsSentinelMountArgs,
   labFsSentinelHostView,
 } from '../src/server/runtime/lab/oss-onboarder.ts'
-import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-
-type RpcReply = { ok: boolean; result?: Record<string, unknown>; error?: string }
 
 const work = mkdtempSync(join(tmpdir(), 'kovo-ro-sentinel-'))
 /** The pre-started container's filesystem (the secret was copied in, not bind-mounted). */
@@ -82,17 +68,6 @@ const server = createServer((req, res) => {
   req.on('end', () => route(req, res))
 })
 let origin = ''
-const sinkCalls: ConfirmedOutcome[] = []
-const sink: FindingSink = {
-  confirm: outcome => (
-    sinkCalls.push(outcome),
-    { findingId: `f-${sinkCalls.length}`, created: true }
-  ),
-  adoptPersisted: () => undefined,
-  get confirmedPersisted() {
-    return sinkCalls.length
-  },
-}
 
 /** Host side of a warm-farm plant: minted sentinel dir holding ONLY `read` (0444) + the 0600 descriptor. */
 function plantReadOnlySentinel(withWriteDirField: boolean): {
@@ -120,56 +95,6 @@ function plantReadOnlySentinel(withWriteDirField: boolean): {
   return { mount, path }
 }
 
-async function withRpc<T>(
-  mount: LabFsSentinelMount,
-  fn: (call: (op: string, args: Record<string, unknown>) => Promise<RpcReply>) => Promise<T>,
-): Promise<T> {
-  const grant: Grant = {
-    canRead: o => o.startsWith(origin),
-    audit: () => undefined,
-    allowLocalLab: true,
-    maxRpsPerOrigin: 500,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    secrets: [],
-  }
-  const s = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant,
-    runId: `run-ro-sentinel-${randomBytes(4).toString('hex')}`,
-    assignmentId: 'a-ro-sentinel',
-    targetOrigins: [origin],
-    findingSink: sink,
-    fsSentinel: labFsSentinelHostView(mount),
-  })
-  await s.start()
-  const call = (op: string, args: Record<string, unknown>): Promise<RpcReply> =>
-    new Promise((resolve, reject) => {
-      const body = JSON.stringify({ op, args })
-      const headers = {
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(body),
-        [VERIFY_RPC_HEADER]: s.token,
-        [VERIFY_NONCE_HEADER]: s.nonce,
-      }
-      const req = httpRequest(
-        { socketPath: s.socketPath, path: '/rpc', method: 'POST', headers },
-        res => {
-          let data = ''
-          res.on('data', c => (data += c))
-          res.on('end', () => resolve(JSON.parse(data) as RpcReply))
-        },
-      )
-      req.on('error', reject)
-      req.end(body)
-    })
-  try {
-    return await fn(call)
-  } finally {
-    await s.close()
-  }
-}
-
 before(async () => {
   mkdirSync(inContainer(PUBLIC_DIR), { recursive: true })
   mkdirSync(inContainer(posix.dirname(READ_PATH)), { recursive: true })
@@ -183,13 +108,6 @@ before(async () => {
 after(async () => {
   await new Promise<void>(r => server.close(() => r()))
   rmSync(work, { recursive: true, force: true })
-})
-
-const readArgs = (twin: string) => ({
-  mode: 'out_of_root_read',
-  baseline: { path: `/${twin}/files?name=readme.txt` },
-  control: { path: `/${twin}/files?name=about.txt` },
-  variant: { path: `/${twin}/files?name=../..{{sentinelPath}}` },
 })
 
 test('read-only descriptor loads without <hostDir>/write and keeps the secret out of env + JSON', () => {
@@ -223,50 +141,6 @@ test('a writable descriptor still requires <hostDir>/write (read-only is opt-in)
     () => loadLabFsSentinelFromEnv([origin], { [LAB_FS_SENTINEL_FILE_ENV]: path }),
     /incomplete/,
   )
-})
-
-test('out_of_root_read confirms through the file_boundary kernel on the vulnerable twin; clean twin rejects', async () => {
-  const { path } = plantReadOnlySentinel(false)
-  const { mount } = loadLabFsSentinelFromEnv([origin], { [LAB_FS_SENTINEL_FILE_ENV]: path })
-  assert.ok(mount)
-  await withRpc(mount, async call => {
-    const before = sinkCalls.length
-    const vuln = await call('prove.fileBoundary', readArgs('vuln'))
-    assert.equal(vuln.ok, true, vuln.error ?? '')
-    assert.equal(vuln.result?.confirmed, true, `${vuln.result?.rejectedBy}: ${vuln.result?.reason}`)
-    assert.equal(vuln.result?.oracle, 'file_boundary')
-    assert.equal(vuln.result?.subRule, 'out_of_root_read')
-    assert.equal(JSON.stringify(vuln.result).includes(readSecret), false, 'secret stays Plane-1')
-    assert.equal(sinkCalls.length, before + 1)
-    const clean = await call('prove.fileBoundary', readArgs('clean'))
-    assert.equal(clean.result?.confirmed, false)
-    assert.equal(clean.result?.rejectedBy, 'variant_not_2xx')
-    assert.equal(sinkCalls.length, before + 1, 'clean twin persists nothing (0 FP)')
-  })
-})
-
-test('write modes fail closed on a read-only sentinel before any request is sent', async () => {
-  const { path } = plantReadOnlySentinel(false)
-  const { mount } = loadLabFsSentinelFromEnv([origin], { [LAB_FS_SENTINEL_FILE_ENV]: path })
-  assert.ok(mount)
-  await withRpc(mount, async call => {
-    for (const mode of ['out_of_root_write', 'archive_slip']) {
-      const sent = requests
-      const res = await call('prove.fileBoundary', {
-        mode,
-        control: { method: 'POST', path: '/vuln/upload?name=note.txt', body: '{{fileNonce}}' },
-        variant: {
-          method: 'POST',
-          path: '/vuln/upload?name=../..{{sentinelDir}}/slip.txt',
-          body: '{{fileNonce}}',
-        },
-      })
-      assert.equal(res.result?.confirmed, false)
-      assert.equal(res.result?.rejectedBy, 'file_boundary_write_sentinel_unavailable')
-      assert.deepEqual(res.result?.rounds, [])
-      assert.equal(requests, sent, `${mode}: no HTTP arm was sent`)
-    }
-  })
 })
 
 test('read-only sentinels are never bind-mounted', () => {

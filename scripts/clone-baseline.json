@@ -41,18 +41,6 @@
       ]
     },
     {
-      "hash": "45dbff1a65c87b6e",
-      "lines": 7,
-      "files": [
-        "src/server/boundary/transport/broker.ts",
-        "src/server/verify/rpc/verify-rpc-request.ts"
-      ],
-      "sampleNames": [
-        "setHeaderCI",
-        "setHeaderCaseInsensitive"
-      ]
-    },
-    {
       "hash": "79f900e861a991bc",
       "lines": 9,
       "files": [

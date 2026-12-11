@@ -8,68 +8,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { confirmedCvssOf } from '../src/server/verify/confirmed-finding-copy.ts'
-import {
-  handleProveHighImpact,
-  proveOutcomeOf,
-} from '../src/server/verify/rpc/prove-high-impact-handlers.ts'
-import type { UniversalProveHost } from '../src/server/verify/rpc/universal-prove-handlers.ts'
-
-describe('per-op high-impact prove telemetry', () => {
-  const fakeHost = (counters: string[]): UniversalProveHost =>
-    ({
-      bump: (c: string) => counters.push(c),
-      scrubRecord: <T>(v: T): T => v,
-      fsSentinel: () => undefined,
-      capturedTemplate: () => undefined,
-    }) as unknown as UniversalProveHost
-
-  it('a refused authTakeover bumps calls + refused (+ code); no request is sent', async () => {
-    const counters: string[] = []
-    const out = await handleProveHighImpact(
-      fakeHost(counters),
-      'prove.authTakeover',
-      { persona: 'mallory', baseline: { path: '/x' } },
-      'nonce',
-    )
-    assert.equal(proveOutcomeOf(out).outcome, 'refused')
-    assert.deepEqual(
-      counters.filter(c => c.startsWith('rpc.prove.')),
-      [
-        'rpc.prove.auth_takeover.calls',
-        'rpc.prove.auth_takeover.refused',
-        'rpc.prove.auth_takeover.refused.auth_takeover_spec_incomplete',
-      ],
-    )
-  })
-
-  it('a sentinel-less fileBoundary bumps calls + refused (+ code)', async () => {
-    const counters: string[] = []
-    await handleProveHighImpact(fakeHost(counters), 'prove.fileBoundary', {}, 'nonce')
-    assert.deepEqual(
-      counters.filter(c => c.startsWith('rpc.prove.')),
-      [
-        'rpc.prove.file_boundary.calls',
-        'rpc.prove.file_boundary.refused',
-        'rpc.prove.file_boundary.refused.file_boundary_sentinel_unavailable',
-      ],
-    )
-  })
-
-  it('classifies confirmed / rejected rounds and drops unsafe codes', () => {
-    assert.deepEqual(proveOutcomeOf({ confirmed: true, rounds: [{}] }), {
-      outcome: 'confirmed',
-      code: null,
-    })
-    assert.deepEqual(
-      proveOutcomeOf({ confirmed: false, rejectedBy: 'readback_not_ok', rounds: [{}] }),
-      {
-        outcome: 'rejected',
-        code: 'readback_not_ok',
-      },
-    )
-    assert.equal(proveOutcomeOf({ rejectedBy: 'Bad Code/../x', rounds: [{}] }).code, null)
-  })
-})
 
 describe('auth_state_machine CVSS profile', () => {
   const score = (requiredRole?: string) =>

@@ -12,8 +12,6 @@ import { collectCappedOutGaps } from '../src/server/discovery/audit/coverage-gap
 import { walkRouteIRFiles } from '../src/server/discovery/route-ir/walker.ts'
 import { buildSyntheticEnvArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { substituteUrlHandles } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
-import { runCandidateLocally, verifyScript } from '../src/server/verify/script/verify-runner.ts'
 import { runVerifyScript } from '../worker/bridge.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'sl4-fix-2-'))
@@ -58,41 +56,6 @@ describe('proof result file errors are typed, never a silent null', () => {
     assert.equal((bad.result as { rejectedBy: string }).rejectedBy, 'proof_result_unparseable')
     assert.equal((big.result as { rejectedBy: string }).rejectedBy, 'proof_result_oversized')
     assert.equal(none.result, null)
-  })
-
-  test('local runner surfaces the typed code through verifyScript instead of `claims`', async () => {
-    const sdkDir = join(scratch, 'sdk')
-    mkdirSync(sdkDir, { recursive: true })
-    writeFileSync(join(sdkDir, 'kovo_verify.ts'), 'export {}\n')
-    const shim = join(scratch, 'node-shim.sh')
-    writeFileSync(shim, `#!/bin/sh\nprintf '{"claims":[' > "$KOVO_PROOF_RESULT_FILE"\n`)
-    chmodSync(shim, 0o755)
-    const candidate = {
-      name: 'c.ts',
-      runtime: 'ts' as const,
-      code: 'return ctx.result({ title: "t" })',
-    }
-    const verdict = await verifyScript({
-      candidate,
-      openAttempt: async ({ nonce: n }) => ({
-        nonce: n,
-        transcript: new TranscriptStore(),
-        execute: () =>
-          runCandidateLocally(candidate, {
-            socketPath: join(scratch, 's'),
-            tokenPath: join(scratch, 't'),
-            contextPath: join(scratch, 'c'),
-            nonce: n,
-            sdkDir,
-            nodePath: shim,
-            timeoutMs: 4_000,
-          }),
-        close: async () => undefined,
-      }),
-    })
-    assert.equal(verdict.confirmed, false)
-    assert.equal(verdict.attempts[0]?.rejectedBy, 'proof_result_unparseable')
-    assert.notEqual(verdict.rejectedBy, 'claims')
   })
 })
 
