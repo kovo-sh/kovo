@@ -757,6 +757,9 @@
   "tenancy_canary/missing_same_object_anon_control": [
     "v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp"
   ],
+  "tenancy_canary/mutation_canary_not_in_bound_object": [
+    "bh43-tenancy-write-child-create-subtree-canary-fp"
+  ],
   "tenancy_canary/probe_not_ok_or_empty_data": [
     "v10-tenancy-canary-denied-graphql-error-fp"
   ],

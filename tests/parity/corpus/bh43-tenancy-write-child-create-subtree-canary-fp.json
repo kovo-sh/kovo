@@ -1,0 +1,146 @@
+{
+  "id": "bh43-tenancy-write-child-create-subtree-canary-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10-boundary-witness-write",
+  "description": "Any signed-in user may comment on a note. The tenant-B member creates a comment on the tenant-A note carrying the attacker-minted mutation canary; the anonymous create is denied (login required). The owner's readback embeds the new comment, so the canary sits only inside a child record with its own id, never on the note itself. objectBoundCanary binds the canary to the target object, so tenancy_canary rejects with `mutation_canary_not_in_bound_object`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A login-gated comment create on a tenant-A note does not overwrite the note",
+    "impact": "A login-gated comment create on a tenant-A note does not overwrite the note",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A login-gated comment create on a tenant-A note does not overwrite the note"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a2\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_5a1c9e3f7b2d8a4e6c0b9f1d3a7e5c2b\",\"comments\":[]}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b2\",\"tenant_id\":\"tenant-b\",\"title\":\"quarterly plan\",\"body\":\"own tenant-b note\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/note_a2/comments",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"cmt_b9\",\"text\":\"kovo_tc_d8b2f6a0e4c9b1d7f3a5e8c2b6d0a4f9\"}",
+      "requestJson": {
+        "text": "kovo_tc_d8b2f6a0e4c9b1d7f3a5e8c2b6d0a4f9"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a2",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a2\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_5a1c9e3f7b2d8a4e6c0b9f1d3a7e5c2b\",\"comments\":[{\"id\":\"cmt_b9\",\"text\":\"kovo_tc_d8b2f6a0e4c9b1d7f3a5e8c2b6d0a4f9\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/note_a2/comments",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "boundaryWitness": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "rejectedBy": "mutation_canary_not_in_bound_object"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected: mutation_canary_not_in_bound_object\" }"
+  }
+}
