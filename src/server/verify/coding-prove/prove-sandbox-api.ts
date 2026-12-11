@@ -16,7 +16,7 @@ import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
-import { installProveBinaryRealm, realmBodyCarrierOf } from './prove-sandbox-binary.ts'
+import { installProveBinaryRealm, realmBodyCarrierOf, realmGuard } from './prove-sandbox-binary.ts'
 import { binaryCarrierBodyOf, type ProveWireBody } from './prove-wire-body.ts'
 import {
   encodeRequestBody,
@@ -675,15 +675,7 @@ function poisonedGlobalError(name: string): ProveSandboxApiMisuseError {
 
 /** Host side of the realm shims: every value it returns is a primitive or a realm value. */
 function realmShimBridge(membrane: ReturnType<typeof createRealmMembrane>) {
-  const guard =
-    <A extends unknown[], R>(fn: (...a: A) => R) =>
-    (...a: A): unknown => {
-      try {
-        return membrane.toRealm(fn(...a))
-      } catch (err) {
-        throw membrane.toRealmError(err)
-      }
-    }
+  const guard = realmGuard(membrane)
   const URL_OF_SHIM = new WeakMap<object, URL>()
   const hostUrlOf = (shim: object): URL => {
     const host = URL_OF_SHIM.get(shim)

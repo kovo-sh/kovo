@@ -236,6 +236,18 @@ function encodingOf(encoding: string): BufferEncoding {
   return encoding
 }
 
+/** Wrap a host bridge function: its result crosses `toRealm`, its throw crosses `toRealmError`. */
+export function realmGuard(membrane: ProveRealmMembrane) {
+  return <A extends unknown[], R>(fn: (...a: A) => R) =>
+    (...a: A): unknown => {
+      try {
+        return membrane.toRealm(fn(...a))
+      } catch (err) {
+        throw membrane.toRealmError(err)
+      }
+    }
+}
+
 /**
  * Compile the binary globals into `sandbox` (after the realm toolkit) and return them for installation. The bridge
  * is the only host surface the realm classes reach; every value it returns crosses `membrane.toRealm`.
@@ -244,15 +256,7 @@ export function installProveBinaryRealm(
   sandbox: Context,
   membrane: ProveRealmMembrane,
 ): Record<string, unknown> {
-  const guard =
-    <A extends unknown[], R>(fn: (...a: A) => R) =>
-    (...a: A): unknown => {
-      try {
-        return membrane.toRealm(fn(...a))
-      } catch (err) {
-        throw membrane.toRealmError(err)
-      }
-    }
+  const guard = realmGuard(membrane)
   const bridge: Record<string, unknown> = {}
   const factory = new Script(REALM_BINARY_SOURCE, {
     filename: 'kovo-sandbox-binary.js',
