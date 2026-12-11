@@ -4,6 +4,8 @@
  *   - `runOutcomeOf`: the run's terminal host event. `v9.option7.failed` (a `SwarmRunFailedError` / Root
  *     `root_failed` / engine throw) is `failed` with its concrete stop reason (the engine's measured stop counter, else
  *     the typed failure settlement, else the error class), never `stop: -` or the `runs.status` column's `complete`;
+ *     its unwrapped `AggregateError` / `cause` codes come from the engine's own `[causes: ...]` head
+ *     (`failureCauseCodesOf`), never a bare `AggregateError` and never the message prose;
  *   - `classifyKovoRunCall`: registry `--help` (zero requests) is never a prove attempt; a piped `--prove` result has
  *     the host's trailing `[pipefail]` note stripped before parsing, and an unparseable body is classified by the
  *     host's `KOVO_RUN_EXIT` taxonomy (refusal / host error / filtered verdict) before `prove_result_unparsed` unless
@@ -18,6 +20,7 @@ import {
   kovoRunHelpOf,
   parseKovoRunArgv,
 } from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { failureCauseCodesOf } from '../../src/server/engine/coding-swarm/run-failure-settlement.ts'
 import type { HostReceiptSettlement } from '../../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import {
   type VerifySettlementSource,
@@ -44,6 +47,8 @@ export type RunOutcome =
       readonly stopReason: unknown
       readonly errorName: unknown
       readonly settlement: unknown
+      /** Unwrapped `Name[:code]` cause tokens of the failure (`[]` when the event carries none). */
+      readonly causes: readonly string[]
       readonly event: HostEventRef
     }
   | { readonly kind: 'missing' }
@@ -64,6 +69,7 @@ export function runOutcomeOf(
       stopReason: d.stopReason ?? settlement ?? d.errorName ?? null,
       errorName: d.errorName ?? null,
       settlement,
+      causes: typeof d.error === 'string' ? failureCauseCodesOf(d.error) : [],
       event: failed,
     }
   }
@@ -82,7 +88,12 @@ export function runOutcomeOf(
 export interface OutcomeFields {
   readonly outcome: RunOutcome['kind']
   /** `v9.option7.failed` error class + typed failure settlement; `null` unless `outcome` is `failed`. */
-  readonly failure: { readonly errorName: string | null; readonly settlement: string | null } | null
+  readonly failure: {
+    readonly errorName: string | null
+    readonly settlement: string | null
+    /** Sanitized unwrapped cause codes; present only when the failure carried any. */
+    readonly causes?: readonly string[]
+  } | null
   readonly stopReason: string | null
   /** `missing` = no terminal host event (aborted / killed). */
   readonly hostSummary: 'present' | 'missing'
@@ -93,10 +104,21 @@ export function outcomeFields(o: RunOutcome, code: (v: unknown) => string | null
     return { outcome: o.kind, failure: null, stopReason: null, hostSummary: 'missing' }
   return {
     outcome: o.kind,
-    failure:
-      o.kind === 'failed' ? { errorName: code(o.errorName), settlement: code(o.settlement) } : null,
+    failure: o.kind === 'failed' ? failureFields(o, code) : null,
     stopReason: code(o.stopReason),
     hostSummary: 'present',
+  }
+}
+
+function failureFields(
+  o: Extract<RunOutcome, { kind: 'failed' }>,
+  code: (v: unknown) => string | null,
+): NonNullable<OutcomeFields['failure']> {
+  const causes = o.causes.map(code).filter((c): c is string => c !== null)
+  return {
+    errorName: code(o.errorName),
+    settlement: code(o.settlement),
+    ...(causes.length > 0 ? { causes } : {}),
   }
 }
 

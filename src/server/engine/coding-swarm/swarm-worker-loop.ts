@@ -15,10 +15,13 @@
  *     proveCalls, live401, live5xx, probesSinceProve, unprovedDiffs, lastReject, ... }` in native units (one shared
  *     `WorkerActivity` tally per child: the same counts its own `[host progress]` line shows).
  *   - A settled child's report `summary` is its actual final text, else an explicit `empty_exit (...)` fact line.
- *   - Isolated outage recovery (edge `C43-E7`): a child whose LLM provider failed in a way the priority pool could not
- *     route around (typed `ProviderFailureError` with a failover status, or a status-less
- *     transport-retryable kind) retires ALONE (`llm.failure.isolated`) and wakes the Root; siblings keep going. Any
- *     other child throw fails the run closed.
+ *   - Isolated child failure (edge `C43-E7`): a child whose LLM provider failed in a way the priority pool could not
+ *     route around (typed `ProviderFailureError` with a failover status, or a status-less transport-retryable kind)
+ *     retires ALONE (`llm.failure.isolated`), and so does a child dying on ANY other unexpected throw (a `TypeError`,
+ *     an `AggregateError` of socket resets, ...: `worker.failed_isolated.unexpected`). Either way its report `summary`
+ *     names every unwrapped cause (`describeFailure`: `AggregateError.errors[]` + `cause` chains) and the Root is woken;
+ *     siblings keep going. Only a non-isolatable typed provider failure (a request-level status, a hard auth / quota
+ *     dead pool: the same provider every session shares) fails the run closed through `failRun`.
  *   - The run's peak live-agent count (the Root + running children) is recorded as `PEAK_CONCURRENCY_COUNTER`.
  *   - `drain()` awaits live children while the run runs; once the run signal is aborted (deadline timer, stop, failure)
  *     the unwind is bounded by the registered physical flush grace (`SWARM_DRAIN_FLUSH_GRACE_MS`): a child still
@@ -61,6 +64,90 @@ export function isolatableOutageStatus(error: unknown): number | null {
   const status = typed ? error.status : undefined
   if (status !== undefined) return isProfileFailoverStatus(status) ? status : null
   return typed && failureKindPolicy(error.kind).retryable ? 0 : null
+}
+
+/** One unwrapped cause of a failure: typed fields, then its verbatim message. */
+export interface FailureCause {
+  readonly name: string
+  readonly code: string | null
+  readonly status: number | null
+  readonly message: string
+}
+
+/** The failures an `AggregateError` bundles (recursively); any other value is its own single leaf. */
+export function aggregateLeaves(err: unknown, seen: Set<unknown> = new Set()): unknown[] {
+  if (seen.has(err)) return []
+  seen.add(err)
+  if (!(err instanceof AggregateError) || err.errors.length === 0) return [err]
+  return err.errors.flatMap(e => aggregateLeaves(e, seen))
+}
+
+function causeOf(e: unknown): FailureCause {
+  if (typeof e !== 'object' || e === null)
+    return { name: typeof e, code: null, status: null, message: String(e) }
+  const f = e as {
+    name?: unknown
+    message?: unknown
+    code?: unknown
+    status?: unknown
+    statusCode?: unknown
+  }
+  const code = typeof f.code === 'string' || typeof f.code === 'number' ? String(f.code) : null
+  const status = [f.status, f.statusCode].find((v): v is number => typeof v === 'number') ?? null
+  const name = typeof f.name === 'string' && f.name.length > 0 ? f.name : 'Error'
+  return { name, code, status, message: typeof f.message === 'string' ? f.message : String(e) }
+}
+
+/**
+ * Every cause of `err`, unwrapped: `AggregateError.errors[]` recursively, then each error's `cause` chain (cycle-safe:
+ * every object is visited once). A bare `AggregateError` with an empty message never erases its children.
+ */
+export function failureCausesOf(err: unknown): FailureCause[] {
+  const seen = new Set<unknown>()
+  const out: FailureCause[] = []
+  const visit = (e: unknown): void => {
+    for (const leaf of aggregateLeaves(e, seen)) {
+      out.push(causeOf(leaf))
+      const cause =
+        typeof leaf === 'object' && leaf !== null ? (leaf as { cause?: unknown }).cause : undefined
+      if (cause !== undefined && !seen.has(cause)) visit(cause)
+    }
+  }
+  visit(err)
+  return out
+}
+
+/** `Name[code] (status N): message` (empty parts omitted). */
+function renderFailureCause(c: FailureCause): string {
+  const code = c.code !== null ? `[${c.code}]` : ''
+  const status = c.status !== null ? ` (status ${c.status})` : ''
+  return `${c.name}${code}${status}${c.message.length > 0 ? `: ${c.message}` : ''}`
+}
+
+/** A failure rendered with every unwrapped cause (an `AggregateError` keeps its own head before its children). */
+export function describeFailure(err: unknown): string {
+  const causes = failureCausesOf(err).map(renderFailureCause).join('; ')
+  return err instanceof AggregateError && err.errors.length > 0
+    ? `${errorSummary(err)} [${causes}]`
+    : causes
+}
+
+/** How a child throw settles: retired alone (outage / unexpected), or the run's shared provider is unusable. */
+type ChildFailureDisposition =
+  | { readonly kind: 'provider_outage'; readonly status: number }
+  | { readonly kind: 'unexpected' }
+  | { readonly kind: 'fatal_provider' }
+
+/** Typed fields only: any non-isolatable typed provider leaf fails the run; every other child throw is isolated. */
+function childFailureDisposition(err: unknown): ChildFailureDisposition {
+  const leaves = aggregateLeaves(err)
+  const provider = leaves.filter(l => l instanceof ProviderFailureError)
+  const statuses = provider.map(isolatableOutageStatus)
+  if (statuses.some(s => s === null)) return { kind: 'fatal_provider' }
+  const status = statuses[0]
+  if (status !== null && status !== undefined && provider.length === leaves.length)
+    return { kind: 'provider_outage', status }
+  return { kind: 'unexpected' }
 }
 
 /** Resolve when `work` settles or `signal` aborts, whichever is first (the abort listener is always removed). */
@@ -173,7 +260,7 @@ export interface SwarmWorkerPoolOptions {
   /** Host scratch root: workspace-less workers keep their private dirs under it. */
   readonly scratchRoot: string
   readonly counter: (name: string, delta?: number) => void
-  /** A non-isolatable worker throw: the engine records it and aborts the run (fail closed). */
+  /** A non-isolatable typed provider failure of a child: the engine records it and aborts the run (fail closed). */
   readonly failRun: (err: unknown) => void
   readonly now: () => number
 }
@@ -392,7 +479,7 @@ export class SwarmWorkerPool {
       w.confirmed = result.confirmed.length
       w.summary = w.activity.exitSummary()
     } catch (err) {
-      w.summary = errorSummary(err)
+      w.summary = describeFailure(err)
       if (o.signal.aborted) {
         // A throw after the run's abort (e.g. an aborted workspace open) is the stop itself, never a run failure.
         w.status = 'aborted'
@@ -400,15 +487,26 @@ export class SwarmWorkerPool {
         return
       }
       o.counter('worker.failed')
-      const outage = isolatableOutageStatus(err)
-      if (outage !== null) {
-        // Retire this worker alone; the Root is woken and siblings keep confirming.
-        w.status = 'failed_isolated'
-        o.counter('llm.failure.isolated')
-        o.counter(`worker.failed_isolated.http_${outage}`)
-      } else {
-        w.status = 'failed'
-        o.failRun(err)
+      const disposition = childFailureDisposition(err)
+      // Retire this worker alone (unless the shared provider is unusable); the Root is woken, siblings keep confirming.
+      switch (disposition.kind) {
+        case 'provider_outage':
+          w.status = 'failed_isolated'
+          o.counter('llm.failure.isolated')
+          o.counter(`worker.failed_isolated.http_${disposition.status}`)
+          break
+        case 'unexpected':
+          w.status = 'failed_isolated'
+          o.counter('worker.failed_isolated.unexpected')
+          if (err instanceof AggregateError)
+            o.counter('worker.failed_isolated.aggregate_causes', failureCausesOf(err).length)
+          break
+        case 'fatal_provider':
+          w.status = 'failed'
+          o.failRun(err)
+          break
+        default:
+          assertNever(disposition, 'ChildFailureDisposition')
       }
     } finally {
       try {
