@@ -232,10 +232,6 @@ function searchRunExchanges(
   })
 }
 
-function readGraphDigest({ store }: ActionContext, data: { runId: string; digestId: string }) {
-  return store().getDigest(data.runId, data.digestId)
-}
-
 function readRunWorkerSession({ store }: ActionContext, data: { runId: string; workerId: string }) {
   return readWorkerSession(store(), data.runId, data.workerId)
 }
@@ -280,7 +276,6 @@ export const runsRpc = Object.freeze({
   readArtifact,
   readExchange,
   searchRunExchanges,
-  readGraphDigest,
   readRunWorkerSession,
   listRunFiles: listRunFilesRpc,
   readRunFileSlice: readRunFileSliceRpc,

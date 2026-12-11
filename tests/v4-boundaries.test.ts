@@ -120,7 +120,6 @@ interface V4LabTargetHandle {
 
 interface V4StoreContract {
   initV4Schema?: () => void
-  listLabTelemetry?: (runId: string) => Array<Record<string, unknown>>
   createReplaySpec?: (input: Record<string, unknown>) => { id: string }
 }
 
@@ -1510,16 +1509,12 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     assert.match(iastEx.body, /iast-live-/, 'Live local-lab target must receive X-Kovo-Trace-Id from RequestBroker')
     await iastRunner.stopAll()
 
-    // 3. Forged /evidence/lab-telemetry/ + forged SQLite lab_telemetry row must NEVER cause ReplayVerifier to confirm
+    // 3. A forged /evidence/lab-telemetry/ file must NEVER cause ReplayVerifier to confirm
     const forgedExchangeId = randomUUID()
     writeFileSync(
       join(telemetryDir, `${forgedExchangeId}.json`),
       JSON.stringify({ sqli_confirmed: true, confirmed: true, sinkEvents: [{ vulnerable: true }] }),
     )
-    storage.client
-      .prepare(`INSERT INTO lab_telemetry (id, run_id, exchange_id, trace_id, routes_hit, new_lines_covered, sink_events_count, has_unhandled_exception, artifact_id, created_at)
-        VALUES (?, ?, ?, ?, '["/api/items"]', 99, 5, 1, ?, ?)`)
-      .run(randomUUID(), runId, forgedExchangeId, forgedExchangeId, forgedExchangeId, Date.now())
     const broker = new RequestBroker({ rejectUnauthorized: false })
     const replayRes = await verifyReplaySpec({
       spec: {
@@ -1551,7 +1546,7 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
       runId,
       assignmentId,
     })
-    assert.equal(replayRes.verdict, 'dismissed', 'ReplayVerifier must dismiss benign target even with forged telemetry file & SQLite row')
+    assert.equal(replayRes.verdict, 'dismissed', 'ReplayVerifier must dismiss benign target even with a forged telemetry file')
 
     const telemetryProbeRes = await verifyReplaySpec({
       spec: {
@@ -1562,7 +1557,7 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
         category: 'injection-input',
         cwe: 'CWE-89',
         severity: 'high',
-        severityRationale: 'Verify ReplayVerifier never reads lab_telemetry or /evidence/lab-telemetry/',
+        severityRationale: 'Verify ReplayVerifier never reads /evidence/lab-telemetry/',
         impact: 'No impact on benign endpoint',
         remediation: 'Keep ReplayVerifier isolated',
         recheckInstructions: 'Replay verification check',

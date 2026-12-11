@@ -204,17 +204,6 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
         .set({ tainted: true })
         .where(and(eq(tables.facts.runId, run.id), inArray(tables.facts.id, taintedFactIds)))
         .run()
-      // Deactivate any digest covering a tainted fact
-      const taintedSet = new Set(taintedFactIds)
-      for (const digest of this.listDigests(run.id, true)) {
-        if (digest.coveredFactIds.some(fid => taintedSet.has(fid))) {
-          this.session.db
-            .update(tables.graphDigests)
-            .set({ active: false })
-            .where(eq(tables.graphDigests.id, digest.id))
-            .run()
-        }
-      }
     }
 
     if (taintedStepIds.length) {

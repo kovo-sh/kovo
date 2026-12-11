@@ -26,8 +26,7 @@ const CRITICAL_RUNTIME_ASSETS: ReadonlyArray<{ rel: string; kind: 'file' | 'dir'
   { rel: 'src/server/parser-worker-entry.ts', kind: 'file' },
   { rel: 'src/server/runtime/sandbox/untrusted-compute-pool.ts', kind: 'file' },
   { rel: 'src/server/discovery/providers/phase0/untrusted-task-worker-entry.ts', kind: 'file' },
-  { rel: 'worker/kovo_verify', kind: 'dir' },
-  { rel: 'worker/kovo_verify/kovo_verify.ts', kind: 'file' },
+  { rel: 'worker/protocol.ts', kind: 'file' },
 ]
 
 function withoutAppRootEnv<T>(fn: () => T): T {
@@ -70,12 +69,12 @@ describe('resolveAppAsset from a simulated Vite bundle chunk', () => {
     const fakeRoot = mkdtempSync(join(tmpdir(), 'kovo-app-root-marker-'))
     t.after(() => rmSync(fakeRoot, { recursive: true, force: true }))
     mkdirSync(join(fakeRoot, 'src', 'server'), { recursive: true })
-    mkdirSync(join(fakeRoot, 'worker', 'kovo_verify'), { recursive: true })
+    mkdirSync(join(fakeRoot, 'worker'), { recursive: true })
     mkdirSync(join(fakeRoot, 'build', 'server', 'assets'), { recursive: true })
     const chunk = pathToFileURL(join(fakeRoot, 'build/server/assets/chunk-zzz.js')).href
     withoutAppRootEnv(() => {
       assert.equal(resolveAppRoot(chunk), fakeRoot)
-      assert.equal(resolveAppAsset('worker/kovo_verify', chunk), join(fakeRoot, 'worker/kovo_verify'))
+      assert.equal(resolveAppAsset('worker/protocol.ts', chunk), join(fakeRoot, 'worker/protocol.ts'))
     })
   })
 })
@@ -86,7 +85,7 @@ describe('KOVO_APP_ROOT override', () => {
     t.after(() => rmSync(override, { recursive: true, force: true }))
     await withEnv({ KOVO_APP_ROOT: override }, () => {
       assert.equal(resolveAppRoot(bundleChunkUrl), override)
-      assert.equal(resolveAppAsset('worker/kovo_verify', bundleChunkUrl), join(override, 'worker/kovo_verify'))
+      assert.equal(resolveAppAsset('worker/protocol.ts', bundleChunkUrl), join(override, 'worker/protocol.ts'))
     })
   })
 

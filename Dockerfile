@@ -93,10 +93,8 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/scripts ./scripts
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/drizzle ./drizzle
-COPY --from=builder /app/worker/kovo_verify ./worker/kovo_verify
-# Runtime assets resolved via src/server/runtime/app-paths.ts (KOVO_APP_ROOT): the worker wire-contract
-# modules kovo_verify and the host worker backend reference.
-COPY --from=builder /app/worker/rpc-contract.ts ./worker/rpc-contract.ts
+# Runtime asset resolved via src/server/runtime/app-paths.ts (KOVO_APP_ROOT): the worker wire protocol the
+# host worker backend references.
 COPY --from=builder /app/worker/protocol.ts ./worker/protocol.ts
 COPY --from=builder /app/LICENSE ./LICENSE
 

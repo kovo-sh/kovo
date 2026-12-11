@@ -546,11 +546,21 @@ describe('Operation IR + Next-Action codec (GQL-01, WD-03, WD-17, NF-11, NF-12, 
       }).transport,
       'next-action',
     )
+    // A non-canonical claimed id keeps its own operation (never aliases other actions on the URL as REST).
     assert.equal(
       decodeProtocolRequest({
         method: 'POST',
         path: '/s',
         headers: { 'Next-Action': 'act_get_invoice' },
+        body: '[]',
+      }).transport,
+      'next-action',
+    )
+    assert.equal(
+      decodeProtocolRequest({
+        method: 'POST',
+        path: '/s',
+        headers: { 'Next-Action': HEX_A },
         body: '[]',
       }).transport,
       'next-action',

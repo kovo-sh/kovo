@@ -166,7 +166,6 @@ export interface V4StoreContract {
     injectedParam: string
     injectedPersona?: string | null
   }): { id: string }
-  listLabTelemetry(runId: string): Array<Record<string, unknown>>
   insertBenchmarkRun(input: {
     suite: string
     gitSha: string

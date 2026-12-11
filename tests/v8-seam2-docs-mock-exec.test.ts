@@ -4,11 +4,9 @@
  * Runs in < 5 seconds with zero live LLM calls, zero Docker, and 100% generic fixtures:
  *
  * Part A — Executable Prompt & Skill TS Contract Check:
- *   A.1 Exact 2-way parity of `DerivedSecretKind` across `worker/kovo_verify/kovo_verify.ts` and
- *       `src/server/derived-custody.ts`.
- *   A.2 Every `ctx.*` member and `sealCapability` `kind` referenced in `src/server/agent-prompts.ts`
- *       exists on `VerifyContext` and host custody enums. (The `multihop-chains.md` doc arm and its
- *       TS-fence compile check (old A.3) were retired with `src/skills/`, c17-p3.)
+ *   A.2 Every `sealCapability` `kind` referenced in `src/server/agent-prompts.ts` exists in the host
+ *       `DerivedSecretKind` custody enum. (A.1 SDK enum parity was retired with `worker/kovo_verify`; the
+ *       `multihop-chains.md` doc arm and its TS-fence compile check (old A.3) were retired with `src/skills/`, c17-p3.)
  *
  * Part B — SQLite WAL Store Concurrency Chaos:
  *   B.1 12 concurrent async worker tasks writing events, facts, artifacts, capabilities, and
@@ -37,7 +35,6 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const SDK_TS_PATH = join(REPO_ROOT, 'worker/kovo_verify/kovo_verify.ts')
 const DERIVED_CUSTODY_PATH = join(REPO_ROOT, resolveCanonicalPath('src/server/derived-custody.ts', loadRepoMoveLedger(REPO_ROOT)))
 const AGENT_PROMPTS_PATH = join(REPO_ROOT, resolveCanonicalPath('src/server/agent-prompts.ts', loadRepoMoveLedger(REPO_ROOT)))
 
@@ -47,50 +44,6 @@ const AGENT_PROMPTS_PATH = join(REPO_ROOT, resolveCanonicalPath('src/server/agen
 
 function parseTsFile(filePath: string): ts.SourceFile {
   return ts.createSourceFile(filePath, readFileSync(filePath, 'utf8'), ts.ScriptTarget.ES2024, true)
-}
-
-function extractVerifyContextMembers(sdkSource: ts.SourceFile): Set<string> {
-  const members = new Set<string>()
-  const visit = (node: ts.Node) => {
-    if (ts.isClassDeclaration(node) && node.name?.text === 'VerifyContext') {
-      for (const member of node.members) {
-        if (!ts.isMethodDeclaration(member) && !ts.isPropertyDeclaration(member)) continue
-        const isPrivate = member.modifiers?.some(m => m.kind === ts.SyntaxKind.PrivateKeyword)
-        if (isPrivate) continue
-        if (member.name && ts.isIdentifier(member.name)) {
-          members.add(member.name.text)
-        }
-      }
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sdkSource)
-  return members
-}
-
-function extractInterfaceUnionKinds(source: ts.SourceFile, ifaceName: string, propName: string): string[] {
-  const kinds: string[] = []
-  const visit = (node: ts.Node) => {
-    if (ts.isInterfaceDeclaration(node) && node.name.text === ifaceName) {
-      for (const member of node.members) {
-        if (
-          ts.isPropertySignature(member)
-          && member.name
-          && ts.isIdentifier(member.name)
-          && member.name.text === propName
-          && member.type
-          && ts.isUnionTypeNode(member.type)
-        ) {
-          for (const item of member.type.types) {
-            if (ts.isLiteralTypeNode(item) && ts.isStringLiteral(item.literal)) kinds.push(item.literal.text)
-          }
-        }
-      }
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(source)
-  return kinds.sort()
 }
 
 function extractTypeAliasUnion(source: ts.SourceFile, aliasName: string): string[] {
@@ -105,18 +58,6 @@ function extractTypeAliasUnion(source: ts.SourceFile, aliasName: string): string
   }
   visit(source)
   return values.sort()
-}
-
-function extractCtxReferences(text: string): string[] {
-  const refs = new Set<string>()
-  for (const match of text.matchAll(/\bctx\.([A-Za-z_][A-Za-z0-9_]*)\b/g)) {
-    const member = match[1]!
-    const after = text.slice((match.index ?? 0) + match[0].length, (match.index ?? 0) + match[0].length + 2)
-    // Skip wildcard placeholders like `ctx.prove_*` in prose guidance.
-    if (member.endsWith('_') && after.startsWith('*')) continue
-    refs.add(member)
-  }
-  return [...refs].sort()
 }
 
 function extractSealKindLiterals(text: string): string[] {
@@ -135,25 +76,10 @@ function extractSealKindLiterals(text: string): string[] {
 // Part A — Executable Prompt & Skill TS Contract Check
 // ============================================================================
 
-test('Part A.1: DerivedSecretKind enum stays in exact 2-way parity across SDK and derived-custody.ts', () => {
-  const sdkKinds = extractInterfaceUnionKinds(parseTsFile(SDK_TS_PATH), 'SealCapabilityInput', 'kind')
-  const custodyKinds = extractTypeAliasUnion(parseTsFile(DERIVED_CUSTODY_PATH), 'DerivedSecretKind')
-
-  assert.ok(sdkKinds.length >= 8, `Expected >= 8 DerivedSecretKind entries, got ${sdkKinds.length}`)
-  assert.deepEqual(sdkKinds, custodyKinds, 'SealCapabilityInput.kind in kovo_verify.ts must match DerivedSecretKind in derived-custody.ts')
-})
-
-test('Part A.2: Every documented ctx.* method and sealCapability kind in agent-prompts.ts exists on VerifyContext and host enums', () => {
-  const verifyContextMembers = extractVerifyContextMembers(parseTsFile(SDK_TS_PATH))
+test('Part A.2: Every documented sealCapability kind in agent-prompts.ts exists in DerivedSecretKind', () => {
   const validKinds = new Set(extractTypeAliasUnion(parseTsFile(DERIVED_CUSTODY_PATH), 'DerivedSecretKind'))
 
   const promptsText = readFileSync(AGENT_PROMPTS_PATH, 'utf8')
-
-  // Ref-count floors retired with multihop-chains.md (c17-p3); agent-prompts.ts is still swept for drift.
-  const promptsCtxRefs = extractCtxReferences(promptsText)
-  for (const member of promptsCtxRefs) {
-    assert.ok(verifyContextMembers.has(member), `agent-prompts.ts references ctx.${member} which is missing on VerifyContext`)
-  }
 
   const documentedKinds = new Set(extractSealKindLiterals(promptsText))
   for (const kind of documentedKinds) {

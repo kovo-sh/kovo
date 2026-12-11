@@ -1,3 +1,4 @@
+import { NEXT_ACTION_ID_RE } from '../core/http/next-flight.ts'
 
 /** Live Next.js App Router Server Action extracted during Phase-0 client-bundle analysis. */
 export interface RuntimeServerAction {
@@ -8,11 +9,9 @@ export interface RuntimeServerAction {
   readonly pageRoute?: string
 }
 
-const HEX_ACTION_ID_RE = /^[0-9a-f]{40,42}$/i
-
 /** True when `raw` is a live 40- or 42-hex Next.js Server Action hash (never a JS export name). */
 export function isHexActionId(raw: string | undefined): boolean {
-  return typeof raw === 'string' && HEX_ACTION_ID_RE.test(raw.trim())
+  return typeof raw === 'string' && NEXT_ACTION_ID_RE.test(raw.trim())
 }
 
 /** Read Phase-0 `next_server_actions` note facts persisted by `NextServerActionLedger.flush` from storage. */

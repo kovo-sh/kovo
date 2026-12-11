@@ -1,6 +1,6 @@
 // Surface → Endpoints: the discovered route inventory (normalised templates,
-// parameters, guards, risk / coverage), producer → consumer API dependencies
-// and runtime traces. Virtualized with VList, sticky column header, and grouping.
+// parameters, guards, risk / coverage), producer → consumer API dependencies.
+// Virtualized with VList, sticky column header, and grouping.
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { Dropdown, FilterBox, matchQ, VList } from '../controls.tsx'
@@ -83,7 +83,6 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
   const endpoints = detail.endpoints ?? []
   const params = detail.endpointParams ?? []
   const deps = detail.apiDependencies ?? []
-  const traces = detail.labTelemetry ?? []
   const [q, setQ] = useViewState('surface.ep.q', '')
   const [method, setMethod] = useViewState('surface.ep.method', '')
   const [source, setSource] = useViewState('surface.ep.source', '')
@@ -156,7 +155,6 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
       <span className="min-w-0 truncate whitespace-nowrap text-[12px] tabular-nums text-fg-subtle">
         <b className="font-medium text-fg">{fmtN(endpoints.length)}</b> endpoints · {fmtN(params.length)} params
         {deps.length > 0 ? ` · ${fmtN(deps.length)} links` : ''}
-        {traces.length > 0 ? ` · ${fmtN(traces.length)} runtime traces` : ''}
         {' · '}{covered}/{endpoints.length} covered
       </span>
       <span className="min-w-2 flex-1" />

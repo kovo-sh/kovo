@@ -318,6 +318,23 @@ const RUN_ALLOW_WEB_SEARCH_MIGRATION: MigrationStep = {
 }
 
 /**
+ * Migration v14: drop the four always-empty artifact tables whose only writers were deleted
+ * (bl-w5-3). Historical v1-v5 DDL still creates them; this forward step retires them.
+ */
+const DROP_DEAD_ARTIFACT_TABLES_MIGRATION: MigrationStep = {
+  version: 14,
+  name: 'v14_drop_dead_artifact_tables',
+  up(ctx) {
+    ctx.client.exec(`
+      DROP TABLE IF EXISTS sast_runs;
+      DROP TABLE IF EXISTS surface_probes;
+      DROP TABLE IF EXISTS graph_digests;
+      DROP TABLE IF EXISTS lab_telemetry;
+    `)
+  },
+}
+
+/**
  * Additive, idempotent tables / columns / triggers (`IF NOT EXISTS`) that every store open re-applies after the ordered
  * steps, so data dirs already stamped at the current `user_version` gain them without a version bump.
  */
@@ -345,5 +362,6 @@ export function buildStoreMigrations(hooks: StoreMigrationHooks): readonly Migra
     BOUNDED_APPROVAL_LEASES_MIGRATION,
     TYPED_PERSONA_IDENTITY_MIGRATION,
     RUN_ALLOW_WEB_SEARCH_MIGRATION,
+    DROP_DEAD_ARTIFACT_TABLES_MIGRATION,
   ]
 }

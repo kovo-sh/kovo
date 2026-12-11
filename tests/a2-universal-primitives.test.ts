@@ -13,9 +13,6 @@
  *  5. Track A1 follow-ups: (b) no default `fresh_clean_replay` stamp on parse-failed verdicts, (c) `mac_address` is not a signature carrier.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import test from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
 import { UNIVERSAL_EVIDENCE_PRIMITIVES as RE_EXPORTED_PRIMITIVES } from '../src/server/composite-receipt.ts'
@@ -34,8 +31,6 @@ import {
 import { evaluateSignatureProvenanceGuard, hasSignatureCarrier, isSignatureCarrierKey } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 import { evaluateOwnOrgTerminalGuard, hydrateBalanceMintingOperands } from '../src/server/own-org-terminal-guard.ts'
-import * as sdk from '../worker/kovo_verify/kovo_verify.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SIG = 'host-sig-0123456789abcdef'
@@ -78,19 +73,7 @@ test('resolveUniversalPrimitive maps every legacy family, sub-mode, equation, ca
   for (const odd of ['', 'totally_novel_policy_class', 'constructor', '__proto__', 'toString']) assert.equal(resolveUniversalPrimitive(odd), 'causal_dag', odd)
 })
 
-test('SDK resolveUniversalPrimitive mirror agrees with the host resolver; decisions carry their primitive', () => {
-  assert.deepEqual([...sdk.UNIVERSAL_EVIDENCE_PRIMITIVES], [...UNIVERSAL_EVIDENCE_PRIMITIVES])
-  // The SDK resolves only structured oracle schema ids (primitive / family / mode / equation); it agrees with the host on
-  // every one of them and leaves free-text vuln classes to the authoritative host resolver.
-  const schemaIds = [...UNIVERSAL_EVIDENCE_PRIMITIVES, 'dual_tenant_abac', 'temporal_revocation', 'cryptographic_scope_replay',
-    'economic_conservation', 'parser_cache_differential', 'cross_surface_pivot', 'cross_org_transfer', 'batch_partial_authz',
-    'dual_org_cache_bleed', 'cache_primed', 'parser_differential', 'over_refund', 'balance_minting', 'underpaid_fulfillment',
-    'ineligible_discount', 'quantity_conservation', 'webhook_forgery', 'mass_assignment']
-  for (const label of schemaIds) assert.equal(sdk.resolveUniversalPrimitive(label), resolveUniversalPrimitive(label), label)
-  for (const label of ['bola', 'ssrf', 'race_condition', 'totally_novel_policy_class', '', '__proto__']) {
-    const isUnknown = (e: Error) => e.name === 'KovoSdkPreflightError' && /unknown_primitive/.test(e.message)
-    assert.throws(() => sdk.resolveUniversalPrimitive(label), isUnknown, label)
-  }
+test('V8 oracle family decisions carry their resolved universal primitive', () => {
   assert.equal(evaluateV8OracleFamily('economic_conservation', { equation: 'over_refund' } as never).primitive, 'state_delta_and_conservation')
   assert.equal(evaluateV8OracleFamily('dual_tenant_abac', { mode: 'dual_org_cache_bleed', actor: { actorId: 'a', rolesByTenant: {} } } as never).primitive, 'wire_framing_and_cache_differential')
   assert.equal(evaluateV8OracleFamily('cross_surface_pivot', { hops: [] } as never).primitive, 'causal_dag')
@@ -297,39 +280,6 @@ test('own-scope guard: own-tenant collection listings fail closed unless a chain
   assert.match(evaluateOwnScopeTerminalGuard({ ...params, terminalCtrl: deniedCtrl }) ?? '', /collection GET listing/, 'a denial without a verified chain edge proves nothing')
   const sensitive = { ...listing, step: { ...listing.step, json: { members: [{ id: 'u1', apiToken: 'tok_member_secret_1' }] } } }
   assert.equal(evaluateOwnScopeTerminalGuard({ ...params, termEx: sensitive }), null, 'sensitive keys inside array items are protected data, not a directory')
-})
-
-/* ── 4. SDK universal helpers (no positional hop guessing) ─────────────────── */
-
-test('SDK: explicit primitive helpers name slots by role; synthOracleInput and positional hop guessing are gone', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'a2-sdk-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  writeFileSync(join(dir, 'context.json'), JSON.stringify({ nonce: 'nonce-a2', runId: 'run-a2', targetOrigins: ['https://api.example.test'], sdkVersion: sdk.KOVO_VERIFY_SDK_VERSION }))
-  writeFileSync(join(dir, 'token'), 'test-rpc-token')
-  using _env = withEnv({ KOVO_RPC_CONTEXT_FILE: join(dir, 'context.json'), KOVO_RPC_TOKEN_FILE: join(dir, 'token') })
-  assert.equal('synthOracleInput' in sdk.ChainBuilder.prototype, false)
-
-  const ch = new sdk.VerifyContext().chain('a2-crypto-extra-login-hop', 'cryptographic_scope_replay')
-  ch.control('ex-tampered')
-  ch.recordHop({ hopId: 'login', target: 'POST /api/session', exchangeIds: ['ex-login'], claimedDelta: 'Extra login hop shifts positions.' })
-  ch.recordHop({ hopId: 'issue', target: 'POST /api/issue', exchangeIds: ['ex-issue'], claimedDelta: 'Issued signed token.' })
-  ch.recordHop({ hopId: 'replay', target: 'GET /api/replay', exchangeIds: ['ex-replay'], claimedDelta: 'Replayed across scope.' })
-  assert.equal(ch.build({ oracleFamily: 'cryptographic_scope_replay' }).terminalImpact.oracleInput, undefined, 'never wires hops[0] (the login) as the issuance')
-  const spec = sdk.accessDifferential({ control: 'ex-tampered', issuance: { exchangeId: 'ex-issue' }, variant: 'ex-replay' })
-  assert.equal(spec.primitive, 'access_differential')
-  const built = ch.build({ ...spec })
-  assert.equal(built.terminalImpact.oracleFamily, 'cryptographic_scope_replay')
-  assert.deepEqual(built.terminalImpact.oracleInput, { tamperedSignatureControlExchangeId: 'ex-tampered', sourceValidIssuanceExchangeId: 'ex-issue', replayedAcceptanceExchangeId: 'ex-replay' })
-
-  assert.deepEqual(sdk.stateDeltaAndConservation({ baseline: 'b', final: 'f', actions: ['a1', { exchangeId: 'a2' }], quantitySelector: '$.seatsUsed', controlBaseline: 'cb', controlFinal: 'cf' }), {
-    primitive: 'state_delta_and_conservation', oracleFamily: 'economic_conservation',
-    oracleInput: { equation: 'quantity_conservation', baselineReadbackExchangeId: 'b', finalReadbackExchangeId: 'f', actionExchangeIds: ['a1', 'a2'], quantitySelector: '$.seatsUsed', controlBaselineReadbackExchangeId: 'cb', controlFinalReadbackExchangeId: 'cf' },
-  })
-  assert.deepEqual(sdk.wireFramingAndCacheDifferential({ control: 'c', prime: 'p', variant: 'v' }).oracleInput, { mode: 'cache_primed', cleanControlExchangeId: 'c', victimOrPrimeRequestExchangeId: 'p', attackerProbeExchangeId: 'v' })
-  assert.deepEqual(sdk.accessDifferential({ control: 'c', variant: 'v', foreignRecordId: 'f-2', ownRecordId: 'o-1', requestedIds: ['o-1', 'f-2'] }).oracleInput, { mode: 'batch_partial_authz', singleForeignControlDeniedExchangeId: 'c', batchRequestExchangeId: 'v', ownRecordId: 'o-1', foreignRecordId: 'f-2', requestedIds: ['o-1', 'f-2'] })
-  assert.deepEqual(sdk.primitives.oob_and_execution_witness(), { primitive: 'oob_and_execution_witness', oracleInput: {} })
-  assert.equal(sdk.primitives.resolveUniversalPrimitive('dual_tenant_abac'), 'access_differential')
-  assert.throws(() => sdk.primitives.resolveUniversalPrimitive('bola'), /unknown_primitive/, 'free-text vuln classes are host-resolved, never SDK-guessed')
 })
 
 /* ── 5. Track A1 follow-ups ───────────────────────────────────────────────── */
