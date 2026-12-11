@@ -96,6 +96,28 @@ describe('SE-53-12 clean_twin_negative_control pin: typed errors[] on an unautho
   })
 })
 
+describe('R3-05 review pin: victim data only in a reply frame for an unopened operation id', () => {
+  const REVIEW_PIN_ID = 'c53-k5-review-graphql-ws-foreign-id-frame-fp'
+  const review = JSON.parse(
+    readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${REVIEW_PIN_ID}.json`), 'utf8'),
+  ) as Pin
+
+  test('the review pin is a rejecting FP case covering the GraphQL-WS codec', () => {
+    assert.deepEqual([review.side, review.expected.confirmed], ['fp', false])
+    assert.ok(review.covers.files.includes('src/server/protocol/codecs/graphql-ws.ts'))
+    assert.ok(review.covers.files.includes('src/server/protocol/operation-ir.ts'))
+  })
+
+  test('the probe decodes as error with its data visible, never ok', () => {
+    const ex = review.exchanges.find(e => e.id === 'hop2_prb')!
+    const req = decodeProtocolRequest(reqOf(ex))
+    assert.deepEqual(req.graphqlWs, { subprotocol: 'graphql-transport-ws', operationIds: ['3'] })
+    const res = decodeProtocolResponse(req, resOf(ex))
+    // The generic WS path (no GraphQL-WS facts) ignores operation ids and decodes this direction `ok`.
+    assert.deepEqual([res.outcome, res.hasSubstantiveData], ['error', true])
+  })
+})
+
 describe('GraphQL-WS request decode: strict subprotocol grammar', () => {
   test('subscriptions-transport-ws `start` decodes with its subprotocol', () => {
     const d = decodeProtocolRequest(wsReq(opFrame('start', 'q7')))
