@@ -11,7 +11,10 @@
  *   - `repo-tree.md` (+ `repo-files.txt` when the live seam seeded it): the `$0` repo topology digest
  *     (`discovery/repo-topology.ts`) the surface port serves; published into the plane when absent;
  *   - `probe-coverage.jsonl`: deduplicated `(method, pathTemplate, persona, statusBucket)` lines appended after every
- *     worker's `kovo-run` explore round (`appendProbeCoverage`), bounded by `PROBE_COVERAGE_PLANE_MAX_BYTES`.
+ *     worker's `kovo-run` explore round (`appendProbeCoverage`), bounded by `PROBE_COVERAGE_PLANE_MAX_BYTES`;
+ *   - `shared-facts.jsonl`: the durable mirror of every `kovo-board fact` (`SharedFactMirror`): one `{seq, workerId,
+ *     text}` line per board fact (already exact-deduplicated and entry-bounded by the board), full `redact()` applied
+ *     to the text before the write so no secret shape reaches durable disk.
  *
  * Inline renders are bounded by physical byte shares only (head-first, omissions counted and pointed at the full doc).
  */
@@ -22,13 +25,16 @@ import { detectOperationProtocol } from '../../core/coverage/obligation-priority
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
 import {
+  appendLineShared,
   mkdirShared,
   SHARED_FILE_MODE,
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
+import { redact, type NamedSecret } from '../../redact.ts'
 import type { ObservedSurfaceLine } from './coordinator-prompts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
-import { SHARED_PLANE_README_FILE } from './shared-plane-readme.ts'
+import { SHARED_FACTS_FILE, SHARED_PLANE_README_FILE } from './shared-plane-readme.ts'
+import type { SwarmSharedFact } from './swarm-board.ts'
 import { PROBE_COVERAGE_PLANE_MAX_BYTES } from '../../run-safety-budgets.ts'
 
 /** Plane file holding the raw observed runtime surface. */
@@ -139,6 +145,53 @@ export function appendProbeCoverage(
   return { appended, dropped }
 }
 
+/** Append one board fact to `shared-facts.jsonl` (one `O_APPEND` line) with full `redact()` applied to its text. */
+export function appendSharedFact(
+  plane: RunSharedPlane,
+  fact: SwarmSharedFact,
+  secrets: readonly NamedSecret[],
+): void {
+  mkdirShared(plane.hostDir)
+  const line = JSON.stringify({
+    seq: fact.seq,
+    workerId: fact.workerId,
+    text: redact(fact.text, secrets),
+  })
+  appendLineShared(join(plane.hostDir, SHARED_FACTS_FILE), line)
+}
+
+/**
+ * The board fact plane's durable mirror (`SwarmBoardFactPlane.mirror`). The run's plane is known once the Root's
+ * workspace opens; a fact posted before `bindPlane` is held (run-scoped) and written in post order at binding, so the
+ * disk mirror always equals the board's facts. `dispose()` drops the plane and any held fact.
+ */
+export class SharedFactMirror {
+  private plane: RunSharedPlane | null = null
+  private readonly held: SwarmSharedFact[] = []
+  private readonly secrets: readonly NamedSecret[]
+
+  constructor(secrets: readonly NamedSecret[]) {
+    this.secrets = [...secrets]
+  }
+
+  /** Mirror one posted fact (held until the plane is bound). */
+  append(fact: SwarmSharedFact): void {
+    if (this.plane === null) this.held.push(fact)
+    else appendSharedFact(this.plane, fact, this.secrets)
+  }
+
+  /** Bind the run's plane and flush every held fact in post order. */
+  bindPlane(plane: RunSharedPlane): void {
+    this.plane = plane
+    for (const fact of this.held.splice(0)) appendSharedFact(plane, fact, this.secrets)
+  }
+
+  dispose(): void {
+    this.plane = null
+    this.held.length = 0
+  }
+}
+
 /** Raw frame count of the given wire-index files (non-empty lines; a file no worker appended yet counts 0). */
 export async function countWireIndexFrames(files: readonly string[]): Promise<number> {
   let frames = 0
@@ -169,6 +222,7 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
     `${entries.length > 0 ? entries.join(', ') : 'empty so far'}; workers' kovo.browser / ` +
     'kovo.fetchPageBundles rounds append wire-index.jsonl and archive bundles/ there as they probe; every kovo-run ' +
     `explore round appends its (method, pathTemplate, persona, statusBucket) lines to ${PROBE_COVERAGE_FILE}; ` +
+    `every kovo-board fact is mirrored (redacted) to ${SHARED_FACTS_FILE}; ` +
     `${SHARED_PLANE_README_FILE} documents every file's schema with a jq one-liner.`
   )
 }
