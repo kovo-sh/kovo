@@ -24,6 +24,7 @@ import {
   assembleOobCustodyFromTrace,
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
+  type OobInertControlEligibility,
   oobProbeReadbackOf,
   type OobReadbackBodies,
 } from './support/oob-custody-assembly.ts'
@@ -226,32 +227,38 @@ export function isOobReceiptClass(vulnClass: string): boolean {
 const factStartMs = (f: Readonly<HostExchangeFact>): number =>
   f.startedAt ?? f.timestampMs ?? Number.NaN
 
-/** Request-plane values only; diagnostics never echo a minted token or a target response. */
+/** Where an independent inert control goes (single-hop and multi-step create -> trigger rounds alike). */
+const INERT_ARM_HINT =
+  "Send it bare in its OWN role:'control' exchange on the probe's route + slot; for a create -> trigger flow run " +
+  "the control arm's create (inert token) and its trigger before the probe arm's create (live URL) and trigger."
+
+/**
+ * `oob_missing_inert_control` diagnostic straight from the assembly's token-free eligibility (the same carrier scan the
+ * kernel arms came from); never echoes a minted token or a target response.
+ */
 function inertMintDiagnostic(
   mints: readonly ProveOobMint[],
-  facts: readonly Readonly<HostExchangeFact>[],
+  eligibility: OobInertControlEligibility,
 ): string {
-  const inert = mints.filter(m => m.carrier === 'inert')
-  if (inert.length === 0) return 'No inert control was minted. Mint one with carrier: "inert".'
-  const values = facts.flatMap(f => [
-    f.pathAndQuery,
-    ...Object.values(f.requestHeaders),
-    f.rawRequestBody ?? '',
-  ])
-  const used = inert.some(m => values.some(v => v.includes(m.token)))
-  if (!used) return 'An inert control was minted but never sent in a recorded request.'
-  const wrapped = inert.some(m =>
-    values.some(v => {
-      const at = v.indexOf(m.token)
-      if (at < 0) return false
-      const prefix = v.slice(0, at)
-      const boundary = Math.max(...['"', "'", ' ', '\n', ',', '&'].map(c => prefix.lastIndexOf(c)))
-      return prefix.slice(boundary + 1).includes('://')
-    }),
-  )
-  if (wrapped)
-    return 'The inert control was URL-wrapped (://). Send the bare inert token; a 400/403 reject is valid.'
-  return 'An inert control was sent, but the kernel found no inert-carrier control in the probe route and slot.'
+  if (!mints.some(m => m.carrier === 'inert'))
+    return `No inert control was minted. Mint one with carrier: "inert". ${INERT_ARM_HINT}`
+  switch (eligibility.kind) {
+    case 'not_sent':
+      return `An inert control was minted but never sent in a recorded request. ${INERT_ARM_HINT}`
+    case 'url_wrapped':
+      return (
+        `The inert control was URL-wrapped (://) in slot ${eligibility.slot}. Send the bare inert token; ` +
+        'a 400/403 reject is valid.'
+      )
+    case 'probe_exchange_only':
+      return `The inert control rode the probe exchange itself (slot ${eligibility.slot}). ${INERT_ARM_HINT}`
+    case 'no_live_carrier':
+      return 'No host-minted live carrier was recorded, so no inert control could be paired with a probe.'
+    case 'selected':
+      return `An inert control arm was assembled from exchange ${eligibility.exchangeId}.`
+    default:
+      return assertNever(eligibility, 'OobInertControlEligibility')
+  }
 }
 
 /** Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. */
@@ -371,7 +378,7 @@ export async function attestRoundOobCustody(args: {
   args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
   const vulnClass = args.mode ?? OOB_CUSTODY_DEFAULT_CLASS
   const assemble = (readbackBodies?: OobReadbackBodies) => {
-    const { request } = assembleOobCustodyFromTrace(
+    const { request, inertControl } = assembleOobCustodyFromTrace(
       vulnClass,
       facts,
       port.collector(() => facts),
@@ -380,11 +387,11 @@ export async function attestRoundOobCustody(args: {
     )
     if (request.family !== 'oob_custody')
       throw new Error('OOB trace assembly returned a different oracle')
-    return request
+    return { request, inertControl }
   }
   const settle = () => {
-    const arms = assemble().input
-    const request =
+    const arms = assemble().request.input
+    const { request, inertControl } =
       args.readbackRefs.length > 0
         ? assemble(
             afterReadBodies(
@@ -395,7 +402,7 @@ export async function attestRoundOobCustody(args: {
             ),
           )
         : assemble()
-    return { input: request.input, verdict: dispatchNonAuthzCustody(request) }
+    return { input: request.input, inertControl, verdict: dispatchNonAuthzCustody(request) }
   }
   let settled = settle()
   if (settled.verdict.reasonCode === 'oob_control_window_too_short') {
@@ -420,7 +427,7 @@ export async function attestRoundOobCustody(args: {
     const { probe, inertControl: ctrl } = settled.input
     const diagnostic =
       verdict.reasonCode === 'oob_missing_inert_control'
-        ? inertMintDiagnostic(args.mints, facts)
+        ? inertMintDiagnostic(args.mints, settled.inertControl)
         : verdict.reasonCode === 'oob_control_window_too_short' &&
             ctrl &&
             ctrl.startedAtMs >= probe.startedAtMs

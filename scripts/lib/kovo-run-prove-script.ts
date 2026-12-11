@@ -71,6 +71,10 @@ const OOB_LIVE_TOKENS = [
 ] as const
 const OOB_JSON_TOKENS = ['{{canaryJsonUrl}}', '{{readbackJsonUrl}}'] as const
 const TIMING_TOKENS = ['{{timingDose}}', '{{dose}}', '{{delay}}'] as const
+/** `{{created.<path>}}` in an OOB `trigger` arm: a dotted JSON path of the SAME arm's create response. */
+const CREATED_RE = /\{\{created\.([^{}]+)\}\}/g
+const CAP_HELPER =
+  'const cap = (r, p) => String(p.split(".").reduce((o, k) => (o == null ? o : o[k]), r.json()))'
 const QUOTE_WRAPPERS = ['%22', '%27', '"', "'"] as const
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
@@ -156,9 +160,7 @@ export function renderProveScript(
   requests: readonly ProveScriptRequest[],
   guard: ProveGuardAnchorOptions = {},
 ): string {
-  const lines = [
-    'const cap = (r, p) => String(p.split(".").reduce((o, k) => (o == null ? o : o[k]), r.json()))',
-  ]
+  const lines = [CAP_HELPER]
   const bind = guardBindLine(guard)
   if (bind) lines.push(bind)
   let minted = false
@@ -581,6 +583,44 @@ function compileTimingDiff(args: JsonRecord, stepOracle?: string): CompiledModeD
   }
 }
 
+/** `text` with each `{{created.<path>}}` -> a read of `createdVar`'s JSON response (URL-encoded in a URL). */
+function createdExpr(text: string, createdVar: string, encode = false): ExprMatch {
+  const parts: string[] = []
+  let last = 0
+  for (const m of text.matchAll(CREATED_RE)) {
+    if (m.index > last) parts.push(JSON.stringify(text.slice(last, m.index)))
+    const read = `cap(${createdVar}, ${JSON.stringify(m[1])})`
+    parts.push(encode ? `encodeURIComponent(${read})` : read)
+    last = m.index + m[0].length
+  }
+  if (parts.length === 0) return { expr: JSON.stringify(text), matched: false }
+  if (last < text.length) parts.push(JSON.stringify(text.slice(last)))
+  return { expr: parts.join(' + '), matched: true }
+}
+
+/** One arm's trigger continuation: reads that arm's create response; its response is the arm's readback. */
+function renderTriggerCall(arm: ParsedArm, createdVar: string): string {
+  const sub = (s: string): ExprMatch => createdExpr(s, createdVar)
+  const hdrs = arm.headers ? Object.entries(arm.headers) : null
+  const json = arm.body === undefined ? null : parseJsonSafe(arm.body)
+  const body =
+    arm.body === undefined
+      ? null
+      : json?.ok
+        ? `JSON.stringify(${renderJsonTreeExpr(json.value, sub).expr})`
+        : sub(arm.body).expr
+  const urlExpr = createdExpr(arm.path, createdVar, true).expr
+  const hdrExpr = hdrs
+    ? `{ ${hdrs.map(([k, v]) => `${JSON.stringify(k)}: ${sub(v).expr}`).join(', ')} }`
+    : null
+  return formatHttpCall(arm.persona, arm.method, urlExpr, hdrExpr, body, 'afterRead')
+}
+
+/**
+ * `ctx.prove.oob`: an inert-control arm, then the live probe arm, each the SAME sequence on independent carriers:
+ * create (`inject`) [-> `trigger` reading `{{created.<path>}}` of that arm's own create response] [-> `readback`].
+ * A trigger carrying an OOB token is refused (a second live send makes the callback unattributable).
+ */
 function compileOob(args: JsonRecord): CompiledModeDProve | null {
   const injectArm = parseArm(args.inject ?? args.probe, armDefaults(args))
   if (!injectArm) return null
@@ -590,6 +630,13 @@ function compileOob(args: JsonRecord): CompiledModeDProve | null {
     (args.readback ?? args.afterRead)
       ? parseArm(args.readback ?? args.afterRead, { persona: injectArm.persona, method: 'GET' })
       : null
+  const rawTrigger = args.trigger ?? args.followUp
+  const triggerArm =
+    rawTrigger === undefined
+      ? null
+      : parseArm(rawTrigger, { persona: injectArm.persona, method: injectArm.method })
+  if (rawTrigger !== undefined && !triggerArm) return null
+  if (triggerArm && OOB_LIVE_TOKENS.some(t => JSON.stringify(triggerArm).includes(t))) return null
   const encodeUrl = injectArm.path.includes('?')
   const control = renderHttpCall(injectArm, 'control', {
     tokens: OOB_LIVE_TOKENS,
@@ -605,17 +652,20 @@ function compileOob(args: JsonRecord): CompiledModeDProve | null {
   const liveMint = isJson
     ? 'const oobLive = kovo.mint("oobCanary", { carrier: "json" })'
     : 'const oobLive = kovo.mint("oobCanary")'
-  const readLine = readArm ? renderHttpCall(readArm, 'afterRead').line : null
+  const readLines = readArm ? [renderHttpCall(readArm, 'afterRead').line] : []
+  const armLines = (create: string, createdVar: string): string[] =>
+    triggerArm
+      ? [`const ${createdVar} = ${create}`, renderTriggerCall(triggerArm, createdVar), ...readLines]
+      : [create, ...readLines]
   return {
     oracle: 'oob_custody',
     mode: str(args.vulnClass) ?? 'ssrf',
     lines: [
+      ...(triggerArm ? [CAP_HELPER] : []),
       liveMint,
       'const oobInert = kovo.mint("oobCanary", { carrier: "inert" })',
-      control.line,
-      ...(readLine ? [readLine] : []),
-      probe.line,
-      ...(readLine ? [readLine] : []),
+      ...armLines(control.line, 'oobControlCreated'),
+      ...armLines(probe.line, 'oobProbeCreated'),
     ],
   }
 }
