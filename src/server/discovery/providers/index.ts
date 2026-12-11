@@ -116,7 +116,7 @@ function persistSurfaceDelta(
   return { endpoints: endpointIds.size, params }
 }
 
-/** Persist the declared-spec delta of a runtime-served OpenAPI / Swagger document (`phase0/runtime-spec-probe.ts`). */
+/** Persist the declared-spec delta of a runtime-served OpenAPI / Swagger document (`runtime-spec-discovery.ts`). */
 export function persistRuntimeSpecSurface(input: SurfacePersistInput, delta: SurfaceDelta): Phase0SurfacePersisted['spi'] {
   return persistSurfaceDelta(input, delta, 'runtime_declared_spec')
 }
