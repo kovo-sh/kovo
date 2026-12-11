@@ -26,9 +26,9 @@ import { detectSessionExpiry } from '../boundary/auth/persona-auth.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../core/budgets/run-safety-budgets-transport.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import {
-  applySyntheticWireTarget,
   stripSyntheticOperationFragment,
   SyntheticWireTargetError,
+  translateSyntheticWireTarget,
 } from '../protocol/wire-target.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
@@ -258,7 +258,7 @@ export function toBrokerRequest(
   const mounts = rawPath.includes('#gql:')
     ? graphqlMountIndexOf(e.wireCatalog, req.origin)
     : undefined
-  const wire = applySyntheticWireTarget({
+  const wire = translateSyntheticWireTarget({
     method,
     path: rawPath,
     headers: req.headers,
