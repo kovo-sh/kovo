@@ -28,6 +28,7 @@ import { assessMissingAuthenticationDifferential } from '../../kernel/support/mi
 import { sealWitnessedWireExchange, type WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
 import { assertNever } from '../../run-status.ts'
+import { attestSignedUrlHandler } from '../inline/non-authz-dispatch.ts'
 import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { signedUrlMintPrivilege } from './prove-persona-privilege.ts'
@@ -546,22 +547,25 @@ function firstHttpsUrlLeaf(node: unknown, depth = 0): string | null {
   return null
 }
 
-function parseSignedUrlHandler(raw: unknown): SignedUrlHandlerWitness | null {
-  if (!isPlainRecord(raw)) return null
-  const handlerFile = typeof raw.handlerFile === 'string' ? raw.handlerFile : ''
-  const handlerSymbol = typeof raw.handlerSymbol === 'string' ? raw.handlerSymbol : ''
-  const allowedBuckets = Array.isArray(raw.allowedBuckets)
-    ? raw.allowedBuckets.filter((b): b is string => typeof b === 'string')
-    : []
-  return {
-    handlerFile,
-    handlerSymbol,
-    missingSizeBoundInSource: raw.missingSizeBoundInSource === true,
-    allowedBuckets,
-    ...(typeof raw.unauthenticatedMint === 'boolean'
-      ? { unauthenticatedMint: raw.unauthenticatedMint }
-      : {}),
+/**
+ * The script names only WHICH handler (`kovo.args.handler` = `{ handlerFile, handlerSymbol }`); the witness itself
+ * (symbol presence, literal buckets, size-bound premise) is host-attested over the run's mounted repo. No mounted repo
+ * or a failed attestation yields no witness, so the settlement fails closed before the kernel runs.
+ */
+type SignedUrlHandlerCustody =
+  | { readonly kind: 'attested'; readonly witness: SignedUrlHandlerWitness }
+  | { readonly kind: 'unattested'; readonly reason: string }
+
+function attestSignedUrlHandlerOf(core: ProveHostCore, raw: unknown): SignedUrlHandlerCustody {
+  if (core.guardAnchors.kind !== 'mounted') return { kind: 'unattested', reason: 'no_source_repo' }
+  if (!isPlainRecord(raw) || typeof raw.handlerFile !== 'string') {
+    return { kind: 'unattested', reason: 'handler_ref_missing' }
   }
+  const symbol = typeof raw.handlerSymbol === 'string' ? raw.handlerSymbol : ''
+  const att = attestSignedUrlHandler(core.guardAnchors.repoRoot, `${raw.handlerFile}#${symbol}`)
+  return att.attested
+    ? { kind: 'attested', witness: att.witness }
+    : { kind: 'unattested', reason: att.reason }
 }
 
 function stringRecordOf(raw: unknown): Readonly<Record<string, string>> | undefined {
@@ -598,17 +602,18 @@ export function settleSignedUrlUploadPolicy(
     )
   }
   const args = effectiveProveArgs(state.bindings)
-  const handler = parseSignedUrlHandler(args['handler'])
+  const custody = attestSignedUrlHandlerOf(core, args['handler'])
   const resolvedPath = normalizePathTemplate(probe.path)
-  if (!handler) {
+  if (custody.kind === 'unattested') {
     return rejectedSettlement(
       resolvedPath,
       'signed_url_policy_malformed_input',
-      'Supply kovo.args.handler ({ handlerFile, handlerSymbol, missingSizeBoundInSource, allowedBuckets }) ' +
-        'and kovo.args.mintedUrl (or return the https:// upload URL in the 2xx JSON response).',
-      'signed_url_upload_policy',
+      `Host handler attestation failed (${custody.reason}). Name the mint handler as kovo.args.handler = ` +
+        '{ handlerFile, handlerSymbol } (repo-relative file + symbol); the host AST-attests it over the mounted repo.',
+      'signed_url_handler_unattested',
     )
   }
+  const handler = custody.witness
   const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
   const requestHeaders = fact ? { ...fact.requestHeaders } : probe.requestHeaders
   const responseHeaders = fact ? { ...fact.responseHeaders } : probe.responseHeaders

@@ -16,6 +16,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import {
+  createSignedUrlHandlerRepo,
+  SIGNED_URL_HANDLER_REF,
+} from './helpers/signed-url-handler-repo.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 
 const MACHINE_CODE = /^[a-z0-9_.:-]+$/
@@ -447,20 +451,18 @@ describe('signed_url_upload_policy settlement (evaluateSignedUrlUploadPolicy)', 
       return sendJson(res, 404, { error: 'not_found' })
     })
 
+    const repo = createSignedUrlHandlerRepo('uploads-bucket')
+    disposers.push(repo.dispose)
     const rt = await createSeamScanRuntime({
       target: origin,
+      repoDir: repo.repoDir,
       personas: {
         member: { tenant: 't1', role: 'member', headers: { authorization: token } },
       },
     })
     disposers.push(() => rt.dispose())
 
-    const handler = {
-      handlerFile: 'src/routes/uploads.ts',
-      handlerSymbol: 'createUploadUrl',
-      missingSizeBoundInSource: true,
-      allowedBuckets: ['uploads-bucket'],
-    }
+    const handler = SIGNED_URL_HANDLER_REF
     const buildScript = (path: string) => `
       await kovo.post('member', '${path}', { json: { filename: 'report.bin' }, role: 'probe' })
     `

@@ -83,6 +83,8 @@ export type ProveGuardAnchorResolution =
 export type ProveGuardAnchorPort =
   | {
       readonly kind: 'mounted'
+      /** The run's mounted source checkout (host AST witnesses, e.g. the signed-URL handler, are read under it). */
+      readonly repoRoot: string
       readonly verify: (input: {
         readonly anchor: string
         readonly operationKey: string

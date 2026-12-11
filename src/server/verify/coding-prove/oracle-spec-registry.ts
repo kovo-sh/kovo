@@ -486,8 +486,8 @@ await kovo.post('anonymous', '/fixture-a/tickets', { json: { t: 'y' }, role: 'pr
     route: 'signed_url_upload_policy signed_url_upload_policy signed_url_mint',
     summary: 'A minted upload URL omits the size bounds the source handler witness requires.',
     note:
-      "The role:'probe' 2xx JSON mint of an upload URL; kovo.args.handler (source handler witness) and " +
-      'kovo.args.mintedUrl name the white-box premise and the minted URL the kernel re-checks for size bounds.',
+      "The role:'probe' 2xx JSON mint of an upload URL; kovo.args.handler names the mint handler the host AST-attests " +
+      'over the mounted repo and kovo.args.mintedUrl the minted URL the kernel re-checks for size bounds.',
     modes: [
       {
         spec: 'signed_url_upload_mint upload_url_mint | +witness | probe',
@@ -495,7 +495,7 @@ await kovo.post('anonymous', '/fixture-a/tickets', { json: { t: 'y' }, role: 'pr
           p(
             'handler',
             'json',
-            'Source handler witness { handlerFile, handlerSymbol, missingSizeBoundInSource, allowedBuckets }.',
+            'Mint handler ref { handlerFile, handlerSymbol }; the host attests its buckets from source.',
           ),
         ],
         ex: `const r = await kovo.post(a.id, '/fixture-a/uploads/sign', { json: { name: 'a.png' }, role: 'probe' })
