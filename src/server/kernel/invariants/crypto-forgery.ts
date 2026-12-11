@@ -500,15 +500,20 @@ export function batchRecordSliceFp(
 /**
  * R3-05 N1 / C1 (sole implementation, re-exported by state-witness): `rb`'s state fingerprint plus those of every
  * earlier (pre-`target`, else pre-`rb`) same-origin/route/method/actor 2xx baseline of the same decoded read (BH50);
- * null when `rb` has no
- * fingerprintable state or route.
+ * null when `rb` has no fingerprintable state or route. `routeBaselines` keeps every same-origin/route/method/actor
+ * baseline (body-blind, the pre-BH50 set): only the zero-delta VETO reads it, so narrowing a delta never weakens it.
  */
 export function preProbeBaselineFingerprints(
   rb: HydratableEntry,
   target: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
   fp: ReadbackStateFp = wholeStateFp,
-): { rbFp: string; baselines: Array<string | null>; lastTs: number } | null {
+): {
+  rbFp: string
+  baselines: Array<string | null>
+  routeBaselines: Array<string | null>
+  lastTs: number
+} | null {
   const rbFp = fp(rb)
   const rbRoute = canonicalReadbackRouteKey(rb)
   if (!rbFp || !rbRoute) return null
@@ -520,7 +525,8 @@ export function preProbeBaselineFingerprints(
     : isFiniteTs(rb.timestampMs)
       ? rb.timestampMs
       : null
-  const baselines: Array<string | null> = []
+  const baselines: Array<string | null> = [],
+    routeBaselines: Array<string | null> = []
   let lastTs = -Infinity
   for (const pre of entriesById.values()) {
     if (pre.exchangeId === rb.exchangeId || pre.exchangeId === target?.exchangeId) continue
@@ -534,17 +540,18 @@ export function preProbeBaselineFingerprints(
     if (
       originsAgree(pre, rb) &&
       canonicalReadbackRouteKey(pre) === rbRoute &&
-      normKey(guardActorOf(pre)) === rbActor &&
-      sameReadRequest(pre, rb)
+      normKey(guardActorOf(pre)) === rbActor
     ) {
       const preFp = fp(pre)
+      routeBaselines.push(preFp)
+      if (!sameReadRequest(pre, rb)) continue
       baselines.push(preFp)
       // Only a fingerprinted baseline witnesses state: a null one must not narrow the sole-writer window.
       if (preFp !== null)
         lastTs = Math.max(lastTs, isFiniteTs(pre.timestampMs) ? pre.timestampMs : Infinity)
     }
   }
-  return { rbFp, baselines, lastTs }
+  return { rbFp, baselines, routeBaselines, lastTs }
 }
 /**
  * C1: `rb` brackets the probe with a host-observed persisted delta — a pre-probe same-route/method/actor baseline

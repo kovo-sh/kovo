@@ -364,14 +364,15 @@ export function verifyReadOnlyStateTransitionGuard(
 
 // --- Pre-mutation baseline vs. post-mutation readback -------------------------------------------------------------
 
-/** True when an earlier same-route/method/actor 2xx readback has IDENTICAL normalized state (zero persisted delta). */
+/** True when an earlier same-route/method/actor 2xx readback (any request body) has IDENTICAL normalized state (zero persisted delta). */
 export function isZeroDeltaPostMutationReadback(
   rb: HydratableEntry,
   termEx: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
 ): boolean {
   const b = preProbeBaselineFingerprints(rb, termEx, entriesById)
-  return Boolean(b && b.baselines.includes(b.rbFp))
+  // BH50 review: a veto reads the body-blind route set; a cosmetically re-worded same read still proves zero delta.
+  return Boolean(b && b.routeBaselines.includes(b.rbFp))
 }
 const resourcePathOf = (e: HydratableEntry): string =>
   normalizeGuardPath(e.step.pathAndQuery ?? e.step.route)

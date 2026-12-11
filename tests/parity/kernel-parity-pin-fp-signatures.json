@@ -847,6 +847,7 @@
     "bh39-victim-setup-unknown-tenant-anon-control-fp",
     "bh44-review-refused-write-before-own-write-readback-fp",
     "bh50-gql-readback-other-operation-baseline-fp",
+    "bh50-gql-zero-delta-reworded-baseline-fp",
     "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
     "blk-p1-r305-denied-own-tenant-row-upstream-foreign-fp",
     "blk-p1-r305b-padded-body-reflected-tenant-fp",
