@@ -101,18 +101,6 @@
       ]
     },
     {
-      "hash": "ba71bf980880af8c",
-      "lines": 11,
-      "files": [
-        "src/server/boundary/custody/derived.ts",
-        "src/server/boundary/egress/sanitizer.ts"
-      ],
-      "sampleNames": [
-        "shannonEntropyBitsPerChar",
-        "shannonEntropyPerChar"
-      ]
-    },
-    {
       "hash": "cb2bf062c99af43a",
       "lines": 7,
       "files": [

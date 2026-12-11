@@ -48,7 +48,6 @@ import {
   sessionSeamRunFields,
 } from '../orchestration/run-session-turn-sources.ts'
 import { releaseScopedBrowserForRun } from '../orchestration/browser-lifecycle.ts'
-import { resetRunCustodyBudgets } from '../boundary/custody/derived.ts'
 import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { disposeRunScope } from '../run-disposers.ts'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
@@ -557,7 +556,6 @@ export async function releaseRunHostState(
   const steps: readonly (() => unknown)[] = [
     () => releaseScopedBrowserForRun(services.browser, runId),
     () => services.broker.disposeRun(runId),
-    () => resetRunCustodyBudgets(runId),
     () => disposePrincipalCustodyStore(runId, storage.directory),
     () => services.canaryBroker.unsubscribeRun(runId),
     () => services.backend?.evictRunWarmPool?.(runId),

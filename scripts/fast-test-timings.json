@@ -118,7 +118,6 @@
   "tests/broker-aux-cookie-isolation.test.ts": 200,
   "tests/broker-csrf-django-header-auth.test.ts": 400,
   "tests/broker-quiesce-and-custody-v2.test.ts": 200,
-  "tests/broker-race-ws-quiesce.test.ts": 300,
   "tests/broker-reauth-deadline.test.ts": 300,
   "tests/broker-reauth-isolated-single-flight.test.ts": 200,
   "tests/broker-reauth-observed-generation-race.test.ts": 200,

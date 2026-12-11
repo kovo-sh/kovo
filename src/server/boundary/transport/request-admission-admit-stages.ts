@@ -59,7 +59,7 @@ export function scopeDenialReasonCode(code: ScopeDecisionCode): AdmissionReasonC
   }
 }
 
-/** Internal `admit` options (batch pre-flight runs static checks without consuming hooks). */
+/** Internal `admit` options (static pre-flight runs static checks without consuming hooks). */
 export interface AdmitInternalOptions {
   evaluateConsumingHooks?: boolean
   budgetWeight?: number
@@ -473,7 +473,7 @@ export function admitScopeContract(
         leaseEligible &&
         typeof grant.approvalLeases === 'function'
       ) {
-        // Defer lease evaluation to the consuming phase of admitBatch so static pre-flight
+        // Defer lease evaluation to the consuming admission pass so static pre-flight
         // doesn't reject a route that an active durable lease authorizes.
         contractApproved = false
       } else {

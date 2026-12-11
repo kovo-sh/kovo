@@ -1,6 +1,6 @@
 /**
  * Request-broker split parity: `broker.ts` was decomposed into layered `broker-*.ts` modules
- * (recording -> jar -> circuit -> admission -> http -> race -> ws -> `RequestBroker`, plus pure
+ * (recording -> jar -> circuit -> admission -> http -> ws -> `RequestBroker`, plus pure
  * helpers in `broker-helpers.ts`). These checks pin that
  * the split stays invisible to callers: the public surface re-exported from `broker.ts` is the same
  * set of runtime objects, `RequestBroker` keeps every public method, and one exchange still flows
@@ -18,7 +18,6 @@ import {
 import { BrokerCircuitBase } from '../src/server/boundary/transport/broker-admission-helpers.ts'
 import { BrokerAdmissionBase } from '../src/server/boundary/transport/broker-admission.ts'
 import { BrokerHttpBase } from '../src/server/boundary/transport/broker-http.ts'
-import { BrokerRaceBase } from '../src/server/boundary/transport/broker-race.ts'
 import { BrokerWsBase } from '../src/server/boundary/transport/broker-ws.ts'
 import * as types from '../src/server/boundary/transport/broker-types.ts'
 import * as broker from '../src/server/boundary/transport/broker.ts'
@@ -32,7 +31,6 @@ import type {
   BrokerLoadEventKind,
   BrokerMultipartPart,
   BrokerOptions,
-  BrokerRaceBurstResult,
   BrokerWebsocketFrame,
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
@@ -45,7 +43,6 @@ import type {
   MintIsolatedSessionInput,
   PublicAddress,
   PublicObservation,
-  RaceBurstSummary,
   RawHttpResponse,
   ResolvedJarKey,
   Resolver,
@@ -68,7 +65,6 @@ export type BrokerSplitTypeSurface = [
   BrokerLoadEventKind,
   BrokerMultipartPart,
   BrokerOptions,
-  BrokerRaceBurstResult,
   BrokerWebsocketFrame,
   BrokerWebsocketRequest,
   BrokerWebsocketResult,
@@ -81,7 +77,6 @@ export type BrokerSplitTypeSurface = [
   MintIsolatedSessionInput,
   PublicAddress,
   PublicObservation,
-  RaceBurstSummary,
   RawHttpResponse,
   ResolvedJarKey,
   Resolver,
@@ -121,11 +116,9 @@ const PRE_SPLIT_PUBLIC_METHODS = [
   'closeTransport',
   'disposeRun',
   'emitRestoreDegradationEvent',
-  'executeBatch',
   'executeCleanupHttp',
   'executeHttp',
   'executeHttp2Exchange',
-  'executeRaceBurst',
   'getAdmissionEngine',
   'getApexBucketCount',
   'getCircuitState',
@@ -219,7 +212,6 @@ describe('request broker split parity', () => {
       BrokerCircuitBase,
       BrokerAdmissionBase,
       BrokerHttpBase,
-      BrokerRaceBase,
       BrokerWsBase,
     ]) {
       assert.ok(instance instanceof base, `RequestBroker extends ${base.name}`)

@@ -3,7 +3,7 @@
  * canonicalization, redirect header stripping, HTTP/2 hop-by-hop headers, and the public-root
  * observation classifiers (security headers, CORS, Set-Cookie summaries).
  *
- * Split out of `broker-http.ts` / `broker-race.ts` (behavior-preserving, verbatim moves).
+ * Split out of `broker-http.ts` (behavior-preserving, verbatim moves).
  */
 import { randomBytes } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'

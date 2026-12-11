@@ -67,7 +67,6 @@ export type AdmissionReasonCode =
   | 'approval_required'
   | 'budget_exhausted'
   | 'rate_limited'
-  | 'batch_size_invalid'
   | 'missing_grant'
 
 export type RequestMutationKind =
@@ -170,20 +169,6 @@ export interface AdmissionDecision {
   ephemeralObservedAuth?: boolean
   approvalContext?: StateChangeApprovalContext
   retryAfterMs?: number
-}
-
-export interface BatchAdmissionDecision {
-  outcome: AdmissionOutcome
-  allowed: boolean
-  reason: string
-  reasonCode: AdmissionReasonCode
-  matchedRule: string | null
-  effectiveTier: AdmissionTier
-  capabilityTier: CapabilityTier
-  decisions: AdmissionDecision[]
-  failedIndex: number | null
-  /** H-4: SHA-256 digest binding the batch admission decision to ALL targets (never target[0] alone). */
-  targetsHash?: string
 }
 
 export interface AdmissionBudgetContext {
