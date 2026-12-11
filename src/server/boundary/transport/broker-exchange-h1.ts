@@ -349,6 +349,39 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     return csrfToken
   }
 
+  /**
+   * Bind the anti-forgery header for one hop. Precedence: an explicit per-request caller header (a proof script's
+   * deliberate tamper/echo) > the live jar token paired with the session cookies riding the hop > a static vault
+   * header snapshot captured at seed/login time. A header the vault no longer supplies drops out of vault custody.
+   */
+  private bindH1CsrfHeader(s: H1HopState, headerName: string, csrfToken: StoredCsrfToken): void {
+    const lower = headerName.toLowerCase()
+    const outbound = s.outboundHeaders
+    const existingKey = Object.keys(outbound).find(k => k.toLowerCase() === lower)
+    const dropVaultCustody = (): void => {
+      s.vaultHeaderNames = s.vaultHeaderNames.filter(n => n !== lower)
+    }
+    const callerEntry = Object.entries(s.activeHeaders).find(([k]) => k.toLowerCase() === lower)
+    if (callerEntry) {
+      // The persona vault overlay never silently clobbers a caller-chosen CSRF header value.
+      if (existingKey !== undefined && outbound[existingKey] !== callerEntry[1]) {
+        delete outbound[existingKey]
+        outbound[callerEntry[0]] = callerEntry[1]
+        dropVaultCustody()
+      }
+      return
+    }
+    if (existingKey !== undefined) {
+      const staticVaultSnapshot = s.vaultHeaderNames.includes(lower)
+      const liveJarToken = csrfToken.sourceKind !== 'vault_cookie'
+      if (!staticVaultSnapshot || !liveJarToken || s.cookies.mergedCookies.size === 0) return
+      delete outbound[existingKey]
+      dropVaultCustody()
+    }
+    outbound[lower] = csrfToken.value
+    s.injectedCsrfHeaderName = lower
+  }
+
   /** Automatic CSRF token binding (same-origin only) + the hop's wire credential provenance. */
   private bindH1HopCsrf(s: H1HopState, req: BrokerHttpRequest, grant: Grant): void {
     const { jar, url, outboundHeaders } = s
@@ -377,17 +410,11 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
             : detectedLower === 'csrftoken'
               ? 'X-CSRFToken'
               : 'X-CSRF-Token')
-        const hasHeaderAlready = Object.keys(outboundHeaders).some(
-          k => k.toLowerCase() === headerName.toLowerCase(),
-        )
-        if (!hasHeaderAlready && !/[\r\n\0]/.test(headerName)) {
-          outboundHeaders[headerName.toLowerCase()] = csrfToken.value
-          s.injectedCsrfHeaderName = headerName.toLowerCase()
-        }
-        const method = s.activeMethod
         // A header-credential persona only needs the header to satisfy a passive jar session's CSRF check; never
         // rewrite its probe body (the body is the exchange's evidence).
         const headerOnlyHop = s.vaultCookies.size === 0 && s.vaultHeaderNames.length > 0
+        if (!/[\r\n\0]/.test(headerName)) this.bindH1CsrfHeader(s, headerName, csrfToken)
+        const method = s.activeMethod
         const unsafe =
           method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE'
         if (unsafe && !headerOnlyHop) {
