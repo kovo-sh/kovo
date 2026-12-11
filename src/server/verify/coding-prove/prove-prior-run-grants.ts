@@ -26,6 +26,7 @@ import { buildRecordedExchangesFromFactLog } from './support/host-tenancy-helper
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../inline/live-tenancy-prior-grants.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
+import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
@@ -146,12 +147,22 @@ function windowFacts(
   return facts
 }
 
+/** Same origin by URL normalization; an unparseable dispatch origin may be any origin (fail closed: it matches). */
+function sameOriginOrUnknown(dispatchOrigin: string, windowOrigin: string): boolean {
+  const key = (o: string): string | null => (URL.canParse(o) ? new URL(o).origin : null)
+  const d = key(dispatchOrigin)
+  return d === null || d === key(windowOrigin)
+}
+
 /**
- * Mint the round's proof-window quiescence from the run fact log: the window is the fact-log `seq` slice
- * `[earliest member .. latest member]` (the anchor through the readback, never the round transcript alone) on the
- * anchor's origin. Every non-read hop (not `GET` / `HEAD` / `OPTIONS`, the barrier's own epoch rule) advances the
- * origin mutation epoch; window hops outside the round are foreign. A member missing from the run log, or an empty
- * member list, can not bound the window: `unquiesced` (`intervening_mutations_not_excluded`), fail closed.
+ * Mint the round's proof-window quiescence from the run fact log: the window runs from the earliest member's fact to
+ * the latest member's fact (the anchor through the readback, never the round transcript alone) on the anchor's origin.
+ * Every non-read hop (not `GET` / `HEAD` / `OPTIONS`, the barrier's own epoch rule) advances the origin mutation epoch.
+ * A foreign hop (outside the round) counts by DISPATCH order, not completion `seq`: any foreign mutation sent before the
+ * readback landed and not settled before the anchor landed is in the window, including one answered after the readback,
+ * one still in flight when the proof is minted, and one abandoned on a transport failure (`OriginDispatchLedger`).
+ * A member missing from the run log, or an empty member list, can not bound the window: `unquiesced`
+ * (`intervening_mutations_not_excluded`), fail closed.
  */
 export function proveOriginQuiesceWindow(
   evidence: ProveEvidenceBinding,
@@ -170,11 +181,17 @@ export function proveOriginQuiesceWindow(
   let epochStart = 0
   let ownMutatingExchanges = 0
   let foreignMutationsInWindow = 0
+  const dispatches = originDispatchLedgerOf(evidence.factLog)
   for (const f of evidence.factLog.orderedExchanges()) {
-    if (f.origin !== anchor.origin || isReplaySafeReadMethod(f.method) || f.seq > end.seq) continue
+    if (f.origin !== anchor.origin || isReplaySafeReadMethod(f.method)) continue
     if (f.seq < anchor.seq) epochStart += 1
-    else if (own.has(f.exchangeId)) ownMutatingExchanges += 1
-    else foreignMutationsInWindow += 1
+    else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= end.seq ? 1 : 0
+    else if (dispatches.dispatchedAfterSeq(f) < end.seq) foreignMutationsInWindow += 1
+  }
+  for (const d of dispatches.unrecorded()) {
+    if (isReplaySafeReadMethod(d.method) || !sameOriginOrUnknown(d.origin, anchor.origin)) continue
+    const overlaps = d.dispatchedAfterSeq < end.seq && (d.settledAfterSeq ?? end.seq) >= anchor.seq
+    if (overlaps) foreignMutationsInWindow += 1
   }
   return {
     kind: 'run_window',
