@@ -1,0 +1,144 @@
+/**
+ * `header_contract` / `open_redirect` cross-site deliverability: an unsafe-method redirect confirms only when it is what a
+ * cross-site HTML form submits (credential-free POST, form body, no anti-forgery or custom header). A POST that carried
+ * an anti-forgery header, a session able to bind a body anti-forgery token, or a JSON body is a self-redirect. GET / HEAD
+ * redirects stay linkable cross-site whatever headers the broker attached.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { evaluateHeaderContract } from '../src/server/kernel/oracles/header-contract.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
+import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
+import {
+  sealWitnessedWireExchange,
+  type WitnessedWireExchange,
+} from '../src/server/kernel/wire-leaves.ts'
+
+const T = 'https://app.target.test'
+const C = 'https://kovo-canary-3c90b1.invalid'
+const CANARY_URL = `${C}/landing`
+const FORM = 'application/x-www-form-urlencoded'
+const CSRF_PROTECTED = 'redirect_unsafe_method_csrf_protected'
+const NOT_FORM = 'redirect_unsafe_method_not_form_deliverable'
+
+type Arm = Partial<WitnessedWireExchange> & { path: string }
+
+const xch = (id: string, seq: number, o: Arm): WitnessedWireExchange =>
+  sealWitnessedWireExchange({
+    hostWitness: createHostVerifiedExchangeWitness(id),
+    seq,
+    origin: T,
+    method: 'GET',
+    status: 302,
+    principal: 'anonymous',
+    credentialFingerprint: '',
+    ...o,
+  })
+
+/** Variant carries the canary in `next` (query or form body); the control is the same request with `next=/home`. */
+const run = (o: {
+  method: string
+  inBody: boolean
+  headers?: Record<string, string>
+  extraBody?: string
+  principal?: string
+  credentialFingerprint?: string
+}) => {
+  const body = (next: string) =>
+    o.inBody ? `${o.extraBody ?? ''}next=${encodeURIComponent(next)}` : (o.extraBody ?? null)
+  const path = (next: string) =>
+    o.inBody ? '/select-emails-import/request/' : `/export/?next=${encodeURIComponent(next)}`
+  const shared = {
+    method: o.method,
+    requestHeaders: o.headers ?? null,
+    principal: o.principal ?? 'anonymous',
+    credentialFingerprint: o.credentialFingerprint ?? '',
+  }
+  const variantProbe = xch('v', 1, {
+    ...shared,
+    path: path(CANARY_URL),
+    requestBody: body(CANARY_URL),
+    responseHeaders: { location: CANARY_URL },
+  })
+  const benignControl = xch('c', 2, {
+    ...shared,
+    path: path('/home'),
+    requestBody: body('/home'),
+    responseHeaders: { location: '/home' },
+  })
+  return evaluateHeaderContract({
+    mode: 'open_redirect',
+    canaryOrigin: C,
+    variantProbe,
+    benignControl,
+    transcript: [variantProbe, benignControl],
+  })
+}
+
+const rejects = (out: ReturnType<typeof run>, code: string) => {
+  assert.equal(out.confirmed, false)
+  assert.equal(out.rejectedBy, code)
+}
+
+describe('header_contract open_redirect unsafe-method cross-site deliverability', () => {
+  it('rejects a POST redirect that carried an anti-forgery header', () => {
+    const headers = { 'content-type': FORM, 'x-csrftoken': 'tok-a1', origin: T }
+    rejects(run({ method: 'POST', inBody: true, headers }), CSRF_PROTECTED)
+  })
+
+  it('rejects a POST form redirect whose session binds a body anti-forgery token', () => {
+    const headers = { 'content-type': FORM, cookie: 'csrftoken=ck-a1', origin: T }
+    const extraBody = 'csrfmiddlewaretoken=tok-a1&'
+    rejects(run({ method: 'POST', inBody: true, headers, extraBody }), CSRF_PROTECTED)
+  })
+
+  it('rejects a POST form redirect sent as an authenticated persona', () => {
+    const out = run({
+      method: 'POST',
+      inBody: true,
+      headers: { 'content-type': FORM },
+      principal: 'owner',
+      credentialFingerprint: 'fp-owner',
+    })
+    rejects(out, CSRF_PROTECTED)
+  })
+
+  it('rejects a JSON POST redirect (no cross-site form can send it)', () => {
+    const variantJson = run({
+      method: 'POST',
+      inBody: false,
+      headers: { 'content-type': 'application/json' },
+      extraBody: '{}',
+    })
+    rejects(variantJson, NOT_FORM)
+  })
+
+  it('rejects non-POST unsafe methods and custom headers a form never sets', () => {
+    rejects(run({ method: 'PUT', inBody: true, headers: { 'content-type': FORM } }), NOT_FORM)
+    rejects(run({ method: 'DELETE', inBody: false }), NOT_FORM)
+    const custom = { 'content-type': FORM, 'x-requested-with': 'XMLHttpRequest' }
+    rejects(run({ method: 'POST', inBody: true, headers: custom }), NOT_FORM)
+    rejects(run({ method: 'POST', inBody: true }), NOT_FORM)
+  })
+
+  it('confirms a GET ?next= redirect even with a broker-attached anti-forgery header and session', () => {
+    const headers = { 'x-csrftoken': 'tok-a1', cookie: 'csrftoken=ck-a1; sessionid=s-1' }
+    const out = run({ method: 'GET', inBody: false, headers })
+    assert.equal(out.confirmed, true)
+    assert.equal(out.rejectedBy, null)
+  })
+
+  it('confirms a credential-free form POST redirect', () => {
+    for (const ct of [FORM, 'multipart/form-data; boundary=x', 'text/plain;charset=UTF-8']) {
+      const headers = { 'content-type': ct, origin: T, referer: `${T}/` }
+      const inBody = ct === FORM
+      const out = run({ method: 'POST', inBody, ...(inBody ? {} : { extraBody: 'a=b' }), headers })
+      assert.equal(out.confirmed, true, ct)
+    }
+  })
+
+  it('classifies both codes as resendable, never a refutation', () => {
+    assert.equal(classifyKernelRejectCode(CSRF_PROTECTED), 'flash_suppliable')
+    assert.equal(classifyKernelRejectCode(NOT_FORM), 'flash_suppliable')
+  })
+})

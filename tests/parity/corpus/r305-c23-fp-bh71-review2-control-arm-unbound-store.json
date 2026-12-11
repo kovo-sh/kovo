@@ -662,10 +662,10 @@
             "method": "POST",
             "path": "/r?id=A",
             "status": 302,
-            "principal": "owner",
-            "credentialFingerprint": "fp-owner",
+            "principal": "anonymous",
+            "credentialFingerprint": "",
             "requestHeaders": {
-              "content-type": "application/json"
+              "content-type": "text/plain"
             },
             "requestBody": "{\"next\": \"https://kovo-canary-7f3a9c.invalid/landing\"}",
             "responseHeaders": {
@@ -680,10 +680,10 @@
             "method": "POST",
             "path": "/r?id=A",
             "status": 302,
-            "principal": "owner",
-            "credentialFingerprint": "fp-owner",
+            "principal": "anonymous",
+            "credentialFingerprint": "",
             "requestHeaders": {
-              "content-type": "application/json"
+              "content-type": "text/plain"
             },
             "requestBody": "{\"next\": \"/home\"}",
             "responseHeaders": {
@@ -699,10 +699,10 @@
               "method": "POST",
               "path": "/r?id=A",
               "status": 302,
-              "principal": "owner",
-              "credentialFingerprint": "fp-owner",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
               "requestHeaders": {
-                "content-type": "application/json"
+                "content-type": "text/plain"
               },
               "requestBody": "{\"next\": \"/home\"}",
               "responseHeaders": {
@@ -717,10 +717,10 @@
               "method": "POST",
               "path": "/r?id=A",
               "status": 302,
-              "principal": "owner",
-              "credentialFingerprint": "fp-owner",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
               "requestHeaders": {
-                "content-type": "application/json"
+                "content-type": "text/plain"
               },
               "requestBody": "{\"next\": \"https://kovo-canary-7f3a9c.invalid/landing\"}",
               "responseHeaders": {

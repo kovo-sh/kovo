@@ -14,10 +14,13 @@
  *     supplied by the variant probe (never via any echoable request header: `Referer`, `Origin`, forwarded host, cookie)
  *     and is absent from a benign control on the same object address (path plus every non-canary query pair), which
  *     must not reach it. The control completes after the variant and the round holds no other exchange except earlier
- *     identical variant copies an edge turned away (anything else could have stored the target).
+ *     identical variant copies an edge turned away (anything else could have stored the target). An unsafe-method variant
+ *     must also be what a cross-site HTML form submits: a credential-free POST with a form body and no anti-forgery or
+ *     other non-form header (otherwise it is only a self-redirect).
  */
 import type { UniversalImpactVerdict } from './universal-impact.ts'
-import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
+import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import {
   anonControlInconclusive,
   exchangeLocationOrigin,
@@ -497,6 +500,38 @@ function controlBindsRequest(input: OpenRedirectInput, names: CanaryMatcher): bo
   )
 }
 
+/** WHATWG HTML form enctypes: the only request bodies a cross-site `<form method=post>` sends without a CORS preflight. */
+const FORM_ENCTYPES: ReadonlySet<string> = new Set([
+  'application/x-www-form-urlencoded',
+  'multipart/form-data',
+  'text/plain',
+])
+
+/**
+ * A redirect harms a victim only when a cross-site page steers the victim's top-level navigation into it: a link (GET /
+ * HEAD, whatever headers the broker attached) or an auto-submitted HTML `<form method=post>`. An unsafe-method variant
+ * that carried an anti-forgery header, or any session (cookie / credential header / persona) able to bind a body
+ * anti-forgery token the attacker cannot forge (and that `SameSite` may drop cross-site), is a self-redirect until resent
+ * credential-free. Any other method, a non-form body (JSON needs a preflight) or a header a form never sets is not
+ * form-deliverable at all.
+ */
+function unsafeMethodDeliveryError(v: WitnessedWireExchange): string | null {
+  if (isBodilessReadMethod(v.method)) return null
+  const { values, malformed } = wireHeaderValues(v.requestHeaders)
+  if (malformed) return 'redirect_unsafe_method_not_form_deliverable'
+  if (ANTI_FORGERY_HEADER_NAMES.some(h => values.has(h)) || !isAnonymousExchange(v))
+    return 'redirect_unsafe_method_csrf_protected'
+  const types = values.get('content-type') ?? []
+  const formBody =
+    types.length === 1 && FORM_ENCTYPES.has(types[0]!.split(';')[0]!.trim().toLowerCase())
+  if (canonicalMethod(v.method) !== 'POST' || !formBody)
+    return 'redirect_unsafe_method_not_form_deliverable'
+  for (const [h, vs] of values)
+    if (h !== 'content-type' && !isBrowserSimpleReadHeader(h) && vs.some(x => x.trim()))
+      return 'redirect_unsafe_method_not_form_deliverable'
+  return null
+}
+
 /** Throttled or 5xx with `Retry-After` and no `Set-Cookie`: a retry request, never a stored write the round relies on. */
 const turnedAway = (e: WitnessedWireExchange): boolean => {
   const kind = foldStatus(e.status).kind,
@@ -640,6 +675,14 @@ function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
       'redirect_control_before_variant',
       'the control completed before the variant, so it may have stored the target server-side; send the control ' +
         'only after the variant completes',
+    )
+  const deliveryErr = unsafeMethodDeliveryError(v)
+  if (deliveryErr)
+    return reject(
+      sub,
+      deliveryErr,
+      'an unsafe-method redirect must be what a cross-site HTML form submits: resend the variant and control as a ' +
+        'credential-free POST with a form-encoded body and no anti-forgery or custom header',
     )
   return verdict(
     true,

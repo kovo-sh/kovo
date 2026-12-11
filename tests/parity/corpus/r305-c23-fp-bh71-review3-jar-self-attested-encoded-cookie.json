@@ -444,15 +444,14 @@
             "method": "POST",
             "path": "/links/go",
             "status": 302,
-            "principal": "owner",
-            "credentialFingerprint": "fp-owner",
+            "principal": "anonymous",
+            "credentialFingerprint": "",
             "responseHeaders": {
               "location": "https://kovo-canary-7f3a9c.invalid/landing"
             },
             "responseBody": "",
             "requestHeaders": {
-              "content-type": "application/json",
-              "cookie": "sid=qa1"
+              "content-type": "text/plain"
             },
             "requestBody": "{\"target\": {\"url\": \"https://kovo-canary-7f3a9c.invalid/landing\", \"id\": \"A\"}}"
           },
@@ -463,15 +462,14 @@
             "method": "POST",
             "path": "/links/go",
             "status": 302,
-            "principal": "owner",
-            "credentialFingerprint": "fp-owner",
+            "principal": "anonymous",
+            "credentialFingerprint": "",
             "responseHeaders": {
               "location": "/home"
             },
             "responseBody": "",
             "requestHeaders": {
-              "content-type": "application/json",
-              "cookie": "sid=qa1"
+              "content-type": "text/plain"
             },
             "requestBody": "{\"target\": {\"url\": \"/home\", \"id\": \"A\"}}"
           },
@@ -483,15 +481,14 @@
               "method": "POST",
               "path": "/links/go",
               "status": 302,
-              "principal": "owner",
-              "credentialFingerprint": "fp-owner",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
               "responseHeaders": {
                 "location": "/home"
               },
               "responseBody": "",
               "requestHeaders": {
-                "content-type": "application/json",
-                "cookie": "sid=qa1"
+                "content-type": "text/plain"
               },
               "requestBody": "{\"target\": {\"url\": \"/home\", \"id\": \"A\"}}"
             },
@@ -502,15 +499,14 @@
               "method": "POST",
               "path": "/links/go",
               "status": 302,
-              "principal": "owner",
-              "credentialFingerprint": "fp-owner",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
               "responseHeaders": {
                 "location": "https://kovo-canary-7f3a9c.invalid/landing"
               },
               "responseBody": "",
               "requestHeaders": {
-                "content-type": "application/json",
-                "cookie": "sid=qa1"
+                "content-type": "text/plain"
               },
               "requestBody": "{\"target\": {\"url\": \"https://kovo-canary-7f3a9c.invalid/landing\", \"id\": \"A\"}}"
             }
