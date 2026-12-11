@@ -19,6 +19,8 @@ import {
   firstEntityKindWith,
   ingestCapturedFrameWith,
   isOpTypeWord,
+  isSafeTenantHeaderValue,
+  isTenantContextHeaderName,
   isWrapperObjectKey,
   PersonaTenantHeaderTracker,
   singularizeEntity,
@@ -93,7 +95,7 @@ export interface RedirectOrPathIngestInput {
   readonly secrets?: readonly NamedSecret[]
 }
 
-export const TENANT_CONTEXT_HEADER_RE = /^x-(?:team|org|organization|organisation|workspace|tenant|environment|project|account)-id$/i
+/** Per persona: distinct tenant-context header names, and distinct values per header name. */
 export const MAX_TENANT_HEADERS_PER_PERSONA = 32
 
 const MAX_DEEP_DEPTH = 14
@@ -121,8 +123,6 @@ const MUTATION_VERB_PREFIX_RE = /^(?:create|new|add|insert|update|edit|patch|ups
 const GENERIC_PATH_SEGMENTS: ReadonlySet<string> = new Set([
   'api', 'v1', 'v2', 'v3', 'v4', 'rest', 'graphql', 'trpc', 'rpc', 'actions', 'create', 'new', 'list', 'get', 'update', 'delete',
 ])
-
-const AUTH_REDIRECT_PATH_RE = /(?:^|\/)(?:login|signin|sign-in|signup|sign-up|logout|signout|auth|api\/auth|oauth|register|forgot-password|reset-password|verify-email)(?:\/|$)/i
 
 const normalizeKey = (raw: string): string => raw.toLowerCase().replace(/[_-]/g, '')
 const entityKindFromKey = (key: string): string | null => entityKindFromKeyWith(key, MUTATION_VERB_PREFIX_RE)
@@ -200,6 +200,15 @@ function isSafeNonSecretEntityId(raw: unknown, keyed: boolean, secrets: readonly
   // Reuse Kovo's canonical redactor to guarantee no credential/JWT/API key ever enters the ledger.
   if (redact(val, secrets) !== val) return null
   return val
+}
+
+/**
+ * Replayable tenant-context header value: structural header-name custody (`isTenantContextHeaderName`: never a
+ * credential / transport / framing header) plus a safe non-secret id/slug value; `null` otherwise.
+ */
+export function tenantContextHeaderValue(name: string, raw: unknown, secrets: readonly NamedSecret[] = []): string | null {
+  if (!isTenantContextHeaderName(name) || isSecretKey(name.trim().toLowerCase())) return null
+  return isSafeTenantHeaderValue(raw, isSafeNonSecretEntityId, secrets)
 }
 
 /** `primary` (`id`, `_id`, `uuid`, ...) or `fk` (structural `<stem>Id` / `<stem>_id` shape); anything else names no id. */
@@ -335,7 +344,6 @@ export class PersonaObjectLedger {
   constructor(opts: { readonly principals?: readonly (GridPrincipal | PersonaHint)[]; readonly maxEntries?: number } = {}) {
     this.maxEntries = Math.max(16, opts.maxEntries ?? DEFAULT_MAX_ENTRIES)
     this.tenantHeaderTracker = new PersonaTenantHeaderTracker({
-      headerPattern: TENANT_CONTEXT_HEADER_RE,
       maxPerPersona: MAX_TENANT_HEADERS_PER_PERSONA,
       isSecretKey,
       isSafeEntityId: isSafeNonSecretEntityId,
@@ -520,7 +528,7 @@ export class PersonaObjectLedger {
 
   /**
    * Harvest parent entity IDs from authenticated same-origin redirect `Location` targets or 2xx final URLs
-   * (e.g. `/environments/<id>/surveys`, `/organizations/<id>/projects/<id>`).
+   * (any `/<collection>/<opaqueId>` pair, e.g. `/stores/<id>/orders`, `/organizations/<id>/projects/<id>`).
    */
   ingestRedirectOrPathIds(input: RedirectOrPathIngestInput): PersonaObjectEntry[] {
     const ownerPersona = input.ownerPersona.trim()
@@ -530,7 +538,7 @@ export class PersonaObjectLedger {
     const secrets = input.secrets ?? []
     const candidates = extractRedirectPathEntities({
       origin: input.origin, urlOrPath: input.urlOrPath, ...(input.status !== undefined ? { status: input.status } : {}),
-      authRedirectRe: AUTH_REDIRECT_PATH_RE, genericSegments: GENERIC_PATH_SEGMENTS, isSafeEntityId: isSafeNonSecretEntityId, secrets,
+      isSecretKey, genericSegments: GENERIC_PATH_SEGMENTS, isSafeEntityId: isSafeNonSecretEntityId, secrets,
     })
     const recorded: PersonaObjectEntry[] = []
     for (const c of candidates) {

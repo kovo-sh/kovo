@@ -38,7 +38,7 @@ import type {
   BoundEntityHandle, EntityPurpose, EntityRecipe, WorldSetupResponse, WorldSetupTransport,
 } from './engine-types.ts'
 import {
-  inferEntityKindFromPath, TENANT_CONTEXT_HEADER_RE, type PersonaObjectEntry, type PersonaObjectLedger,
+  inferEntityKindFromPath, type PersonaObjectEntry, type PersonaObjectLedger,
 } from './persona-object-ledger.ts'
 import {
   acceptFor, frameEntityKind, isCanaryLeaf, parseBodyTruncationCount, parseJsonOrFlightBody, rankCanaryLeaves,
@@ -377,14 +377,18 @@ export class RunEntityFactory {
     return { ...recipe, path: [segs.join('/'), ...rest].join('?') }
   }
 
-  /** Tenant-context headers rebound to the minting persona's (else a same-tenant peer's) observed values. */
+  /**
+   * Tenant-context headers rebound to the minting persona's (else a same-tenant peer's) observed values; the ledger's
+   * structural tenant custody (only headers personas actually sent, each value bound to one tenant) names them.
+   */
   private rebindTenantHeaders(persona: string, tenant: string, recipe: WireRecipe): WireRecipe {
-    const names = Object.keys(recipe.wireHeaders ?? {}).filter(n => TENANT_CONTEXT_HEADER_RE.test(n))
-    if (names.length === 0) return recipe
     const observed = this.deps.ledger.listTenantHeaders()
+    const custody = new Set(observed.map(h => lower(h.headerName)))
+    const names = Object.keys(recipe.wireHeaders ?? {}).filter(n => custody.has(lower(n)))
+    if (names.length === 0) return recipe
     const valueOf = (name: string): string | undefined =>
-      (observed.find(h => lower(h.headerName) === name && lower(h.personaId) === lower(persona))
-        ?? observed.find(h => lower(h.headerName) === name && lower(h.tenant) === tenant))?.value
+      (observed.find(h => lower(h.headerName) === lower(name) && lower(h.personaId) === lower(persona))
+        ?? observed.find(h => lower(h.headerName) === lower(name) && lower(h.tenant) === tenant))?.value
     const wireHeaders = { ...recipe.wireHeaders }
     for (const name of names) {
       const v = valueOf(name)

@@ -59,7 +59,8 @@ const RESOURCE_NUMERIC_RE = /^\d{1,18}$/
 const RESOURCE_PREFIXED_RE = /^(?:usr|org|proj|acct|app|ord|inv|doc|file|chat|team|sub|cus|ws|res|msg|pay|txn|evt|job|run|repo|prj|tenant|user|order|invoice|customer)_[A-Za-z0-9_-]{2,64}$/i
 const RESOURCE_GENERIC_PREFIXED_RE = /^(?=[a-z]{1,4}_[A-Za-z0-9]{2,64}$)(?=.*[0-9])[A-Za-z0-9_]+$/i
 
-function decodePathSegment(segment: string): string {
+/** `decodeURIComponent` of one path segment; the raw segment when it is not valid percent-encoding. */
+export function decodePathSegment(segment: string): string {
   try {
     return decodeURIComponent(segment)
   } catch {
