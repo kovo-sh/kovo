@@ -427,10 +427,11 @@ const span = (x: Arm): x is Span =>
 const MT = 'missing_transcript'
 /**
  * Host-complete transcript window veto (shared by every readback-custody oracle): the first uncited state-changing
- * exchange with seq strictly between the boundary arms `s` / `e`, or whose host wall-clock span overlaps theirs (seq is
- * completion-ordered, so a concurrent write can straddle the window), else `null`. `'missing_transcript'` (fail closed)
- * on an absent transcript, a malformed / duplicate-id / duplicate-seq entry, an entry aliasing a cited arm's id or seq,
- * or, when `timed`, missing host timing on the boundaries or on an out-of-window uncited mutation.
+ * exchange with seq strictly between the boundary arms `s` / `e`, or whose host wall-clock span overlaps the span of
+ * EVERY cited arm in `[s.seq, e.seq]` (seq is completion-ordered, so a concurrent write can straddle the window and a
+ * cited arm can start before `s`), else `null`. `'missing_transcript'` (fail closed) on an absent transcript, a
+ * malformed / duplicate-id / duplicate-seq entry, an entry aliasing a cited arm's id or seq, or, when `timed`, missing
+ * host timing on an in-window cited arm or on an out-of-window uncited mutation.
  */
 export function windowMutation(
   transcript: unknown,
@@ -444,6 +445,9 @@ export function windowMutation(
   const key = (x: ProtocolExchange) => `${cleanStr(x.exchangeId)}\u0001${x.seq}`
   const keys = new Set(arms.map(key))
   const owned = new Set<unknown>(arms.flatMap(x => [cleanStr(x.exchangeId), x.seq]))
+  const inWin = arms.filter(x => x.seq >= s.seq && x.seq <= e.seq)
+  const lo = inWin.every(span) ? Math.min(...inWin.map(x => x.startedAtMs as number)) : NaN
+  const hi = inWin.every(span) ? Math.max(...inWin.map(x => x.endedAtMs as number)) : NaN
   const seen = new Set<unknown>()
   for (const ex of transcript as readonly Arm[]) {
     const t = targetOf(ex)
@@ -455,11 +459,11 @@ export function windowMutation(
     if (owned.has(id) || owned.has(ex.seq)) return MT
     if (!isMutating(t)) continue
     if (ex.seq > s.seq && ex.seq < e.seq) return ex
-    if (!span(ex) || !span(s) || !span(e)) {
+    if (!span(ex) || !span(s) || !span(e) || !finite(lo) || !finite(hi)) {
       if (timed) return MT
       continue
     }
-    if (ex.endedAtMs > s.startedAtMs && ex.startedAtMs < e.endedAtMs) return ex
+    if (ex.endedAtMs > lo && ex.startedAtMs < hi) return ex
   }
   return null
 }

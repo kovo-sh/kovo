@@ -616,7 +616,8 @@
     "cbind2c-disclosure-required-role-control-object-fp",
     "c13-fp-protocol-cbind2-control-operation-unobserved",
     "r3-05-mass-assign-intervening-mutation-fp",
-    "r3-05-mass-assign-window-straddle-fp"
+    "r3-05-mass-assign-window-straddle-fp",
+    "r3-05-mass-assign-cited-arm-early-start-fp"
   ],
   "proof_receipt/impact:oracle_disagreement:control_origin_mismatch": [
     "c10-fp-tenancy-anon-control-cross-origin-read"

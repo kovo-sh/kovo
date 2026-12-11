@@ -28,6 +28,11 @@ on main and on the first head, and all reject now.
   or an out-of-window uncited mutation without host timing reject `missing_transcript`.
 - P2 aliasing: transcript entries are matched to cited arms by `(exchangeId, seq)`. Duplicate ids or seqs, or an entry
   reusing a cited arm's id or seq, reject `missing_transcript`.
+- Round 2 (claude-opus-5-5, fresh session) P0 cited-arm early start: `seq` is completion-ordered, so a cited arm
+  (the `capabilityDenied` control) can start before the before readback. An uncited admin grant that completed while
+  that control was in flight, but before the before readback started, escaped a wall-clock window anchored on the
+  before readback. Fix: the timed window spans every cited arm in the seq window (min start, max end), and missing
+  timing on any of them fails closed. Pin: corpus `r3-05-mass-assign-cited-arm-early-start-fp`.
 - `step_up_bypass` shares the helper in untimed mode. Its dispatcher (`non-authz-dispatch.ts` `stepUpArmOf`, outside
   this lease) forwards no timing, so the overlap check is inert there. The only behavior change is the fail-closed
   duplicate/alias rejection, which host-minted transcripts never trigger.
