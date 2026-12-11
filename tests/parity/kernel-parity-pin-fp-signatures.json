@@ -282,6 +282,9 @@
   "field_scope_rls/canary_echo": [
     "k2a-field-scope-rls-opus-bypass-fp"
   ],
+  "field_scope_rls/intervening_grant": [
+    "r305-c-bind-2f-review-field-scope-5xx-share-mask-window-fp"
+  ],
   "field_scope_rls/witness_no_canary": [
     "v11-k2a-field-scope-typename-mismatch-fp"
   ],
