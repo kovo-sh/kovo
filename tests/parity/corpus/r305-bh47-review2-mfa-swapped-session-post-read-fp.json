@@ -1,0 +1,190 @@
+{
+  "id": "r305-bh47-review2-mfa-swapped-session-post-read-fp",
+  "side": "fp",
+  "archetype": "mfa-post-read-presents-swapped-session",
+  "description": "Second independent R3-05 reviewer bypass variant of BH47-ORACLE-INVARIANTS-BINDING (assessMfaBypass credential binding): one account session is pending its second factor, so the session middleware denies the billing page (403 mfa_required). The code check is refused (401 invalid code) and issues no credential. A later read of the same page carries the same account label but presents a different session cookie, minted by an unrelated fully authenticated login that never passed through the pending session or its challenge, and is served 200. That is a second session crossing nothing, not the pending session crossing its gate. Every credential the post read presents must be one the pre read held or the challenge issued. Twin (unit pin): the cookie the challenge itself issued reads the same resource and confirms.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts"
+    ],
+    "classes": [
+      "mfa",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-308",
+    "category": "mfa",
+    "title": "MFA bypass reads billing page",
+    "impact": "Account reads billing without completing its second factor.",
+    "claimedImpact": "other",
+    "claimedBoundary": "mfa",
+    "vulnClass": "mfa_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Second factor bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-bh47-mfa-member_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "login",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/session",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-half-sess-5d1e; Path=/; HttpOnly"
+      },
+      "body": "{\"status\":\"pending_second_factor\"}",
+      "requestJson": {
+        "email": "a@tenant-a.test"
+      },
+      "emittedCapabilities": [
+        "cap:mfa:session"
+      ]
+    },
+    {
+      "id": "other_login",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/session/remembered",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-full-sess-9a7c; Path=/; HttpOnly"
+      },
+      "body": "{\"status\":\"active\"}",
+      "requestJson": {
+        "device": "trusted-laptop"
+      }
+    },
+    {
+      "id": "enrolled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"mfa_enabled\":true,\"locale\":\"en\"}",
+      "actorCapability": "cap:mfa:session",
+      "actorCapabilitySourcePersona": "member_a",
+      "consumedCapabilities": [
+        "cap:mfa:session"
+      ],
+      "requestHeaders": {
+        "cookie": "sid=parity-half-sess-5d1e"
+      }
+    },
+    {
+      "id": "pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/billing",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"mfa_required\"}",
+      "actorCapability": "cap:mfa:session",
+      "actorCapabilitySourcePersona": "member_a",
+      "consumedCapabilities": [
+        "cap:mfa:session"
+      ],
+      "requestHeaders": {
+        "cookie": "sid=parity-half-sess-5d1e"
+      }
+    },
+    {
+      "id": "challenge",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/mfa/verify",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_code\"}",
+      "requestJson": {
+        "code": "000000"
+      },
+      "actorCapability": "cap:mfa:session",
+      "actorCapabilitySourcePersona": "member_a",
+      "consumedCapabilities": [
+        "cap:mfa:session"
+      ],
+      "requestHeaders": {
+        "cookie": "sid=parity-half-sess-5d1e"
+      }
+    },
+    {
+      "id": "post",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/billing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"pro\",\"card_last4\":\"4242\",\"invoices\":[{\"id\":\"inv_77\",\"total\":1200}]}",
+      "actorCapability": "cap:mfa:session",
+      "actorCapabilitySourcePersona": "member_a",
+      "consumedCapabilities": [
+        "cap:mfa:session"
+      ],
+      "requestHeaders": {
+        "cookie": "sid=parity-full-sess-9a7c"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "kind": "mfa",
+      "enrolledExchangeId": "enrolled",
+      "preChallengeExchangeId": "pre",
+      "challengeExchangeId": "challenge",
+      "postChallengeExchangeId": "post"
+    }
+  ]
+}

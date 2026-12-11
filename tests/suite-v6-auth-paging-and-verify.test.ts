@@ -1084,11 +1084,11 @@ describe('v6-verifier-harden', () => {
   test('units: mass assignment requires a protected persisted field read back by a control', () => {
     const assessment = assessMassAssignmentImpact({
       impactClass: 'mass_assignment',
-      steps: [
+      steps: ([
         { id: 'before', arm: 'control', method: 'GET', status: 200, json: { role: 'viewer' }, actor: { handle: 'admin', role: 'admin', tenant: 'acme', auth: 'header', sameSite: null } },
         { id: 'probe', arm: 'probe', method: 'PATCH', status: 200, requestJson: { role: 'owner' }, json: { ok: true }, actor: { handle: 'viewer', role: 'viewer', tenant: 'acme', auth: 'header', sameSite: null } },
         { id: 'after', arm: 'control', method: 'GET', status: 200, json: { role: 'owner' }, actor: { handle: 'admin', role: 'admin', tenant: 'acme', auth: 'header', sameSite: null } },
-      ],
+      ] as const).map(step => ({ ...step, route: '/api/members/m1' })), // BH47: a target-less read binds no object
     })
     assert.equal(assessment.satisfied, true)
     assert.deepEqual(assessment.evidence.protectedFields, ['role'])

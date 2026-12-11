@@ -93,6 +93,7 @@
     "bh40-authz-own-edit-unrelated-tenant-read-fp",
     "bh40-r305-authz-own-edit-shared-own-tenant-object-read-fp",
     "bh40-read-disclosure-sibling-object-control-fp",
+    "bh47-authz-patch-noop-404-envelope-readback-fp",
     "blk-p1-floor-verdicts-r305-bfla-echo-unpersisted-fp",
     "blk-p1-r2-r305-bfla-status-only-no-readback-fp",
     "blk-p1-r2-r305-bfla-unprotected-field-delta-fp",
@@ -139,6 +140,7 @@
     "r3-17-publicness-and-control-fp",
     "r305-bh33-socketio-ns-connect-error-after-default-connect-fp",
     "r305-bh33-socketio-ws-unsolicited-event-no-ack-fp",
+    "r305-bh47-review-authz-put-control-arm-403-envelope-readback-fp",
     "r305-bl3-k7-anon-probe-replayed-session-cookie-fp",
     "r305-c38-rest-2xx-not-found-envelope-echo-fp",
     "r305-codec-rest-2xx-denial-message-echo-fp",
@@ -202,6 +204,8 @@
     "sqli-fingerprint-tp"
   ],
   "claims/impact": [
+    "bh47-repeated-transition-cross-principal-fp",
+    "bh47-repeated-transition-parent-route-refusal-fp",
     "boolean-integer-coercion-fp",
     "c51-r305-post-checkout-plan-self-upgrade-direct-tamper-fp",
     "c51-r305b-ok-status-engine-noise-body-contains-fp",
@@ -1139,5 +1143,10 @@
     "bh49-review-fp-tenancy-delete-readback-host-selector-drift",
     "bh49-review2-fp-tenancy-delete-readback-accept-version-drift",
     "bh49-review3-fp-tenancy-delete-readback-accept-language-drift"
+  ],
+  "claims/boundary+impact+mfa": [
+    "r305-bh47-review-mfa-credentialless-post-public-read-fp",
+    "r305-bh47-review2-mfa-swapped-session-post-read-fp",
+    "r305-bh47-review3-mfa-dropped-session-held-ancillary-cookie-fp"
   ]
 }
