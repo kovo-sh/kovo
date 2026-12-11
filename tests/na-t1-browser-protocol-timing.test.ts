@@ -277,11 +277,9 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
       await kovo.get('victim', kovo.args.base + '/profile', { role: 'afterRead' })
     `
     const args = { token: CSRF_TOKEN }
-    // Pinned production-seam gap: with a CSRF token in the control's body the seam does not attest the probe's
-    // cookie as browser-ambient (without one it does); a fix flips this pin (restore assertConfirmed).
-    const vuln = await prove('csrf_bypass', undefined, s, 'vuln', args)
-    assert.equal(vuln.confirmed, false, 'gap fixed: restore assertConfirmed')
-    assert.equal(vuln.reasonCode, 'csrf_bypass_credential_not_ambient')
+    // The live fact log carries the broker-attested wire credential provenance, so the probe's victim cookie is
+    // attested browser-ambient even with a CSRF token in the control's body.
+    assertConfirmed(await prove('csrf_bypass', undefined, s, 'vuln', args), 'csrf vuln')
     const clean = await prove('csrf_bypass', undefined, s, 'clean', args)
     assertRejected(clean, 'csrf clean', ['csrf_bypass_probe_rejected'])
   })

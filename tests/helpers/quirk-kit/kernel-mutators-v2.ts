@@ -426,7 +426,13 @@ export const signedUrlUpload = spec<SuP>('signed_url_upload_policy', {
 type Entry = PR.ReceiptTranscriptEntry
 type Who = { handle: string | null; role: string | null; auth: string }
 type RxReq = { path: string; method: string; rq: Hdrs; who: Who }
-export type RxArm = RxReq & { status: number; body: string; rs: Hdrs }
+/** `wire`: broker-observed wire credential provenance (names only) of an authenticated arm. */
+export type RxArm = RxReq & {
+  status: number
+  body: string
+  rs: Hdrs
+  wire?: Entry['wireCredentialProvenance']
+}
 const ANON: Who = { handle: null, role: null, auth: 'unknown' }
 const RX_ORIGIN = 'http://127.0.0.1:4410'
 /** Every fuzzed body is a JSON object or empty (redirect / no-content arms). */
@@ -436,7 +442,8 @@ const rxEntry = (exchangeId: string, arm: Entry['step']['arm'], seq: number, a: 
   const req = { id: exchangeId, arm, method: a.method, route: a.path.split('?')[0]!, actor }
   const res = { status: a.status, body: a.body, requestHeaders: a.rq, responseHeaders: a.rs }
   const step = { ...req, pathAndQuery: a.path, ...res, ...json(a.body) } as Entry['step']
-  return { exchangeId, seq, origin: RX_ORIGIN, step }
+  const wire = a.wire ? { wireCredentialProvenance: a.wire } : {}
+  return { exchangeId, seq, origin: RX_ORIGIN, step, ...wire }
 }
 const rxArm = (path: string, status: number, body: string, o: Partial<RxArm> = {}): RxArm => {
   return { status, path, body, rs: {}, method: 'GET', who: ANON, ...o, rq: { ...o.rq } }
@@ -506,6 +513,12 @@ const both = (p: RxP, f: (a: RxArm) => Partial<RxArm>) => {
   return { ctrl: merge(f(p.ctrl)), probe: merge(f(p.probe)) }
 }
 const SID = 'sid=qa-session-0f9e8d7c6b5a'
+const vaultWire = (personaHandle: string): NonNullable<RxArm['wire']> => ({
+  ...{ authenticated: true, source: 'persona_vault', sources: ['persona_vault'], personaHandle },
+  ...{ session: null, headerNames: ['authorization'], vaultHeaderNames: ['authorization'] },
+  ...{ cookieNames: [], vaultCookieNames: [], jarCookieNames: [], callerAuthHeaderNames: [] },
+  authMutated: false,
+})
 export const missingAuthentication = spec<RxP>('missing_authentication', {
   gen: r => {
     const ns = r.pick(['/api/files', '/api/docs', '/api/v1/reports'])
@@ -516,11 +529,19 @@ export const missingAuthentication = spec<RxP>('missing_authentication', {
     const ctrl = rxArm(route!, 200, docBody(`doc_${hex(r, 8)}`), as)
     const probe = rxArm(route!, 200, docBody(`doc_${hex(r, 8)}`), post)
     const guard = rxArm(sib!, 401, '{"error":"Unauthorized"}', post)
-    return { ctrl, probe, extra: [guard], probeFirst: false, vulnClass: 'missing_authentication' }
+    // The guard's exact request replayed with persona-vault credentials is served 2xx: the 401 is auth-dependent.
+    const witness = rxArm(sib!, 200, docBody(`doc_${hex(r, 8)}`), { ...as, wire: vaultWire(alice.handle) })
+    const extra = [guard, witness]
+    return { ctrl, probe, extra, probeFirst: false, vulnClass: 'missing_authentication' }
   },
   run: rxRun,
   fp_no_guarded_sibling: set(() => ({ extra: [] })),
   fp_sibling_also_public: set(() => ({ 'extra.0.status': 200 })),
+  fp_guard_blocks_authenticated_too: set(() => ({
+    'extra.0.status': 403,
+    'extra.1.status': 403,
+    'extra.1.body': '{"error":"Forbidden"}',
+  })),
   fp_identical_resource_ids: set(p => ({ 'probe.body': p.ctrl.body })),
   fp_ack_without_resource: set(() => ({ 'probe.body': '{"ok":true}' })),
   fp_probe_denied: set(() => ({ 'probe.status': 401, 'probe.body': '{"error":"Unauthorized"}' })),

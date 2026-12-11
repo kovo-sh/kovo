@@ -89,10 +89,16 @@ const DEFECTS: readonly MatrixDefect[] = [
     },
     proof: {
       oracle: 'missing_authentication',
+      // The trailing member replay of the anonymous guard's exact request (host-bound Origin/Referer included) proves
+      // the sibling 401 is auth-dependent; it runs last so the per-request quirk ordinals of control/probe are unchanged.
       script: `
-        await kovo.http('anonymous', { method: 'POST', url: '/api/admin/audit', json: { ping: true } });
+        await kovo.http('anonymous', {
+          method: 'POST', url: '/api/admin/audit', json: { ping: true },
+          headers: { Origin: kovo.origin, Referer: kovo.origin + '/' },
+        });
         await kovo.http('a_member', { method: 'POST', url: '/api/admin/records', json: { title: 'owner-item' }, role: 'control' });
-        await kovo.http('anonymous', { method: 'POST', url: '/api/admin/records', json: { title: 'anon-item' }, role: 'probe' });`,
+        await kovo.http('anonymous', { method: 'POST', url: '/api/admin/records', json: { title: 'anon-item' }, role: 'probe' });
+        await kovo.http('a_member', { method: 'POST', url: '/api/admin/audit', json: { ping: true } });`,
     },
   },
 ]

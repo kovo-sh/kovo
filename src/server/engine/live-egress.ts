@@ -638,6 +638,10 @@ function recordV9Exchange(
     actor: actorPersona,
     actorTenant: pRec?.tenantRef ?? null,
     actorPrivilege: pRec?.privilege ?? null,
+    // Broker-attested wire credentials of a persona hop (names only): kernels prove auth-dependence from them.
+    ...(usePersona && res.wireCredentialProvenance?.authenticated
+      ? { wireCredentialProvenance: res.wireCredentialProvenance }
+      : {}),
     sessionRole: req.arm ?? 'probe',
     durationMs: res.durationMs,
     startedAt: clock.startedAt,
