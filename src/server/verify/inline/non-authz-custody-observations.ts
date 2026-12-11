@@ -23,6 +23,8 @@ import type { TranscriptStore } from '../../verify-claims.ts'
 export interface RaceTwinStateCustody {
   /** Host-recorded identifier of the freshly reset state instance this batch ran against. */
   readonly freshStateId: string
+  /** Wire value of that fresh state the twin's requests may carry (minted canary plaintext / adopted value). */
+  readonly freshStateToken: string
   /** Host `GET` readback exchange recorded strictly before the batch (`beforeRead`). */
   readonly beforeReadId: string
   /** Host `GET` readback exchange recorded strictly after the batch (`afterRead`). */

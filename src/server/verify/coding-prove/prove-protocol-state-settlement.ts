@@ -29,6 +29,7 @@ import {
   stepUpBypassCustodyRequest,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
+import { decodeFormBody, requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
@@ -160,10 +161,6 @@ const stringParam = (state: RoundState, key: string): string => {
   return typeof raw === 'string' ? raw : ''
 }
 
-/** The `Content-Type` media type of a recorded request (lowercase, parameters dropped). */
-const mediaTypeOf = (headers: Readonly<Record<string, string>>): string =>
-  (headerOf(headers, 'content-type') ?? '').split(';')[0]!.trim().toLowerCase()
-
 /**
  * The request body as JSON: the host-parsed JSON, else a decoded `application/x-www-form-urlencoded` body (a field
  * sent more than once keeps every value, in order), else `undefined`.
@@ -171,16 +168,11 @@ const mediaTypeOf = (headers: Readonly<Record<string, string>>): string =>
 function requestJsonOf(ex: RecordedRoundExchange): unknown {
   if (ex.requestJson !== undefined) return ex.requestJson
   const body = ex.requestBody
-  if (typeof body !== 'string' || mediaTypeOf(ex.requestHeaders) !== FORM_MEDIA_TYPE)
-    return undefined
-  const out: Record<string, string | string[]> = {}
-  for (const [k, v] of new URLSearchParams(body)) {
-    const prev = out[k]
-    out[k] = prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v]
-  }
-  return out
+  return typeof body === 'string' &&
+    requestMediaTypeOf(ex.requestHeaders) === 'application/x-www-form-urlencoded'
+    ? decodeFormBody(body)
+    : undefined
 }
-const FORM_MEDIA_TYPE = 'application/x-www-form-urlencoded'
 
 /** The own-property scalar at `path` of a host-parsed request body (`undefined` when absent / non-scalar). */
 function scalarAt(json: unknown, path: JsonPath): string | number | boolean | undefined {
@@ -309,6 +301,7 @@ function raceTranscriptOf(
         mediaType: headerOf(ex.responseHeaders, 'content-type') ?? '',
       },
       body: ex.responseBody,
+      rawRequestBody: ex.requestBody,
     })
     idOf.set(ex.exchangeId, rec.exchangeId)
   }
@@ -395,16 +388,16 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
  * The fresh-state identity a twin's `role:'freshState'` setup minted: the host-minted `mutationCanary` handle its
  * request carried, else a `kovo.adopt(freshRes, pointer)` value anchored on that exact recorded 2xx exchange.
  */
-function freshStateIdOf(
+function freshStateOf(
   state: RoundState,
   fresh: RecordedRoundExchange,
-  canaryHandles: ReadonlySet<string>,
-): string | null {
-  const minted = fresh.usedHandles.find(h => canaryHandles.has(h))
-  if (minted !== undefined) return minted
+  canaryPlaintexts: ReadonlyMap<string, string>,
+): { readonly id: string; readonly token: string } | null {
+  const minted = fresh.usedHandles.find(h => canaryPlaintexts.has(h))
+  if (minted !== undefined) return { id: minted, token: canaryPlaintexts.get(minted)! }
   const adopted = state.bindings.adopted.filter(a => a.exchangeId === fresh.exchangeId).at(-1)
   // The adopted VALUE is the identity: two twins adopting one value share one state (the kernel rejects it).
-  return adopted === undefined ? null : `adopt:${adopted.value}`
+  return adopted === undefined ? null : { id: `adopt:${adopted.value}`, token: adopted.value }
 }
 
 const FRESH_STATE_FIX =
@@ -429,8 +422,8 @@ function shapeSerialTwinRace(core: ProveHostCore, state: RoundState): ShapeOutco
   const { transcript, idOf } = built
   const gx = (ex: RecordedRoundExchange | undefined): string =>
     ex ? (idOf.get(ex.exchangeId) ?? '') : ''
-  const canaryHandles = new Set(
-    state.canaries.filter(c => c.kind === 'mutationCanary').map(c => c.handle),
+  const canaryPlaintexts = new Map(
+    state.canaries.filter(c => c.kind === 'mutationCanary').map(c => [c.handle, c.plaintext]),
   )
   const twin = (batch: readonly RecordedRoundExchange[]) => {
     const lo = Math.min(...batch.map(e => e.seq))
@@ -438,13 +431,13 @@ function shapeSerialTwinRace(core: ProveHostCore, state: RoundState): ShapeOutco
     const before = xs.filter(e => e.roleTag === 'beforeRead' && e.seq < lo).at(-1)
     const after = xs.find(e => e.roleTag === 'afterRead' && e.seq > hi)
     const fresh = xs.filter(e => e.roleTag === 'freshState' && e.seq < (before?.seq ?? lo)).at(-1)
-    const freshStateId = fresh ? freshStateIdOf(state, fresh, canaryHandles) : null
-    return { before, after, fresh, freshStateId }
+    const freshState = fresh ? freshStateOf(state, fresh, canaryPlaintexts) : null
+    return { before, after, fresh, freshState }
   }
   const [p, s] = [twin(parallel), twin(serial)]
   const unbound = (['parallel', 'serial'] as const).flatMap((side, i) => {
     const t = i === 0 ? p : s
-    if (t.freshStateId !== null) return []
+    if (t.freshState !== null) return []
     return [
       t.fresh
         ? `the ${side} twin's role:'freshState' ${t.fresh.exchangeId} carried no host-minted mutationCanary ` +
@@ -467,12 +460,14 @@ function shapeSerialTwinRace(core: ProveHostCore, state: RoundState): ShapeOutco
       kind: 'fresh_twins',
       statePath: pathArg(state, 'statePath'),
       parallel: {
-        freshStateId: p.freshStateId!,
+        freshStateId: p.freshState!.id,
+        freshStateToken: p.freshState!.token,
         beforeReadId: gx(p.before),
         afterReadId: gx(p.after),
       },
       serial: {
-        freshStateId: s.freshStateId!,
+        freshStateId: s.freshState!.id,
+        freshStateToken: s.freshState!.token,
         beforeReadId: gx(s.before),
         afterReadId: gx(s.after),
       },

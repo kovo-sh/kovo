@@ -1,0 +1,91 @@
+/**
+ * Serial-twin race arm request identity (BH36-RACE-TWIN-REQUEST-BINDING).
+ *
+ * The kernel twin guard (`twinSignature`) binds each arm's principal and `requestJson`, and `sameTarget` binds
+ * origin + method + path. This module supplies the rest of the request identity from host custody, so two different
+ * operations on one multiplexed path (GraphQL operations, RPC methods, action parameters) never pass as twins:
+ *
+ *   - the canonical query (pairs stably sorted by key, duplicate keys and their relative order preserved);
+ *   - the request media type (parameters dropped);
+ *   - the host-recorded request body, decoded once: JSON, else a url-encoded form, else the raw text (tagged, so no
+ *     encoding collides with another).
+ *
+ * Fresh-twin custody runs each twin on its own fresh state, so a twin may carry its own host-attested fresh-state
+ * token (`kovo.mint('mutationCanary')` plaintext / `kovo.adopt` value). Only whole string values equal to the twin's
+ * own token are abstracted. Raw text bodies are never rewritten.
+ *
+ * Fail closed: a missing record, or a stored request body whose digest differs from the recorded `bodySha256`
+ * (unreadable / truncated), yields `null`, and the adapter then forwards no valid arm.
+ */
+import { createHash } from 'node:crypto'
+import type { TranscriptStore } from '../../verify-claims.ts'
+
+const FORM_MEDIA_TYPE = 'application/x-www-form-urlencoded'
+/** Placeholder for the twin's own fresh-state token (the NUL prefix never occurs in a decoded HTTP value). */
+const FRESH_STATE = '\u0000fresh-state'
+
+/** The `Content-Type` media type of a request (lowercase, parameters dropped; `''` when absent). */
+export function requestMediaTypeOf(headers: Readonly<Record<string, string>>): string {
+  const ct = Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
+  return ct.split(';')[0]!.trim().toLowerCase()
+}
+
+/** A url-encoded form body as JSON: a field sent more than once keeps every value, in order. */
+export function decodeFormBody(body: string): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {}
+  for (const [k, v] of new URLSearchParams(body)) {
+    const prev = out[k]
+    out[k] = prev === undefined ? v : [...(Array.isArray(prev) ? prev : [prev]), v]
+  }
+  return out
+}
+
+/** Decoded request body; the tag keeps JSON, form and raw text from ever colliding. */
+export type RaceArmBody =
+  | { readonly json: unknown }
+  | { readonly form: Record<string, string | string[]> }
+  | { readonly text: string }
+
+/** One race arm's request identity, forwarded as the kernel arm's `requestJson`. */
+export interface RaceArmRequestIdentity {
+  readonly query: readonly (readonly [string, string])[]
+  readonly mediaType: string
+  readonly body: RaceArmBody
+}
+
+const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
+
+function decodeBody(raw: string, mediaType: string, abstract: (v: string) => string): RaceArmBody {
+  if (raw === '') return { text: '' }
+  try {
+    return { json: JSON.parse(raw, (_k, v: unknown) => (typeof v === 'string' ? abstract(v) : v)) }
+  } catch {
+    if (mediaType !== FORM_MEDIA_TYPE) return { text: raw }
+  }
+  const form = decodeFormBody(raw)
+  for (const [k, v] of Object.entries(form))
+    form[k] = Array.isArray(v) ? v.map(abstract) : abstract(v)
+  return { form }
+}
+
+/**
+ * Request identity of one host-recorded race arm, or `null` when its request custody is incomplete. `freshToken` is
+ * the twin's own host-attested fresh-state token (`null` when the twins share one state).
+ */
+export function raceArmRequestIdentity(
+  transcript: TranscriptStore,
+  exchangeId: string,
+  freshToken: string | null,
+): RaceArmRequestIdentity | null {
+  const req = transcript.get(exchangeId)?.request
+  if (!req) return null
+  const raw = transcript.requestBody(exchangeId) ?? ''
+  if (sha256(raw) !== req.bodySha256) return null
+  const abstract = (v: string): string => (freshToken && v === freshToken ? FRESH_STATE : v)
+  const q = req.pathAndQuery.indexOf('?')
+  const query = [...new URLSearchParams(q >= 0 ? req.pathAndQuery.slice(q + 1) : '')]
+    .map(([k, v]) => [k, abstract(v)] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const mediaType = requestMediaTypeOf(req.headers)
+  return { query, mediaType, body: decodeBody(raw, mediaType, abstract) }
+}

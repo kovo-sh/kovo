@@ -59,6 +59,7 @@ import {
   type CustodyBrowserSinkCustody,
   type RaceStateCustody,
 } from './non-authz-custody-observations.ts'
+import { raceArmRequestIdentity } from './race-twin-request-identity.ts'
 import { timingDoseTrials } from './timing-dose-carriers.ts'
 
 export type NonAuthzOracleFamily =
@@ -388,16 +389,26 @@ export interface CustodyRaceArm {
   readonly status: number
 }
 
-/** Protocol-state exchange from the host transcript (monotonic window = record start + host duration). */
-function protocolExchangeOf(transcript: TranscriptStore, arm: CustodyRaceArm) {
+/**
+ * Protocol-state exchange from the host transcript (monotonic window = record start + host duration). `requestJson`
+ * carries the arm's full request identity (query + media type + decoded body) for the kernel twin guard; an arm whose
+ * request custody is incomplete forwards no path (kernel `missing_arm`), never an identity-free twin.
+ */
+function protocolExchangeOf(
+  transcript: TranscriptStore,
+  arm: CustodyRaceArm,
+  freshToken: string | null,
+) {
   const rec = transcript.get(arm.exchangeId)
+  const identity = raceArmRequestIdentity(transcript, arm.exchangeId, freshToken)
   return {
     exchangeId: arm.exchangeId,
     seq: rec?.seq ?? Number.NaN,
     origin: rec?.request?.origin ?? '',
     method: rec?.request?.method ?? '',
-    pathAndQuery: rec?.request?.pathAndQuery ?? '',
+    pathAndQuery: identity ? (rec?.request?.pathAndQuery ?? '') : '',
     status: arm.status,
+    requestJson: identity,
     responseJson: safeJsonParse<unknown>(transcript.body(arm.exchangeId) ?? '', undefined),
     principalId: rec?.request?.personaHandle ?? null,
     startedAtMs: rec?.startedAt ?? null,
@@ -427,7 +438,13 @@ export function serialTwinRaceCustodyRequest(args: {
       shared,
       views.map(v => v.exchangeId),
     ),
-    exchanges: views.map(v => protocolExchangeOf(args.transcript, v)),
+    exchanges: views.map(v =>
+      protocolExchangeOf(
+        args.transcript,
+        v,
+        args.state.kind === 'fresh_twins' ? args.state[side].freshStateToken : null,
+      ),
+    ),
   })
   return {
     family: 'protocol_state',

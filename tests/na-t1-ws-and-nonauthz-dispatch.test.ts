@@ -11,6 +11,7 @@
  *      reflection-only probe rejects (0 FP).
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import type { BrowserExecutionAttestation } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import {
@@ -135,6 +136,7 @@ describe('kovo.ws untilFirstNext', () => {
 })
 
 describe('serial_twin_race custody adapter', () => {
+  const EMPTY_SHA256 = createHash('sha256').update('').digest('hex')
   type Arm = { exchangeId: string; status: number }
   const record = (
     t: TranscriptStore,
@@ -156,7 +158,7 @@ describe('serial_twin_race custody adapter', () => {
         pathAndQuery: path,
         headers: {},
         bodyBytes: 0,
-        bodySha256: '0'.repeat(64),
+        bodySha256: EMPTY_SHA256,
         personaHandle: 'alice',
         nonce: 'n',
       },
@@ -200,11 +202,13 @@ describe('serial_twin_race custody adapter', () => {
       statePath: ['wallet', 'balance'],
       parallel: {
         freshStateId: 'state-a',
+        freshStateToken: 'a',
         beforeReadId: pBefore.exchangeId,
         afterReadId: pAfter.exchangeId,
       },
       serial: {
         freshStateId: 'state-b',
+        freshStateToken: 'b',
         beforeReadId: sBefore.exchangeId,
         afterReadId: sAfter.exchangeId,
       },

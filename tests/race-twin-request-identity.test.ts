@@ -1,0 +1,200 @@
+/**
+ * Serial-twin race request identity (BH36-RACE-TWIN-REQUEST-BINDING): the twin guard binds every arm's full request
+ * identity (canonical query + media type + decoded body), so a parallel burst of one operation and a serial twin of a
+ * different operation on the same multiplexed path never confirm `race_condition`. A twin's own host-attested
+ * fresh-state token is the only abstracted value; incomplete request custody fails closed.
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { describe, it } from 'node:test'
+import {
+  dispatchNonAuthzCustody,
+  serialTwinRaceCustodyRequest,
+  type CustodyRaceArm,
+} from '../src/server/verify/inline/non-authz-dispatch.ts'
+import type { RaceStateCustody } from '../src/server/verify/inline/non-authz-custody-observations.ts'
+import { raceArmRequestIdentity } from '../src/server/verify/inline/race-twin-request-identity.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
+
+const ORIGIN = 'http://127.0.0.1:4100'
+const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
+
+interface Req {
+  readonly path: string
+  readonly body?: string
+  readonly contentType?: string
+  /** Stored body differs from the recorded digest (truncated / unreadable custody). */
+  readonly tamper?: boolean
+}
+
+function record(
+  t: TranscriptStore,
+  method: string,
+  req: Req,
+  status: number,
+  response: unknown,
+  startedAt: number,
+  durationMs: number,
+): CustodyRaceArm {
+  const text = JSON.stringify(response)
+  const body = req.body ?? ''
+  const rec = t.record({
+    op: 'http',
+    startedAt,
+    durationMs,
+    request: {
+      origin: ORIGIN,
+      method,
+      pathAndQuery: req.path,
+      headers: req.contentType ? { 'Content-Type': req.contentType } : {},
+      bodyBytes: Buffer.byteLength(body),
+      bodySha256: sha256(req.tamper ? `${body}-full` : body),
+      personaHandle: 'alice',
+      nonce: 'n',
+    },
+    response: {
+      status,
+      headers: {},
+      bodyBytes: text.length,
+      bodySha256: sha256(text),
+      mediaType: 'application/json',
+    },
+    body: text,
+    rawRequestBody: body,
+  })
+  return { exchangeId: rec.exchangeId, status }
+}
+
+const JSON_CT = 'application/json'
+const gql = (op: string, code: string): Req => ({
+  path: '/graphql',
+  contentType: JSON_CT,
+  body: JSON.stringify({ operationName: op, variables: { code } }),
+})
+
+/** Burst of 3 (all accepted) on twin `a`, serial twin of 3 (1 accepted, 2 refusals) on twin `b`: a real race. */
+function race(parallel: (i: number) => Req, serial: (i: number) => Req, freshTokens = ['A', 'B']) {
+  const t = new TranscriptStore(undefined, { runId: 'run-bh36' })
+  const read = (n: number, at: number) =>
+    record(t, 'GET', { path: '/wallet' }, 200, { wallet: { balance: n } }, at, 5)
+  const pBefore = read(100, 900)
+  const burst = [0, 1, 2].map(i => record(t, 'POST', parallel(i), 200, { ok: true }, 1000 + i, 50))
+  const pAfter = read(70, 1100)
+  const sBefore = read(100, 1900)
+  const serialArms = [0, 1, 2].map(i =>
+    record(
+      t,
+      'POST',
+      serial(i),
+      i === 0 ? 200 : 409,
+      i === 0 ? { ok: true } : { used: true },
+      2000 + i * 20,
+      10,
+    ),
+  )
+  const sAfter = read(90, 2100)
+  const state: RaceStateCustody = {
+    kind: 'fresh_twins',
+    statePath: ['wallet', 'balance'],
+    parallel: {
+      freshStateId: 'adopt:A',
+      freshStateToken: freshTokens[0]!,
+      beforeReadId: pBefore.exchangeId,
+      afterReadId: pAfter.exchangeId,
+    },
+    serial: {
+      freshStateId: 'adopt:B',
+      freshStateToken: freshTokens[1]!,
+      beforeReadId: sBefore.exchangeId,
+      afterReadId: sAfter.exchangeId,
+    },
+  }
+  const req = serialTwinRaceCustodyRequest({
+    transcript: t,
+    batchId: 'b36',
+    burst,
+    serial: serialArms,
+    state,
+  })
+  return dispatchNonAuthzCustody(req)
+}
+
+describe('serial_twin_race twin guard binds full request identity', () => {
+  it('clean positive: identical burst + serial requests (own fresh-state token only) still confirm', () => {
+    const out = race(
+      () => gql('redeem', 'A'),
+      () => gql('redeem', 'B'),
+    )
+    assert.equal(out.confirmed, true, out.reason)
+    const form = race(
+      () => ({
+        path: '/act?code=A',
+        contentType: 'application/x-www-form-urlencoded',
+        body: 'op=redeem&c=A',
+      }),
+      () => ({
+        path: '/act?code=B',
+        contentType: 'application/x-www-form-urlencoded',
+        body: 'op=redeem&c=B',
+      }),
+    )
+    assert.equal(form.confirmed, true, form.reason)
+  })
+
+  it('rejects a repeatable burst + once-only serial twin on one body-dispatched path', () => {
+    const out = race(
+      () => gql('addToCart', 'A'),
+      () => gql('redeemOnce', 'B'),
+    )
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'serial_twin_race_twin_request_mismatch')
+  })
+
+  it('rejects different query-dispatched actions and binds duplicate keys', () => {
+    const action = race(
+      () => ({ path: '/rpc?action=list' }),
+      () => ({ path: '/rpc?action=claim' }),
+    )
+    assert.equal(action.reasonCode, 'serial_twin_race_twin_request_mismatch')
+    const dup = race(
+      () => ({ path: '/rpc?a=1&a=2' }),
+      () => ({ path: '/rpc?a=1' }),
+    )
+    assert.equal(dup.reasonCode, 'serial_twin_race_twin_request_mismatch')
+    const reordered = race(
+      () => ({ path: '/rpc?a=1&b=2&a=3' }),
+      () => ({ path: '/rpc?b=2&a=1&a=3' }),
+    )
+    assert.equal(reordered.confirmed, true, reordered.reason)
+  })
+
+  it('never abstracts another twin token, media type or raw text', () => {
+    // The serial twin replays the burst's token (not its own): different operation instance.
+    const foreign = race(
+      () => gql('redeem', 'A'),
+      () => gql('redeem', 'A'),
+    )
+    assert.equal(foreign.reasonCode, 'serial_twin_race_twin_request_mismatch')
+    const media = race(
+      () => ({ path: '/act', contentType: JSON_CT, body: '{"op":"redeem"}' }),
+      () => ({ path: '/act', contentType: 'application/x-www-form-urlencoded', body: 'op=redeem' }),
+    )
+    assert.equal(media.reasonCode, 'serial_twin_race_twin_request_mismatch')
+    const text = race(
+      () => ({ path: '/act', contentType: 'text/plain', body: 'redeem A' }),
+      () => ({ path: '/act', contentType: 'text/plain', body: 'redeem B' }),
+    )
+    assert.equal(text.reasonCode, 'serial_twin_race_twin_request_mismatch')
+  })
+
+  it('fails closed when any arm request body is not readable from host custody', () => {
+    const out = race(
+      i => ({ ...gql('redeem', 'A'), tamper: i === 1 }),
+      () => gql('redeem', 'B'),
+    )
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'serial_twin_race_missing_arm')
+    const t = new TranscriptStore(undefined, { runId: 'run-bh36' })
+    assert.equal(raceArmRequestIdentity(t, 'gx-missing', null), null)
+  })
+})
