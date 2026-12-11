@@ -190,6 +190,23 @@ test('a foreign-tenant write bound to the readback inside the bracket window own
   assert.equal(persisted([victimWrite(400), baseline, ctrl, batch, ownWrite, changed]), true)
 })
 
+test('an unfingerprinted pre-probe read never narrows the sole-writer window past a bound victim write', () => {
+  const victimWrite = entry('bh38-vw', 'setup', 'PATCH', 200, FOREIGN, 700, {
+    actor: VICTIM,
+    requestJson: { label: 'rotated' },
+    json: changed.step.json,
+  })
+  const blank = entry('bh38-rb1', 'control', 'GET', 200, FOREIGN, 900, {
+    actor: VICTIM,
+    json: { message: 'pending' },
+  })
+  const entries = [baseline, victimWrite, blank, ctrl, batch, changed]
+  assert.equal(persisted(entries), false)
+  assert.equal(evaluate(entries).confirmed, false)
+  // Clean twin: the null baseline alone does not block a sole-writer batch delta.
+  assert.equal(persisted([baseline, blank, ctrl, batch, changed]), true)
+})
+
 test('a slice naming another batch id below any fixed depth still yields no fingerprint (uncapped scan)', () => {
   let deep: unknown = 'sec_own_1'
   for (let i = 0; i < 40; i++) deep = { ref: deep }

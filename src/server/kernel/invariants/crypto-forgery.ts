@@ -506,8 +506,11 @@ export function preProbeBaselineFingerprints(
       canonicalReadbackRouteKey(pre) === rbRoute &&
       normKey(guardActorOf(pre)) === rbActor
     ) {
-      baselines.push(fp(pre))
-      lastTs = Math.max(lastTs, isFiniteTs(pre.timestampMs) ? pre.timestampMs : Infinity)
+      const preFp = fp(pre)
+      baselines.push(preFp)
+      // Only a fingerprinted baseline witnesses state: a null one must not narrow the sole-writer window.
+      if (preFp !== null)
+        lastTs = Math.max(lastTs, isFiniteTs(pre.timestampMs) ? pre.timestampMs : Infinity)
     }
   }
   return { rbFp, baselines, lastTs }
