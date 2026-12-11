@@ -231,6 +231,35 @@ describe('bindEvidence dimension matrix (@kernel)', () => {
     }
   })
 
+  it('operation: a repeated key inside a multipart part or a JSON query value is unobserved too', () => {
+    const b = 'r305b'
+    const multipart = (ops: string): RecordedRequest => ({
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/graphql',
+      requestHeaders: { 'content-type': `multipart/form-data; boundary=${b}` },
+      requestBody: `--${b}\r\nContent-Disposition: form-data; name="operations"\r\n\r\n${ops}\r\n--${b}--\r\n`,
+    })
+    const loginDoc = '"mutation { login { ok } }"'
+    const mpLogin = multipart(`{"query":${loginDoc}}`)
+    assert.equal(one(operationRequirement(mpLogin, mpLogin)), 'bound')
+    const mpRepeat = multipart(`{"query":"mutation { guest { ok } }","query":${loginDoc}}`)
+    assert.equal(one(operationRequirement(mpLogin, mpRepeat)), 'unobserved_fact')
+    assert.equal(one(operationRequirement(mpRepeat, mpLogin)), 'unobserved_fact')
+    const h = (c: string) => c.repeat(64)
+    const get = (ext: string): RecordedRequest => ({
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: `/graphql?extensions=${encodeURIComponent(ext)}`,
+    })
+    const pq = get(`{"persistedQuery":{"version":1,"sha256Hash":"${h('a')}"}}`)
+    assert.equal(one(operationRequirement(pq, pq)), 'bound')
+    const pqRepeat = get(
+      `{"persistedQuery":{"version":1,"sha256Hash":"${h('b')}","sha256Hash":"${h('a')}"}}`,
+    )
+    assert.equal(one(operationRequirement(pq, pqRepeat)), 'unobserved_fact')
+  })
+
   it('operation: a codec sentinel opId (no observed operation) never binds, even when both sides share it', () => {
     // Real decoder, so a renamed codec sentinel fails here instead of silently binding two operations.
     const body = (requestBody: unknown): RecordedRequest => ({ ...gql(''), requestBody })

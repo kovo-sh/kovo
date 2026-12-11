@@ -17,7 +17,11 @@ import {
   matchesBoundTerminalControl,
   type ControlTargetBindingContext,
 } from '../../composite-terminal.ts'
-import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
+import {
+  decodeMultipartEnvelope,
+  decodeProtocolRequest,
+  type DecodedRequest,
+} from '../../protocol/operation-ir.ts'
 import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
 import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -227,9 +231,24 @@ function repeatsJsonKey(body: unknown): boolean {
   return false
 }
 
-/** Decode a host-recorded request into operation evidence (no transcript entry); a repeated-key body is unobserved. */
+/**
+ * Every JSON-bearing text the codecs may parse from a recorded request: the raw body, each part of any multipart
+ * envelope a declared content type frames (a superset of the codec's fields, e.g. a GraphQL `operations` envelope), and
+ * each decoded query value (GET GraphQL `extensions`, tRPC `input`).
+ */
+function jsonCarriers(ex: RecordedRequest): unknown[] {
+  const q = ex.pathAndQuery.indexOf('?'),
+    bodyText = typeof ex.requestBody === 'string' ? ex.requestBody : undefined
+  const parts = Object.entries(ex.requestHeaders ?? {})
+    .filter(([k, v]) => k.trim().toLowerCase() === 'content-type' && typeof v === 'string')
+    .flatMap(([, ct]) => decodeMultipartEnvelope(ct, bodyText)?.parts ?? [])
+  const query = q >= 0 ? [...new URLSearchParams(ex.pathAndQuery.slice(q + 1).split('#')[0])] : []
+  return [ex.requestBody, ...parts.map(p => p.rawBody), ...query.map(([, v]) => v)]
+}
+
+/** Decode a host-recorded request into operation evidence (no transcript entry); a repeated-key carrier is unobserved. */
 const requestOperation = (ex: RecordedRequest): OperationEvidence | null =>
-  repeatsJsonKey(ex.requestBody)
+  jsonCarriers(ex).some(repeatsJsonKey)
     ? null
     : {
         request: decodeProtocolRequest({
