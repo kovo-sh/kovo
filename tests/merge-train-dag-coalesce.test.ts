@@ -79,8 +79,6 @@ function fixture(t: TestContext) {
     KOVO_MERGE_AUTO_SYNC_FARM: '0',
     KOVO_MERGE_BATCH_GATE_CMD: '',
     KOVO_MERGE_REMOTE_GATE: 'local',
-    // The enqueue CLI places its pre-enqueue check separately from the merge gate.
-    KOVO_POOL_OFF: '1',
     KOVO_NO_OPUS_REVIEW: '0',
     KOVO_OPUS_REVIEW_CMD: 'exit 0',
     GATE_TRACE: gateTrace,
