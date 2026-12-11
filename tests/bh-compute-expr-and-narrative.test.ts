@@ -27,7 +27,7 @@ import {
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import {
   authDeniedStatus,
-  evaluateUniversalPrimitive,
+  evaluateAccessDifferential,
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
 import {
@@ -471,7 +471,7 @@ test('BH4-07: GraphQL 200 + UNAUTHENTICATED and 302 -> /login are denied auth-by
     null,
   )
 
-  const prim = evaluateUniversalPrimitive('access_differential', {
+  const prim = evaluateAccessDifferential({
     control: rec('c', 1, gqlControl, GQL_BODY),
     variant: rec('v', 2, gqlProbe, GQL_BODY),
     bindRoute: true,
@@ -645,7 +645,7 @@ for (const caseId of [
       if (pin.entryPoint === 'verifyReceipt') confirmed = receiptScenario(pin.scenario!)
       else if (pin.entryPoint === 'evaluateClaim') confirmed = claimScenario(pin.scenario!)
       else {
-        const d = evaluateUniversalPrimitive('access_differential', {
+        const d = evaluateAccessDifferential({
           control: signed(pin.control!),
           variant: signed(pin.variant!),
           bindRoute: true,
