@@ -169,6 +169,7 @@
     "missing-auth-header-dispatch-logout-bounce-fp",
     "missing-auth-neutral-nested-read-guard-fp",
     "missing-auth-query-dispatch-logout-bounce-fp",
+    "missing-auth-same-verb-deeper-guard-fp",
     "missing-auth-shared-dispatch-header-witness-bounce-fp",
     "missing-auth-sibling-403-blocks-authenticated-too-fp",
     "missing-auth-soft-denied-witness-login-bounce-fp",
