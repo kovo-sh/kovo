@@ -217,46 +217,49 @@ describe('arena persona auth liveness gate', () => {
     assert.equal(t.hits(), before, 'anonymous-only persona maps send no probe')
   })
 
-  it('real arena-race process: a dead persona fails the cell before the engine binds, secret-free', async () => {
-    const t = await listenTarget()
-    const { code, stderr, stdout, out } = await runArena(t.url, ['--auth-check-path', '/api/me'])
-    assert.equal(code, 1, `race is unfair (exit 1)\n${stderr}`)
-    assert.match(stderr, /PERSONA_AUTH_DEAD \{"target":"app","persona":"bob","status":401/)
-    assert.doesNotMatch(
-      stderr,
-      /coding-swarm-coordinator@app: llm=/,
-      'the engine runtime never bound',
-    )
-    for (const secret of [LIVE, DEAD])
-      assert.ok(!(stderr + stdout).includes(secret), 'credentials are never printed')
-    assert.match(stdout, /INCONCLUSIVE \(FAIRNESS_VIOLATION: COHORT_ASYMMETRY\)/)
-    const doc = JSON.parse(readFileSync(out, 'utf8')) as {
-      results: { stopReason: string; cellFailed?: boolean; spendUsd: number }[]
-      errors: { error: string }[]
-    }
-    assert.equal(doc.results.length, 1)
-    assert.equal(doc.results[0]!.stopReason, 'persona_auth_dead')
-    assert.equal(doc.results[0]!.spendUsd, 0)
-    assert.ok(doc.errors.some(e => e.error.startsWith('PERSONA_AUTH_DEAD ')))
-  })
+  // The two real `arena-race.ts` spawns are independent (own loopback target, temp dir, --out): run them concurrently.
+  describe('real arena-race processes', { concurrency: true }, () => {
+    it('real arena-race process: a dead persona fails the cell before the engine binds, secret-free', async () => {
+      const t = await listenTarget()
+      const { code, stderr, stdout, out } = await runArena(t.url, ['--auth-check-path', '/api/me'])
+      assert.equal(code, 1, `race is unfair (exit 1)\n${stderr}`)
+      assert.match(stderr, /PERSONA_AUTH_DEAD \{"target":"app","persona":"bob","status":401/)
+      assert.doesNotMatch(
+        stderr,
+        /coding-swarm-coordinator@app: llm=/,
+        'the engine runtime never bound',
+      )
+      for (const secret of [LIVE, DEAD])
+        assert.ok(!(stderr + stdout).includes(secret), 'credentials are never printed')
+      assert.match(stdout, /INCONCLUSIVE \(FAIRNESS_VIOLATION: COHORT_ASYMMETRY\)/)
+      const doc = JSON.parse(readFileSync(out, 'utf8')) as {
+        results: { stopReason: string; cellFailed?: boolean; spendUsd: number }[]
+        errors: { error: string }[]
+      }
+      assert.equal(doc.results.length, 1)
+      assert.equal(doc.results[0]!.stopReason, 'persona_auth_dead')
+      assert.equal(doc.results[0]!.spendUsd, 0)
+      assert.ok(doc.errors.some(e => e.error.startsWith('PERSONA_AUTH_DEAD ')))
+    })
 
-  it('real arena-race process: API-token personas behind a GET / -> 302 root, no --auth-check-path, are not dead', async () => {
-    const t = await listenTarget()
-    const { stderr, stdout, out } = await runArena(t.url, [])
-    assert.match(
-      stderr,
-      /persona-auth app alice: unverified\(302, liveness_probe_skipped_no_auth_path\)/,
-    )
-    assert.match(
-      stderr,
-      /persona-auth app bob: unverified\(302, liveness_probe_skipped_no_auth_path\)/,
-    )
-    assert.doesNotMatch(stderr, /PERSONA_AUTH_DEAD/)
-    for (const secret of [LIVE, DEAD])
-      assert.ok(!(stderr + stdout).includes(secret), 'credentials are never printed')
-    const doc = JSON.parse(readFileSync(out, 'utf8')) as { results: { stopReason: string }[] }
-    assert.equal(doc.results.length, 1)
-    assert.notEqual(doc.results[0]!.stopReason, 'persona_auth_dead')
+    it('real arena-race process: API-token personas behind a GET / -> 302 root, no --auth-check-path, are not dead', async () => {
+      const t = await listenTarget()
+      const { stderr, stdout, out } = await runArena(t.url, [])
+      assert.match(
+        stderr,
+        /persona-auth app alice: unverified\(302, liveness_probe_skipped_no_auth_path\)/,
+      )
+      assert.match(
+        stderr,
+        /persona-auth app bob: unverified\(302, liveness_probe_skipped_no_auth_path\)/,
+      )
+      assert.doesNotMatch(stderr, /PERSONA_AUTH_DEAD/)
+      for (const secret of [LIVE, DEAD])
+        assert.ok(!(stderr + stdout).includes(secret), 'credentials are never printed')
+      const doc = JSON.parse(readFileSync(out, 'utf8')) as { results: { stopReason: string }[] }
+      assert.equal(doc.results.length, 1)
+      assert.notEqual(doc.results[0]!.stopReason, 'persona_auth_dead')
+    })
   })
 })
 
