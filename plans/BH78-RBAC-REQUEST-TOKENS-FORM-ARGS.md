@@ -19,3 +19,7 @@
   `denial_witness_session_unproven`, and `sibling_not_collection_read_gate` paths.
 - `idFreeRead`'s entity-id body scan still reads only `requestJson`. Form-body ids are caught through the
   `objectIds`-in-tokens check, which now includes args.
+- R3-05 independent review: `requestTokens` also keeps each token trimmed (callers compare `normStr` ids, so a
+  whitespace-padded own id in a form or JSON field is still self) and returns `null` when the walk is exhausted by
+  depth (a leaf below depth 8 could name self). Pin:
+  `tests/parity/corpus/r305-c32-review-bh78-padded-deep-self-token-fp.json`.

@@ -552,6 +552,7 @@
     "r305-c32-causal-t3b-owner-only-edit-view-fp",
     "r305-c32-causal-t3b-team-readable-announcement-fp",
     "r305-c32-review-bh78-form-body-self-mutation-fp",
+    "r305-c32-review-bh78-padded-deep-self-token-fp",
     "r305-k3-lattice-deep-body-epoch-counter-drop-fp",
     "r305-k3-stepup-readback-reflection-fp",
     "r305-k3-stepup-rebind-not-fresh-fp",
