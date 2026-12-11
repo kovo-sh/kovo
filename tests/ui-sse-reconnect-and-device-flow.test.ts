@@ -15,10 +15,7 @@ import {
   SSE_RECONNECT_BACKOFF,
 } from '../src/components/retry-backoff.ts'
 import type { TimerPort } from '../src/components/retry-backoff.ts'
-import {
-  isPatchInFlight,
-  runExclusivePatch,
-} from '../src/components/run/patch-inflight.ts'
+import { isPatchInFlight, runExclusivePatch } from '../src/components/run/patch-inflight.ts'
 import { isNonTerminalRunStatus } from '../src/shared/run-status.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
