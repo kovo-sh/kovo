@@ -285,7 +285,8 @@
     "k2a-field-scope-rls-opus-bypass-fp"
   ],
   "field_scope_rls/intervening_grant": [
-    "r305-c-bind-2f-review-field-scope-5xx-share-mask-window-fp"
+    "r305-c-bind-2f-review-field-scope-5xx-share-mask-window-fp",
+    "r305-bh64-review-field-scope-credless-masks-share-window-fp"
   ],
   "field_scope_rls/witness_session_unbound": [
     "k2a-field-scope-rls-r305-cross-origin-mask-fp"
