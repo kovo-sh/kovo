@@ -504,6 +504,7 @@
     "r305-rar-rotation-enforced-fp"
   ],
   "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven": [
+    "r305-bl-del-rar-full-shape-self-read-bola-fp",
     "c13-fp-protocol-csrf-no-state-persistence",
     "c13-fp-protocol-mass-assign-server-ignored",
     "c21-mass-assign-graphql-mutation-readback-fp",
