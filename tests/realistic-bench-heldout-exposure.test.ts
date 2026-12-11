@@ -6,8 +6,9 @@
  *   - real CLI: `--held-out --seeds` persists exposure even when every cell then fails fast.
  *   - re-recording the same explicit seeds (a matrix child after its parent recorded them) adds no duplicate.
  *   - a certify draw skips seeds a standalone run already executed (draw-cursor half of the leak).
- *   - clean twins: dev seeds and `--heldout-domain smoke` cells leave the registry untouched.
- *   - matrix held-out cells forward `--exposed-seeds` (and the smoke domain) to the child runner.
+ *   - clean twins: dev seeds and verified `--heldout-smoke-draw` cells leave the registry untouched.
+ *   - a forged smoke claim (seed not derived from the smoke HMAC domain in bounds) is refused pre-cell.
+ *   - matrix held-out cells forward `--exposed-seeds` (and the smoke draw bounds) to the child runner.
  *
  * Cells fail fast on a missing `--resume-snapshot` directory, so no app boots. Uses a synthetic salt only.
  */
@@ -21,7 +22,10 @@ import { fileURLToPath } from 'node:url'
 import { drawUnburnedHeldoutSeeds, loadExposedSeedState } from '../scripts/bench-ledger.ts'
 import { buildCells, cellChildArgs, parseMatrixArgs } from '../scripts/benchmark-agentic-matrix.ts'
 import { parseRealisticArgs } from '../scripts/benchmark-realistic-args.ts'
-import { recordMatrixSeedExposure } from '../scripts/lib/heldout-seed-exposure.ts'
+import {
+  assertSmokeDrawSeeds,
+  recordMatrixSeedExposure,
+} from '../scripts/lib/heldout-seed-exposure.ts'
 import { listHeldoutSeedsWithIndices } from '../benchmarks/realistic-bench/generator/seeds.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 
@@ -141,19 +145,87 @@ describe('standalone realistic-bench held-out runs record exposure', { concurren
   test('clean twins: dev seeds and smoke-domain cells record nothing', async t => {
     const dir = tmp(t)
     const exposedPath = join(dir, 'EXPOSED_SEEDS.json')
-    const smokeSeeds = ['--held-out', '--seeds', '1000009', '--heldout-domain', 'smoke']
+    const [smokeSeed] = listHeldoutSeedsWithIndices(1, TEST_SALT, {
+      startIndex: 2,
+      domain: 'smoke',
+    })
+    const smokeSeeds = [
+      '--held-out',
+      '--seeds',
+      String(smokeSeed!.seed),
+      '--heldout-smoke-draw',
+      '2:2',
+    ]
     const [dev, smoke] = await Promise.all([
       run(t, REALISTIC, realisticArgs(dir, exposedPath, ['--seed', '1'])),
       run(t, REALISTIC, realisticArgs(dir, exposedPath, smokeSeeds)),
     ])
     for (const r of [dev, smoke]) {
       assert.notEqual(r.code, 0)
-      assert.doesNotMatch(r.stderr, /unknown flag/)
+      assert.doesNotMatch(r.stderr, /unknown flag|smoke HMAC domain/)
     }
     assert.equal(existsSync(exposedPath), false)
     assert.throws(
-      () => parseRealisticArgs(['--seed', '1', '--heldout-domain', 'smoke'], {}),
-      /--heldout-domain requires --held-out/,
+      () => parseRealisticArgs(['--seed', '1', '--heldout-smoke-draw', '0:0'], {}),
+      /--heldout-smoke-draw requires --held-out/,
+    )
+    for (const bad of ['smoke', '3:1', '-1:2'])
+      assert.throws(
+        () =>
+          parseRealisticArgs(['--held-out', '--seeds', '1000009', '--heldout-smoke-draw', bad], {
+            KOVO_RB_HELDOUT_SALT: TEST_SALT,
+          }),
+        /--heldout-smoke-draw must be <start>:<end>/,
+      )
+  })
+
+  test('a forged smoke claim is refused before any cell runs and before any exposure write', async t => {
+    const dir = tmp(t)
+    const exposedPath = join(dir, 'EXPOSED_SEEDS.json')
+    // A certify-domain seed (or a smoke seed outside the claimed bounds) cannot pass as smoke.
+    const [certifySeed] = listHeldoutSeedsWithIndices(1, TEST_SALT, { domain: 'certify' })
+    const [smokeAt5] = listHeldoutSeedsWithIndices(1, TEST_SALT, { startIndex: 5, domain: 'smoke' })
+    for (const seed of [certifySeed!.seed, smokeAt5!.seed]) {
+      const r = await run(
+        t,
+        REALISTIC,
+        realisticArgs(dir, exposedPath, [
+          '--held-out',
+          '--seeds',
+          String(seed),
+          '--heldout-smoke-draw',
+          '0:4',
+        ]),
+      )
+      assert.notEqual(r.code, 0)
+      assert.match(r.stderr, /do not derive from the smoke HMAC domain at indices 0\.\.4/)
+      assert.equal(existsSync(join(dir, 'out')), false, 'refused before the out dir / any cell')
+    }
+    assert.equal(existsSync(exposedPath), false)
+    assert.throws(
+      () =>
+        recordMatrixSeedExposure(
+          {
+            seeds: [certifySeed!.seed],
+            heldoutDraw: { domain: 'smoke', startIndex: 0, endIndex: 3 },
+            exposedSeedsPath: exposedPath,
+          },
+          'forged',
+          'sha',
+        ),
+      /KOVO_RB_HELDOUT_SALT/,
+      'an unverifiable (unsalted) smoke claim fails closed',
+    )
+    const smokeDraw = { domain: 'smoke' as const, startIndex: 0, endIndex: 3 }
+    assert.throws(
+      () => assertSmokeDrawSeeds([certifySeed!.seed], smokeDraw, TEST_SALT),
+      /do not derive from the smoke HMAC domain/,
+    )
+    const smokeSeeds = listHeldoutSeedsWithIndices(2, TEST_SALT, { startIndex: 0, domain: 'smoke' })
+    assertSmokeDrawSeeds(
+      smokeSeeds.map(entry => entry.seed),
+      { ...smokeDraw, endIndex: smokeSeeds[1]!.index },
+      TEST_SALT,
     )
   })
 
@@ -173,7 +245,10 @@ describe('standalone realistic-bench held-out runs record exposure', { concurren
       const parsed = parseRealisticArgs(childArgs.slice(1), { KOVO_RB_HELDOUT_SALT: TEST_SALT })
       assert.equal(flagValue(childArgs, '--exposed-seeds'), exposedSeedsPath)
       assert.equal(parsed.exposedSeedsPath, exposedSeedsPath)
-      assert.equal(parsed.heldoutDomain, domain)
+      assert.deepEqual(
+        parsed.heldoutSmokeDraw,
+        domain === 'smoke' ? { startIndex: 0, endIndex: 0 } : undefined,
+      )
     }
   })
 })

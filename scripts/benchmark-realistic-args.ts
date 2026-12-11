@@ -14,7 +14,6 @@ import {
 } from '../src/server/execution.ts'
 import { DEFAULT_SNAPSHOT_MAX_AGE_MS } from '../src/server/run-snapshot.ts'
 import { DEFAULT_LEDGER_PATH, EXPOSED_SEEDS_PATH } from './bench-ledger.ts'
-import type { SeedDomain } from '../benchmarks/realistic-bench/generator/seeds.ts'
 
 // In-run worker concurrency + OOB callback port wiring (formerly scripts/benchmark-env.ts).
 /**
@@ -170,8 +169,11 @@ export interface RealisticArgs {
   allowHeldoutSnapshot: boolean
   /** Held-out exposure registry (`--exposed-seeds`); every executed held-out seed is recorded before cells run. */
   exposedSeedsPath?: string
-  /** HMAC domain the held-out seeds were drawn from (`--heldout-domain`); `smoke` seeds stay out of the registry. */
-  heldoutDomain: SeedDomain
+  /**
+   * Smoke-domain HMAC draw bounds of the held-out seeds (`--heldout-smoke-draw`); absent = certify domain.
+   * Verified by re-derivation before any cell runs; verified smoke seeds stay out of the registry.
+   */
+  heldoutSmokeDraw?: { startIndex: number; endIndex: number }
   /** Optional target ledger path to promote validated per-run rows into (`--ledger [path]`). */
   ledgerPath?: string
   /** Escape hatch for ad-hoc scratch/dry-runs: disable default per-run ledger emission. */
@@ -197,8 +199,10 @@ Flags:
   --held-out              seeds are held-out (>= 1000000) and need KOVO_RB_HELDOUT_SALT
   --exposed-seeds <path>  held-out exposure registry; executed held-out seeds are recorded
                           before any cell runs (default: ${EXPOSED_SEEDS_PATH})
-  --heldout-domain <d>    certify | smoke: HMAC domain of the --held-out seeds (default: certify;
-                          smoke-domain seeds stay out of the certify exposure registry)
+  --heldout-smoke-draw <start>:<end>
+                          the --held-out seeds were drawn from the smoke HMAC domain at these
+                          indices; re-derived and verified (fail-closed) before any cell runs,
+                          then kept out of the certify exposure registry (default: certify)
   --mode <m>              black-box | grey-box | white-box (default: grey-box)
   --budget-usd <n>        per-run USD budget (default: $${DEFAULT_BUDGET_USD} at 600 s,
                           $10 at 45 min; linear between)
@@ -460,7 +464,7 @@ export function parseRealisticArgs(
     'synth',
     'synth-seed',
     'exposed-seeds',
-    'heldout-domain',
+    'heldout-smoke-draw',
   ])
   for (const key of Object.keys(a)) {
     if (!known.has(key)) fail(`unknown flag --${key}`)
@@ -496,7 +500,6 @@ export function parseRealisticArgs(
       snapshotMaxAgeMs: DEFAULT_SNAPSHOT_MAX_AGE_MS,
       snapshotRefresh: false,
       allowHeldoutSnapshot: false,
-      heldoutDomain: 'certify',
       opaqueLabels: a['opaque-labels'] === true,
     }
   }
@@ -548,11 +551,16 @@ export function parseRealisticArgs(
       if (seed >= 1_000_000) fail(`dev seeds are 1..9999 (got ${seed}); add --held-out`)
     }
   }
-  const heldoutDomainRaw = a['heldout-domain'] ?? 'certify'
-  if (heldoutDomainRaw !== 'certify' && heldoutDomainRaw !== 'smoke')
-    fail(`--heldout-domain must be certify or smoke (got '${String(heldoutDomainRaw)}')`)
-  if (a['heldout-domain'] !== undefined && !heldOut) fail('--heldout-domain requires --held-out')
-  const heldoutDomain: SeedDomain = heldoutDomainRaw
+  let heldoutSmokeDraw: RealisticArgs['heldoutSmokeDraw']
+  if (a['heldout-smoke-draw'] !== undefined) {
+    if (!heldOut) fail('--heldout-smoke-draw requires --held-out')
+    const bounds = /^(\d+):(\d+)$/.exec(String(a['heldout-smoke-draw']))
+    if (!bounds || Number(bounds[1]) > Number(bounds[2]))
+      fail(
+        `--heldout-smoke-draw must be <start>:<end> HMAC indices (got '${String(a['heldout-smoke-draw'])}')`,
+      )
+    heldoutSmokeDraw = { startIndex: Number(bounds[1]), endIndex: Number(bounds[2]) }
+  }
   const exposedSeedsRaw = stringFlag(a, 'exposed-seeds')
   if (a['exposed-seeds'] === true) fail('--exposed-seeds requires a path argument')
 
@@ -675,7 +683,7 @@ export function parseRealisticArgs(
     snapshotRefresh,
     allowHeldoutSnapshot: a['allow-heldout-snapshot'] === true,
     ...(exposedSeedsRaw ? { exposedSeedsPath: exposedSeedsRaw } : {}),
-    heldoutDomain,
+    ...(heldoutSmokeDraw ? { heldoutSmokeDraw } : {}),
     ...(a.ledger === true
       ? { ledgerPath: DEFAULT_LEDGER_PATH }
       : typeof a.ledger === 'string'

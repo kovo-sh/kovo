@@ -7,8 +7,14 @@
  * explicit `--certify --seeds` reuse is refused. Only seeds drawn from the disjoint `'smoke'` HMAC
  * domain stay out of the certify registry. Explicit seeds (no HMAC draw) that the registry already
  * holds add no duplicate record, so a matrix child re-recording its parent's seeds is a no-op.
+ * A smoke claim is never taken on trust: every seed must re-derive from the smoke HMAC domain
+ * inside the claimed draw bounds (salted), or the run is refused before any cell runs.
  */
-import { HELDOUT_MIN, type SeedDomain } from '../../benchmarks/realistic-bench/generator/seeds.ts'
+import {
+  deriveHeldoutSeedAt,
+  HELDOUT_MIN,
+  type SeedDomain,
+} from '../../benchmarks/realistic-bench/generator/seeds.ts'
 import { loadExposedSeedState, recordExposedHeldoutSeeds } from '../bench-ledger.ts'
 
 /** HMAC domain and index bounds of a salted held-out draw (absent for explicit `--seeds`). */
@@ -24,13 +30,49 @@ interface HeldoutExposureInput {
   exposedSeedsPath?: string
 }
 
+/**
+ * Fail closed unless every held-out seed re-derives from the `'smoke'` HMAC domain at an index in
+ * `[startIndex, endIndex]` under the held-out salt (an unverifiable smoke claim would otherwise
+ * keep certify-domain seeds out of the exposure registry).
+ */
+export function assertSmokeDrawSeeds(
+  seeds: readonly number[],
+  draw: HeldoutSeedDraw,
+  salt?: string,
+): void {
+  const { startIndex, endIndex } = draw
+  if (
+    !Number.isInteger(startIndex) ||
+    !Number.isInteger(endIndex) ||
+    startIndex < 0 ||
+    endIndex < startIndex
+  ) {
+    throw new Error(
+      `smoke held-out draw needs index bounds 0 <= start <= end (got ${startIndex}:${endIndex})`,
+    )
+  }
+  const pending = new Set(seeds.filter(seed => seed >= HELDOUT_MIN))
+  for (let index = startIndex; index <= endIndex && pending.size > 0; index += 1) {
+    pending.delete(deriveHeldoutSeedAt(index, salt, 'smoke').seed)
+  }
+  if (pending.size > 0) {
+    throw new Error(
+      `held-out seed(s) ${[...pending].join(',')} do not derive from the smoke HMAC domain at indices ` +
+        `${startIndex}..${endIndex}; refusing to keep them out of the certify exposure registry`,
+    )
+  }
+}
+
 /** Persist every executed held-out seed of a run (no-op when the run executes none). */
 export function recordMatrixSeedExposure(
   input: HeldoutExposureInput,
   runId: string,
   gitSha: string,
 ): void {
-  if (input.heldoutDraw?.domain === 'smoke') return
+  if (input.heldoutDraw?.domain === 'smoke') {
+    assertSmokeDrawSeeds(input.seeds, input.heldoutDraw)
+    return
+  }
   let heldOut = input.seeds.filter(seed => seed >= HELDOUT_MIN)
   if (heldOut.length > 0 && !input.heldoutDraw) {
     const { exposedSeeds } = loadExposedSeedState(input.exposedSeedsPath)

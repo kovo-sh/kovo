@@ -638,7 +638,10 @@ export function cellChildArgs(cell: MatrixCell, args: MatrixArgs): string[] {
   if (cell.seedSet === 'held-out') {
     // The child records exposure through the same helper: same registry, same HMAC domain (no-op once recorded here).
     childArgs.push('--held-out', '--exposed-seeds', args.exposedSeedsPath ?? EXPOSED_SEEDS_PATH)
-    if (args.heldoutDraw?.domain === 'smoke') childArgs.push('--heldout-domain', 'smoke')
+    if (args.heldoutDraw?.domain === 'smoke') {
+      // Bounds let the child re-derive (and so verify) the smoke claim instead of trusting it.
+      childArgs.push('--heldout-smoke-draw', `${args.heldoutDraw.startIndex}:${args.heldoutDraw.endIndex}`)
+    }
   }
   if (args.noLlm) {
     childArgs.push('--no-llm')
