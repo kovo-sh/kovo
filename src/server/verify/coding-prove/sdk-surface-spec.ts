@@ -302,12 +302,18 @@ interface KovoHttpOptions {
 
 /** \`path\` is an alias of \`url\` (pass one). */
 type KovoHttpRequest = KovoHttpOptions & ({ url: string } | { path: string })
+/** Response header record + non-enumerable fetch-style reads (\`entries\` / \`keys\` / \`values\` return arrays). */
+type KovoResponseHeaders = Readonly<Record<string, string>> & {
+  get(name: string): string | null; has(name: string): boolean
+  forEach(cb: (value: string, name: string) => void): void
+  entries(): [string, string][]; keys(): string[]; values(): string[]
+}
 /** Frozen, scrubbed response view. */
 interface KovoResponse {
   readonly status: number
   readonly ok: boolean
-  /** Lowercase keys; any-case lookup works. */
-  readonly headers: Readonly<Record<string, string>>
+  /** Lowercase keys (\`headers['content-type']\`); fetch-style \`get\` / \`has\` are case-insensitive. */
+  readonly headers: KovoResponseHeaders
   /** Raw body string (empty on 204 / HEAD). */
   readonly body: string
   /** PROPERTY alias of \`body\` (read \`res.text\`, never call \`res.text()\`). */

@@ -669,6 +669,13 @@ function createRealmMembrane(tk: RealmToolkit) {
       const coerce = Object.getOwnPropertyDescriptor(v, Symbol.toPrimitive)?.value as unknown
       if (typeof coerce === 'function')
         Object.defineProperty(copy, Symbol.toPrimitive, { value: toRealm(coerce) })
+      // Non-enumerable host methods (fetch-style response `headers.get` / `forEach`) cross as non-enumerable wrapped
+      // realm arrows, so key enumeration of the copy still lists only the record's data.
+      for (const key of Object.getOwnPropertyNames(v)) {
+        const desc = Object.getOwnPropertyDescriptor(v, key)
+        if (desc && !desc.enumerable && typeof desc.value === 'function')
+          Object.defineProperty(copy, key, { value: toRealm(desc.value) })
+      }
       out = Object.isFrozen(v) ? Object.freeze(copy) : copy
     }
     seen.set(v, out)

@@ -6,9 +6,9 @@
  *   - Heredocs (`<<'EOF'`, `<<"EOF"`, `<<EOF`, `<<-EOF`) are extracted BEFORE argv splitting, so apostrophes and
  *     quotes inside a heredoc body (e.g. JS comments in a verification script) never surface as `unbalanced quotes`.
  *     The body is taken literally (no `$var` expansion: there is no shell on the host side).
- *   - A single `|` may send builtin output to one stdin-only sandbox filter (`jq`, `rg`, `head`, `tail`, `sed -n`
- *     line ranges). Chaining, redirections and shell substitutions are refused with `exit=2`, except the inert forms
- *     a host builtin never needs a shell for: a `2>&1` word, leading `cd <dir> &&` segments, and markdown backticks
+ *   - A single `|` may send builtin output to one stdin-only sandbox filter (`jq`, `rg`, `grep`, `wc`, `head`, `tail`,
+ *     `sed -n` line ranges). Chaining, redirections and shell substitutions are refused with `exit=2`, except the inert
+ *     forms a host builtin never needs a shell for: a `2>&1` / `2>/dev/null` word, leading `cd <dir> &&` segments, and markdown backticks
  *     inside double-quoted `kovo-board` text (literal: no shell ever expands them).
  *   - A sequential `&&` / `;` list whose every command is a host builtin
  *     (`kovo-board note "..." ; kovo-run --prove ...`) is a `builtin_chain`: the host runs its steps in order and
@@ -88,8 +88,8 @@ const usage = (message: string): ParsedCodingSwarmCommand => ({ kind: 'error', e
 
 const chainRefusal = (builtin: string): ParsedCodingSwarmCommand =>
   usage(
-    `bash: ${builtin} is a host builtin and cannot be piped except to one stdin-only jq, rg, head, tail or ` +
-      "sed -n '<N>,<M>p' filter. " +
+    `bash: ${builtin} is a host builtin and cannot be piped except to one stdin-only jq, rg, grep, wc, head, ` +
+      "tail or sed -n '<N>,<M>p' filter (`2>&1` / `2>/dev/null` before the pipe are accepted and inert). " +
       'Only `&&` / `;` chains of host builtins (kovo-run, kovo-board) are supported; chaining with any other command, ' +
       'redirection and shell substitution are unsupported. Emit each other command as a separate bash call.',
   )
@@ -98,6 +98,15 @@ const isOpChar = (ch: string): boolean => ch === '|' || ch === '&' || ch === ';'
 const isBlank = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\r'
 const isWordEnd = (s: string, at: number): boolean =>
   at >= s.length || isBlank(s[at]!) || isOpChar(s[at]!)
+
+const DEV_NULL = '/dev/null'
+
+/** End offset of a ` /dev/null` redirection target starting at `at` (blanks allowed before it), else -1. */
+function devNullTarget(s: string, at: number): number {
+  let j = at
+  while (j < s.length && isBlank(s[j]!)) j += 1
+  return s.startsWith(DEV_NULL, j) && isWordEnd(s, j + DEV_NULL.length) ? j + DEV_NULL.length : -1
+}
 
 /**
  * Lex `command` into command segments separated by shell list/pipeline operators, collecting heredoc bodies per
@@ -257,6 +266,16 @@ function lex(
       cur = ''
       has = false
       i += 3
+    } else if (
+      cur === '2' &&
+      command[i - 1] === '2' &&
+      ch === '>' &&
+      devNullTarget(command, i + 1) > 0
+    ) {
+      // `2>/dev/null` / `2> /dev/null` discards a stderr a host builtin never writes: inert like `2>&1`.
+      i = devNullTarget(command, i + 1)
+      cur = ''
+      has = false
     } else if (seg().prose && (ch === '<' || ch === '>')) {
       literal()
     } else if (ch === '<' || ch === '>' || command.startsWith('&>', i)) {
@@ -386,7 +405,27 @@ const PIPE_FILTER_OPTIONS = {
       '--word-regexp',
     ]),
   },
+  grep: {
+    // Never `-r` / `-R` (recursive grep without a file operand walks the cwd), `-f` / `-e` (operands) or `-z`.
+    short: /^-(?:[cEFHhiInoqsvwx]+|[ABCm]\d+)$/,
+    long: new Set([
+      '--count',
+      '--extended-regexp',
+      '--fixed-strings',
+      '--ignore-case',
+      '--invert-match',
+      '--line-number',
+      '--no-messages',
+      '--only-matching',
+      '--quiet',
+      '--word-regexp',
+      '--line-regexp',
+    ]),
+  },
 } as const
+
+/** `wc` count options (no operand); a `wc` filter never takes a file operand or `--files0-from`. */
+const WC_OPTION = /^(?:-[clmwL]+|--(?:bytes|chars|lines|words|max-line-length))$/
 
 /** `head` / `tail` count operands: `N` (tail also `+N`, counting from the start). */
 const LINE_COUNT = /^\d+$/
@@ -431,19 +470,19 @@ function readOnlyPipeArgv(words: readonly string[]): readonly [string, ...string
   const [head, ...options] = words
   if (head === 'head' || head === 'tail') return lineWindowPipeArgv(head, options)
   if (head === 'sed') return sedPrintPipeArgv(options)
-  if (head !== 'jq' && head !== 'rg') return undefined
+  if (head === 'wc') return options.every(o => WC_OPTION.test(o)) ? ['wc', ...options] : undefined
+  if (head !== 'jq' && head !== 'rg' && head !== 'grep') return undefined
   const filter = options.pop()
   const hasSeparator = options.at(-1) === '--'
   if (hasSeparator) options.pop()
   // Debian's jq 1.6 rejects `--`, so its filter is emitted without a separator and may never lead with a dash.
-  const dashSafe = head === 'rg' && hasSeparator
+  const dashSafe = head !== 'jq' && hasSeparator
   if (filter === undefined || filter.includes('\0') || (!dashSafe && filter.startsWith('-')))
     return undefined
   const { short, long } = PIPE_FILTER_OPTIONS[head]
   if (!options.every(option => short.test(option) || long.has(option))) return undefined
-  return head === 'rg'
-    ? [head, '--no-config', ...options, '--', filter]
-    : [head, ...options, filter]
+  if (head === 'rg') return [head, '--no-config', ...options, '--', filter]
+  return head === 'grep' ? [head, ...options, '--', filter] : [head, ...options, filter]
 }
 
 /** `timeout` options that take no operand / one operand (GNU coreutils grammar). */

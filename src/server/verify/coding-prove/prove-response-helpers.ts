@@ -31,7 +31,10 @@ interface ProveRawResponse {
 export interface ProveResponseView {
   readonly status: number
   readonly ok: boolean
-  /** Lowercase keys; any-case property lookup (`headers['Location'] === headers['location']`). */
+  /**
+   * Lowercase keys; any-case property lookup host-side (`headers['Location'] === headers['location']`) plus the
+   * non-enumerable fetch-style `get` / `has` / `forEach` / `entries` / `keys` / `values` reads.
+   */
   readonly headers: Readonly<Record<string, string>>
   readonly body: string
   readonly text: string
@@ -79,12 +82,42 @@ function normalizeHeaders(raw: ProveRawResponse['headers']): Readonly<Record<str
     out[key] =
       out[key] === undefined ? val : `${out[key]}${key === 'set-cookie' ? '\n' : ', '}${val}`
   }
+  defineFetchHeaderMethods(out)
   const frozen = Object.freeze(out)
   return new Proxy(frozen, {
     get: (t, p) => (typeof p === 'string' ? t[p.toLowerCase()] : undefined),
     has: (t, p) =>
       typeof p === 'string' && Object.prototype.hasOwnProperty.call(t, p.toLowerCase()),
   })
+}
+
+/**
+ * Fetch-`Headers`-style reads (`get` / `has` case-insensitive, `forEach(cb(value, name))`, `entries` / `keys` /
+ * `values` as arrays) as NON-enumerable members, so `Object.keys` / `Object.entries` / `JSON.stringify` of the record
+ * still list only header names. A header literally named like a method keeps its value (read it via `header(name)`).
+ * Callbacks receive only primitives (never this host record), so no host object reaches script code through them.
+ */
+function defineFetchHeaderMethods(out: Record<string, string>): void {
+  const lookup = (name: unknown): string | undefined =>
+    typeof name === 'string' && Object.prototype.hasOwnProperty.call(out, name.toLowerCase())
+      ? out[name.toLowerCase()]
+      : undefined
+  const pairs = (): [string, string][] => Object.entries(out)
+  const methods: Record<string, (...a: never[]) => unknown> = {
+    get: (name: unknown): string | null => lookup(name) ?? null,
+    has: (name: unknown): boolean => lookup(name) !== undefined,
+    forEach: (cb: (value: string, name: string) => unknown): void => {
+      if (typeof cb !== 'function')
+        throw new TypeError('headers.forEach expects a callback (value, name)')
+      for (const [k, v] of pairs()) cb(v, k)
+    },
+    entries: pairs,
+    keys: (): string[] => Object.keys(out),
+    values: (): string[] => Object.values(out),
+  }
+  for (const [name, fn] of Object.entries(methods))
+    if (!Object.prototype.hasOwnProperty.call(out, name))
+      Object.defineProperty(out, name, { value: fn, enumerable: false })
 }
 
 function parseCookies(setCookie: string | undefined): Readonly<Record<string, string>> {

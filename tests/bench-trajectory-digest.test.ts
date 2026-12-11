@@ -580,7 +580,10 @@ const FRICTION_TURNS: Turn[] = [
     atMs: 1_000,
     calls: [
       bash('kovo-board note found it; echo done', 'exit=2\nbash: kovo-board is a host builtin'),
-      bash('kovo-run --oracle bola --help 2>/dev/null', 'exit=2\nbash: kovo-run is a host builtin'),
+      bash(
+        'kovo-run --oracle bola --help 2>/tmp/kovo-err',
+        'exit=2\nbash: kovo-run is a host builtin',
+      ),
       bash("kovo-run --oracle bola 'oops", 'exit=2\nbash: unbalanced quotes'),
       bash(
         `kovo-run --prove bola --mode m ${SCRIPT_BODY}`,

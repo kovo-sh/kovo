@@ -64,9 +64,12 @@ const REALM_BINARY_SOURCE = String.raw`'use strict';
     const s = String(t)
     return /[^\x20-\x7e]/.test(s) ? '' : s.toLowerCase()
   }
-  const sequence = (v, what) => {
+  // WebIDL sequence<BlobPart>: a bare string / number is NOT a part list (Node and browsers throw too), so the
+  // error names the received type and the array form to use instead of a bare "must be iterable".
+  const sequence = (v, what, example) => {
     if (v === null || typeof v !== 'object' || typeof v[Symbol.iterator] !== 'function') {
-      throw new TypeError(what + ' must be an array (or iterable) of parts')
+      const got = v === null ? 'null' : typeof v
+      throw new TypeError(what + ' must be an array (or iterable) of parts, got ' + got + '; use ' + example)
     }
     return v
   }
@@ -75,7 +78,7 @@ const REALM_BINARY_SOURCE = String.raw`'use strict';
     #type
     constructor(parts = [], options = undefined) {
       const chunks = []
-      for (const p of sequence(parts, 'Blob parts')) chunks.push(bytesOfPart(p))
+      for (const p of sequence(parts, 'new Blob(parts)', "new Blob(['text', bytes], { type })")) chunks.push(bytesOfPart(p))
       this.#bytes = concat(chunks)
       this.#type = typeOf(options == null ? undefined : options.type)
       bridge.register(this)
@@ -99,8 +102,8 @@ const REALM_BINARY_SOURCE = String.raw`'use strict';
     #name
     #lastModified
     constructor(bits, name, options = undefined) {
-      if (arguments.length < 2) throw new TypeError('File requires (bits, name)')
-      super(bits, options)
+      if (arguments.length < 2) throw new TypeError("File requires (bits, name): new File(['text'], 'a.txt')")
+      super(sequence(bits, 'new File(bits, name)', "new File(['text', bytes], 'a.txt', { type })"), options)
       this.#name = String(name)
       const lm = options == null ? undefined : options.lastModified
       this.#lastModified = lm === undefined ? Date.now() : Math.trunc(Number(lm)) || 0
@@ -183,7 +186,7 @@ const REALM_BINARY_SOURCE = String.raw`'use strict';
     }
     static allocUnsafe(size) { return new Buffer(sizeOf(size)) }
     static concat(list, totalLength) {
-      const views = [...sequence(list, 'Buffer.concat list')].map(p => {
+      const views = [...sequence(list, 'Buffer.concat(list)', 'Buffer.concat([a, b])')].map(p => {
         if (!ArrayBuffer.isView(p)) throw new TypeError('Buffer.concat list items must be Buffer / Uint8Array')
         return new U8(p.buffer, p.byteOffset, p.byteLength)
       })
