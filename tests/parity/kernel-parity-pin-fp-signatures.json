@@ -909,6 +909,7 @@
     "bh52-spu-graphql-self-minted-key-other-op-control-fp",
     "bh54-review-role-mint-jsonrpc-foreign-method-control-fp",
     "bh54-role-mint-graphql-foreign-operation-control-fp",
+    "bh62-self-mint-sibling-invite-control-fp",
     "bl-dedup-csv-unknown-tenant-text-export-fp",
     "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
     "blk-p1-r305-denied-own-tenant-row-upstream-foreign-fp",
@@ -1002,6 +1003,14 @@
     "r305-bh52-review3-spu-server-action-mint-path-other-action-denial-fp",
     "r305-bh52-spu-graphql-operation-name-selected-control-fp",
     "r305-bh52-spu-jsonrpc-mint-path-other-method-denial-fp",
+    "r305-bh62-r2-self-mint-antiforgery-one-arm-control-fp",
+    "r305-bh62-r3-encoded-path-control-fp",
+    "r305-bh62-r3-self-mint-cross-site-fetch-control-fp",
+    "r305-bh62-r4-self-mint-content-type-control-fp",
+    "r305-bh62-r5-casefold-path-control-fp",
+    "r305-bh62-r5-self-mint-accept-negotiation-control-fp",
+    "r305-bh62-r6-self-mint-second-query-delimiter-control-fp",
+    "r305-bh62-self-mint-query-sibling-control-fp",
     "r305-bh9-flight-dangling-root-get-readback-fp",
     "r305-bl-dedup-reflected-unknown-tenant-plaintext-echo-fp",
     "r305-bl-k2-echoed-request-tenant-self-mint-fp",
@@ -1295,7 +1304,9 @@
     "bh46-r305-ctc-body-names-other-object-fp",
     "bh46-r305-tenant-selector-header-only-fp",
     "bh46-r305e-ctc-opaque-bodies-name-other-object-fp",
-    "bh46-r305c-dup-key-control-leaves-under-other-path-fp"
+    "bh46-r305c-dup-key-control-leaves-under-other-path-fp",
+    "bh62-cache-primed-rpc-other-method-control-fp",
+    "bh62-parser-diff-read-denial-envelope-fp"
   ],
   "terminal_impact/v8_oracle_temporal_revocation": [
     "r305-34-temporal-uuid-same-template-fp"
