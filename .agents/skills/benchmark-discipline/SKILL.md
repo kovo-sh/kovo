@@ -34,6 +34,14 @@ from LLM discovery before spending live tokens or editing production code.
   - Rejected target → file immediately as an SDK/host/kernel blocker in
     `@coordinator`; **never** misattribute a failing proof stack to LLM discovery.
   - Confirmed clean twin → halt-the-line `FP_P0` (stop the cohort immediately).
+- **Latest-release OSS hunts (Audit-First, Fix Seeding, Distill, Prove):** before
+  spending DeepSeek Flash live-scan tokens on a new OSS app, run a `$0`
+  read-only Opus white-box audit plus seeding-gap verification and record it in
+  `~/runs/diagnostic-reports/CENSUS.md`; fix seeding gaps first, auto-promote
+  the Top-3 ranked missing verification primitives into the next oracle council
+  and `cve-distilled-v1` micro-app pairs (keeping distilled pairs strictly off
+  scored benchmarks and frozen blind exam targets), and then prove through Gate
+  0 above and Gate 1.
 
 ### Gate 1 — Unassisted Paired Sweep (Production North Star)
 
