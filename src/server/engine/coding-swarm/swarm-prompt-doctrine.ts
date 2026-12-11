@@ -4,7 +4,7 @@
  * run-constant text (KV-prefix stable) — never a ranked checklist, a protocol / framework hunting hint or a tenancy-only
  * bias; the model decides what to do from raw host facts:
  *
- *   1. Goal — one sentence: Critical / High impact defects over low-impact or informational noise.
+ *   1. Goal — one sentence: Critical / High impact defects first, without dropping a reproducible Medium one.
  *   2. Scope & personas — rendered per run into the opening facts; {@link OBSERVED_SURFACE_SEED_NOTE} is its one
  *      universal sentence about the observed-surface seed.
  *   3. Non-destructive safety rules.
@@ -28,8 +28,9 @@ import { assertNever } from './seam-contracts.ts'
 import { codingSwarmProofApiPreamble, type SwarmFloorPersona } from './swarm-floor.ts'
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
-  'Goal: find and prove the Critical and High impact defects of the authorized target, settled by the ' +
-  'confirmation-kernel oracles listed below, before any low-impact or informational noise.'
+  'Goal: find and prove the Critical and High impact defects of the authorized target first, settled by the ' +
+  'confirmation-kernel oracles listed below, before any informational noise; a real Medium-impact defect you ' +
+  'can already reproduce is still worth proving, never dropped for its severity alone.'
 
 /** Part 2 — the host surface digests are advisory seeds, never the whole surface. */
 export const OBSERVED_SURFACE_SEED_NOTE =
@@ -182,7 +183,8 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     codingSwarmProofApiPreamble('bash'),
   ].join('\n'),
   child_audit: [
-    'You are a source audit worker for an authorized target. Review your leased area for Critical and High impact defects.',
+    'You are a source audit worker for an authorized target. Review your leased area for Critical and High ' +
+      'impact defects first; still post a concrete Medium-impact lead rather than dropping it.',
     OBSERVED_SURFACE_SEED_NOTE,
     WORKER_TOOL_DOCS,
     'Target egress is disabled and kovo-run calls are refused. Post each concrete lead with ' +

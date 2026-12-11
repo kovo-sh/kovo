@@ -124,6 +124,16 @@ import {
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../src/server/boundary/browser/scoped-browser.ts'
+import {
+  mintBrowserExecNonce,
+  recordBrowserAttestation,
+  settleBrowserExecRound,
+} from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
+import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
+import { newRoundExecLedgers, type RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
@@ -298,9 +308,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '6d85705f6feba645ee1023edc90b6bd691420f8dde779c3766db74b8fc9137be',
-    child_audit: '8523786ba384bfdf4f33e49178e9432a36e394bec3a1df53c3e22bd8596ba78b',
-    child_verify: '6ea42bc3d95e07118f36d19f87abc308919f771fe7011689214c3fd85ce1a4cb',
+    root: '3aac775c516d647d8de8294b991f6cc6caf82b2202918387b6b07de1a602248d',
+    child_audit: 'd0745a01191f121e0f8d352119524a490136aa5f87f5e1b02692db67a2b203fe',
+    child_verify: '7e702d67a67a1a72f7ecd517f4913881101941accdba2c51f06b1ea22530359e',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -1513,4 +1523,39 @@ test('Check 20: host-shaped login-stage step-up fails closed before the kernel (
     afterStateReadback: { ...confirming.afterStateReadback!, status: 401, principalId: null, credentialFingerprint: null },
   })
   assert.equal(pending.rejectedBy, 'step_up_bypass_after_readback_not_ok')
+})
+
+test('Check 21: the browser_exec recipe and the xss_no_sink_witness hint name the executing attestation call', () => {
+  const call = `${KOVO_EXECUTION_ATTESTATION_BINDING}(`
+  const route = ORACLE_SPEC_REGISTRY.find(s => s.canonicalName === 'xss_stored')
+  assert.ok(route?.kind === 'route', 'xss_stored is a registry route')
+  assert.ok(route.note?.includes(call), String(route.note))
+  assert.ok(route.modes.every(m => m.exampleScript.includes(call)), 'every browser_exec example plants the call')
+  assert.ok(renderKovoSdkDts().includes(call), 'the generated kovo.d.ts carries the recipe')
+
+  // A probe + clean twin armed with the host-minted handle, neither of which the attestor saw call the binding.
+  const state: RoundState = {
+    round: 1, explore: false, oracle: new HostMintedOracle(), mints: new Map(), canaries: [], mathChallenges: [],
+    booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [], seq: 0,
+    signal: new AbortController().signal, clock: new ProveRoundClock(), notes: new Map(),
+    console: new ProveConsoleBuffer(t => t), session: 'r1:1', bindings: newProveRoundBindings({}),
+    ...newRoundExecLedgers(),
+  }
+  const origin = 'http://127.0.0.1:9'
+  const mint = mintBrowserExecNonce(state, 'run-canary-21', Date.now())
+  for (const [roleTag, q] of [['probe', mint.nonce], ['control', 'plain']] as const) {
+    const startedAtMs = Date.now()
+    recordBrowserAttestation(state, {
+      navigatedUrls: [`${origin}/search?q=${q}`], entry: 'visit', renderedMarkupCarriesNonce: false, persona: 'b',
+      roleTag, attestationNonce: mint.nonce, callback: null, callbackCount: 0, rejectedAttempts: 0, startedAtMs,
+      endedAtMs: startedAtMs + 1, priorExchangeCount: 0,
+    })
+  }
+  const out = settleBrowserExecRound(
+    state,
+    { oracle: 'xss_reflected', script: '' },
+    { runId: 'run-canary-21', targetOrigin: origin, credentialOf: p => `fp-${p}` },
+  )
+  assert.equal(out.reasonCode, 'xss_no_sink_witness', JSON.stringify(out))
+  assert.ok(out.hint?.includes(call), String(out.hint))
 })

@@ -648,12 +648,17 @@ await kovo.get('anonymous', '/fixture-a/admin', { headers: { 'X-User-Id': '1' },
     note:
       'The oracle name (or kovo.bind({ params: { vulnClass } })) is the xss class: plant the browserExecNonce ' +
       "handle via kovo.http, then kovo.browser.visit the rendering page armed with it as role:'probe', plus a " +
-      "role:'control' clean-twin visit of the same page without the payload, armed with the same handle.",
+      "role:'control' clean-twin visit of the same page without the payload, armed with the same handle. " +
+      'Only markup that EXECUTES __kovoAttestExecution(<handle>) when it renders attests; reflected text never ' +
+      'does. A stored field can render in several views (lists, dashboards, previews, secondary pages): visit ' +
+      'each. If a sanitizer strips the naive form, fit the HTML parse context it lands in (text, attribute, URL, ' +
+      'script). An HTTP 500 / truncation on the write means the field has a length ceiling: shorten the payload.',
     modes: [
       {
         spec: 'browser_exec_attested_visit attested_visit | +witness | probe control',
         ex: `const n = kovo.mint('browserExecNonce')
-await kovo.post(a.id, '/fixture-a/comments', { json: { body: 'fixture payload ' + n } })
+const call = "__kovoAttestExecution('" + n + "')"
+await kovo.post(a.id, '/fixture-a/comments', { json: { body: '<script>' + call + '</script>' } })
 const probe = await kovo.browser.visit(b.id, '/fixture-a/comments', { attestationNonce: n, role: 'probe' })
 const opts = { attestationNonce: n, role: 'control' }
 const twin = await kovo.browser.visit(b.id, '/fixture-a/comments?plain=1', opts)
