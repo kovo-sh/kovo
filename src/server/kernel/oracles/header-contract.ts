@@ -15,8 +15,8 @@
  *     and is absent from a benign control on the same object address (path plus every non-canary query pair), which
  *     must not reach it. The control completes after the variant and the round holds no other exchange except earlier
  *     identical variant copies an edge turned away (anything else could have stored the target). An unsafe-method variant
- *     must also be what a cross-site HTML form submits: a credential-free POST with a form body and no anti-forgery or
- *     other non-form header (otherwise it is only a self-redirect).
+ *     must also be what a cross-site HTML form submits: a credential-free POST with a form body, a cross-site (or
+ *     `null`) `Origin` and no anti-forgery or other non-form header (otherwise it is only a self-redirect).
  */
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
@@ -529,7 +529,35 @@ function unsafeMethodDeliveryError(v: WitnessedWireExchange): string | null {
   for (const [h, vs] of values)
     if (h !== 'content-type' && !isBrowserSimpleReadHeader(h) && vs.some(x => x.trim()))
       return 'redirect_unsafe_method_not_form_deliverable'
-  return null
+  return crossSiteProvenance(v, values) ? null : 'redirect_unsafe_method_not_form_deliverable'
+}
+
+/** Fail-closed same-site key without a public-suffix list: the last two host labels (siblings and parents collide). */
+const siteKey = (host: string): string => host.toLowerCase().split('.').slice(-2).join('.')
+
+/**
+ * A cross-site form always sends one `Origin` naming the attacker page (or the opaque `null` of a sandboxed frame),
+ * `Sec-Fetch-Site: cross-site` when fetch metadata is sent, and no same-site `Referer`. A variant with a same-site or
+ * missing `Origin` may have passed an origin / fetch-metadata CSRF check a real cross-site form fails.
+ */
+function crossSiteProvenance(v: WitnessedWireExchange, values: Map<string, string[]>): boolean {
+  const target = URL.parse(normalizeWireOrigin(v.origin) ?? '')?.hostname
+  const crossSite = (raw: string): boolean => {
+    const u = URL.parse(raw.trim())
+    return (
+      !!target &&
+      (u?.protocol === 'http:' || u?.protocol === 'https:') &&
+      siteKey(u.hostname) !== siteKey(target)
+    )
+  }
+  const origins = values.get('origin') ?? [],
+    fetchSite = values.get('sec-fetch-site') ?? []
+  return (
+    origins.length === 1 &&
+    (origins[0]!.trim() === 'null' || crossSite(origins[0]!)) &&
+    fetchSite.every(x => x.trim().toLowerCase() === 'cross-site') &&
+    (values.get('referer') ?? []).every(x => !x.trim() || crossSite(x))
+  )
 }
 
 /** Throttled or 5xx with `Retry-After` and no `Set-Cookie`: a retry request, never a stored write the round relies on. */
@@ -682,7 +710,7 @@ function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
       sub,
       deliveryErr,
       'an unsafe-method redirect must be what a cross-site HTML form submits: resend the variant and control as a ' +
-        'credential-free POST with a form-encoded body and no anti-forgery or custom header',
+        'credential-free POST with a form-encoded body, `Origin: null` and no anti-forgery or custom header',
     )
   return verdict(
     true,

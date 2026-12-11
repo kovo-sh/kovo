@@ -128,13 +128,34 @@ describe('header_contract open_redirect unsafe-method cross-site deliverability'
     assert.equal(out.rejectedBy, null)
   })
 
+  it('rejects a form POST redirect probed without cross-site Origin provenance', () => {
+    const post = (h: Record<string, string>) =>
+      run({ method: 'POST', inBody: true, headers: { 'content-type': FORM, ...h } })
+    rejects(post({ origin: T, referer: `${T}/` }), NOT_FORM)
+    rejects(post({}), NOT_FORM)
+    rejects(post({ origin: 'https://evil.target.test' }), NOT_FORM)
+    rejects(post({ origin: 'null', 'sec-fetch-site': 'same-origin' }), NOT_FORM)
+    rejects(post({ origin: 'null', referer: `${T}/start` }), NOT_FORM)
+  })
+
   it('confirms a credential-free form POST redirect', () => {
-    for (const ct of [FORM, 'multipart/form-data; boundary=x', 'text/plain;charset=UTF-8']) {
-      const headers = { 'content-type': ct, origin: T, referer: `${T}/` }
-      const inBody = ct === FORM
-      const out = run({ method: 'POST', inBody, ...(inBody ? {} : { extraBody: 'a=b' }), headers })
-      assert.equal(out.confirmed, true, ct)
-    }
+    const attacker = 'https://attacker.example'
+    const provenance: Record<string, string>[] = [
+      { origin: 'null' },
+      { origin: attacker, referer: `${attacker}/x`, 'sec-fetch-site': 'cross-site' },
+    ]
+    for (const ct of [FORM, 'multipart/form-data; boundary=x', 'text/plain;charset=UTF-8'])
+      for (const p of provenance) {
+        const headers = { 'content-type': ct, ...p }
+        const inBody = ct === FORM
+        const out = run({
+          method: 'POST',
+          inBody,
+          ...(inBody ? {} : { extraBody: 'a=b' }),
+          headers,
+        })
+        assert.equal(out.confirmed, true, ct)
+      }
   })
 
   it('classifies both codes as resendable, never a refutation', () => {

@@ -577,7 +577,7 @@ describe('header contract oracle edge cases', () => {
   it('requests too large to scan in every canary encoding reject fail-closed; small twin confirms', () => {
     const run = (filler: string) => {
       const body = (next: string) => JSON.stringify({ next, a: filler })
-      const form = { 'content-type': 'text/plain' }
+      const form = { 'content-type': 'text/plain', origin: 'null' }
       const benignControl = xch('c', 2, '/go', 302, {
         method: 'POST',
         requestHeaders: form,

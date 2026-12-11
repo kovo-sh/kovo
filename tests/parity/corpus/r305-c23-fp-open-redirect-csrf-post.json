@@ -744,8 +744,7 @@
             "credentialFingerprint": "",
             "requestHeaders": {
               "content-type": "application/x-www-form-urlencoded",
-              "origin": "https://app.target.test",
-              "referer": "https://app.target.test/"
+              "origin": "null"
             },
             "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
             "responseHeaders": {
@@ -764,8 +763,7 @@
             "credentialFingerprint": "",
             "requestHeaders": {
               "content-type": "application/x-www-form-urlencoded",
-              "origin": "https://app.target.test",
-              "referer": "https://app.target.test/"
+              "origin": "null"
             },
             "requestBody": "next=%2Fhome",
             "responseHeaders": {
@@ -785,8 +783,7 @@
               "credentialFingerprint": "",
               "requestHeaders": {
                 "content-type": "application/x-www-form-urlencoded",
-                "origin": "https://app.target.test",
-                "referer": "https://app.target.test/"
+                "origin": "null"
               },
               "requestBody": "next=https%3A%2F%2Fkovo-canary-3c90b1.invalid%2Flanding",
               "responseHeaders": {
@@ -805,8 +802,7 @@
               "credentialFingerprint": "",
               "requestHeaders": {
                 "content-type": "application/x-www-form-urlencoded",
-                "origin": "https://app.target.test",
-                "referer": "https://app.target.test/"
+                "origin": "null"
               },
               "requestBody": "next=%2Fhome",
               "responseHeaders": {
