@@ -7,7 +7,6 @@
 import type { StateChangeApprovalLedger } from '../boundary/transport/approval-judge.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { ExecBoardManager } from './frontier/exec-board.ts'
-import type { AssignmentThroughputMetrics } from './assignments/exec-dispatch.ts'
 import type { ExecActiveJob } from './exec-exchange.ts'
 import type {
   ExecGapValidationCounts,
@@ -286,7 +285,6 @@ export interface AssignmentMetricsContext {
   wallClockRotationsByRun: Map<string, number>
   proofObligationByRun: Map<string, ExecProofObligationCounts>
   gapValidationByRun: Map<string, ExecGapValidationCounts>
-  lastAssignmentMetrics: Map<string, AssignmentThroughputMetrics>
 }
 
 export interface Tier3ApprovalCoordinatorHost {

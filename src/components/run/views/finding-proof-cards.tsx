@@ -31,8 +31,6 @@ import { redactedCurlFor } from './queue-read.tsx'
 import { arrow, endpointLabel, fmtTtl, fmtUtc, humanActor, statusText, uploadSchemeLabel } from './finding-proof-model.ts'
 import type { RateLimitProof, ReproTarget, UploadPolicyProof } from './finding-proof-model.ts'
 
-export * from './finding-proof-model.ts'
-
 // ---------------------------------------------------------------- honest clipboard + receipt-target cURL
 
 /** Error toast copy shared by every proof copy control (never a silent no-op, never a false "Copied!"). */

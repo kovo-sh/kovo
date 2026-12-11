@@ -24,6 +24,19 @@ import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
 import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
+/** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
+function logoutWorkerClones(execution: Execution, assignmentId: string): number {
+  type TrackedClone = { clone: { isLoggedOut(): boolean; logout(): void } }
+  const tracked = (execution as unknown as { workerSessionClones: Map<string, TrackedClone[]> }).workerSessionClones
+  let loggedOut = 0
+  for (const { clone } of tracked.get(assignmentId) ?? []) {
+    if (clone.isLoggedOut()) continue
+    clone.logout()
+    loggedOut += 1
+  }
+  return loggedOut
+}
+
 // ---------------------------------------------------------------------------
 // Shared test harness helpers (local-lab HTTP mock + single Store/Broker)
 // ---------------------------------------------------------------------------
@@ -481,8 +494,8 @@ test('Prop 2: sessionPool.rotate() reaches already-cloned workers immediately; s
   assert.equal(seenRequests.find(r => r.path === '/wB/cookie-v2')?.cookie, cookieV2.value)
 
   // Now worker2 logs out: it MUST stay isolated without breaking worker1 or runB's workerB!
-  const loggedOutCount = execution.logoutWorkerSession(worker2.assignmentId)
-  assert.equal(loggedOutCount, 3, 'logoutWorkerSession must log out all 3 persona clones belonging to worker2')
+  const loggedOutCount = logoutWorkerClones(execution, worker2.assignmentId)
+  assert.equal(loggedOutCount, 3, 'logout must log out all 3 persona clones belonging to worker2')
   assert.equal(buildPersonaHeader(worker2.grant.personas!.get('imported_member')!, origin), null)
   assert.equal(buildPersonaHeader(worker2.grant.personas!.get('bearer_member')!, origin), null)
   assert.equal(buildPersonaHeader(worker2.grant.personas!.get('cookie_member')!, origin), null)

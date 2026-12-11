@@ -20,7 +20,6 @@ import {
   type SupervisedTask,
   type TerminalRunActorState,
 } from '../run-actor.ts'
-import type { RunOrchestrationState } from './assignments/exec-dispatch.ts'
 import type { RunDrainReport } from '../run-context.ts'
 import { recordRunCompletedTelemetry } from './telemetry/telemetry-hooks.ts'
 import { deferRunCleanup, settleOrReportAsync } from '../run-disposers.ts'
@@ -93,11 +92,6 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
       if (job.assignment.runId === runId && job.assignment.phase === 'retest') return true
     }
     return false
-  }
-
-  /** Return the cohesive per-run orchestration state record for `runId`, if tracked. */
-  getRunOrchestrationState(runId: string): RunOrchestrationState | undefined {
-    return this.runState.get(runId)
   }
 
   protected scheduleRunDisposal(
@@ -349,7 +343,6 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
     }
     this.lastOobDrain.delete(runId)
     this.verifier.clearOobCarriers(runId)
-    this.lastAssignmentMetrics.delete(runId)
     const deleted = this.storage.deleteRun(runId)
     return { ...deleted, drainReport }
   }

@@ -315,10 +315,10 @@ describe('assignment budgets and frontier dispatch', () => {
 
     exec.runState.ensure(runId).providerStallTurns = 5
     exec.runState.ensure(runId).plannerDirty = true
-    assert.ok(exec.getRunOrchestrationState(runId), 'run orchestration state must exist while run is active')
+    assert.ok(exec.runState.get(runId), 'run orchestration state must exist while run is active')
 
     await exec.disposeRun(runId, { terminalState: 'canceled', reason: 'o3o5 test cleanup' })
-    assert.equal(exec.getRunOrchestrationState(runId), undefined, 'Execution.disposeRun must evict RunOrchestrationState in one call')
+    assert.equal(exec.runState.get(runId), undefined, 'Execution.disposeRun must evict RunOrchestrationState in one call')
     assert.equal(exec.runState.has(runId), false)
   })
 })

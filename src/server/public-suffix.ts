@@ -125,16 +125,6 @@ function publicSuffixLabelCount(labels: readonly string[]): number {
   return matchPublicSuffix(labels, RULES).labelCount
 }
 
-/** The public suffix of `hostname`, or null for IP literals / empty input. */
-export function publicSuffix(hostname: string): string | null {
-  const host = normalizeHostname(hostname)
-  if (!host || isIpLiteralHost(host)) return null
-  const labels = host.split('.').filter(Boolean)
-  if (!labels.length) return null
-  const count = Math.min(labels.length, publicSuffixLabelCount(labels))
-  return labels.slice(-count).join('.')
-}
-
 /**
  * Returns `'private'` when `hostname` matches a PSL PRIVATE multi-tenant suffix (or
  * supplemental multi-tenant PaaS root), `'icann'` for standard ICANN TLD/ccTLD hosts,

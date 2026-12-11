@@ -72,7 +72,6 @@ import {
   resolvePhaseRequestBudgets,
   RunOrchestrationStateStore,
   type PhaseRequestBudgets,
-  type AssignmentThroughputMetrics,
   type RunOobDrainSummary,
 } from './orchestration/assignments/exec-dispatch.ts'
 export * from './orchestration/assignments/exec-dispatch.ts'
@@ -256,7 +255,6 @@ export class Execution extends ExecutionWake {
   protected readonly providerStallWallSavedByRun = this.runState.mapView('providerStallWallSaved')
   protected readonly wallClockRotationsByRun = this.runState.mapView('wallClockRotations')
   protected readonly warmPoolPolicyRotationsByRun = this.runState.mapView('warmPoolPolicyRotations')
-  protected readonly lastAssignmentMetrics = new Map<string, AssignmentThroughputMetrics>()
   protected readonly agenticFloorDispatchedAt = this.runState.mapView('agenticFloorDispatchedAt')
   protected readonly agenticFloorStartedAt = this.runState.mapView('agenticFloorStartedAt')
   protected readonly agenticFloorFinishedAt = this.runState.mapView('agenticFloorFinishedAt')

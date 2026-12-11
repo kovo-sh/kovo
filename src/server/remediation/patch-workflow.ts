@@ -19,7 +19,7 @@ import {
   collectHdrTokens, collectLeafTokens, hasValidCompositeProofDigest, is2xx, safeReadRepoFile,
 } from './patch-workflow-git.ts'
 import {
-  bindPatchWorkflowHostPort, type CompositePatchClosureSummary, type CompositePatchRetestProof, type FocusedFileContext,
+  bindPatchWorkflowHostPort, type CompositePatchRetestProof, type FocusedFileContext,
   type Gate6BaselineCallerParams, type HttpPreconditionDriftInput, type SynthesizedBaselineCaller,
 } from './patch-workflow-types.ts'
 
@@ -29,7 +29,7 @@ export type {
   PatchLabRetestContext, PatchWorkflowParams, FocusedFileContext, SynthesizedBaselineCaller, CompositePatchRetestVerdict,
   CompositeHopReplayOutcome, CompositeBrokeCausalEdge, CompositeHopReplaySummary, CompositeHopReplayContext,
   CompositeHopReplayResult, CompositePreconditionSetupResult, CompositePatchReplayRunner, BrokerCompositeReplayContext,
-  RetestCompositeChainParams, CompositePatchRetestProof, PortableCompositePatchRetestRecord, CompositePatchClosureSummary,
+  RetestCompositeChainParams, CompositePatchRetestProof, PortableCompositePatchRetestRecord,
 } from './patch-workflow-types.ts'
 export {
   copyRepoTreeWithoutSymlinks, buildUnifiedDiffFromSnippet, computeCompositeRetestProofDigest, toPortablePatchRetestProof,
@@ -140,18 +140,6 @@ const withGate6RunLock = <T>(runId: string, fn: () => Promise<T>): Promise<T> =>
 
 export const verifyCompositePatchRetestProofIntegrity = (proof: CompositePatchRetestProof): boolean =>
   hasValidCompositeProofDigest(proof)
-
-export function summarizeCompositePatchClosure(proofs: readonly CompositePatchRetestProof[], threshold = 0.8): CompositePatchClosureSummary {
-  let fixed = 0, stillVulnerable = 0, inconclusive = 0, preconditionChanged = 0
-  for (const p of proofs) {
-    if (p.verdict === 'fixed') fixed += 1
-    else if (p.verdict === 'still_vulnerable') stillVulnerable += 1
-    else if (p.verdict === 'precondition_changed') preconditionChanged += 1
-    else inconclusive += 1
-  }
-  const total = proofs.length, closureRate = total > 0 ? fixed / total : 0
-  return { total, fixed, stillVulnerable, inconclusive, preconditionChanged, closureRate, meetsM4ClosureGate: total > 0 && closureRate >= threshold }
-}
 
 function entryHasToken(e: HostTranscriptEntry, tok: string, withHdrs: boolean): boolean {
   if (e.entityId === tok || e.correlationIds?.includes(tok) || (withHdrs && e.carrierText?.includes(tok))) return true

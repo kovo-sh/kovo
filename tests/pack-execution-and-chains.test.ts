@@ -619,9 +619,7 @@ describe('stall watchdog and warm-pool throughput (formerly v7-stall-warmpool)',
     state.providerStallTimeoutsByRun.set(setup.runId, 2)
     state.providerStallWallSavedByRun.set(setup.runId, 124_000)
     state.warmPoolPolicyRotationsByRun.set(setup.runId, 1)
-    state.recordAssignmentMetrics(setup.runId, 'test')
-
-    const metrics = execution.getAssignmentThroughput(setup.runId)
+    const metrics = state.recordAssignmentMetrics(setup.runId, 'test')
     assert.ok(metrics)
     assert.equal(metrics!.providerStallTimeouts, 2)
     assert.equal(metrics!.providerStallWallSavedMs, 124_000)
