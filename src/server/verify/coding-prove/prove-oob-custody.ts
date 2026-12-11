@@ -89,6 +89,20 @@ const OOB_VERBATIM_URL_HINT =
   'kovo.mint("oobCanary") already returns a complete live http://... callback URL: pass it verbatim as the whole ' +
   'URL value (never prepend http://oob.test/ or any other scheme / hostname / path).'
 
+/**
+ * Host reject code when the broker observed >= 1 callback the round could not bind to the kernel's probe carrier: a
+ * kernel `oob_no_hit` with host-observed callbacks, or a kernel-confirmed callback the carrier re-drain no longer sees.
+ * Outbound reachability was observed, so this must never read as a target refutation (lattice: `integrity`).
+ */
+export const OOB_CALLBACK_UNATTRIBUTED = 'oob_callback_unattributed'
+
+/** The round's reject code: `oob_no_hit` is a refutation only when the broker drain observed no callback at all. */
+export function oobRejectCodeOf(kernelCode: string, observedCallbacks: number): string {
+  return kernelCode === 'oob_no_hit' && observedCallbacks >= 1
+    ? OOB_CALLBACK_UNATTRIBUTED
+    : kernelCode
+}
+
 export const OOB_MINT_USAGE =
   "kovo.mint('oobCanary', { carrier?: 'live' | 'json' | 'inert' }) -> handle string. live (default) substitutes to " +
   "the run's broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); json substitutes " +
@@ -432,7 +446,8 @@ export async function attestRoundOobCustody(args: {
   }
   const { verdict } = settled
   if (!verdict.confirmed || verdict.witnessId === null || !verdict.boundaryTier) {
-    args.onCounter?.(`coding_prove.oob.custody_rejected.${verdict.reasonCode}`)
+    const reasonCode = oobRejectCodeOf(verdict.reasonCode, callbacks.length)
+    args.onCounter?.(`coding_prove.oob.custody_rejected.${reasonCode}`)
     const { probe, inertControl: ctrl } = settled.input
     const diagnostic =
       verdict.reasonCode === 'oob_missing_inert_control'
@@ -452,10 +467,13 @@ export async function attestRoundOobCustody(args: {
               ) - probe.startedAtMs
             }. ` +
             'Send the inert control BEFORE the probe so its watch covers the callback latency.'
-          : ''
+          : reasonCode === OOB_CALLBACK_UNATTRIBUTED
+            ? 'The broker saw a callback, so outbound reachability is real: tag the request that carried the ' +
+              "live canary role:'probe' and re-run."
+            : ''
     return {
       kind: 'rejected',
-      reasonCode: verdict.reasonCode,
+      reasonCode,
       hint:
         `Kernel oob_custody rejected the round (${verdict.reasonCode}): ${verdict.reason}. ${diagnostic} ` +
         `Host-observed broker callbacks on this round's live canaries: ${callbacks.length}. ${OOB_MINT_USAGE}`,
@@ -481,7 +499,7 @@ export async function attestRoundOobCustody(args: {
     // The kernel confirmed on a callback the drain no longer sees: never cite an event the host did not observe.
     return {
       kind: 'rejected',
-      reasonCode: 'oob_no_hit',
+      reasonCode: OOB_CALLBACK_UNATTRIBUTED,
       hint:
         'The confirming broker callback is no longer observable on the kernel-selected carrier exchange. ' +
         OOB_VERBATIM_URL_HINT,

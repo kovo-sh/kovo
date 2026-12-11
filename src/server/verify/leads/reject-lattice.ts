@@ -150,6 +150,9 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   oob_malformed_input: I,
   oob_readback_unattested: I,
   oob_imds_unattested: I,
+  // A kernel-verified callback reached the broker but no K4 boundary tier (readback / IMDS) bound it: outbound
+  // reachability is OBSERVED, only the boundary evidence is missing. Never a refutation (the lead stays unpoisoned).
+  oob_external_blind_webhook_only: I,
   xss_malformed_input: I,
   xss_nonce_mismatch: I,
   xss_nonce_run_mismatch: I,
@@ -267,6 +270,9 @@ const HOST_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   formatted_victim_canary_read_only: G,
   missing_host_victim_canary: G,
   settlement_transport_error: G,
+  // OOB settlement: the host drain observed >= 1 broker callback on the round's canaries that the kernel probe carrier
+  // never bound (or a kernel-confirmed callback the carrier re-drain lost). Unattributed evidence, never a refutation.
+  oob_callback_unattributed: I,
   singleton_destructive_unprovable: S,
   body_destructive_mutation: S,
   destructive_payload: S,
