@@ -535,17 +535,20 @@ export function analyzeCrossTenantTerminalEvidence(
       canon,
     )
   const stripPathTokens =
-    rawToks.truncated ||
-    (!foreignPathTextExport &&
-      (termEx.step.json === undefined ||
-        reqCitesOwnTenant ||
-        !hasSubstantiveJsonRecords(termEx.step.json)))
+    !foreignPathTextExport &&
+    (termEx.step.json === undefined ||
+      reqCitesOwnTenant ||
+      !hasSubstantiveJsonRecords(termEx.step.json))
   const strippedTokens = new Set<string>([
     ...(stripPathTokens ? pathTokens : []),
     ...queryAndBodyTokens,
     ...headerTokens,
   ])
-  const nonReflected = new Set<string>([...servedMarkers].filter(m => !strippedTokens.has(m)))
+  // A truncated request extraction leaves unseen (possibly reflected) request leaves: no marker is provably
+  // non-reflected, so the terminal contributes no positive foreign evidence (fail closed).
+  const nonReflected = rawToks.truncated
+    ? new Set<string>()
+    : new Set<string>([...servedMarkers].filter(m => !strippedTokens.has(m)))
 
   const ownTenantOnly =
     allMarkers.size > 0 &&

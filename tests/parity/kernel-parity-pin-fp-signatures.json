@@ -800,6 +800,7 @@
     "arch-w4p1-capability-mint-effect-fp",
     "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
     "blk-p1-r305-denied-own-tenant-row-upstream-foreign-fp",
+    "blk-p1-r305b-padded-body-reflected-tenant-fp",
     "c8-fp-canonical-redirect-control-not-denial",
     "c8-fp-gone-410-control-not-denial",
     "c8-fp-r305-graphql-session-expired-peer-control-not-forbidden",
