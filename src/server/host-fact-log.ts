@@ -244,14 +244,6 @@ interface HostExchangeCommonFields {
   carrierText?: string
   secretMatches?: readonly string[]
   artifact?: ScriptProofExchange['artifact']
-  /** M1: broker-scrubbed canonical base64 of exact non-UTF-8 response bytes; absent on UTF-8 / fail-closed bodies. */
-  rawResponseBodyBase64?: string
-  /** True when the broker cut the response body at its size cap. */
-  bodyTruncated?: boolean
-  /** M3: raw `Location` header lines on the wire before parser dedupe; absent when no reader attested them. */
-  locationCount?: number
-  /** True when a response header value exceeded the broker header ceiling (`responseHeaders` carries it clipped). */
-  headerTruncated?: boolean
 }
 
 export interface HostExchangeFact extends Readonly<HostExchangeCommonFields> {
@@ -422,41 +414,7 @@ const FACT_SCALAR_KEYS = [
   'cleanSession',
   'replayAttempt',
   'hostSignature',
-  'rawResponseBodyBase64',
-  'bodyTruncated',
-  'locationCount',
-  'headerTruncated',
 ] as const
-
-/** Strict UTF-8 validity of a byte run (a fatal decode failure is the answer, not an erased error). */
-function isUtf8Bytes(bytes: Uint8Array): boolean {
-  try {
-    new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/**
- * M1/M3 wire custody is host truth, never coerced: base64 must be canonical over non-UTF-8 bytes (UTF-8 bodies ride
- * `rawResponseBody` alone) and `locationCount` a non-negative integer; an illegal shape throws before recording.
- */
-function assertWireCustody(input: HostExchangeFactInput): void {
-  const b64 = input.rawResponseBodyBase64
-  if (b64 !== undefined) {
-    const bytes = Buffer.from(b64, 'base64')
-    if (bytes.toString('base64') !== b64 || isUtf8Bytes(bytes))
-      throw new TypeError(
-        `HostFactLog.recordExchange: ${input.exchangeId} rawResponseBodyBase64 must be canonical non-UTF-8 bytes`,
-      )
-  }
-  const n = input.locationCount
-  if (n !== undefined && !(Number.isSafeInteger(n) && n >= 0))
-    throw new TypeError(
-      `HostFactLog.recordExchange: ${input.exchangeId} locationCount must be a count`,
-    )
-}
 
 const BASE_ENTRY_KEYS = [
   ...COMMON_EXCHANGE_KEYS,
@@ -1076,7 +1034,6 @@ function assertSameExchangeContent(
     status: [existing.status ?? null, input.status ?? null],
     rawRequestBody: [text(existing.rawRequestBody), text(input.rawRequestBody)],
     rawResponseBody: [text(existing.rawResponseBody), text(input.rawResponseBody)],
-    rawResponseBodyBase64: [existing.rawResponseBodyBase64, input.rawResponseBodyBase64],
     actor: [existing.actor ?? null, input.actor ?? null],
   }).filter(([, [was, now]]) => !Object.is(was, now))
   if (differs.length === 0) return existing
@@ -1143,7 +1100,6 @@ export class HostFactLog {
   /** Record one immutable host-observed exchange: an identical re-record is idempotent, a content collision throws. */
   recordExchange(input: HostExchangeFactInput): Readonly<HostExchangeFact> {
     const exchangeId = mintExchangeId(input.exchangeId)
-    assertWireCustody(input)
     const existing = this.exchanges.get(exchangeId)
     if (existing) return assertSameExchangeContent(existing, input)
     const seq =
