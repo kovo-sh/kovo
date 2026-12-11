@@ -8,6 +8,7 @@
  */
 import { existsSync } from 'node:fs'
 import { posix } from 'node:path'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
@@ -52,13 +53,17 @@ import {
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
 
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** Seal one host-recorded round exchange into a Plane-1 `WitnessedWireExchange` (hydrated from fact log when bound). */
-function sealRoundExchange(core: ProveHostCore, ex: RecordedRoundExchange): WitnessedWireExchange {
+export function sealRoundExchange(
+  core: ProveHostCore,
+  ex: RecordedRoundExchange,
+): WitnessedWireExchange {
   const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
   return sealWitnessedWireExchange({
     hostWitness: createHostVerifiedExchangeWitness(ex.exchangeId, 'broker_transcript'),
@@ -367,7 +372,7 @@ export function settleAuthStateMachine(
     return rejectedSettlement(
       resolvedPath,
       machineCode('auth_state_machine_rejected', verdict.rejectedBy),
-      verdict.reason,
+      verdict.reason + revocationPivotHint(verdict.rejectedBy, state.exchanges, baseline, readback),
       'auth_state_machine',
     )
   }
@@ -383,6 +388,31 @@ export function settleAuthStateMachine(
       readback.exchangeId,
     ],
   })
+}
+
+/**
+ * Hint only (verdict unchanged): a 2xx baseline, a 2xx state-changing arm, then a 2xx readback is the shape of a
+ * credential that kept working after a revocation, which `temporal_revocation` `same_surface_reuse` settles.
+ */
+function revocationPivotHint(
+  rejectedBy: string | null,
+  exchanges: readonly RecordedRoundExchange[],
+  baseline: RecordedRoundExchange,
+  readback: RecordedRoundExchange,
+): string {
+  if (rejectedBy !== 'baseline_already_authorized') return ''
+  if (!isHttp2xx(baseline.status) || !isHttp2xx(readback.status)) return ''
+  const mutated = exchanges.some(
+    e =>
+      e.seq > baseline.seq &&
+      e.seq < readback.seq &&
+      isStateChangingMethod(e.method) &&
+      isHttp2xx(e.status),
+  )
+  return mutated
+    ? " Pivot: a credential still read 2xx after a 2xx state-changing step (e.g. logout) is oracle: 'temporal_revocation'," +
+        " mode: 'same_surface_reuse'."
+    : ''
 }
 
 /** `header_contract` (`cors_credentialed_read` | `open_redirect`) -> `evaluateHeaderContract`. */
