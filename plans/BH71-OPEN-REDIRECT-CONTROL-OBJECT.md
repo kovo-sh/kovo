@@ -126,6 +126,12 @@ Pins:
       store / ordering variant rejects); compare raw query text if they are ever relaxed. Case
       `r305-c23-fp-bh71-review13-semicolon-selector-in-canary-slot` (the `Reviewed-by` case). Case
       `r305-c23-fp-bh71-review10-control-arm-encoded-state-store`.
+  14. APPROVE (independent R3-05 review). No new false-positive bypass; no kernel change. Near-misses pinned on the
+      volatile transport headers that request binding skips (user agent, request id, trace context, content length): a
+      variant-only base64 or percent-encoded target there, and a 503 Retry-After copy differing only in such a header,
+      still reject; a control Location written as a backslash path or a TAB-split host still counts as reaching the
+      canary. Case `r305-c23-fp-bh71-review14-volatile-transport-header-carrier` (the `Reviewed-by` case). A hex value
+      in a variant-only volatile header still confirms, which is the out-of-scope residual below.
 - Performance at the 1 MiB body / header cap: at most about 0.75 s per call for bodies and cookies (base64 of nested
   `%25` chains, distinct code points, form and JSON bodies, 1 MiB of repeated cookie names). About 2 s for 1 MiB of
   distinct request header names, where main takes 1.4 to 2.5 s; most of it is shared seal validation in `wire-leaves.ts`. Larger scans stop at the `REDIRECT_SCAN_CHARS` budget (16 MiB read across every

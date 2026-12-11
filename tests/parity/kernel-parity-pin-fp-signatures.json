@@ -710,7 +710,8 @@
     "r305-c23-fp-bh71-review10-control-arm-encoded-state-store",
     "r305-c23-fp-bh71-review11-variant-only-return-cookie",
     "r305-c23-fp-bh71-review12-variant-without-canary-undecodable-slot",
-    "r305-c23-fp-bh71-review13-semicolon-selector-in-canary-slot"
+    "r305-c23-fp-bh71-review13-semicolon-selector-in-canary-slot",
+    "r305-c23-fp-bh71-review14-volatile-transport-header-carrier"
   ],
   "proof_receipt/oob:oracle_disagreement": [
     "c10-fp-abuse-oob-cross-run-oob-token",
