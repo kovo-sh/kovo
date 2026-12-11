@@ -133,6 +133,15 @@ describe('mass-assign after-readback request echo (@kernel)', () => {
     }
   })
 
+  it('percent-escaped capitals fold after decoding; a malformed escape in a changed header vetoes', () => {
+    const upperEscaped = CANARY.replace(/kovo/, '%4B%4F%56%4F')
+    const lenient = `pref=${CANARY.replace(/k/g, '%6B')}%ZZ`
+    for (const h of [{ 'x-display-name': upperEscaped }, { cookie: lenient }]) {
+      const v = evaluateAuthorityTwinMassAssign(ppInput({ requestHeaders: h }))
+      assert.equal(v.rejectedBy, ECHO, JSON.stringify(h))
+    }
+  })
+
   const typed = (
     afterHeaders: Record<string, string>,
     shared: Record<string, string> = {},

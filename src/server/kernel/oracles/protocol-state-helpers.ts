@@ -313,22 +313,29 @@ export function requestCarries(ex: ProbeWrite, v: string): boolean {
   return bodies.some(t => t.toLowerCase().includes(c)) || carriedOutsideBody(ex, v)
 }
 
-const decodeLoose = (s: string): string => {
+/** Raw + percent/`+`-decoded forms, lower-cased after decoding; null on a malformed escape (callers fail closed). */
+const foldedForms = (s: string): string[] | null => {
   try {
-    return decodeURIComponent(s.split('+').join(' '))
+    return [s.toLowerCase(), decodeURIComponent(s.split('+').join(' ')).toLowerCase()]
   } catch {
-    return s
+    return null
   }
 }
-/** Header names + values the after-readback adds or changes vs the before-readback (lower-cased, raw + decoded). */
-function changedHeaderTexts(after: ProbeWrite, before: ProbeWrite): string[] {
+/** Header names + values the after-readback adds or changes vs the before-readback; null when one is undecodable. */
+function changedHeaderTexts(after: ProbeWrite, before: ProbeWrite): string[] | null {
   const lc = (ex: ProbeWrite) =>
     Object.entries(ex.requestHeaders ?? {}).map(([k, x]) => [k.toLowerCase(), String(x)] as const)
   const prior = new Map(lc(before))
-  return lc(after)
-    .filter(([k, x]) => prior.get(k) !== x)
-    .flatMap(([k, x]) => [k, x.toLowerCase()])
-    .flatMap(t => [t, decodeLoose(t)])
+  const out: string[] = []
+  for (const [k, x] of lc(after)) {
+    if (prior.get(k) === x) continue
+    for (const t of [k, x]) {
+      const forms = foldedForms(t)
+      if (forms === null) return null
+      out.push(...forms)
+    }
+  }
+  return out
 }
 /** Boolean spellings common string -> boolean casters accept (Go ParseBool, Python strtobool, Spring, Rails). */
 const BOOL_TOKENS = {
@@ -344,12 +351,13 @@ const tokenIs = (tok: string, v: number | boolean): boolean =>
 /**
  * R3-05: the after-readback reflects `v` unless it is the before-readback's own request (the caller binds the route):
  * a different body (any nesting or encoding) vetoes, and a header it adds or changes must not carry `v` (raw or
- * percent-decoded, case-insensitive; typed scalars as a coerced token). Headers shared with the before-readback can
- * not be the echo source: that readback passed `value_preexisting`.
+ * percent-decoded, case-insensitive; typed scalars as a coerced token; a malformed escape vetoes). Headers shared
+ * with the before-readback can not be the echo source: that readback passed `value_preexisting`.
  */
 export function readbackEchoes(after: ProbeWrite, before: ProbeWrite, v: Scalar): boolean {
   if (bodyText(after) !== bodyText(before)) return true
   const texts = changedHeaderTexts(after, before)
+  if (texts === null) return true
   if (typeof v === 'string') return texts.some(t => t.includes(v.toLowerCase()))
   return texts.some(t => t.split(/[^a-z0-9.+-]+/).some(tok => tokenIs(tok, v)))
 }
