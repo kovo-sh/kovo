@@ -491,7 +491,7 @@ interface KovoSettleResult<R> {
 /** Out-of-band receipts keyed by mint handle (never the raw token); \`[]\` when the round has no live canary. */
 interface KovoOob {
   received(handle?: KovoMintHandle): Promise<ReadonlyArray<{
-    readonly handle: KovoMintHandle; readonly carrier: 'live' | 'json' | 'inert' | 'imds'
+    readonly handle: KovoMintHandle; readonly carrier: 'live' | 'json' | 'inert' | 'imds' | 'internal'
     readonly protocol: string; readonly receivedAtMs: number
   }>>
 }

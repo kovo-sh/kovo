@@ -70,6 +70,8 @@ function noImdsBroker(): ProveOobBroker {
     issueInertToken: (runId, label, origin) => broker.issueInertToken(runId, label, origin),
     imdsBaseUrl: () => null,
     issueImdsCarrierSentinel: () => null,
+    issueInternalSentinel: () => null,
+    addressClass: () => broker.addressClass(),
   }
 }
 
