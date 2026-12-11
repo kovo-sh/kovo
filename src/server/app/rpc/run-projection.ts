@@ -19,6 +19,7 @@ import {
 } from '../../discovery/surface/subdomain-discovery.ts'
 import { modelReady } from '../../runtime/llm/model-settings.ts'
 import * as tables from '../../storage/schema.ts'
+import { toClientProject } from '../../storage/store-projects-core.ts'
 import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
 import { serializeLabTarget } from './lab.ts'
@@ -213,6 +214,7 @@ export function buildBoundedRunProjection(
 
   return {
     ...detail,
+    project: toClientProject(detail.project),
     findings: attachFindingProjections(detail.findings, detail.run, detail),
     subdomainDiscoveryPending,
     includeSubdomainOrigins,

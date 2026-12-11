@@ -473,6 +473,22 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c47-fp08-review9-attacker-hop-share-redemption': { mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'] },
   'c53-k1-tenancy-grants-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c53-k1-tenancy-grant-map-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c53-tenancy-anon-after-issue-echo-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'],
+    factLogSeq: { setup: 1, owner_read: 2, anon_page: 3, prb: 4, anon: 5 },
+  },
+  'c53-tenancy-anon-public-pre-run-join-link-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'],
+    factLogSeq: { anon_page: 1, setup: 2, owner_read: 3, redeem: 4, prb: 5, anon: 6 },
+  },
+  'c53-tenancy-anon-public-pre-run-share-query-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'],
+    factLogSeq: { anon_page: 1, setup: 2, owner_read: 3, prb: 4, anon: 5 },
+  },
+  'c53-tenancy-static-issuer-probe-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'],
+    factLogSeq: { setup: 1, owner_read: 2, prb: 3, anon: 4 },
+  },
   'c53-k1-pmr-r305-run-wide-issuer-round-hop-fp': {
     mode: 'read', anchor: 'setup', anon: ['anon'], priorRunGrants: ['owner_read'],
     seq: { setup: 1, hop: 2, prb: 3, anon: 4, owner_read: 9 },
