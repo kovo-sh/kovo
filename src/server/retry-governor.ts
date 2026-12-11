@@ -26,57 +26,6 @@ export type OracleFailureCode =
   | 'receipt_unbuildable'
   | 'oracle_disagreement'
 
-const REMEDIATION_CODE_BY_RECIPE: Readonly<Record<string, ReadonlySet<OracleFailureCode>>> = {
-  boolean_or_timing: new Set<OracleFailureCode>([
-    'remediation_boolean_no_delta',
-    'remediation_timing_no_separation',
-  ]),
-  persisted_mutation: new Set<OracleFailureCode>(['remediation_mutation_idempotent']),
-  conserved_balance: new Set<OracleFailureCode>(['remediation_balance_conserved']),
-  access_boundary: new Set<OracleFailureCode>(['remediation_access_denied']),
-  disclosure: new Set<OracleFailureCode>(['remediation_access_denied']),
-}
-
-const POSITIVE_REMEDIATION_ORACLE_CODES: ReadonlySet<OracleFailureCode> =
-  new Set<OracleFailureCode>([
-    'remediation_boolean_no_delta',
-    'remediation_timing_no_separation',
-    'remediation_mutation_idempotent',
-    'remediation_balance_conserved',
-    'remediation_access_denied',
-  ])
-
-/**
- * True ONLY when `code` is a host-emitted positive remediation observation code.
- * Unknown, missing, or structural rejection codes ALWAYS return `false` (fail closed).
- */
-export function isPositiveRemediationOracleCode(
-  code: OracleFailureCode | string | null | undefined,
-): code is OracleFailureCode {
-  return (
-    typeof code === 'string' && POSITIVE_REMEDIATION_ORACLE_CODES.has(code as OracleFailureCode)
-  )
-}
-
-/**
- * True ONLY when `code` is a known typed remediation code valid for `(recipeId, rule)`.
- * Unknown, missing, or mismatched codes ALWAYS return `false` (fail closed to inconclusive).
- */
-export function isTypedOracleRemediationCode(
-  recipeId: string,
-  rule: string,
-  code: string | null | undefined,
-): boolean {
-  if (!code) return false
-  if (recipeId === 'boolean_or_timing') {
-    if (rule === 'boolean') return code === 'remediation_boolean_no_delta'
-    if (rule === 'timing') return code === 'remediation_timing_no_separation'
-    return false
-  }
-  const allowed = REMEDIATION_CODE_BY_RECIPE[recipeId]
-  return Boolean(allowed && allowed.has(code as OracleFailureCode))
-}
-
 /**
  * Derive host-owned `OracleFailureCode` from structured `assessBooleanDifferential` evidence.
  * Returns `'remediation_boolean_no_delta'` ONLY when baseline/control/probe stability and
@@ -237,12 +186,4 @@ export function deriveImpactRemediationCode(
     }
   }
   return 'oracle_disagreement'
-}
-
-export function isCompositeRejectedOracleCode(code: string | null | undefined): boolean {
-  return code === 'composite_stage_rejected'
-}
-
-export function isUnbuildableReceiptOracleCode(code: string | null | undefined): boolean {
-  return code === 'receipt_unbuildable'
 }

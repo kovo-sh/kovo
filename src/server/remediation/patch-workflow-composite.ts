@@ -12,7 +12,6 @@ import type {
   HostTranscriptEntry,
 } from '../composite-receipt.ts'
 import { redact } from '../redact.ts'
-import { withConfinedPolicyJudgeRepoLoader } from '../verify/policy-loader.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../verify/replay/composite-grant-helpers.ts'
 import {
   buildReplayedCompositeReceipt,
@@ -350,12 +349,7 @@ function resolveRetestRunner(
   verifyOptions: CompositeVerifyOptions | undefined
 } | null {
   let effectiveRunner = params.runner
-  let effectiveVerifyOptions = params.verifyOptions?.policyJudge
-    ? {
-        ...params.verifyOptions,
-        policyJudge: withConfinedPolicyJudgeRepoLoader(params.verifyOptions.policyJudge),
-      }
-    : params.verifyOptions
+  let effectiveVerifyOptions = params.verifyOptions
   if (!effectiveRunner) {
     if (!params.brokerContext) return null
     const ephemeralSigningKey = params.verifyOptions?.signingKey ?? randomUUID()

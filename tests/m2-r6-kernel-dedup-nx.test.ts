@@ -24,7 +24,7 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { isSameTerminalCompositeClassCompatible } from '../src/server/core/dedup/composite-chain-dedup.ts'
-import { resolveEntityLessReadStateTransition } from '../src/server/own-org-terminal-guard.ts'
+import { resolveEntityLessReadStateTransition } from '../src/server/v8-oracle-families.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 

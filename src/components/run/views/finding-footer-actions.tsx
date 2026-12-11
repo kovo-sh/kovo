@@ -4,7 +4,6 @@ import { generatePatchAction } from '../../../actions.ts'
 import type { FindingFixInfo } from '../../../findings-view.ts'
 import { useRun, useRunModel } from '../data.tsx'
 import { usePatchInFlight } from '../patch-inflight.ts'
-import { Tag } from '../display.tsx'
 import { cap, fmtDate, operatorErrorCopy } from '../format.ts'
 import { CopyMorphIcon, StatusGlyph, useCopyFlash } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
@@ -34,7 +33,6 @@ import type {
 import {
   canGeneratePatch,
   canVerifyFix,
-  compiledPredicateShaOf,
   RETEST_L,
   RETEST_ST,
   RETEST_TONE,
@@ -493,8 +491,8 @@ export function FindingFooter({
 
 // ---------------------------------------------------------------- fix beat
 
-/** Beat 3 body: Generate verified patch, the 0-LLM predicate marker, retest history and patch proposals. */
-export function FixHistory({ f, replay }: { f: FindingRow; replay?: ReplayRow }) {
+/** Beat 3 body: Generate verified patch, retest history and patch proposals. */
+export function FixHistory({ f }: { f: FindingRow }) {
   const { detail, refresh } = useRun()
   const toast = useToast()
   const patchInFlight = usePatchInFlight(detail.run.id)
@@ -504,9 +502,8 @@ export function FixHistory({ f, replay }: { f: FindingRow; replay?: ReplayRow })
     .slice()
     .sort((a, b) => b.createdAt - a.createdAt)
   const patches = (detail.patchProposals ?? []).filter(p => p.findingId === f.id)
-  const compiledPredicateSha = canVerifyFix(f) ? compiledPredicateShaOf(replay?.proofReceipt) : null
   const canPatch = canGeneratePatch(f)
-  if (!canPatch && !compiledPredicateSha && !retests.length && !patches.length) return null
+  if (!canPatch && !retests.length && !patches.length) return null
 
   const runGeneratePatch = () =>
     patchInFlight.run(f.id, async () => {
@@ -529,28 +526,18 @@ export function FixHistory({ f, replay }: { f: FindingRow; replay?: ReplayRow })
 
   return (
     <>
-      {(canPatch || compiledPredicateSha) && (
+      {canPatch && (
         <div className="mb-2.5 mt-2 flex flex-wrap items-center gap-2">
-          {canPatch && (
-            <button
-              type="button"
-              className={runBtn()}
-              disabled={patching}
-              onClick={() => void runGeneratePatch()}
-              title="Generate and verify a code patch for this finding"
-            >
-              <Icon name="edit" />
-              {patching ? 'Generating patch…' : 'Generate verified patch'}
-            </button>
-          )}
-          {compiledPredicateSha && (
-            <Tag
-              mono
-              title={`Verify Fix replays a compiled, deterministic predicate (no model calls) · sha256 ${compiledPredicateSha.slice(0, 12)}`}
-            >
-              0-LLM predicate
-            </Tag>
-          )}
+          <button
+            type="button"
+            className={runBtn()}
+            disabled={patching}
+            onClick={() => void runGeneratePatch()}
+            title="Generate and verify a code patch for this finding"
+          >
+            <Icon name="edit" />
+            {patching ? 'Generating patch…' : 'Generate verified patch'}
+          </button>
         </div>
       )}
       {retests.length > 0 && (

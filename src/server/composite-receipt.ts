@@ -147,12 +147,6 @@ import {
   type TerminalContractKind,
 } from './v8-oracle-hydrate.ts'
 export { TERMINAL_CLASS_CONTRACT, type TerminalContractKind }
-import type {
-  CompiledVerifyFixPredicate,
-  PolicyJudgeDecision,
-  PolicyJudgeOptions,
-  PolicyJudgeVerdict,
-} from './policy-judge.ts'
 
 type StrOpt = string | null
 type StrMaybe = string | null | undefined
@@ -402,7 +396,6 @@ export interface CompositeVerifyOptions {
   personaRoleLabels?: StrMap
   accountAliases?: StrMap
   tenantAliases?: StrMap
-  policyJudge?: PolicyJudgeOptions
   autoDagAugmenter?: (
     r: CompositeProofReceipt,
     fl: HostFactLog,
@@ -450,9 +443,6 @@ export interface CompositeReceiptVerification {
   terminalOrigin?: StrOpt
   terminalVerification?: ReceiptVerification
   evidence?: AnyRec
-  verdict?: PolicyJudgeVerdict
-  policyJudgeDecision?: PolicyJudgeDecision
-  compiledPredicate?: CompiledVerifyFixPredicate
 }
 export const resolveTranscriptReplayMode = (
   v: Pick<CompositeReceiptVerification, 'replayMode' | 'failedStage'> | null | undefined,

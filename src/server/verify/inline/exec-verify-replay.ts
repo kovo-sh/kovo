@@ -12,10 +12,6 @@ import { isPatchTrialActive, withLabExclusiveLease } from '../../runtime/lab/lab
 import { LinuxWorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import { findings } from '../../storage/schema.ts'
 import type { Assignment, ReplaySpecRow, Run, Store } from '../../store.ts'
-import {
-  executeCompiledVerifyFixPredicate,
-  readCompiledVerifyFixPredicate,
-} from '../../verify-fix-predicate.ts'
 import { retestReplaySpec } from '../replay/replay-verifier.ts'
 import type { ExecVerifyHost } from './exec-verify.ts'
 import {
@@ -168,7 +164,6 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
     const hasHostTrustedEnvelope =
       findingRow.provenance === 'floor' ||
       Boolean(persistedProof && persistedProof.verdict === 'confirmed')
-    const compiledPredicate = readCompiledVerifyFixPredicate(specRow.proofReceipt) // A3: 0-LLM compiled predicate first; legacy replay only without one.
     const retestParams = {
       ...this.baseReplayRunnerParams(
         specRow.spec,
@@ -196,10 +191,7 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
     const retestRes = await withLabExclusiveLease(
       run.id,
       'verify_fix_retest',
-      async () =>
-        compiledPredicate
-          ? await executeCompiledVerifyFixPredicate(compiledPredicate, retestParams)
-          : await retestReplaySpec(retestParams),
+      async () => await retestReplaySpec(retestParams),
       job.controller.signal,
     )
 
@@ -217,12 +209,6 @@ export abstract class ExecVerifierReplay extends ExecServiceModule<ExecVerifyHos
             {
               findingId,
               replaySpecId: specRow.id,
-              ...(compiledPredicate
-                ? {
-                    verifyFixMode: 'compiled_predicate_0llm',
-                    predicateSha256: compiledPredicate.predicateSha256,
-                  }
-                : {}),
               verdict: retestRes.verdict,
               outcome: retestRes.replay.outcome,
               exchangeIds: retestRes.replay.exchangeIds,

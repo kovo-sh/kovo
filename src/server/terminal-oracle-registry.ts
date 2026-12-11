@@ -16,11 +16,6 @@ import {
   type HostSignedTranscript,
   type ReplayMode,
 } from './composite-receipt.ts'
-import type { PolicyJudgeDecision, PolicyJudgeInput, PolicyJudgeVerdict } from './policy-judge.ts'
-import type {
-  CompiledVerifyFixPredicate,
-  VerifyFixCompileDecision,
-} from './verify-fix-predicate.ts'
 import type { HostFactLog } from './host-fact-log.ts'
 import type { ImpactStep } from './oracle-invariants.ts'
 import { constructHostEvidence, sanitizeReceiptByAllowlist } from './evidence-provenance.ts'
@@ -130,13 +125,6 @@ export interface TerminalOraclePolicyContext {
   trustedOracleEvents?: readonly string[]
   runId?: string
   compositeOptions?: Omit<CompositeVerifyOptions, 'signingKey'>
-  /** Never invoked: the reject-side Tier-2 re-judge is retired. */
-  policyJudgeEvaluator?: (input: PolicyJudgeInput) => PolicyJudgeDecision
-  compileFixPredicate?: (
-    receipt: CompositeProofReceipt,
-    transcript: HostSignedTranscript,
-    decision: VerifyFixCompileDecision,
-  ) => CompiledVerifyFixPredicate | null
   /** Set ONLY by `verifyCompositeReceipt` for terminal proofs inside a >=2-hop DAG with validated mint provenance. */
   derivedCredentialProvenance?: 'composite_dag'
   environmentMode?: PublicnessReplayEnvironmentMode
@@ -161,9 +149,6 @@ export interface TerminalOracleResult {
   readonly composite?: CompositeReceiptVerification
   readonly modernSaasVerdict?: ModernSaasOracleVerdict
   readonly evidence?: Record<string, unknown>
-  readonly verdict?: PolicyJudgeVerdict
-  readonly policyJudgeDecision?: PolicyJudgeDecision
-  readonly compiledPredicate?: CompiledVerifyFixPredicate
 }
 
 export type SingleHopRuleHandler = (
@@ -784,15 +769,7 @@ function gateConfirmedComposite(
       evidence: rej.evidence,
     }
   }
-  const compiledPredicate =
-    policy.signingKey &&
-    policy.compileFixPredicate?.(receipt, transcript, {
-      confirmed: true,
-      signingKey: policy.signingKey,
-      vulnClass: composite.terminalVulnClass,
-      evidence: composite.terminalVerification?.evidence ?? composite.evidence,
-    })
-  return compiledPredicate ? { ...composite, compiledPredicate } : composite
+  return composite
 }
 
 /** 1-node envelope leaf projection: a composite-gate rejection never surfaces a stale `confirmed: true` leaf. */
@@ -1196,7 +1173,6 @@ export class TerminalOracleRegistry {
       return {
         confirmed: composite.confirmed,
         ...opt({
-          compiledPredicate: composite.compiledPredicate,
           singleHop: composite.terminalVerification,
           evidence: composite.evidence,
         }),

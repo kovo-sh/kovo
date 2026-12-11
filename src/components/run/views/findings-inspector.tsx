@@ -15,7 +15,7 @@ import type { FindingFixInfo, FindingFixState } from '../../../findings-view.ts'
 import { useRun, useRunModel } from '../data.tsx'
 import { Disclosure, EmptyState, FindingTitle, HostLabel, LinkRow, Props, Section, Tag } from '../display.tsx'
 import { cap, fmtDate, host, plural } from '../format.ts'
-import { CopyMorphIcon, FIX_STATE_LABEL, SevGlyph, StatusGlyph, useCopyFlash } from '../glyphs.tsx'
+import { FIX_STATE_LABEL, SevGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
 import { useShortcuts } from '../keyboard.tsx'
 import { covCat, normFStatus, SEV_LABEL, stLabel } from '../meta.ts'
@@ -25,9 +25,7 @@ import { ExchangeLink, PaneBody, PaneHeader } from '../pane.tsx'
 import type { InspectorProps } from '../pane.tsx'
 import { useToast } from '../toast.tsx'
 import { cn, runBtn, RW } from '../tw.ts'
-import {
-  CLIPBOARD_ERROR, CLIPBOARD_ERROR_SUB, RateLimitBucketCard, ReproduceBlock, UploadPolicyCard, writeClipboard,
-} from './finding-proof-cards.tsx'
+import { RateLimitBucketCard, ReproduceBlock, UploadPolicyCard } from './finding-proof-cards.tsx'
 import {
   classifyProofFamily, decideControlVariant, extractRateLimitProof, extractUploadPolicyProof, hopStatus, humanizeCategory, presentFinding,
   redactSecretText, reproExchangeIdFor, reproTargetOf,
@@ -40,7 +38,7 @@ import { getTriageStatusMeta, savedTriageDraft, TRIAGE_STATUS_OPTIONS, triageDra
 import type { FindingWithTriage, TriageDraft } from './triage-draft.ts'
 import { CodeLocations, extractReplayInfraFailure, FoundBy, OnSurface, ReplayFailureCallout } from './queue-read.tsx'
 import {
-  canGeneratePatch, compiledPredicateShaOf, CompositeProofDagCard, EVIDENCE_PAGE_SIZE, EXCHANGES_PAGE_SIZE, extractCompositeProofSummary,
+  canGeneratePatch, CompositeProofDagCard, EVIDENCE_PAGE_SIZE, EXCHANGES_PAGE_SIZE, extractCompositeProofSummary,
   TIER_L,
 } from './finding-verify-dag.tsx'
 import type { CompositeDagSummary } from './finding-verify-dag.tsx'
@@ -210,14 +208,11 @@ export interface ProofProvenanceInfo {
   replayMode: CompositeDagSummary['replayMode'] | null
   chainConfirmed: boolean | null
   oracle: string | null
-  predicateSha: string | null
 }
 
-/** Concise "how was this proven" line under the verdict tags: replay status · attempts · oracle · predicate sha (copyable). */
+/** Concise "how was this proven" line under the verdict tags: replay status · attempts · oracle. */
 function ProofProvenance({ info }: { info: ProofProvenanceInfo }) {
-  const toast = useToast()
-  const [copied, flash] = useCopyFlash()
-  const { replay, oracle, predicateSha } = info
+  const { replay, oracle } = info
   const base = 'm-0! mb-2! flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px]! leading-[17px]!'
   if (!replay) {
     return <p data-testid="proof-provenance" data-replayed="false" className={cn(base, 'text-warn!')}>
@@ -229,15 +224,6 @@ function ProofProvenance({ info }: { info: ProofProvenanceInfo }) {
     : replay.verifiedInline ? 'Verified inline by replay'
       : info.replayMode === 'one_shot_transcript' ? 'Replayed from recorded transcript' : 'Replayed from clean session'
   const attempts = Math.max(1, Math.trunc(Number(replay.attemptCount) || 1))
-  const copySha = async () => {
-    if (!predicateSha) return
-    try {
-      await writeClipboard(predicateSha)
-      flash()
-    } catch {
-      toast.show(CLIPBOARD_ERROR, { tone: 'error', sub: CLIPBOARD_ERROR_SUB })
-    }
-  }
   const dot = <span aria-hidden="true" className="text-fg-faint"> · </span>
   return <p data-testid="proof-provenance" data-replayed={confirmed ? 'true' : 'false'} className={cn(base, 'text-fg-muted!')}>
     <span className={cn('inline-flex items-center gap-1 font-medium', confirmed ? 'text-fg' : 'text-warn')}>
@@ -245,13 +231,6 @@ function ProofProvenance({ info }: { info: ProofProvenanceInfo }) {
     </span>
     {dot}<span data-slot="provenance-attempts" className="tabular-nums">{plural(attempts, 'attempt')}</span>
     {oracle && <>{dot}<span className="min-w-0">oracle <code className="rounded-[4px] bg-sunk px-1 font-mono text-[11px] text-fg [overflow-wrap:anywhere]">{oracle}</code></span></>}
-    {predicateSha && <>{dot}<span className="inline-flex min-w-0 items-center gap-1">predicate sha256{' '}
-      <button type="button" data-testid="provenance-sha" title={`Copy predicate sha256 ${predicateSha}`} aria-label="Copy predicate sha256"
-        className="inline-flex h-auto cursor-pointer items-center gap-1 whitespace-nowrap rounded-[4px] border-0 bg-sunk px-1 font-mono text-[11px] text-fg shadow-none hover:bg-hover"
-        onClick={() => void copySha()}>
-        {predicateSha.slice(0, 12)}…<CopyMorphIcon copied={copied} size={11} />
-      </button>
-    </span></>}
   </p>
 }
 
@@ -432,7 +411,6 @@ export function FindingInspector({ sel }: InspectorProps) {
   const provenance: ProofProvenanceInfo = {
     replay, replayMode: compositeDag?.replayMode ?? null, chainConfirmed: compositeDag?.confirmed ?? null,
     oracle: typeof oracleRule === 'string' && oracleRule ? oracleRule : compositeDag?.terminalOracleFamily ?? null,
-    predicateSha: compiledPredicateShaOf(replay?.proofReceipt),
   }
   const machineReason = view.reasonIsMachine && f.reason?.trim() ? f.reason.trim() : null
   const chainVerdict = compositeDag?.verificationReason && compositeDag.verificationReason !== machineReason ? compositeDag.verificationReason : null
@@ -473,7 +451,7 @@ export function FindingInspector({ sel }: InspectorProps) {
         {view.recheck && <p><b className="font-medium text-fg">Recheck.</b> <ProseWithCode>{view.recheck}</ProseWithCode></p>}
         {!view.remediation && !view.recheck && !codeLocs.length && <p className="text-fg-subtle!">No remediation guidance was recorded for this finding.</p>}
         <CodeLocations codeLocs={codeLocs} />
-        <FixHistory f={f} replay={replay} />
+        <FixHistory f={f} />
       </Section>}
 
       {hasTechnicalDetails && <Disclosure title="Technical details & raw evidence" right={techSummary || undefined}>

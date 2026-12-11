@@ -3,7 +3,7 @@
 //
 // Playwright only (auto-discovered as a tests/ui Chromium suite). Seeded isolated server with three findings on
 // one origin that ALSO carries an uncited `GET /` exchange (the old fallback this suite proves is gone):
-//   - `f-replayed`: cited exchange + replay spec (3 attempts, oracle rule, compiled predicate sha) + two patch
+//   - `f-replayed`: cited exchange + replay spec (3 attempts, oracle rule, retired compiledPredicate key) + two patch
 //     proposals (a draft that breaks legitimate callers, an approved one);
 //   - `f-receipt`: no cited exchange, receipt target only → cURL labeled "receipt target, not replayed";
 //   - `f-static`:  no exchange, no replay → "Copy as cURL" disabled, "Not replayed" provenance.
@@ -332,6 +332,7 @@ function seedRun(dataDir: string, runId: string): void {
             expected: 'Cross-tenant read denied',
             observed: 'HTTP 200 with tenant-a order',
           },
+          // Historical row shape: the retired 0-LLM predicate key must never surface as a provenance claim.
           compiledPredicate: { predicateSha256: PREDICATE_SHA },
         },
         attempts: 3,
@@ -1041,36 +1042,33 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
   )
 
   it(
-    'verdict provenance line: replay status, attempt count, oracle rule and copyable predicate sha prefix',
+    'verdict provenance line: replay status, attempt count and oracle rule (no retired predicate sha)',
     { timeout: 60_000 * CI_MULT },
     async t => {
       if (skip || !runId) {
         t.skip(skip ?? 'not seeded')
         return
       }
-      const { page, ctx } = await open(COMBOS[2]!, 'f-replayed', { clipboard: true })
+      const { page, ctx } = await open(COMBOS[2]!, 'f-replayed')
       try {
         const card = inspector(page).locator('[data-slot="verdict-card"]')
         const prov = card.getByTestId('proof-provenance')
         assert.equal(await prov.getAttribute('data-replayed'), 'true')
         const txt = await flatText(page)
-        for (const want of [
-          'Replayed from clean session',
-          '3 attempts',
-          `oracle ${ORACLE_RULE}`,
-          `predicate sha256 ${PREDICATE_SHA.slice(0, 12)}…`,
-        ]) {
+        for (const want of ['Replayed from clean session', '3 attempts', `oracle ${ORACLE_RULE}`]) {
           assert.ok(txt.includes(want), `provenance shows "${want}": ${txt}`)
         }
-        assert.ok(!txt.includes(PREDICATE_SHA.slice(0, 13)), 'only the 12-char prefix is shown')
+        assert.ok(
+          !txt.includes('predicate'),
+          'a historical compiledPredicate key is not advertised',
+        )
+        assert.ok(!txt.includes(PREDICATE_SHA.slice(0, 12)), 'no predicate sha is rendered')
+        assert.equal(await prov.getByTestId('provenance-sha').count(), 0)
         const [pb, tagsBottom] = [
           await prov.boundingBox(),
           await card.evaluate(el => el.firstElementChild!.getBoundingClientRect().bottom),
         ]
         assert.ok(pb && pb.y >= tagsBottom - 0.5, 'provenance sits under the verdict tags')
-        await page.evaluate(() => navigator.clipboard.writeText(''))
-        await prov.getByTestId('provenance-sha').click()
-        assert.equal(await waitClip(page, PREDICATE_SHA.slice(0, 8)), PREDICATE_SHA)
       } finally {
         await ctx.close()
       }
@@ -1079,7 +1077,7 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
       try {
         const txt = await flatText(r.page)
         assert.match(txt, /^Replayed from clean session · 1 attempt · oracle role_restriction$/)
-        assert.ok(!txt.includes('predicate'), 'no predicate segment without a compiled predicate')
+        assert.ok(!txt.includes('predicate'), 'no predicate segment')
       } finally {
         await r.ctx.close()
       }

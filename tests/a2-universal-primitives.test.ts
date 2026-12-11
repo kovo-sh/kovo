@@ -29,8 +29,7 @@ import {
   type OwnScopeGuardParams,
 } from '../src/server/v8-oracle-families.ts'
 import { evaluateSignatureProvenanceGuard, hasSignatureCarrier, isSignatureCarrierKey } from '../src/server/kernel/invariants/crypto-forgery.ts'
-import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
-import { evaluateOwnOrgTerminalGuard, hydrateBalanceMintingOperands } from '../src/server/own-org-terminal-guard.ts'
+import { deriveBalanceConservationOperands, hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const SIG = 'host-sig-0123456789abcdef'
@@ -190,7 +189,14 @@ test('state_delta_and_conservation: sequential legitimate same-amount deposits t
   const capture = (id: string, seq: number) => entry(id, seq, { method: 'POST', pathAndQuery: '/v1/things/ent_77/capture', json: { thing: { amountCents: 500 } } }, { consumedCapabilities: [cap], raceBatchId: 'rb_cap', timestampMs: 1500 })
   const lFin = entry('l-fin', 5, { arm: 'control', method: 'GET', pathAndQuery: '/v1/ledger', json: { balanceCents: 2000 } })
   const lIdx = index(lBase, create, capture('l-c1', 3), capture('l-c2', 4), lFin)
-  const mint = hydrateBalanceMintingOperands({ baseRec: { ...rec('l-base', 1100, { json: lBase.step.json }) }, finRec: rec('l-fin', 1500 + 100, { json: lFin.step.json }), actRecs: [rec('l-c1', 1500), rec('l-c2', 1500)], entriesById: lIdx.entriesById, tolerance: 1e-6, toRecord: e => rec(e.exchangeId, e.timestampMs ?? 1, { json: e.step.json }) })
+  const mint = deriveBalanceConservationOperands({
+    baseRec: { ...rec('l-base', 1100, { json: lBase.step.json }) },
+    finRec: rec('l-fin', 1500 + 100, { json: lFin.step.json }),
+    actRecs: [rec('l-c1', 1500), rec('l-c2', 1500)],
+    entriesById: lIdx.entriesById,
+    tolerance: 1e-6,
+    toRecord: e => rec(e.exchangeId, e.timestampMs ?? 1, { json: e.step.json }),
+  })
   assert.equal(mint.ok, true, mint.reason)
   assert.equal(mint.authorizedDeposits, 500, 'echoed lifecycle amount dedupes to one authorized credit')
 })
@@ -262,7 +268,6 @@ test('own-scope guard: self-minted own-tenant session credentials never prove a 
   // Verified value binding of the minted capability into the terminal: the ONLY open question is the capability's provenance.
   const params = guardBase(term, { terminalCtrl: ctrl, upstreamEntries: [mint], preChainControlIds: ['ctl'], entriesById: index(ctrl, mint, term).entriesById, hasVerifiedTermValueBinding: true })
   assert.match(evaluateOwnScopeTerminalGuard(params) ?? '', /self-minted session credential/)
-  assert.equal(evaluateOwnOrgTerminalGuard(params), evaluateOwnScopeTerminalGuard(params), 'legacy shim name delegates to the primitive guard')
   // Authentication (password-bearing) writes are logins, not capability grants
   const login = { ...mint, step: { ...mint.step, requestJson: { email: 'fin@quanta.example', password: 'not-a-real-secret' } } }
   assert.equal(evaluateOwnScopeTerminalGuard({ ...params, upstreamEntries: [login] }), null)

@@ -14,9 +14,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { loadJailedSourceLines } from '../src/server/engine/source-tools.ts'
 import type { GcLivenessSnapshot } from '../src/server/storage/repos/evidence-pins.ts'
 import { sweepOrphansWithSnapshot } from '../src/server/storage/storage-maintenance-orphans.ts'
-import { assertConfinedRepoPath } from '../src/server/verify/policy-loader.ts'
 
 const NOW = Date.UTC(2026, 0, 15)
 const STALE_SECONDS = (NOW - 2 * 60 * 60_000) / 1000
@@ -44,12 +44,16 @@ describe('unstaged repo reads go through the ScopedRepoPath jail', () => {
     writeFileSync(join(tmp, '.env.local'), 'PLACEHOLDER=1\n')
   })
 
-  test('policy-loader confinement refuses secret files on an unstaged repo', () => {
-    assert.throws(() => assertConfinedRepoPath(tmp, '.env'), /repo_path_secret/)
-    assert.throws(() => assertConfinedRepoPath(tmp, '.env.local'), /repo_path_secret/)
-    assert.throws(() => assertConfinedRepoPath(tmp, '../x.ts'), /repo_path_traversal/)
-    assert.throws(() => assertConfinedRepoPath(tmp, 'src/missing.ts'), /repo_path_not_found/)
-    assert.match(assertConfinedRepoPath(tmp, 'src/app.ts'), /src[\\/]app\.ts$/)
+  test('source-read jail refuses secret files on an unstaged repo', () => {
+    const code = (rel: string) => {
+      const res = loadJailedSourceLines(tmp, rel)
+      return res.ok ? 'ok' : res.errorCode
+    }
+    assert.equal(code('.env'), 'SECRET_PATH')
+    assert.equal(code('.env.local'), 'SECRET_PATH')
+    assert.equal(code('../x.ts'), 'PATH_TRAVERSAL')
+    assert.equal(code('src/missing.ts'), 'PATH_NOT_FOUND')
+    assert.equal(code('src/app.ts'), 'ok')
   })
 })
 

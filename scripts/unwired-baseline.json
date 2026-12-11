@@ -58,16 +58,12 @@
     "src/server/oracle-invariants.ts::ROLE_NAMES",
     "src/server/oracle-spec.ts::citedProofExchangeIds",
     "src/server/oracle-spec.ts::resolveProofChainShape",
-    "src/server/own-org-terminal-guard.ts::extractSealMetadataHeaders",
-    "src/server/policy-judge.ts::evaluatePolicyJudge",
-    "src/server/policy-judge.ts::maskHostSignedExchangesForPolicyJudge",
     "src/server/public-suffix.ts::publicSuffix",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/remediation/patch-workflow.ts::summarizeCompositePatchClosure",
     "src/server/remediation/patch-workflow.ts::verifyCompositePatchRetestProofIntegrity",
-    "src/server/retest-health.ts::classifyAgentScriptOracleFailure",
     "src/server/retest-health.ts::isFixedEligibleFailureReason",
-    "src/server/retry-governor.ts::isTypedOracleRemediationCode",
+    "src/server/retest-health.ts::observeRetestArm",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
@@ -89,8 +85,8 @@
     "src/server/terminal-oracle-registry.ts::evaluateSingleHopProductionEnvelope",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/unified-diff.ts::validateUnifiedDiff",
+    "src/server/v8-oracle-families.ts::evaluateUniversalPrimitive",
     "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-    "src/server/verify-fix-predicate.ts::compileVerifyFixPredicate",
     "src/server/verify/confirmed-finding-copy.ts::restrictedFieldSinkSites",
     "src/server/verify/confirmed-finding-copy.ts::witnessConfirmedCopy",
     "src/server/verify/inline/arm-request-document.ts::liftTemplateCarriers",
@@ -162,12 +158,6 @@
       "expires": "2026-12-17"
     },
     {
-      "key": "src/server/retry-governor.ts::isTypedOracleRemediationCode",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
       "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
       "owner": "c47-mwpi-w0-s1",
       "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
@@ -234,27 +224,9 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/own-org-terminal-guard.ts::extractSealMetadataHeaders",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/policy-judge.ts::evaluatePolicyJudge",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/policy-judge.ts::maskHostSignedExchangesForPolicyJudge",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/retest-health.ts::classifyAgentScriptOracleFailure",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
+      "key": "src/server/retest-health.ts::observeRetestArm",
+      "owner": "bl-w8-k2",
+      "ticket": "BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE-CASCADE",
       "expires": "2027-01-31"
     },
     {
@@ -294,13 +266,13 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
+      "key": "src/server/v8-oracle-families.ts::evaluateUniversalPrimitive",
+      "owner": "bl-w8-k2",
+      "ticket": "BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE-CASCADE",
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/verify-fix-predicate.ts::compileVerifyFixPredicate",
+      "key": "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
