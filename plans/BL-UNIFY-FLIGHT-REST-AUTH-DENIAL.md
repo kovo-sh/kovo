@@ -18,7 +18,7 @@
 - **Fix (L1):** `next-flight.ts` exports the canonical `isAuthRedirectTarget(target, requestOrigin?)`:
   1. Protocol grammar comes first. If `matchAuthWireSink({ method: 'GET', url, body: null })` returns
      `oauth2_authorization_request` or `saml2_message`, the target is an auth redirect at any origin. An authorization
-     *response* (`code` + `state`) is not.
+     _response_ (`code` + `state`) is not.
   2. Otherwise, one positional same-origin check (Next's narrower rule: a leading, optionally locale-prefixed
      login/auth route). Each segment has `;matrix` parameters and a short file extension stripped. A SPA `#/login` or
      `#!/login` fragment is read too. Absolute URLs need `requestOrigin`. Without it, only path-only locations are read.
@@ -42,9 +42,9 @@
   - `/products/sso` and `/dashboard/login` (deep pages)
   - `//idp.example/login` (protocol-relative)
   - origin-less absolute targets that carry no OAuth/SAML grammar
-  The IdP `yes` pins now carry `response_type` + `client_id`. `tests/typed-outcome.test.ts` gets the same change: an
-  origin-less `https://idp/oauth2/authorize` folds `redirect:other` and the grammar-bearing form folds `auth_sink`.
-  `INVALID_SESSION` joins the explicit unauthenticated partition.
+    The IdP `yes` pins now carry `response_type` + `client_id`. `tests/typed-outcome.test.ts` gets the same change: an
+    origin-less `https://idp/oauth2/authorize` folds `redirect:other` and the grammar-bearing form folds `auth_sink`.
+    `INVALID_SESSION` joins the explicit unauthenticated partition.
 - **Polarity (for the R3-05 reviewer):** the narrowing is not one-directional.
   - Fail-safe consumers: control-arm denial readers (fact-graph `auth_redirect`, victim-setup control,
     `dual-principal-binding::isTokenDenied` / `isAnonCallbackDenied`, `missing-authentication::isAuthSinkBounce`) see
