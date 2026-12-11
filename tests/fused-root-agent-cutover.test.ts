@@ -348,6 +348,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
         outcome: 'open',
         kind: 'blackbox_frontier',
         handlerRef: null,
+        parentKey: null,
         attempts: 0,
       }) as unknown as CoverageObligation
     let inspected = 1
@@ -409,6 +410,8 @@ function orchestrator(f: {
     personaExchanges: () => [],
     openFrontier: () => ({
       tier0Open: Array.from({ length: f.tier0Open ?? 3 }, (_, i) => ({
+        key: `k-t${i}`,
+        parentKey: null,
         method: 'GET',
         pathTemplate: `/api/t${i}`,
         oracleFamily: 'idor',

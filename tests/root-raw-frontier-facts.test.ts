@@ -37,6 +37,8 @@ const NOW = 1_000_000
 const EXIT_NUDGE = /finish_scan again|to finish|or continue/
 
 const lead = (i: number, handlerRef: string | null = null): RootFrontierLead => ({
+  key: `k-r${i}`,
+  parentKey: null,
   method: 'GET',
   pathTemplate: `/api/r${i}`,
   oracleFamily: 'idor',
@@ -353,6 +355,7 @@ const obligation = (o: { tier: 0 | 1; kind: string; attempts: number; i: number 
   pathTemplate: `/api/o${o.i}`,
   oracleFamily: 'idor',
   handlerRef: o.kind === 'sink_hypothesis' ? `src/h${o.i}.ts` : null,
+  parentKey: null,
 })
 
 describe('C49 6A: engine wiring (real coordinator engine, append-only)', () => {

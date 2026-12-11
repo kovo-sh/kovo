@@ -45,6 +45,8 @@ function orchestrator(f: Facts) {
     openFrontier: () => ({
       tier0Open: [
         {
+          key: 'k-a',
+          parentKey: null,
           method: 'GET',
           pathTemplate: '/api/a',
           oracleFamily: 'idor',

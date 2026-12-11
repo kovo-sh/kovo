@@ -146,6 +146,8 @@ describe('(b) ProveRejectTally', () => {
 
 const NOW = 1_000_000
 const lead = (i: number, attempts: number): RootFrontierLead => ({
+  key: `k-o${i}`,
+  parentKey: null,
   method: 'GET',
   pathTemplate: `/api/o${i}`,
   oracleFamily: 'idor',

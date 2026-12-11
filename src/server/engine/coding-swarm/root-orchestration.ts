@@ -68,6 +68,7 @@ import {
   type RunwayMark,
 } from './root-finish-runway.ts'
 import { renderPersonaAuth401Rate, type PersonaSendTally } from './persona-auth-401-rate.ts'
+import { unattemptedTier0 } from './root-tier0-confirmed-dedup.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
@@ -171,6 +172,10 @@ const renderSplit = (s: OracleClassSplit): string =>
 
 /** One open coverage obligation as raw facts (a structural subset of the host ledger's obligation). */
 export interface RootFrontierLead {
+  /** Ledger obligation key (`coverageObligationKey`). */
+  readonly key: string
+  /** Confirmed obligation key that minted this `variant_sweep` row (`null`: not a post-confirm sweep). */
+  readonly parentKey: string | null
   readonly method: string
   readonly pathTemplate: string
   readonly oracleFamily: string
@@ -318,9 +323,6 @@ interface ReflectionSnapshot {
   readonly spawned: number
   readonly tier0Unattempted: number
 }
-
-const unattemptedTier0 = (f: RootOpenFrontier): readonly RootFrontierLead[] =>
-  f.tier0Open.filter(l => l.attempts === 0)
 
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
 export class RootOrchestrator {
@@ -613,7 +615,7 @@ export class RootOrchestrator {
       cursor,
       proves: splitTotal(o.host.provesRun()),
       spawned: this.spawned,
-      tier0Unattempted: unattemptedTier0(frontier).length,
+      tier0Unattempted: unattemptedTier0(frontier, o.host).length,
     }
     if (this.reflected !== null) return this.delta(this.reflected, now, events, frontier)
     this.reflected = now
@@ -689,6 +691,7 @@ export class RootOrchestrator {
     const { host } = this.o
     this.reflected = now
     host.counter('root.finish.refused_tier0_unattempted')
+    const unattempted = unattemptedTier0(frontier, host)
     const since =
       `proves_since=${now.proves - previous.proves} spawns_since=${now.spawned - previous.spawned} ` +
       `worker_reports_since=${reports} ` +
@@ -697,7 +700,7 @@ export class RootOrchestrator {
       `[host facts] finish_scan not applied: tier0_unattempted=${now.tier0Unattempted} ` +
         `(since the previous finish_scan: ${since}): elapsed_sec=${host.elapsedSec()} ` +
         `${this.runwayFacts(host.spendUsd(), this.secondsLeft())} ${renderProveRunway(runway)}`,
-      this.leadsLine('tier0_unattempted', unattemptedTier0(frontier), ROOT_REFLECTION_TIER0_LEADS),
+      this.leadsLine('tier0_unattempted', unattempted, ROOT_REFLECTION_TIER0_LEADS),
       ledgerFacts,
       `[host facts] a reflection or a ${FINISH_SCAN_PI_TOOL.name} call attempts no obligation; each one above ` +
         `stays unattempted until a prove settles it (directly or through a ${SPAWN_WORKER_PI_TOOL.name} verify worker).`,
