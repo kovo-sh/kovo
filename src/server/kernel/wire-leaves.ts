@@ -646,7 +646,7 @@ export interface WitnessedWireExchange {
   readonly responseBody?: string | null
   /** Host binary custody: canonical base64 of the raw response bytes (primitive; never a `Uint8Array`). */
   readonly responseBodyBase64?: string
-  /** Host set it when `responseBodyBase64` holds only a prefix of the response bytes. */
+  /** Required with `responseBodyBase64` (absent flag fails closed): `true` when the bytes are only a prefix. */
   readonly responseBodyTruncated?: boolean
 }
 
@@ -731,13 +731,13 @@ const sealDigest = (e: WitnessedWireExchange): string =>
       ]),
     )
     .digest('hex')
-/** Binary custody, when present, is canonical base64 (lenient decoders skip junk) + a boolean truncation flag. */
+/** Binary custody, when present, is canonical base64 (lenient decoders skip junk) + a mandatory boolean truncation flag. */
 const binaryCustodyMalformed = (e: WitnessedWireExchange): boolean =>
   (e.responseBodyBase64 !== undefined &&
     (typeof e.responseBodyBase64 !== 'string' ||
       Buffer.from(e.responseBodyBase64, 'base64').toString('base64') !== e.responseBodyBase64)) ||
   (e.responseBodyTruncated !== undefined && typeof e.responseBodyTruncated !== 'boolean') ||
-  (e.responseBodyTruncated !== undefined && e.responseBodyBase64 === undefined)
+  (e.responseBodyTruncated === undefined) !== (e.responseBodyBase64 === undefined)
 /** Frozen plain data (no accessors / functions / exotic prototypes) down to `depth`: every later read is stable. */
 const frozenData = (v: unknown, depth: number): boolean =>
   v === null || typeof v !== 'object'

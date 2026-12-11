@@ -119,6 +119,8 @@ describe('witnessed exchange binary custody seal', () => {
         'probe_invalid_binary_custody',
       ],
       ['flag without bytes', { responseBodyTruncated: false }, 'probe_invalid_binary_custody'],
+      // A prefix must never pose as the whole body: bytes without an explicit flag fail closed.
+      ['bytes without flag', { responseBodyBase64: B64 }, 'probe_invalid_binary_custody'],
       ['live byte buffer', { responseBodyBase64: Uint8Array.from(BYTES) }, 'probe_not_sealed'],
     ]
     for (const [label, o, code] of malformed) {
