@@ -76,8 +76,7 @@
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/v8-oracle-families.ts::evaluateUniversalPrimitive",
     "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-    "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
-    "src/server/verify/inline/role-premise-coverage.ts::classifyPremiseCoverage"
+    "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow"
   ],
   "ticketedAdditions": [
     {
@@ -229,12 +228,6 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/verify/inline/role-premise-coverage.ts::classifyPremiseCoverage",
-      "owner": "bl-w10b",
-      "ticket": "BL-W10C-POLICY-OPERATION-INDEX-HOLLOW",
-      "expires": "2027-02-28"
     }
   ]
 }

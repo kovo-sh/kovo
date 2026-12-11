@@ -1,8 +1,6 @@
 /**
  * Role-premise projection (layer `verify`): the ONE authoritative projection from the policy model's `rolePremises` to
- * kernel-bindable `IntraTenantRolePremise` entries. The live seam's host premises (`host-tenancy-helpers.ts`)
- * and the structural premise coverage index (`role-premise-coverage.ts`) both read it, so `op_guarded` can never claim a
- * premise the kernel cannot bind (a restricted-but-unbindable operation is `op_guarded_unbindable` there).
+ * kernel-bindable `IntraTenantRolePremise` entries, read by the live seam's host premises (`host-tenancy-helpers.ts`).
  */
 import type { IntraTenantRolePremise, RoleDefiningEffectKind } from '../../kernel/index.ts'
 import { intraTenantRoleRank } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
@@ -27,31 +25,13 @@ export interface PolicyRolePremiseInput {
 
 export const DYNAMIC_PARAM_SEG_RE = /^(?::[A-Za-z_]\w*|\{[^}]+\}|\[\[?(?:\.\.\.)?[^\]]+\]\]?)$/
 const TOKEN_BOUNDARY_RE = /[^a-z0-9]+/
-export const EFFECT_FIELD_PATTERNS: ReadonlyArray<
-  readonly [RoleDefiningEffectKind, RegExp, RegExp]
-> = [
-  [
-    'api_key_rotation',
-    /(?:api[-_]?key|token|secret|credential|rotat)/i,
-    /(?:key|token|secret|credential|rotat)/i,
-  ],
-  ['role_change', /(?:role|permission|privilege)/i, /role/i],
-  [
-    'owner_invite_or_remove',
-    /(?:owner|member|collaborat|invite|membership)/i,
-    /(?:owner|member|collaborat|invite|membership)/i,
-  ],
-  [
-    'billing_change',
-    /(?:plan|billing|invoice|payment|subscription|seat)/i,
-    /(?:plan|billing|invoice|payment|subscription|seat)/i,
-  ],
-  ['sso_config_change', /(?:sso|saml|oidc|idp)/i, /(?:sso|saml|oidc|idp|config)/i],
-  [
-    'org_delete',
-    /(?:org|orgs|organi[sz]ation|workspace|tenant|team)/i,
-    /(?:org|deleted|deletion)/i,
-  ],
+export const EFFECT_FIELD_PATTERNS: ReadonlyArray<readonly [RoleDefiningEffectKind, RegExp]> = [
+  ['api_key_rotation', /(?:api[-_]?key|token|secret|credential|rotat)/i],
+  ['role_change', /(?:role|permission|privilege)/i],
+  ['owner_invite_or_remove', /(?:owner|member|collaborat|invite|membership)/i],
+  ['billing_change', /(?:plan|billing|invoice|payment|subscription|seat)/i],
+  ['sso_config_change', /(?:sso|saml|oidc|idp)/i],
+  ['org_delete', /(?:org|orgs|organi[sz]ation|workspace|tenant|team)/i],
 ]
 export const DELETE_OP_RE = /(?:delete|destroy|purge)/i
 type SiblingLatticeEffect = 'role_change' | 'member_privilege' | 'api_key_mint' | 'sso_config'
@@ -198,11 +178,4 @@ export function buildHostRolePremisesFromPolicy(
     }
   }
   return out
-}
-
-/** Canonical operation keys the kernel can bind a role premise to (deduplicated projection keys, in first-seen order). */
-export function kernelBindablePremiseKeys(
-  rolePremises: readonly PolicyRolePremiseInput[],
-): string[] {
-  return [...new Set(buildHostRolePremisesFromPolicy(rolePremises).map(p => p.operationKey))]
 }

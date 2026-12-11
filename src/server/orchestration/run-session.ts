@@ -282,7 +282,7 @@ export function openRunSession(
     runtimeCatalogs,
     approvedOrigins,
   )
-  // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL, sinks).
+  // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL).
   const statics = buildSessionStaticSurface({
     graph,
     run,
@@ -320,7 +320,6 @@ export function openRunSession(
     closed = true
     unsubscribeVault()
     emitVaultTiers(graph, run.id, assignment.id, 'closed')
-    statics.release()
     try {
       storage.event(
         run.id,

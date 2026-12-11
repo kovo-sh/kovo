@@ -489,7 +489,6 @@ export async function readFunnel(path) {
       turns: readTurns(db),
       stageRows: {
         endpoints: countRows(db, 'endpoints'),
-        staticSurfaceRows: countRows(db, 'static_surface_rows'),
         swarmUnits: countRows(db, 'swarm_unit_ledger'),
         verificationLeads: countRows(db, 'verification_leads'),
         kernelInputSnapshots: countRows(db, 'kernel_input_snapshots'),

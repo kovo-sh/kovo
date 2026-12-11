@@ -19,9 +19,7 @@ import {
   buildRepoSourceIndex,
   collectDataAccessObligations,
   type GraphqlSdlOperation,
-  type RepoSourceIndex,
 } from '../discovery/audit/data-access-obligations.ts'
-import { projectStaticSurfaceIndex } from '../discovery/audit/sink-digest.ts'
 import { POLYGLOT_ORM_ADAPTERS } from '../discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
 import { pythonDjangoSqlaAdapter } from '../discovery/audit/orm-adapters/python-django-sqla.ts'
 import { tsPrismaTypeormAdapter } from '../discovery/audit/orm-adapters/ts-prisma-typeorm.ts'
@@ -44,16 +42,11 @@ import {
   resolvePolicyModelScanBudget,
 } from '../run-safety-budgets.ts'
 import { readLabProvisioning } from '../runtime/lab/lab-persona-provisioner.ts'
-import { bindRunFunnelLedger } from '../storage/repos/run-funnel-ledger.ts'
 import type { Run } from '../store.ts'
 import {
   buildHostRolePremisesFromPolicy,
   type IntraTenantRolePremise,
 } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
-import {
-  buildPolicyOperationIndex,
-  type PolicyOperationIndex,
-} from '../verify/inline/role-premise-coverage.ts'
 const SESSION_ORM_ADAPTERS = [
   tsPrismaTypeormAdapter,
   pythonDjangoSqlaAdapter,
@@ -69,10 +62,6 @@ export interface SessionStaticSurface {
    */
   readonly policyLeads: readonly MissingRoleGuardLead[]
   readonly hostRolePremises: readonly IntraTenantRolePremise[]
-  /** Read-only guarded / unguarded operation keys of the policy model (RBAC premise-miss coverage telemetry). */
-  readonly policyOperationIndex: PolicyOperationIndex
-  /** Detach the session policy surface and its funnel binding (idempotent; called by session close). */
-  release(): void
 }
 
 export interface BuildSessionStaticSurfaceInput {
@@ -89,8 +78,6 @@ function emptySurface(): SessionStaticSurface {
     diskSdlOperations: [],
     policyLeads: [],
     hostRolePremises: [],
-    policyOperationIndex: buildPolicyOperationIndex(null),
-    release: () => {},
   }
 }
 
@@ -99,8 +86,7 @@ export function buildSessionStaticSurface(
   input: BuildSessionStaticSurfaceInput,
 ): SessionStaticSurface {
   const { graph, run, assignmentId, repoDir } = input
-  const funnel = bindRunFunnelLedger(run.id, graph.storage) // the swarm's unit ledger flushes through it (black-box too)
-  if (!repoDir || graph.signal.aborted) return { ...emptySurface(), release: funnel.release }
+  if (!repoDir || graph.signal.aborted) return emptySurface()
   const event = (kind: string, message: string, detail: Record<string, unknown>): void => {
     graph.storage.event(run.id, kind, message, { assignmentId, ...detail })
   }
@@ -132,12 +118,10 @@ export function buildSessionStaticSurface(
   const policyModel = policyStage.value
   // The obligation stage's own walker (one bounded walk of the mounted repo).
   const budgets = resolveDataAccessObligationScanBudgets({})
-  let sourceIndex: RepoSourceIndex | null = null
   const dataStage = degradeTo(
     attempt('session.data_access_obligations', () => {
       const index = buildRepoSourceIndex(repoDir, budgets)
       for (const f of index.files) walkedRels.push(f.rel)
-      sourceIndex = index
       return collectDataAccessObligations(repoDir, {
         adapters: SESSION_ORM_ADAPTERS,
         scopingDiff: diffOrmQueryScoping,
@@ -149,25 +133,15 @@ export function buildSessionStaticSurface(
     null,
   )
   const diskSdlOperations = dataStage.value?.sdlOperations ?? []
-  // The obligation stage's bounded index (read through a closure: TS keeps the `let` un-narrowed there).
-  const staticSourceIndex = ((): RepoSourceIndex | null => sourceIndex)()
   reportDegradedStages([routeIrStage, policyStage, dataStage], (message, detail) =>
     event('session.advisory_stage.degraded', message, detail),
   )
-  const release = (): void => {
-    funnel.release()
-  }
   const surface: SessionStaticSurface = {
     routeIr,
     diskSdlOperations,
     policyLeads: policyModel?.missingGuardLeads ?? [],
     hostRolePremises: policyModel ? buildHostRolePremisesFromPolicy(policyModel.rolePremises) : [],
-    policyOperationIndex: buildPolicyOperationIndex(policyModel),
-    release,
   }
-  // Residual Heuristic (Debt): legacy sink_hypothesis schema column — drop on next kovo.sqlite schema bump
-  const staticIndex = projectStaticSurfaceIndex(routeIrStage.value, staticSourceIndex)
-  funnel.persistStaticSurface(staticIndex, event)
   event('session.static_surface.built', 'Run session static surface built', {
     ...repoCoverage(repoDir, routeIr, walkedRels),
     routeIrRecords: routeIr.length,

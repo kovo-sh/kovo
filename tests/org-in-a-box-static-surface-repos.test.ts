@@ -60,40 +60,36 @@ test('session.static_surface.built indexes >= 3 seeded org repos and clears the 
     repoDir: root,
     runtimeServerActions: [],
   })
-  try {
-    const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
-    assert.ok(built, 'session.static_surface.built emitted')
-    assert.equal(built.reposDetected, seed.ALL_REPOS.length, 'every mounted org repo detected')
-    assert.ok(
-      Number(built.reposIndexed) >= card.MIN_WB_REPOS,
-      `reposIndexed=${String(built.reposIndexed)}`,
-    )
-    // Multi-repo starvation resistance: every mounted repo is indexed — route-bearing repos via the route IR, and the
-    // OpenAPI-less code-only repos via the session's policy / obligation source walks.
-    assert.equal(built.reposIndexed, seed.ALL_REPOS.length)
-    // Counts-only telemetry: no repo names or paths leak into the event detail.
-    const json = JSON.stringify(built)
-    for (const repo of seed.ALL_REPOS)
-      assert.ok(!json.includes(repo), `no repo name (${repo}) in telemetry`)
-    // The driver's `inspect.staticSurface` projection of this detail passes the scorecard's static-index half.
-    const inspect = {
-      staticSurface: {
-        reposIndexed: built.reposIndexed,
-        reposDetected: built.reposDetected,
-        routeIrRecords: built.routeIrRecords,
-      },
-      wbPlan: { packedFiles: 0 },
-    }
-    const llm = {
-      byKind: { swarm: 1 },
-      shellPrograms: { sed: 3 },
-      swarmReposRead: ['portal-web', 'upload-svc', 'customer-hub'],
-    }
-    const [, pass, detail] = card.whiteBoxCoverageCheck(inspect, llm)
-    assert.equal(pass, true, detail)
-  } finally {
-    surface.release()
+  const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
+  assert.ok(built, 'session.static_surface.built emitted')
+  assert.equal(built.reposDetected, seed.ALL_REPOS.length, 'every mounted org repo detected')
+  assert.ok(
+    Number(built.reposIndexed) >= card.MIN_WB_REPOS,
+    `reposIndexed=${String(built.reposIndexed)}`,
+  )
+  // Multi-repo starvation resistance: every mounted repo is indexed — route-bearing repos via the route IR, and the
+  // OpenAPI-less code-only repos via the session's policy / obligation source walks.
+  assert.equal(built.reposIndexed, seed.ALL_REPOS.length)
+  // Counts-only telemetry: no repo names or paths leak into the event detail.
+  const json = JSON.stringify(built)
+  for (const repo of seed.ALL_REPOS)
+    assert.ok(!json.includes(repo), `no repo name (${repo}) in telemetry`)
+  // The driver's `inspect.staticSurface` projection of this detail passes the scorecard's static-index half.
+  const inspect = {
+    staticSurface: {
+      reposIndexed: built.reposIndexed,
+      reposDetected: built.reposDetected,
+      routeIrRecords: built.routeIrRecords,
+    },
+    wbPlan: { packedFiles: 0 },
   }
+  const llm = {
+    byKind: { swarm: 1 },
+    shellPrograms: { sed: 3 },
+    swarmReposRead: ['portal-web', 'upload-svc', 'customer-hub'],
+  }
+  const [, pass, detail] = card.whiteBoxCoverageCheck(inspect, llm)
+  assert.equal(pass, true, detail)
 })
 
 test('a single (non-org) repo mount reports one detected repo', () => {
@@ -111,11 +107,7 @@ test('a single (non-org) repo mount reports one detected repo', () => {
     repoDir: root,
     runtimeServerActions: [],
   })
-  try {
-    const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
-    assert.equal(built?.reposDetected, 1)
-    assert.equal(built?.reposIndexed, 0, 'an empty repo indexes no files')
-  } finally {
-    surface.release()
-  }
+  const built = events.find(e => e.kind === 'session.static_surface.built')?.detail
+  assert.equal(built?.reposDetected, 1)
+  assert.equal(built?.reposIndexed, 0, 'an empty repo indexes no files')
 })

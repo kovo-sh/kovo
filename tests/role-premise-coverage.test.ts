@@ -1,18 +1,15 @@
 /**
- * Structural role-premise coverage (`role-premise-coverage.ts`): the GraphQL placeholder binder, the policy operation index
- * (`op_guarded | op_guarded_unbindable | op_unguarded | op_unbound`).
+ * Role-premise operation binding (`role-premise-coverage.ts`): the GraphQL placeholder binder and the per-transport
+ * operation-key matcher.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
-  buildPolicyOperationIndex,
-  classifyPremiseCoverage,
   GRAPHQL_PLACEHOLDER_PATH,
   graphqlEndpointBinds,
   operationKeyMatchesProbe,
 } from '../src/server/verify/inline/role-premise-coverage.ts'
-import type { PolicyRolePremiseInput } from '../src/server/verify/inline/role-premise-projection.ts'
 
 const ORIGIN = 'https://app.example.test'
 const HDRS = { 'content-type': 'application/json' }
@@ -56,83 +53,6 @@ test('GraphQL binder: the policy placeholder path binds any GraphQL endpoint; an
       gqlProbe('/graphql', 'renameNote'),
     ),
     false,
-  )
-})
-
-/** A kernel-bindable target guard premise (privileged role named in the handler's own guard evidence). */
-const adminPremise = (operationHint: string): PolicyRolePremiseInput => ({
-  kind: 'whitebox_guard_premise',
-  resource: 'ProjectsController',
-  operationHint,
-  requiredRoles: ['admin'],
-  file: 'src/projects.controller.ts',
-  line: 12,
-  evidenceSummary: 'requireRole(admin)',
-})
-
-const MODEL = {
-  rolePremises: [
-    adminPremise('DELETE /api/projects/:id'),
-    adminPremise('POST /graphql#gql:mutation:rotateKey'),
-  ],
-  guardLevelLeads: [
-    { routeHint: 'GET /api/projects/:id/report', guardStrengthTier: 'authn_only' },
-    { routeHint: 'POST /graphql#gql:mutation:renameNote', guardStrengthTier: 'none' },
-    { routeHint: 'POST /api/projects/:id/archive', guardStrengthTier: 'weak_perm' },
-    // A premise-bearing operation is guarded even when a lead also lists it.
-    { routeHint: 'DELETE /api/projects/:id', guardStrengthTier: 'none' },
-    { guardStrengthTier: 'none' },
-  ],
-}
-
-test('policy operation index: bindable role premises are guarded, weak permission guards unbindable; none / authn-only unguarded', () => {
-  const index = buildPolicyOperationIndex(MODEL)
-  assert.deepEqual(index.unguarded, [
-    'GET /api/projects/:id/report',
-    'POST /graphql#gql:mutation:renameNote',
-  ])
-  assert.ok(!index.guarded.includes('POST /api/projects/:id/archive'))
-  assert.deepEqual(index.guardedUnbindable, ['POST /api/projects/:id/archive'])
-  assert.deepEqual(buildPolicyOperationIndex(null), { guarded: [], unguarded: [] })
-  const rest = (method: string, path: string) =>
-    decodeProtocolRequest({ origin: ORIGIN, method, path, headers: HDRS })
-  assert.equal(classifyPremiseCoverage(rest('DELETE', '/api/projects/4021'), index), 'op_guarded')
-  assert.equal(
-    classifyPremiseCoverage(rest('POST', '/api/projects/4021/archive'), index),
-    'op_guarded_unbindable',
-  )
-  assert.equal(
-    classifyPremiseCoverage(rest('GET', '/api/projects/4021/report'), index),
-    'op_unguarded',
-  )
-  assert.equal(classifyPremiseCoverage(gqlProbe('/api/graph', 'renameNote'), index), 'op_unguarded')
-  assert.equal(classifyPremiseCoverage(gqlProbe('/api/graph', 'rotateKey'), index), 'op_guarded')
-  assert.equal(classifyPremiseCoverage(rest('GET', '/api/settings'), index), 'op_unbound')
-  assert.equal(
-    classifyPremiseCoverage(rest('GET', '/api/projects/4021/report'), null),
-    'op_unbound',
-  )
-})
-
-test('policy operation index: unguardedOperations (plain reads, generic-name REST writes) are unguarded; guarded still wins', () => {
-  const rest = (method: string, path: string) =>
-    decodeProtocolRequest({ origin: ORIGIN, method, path, headers: HDRS })
-  const index = buildPolicyOperationIndex({
-    ...MODEL,
-    unguardedOperations: ['GET /api/views/:id', 'POST /api/views', 'DELETE /api/projects/:id', ' '],
-  })
-  assert.ok(index.unguarded.includes('GET /api/views/:id'))
-  assert.ok(index.unguarded.includes('POST /api/views'))
-  assert.ok(!index.unguarded.includes(''))
-  assert.equal(classifyPremiseCoverage(rest('GET', '/api/views/4021'), index), 'op_unguarded')
-  assert.equal(classifyPremiseCoverage(rest('POST', '/api/views'), index), 'op_unguarded')
-  // Fail-closed: a role-premise operation stays guarded even when also listed as unguarded.
-  assert.ok(!index.unguarded.includes('DELETE /api/projects/:id'))
-  assert.equal(classifyPremiseCoverage(rest('DELETE', '/api/projects/4021'), index), 'op_guarded')
-  // Control: without the field the plain read is unbound (it is never a tier lead).
-  assert.equal(
-    classifyPremiseCoverage(rest('GET', '/api/views/4021'), buildPolicyOperationIndex(MODEL)),
-    'op_unbound',
   )
 })
 
