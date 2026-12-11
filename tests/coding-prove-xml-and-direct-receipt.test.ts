@@ -152,6 +152,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
         confirmed: true,
         reasonCode: 'kernel_confirmed',
         exchangeIds: [...ROUND_IDS],
+        oobEventIds: [],
         probeExchangeId: 'r2-probe',
         settlement: 'two_round',
       })
@@ -171,6 +172,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
       confirmed: true,
       reasonCode: 'kernel_confirmed',
       exchangeIds: [...ROUND_IDS],
+      oobEventIds: [],
       probeExchangeId: null,
       settlement: 'two_round',
     })
@@ -186,6 +188,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
       confirmed: true,
       reasonCode: 'kernel_confirmed',
       exchangeIds: [...ROUND_IDS] as readonly string[],
+      oobEventIds: [] as readonly string[],
       probeExchangeId: 'r2-probe' as string | null,
       settlement: 'two_round' as const,
     }
@@ -199,6 +202,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
       ],
       ['forged decisive probe', recordedLog(ROUND_IDS), { ...base, probeExchangeId: 'forged' }],
       ['no cited exchange', recordedLog(ROUND_IDS), { ...base, exchangeIds: [] }],
+      ['forged OOB event cited', recordedLog(ROUND_IDS), { ...base, oobEventIds: ['oob:forged'] }],
       ['alias, not canonical', recordedLog(ROUND_IDS), { ...base, oracle: 'sqli' }],
       ['unknown route', recordedLog(ROUND_IDS), { ...base, oracle: 'made_up' }],
       ['kernel did not confirm', recordedLog(ROUND_IDS), { ...base, confirmed: false }],
@@ -334,6 +338,7 @@ describe('(d) single-hop settlement helper', () => {
       confirmed: true,
       reasonCode: 'kernel_confirmed',
       exchangeIds: ['ctl', 'prb'],
+      oobEventIds: [],
       probeExchangeId: null,
       settlement: 'single_hop',
     } as const

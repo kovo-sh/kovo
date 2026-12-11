@@ -1,7 +1,6 @@
 /**
  * The seam bridge's `kernel` port (extracted from `seam-runtime-bridge.ts`, C38 W3 S8c). Every `CodingProveHost` /
- * kernel confirmation settles ONCE and persists directly through the run's `FindingSink`
- * (`swarmRuntime.persistHostConfirmedReceipt`); nothing re-settles it:
+ * kernel confirmation settles ONCE and persists via `FindingSink` (`persistHostConfirmedReceipt`), never re-settled:
  *
  *   - `prove`          -> the shared single-hop primitive (`settleSingleHopProve`, hosted runtime parity) over the seam
  *                         fact log and the port's bound confirmation kernel; a kernel confirmation persists as a
@@ -210,11 +209,10 @@ function confirmingRound(outcome: ProofScriptOutcome): Record<string, unknown> |
   return null
 }
 
-/** Exchange ids both confirming rounds cited (round 1 first, de-duplicated). */
-function allRoundExchangeIds(outcome: ProofScriptOutcome): string[] {
-  const ids = [outcome.receipt?.['round1'], outcome.receipt?.['round2']].flatMap(round => {
-    const cited =
-      round && typeof round === 'object' ? (round as Record<string, unknown>)['exchangeIds'] : null
+/** Exchange / OOB event ids both confirming rounds' kernel receipts cited (round 1 first, de-duplicated). */
+function allRoundIds(outcome: ProofScriptOutcome, key: 'exchangeIds' | 'oobEventIds'): string[] {
+  const ids = [outcome.receipt?.['round1'], outcome.receipt?.['round2']].flatMap(r => {
+    const cited = r && typeof r === 'object' ? (r as Record<string, unknown>)[key] : null
     return Array.isArray(cited) ? cited.filter((x): x is string => typeof x === 'string') : []
   })
   return [...new Set(ids)]
@@ -624,6 +622,7 @@ export function createSeamKernelPort(
       confirmed: result.confirmed,
       reasonCode: result.reasonCode,
       exchangeIds: settled.exchangeIds,
+      oobEventIds: [], // a single-hop `kernel.prove` receipt cites no OOB event (buildSingleHopProof)
       probeExchangeId: null,
       ...(input.hypothesis ? { hypothesis: input.hypothesis } : {}),
       settlement: 'single_hop',
@@ -767,7 +766,8 @@ export function createSeamKernelPort(
       ...identity,
       confirmed: outcome.confirmed,
       reasonCode: outcome.reasonCode ?? 'kernel_confirmed',
-      exchangeIds: allRoundExchangeIds(outcome),
+      exchangeIds: allRoundIds(outcome, 'exchangeIds'),
+      oobEventIds: allRoundIds(outcome, 'oobEventIds'),
       probeExchangeId,
       ...(input.hypothesis ? { hypothesis: input.hypothesis } : {}),
       settlement: 'two_round',

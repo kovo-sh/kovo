@@ -371,6 +371,7 @@ test('relays the prove host verdict: a non-confirmed receipt never reaches the s
     vulnClass: 'path_traversal',
     reasonCode: 'kernel_confirmed',
     exchangeIds: ['r1-probe'],
+    oobEventIds: [],
     probeExchangeId: 'r1-probe',
     settlement: 'two_round',
   } as const

@@ -8,6 +8,7 @@
  * replay spec never disagrees with its finding row and no producer hardcodes, guesses, or trusts a worker band.
  */
 import type { Finding, HttpMethod } from '../../domain.ts'
+import type { RoleName } from '../oracle-invariants.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { ReplayProofReceiptRow } from '../storage/schema.ts'
 import { deriveVerifiedCvss31, type VerifiedCvss31 } from './cvss-v31.ts'
@@ -59,11 +60,23 @@ export function calibratedConfirmedSeverity(input: ConfirmedSeverityInput): Find
   return confirmedCvssOf(input)?.severity ?? UNCALIBRATED_CONFIRMED_SEVERITY
 }
 
+/**
+ * Host-resolved actor of the confirming probe exchange (fact-log persona provenance, never worker prose). `attested`
+ * persists its privilege as the receipt's `requiredRole`, so `confirmedCvssOf` scores an authenticated actor `PR:L`;
+ * `unattested` (anonymous, or no host-resolved privilege) persists none and scores `PR:N`.
+ */
+export type KernelCustodyActor =
+  | { readonly kind: 'attested'; readonly privilege: RoleName }
+  | { readonly kind: 'unattested' }
+
 /** Host custody verdict of one confirmed operation, as a kernel producer records it. */
 export interface KernelCustodyReceiptInput {
   readonly vulnClass: string
   readonly target: ReplayProofReceiptRow['receipt']['target']
   readonly exchangeIds: readonly string[]
+  /** Host-recorded OOB callback events the kernel cited (empty only when the confirmation cited none). */
+  readonly oobEventIds: readonly string[]
+  readonly actor: KernelCustodyActor
   readonly confirmed: boolean
   readonly rule: string
   /** Redacted kernel reason (also the receipt's claimed delta). */
@@ -71,7 +84,7 @@ export interface KernelCustodyReceiptInput {
   readonly observed: string
 }
 
-/** Host-built receipt row of a kernel custody verdict (no OOB / browser custody; expected outcome `confirmed`). */
+/** Host-built receipt row of a kernel custody verdict (no browser custody; expected outcome `confirmed`). */
 export function kernelCustodyReceiptRow(input: KernelCustodyReceiptInput): ReplayProofReceiptRow {
   const { vulnClass, reason } = input
   return {
@@ -79,9 +92,10 @@ export function kernelCustodyReceiptRow(input: KernelCustodyReceiptInput): Repla
       vulnClass,
       target: input.target,
       exchangeIds: [...input.exchangeIds],
-      oobEventIds: [],
+      oobEventIds: [...input.oobEventIds],
       browserTraceIds: [],
       claimedDelta: reason,
+      ...custodyActorProvenance(input.actor),
     },
     verification: {
       confirmed: input.confirmed,
@@ -91,6 +105,21 @@ export function kernelCustodyReceiptRow(input: KernelCustodyReceiptInput): Repla
       observed: input.observed,
       expected: 'confirmed',
     },
+  }
+}
+
+function custodyActorProvenance(
+  actor: KernelCustodyActor,
+): Pick<ReplayProofReceiptRow['receipt'], 'requiredRole'> {
+  switch (actor.kind) {
+    case 'attested':
+      return { requiredRole: actor.privilege }
+    case 'unattested':
+      return {}
+    default: {
+      const unknown: never = actor
+      throw new Error(`Unknown kernel custody actor: ${JSON.stringify(unknown)}`)
+    }
   }
 }
 
