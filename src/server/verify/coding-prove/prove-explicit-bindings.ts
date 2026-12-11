@@ -495,8 +495,13 @@ function adoptSourceOf(raw: unknown): ProveAdoptSource | undefined {
   const from = isPlainObject(raw) ? raw['from'] : null
   if (extra.length === 0 && (from === undefined || from === 'body' || from === 'location'))
     return from as ProveAdoptSource | undefined
+  const got = isPlainObject(raw)
+    ? `keys [${Object.keys(raw).join(', ')}], from ${typeof from === 'string' ? `'${from}'` : typeof from}`
+    : raw === null
+      ? 'null'
+      : typeof raw
   throw new ProveSandboxApiMisuseError(
-    `kovo.adopt: options must be { from?: 'body' | 'location' } (got ${JSON.stringify(raw) ?? typeof raw})`,
+    `kovo.adopt: options must be { from?: 'body' | 'location' } (got ${got})`,
     KOVO_ADOPT_USAGE,
   )
 }
