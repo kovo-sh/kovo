@@ -217,11 +217,39 @@ export interface BrowserExecutionAttestation {
   rejectedAttempts: number
   /** Verified sink/execution tags reported through the host-attested binding callback. */
   attestedSinks: string[]
-  /** Origin of the frame that invoked the binding, when available. */
+  /**
+   * Origin of the first verified callback that carried one (its executing-context `runtimeOrigin` when attested,
+   * else its URL-derived origin); `attestedAt` is that SAME callback's clock whenever this is non-null.
+   */
   frameOrigin: string | null
-  /** Host timestamp (ms) when the first valid attestation arrived. */
+  /** Host timestamp (ms) of the callback `frameOrigin` came from (the first verified callback when none carried one). */
   attestedAt: number | null
+  /**
+   * Every verified callback's `(frameUrl, runtimeOrigin)` tuple in arrival order, up to the attestor's sink ceiling;
+   * `callbackCount > callbacks.length` marks the overflow (never a silent drop). Always set by the host attestor;
+   * absent only on a snapshot re-derived from recorded custody (which keeps no per-callback tuples).
+   */
+  callbacks?: BrowserAttestedCallback[]
 }
+
+/** One verified C-8 binding callback: the invoking frame's URL and the origin its script actually executed in. */
+export interface BrowserAttestedCallback {
+  frameUrl: string
+  /**
+   * The executing context's `self.origin`, read host-side from the invoking Playwright frame (a sandboxed frame reads
+   * `"null"` and never verifies); `null` only for a structural source handle with no `evaluate` (no runtime reading).
+   */
+  runtimeOrigin: string | null
+  attestedAt: number
+}
+
+/**
+ * Host-side runtime-origin reading of one binding call's invoking frame: `attested` carries the executing context's
+ * `self.origin` verbatim (`"null"` for an opaque origin); `unreadable` = the frame detached / the read threw.
+ */
+export type BindingRuntimeOrigin =
+  | { readonly kind: 'attested'; readonly origin: string }
+  | { readonly kind: 'unreadable' }
 
 export interface BrowserVisitResult {
   origin: string
@@ -285,7 +313,8 @@ interface PlaywrightRoute {
 export interface PlaywrightBindingSource {
   context?: unknown
   page?: unknown
-  frame?: { url?(): string }
+  /** `evaluate` reads the executing context's `self.origin` (every real Playwright `Frame` exposes it). */
+  frame?: { url?(): string; evaluate?(expression: string): Promise<unknown> }
 }
 
 export interface PlaywrightPage {
@@ -368,11 +397,15 @@ export interface PlaywrightWebSocketRoute {
 export interface HostExecutionAttestor {
   readonly nonce: string
   readonly bindingName: string
-  /** Process a host-side binding callback invocation from Playwright `page.exposeBinding`. */
+  /**
+   * Process a host-side binding callback invocation from Playwright `page.exposeBinding`. `runtimeOrigin` is the
+   * invoking frame's host-read executing origin; omitting it for a source frame that exposes `evaluate` fails closed.
+   */
   handleBindingCall(
     source: PlaywrightBindingSource | undefined,
     rawNonce: unknown,
     rawSink?: unknown,
+    runtimeOrigin?: BindingRuntimeOrigin,
   ): { attested: boolean }
   /** Attach the isolated binding to a Playwright page. Returns false (fail-closed) when unsupported. */
   attachToPage(page: PlaywrightPage): Promise<boolean>

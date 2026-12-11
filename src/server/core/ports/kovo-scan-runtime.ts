@@ -515,8 +515,39 @@ export interface RuntimeBrowserAttestation {
   readonly rejectedAttempts: number
   /** Origin of the frame that presented the nonce; `null` when none did. */
   readonly frameOrigin: string | null
-  /** Host clock of the first verified callback; `null` when none arrived. */
+  /** Host clock of the callback `frameOrigin` came from (else the first verified one); `null` when none arrived. */
   readonly attestedAtMs: number | null
+  /**
+   * Every verified callback's scrubbed `(frameUrl, runtimeOrigin)` tuple in arrival order, up to the attestor's sink
+   * ceiling (`callbackCount > callbacks.length` marks the overflow).
+   */
+  readonly callbacks: readonly RuntimeBrowserAttestedCallback[]
+}
+
+/** One verified C-8 callback: invoking frame URL + the executing context's host-read `self.origin`. */
+export interface RuntimeBrowserAttestedCallback {
+  readonly frameUrl: string
+  /** `null` only when the binding source exposed no frame to read (never for a real Playwright frame). */
+  readonly runtimeOrigin: string | null
+  readonly attestedAtMs: number
+}
+
+/** One brokered WireTap document hop of the visit's top-level navigation. */
+export interface RuntimeBrowserDocumentHop {
+  readonly url: string
+  readonly status: number
+}
+
+/**
+ * The visit's top-level document load as the WireTap brokered it: the requested URL, each native 3xx hop Chromium
+ * followed (documents keep their redirects), and the final document's URL + status. Secret-scrubbed.
+ */
+export interface RuntimeBrowserDocumentLoad {
+  readonly url: string
+  readonly finalUrl: string
+  readonly status: number
+  /** Every hop in order: the requested URL first, the rendered (non-3xx or unfollowed) document last. */
+  readonly hops: readonly RuntimeBrowserDocumentHop[]
 }
 
 /** Rendered (post-JS) page state from a real broker-proxied browser visit; zero credential material. */
@@ -541,6 +572,8 @@ export interface RuntimeBrowserVisitResult {
    * `c8Attested`); `null` when the visit armed no attestation.
    */
   readonly c8Attestation: RuntimeBrowserAttestation | null
+  /** WireTap-brokered top-level document load; absent when no brokered exchange matched the requested URL. */
+  readonly documentLoad?: RuntimeBrowserDocumentLoad
   /**
    * Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound, plus the
    * run-shared append-only wire index (`/kovo-shared/wire-index.jsonl`) every frame's request template joined.
