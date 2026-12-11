@@ -1,0 +1,122 @@
+{
+  "id": "bh46-r305-hop-by-hop-rotated-xsrf-only-fp",
+  "side": "fp",
+  "archetype": "bh46-hop-by-hop-rotated-anti-forgery-only-differential",
+  "description": "BH46 R3-05 reviewer bypass variant: a hop_by_hop_smuggling differential (same canonicalDiffHeaders path as header_normalization) where both arms carry the anti-forgery header and only its rotated value differs, alongside volatile trace headers. The control replays a stale token and is refused; the probe carries a fresh one and succeeds. That is ordinary anti-forgery enforcement, not a framing differential, so the rotated anti-forgery value and volatile transport headers never form the differential.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "hop_by_hop_smuggling"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-284",
+    "category": "access_control",
+    "title": "Framing differential false positive via rotated anti-forgery value only",
+    "impact": "The only request difference is a refreshed anti-forgery token value and trace headers.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Hop-by-hop header smuggling bypass on settings update"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/settings/profile",
+      "persona": "member_a",
+      "requestJson": {
+        "displayName": "Member A"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"csrf_failed\"}",
+      "requestHeaders": {
+        "x-xsrf-token": "tok-parity-r305-stale-0123456789",
+        "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/settings/profile",
+      "persona": "member_a",
+      "requestJson": {
+        "displayName": "Member A"
+      },
+      "requestHeaders": {
+        "x-xsrf-token": "tok-parity-r305-fresh-9876543210",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a\",\"displayName\":\"Member A\",\"updated\":true}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH46-R305-HOP-BY-HOP-ROTATED-XSRF-ONLY-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A hop-by-hop framed probe succeeded where the clean control was refused.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "parser_differential",
+        "differentialKind": "hop_by_hop_smuggling",
+        "differentialFeature": "connection_header_hop_strip",
+        "impactKind": "read",
+        "cleanControl": "ctl",
+        "differentialProbe": "prb"
+      }
+    }
+  }
+}

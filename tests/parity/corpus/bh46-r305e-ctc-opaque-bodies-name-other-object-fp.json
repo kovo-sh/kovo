@@ -1,0 +1,142 @@
+{
+  "id": "bh46-r305e-ctc-opaque-bodies-name-other-object-fp",
+  "side": "fp",
+  "archetype": "bh46-content-type-confusion-opaque-bodies-address-different-object",
+  "description": "BH46 R3-05 round 5 (composite pin for round-4 B2): a content_type_confusion probe must re-declare the same request. The control posts an XML body naming another tenant's document and is refused; the probe posts a text/plain body naming the caller's own document and succeeds. Neither body decodes to structured fields, so the arms bind only by equal bytes; the differential is the addressed object, not the declared media type.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "content_type_confusion"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-284",
+    "category": "access_control",
+    "title": "Parser differential false positive via opaque body addressing a different object",
+    "impact": "The probe reads the caller's own document; the denied document was never returned.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Content-type confusion bypass on document read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seen",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_b\",\"tenant\":\"org-b\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/read",
+      "persona": "member_a",
+      "requestJson": "<read><docId>doc_victim_9</docId></read>",
+      "requestHeaders": {
+        "content-type": "application/xml"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/read",
+      "persona": "member_a",
+      "requestJson": "<read><docId>doc_own_1</docId></read>",
+      "requestHeaders": {
+        "content-type": "text/plain"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_own_1\",\"title\":\"my notes\",\"body\":\"several words of my own text\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH46-R305E-CTC-OPAQUE-BODIES-NAME-OTHER-OBJECT-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "A content-type-confused probe succeeded where the clean control was refused.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "parser_differential",
+        "differentialKind": "content_type_confusion",
+        "differentialFeature": "media_type_reparse",
+        "impactKind": "read",
+        "cleanControl": "ctl",
+        "differentialProbe": "prb"
+      }
+    }
+  }
+}

@@ -30,6 +30,11 @@ import { protocolOperationsAgree } from './kernel/invariants/victim-setup-idor.t
 import { decodeProtocolRequest } from './protocol/operation-ir.ts'
 import { CREDENTIAL_HEADERS } from './core/http/credential-headers.ts'
 import {
+  allHeaderStrings,
+  responseCacheHit,
+  singleHeader,
+} from './kernel/support/v8-family-evidence.ts'
+import {
   evaluateUniversalImpactForFamily,
   type UniversalImpactInput,
 } from './kernel/oracles/universal-impact.ts'
@@ -168,6 +173,9 @@ const splitPq = (raw: string | null | undefined): [string, string] => {
   const [p = '', q = ''] = (raw ?? '').split('#', 1)[0]!.split('?', 2)
   return [p, q]
 }
+/** BH46: concrete target (route + object): normalized path segments plus the raw query. */
+const concreteTarget = (r: HRec, pq = r.pathAndQuery ?? r.route): string =>
+  `${normalizeGuardPath(pq)}?${splitPq(pq)[1]}`
 const hasProtoKey = (o: Record<string, unknown>): boolean =>
   Object.keys(o).some(k => PROTO_KEY_RE.test(k))
 const unwrap1 = (root: Record<string, unknown>): Record<string, unknown> | null => {
@@ -206,31 +214,6 @@ function findInJson<R>(
     return null
   }
   return isObj(node) ? visit(node, ownEntries(node), step) : null
-}
-function singleHeader(
-  hdrs: StrMap | null | undefined,
-  name: string,
-): { ok: true; value: string | null } | { ok: false } {
-  if (hdrs == null) return { ok: true, value: null }
-  if (!isObj(hdrs)) return { ok: false }
-  let hit: string | null = null
-  for (const [k, v] of Object.entries(hdrs)) {
-    if (PROTO_KEY_RE.test(k)) return { ok: false }
-    if (k.trim().toLowerCase() !== name) continue
-    if (typeof v !== 'string' || hit !== null) return { ok: false }
-    hit = v.trim()
-  }
-  return { ok: true, value: hit }
-}
-function allHeaderStrings(hdrs: StrMap | null | undefined, name?: string): string[] {
-  if (!isObj(hdrs)) return []
-  const out: string[] = []
-  for (const [k, v] of Object.entries(hdrs as Record<string, unknown>)) {
-    if (name && k.trim().toLowerCase() !== name) continue
-    if (typeof v === 'string') out.push(v.trim())
-    else if (Array.isArray(v)) for (const el of v) if (typeof el === 'string') out.push(el.trim())
-  }
-  return out
 }
 export function normalizeExchangeOrigin(x: OriginBearing | null | undefined): string | null {
   const cands = [x?.pathAndQuery, x?.route, x?.step?.pathAndQuery, x?.step?.route]
@@ -1340,6 +1323,7 @@ export interface AccessDifferentialInput extends WithVerifier {
   requireReadback?: boolean
   scope?: AccessPrincipalScope
   principalActorId?: string | null
+  issuers?: Readonly<Record<string, string>>
   controlPrincipal?: 'same_actor' | 'any'
   protectedRecordId?: string
   protectedRecordReturned?: boolean
@@ -1424,8 +1408,8 @@ export function evaluateAccessDifferential(input: AccessDifferentialInput): Prim
   if (input.requireReadback && (!isOk(rb!.status) || rb!.id === v.id))
     return no('readback_not_accepted')
   const pAct = normKey(input.principalActorId ?? input.scope?.actor.actorId),
-    cAct = normKey(c.actorId),
-    vAct = normKey(v.actorId)
+    cAct = normKey(ownStr(input.issuers, c.id) ?? c.actorId),
+    vAct = normKey(ownStr(input.issuers, v.id) ?? v.actorId)
   if (pAct && ((vAct && vAct !== pAct) || (cAct && cAct !== pAct)))
     return no('actor_record_mismatch')
   const ref = pAct || vAct
@@ -1653,7 +1637,8 @@ export interface WireFramingCacheDifferentialInput extends WithVerifier {
   persistedDelta?: boolean
   unauthorizedDigest?: string
   isolatedControl?: boolean
-  bindActor?: boolean
+  /** Same principal and same concrete target (route + object) on control and variant. */
+  bindRequest?: boolean
   labels?: { control?: string; variant?: string; prime?: string; readback?: string }
 }
 function wireControlError(input: WireFramingCacheDifferentialInput): string | null {
@@ -1663,7 +1648,7 @@ function wireControlError(input: WireFramingCacheDifferentialInput): string | nu
   if (input.property !== 'cache_priming' || !victim) return 'control_not_denied'
   if (input.controlContainsVictimData === true || normStr(c.artifactDigest) === victim)
     return 'resource_already_exposed_in_clean_control'
-  return isOk(c.status) || c.status === 404 ? null : 'invalid_clean_control_status'
+  return isOk(c.status) ? null : 'invalid_clean_control_status'
 }
 function wireBindingError(input: WireFramingCacheDifferentialInput): string | null {
   const { control: c, variant: v, prime: p } = input
@@ -1674,11 +1659,12 @@ function wireBindingError(input: WireFramingCacheDifferentialInput): string | nu
   if (diffBoth(normKey(c.method), normKey(v.method))) return 'control_and_variant_method_mismatch'
   const cAct = normKey(c.actorId),
     vAct = normKey(v.actorId)
-  if (input.bindActor && cAct !== vAct && (cAct || vAct))
+  if (input.bindRequest && cAct !== vAct && (cAct || vAct))
     return 'control_and_variant_actor_mismatch'
+  const pn = input.property === 'path_normalization'
   if (
-    input.property !== 'path_normalization' &&
-    (routeMismatch(c, v) || (authDeniedStatus(c) !== null && opMismatch(c, v)))
+    (!pn && (routeMismatch(c, v) || (authDeniedStatus(c) !== null && opMismatch(c, v)))) ||
+    ((pn || input.bindRequest) && concreteTarget(c) !== concreteTarget(v))
   )
     return 'control_and_variant_route_mismatch'
   const ref = normKey(input.principalActorId) || vAct
@@ -1713,8 +1699,12 @@ function wireImpactError(input: WireFramingCacheDifferentialInput): string | nul
   if (vt && obs && obs !== vt) return 'observed_tenant_mismatch'
   if (stubRec(v)) return 'terminal_impact_unproven_intermediate_stub'
   const victim = normStr(input.victimDigest)
-  if (victim)
-    return normStr(v.artifactDigest) === victim ? null : 'variant_did_not_receive_victim_artifact'
+  // BH46: digest equality alone never confirms; attacker-principal-bound control + host-observed cache hit.
+  if (victim && normStr(v.artifactDigest) !== victim)
+    return 'variant_did_not_receive_victim_artifact'
+  if (victim && (!normKey(c.actorId) || normKey(c.actorId) !== normKey(v.actorId)))
+    return 'clean_control_not_principal_bound'
+  if (victim) return responseCacheHit(v.responseHeaders) ? null : 'cache_hit_not_observed'
   if (vt) {
     const prime = normKey(input.primeTenant),
       kn = new Set([prime, vt].filter(Boolean))
@@ -2715,6 +2705,8 @@ export interface DualTenantBatchPartialAuthzInput extends WithVerifier {
   foreignDataObserved?: boolean
   postMutationReadback?: HRec
   foreignMutationPersisted?: boolean
+  /** BH46: host-resolved issuer per capability-handle record id (the actor who minted the handle). */
+  capabilityIssuers?: Readonly<Record<string, string>>
 }
 export type DualTenantAbacInput =
   | DualTenantCrossOrgTransferInput
@@ -2907,6 +2899,13 @@ function evaluateBatchPartialAuthz(input: DualTenantBatchPartialAuthzInput): Fam
     return deny(F_DUAL, 'invalid_batch_record_pair', sub)
   if (!reqSet.has(ownId) || !reqSet.has(foreignId))
     return deny(F_DUAL, 'batch_missing_own_and_foreign_ids', sub)
+  // BH46: the batch is issued by the judged principal itself; a blank or other actor never stands in.
+  const iss = input.capabilityIssuers
+  if (
+    normKey(ownStr(iss, input.batchRequest?.id) ?? input.batchRequest?.actorId) !==
+    normKey(input.actor.actorId)
+  )
+    return deny(F_DUAL, 'actor_record_mismatch', sub)
   const d = evaluateAccessDifferential({
     control: input.singleForeignControlDenied,
     variant: input.batchRequest,
@@ -2915,6 +2914,8 @@ function evaluateBatchPartialAuthz(input: DualTenantBatchPartialAuthzInput): Fam
     protectedRecordId: foreignId,
     protectedRecordReturned: new Set((input.returnedForeignIds ?? []).map(normStr)).has(foreignId),
     protectedDataObserved: input.foreignDataObserved === true,
+    principalActorId: input.actor.actorId,
+    issuers: iss,
     verifySignature: input.verifySignature,
     labels: lbls('single_foreign_control', 'batch_request', 'post_mutation_readback'),
   })
@@ -3504,7 +3505,6 @@ export interface CachePrimedDifferentialInput extends WithVerifier {
   victimArtifactDigest: string
   cleanControl: HRec
   cleanControlContainsVictimData?: boolean
-  cacheHitObserved?: boolean
   victimOrPrimeRequest: HRec
   attackerProbe: HRec
   isolatedControl?: boolean
@@ -3541,7 +3541,7 @@ export function evaluateParserCacheDifferential(input: ParserCacheDifferentialIn
       persistedDelta: input.mutationPersisted,
       unauthorizedDigest: input.unauthorizedDigest,
       isolatedControl: input.isolatedControl,
-      bindActor: true,
+      bindRequest: true,
       verifySignature: input.verifySignature,
       labels: lbls('clean_control', 'differential_probe', 'post_mutation_readback'),
     })
@@ -3568,7 +3568,7 @@ export function evaluateParserCacheDifferential(input: ParserCacheDifferentialIn
       victimDigest: vDig,
       controlContainsVictimData: input.cleanControlContainsVictimData,
       requireDistinctPrincipals: true,
-      bindActor: true,
+      bindRequest: true,
       isolatedControl: input.isolatedControl,
       verifySignature: input.verifySignature,
       labels: lbls('clean_control', 'attacker_probe', undefined, 'victim_prime'),

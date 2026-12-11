@@ -89,6 +89,7 @@
     "src/server/kernel/support/tenant-nouns.ts",
     "src/server/kernel/support/text-export-evidence.ts",
     "src/server/kernel/support/typed-outcome.ts",
+    "src/server/kernel/support/v8-family-evidence.ts",
     "src/server/kernel/wire-leaves.ts",
     "src/server/nonce-ledger.ts",
     "src/server/oracle-invariants.ts",
@@ -1387,6 +1388,23 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/v8-family-evidence.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/verify-claims.ts::evaluateClaims"
       ]
     },

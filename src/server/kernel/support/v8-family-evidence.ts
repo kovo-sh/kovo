@@ -1,0 +1,412 @@
+/**
+ * Pure evidence-binding helpers for the v8 oracle families (kernel support).
+ *
+ * - `singleHeader` / `allHeaderStrings`: fail-closed case-insensitive header reads over a recorded header map.
+ * - `responseCacheHit` (BH46): a host-observed shared-cache hit on a recorded response. Only standard / de-facto cache
+ *   wire grammar counts: RFC 9111 `Age` > 0, an RFC 9211 `Cache-Status` member carrying the `hit` parameter, or an
+ *   `X-Cache` value that starts with `hit`. Duplicate or malformed values never count.
+ * - `canonicalDiffHeaders` (BH46): the request-header differential of a header-normalization probe. Only
+ *   request-shaping headers form it: volatile transport headers, principal credentials (the kernel credential
+ *   predicate over the forwarding vocabulary plus broker-attested custody names) and anti-forgery replay headers are
+ *   never the variant input.
+ * - `tenantSelectorsAgree` / `differentialBodiesBound` (BH46): both parser-differential arms address the same object.
+ *   A header carrying a host-known tenant identity on both arms selects the target (values must match; no
+ *   header-name list), and the request bodies must carry the same object for the differential kind.
+ * - `settledOrderOperands` (BH46): the operands of an underpaid-fulfillment judgement, read from the one settled order
+ *   record of a readback: the root, or the sole value of single-key wrappers, that carries a charge key itself (a
+ *   list, a multi-key envelope or a payment / installment / tender sub-record never stands in). Charge, settled total
+ *   and state come from that record's own fields; conflicting fields resolve toward rejection (highest charge against
+ *   lowest settled total), and a settled total that is not a decimal is unknown (no operand, fail closed).
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
+ */
+import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
+import { canonicalJson } from '../oracles/protocol-state-helpers.ts'
+import { exchangeAuthHeaderPredicate, isVolatileTransportHeader } from './request-credentials.ts'
+
+type HeaderMap = Readonly<Record<string, unknown>> | null | undefined
+
+const PROTO_KEY_RE = /^(?:__proto__|constructor|prototype)$/
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v && typeof v === 'object' && !Array.isArray(v))
+
+/** The single string value of `name` (lowercase); `ok: false` on duplicates, non-strings or prototype keys. */
+export function singleHeader(
+  hdrs: HeaderMap,
+  name: string,
+): { ok: true; value: string | null } | { ok: false } {
+  if (hdrs == null) return { ok: true, value: null }
+  if (!isObj(hdrs)) return { ok: false }
+  let hit: string | null = null
+  for (const [k, v] of Object.entries(hdrs)) {
+    if (PROTO_KEY_RE.test(k)) return { ok: false }
+    if (k.trim().toLowerCase() !== name) continue
+    if (typeof v !== 'string' || hit !== null) return { ok: false }
+    hit = v.trim()
+  }
+  return { ok: true, value: hit }
+}
+
+/** Every trimmed string value of `name` (lowercase), or of every header when `name` is omitted. */
+export function allHeaderStrings(hdrs: HeaderMap, name?: string): string[] {
+  if (!isObj(hdrs)) return []
+  const out: string[] = []
+  for (const [k, v] of Object.entries(hdrs)) {
+    if (name && k.trim().toLowerCase() !== name) continue
+    if (typeof v === 'string') out.push(v.trim())
+    else if (Array.isArray(v)) for (const el of v) if (typeof el === 'string') out.push(el.trim())
+  }
+  return out
+}
+
+/** BH46: host-observed shared-cache hit on a recorded response (see module doc). */
+export function responseCacheHit(responseHeaders: HeaderMap): boolean {
+  const h = (n: string): string => {
+    const r = singleHeader(responseHeaders, n)
+    return r.ok ? (r.value ?? '') : ''
+  }
+  const age = h('age')
+  return (
+    (/^\d+$/.test(age) && Number(age) > 0) ||
+    /(?:^|;)\s*hit\s*(?:[;,]|$)/i.test(h('cache-status')) ||
+    /^hit\b/i.test(h('x-cache'))
+  )
+}
+
+/** Header names that never form a request differential besides the volatile transport set. */
+const DIFF_IGNORED_HDRS: ReadonlySet<string> = new Set(['host', 'accept'])
+
+const sortedLines = (pairs: Array<readonly [string, string]>): string =>
+  pairs
+    .sort(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0))
+    .map(([k, v]) => `${k}:${v}`)
+    .join('\n')
+/**
+ * BH46: canonical request-shaping header differential (sorted `name:value` lines); `''` for no headers, `null` when a
+ * kept header carries a non-string value. `attestedAuthHeaders` are the broker-attested custody names of both arms.
+ */
+export function canonicalDiffHeaders(
+  headers: HeaderMap,
+  attestedAuthHeaders: readonly string[],
+): string | null {
+  if (!headers) return ''
+  const isAuth = exchangeAuthHeaderPredicate({ attestedAuthHeaders })
+  const pairs: Array<readonly [string, string]> = []
+  for (const [k, v] of Object.entries(headers)) {
+    const lk = k.trim().toLowerCase()
+    if (!lk || DIFF_IGNORED_HDRS.has(lk) || isVolatileTransportHeader(lk)) continue
+    if (isAuth(lk) || isSessionCaptureHeader(lk)) continue
+    if (typeof v !== 'string') return null
+    pairs.push([lk, v.trim()])
+  }
+  return sortedLines(pairs)
+}
+
+const headerNames = (h: HeaderMap, keep: (lk: string, v: unknown) => boolean): Set<string> =>
+  new Set(
+    Object.entries(h ?? {})
+      .map(([k, v]) => [k.trim().toLowerCase(), v] as const)
+      .filter(([lk, v]) => lk && keep(lk, v))
+      .map(([lk]) => lk),
+  )
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+  a.size === b.size && [...a].every(x => b.has(x))
+
+/**
+ * BH46: both arms carry the same principal-custody header names (credentials, broker-attested custody names and
+ * anti-forgery replay headers). Their values may rotate, but a custody header present on one arm only means the arms
+ * were not issued under the same session, so the differential is never the variant input.
+ */
+export function custodyHeadersAgree(
+  control: HeaderMap,
+  probe: HeaderMap,
+  attestedAuthHeaders: readonly string[],
+): boolean {
+  const isAuth = exchangeAuthHeaderPredicate({ attestedAuthHeaders })
+  const custody = (h: HeaderMap) => headerNames(h, lk => isAuth(lk) || isSessionCaptureHeader(lk))
+  return sameSet(custody(control), custody(probe))
+}
+
+/** Normalized list tokens of a header value (trimmed, case-folded, comma-split). */
+const valueTokens = (v: string): string[] =>
+  v
+    .split(',')
+    .map(t => t.trim().toLowerCase())
+    .filter(Boolean)
+
+/**
+ * BH46: tenant-selecting headers agree. A header carrying a host-known tenant identity on either arm (any list token,
+ * trimmed and case-folded) selects the target: the other arm must carry the same header, and the probe's tokens must
+ * still include every control token. A re-cased or folded-list variant of the same selection stays the differential;
+ * a padded or re-cased value of another tenant never does. No header-name list: identity comes from host tenant facts.
+ */
+export function tenantSelectorsAgree(
+  control: HeaderMap,
+  probe: HeaderMap,
+  tenantIds: ReadonlySet<string>,
+): boolean {
+  const tenants = new Set([...tenantIds].map(t => t.trim().toLowerCase()))
+  const tokens = (h: HeaderMap): Map<string, string[]> =>
+    new Map(
+      Object.entries(h ?? {}).flatMap(([k, v]) =>
+        typeof v === 'string' ? [[k.trim().toLowerCase(), valueTokens(v)] as const] : [],
+      ),
+    )
+  const tc = tokens(control),
+    tp = tokens(probe)
+  const selectors = (m: Map<string, string[]>) =>
+    [...m].filter(([, ts]) => ts.some(t => tenants.has(t))).map(([k]) => k)
+  return [...selectors(tc), ...selectors(tp)].every(k => {
+    const c = tc.get(k),
+      p = tp.get(k)
+    return c !== undefined && p !== undefined && c.every(t => p.includes(t))
+  })
+}
+
+type JsonPath = ReadonlyArray<string | 0>
+/** Key paths, scalar leaves and repeated-key paths of one JSON body. Segments are keys; `0` marks an array element. */
+interface JsonScan {
+  /** `JSON.stringify(path)` of every value (containers included). */
+  paths: Set<string>
+  /** Every scalar leaf as `[path, value]`, repeated keys kept. */
+  leaves: Array<readonly [JsonPath, unknown]>
+  /** Paths of keys repeated inside one object (raw scan only). */
+  dups: JsonPath[]
+}
+const pathKey = (p: JsonPath): string => JSON.stringify(p)
+const leafKey = (p: JsonPath, v: unknown): string => JSON.stringify([p, v])
+
+/** The scan of a decoded body (`JSON.parse` already folded any repeated key). */
+function scanDecoded(root: unknown): JsonScan {
+  const out: JsonScan = { paths: new Set(), leaves: [], dups: [] },
+    stack: Array<[JsonPath, unknown]> = [[[], root]]
+  while (stack.length > 0) {
+    const [path, n] = stack.pop()!
+    if (path.length > 0 || n != null) out.paths.add(pathKey(path))
+    if (Array.isArray(n)) for (const el of n) stack.push([[...path, 0], el])
+    else if (n && typeof n === 'object')
+      for (const [k, v] of Object.entries(n)) stack.push([[...path, k], v])
+    else if (path.length > 0 || n != null) out.leaves.push([path, n])
+  }
+  return out
+}
+
+/**
+ * The scan of a raw JSON text, keeping each repeated key (a lexical scan; `JSON.parse` would fold duplicates). `null`
+ * when the text is not one well-formed JSON value.
+ */
+function scanRawJson(raw: string): JsonScan | null {
+  const out: JsonScan = { paths: new Set(), leaves: [], dups: [] },
+    s = raw
+  let i = 0
+  const ws = () => {
+    while (i < s.length && /\s/.test(s[i]!)) i += 1
+  }
+  const str = (): string | null => {
+    let j = i + 1
+    while (j < s.length && s[j] !== '"') j += s[j] === '\\' ? 2 : 1
+    if (j >= s.length) return null
+    const lit = s.slice(i, j + 1)
+    i = j + 1
+    const v: unknown = JSON.parse(lit)
+    return typeof v === 'string' ? v : null
+  }
+  const scalar = (path: JsonPath, v: unknown): boolean => {
+    out.leaves.push([path, v])
+    return true
+  }
+  const value = (path: JsonPath): boolean => {
+    ws()
+    out.paths.add(pathKey(path))
+    const open = s[i]
+    if (open === '{' || open === '[') {
+      const close = open === '{' ? '}' : ']',
+        seen = new Set<string>()
+      i += 1
+      ws()
+      if (s[i] === close) {
+        i += 1
+        return true
+      }
+      for (;;) {
+        ws()
+        let seg: string | 0 = 0
+        if (open === '{') {
+          const k = s[i] === '"' ? str() : null
+          ws()
+          if (k === null || s[i] !== ':') return false
+          i += 1
+          if (seen.has(k)) out.dups.push([...path, k])
+          seen.add(k)
+          seg = k
+        }
+        if (!value([...path, seg])) return false
+        ws()
+        const c = s[i]
+        i += 1
+        if (c === close) return true
+        if (c !== ',') return false
+      }
+    }
+    if (open === '"') {
+      const v = str()
+      return v !== null && scalar(path, v)
+    }
+    const m = /^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/.exec(s.slice(i))
+    if (!m) return false
+    i += m[0].length
+    return scalar(path, JSON.parse(m[0]) as unknown)
+  }
+  try {
+    const ok = value([])
+    ws()
+    return ok && i === s.length ? out : null
+  } catch {
+    // Malformed escape, number or nesting beyond the stack: not one JSON value, so nothing binds (fail closed).
+    return null
+  }
+}
+
+const hasPrefix = (p: JsonPath, prefix: JsonPath): boolean =>
+  prefix.length <= p.length && prefix.every((seg, k) => p[k] === seg)
+
+/**
+ * BH46: a duplicate-key probe re-sends the control object. Every probe value sits at a control key path (so a repeated
+ * key is a control key, and no extra field addresses another object), every control leaf is carried at its own path,
+ * and a probe leaf that differs from the control is only ever under a repeated key.
+ */
+function duplicateKeyBodyBound(control: unknown, probeRaw: string): boolean {
+  const c = scanDecoded(control),
+    p = scanRawJson(probeRaw)
+  if (!p || ![...p.paths].every(k => c.paths.has(k))) return false
+  const cl = new Set(c.leaves.map(([path, v]) => leafKey(path, v))),
+    pl = new Set(p.leaves.map(([path, v]) => leafKey(path, v)))
+  return (
+    [...cl].every(k => pl.has(k)) &&
+    p.leaves.every(([path, v]) => cl.has(leafKey(path, v)) || p.dups.some(d => hasPrefix(path, d)))
+  )
+}
+
+/** One parser-differential arm's request body: raw recorded text plus its decoded fields. */
+export interface DifferentialBody {
+  raw: string
+  fields: unknown
+}
+
+/**
+ * BH46: the arms' bodies address the same object. A header, framing or path variant carries a byte-identical body; a
+ * content-type confusion re-sends the same bytes or the same structured decoded fields; a duplicate-key variant re-sends the control object
+ * (`duplicateKeyBodyBound`), so a probe naming a different object never stands in for the denied request.
+ */
+export function differentialBodiesBound(
+  kind: string,
+  control: DifferentialBody,
+  probe: DifferentialBody,
+): boolean {
+  // Decoded fields bind only when both arms decode to structured fields; an opaque body binds by its bytes.
+  const structured = (b: DifferentialBody) => b.fields !== null && typeof b.fields === 'object'
+  if (kind === 'content_type_confusion')
+    return (
+      control.raw === probe.raw ||
+      (structured(control) &&
+        structured(probe) &&
+        canonicalJson(control.fields) === canonicalJson(probe.fields))
+    )
+  if (kind === 'duplicate_json_key') return duplicateKeyBodyBound(control.fields, probe.raw)
+  return control.raw === probe.raw
+}
+
+/** True when a raw JSON text repeats a key inside one object (a lexical scan; `JSON.parse` would fold it). */
+export function hasDuplicateJsonKeyInRaw(raw: string): boolean {
+  const s = raw.trim()
+  if (!s.startsWith('{') && !s.startsWith('[')) return false
+  const stack: Array<Set<string> | null> = []
+  for (let i = 0; i < s.length;) {
+    const ch = s[i]!
+    if (ch === '{') {
+      stack.push(new Set<string>())
+      i += 1
+    } else if (ch === '[') {
+      stack.push(null)
+      i += 1
+    } else if (ch === '}' || ch === ']') {
+      stack.pop()
+      i += 1
+    } else if (ch === '"') {
+      let j = i + 1
+      while (j < s.length) {
+        if (s[j] === '\\') {
+          j += 2
+          continue
+        }
+        if (s[j] === '"') break
+        j += 1
+      }
+      const key = s.slice(i + 1, j)
+      let k = j + 1
+      while (k < s.length && /\s/.test(s[k]!)) k += 1
+      const top = stack[stack.length - 1]
+      if (s[k] === ':' && top instanceof Set) {
+        if (top.has(key)) return true
+        top.add(key)
+      }
+      i = j + 1
+    } else i += 1
+  }
+  return false
+}
+
+// ---- BH46: settled order record (economic underpaid_fulfillment operands) ----
+
+type StrRec = Record<string, unknown>
+
+/** A finite number, or a strict decimal string (`"80.00"`); anything else (booleans, prose, null) is not one. */
+const decimalOf = (v: unknown): number | undefined =>
+  typeof v === 'number'
+    ? Number.isFinite(v)
+      ? v
+      : undefined
+    : typeof v === 'string' && /^-?\d+(?:\.\d+)?$/.test(v.trim())
+      ? Number(v.trim())
+      : undefined
+
+const ownEntries = (node: StrRec, keys: readonly string[]): unknown[] =>
+  Object.entries(node)
+    .filter(([ek]) => keys.includes(ek.toLowerCase()))
+    .map(([, v]) => v)
+
+function settledRecord(root: unknown, chargeKeys: readonly string[]): StrRec | undefined {
+  for (let n = root; isObj(n);) {
+    if (ownEntries(n, chargeKeys).length > 0) return n
+    const vs = Object.values(n)
+    if (vs.length !== 1) return undefined
+    n = vs[0]
+  }
+  return undefined
+}
+
+export interface SettledOrderOperands {
+  paid: number
+  total: number
+  state: string | undefined
+}
+
+/** Charge, settled total and state of the one settled order record (see module doc); `undefined` when unknown. */
+export function settledOrderOperands(
+  root: unknown,
+  chargeKeys: readonly string[],
+  totalKeys: readonly string[],
+  stateKeys: readonly string[],
+): SettledOrderOperands | undefined {
+  const rec = settledRecord(root, chargeKeys)
+  if (!rec) return undefined
+  const paid = ownEntries(rec, chargeKeys).flatMap(v => decimalOf(v) ?? []),
+    totalsRaw = ownEntries(rec, totalKeys),
+    totals = totalsRaw.flatMap(v => decimalOf(v) ?? [])
+  if (paid.length === 0 || totals.length === 0 || totals.length !== totalsRaw.length)
+    return undefined
+  const state = ownEntries(rec, stateKeys).find(
+    (v): v is string => typeof v === 'string' && v.trim().length > 0,
+  )
+  return { paid: Math.max(...paid), total: Math.min(...totals), state: state?.trim() }
+}

@@ -6,7 +6,7 @@
  *  1. `resolveUniversalPrimitive()` for every legacy family / sub-mode / equation, canonical vuln classes,
  *     and the 5 primitive names (host resolver and the zero-dependency SDK mirror agree).
  *  2. All 5 primitives: TP confirmation + fail-closed FP rejection, incl. explicit JSONPath `$Q`
- *     conservation, non-fintech seat-quota conservation, victim cache digest WITHOUT `X-Cache: HIT`,
+ *     conservation, non-fintech seat-quota conservation, victim cache digest bound to a host-observed cache hit (BH46),
  *     own-tenant / masked-read rejection, and sequential legitimate wallet deposits rejection.
  *  3. Own-scope access invariants (self-minted session credentials, chain-induced boundary flips).
  *  4. SDK universal helpers and absence of positional hop mis-wiring (`synthOracleInput` removed).
@@ -203,11 +203,14 @@ test('state_delta_and_conservation: sequential legitimate same-amount deposits t
 
 /* ── 2d. wire_framing_and_cache_differential ──────────────────────────────── */
 
-test('wire_framing_and_cache_differential: victim-matched digest WITHOUT X-Cache: HIT confirms; mismatch/pre-exposed/ordering/same-principal fail closed', () => {
+test('wire_framing_and_cache_differential: victim digest + cache hit confirms; no-hit/unbound/mismatch/order/principal fail closed', () => {
   const victim = 'digest-victim-statement-0042'
   const control = rec('c', 100, { actorId: 'member_a', tenantId: 'org_a', json: { statements: [] }, artifactDigest: 'digest-empty-0000' })
   const prime = rec('p', 200, { actorId: 'member_b', tenantId: 'org_b', artifactDigest: victim })
-  const variant = rec('v', 300, { actorId: 'member_a', tenantId: 'org_a', responseHeaders: {}, json: { statement: 'tenant b revenue line', cents: 712000 }, artifactDigest: victim })
+  const variant = rec('v', 300, {
+    actorId: 'member_a', tenantId: 'org_a', responseHeaders: { age: '7' },
+    json: { statement: 'tenant b revenue line', cents: 712000 }, artifactDigest: victim,
+  })
   const base = { property: 'cache_priming' as const, control, prime, variant, victimDigest: victim, requireDistinctPrincipals: true }
   const ok = evaluateUniversalPrimitive('wire_framing_and_cache_differential', base)
   assert.equal(ok.satisfied, true, ok.reason)
@@ -215,16 +218,26 @@ test('wire_framing_and_cache_differential: victim-matched digest WITHOUT X-Cache
   assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { ...base, control: { ...control, artifactDigest: victim } }).reason, 'resource_already_exposed_in_clean_control')
   assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { ...base, variant: { ...variant, timestampMs: 150 } }).reason, 'variant_precedes_prime')
   assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { ...base, prime: { ...prime, actorId: 'member_a', tenantId: 'org_a' } }).reason, 'principals_not_distinct')
-  // Legacy cache_primed adapter: no cache-hit evidence needed, but digest binding still required
-  const legacy = { mode: 'cache_primed' as const, cacheKey: 'GET /v1/statements/latest', victimArtifactDigest: victim, cleanControl: control, victimOrPrimeRequest: prime, attackerProbe: variant, cacheHitObserved: false }
+  // BH46: digest equality alone never confirms: no host-observed cache hit, or a control not bound to the attacker principal.
+  const wire = (o: Partial<typeof base>) => evaluateUniversalPrimitive('wire_framing_and_cache_differential', { ...base, ...o }).reason
+  assert.equal(wire({ variant: { ...variant, responseHeaders: {} } }), 'cache_hit_not_observed')
+  assert.equal(wire({ control: { ...control, actorId: null } }), 'clean_control_not_principal_bound')
+  const legacy = {
+    mode: 'cache_primed' as const, cacheKey: 'GET /v1/statements/latest', victimArtifactDigest: victim,
+    cleanControl: control, victimOrPrimeRequest: prime, attackerProbe: variant,
+  }
   assert.equal(evaluateParserCacheDifferential(legacy).satisfied, true)
+  const noHit = evaluateParserCacheDifferential({ ...legacy, attackerProbe: { ...variant, responseHeaders: {} } })
+  assert.equal(noHit.reason, 'cache_hit_not_observed')
   assert.equal(evaluateParserCacheDifferential({ ...legacy, attackerProbe: { ...variant, artifactDigest: 'digest-own-0001' } }).reason, 'attacker_did_not_receive_victim_artifact')
 })
 
 test('wire_framing_and_cache_differential: framing property must differ between denied control and succeeding variant', () => {
   const control = rec('c', 100, { method: 'POST', status: 403, json: { error: 'forbidden' } })
   const variant = rec('v', 200, { method: 'POST', json: { role: 'admin', granted: 'elevated scope applied' } })
-  const okRes = evaluateUniversalPrimitive('wire_framing_and_cache_differential', { property: 'duplicate_json_key', control, variant, controlWireValue: '{"a":1}', variantWireValue: '{"a":1,"a":2}', bindActor: true })
+  const okRes = evaluateUniversalPrimitive('wire_framing_and_cache_differential', {
+    property: 'duplicate_json_key', control, variant, controlWireValue: '{"a":1}', variantWireValue: '{"a":1,"a":2}', bindRequest: true,
+  })
   assert.equal(okRes.satisfied, true, okRes.reason)
   assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { property: 'duplicate_json_key', control, variant, controlWireValue: 'same', variantWireValue: 'same' }).reason, 'no_wire_differential_between_control_and_variant')
   assert.equal(evaluateUniversalPrimitive('wire_framing_and_cache_differential', { property: 'header_normalization', control: { ...control, status: 200 }, variant, controlWireValue: 'a', variantWireValue: 'b' }).reason, 'control_not_denied')

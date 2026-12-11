@@ -1059,6 +1059,7 @@
     "bh38r-review9-batch-intervening-victim-write-fp",
     "bh38r-review10-batch-alias-route-victim-write-fp",
     "bh38r-review11-batch-redirect-status-victim-write-fp",
+    "bh46-batch-issued-by-entitled-other-actor-fp",
     "c53-k3-r305-anon-write-publicness-fp",
     "c53-k3-v8-publicness-fp",
     "mk-c5m-batch-camel-denial-envelope-fp",
@@ -1068,6 +1069,11 @@
   "terminal_impact/v8_oracle_economic_conservation": [
     "bh35-form-body-race-deposits-conserved-fp",
     "bh35-form-whitespace-key-fold-fp",
+    "bh46-econ-discounted-paid-order-not-underpaid-fp",
+    "bh46-r305c-econ-conflicting-settled-totals-fp",
+    "bh46-r305d-econ-numeric-paid-flag-fp",
+    "bh46-r305f-econ-numeric-charged-flag-fp",
+    "bh46-r305e-econ-installment-sub-record-charge-fp",
     "blk-p1-post-probe-denied-control-forged-credit-fp",
     "mk-c4b-unresolvable-econ-action-fp",
     "r305-bh35-bracket-form-key-fp",
@@ -1087,7 +1093,16 @@
     "r9-kernel-econ-guard-opus-bypass-fp"
   ],
   "terminal_impact/v8_oracle_parser_cache_differential": [
-    "a2-universal-primitive-cache-control-spoof-neon-fp"
+    "a2-universal-primitive-cache-control-spoof-neon-fp",
+    "bh46-cache-primed-404-control-public-read-fp",
+    "bh46-cache-primed-no-cache-hit-fp",
+    "bh46-parser-diff-csrf-header-only-fp",
+    "bh46-r305-hop-by-hop-rotated-xsrf-only-fp",
+    "bh46-r305b-rotated-session-cookie-only-fp",
+    "bh46-r305-ctc-body-names-other-object-fp",
+    "bh46-r305-tenant-selector-header-only-fp",
+    "bh46-r305e-ctc-opaque-bodies-name-other-object-fp",
+    "bh46-r305c-dup-key-control-leaves-under-other-path-fp"
   ],
   "terminal_impact/v8_oracle_temporal_revocation": [
     "r305-34-temporal-uuid-same-template-fp"
