@@ -203,7 +203,7 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
    - `Snippet:` Smoking-Gun ref or `none`;
    - `Confidence: high|medium|low — <one-line reason>`.
 8. **Generalization & Anti-Overfitting Check:** held-out evaluation set beyond one language/framework/app.
-9. **Aggressive All-At-Once Dependency DAG & Falsifiable Gates:** Wave 0 = all disjoint `<= 4–5` file / `<= 12m` leased streams; Wave 1+ = hard lease/import/cutover deps only; explicit `Landing: main | cutover` per stream; no invented numeric caps ([`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)).
+9. **Aggressive All-At-Once Dependency DAG & Falsifiable Gates:** Wave 0 = all disjoint `<= 4–5` file / `<= 12m` leased streams; Wave 1+ = hard lease/import/cutover deps only; explicit `Landing: main | cutover` per stream; no invented numeric caps ([`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)). Every `Human Sign-Off` / `needs your sign-off` item MUST cite `human-only-decisions.md#[1-5]` plus a 1-line trigger reason; the synthesizer MUST drop any sign-off gate that cannot cite `#1`–`#5` (preserving `recommended` on the `<pino-action>` card when zero valid `#1`–`#5` gates remain).
 10. **Merged Seam-Edge Table + Legacy Dual Paths Deleted:** deduplicated, single owner per edge, passing the completeness check.
 
 ### Step 4b — Post-Draft Bitter-Lesson Red-Team Re-Audit (~2m, mandatory BEFORE Step 5)
@@ -226,14 +226,14 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
   2. **Schema or key-name guessing** (hardcoded JSON field names, cookie/header/route wordlists, regex sniffers),
   3. **Invented thresholds or micro-caps** (magic numbers outside [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)),
   4. **Model cages** (host-side restrictions or crutches narrowing universal primitives/LLM reasoning instead of surfacing raw host facts or custody).
-- **Mandatory resolution & verdict:** key every red-team hit to its move ID: `M3: <attack> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every red-team hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Record the final one-line verdict in the blueprint:
+- **Mandatory resolution & verdict:** key every red-team hit to its move ID: `M3: <attack> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every red-team hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Also audit every `Human Sign-Off` / `needs your sign-off` item and **drop** any sign-off gate that cannot cite `human-only-decisions.md#[1-5]` + a 1-line trigger reason (preserving `recommended` when zero valid `#1`–`#5` gates remain), then run `node scripts/check-council-signoff-citations.mjs <artifactDir>/<slug>-architecture.md` (fails closed on any uncited sign-off item). Record the final one-line verdict in the blueprint:
   ```text
   Bitter-Lesson Re-Audit Verdict: <PASS | REVISED> (<reviewer model(s)>; <N> moves tightened to custody/runtime invariants, <M> Residual Heuristic (Debt) flagged)
   ```
 
 ### Step 5 — Deliver the council report
 
-- **Pre-delivery gate:** verify Step 4b is complete and `<artifactDir>/<slug>-architecture.md` contains both the dedicated **"Smoking-Gun Code Evidence"** section (3–6 verbatim `file://...#L...` snippets keyed to move IDs) AND the finalized **"Bitter-Lesson Re-Audit Verdict"** line.
+- **Pre-delivery gate:** verify Step 4b is complete, `<artifactDir>/<slug>-architecture.md` contains both the dedicated **"Smoking-Gun Code Evidence"** section (3–6 verbatim `file://...#L...` snippets keyed to move IDs) AND the finalized **"Bitter-Lesson Re-Audit Verdict"** line, and `node scripts/check-council-signoff-citations.mjs <artifactDir>/<slug>-architecture.md` passes (fails closed on any uncited `needs your sign-off` / `Human Sign-Off` item).
 - **One message per topic:** never mix merge/status updates into the council report message.
 - **Reader & fidelity rule:** the reader is the user, reading for 60 seconds. Write three top layers in exact order, then the execution layer, then the links, then the card. Take every fact from the blueprint, the seat proposals, or the red-team output, and never invent anything. If a change has no example, data, or snippet, write `Gap: <what is missing>` — do not fill the space with prose.
 
@@ -242,7 +242,7 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
    - Header line above the change list: `<k> of 5 seats answered (<Seats>) · <Dropped> dropped: <reason> · red-team: <verdict>` (omit the dropped clause if all 5 answered; e.g. `3 of 5 seats answered (Carbon, Neon, Astra) · Opus, Fable dropped: safety stop (exit 42) · red-team: REVISED → PASS, 10 hits closed`).
    - One numbered line per change, in execution order:
      `N. **<change in plain words>** — <n> of <m> seats · for: <Seat, Seat> · against: <Seat> · confidence: high|medium|low`
-     (add `· needs your sign-off` when [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) applies; `m` counts only the seats that answered).
+     (add `· needs your sign-off (human-only-decisions.md#<1-5>)` with a 1-line trigger reason only when a cited [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) `#1`–`#5` rule applies; `m` counts only the seats that answered).
 3. `## Why each change`: one item per change, numbered the same. Each item has these labelled paragraphs, omitting any it has no material for:
    - `**Why.**` one or two sentences on the mechanism;
    - `**Example.**` one real case from the run (a request, a page, a log line);
@@ -253,7 +253,7 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
    - `**Gap.**` the missing material, said plainly.
 4. `## Execution`: streams, waves, gates, DAG, file tables, and seam edges. Pino folds this section ("for the agents"), so it can stay as dense as it is today.
 5. **Links:** one line linking the blueprint (`file://`), the 5 raw seat proposals (`scratch/`), and the Step 4b red-team output (`scratch/council-<slug>-bl-redteam*.md`).
-6. **One cohesive `<pino-action>` card, last:** Option `a` (`recommended`) = **"Execute the entire blueprint all at once"** (full parallel DAG + auto-chained cutover) — EXCEPT whenever [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) requires omitting `recommended`. Use only `tag` / `question` / optional `supersedes` and `<option key="…" [recommended]>` (~12-word option titles; see [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md)).
+6. **`<pino-action>` card(s), last:** Option `a` (`recommended`) = **"Execute the entire blueprint all at once"** (full parallel DAG + auto-chained cutover) when zero cited [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) `#1`–`#5` gates apply. Whenever a council has **mixed items** (both non-sign-off moves and cited `#1`–`#5` sign-off items), emit **two separate `<pino-action>` cards** — Card 1 (`<TAG>-CORE`, **with `recommended`**) for all non-sign-off waves/moves so autonomous mode starts them without stalling, and Card 2 (`<TAG>-SIGNOFF`, **never `recommended`**) listing only items that explicitly cite `human-only-decisions.md#[1-5]`. Use only `tag` / `question` / optional `supersedes` and `<option key="…" [recommended]>` (~12-word option titles; see [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md)).
 
 - **Drop from the top layers:** redundant `TL;DR:` lines that repeat `## Summary`; backticked Verdict callouts; and findings that are not attached to a change (fold each finding into the change that fixes it; if no change fixes it, it is a caveat or an open question, not a top-level section).
 - **Keep:** the Bitter-Lesson Re-Audit Verdict moves into the `## Changes` header line (`red-team: <verdict>`), and its per-change hits become `**Caveat.**` paragraphs under `## Why each change`.
