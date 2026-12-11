@@ -700,9 +700,9 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
       personas: [{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }],
       sendWebsocket: {
         kind: 'bound',
-        send: (persona, req, quiesce) => {
+        send: (persona, req, quiesce, exchangeId) => {
           assert.equal(quiesce.kind, 'hop_lease', 'an explore kovo.ws hop holds no round lease')
-          return sendWebsocket(persona, req, { kind: 'hop_lease' })
+          return sendWebsocket(persona, req, { kind: 'hop_lease' }, exchangeId)
         },
       },
     })
@@ -741,7 +741,22 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
     const wsFacts = factLog.orderedExchanges().filter(f => f.sessionRole === 'websocket')
     assert.equal(wsFacts.length, 1)
     const fact = wsFacts[0]!
+    assert.equal(fact.method, 'WS', 'a WS conversation is a mutating hop, never a replay-safe GET')
+    assert.match(
+      fact.exchangeId,
+      /^run-seam-ws:.+:ws1$/,
+      "one fact under the prove host's host-minted id",
+    )
     assert.equal(fact.status, 101)
+    assert.equal(
+      fact.requestHeaders?.['origin'],
+      lb.origin,
+      'the upgrade request headers are recorded',
+    )
+    assert.ok(
+      !events.includes('coding_prove.quiesce.dispatch_recorded_unadmitted'),
+      'the barrier admitted it',
+    )
     assert.equal(fact.actor, 'alice')
     assert.equal(fact.pathAndQuery, '/graphql')
     assert.ok(
@@ -755,7 +770,12 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
     // Run abort tears the port down before any further dial.
     run.abort(new Error('run aborted'))
     await assert.rejects(
-      sendWebsocket!(null, { origin: lb.origin, pathAndQuery: '/graphql' }, { kind: 'hop_lease' }),
+      sendWebsocket!(
+        null,
+        { origin: lb.origin, pathAndQuery: '/graphql' },
+        { kind: 'hop_lease' },
+        'run-seam-ws:aborted:ws1',
+      ),
     )
     assert.equal(lb.dials.length, 1)
   } finally {

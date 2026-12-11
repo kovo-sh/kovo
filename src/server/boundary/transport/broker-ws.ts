@@ -54,6 +54,11 @@ export interface BrokerWebsocketRequest {
    * broker-owned per-hop lease that waits out any exclusive hold (explore / non-prove callers).
    */
   quiesceHold?: { readonly workerId: string; readonly leaseToken: string }
+  /**
+   * Fired once when the origin quiesce barrier admits the upgrade (`BrokerHttpRequest.onQuiesceAdmitted` parity): the
+   * run dispatch ledger turns the conversation from `queued` (zero bytes on the wire) into an in-flight mutating hop.
+   */
+  onQuiesceAdmitted?: () => void
 }
 
 export interface BrokerWebsocketFrame {
@@ -500,6 +505,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
             storage: grant.storage,
           },
         })
+        req.onQuiesceAdmitted?.() // before slot admission and the wire write (a conservative, earlier mark)
         const releaseSlot = await this.admitWithinBudget(
           initialOrigin,
           boundSignal(ctx),

@@ -1,41 +1,119 @@
 /**
- * `kovo.ws` conversations in the run fact log (`layer: verify`). The broker's one-shot WebSocket wire has no recording
- * transport (unlike `kovo.http`, whose hops the run transport stamps with a fact-log id), so a WS round exchange was
- * absent from the run log: any proof window holding one (a GraphQL-over-WS readback, a WS probe or its anonymous
- * control) could not be bounded by fact-log `seq` and failed closed as `origin_unquiesced`
- * (`intervening_mutations_not_excluded`), and sibling rounds never saw it as a prior-run candidate.
+ * The ONE `kovo.ws` exchange-recording primitive (`layer: verify`), shared by the prove host (its round exchange view)
+ * and the live egress (the run fact log). The broker's one-shot WebSocket wire has no recording transport (unlike
+ * `kovo.http`, whose hops the run transport stamps with a fact-log id), so the egress records the conversation here:
  *
- * The prove host records the conversation it observed itself (host-minted id, broker-redacted frames, the upgrade
- * status), after the conversation settled, so its `seq` orders it among the run's hops; `WS` is never a replay-safe
- * read, so it advances the origin mutation epoch like any other own mutating hop. Never target-supplied.
- * Its `seq` also advances the run's dispatch-order high-water (as the live egress does for its WS facts), so a foreign
- * dispatch abandoned after a WS anchor landed is stamped as settled after it and stays inside the proof window.
+ * - **Full request.** The upgrade request view is the pinned same-origin `Origin` plus every caller header the planner
+ *   put on the wire (handles resolved), so the tenancy kernel's anti-reflection / handle-redemption checks see every
+ *   request part the probe carried ({@link wsUpgradeRequestHeaders}).
+ * - **Dispatch order.** The conversation opens a `WS` dispatch on the run's origin dispatch ledger BEFORE the broker call,
+ *   is admitted by the broker's origin quiesce barrier hook, closes on its recorded fact and always settles, exactly as
+ *   the broker barrier gates it (a mutating `WS` hop). A sibling conversation admitted inside a proof window therefore
+ *   counts as a foreign mutation whether it settled, is still in flight, or was abandoned on a transport failure; one
+ *   parked before the barrier and refused there never reached the target and leaves no trace.
+ * - **One fact, one id.** The fact is recorded under the caller's exchange id (the prove host's host-minted round id),
+ *   `WS` is never a replay-safe read, and the target-authored `x-kovo-exchange-id` upgrade header is dropped (SL4-04).
  */
-import type { HostFactLog } from '../../host-fact-log.ts'
+import type {
+  BrokerWebsocketRequest,
+  BrokerWebsocketResult,
+} from '../../boundary/transport/broker-ws.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { liveExchangeWallClock } from './support/host-tenancy-helpers.ts'
 
-/** Record one settled `kovo.ws` round exchange into the run fact log (idempotent on its host-minted id). */
-export function recordWsConversationFact(
-  factLog: HostFactLog,
-  ex: RecordedProveExchange,
-  durationMs: number,
-): void {
-  const fact = factLog.recordExchange({
-    exchangeId: ex.exchangeId,
+/** Recorded method of a `kovo.ws` conversation (round exchange and run fact). */
+export const WS_EXCHANGE_METHOD = 'WS'
+
+/** Host-stamped fact-log id header; on a WS upgrade response it is target-authored and dropped. */
+const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+
+/** The upgrade request headers a `kovo.ws` conversation put on the wire: the caller headers plus the pinned `Origin`. */
+export function wsUpgradeRequestHeaders(
+  req: Pick<BrokerWebsocketRequest, 'headers' | 'originHeader'>,
+): Record<string, string> {
+  return { ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) }
+}
+
+/** The upgrade response headers minus the target-authored exchange-id header (never a host fact-log id). */
+export function wsUpgradeResponseHeaders(res: BrokerWebsocketResult): Record<string, string> {
+  const { [EXCHANGE_ID_HEADER]: _targetExchangeId, ...headers } = res.upgradeHeaders
+  return headers
+}
+
+/** Joined frame texts of one direction (the recorded body of a `kovo.ws` conversation). */
+export function wsFrameTexts(res: BrokerWebsocketResult, dir: 'sent' | 'received'): string[] {
+  return res.frames.filter(f => f.direction === dir).map(f => f.data)
+}
+
+/** Who sent one conversation, and how its recorded strings are scrubbed of persona secrets. */
+export interface WsConversationCustody {
+  /** The run fact log (`null`: nothing to bound, the conversation is sent unrecorded). */
+  readonly factLog: HostFactLog | null
+  /** Host-minted fact-log id (the prove host's round exchange id). */
+  readonly exchangeId: string
+  readonly actor: string | null
+  readonly actorTenant: string | null
+  readonly actorPrivilege: string | null
+  /** Strip persona secrets from every recorded string. */
+  readonly clean: (text: string) => string
+  /** The fact closed a dispatch the barrier never admitted (send-time mark kept, fail closed): surface it. */
+  readonly onRecordedUnadmitted: (fact: Readonly<HostExchangeFact>) => void
+}
+
+/**
+ * Send one `kovo.ws` conversation under its own `WS` dispatch of the run ledger and record its single run fact.
+ * `send` receives the request with the barrier admission hook attached; a throw settles the dispatch (an admitted one
+ * is retained as abandoned: it may have committed on the target) and rethrows.
+ */
+export async function sendRecordedWsConversation(
+  custody: WsConversationCustody,
+  req: BrokerWebsocketRequest,
+  send: (req: BrokerWebsocketRequest) => Promise<BrokerWebsocketResult>,
+): Promise<BrokerWebsocketResult> {
+  const { factLog } = custody
+  if (!factLog) return send(req)
+  const dispatch = originDispatchLedgerOf(factLog).dispatch(req.origin, WS_EXCHANGE_METHOD)
+  try {
+    const sentAtMs = Date.now()
+    const res = await send({ ...req, onQuiesceAdmitted: dispatch.admitted })
+    const fact = factLog.recordExchange(wsFactInput(custody, req, res, sentAtMs))
+    if (dispatch.recorded(fact) === 'recorded_unadmitted') custody.onRecordedUnadmitted(fact)
+    return res
+  } finally {
+    dispatch.settle()
+  }
+}
+
+function wsFactInput(
+  c: WsConversationCustody,
+  req: BrokerWebsocketRequest,
+  res: BrokerWebsocketResult,
+  sentAtMs: number,
+): Parameters<HostFactLog['recordExchange']>[0] {
+  const cleanAll = (h: Record<string, string>) =>
+    Object.fromEntries(Object.entries(h).map(([k, v]) => [k, c.clean(v)]))
+  const clock = liveExchangeWallClock({ sentAtMs, durationMs: res.durationMs })
+  return {
+    exchangeId: c.exchangeId,
     op: 'ws',
-    method: ex.method,
-    url: new URL(ex.pathAndQuery, ex.origin).href,
-    origin: ex.origin,
-    pathAndQuery: ex.pathAndQuery,
-    // `0` is the recorded view of a dial that never reached an upgrade status: unknown, so it may have committed.
-    status: ex.status > 0 ? ex.status : null,
-    responseHeaders: ex.responseHeaders,
-    rawRequestBody: typeof ex.requestBody === 'string' ? ex.requestBody : null,
-    rawResponseBody: ex.responseBody ?? null,
-    actor: ex.actorPersona,
-    actorTenant: ex.actorTenant,
-    durationMs,
-  })
-  originDispatchLedgerOf(factLog).observe(fact)
+    method: WS_EXCHANGE_METHOD,
+    url: new URL(res.pathAndQuery, res.origin).href,
+    origin: res.origin,
+    pathAndQuery: res.pathAndQuery,
+    // No upgrade status is unknown (the dial may still have committed): never a recorded `0`.
+    status: res.upgradeStatus !== null && res.upgradeStatus > 0 ? res.upgradeStatus : null,
+    requestHeaders: cleanAll(wsUpgradeRequestHeaders(req)),
+    rawRequestBody: c.clean(joinWsFrameTexts(wsFrameTexts(res, 'sent'))),
+    responseHeaders: cleanAll(wsUpgradeResponseHeaders(res)),
+    rawResponseBody: c.clean(joinWsFrameTexts(wsFrameTexts(res, 'received'))),
+    actor: c.actor,
+    actorTenant: c.actorTenant,
+    actorPrivilege: c.actorPrivilege,
+    sessionRole: 'websocket',
+    durationMs: res.durationMs,
+    startedAt: clock.startedAt,
+    endedAt: clock.endedAt,
+  }
 }

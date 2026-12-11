@@ -21,7 +21,12 @@ import { attributeCanaryMints, proveOperationKeyOf } from './prove-tenant-choreo
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { recordWsConversationFact } from './prove-ws-fact.ts'
+import {
+  WS_EXCHANGE_METHOD as WS_METHOD,
+  wsFrameTexts,
+  wsUpgradeRequestHeaders,
+  wsUpgradeResponseHeaders,
+} from './prove-ws-fact.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -432,14 +437,22 @@ export async function runProveWebsocket(
     throw err
   }
   let res: Awaited<ReturnType<CodingProveWsSend>>
+  const exchangeId = nextWsExchangeId(core, state)
   try {
     const quiesce = await wsQuiesceOf(core, state, req.origin)
-    res = await wsSend(req.persona ?? null, req, quiesce)
+    res = await wsSend(req.persona ?? null, req, quiesce, exchangeId)
   } catch (err) {
     // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
     throw proveSendFailureOf(err, 'ws')
   }
-  const recorded = recordWebsocketExchange(core, state, persona, input, req, res, usedHandles)
+  const recorded = recordWebsocketExchange(
+    core,
+    state,
+    persona,
+    input,
+    { exchangeId, req, res },
+    usedHandles,
+  )
   wsInputsOf(state).set(recorded.exchangeId, { ...input, persona })
   return projectProveWebsocket(res, t => scrubMintedSecretsFromBody(t, state))
 }
@@ -454,27 +467,41 @@ function hostMintedExchangeId(core: ProveHostCore, state: RoundState, local: str
 }
 
 /**
- * Record a `kovo.ws` conversation as a round exchange (`method: 'WS'`, upgrade status, frames, role tag) carrying the
- * handles its outbound pieces substituted; a canary it carried is owner-attributed exactly like a `kovo.http` write.
- * Bodies are the joined frame texts; `requestJson` / `responseJson` carry the frame boundaries (`encodeWsFramesJson`).
+ * A round's next `kovo.ws` exchange id, minted BEFORE the send: the transport records the conversation's one run fact
+ * under it (dispatch-ordered, `prove-ws-fact.ts`), and the round exchange carries the same id.
+ */
+function nextWsExchangeId(core: ProveHostCore, state: RoundState): string {
+  const ordinal = (wsOrdinalByRound.get(state) ?? 0) + 1
+  wsOrdinalByRound.set(state, ordinal)
+  return hostMintedExchangeId(core, state, `ws${ordinal}`)
+}
+
+/** One settled `kovo.ws` conversation: its host-minted id, the planned request and the broker result. */
+interface SettledWsConversation {
+  readonly exchangeId: string
+  readonly req: Parameters<CodingProveWsSend>[1]
+  readonly res: Awaited<ReturnType<CodingProveWsSend>>
+}
+
+/**
+ * Record a `kovo.ws` conversation as a round exchange (`method: 'WS'`, upgrade status, the upgrade headers it sent,
+ * frames, role tag) carrying the handles its outbound pieces substituted; a canary it carried is owner-attributed
+ * exactly like a `kovo.http` write. Bodies are the joined frame texts; `requestJson` / `responseJson` carry the frame
+ * boundaries (`encodeWsFramesJson`). The run fact is the transport's (`sendRecordedWsConversation`), never recorded here.
  */
 function recordWebsocketExchange(
   core: ProveHostCore,
   state: RoundState,
   persona: string,
   input: CodingProveWsInput,
-  req: Parameters<CodingProveWsSend>[1],
-  res: Awaited<ReturnType<CodingProveWsSend>>,
+  { exchangeId, req, res }: SettledWsConversation,
   usedHandles: ReadonlySet<string>,
 ): RecordedRoundExchange {
-  const frames = (dir: 'sent' | 'received') =>
-    (res.frames ?? []).filter(f => f.direction === dir).map(f => f.data)
-  const [sentFrames, receivedFrames] = [frames('sent'), frames('received')]
+  const [sentFrames, receivedFrames] = [wsFrameTexts(res, 'sent'), wsFrameTexts(res, 'received')]
   const [sent, received] = [joinWsFrameTexts(sentFrames), joinWsFrameTexts(receivedFrames)]
   const seq = ++state.seq
   const pInfo = personaInfoOf(core, persona)
   const url = new URL(req.pathAndQuery, req.origin)
-  const exchangeId = hostMintedExchangeId(core, state, `ws${seq}`)
   const status = res.upgradeStatus ?? 0
   // A 101 upgrade is the accepted conversation; a refused upgrade keeps its status (never owner-attributed).
   attributeCanaryMints(state.canaries, usedHandles, {
@@ -487,7 +514,7 @@ function recordWebsocketExchange(
   })
   // The upgrade response is target-authored: its `x-kovo-exchange-id` is never a host fact-log id (SL4-04), so the
   // id is always host-minted and the header is dropped from the recorded view.
-  const { [EXCHANGE_ID_HEADER]: _targetExchangeId, ...upgradeHeaders } = res.upgradeHeaders ?? {}
+  const rawHeaders = Object.entries(input.headers ?? {}).map(([k, v]) => [k, String(v)] as const)
   const recorded: RecordedRoundExchange = {
     exchangeId,
     seq,
@@ -497,13 +524,17 @@ function recordWebsocketExchange(
     pathAndQuery: req.pathAndQuery,
     query: queryRecordOf(url),
     rawRequestUrl: input.url,
-    rawRequestHeaders: {},
+    // The script's upgrade headers (handles unresolved) and the headers the host put on the wire (handles resolved).
+    rawRequestHeaders: wsUpgradeRequestHeaders({
+      headers: Object.fromEntries(rawHeaders),
+      ...(req.originHeader ? { originHeader: req.originHeader } : {}),
+    }),
     rawRequestBody: sent || undefined,
-    requestHeaders: {},
+    requestHeaders: wsUpgradeRequestHeaders(req),
     requestBody: sent || undefined,
     requestJson: encodeWsFramesJson(sentFrames),
     status,
-    responseHeaders: upgradeHeaders,
+    responseHeaders: wsUpgradeResponseHeaders(res),
     responseBody: received,
     responseJson: encodeWsFramesJson(receivedFrames),
     actorPersona: persona,
@@ -514,9 +545,6 @@ function recordWebsocketExchange(
     usedHandles: [...usedHandles],
   }
   state.exchanges.push(recorded)
-  // The run fact log bounds every proof window by `seq`: an unrecorded WS member would fail it as `origin_unquiesced`.
-  const factLog = evidenceFactLog(core.evidence)
-  if (factLog) recordWsConversationFact(factLog, recorded, res.durationMs)
   return recorded
 }
 
@@ -572,8 +600,16 @@ async function ensureWsAnonControl(
       pathAndQuery,
       ...(framing ? { headers: framing } : {}),
     }
-    const res = await wsSend(null, req, await wsQuiesceOf(core, state, origin))
-    recordWebsocketExchange(core, state, ANONYMOUS_PERSONA, input, req, res, new Set())
+    const exchangeId = nextWsExchangeId(core, state)
+    const res = await wsSend(null, req, await wsQuiesceOf(core, state, origin), exchangeId)
+    recordWebsocketExchange(
+      core,
+      state,
+      ANONYMOUS_PERSONA,
+      input,
+      { exchangeId, req, res },
+      new Set(),
+    )
   } catch (err) {
     const transport = err instanceof ProveHttpTransportError || err instanceof ProveWsRequestError
     core.onCounter?.(`coding_prove.anon_control_failed.${transport ? 'transport' : 'error'}`)
@@ -598,11 +634,11 @@ async function wsQuiesceOf(
   return roundHopQuiesceOf(core, state, origin, signal)
 }
 
-/** Recorded-exchange method of a `kovo.ws` conversation. */
-const WS_METHOD = 'WS'
-
-/** Host-stamped fact-log id header; on a WS upgrade response it is target-authored and dropped. */
+/** Host-stamped fact-log id header (the run transport's id of a `kovo.http` hop). */
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+
+/** Each round's `kovo.ws` ordinal (dropped with the round): the host-minted id of its next conversation. */
+const wsOrdinalByRound = new WeakMap<RoundState, number>()
 
 /** Each round's `kovo.ws` inputs by recorded exchange id (dropped with the round): the anonymous control's plan. */
 const wsInputsByRound = new WeakMap<RoundState, Map<string, CodingProveWsInput>>()
