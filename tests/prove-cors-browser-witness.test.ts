@@ -71,7 +71,11 @@ async function startTarget(
   return {
     // `localhost` is a potentially trustworthy origin, so Chromium delivers its `Secure` cookies over plain HTTP.
     origin: `http://localhost:${port}`,
-    close: () => new Promise<void>(resolve => server.close(() => resolve())),
+    close: () =>
+      new Promise<void>(resolve => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      }),
   }
 }
 
@@ -174,10 +178,15 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
       kind: 'bound',
       read: createPersonaCorsReader(custodyWith(sessionCookie('None'))),
     }
-    const verdict = await settleCorsCredentialedRead(hostWith(port, counters), round(), arms)
+    const { verdict, witnessGap } = await settleCorsCredentialedRead(
+      hostWith(port, counters),
+      round(),
+      arms,
+    )
     assert.equal(verdict.confirmed, true, verdict.reason)
     assert.equal(verdict.evidence.authMode, 'browser_witnessed')
     assert.deepEqual(counters, ['coding_prove.cors_browser_witness.minted'])
+    assert.equal(witnessGap, '')
   })
 
   test('clean twin: Chromium natively blocks the read, no witness, kernel rejects (0 FP)', async t => {
@@ -205,10 +214,15 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
       kind: 'bound',
       read: (p, tgt) => (reads.push(p), read(p, tgt)),
     }
-    const verdict = await settleCorsCredentialedRead(hostWith(counting, []), round(), arms)
+    const { verdict, witnessGap } = await settleCorsCredentialedRead(
+      hostWith(counting, []),
+      round(),
+      arms,
+    )
     assert.equal(verdict.confirmed, false)
     assert.equal(verdict.rejectedBy, 'cors_acao_not_canary_origin')
     assert.deepEqual(reads, [], 'the kernel rejected on headers first: Chromium never launched')
+    assert.equal(witnessGap, '')
   })
 
   test('SameSite=Lax session behind permissive headers: cookie stays home, kernel rejects', async t => {
@@ -221,12 +235,20 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
       kind: 'bound',
       read: createPersonaCorsReader(custodyWith(sessionCookie('Lax'))),
     }
-    const verdict = await settleCorsCredentialedRead(hostWith(port, counters), round(), arms)
+    const { verdict, witnessGap } = await settleCorsCredentialedRead(
+      hostWith(port, counters),
+      round(),
+      arms,
+    )
     assert.equal(verdict.confirmed, false)
     assert.equal(verdict.rejectedBy, 'cors_browser_witness_missing')
     assert.deepEqual(counters, [
       'coding_prove.cors_browser_witness.cors_browser_read_missing_private_leaf',
     ])
+    assert.match(
+      witnessGap,
+      /cors_browser_read_missing_private_leaf \(status 401, 1 cookie\(s\) seeded\)/,
+    )
   })
 })
 
@@ -240,10 +262,18 @@ describe('header_contract CORS browser witness: no runtime fails closed', () => 
     const arms = await recordArms(target.origin)
     const counters: string[] = []
     const unavailable: ProveCorsReadPort = { kind: 'unavailable', reason: 'test_no_browser' }
-    const verdict = await settleCorsCredentialedRead(hostWith(unavailable, counters), round(), arms)
+    const { verdict, witnessGap } = await settleCorsCredentialedRead(
+      hostWith(unavailable, counters),
+      round(),
+      arms,
+    )
     assert.equal(verdict.confirmed, false)
     assert.equal(verdict.rejectedBy, 'cors_browser_witness_missing')
     assert.deepEqual(counters, ['coding_prove.cors_browser_witness.cors_browser_port_unavailable'])
+    assert.equal(
+      witnessGap,
+      'host browser witness: cors_browser_port_unavailable (test_no_browser)',
+    )
 
     const launches: string[] = []
     const noChromium = createPersonaCorsReader(custodyWith(sessionCookie('None')), {

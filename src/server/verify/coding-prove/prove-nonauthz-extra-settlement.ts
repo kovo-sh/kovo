@@ -433,10 +433,13 @@ export async function settleHeaderContract(
       variantProbe: sealRoundExchange(core, variant),
       benignControl: sealRoundExchange(core, control),
     })
-    return relayHeaderContract(v, variant, 'open_redirect', [
-      control.exchangeId,
-      variant.exchangeId,
-    ])
+    return relayHeaderContract(
+      v,
+      variant,
+      'open_redirect',
+      [control.exchangeId, variant.exchangeId],
+      '',
+    )
   }
 
   const canary = ledger.corsCanaryOrigins.at(-1)
@@ -472,15 +475,18 @@ export async function settleHeaderContract(
       'header_contract',
     )
   }
-  const v = await settleCorsCredentialedRead(core, state, {
+  const { verdict: v, witnessGap } = await settleCorsCredentialedRead(core, state, {
     canaryOrigin: canary,
     victimRead: sealRoundExchange(core, variant),
     anonControl: sealRoundExchange(core, control),
   })
-  return relayHeaderContract(v, variant, 'cors_credentialed_read', [
-    variant.exchangeId,
-    control.exchangeId,
-  ])
+  return relayHeaderContract(
+    v,
+    variant,
+    'cors_credentialed_read',
+    [variant.exchangeId, control.exchangeId],
+    witnessGap,
+  )
 }
 
 function relayHeaderContract(
@@ -488,13 +494,15 @@ function relayHeaderContract(
   variant: RecordedRoundExchange,
   vulnClass: 'open_redirect' | 'cors_credentialed_read',
   exchangeIds: readonly string[],
+  /** Host diagnostic of a missing CORS browser witness (`''` when none), appended to the rejection hint. */
+  witnessGap: string,
 ): RoundExecutionResult {
   const pathTemplate = normalizePathTemplate(variant.path)
   if (!v.confirmed) {
     return rejectedSettlement(
       pathTemplate,
       machineCode('header_contract_rejected', v.rejectedBy),
-      v.reason,
+      witnessGap ? `${v.reason} [${witnessGap}]` : v.reason,
       'header_contract',
     )
   }

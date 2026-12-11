@@ -16,7 +16,7 @@ import type { ChromiumPlaywrightLauncher } from './launch.ts'
 import { newHardenedBrowserContext } from './launch.ts'
 import { filterCookiesForOrigin, toPlaywrightSeedCookie } from './session-seed.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
-import { EgressGateway } from '../egress/gateway.ts'
+import { defaultEgressBoundary } from '../egress/spi.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 
@@ -69,7 +69,6 @@ export type CorsCrossOriginReadOutcome =
 export interface CorsReadProbeDeps {
   /** Injectable Playwright launcher (hermetic tests); defaults to the shared `playwright-core` loader. */
   readonly launch?: ChromiumPlaywrightLauncher<CorsProbeBrowser>['launch']
-  readonly env?: NodeJS.ProcessEnv
 }
 
 const CANARY_PAGE = '<!doctype html><meta charset="utf-8"><title>kovo cors canary</title>'
@@ -125,7 +124,7 @@ function probeOrigins(req: CorsCrossOriginReadRequest): { target: URL; canary: U
 function exactOriginProxy(target: URL): Promise<EgressLoopbackProxy> {
   const origin = target.origin
   const port = Number(target.port || (target.protocol === 'https:' ? 443 : 80))
-  return EgressGateway.createLoopbackProxy({
+  return defaultEgressBoundary.createLoopbackProxy({
     allowLocalLab: true,
     allowLoopbackOrigin: o => o === origin,
     allowLocalLabOrigin: o => o === origin,
@@ -139,7 +138,7 @@ async function launchProbeBrowser(
   deps: CorsReadProbeDeps,
 ): Promise<CorsProbeBrowser | { readonly reason: string }> {
   try {
-    const opts = buildPlaywrightChromiumLaunchOptions({ env: deps.env ?? process.env })
+    const opts = buildPlaywrightChromiumLaunchOptions()
     return await launchPlaywrightChromium<CorsProbeBrowser>(opts, deps.launch)
   } catch (err) {
     return {
