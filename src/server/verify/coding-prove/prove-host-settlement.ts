@@ -8,6 +8,8 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { TenancyCanaryMode } from '../../kernel/index.ts'
 import type { ComputeExprVulnClass } from '../../kernel/oracles/compute-expr.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
+import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
+import { normStr } from '../../kernel/oracles/tenancy-visibility.ts'
 import {
   dispatchNonAuthzCustody,
   dispatchStoredComputeExprCustody,
@@ -258,6 +260,17 @@ async function settleTenancy(
   )
 
   const hostMintLedger = hostMintLedgerOf(state.canaries, baseline)
+  // Equal-rank same-tenant peer claim (horizontal object isolation), from host-attested facts only: a 128-bit seed
+  // mint, the probe in the victim's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
+  const peerAnchor = mode === 'read' ? victimSetup : beforeRead
+  const peerIsolation =
+    victimMint !== undefined &&
+    peerAnchor !== undefined &&
+    normStr(probe.actorTenant) !== '' &&
+    normStr(probe.actorTenant) === normStr(victimTenant) &&
+    normStr(peerAnchor.actorPersona) !== normStr(probe.actorPersona) &&
+    assessPeerTier(peerAnchor.actorRole, probe.actorRole)
+  if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')
   // C53 host stamps (fact-log seq + cookie-jar id) ride every round exchange the kernel reads.
   const toKernel = (ex: RecordedRoundExchange) => ({
     ...toTenancyExchange(ex),
@@ -280,6 +293,7 @@ async function settleTenancy(
     transcript: state.exchanges.map(toKernel),
     ...priorRunGrantsOf(core, state.exchanges),
     ...originQuiesceInputOf(quiesce),
+    ...(peerIsolation ? { peerIsolation: true } : {}),
   })
 
   const result = tenancyVerdictResult(verdict, probe.path, state.exchanges)
