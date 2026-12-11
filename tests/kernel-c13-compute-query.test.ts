@@ -411,6 +411,7 @@ describe('c13 oracle purity (@kernel)', () => {
         '../support/typed-outcome.ts',
         '../support/boolean-pair.ts',
         '../../protocol/operation-ir.ts',
+        '../support/evidence-binding.ts', // C-BIND-2: arms bind the baseline's decoded operation
         '../wire-leaves.ts',
         '../../core/text/unicode-tokens.ts',
       ],

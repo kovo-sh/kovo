@@ -11,6 +11,7 @@ import {
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import {
   ID_KEY_RE,
   TENANT_MARKER_RE,
@@ -828,7 +829,8 @@ function findDeniedControl(
     const ct = normStr(c.actorTenant)
     if (!isAnonExchange(c) && !(isNamedTenant(ct) && ct !== victimT && ct !== attackerT)) continue
     const cf = graph.exchangesById.get(ck)
-    if (!cf || cf.operationKey !== pf.operationKey || !sameConcreteTarget(cf, pf)) continue
+    if (!cf || !sameConcreteTarget(cf, pf)) continue
+    if (!bindEvidence([operationRequirement(pf, cf)]).bound) continue // C-BIND-2 decoded operation
     if (cf.transport === 'graphql' && gqlPartialSurvivingData(cf.responseJson) !== null) continue
     const leaked =
       mode === 'read' &&

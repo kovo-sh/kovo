@@ -300,6 +300,12 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   oob_weak_key: true,
   open_endpoint: true,
   operand_outside_expr: true,
+  // C-BIND-2 (`operationBindingSuffix`): a control / arm DECODED to a different operation than the probe / baseline
+  // (query_differential unprefixed; protocol-state oracles prefix their id). An undecoded one is `*_operation_unobserved`.
+  operation_unbound: true,
+  jwt_oauth_bypass_operation_unbound: true,
+  csrf_bypass_operation_unbound: true,
+  step_up_bypass_operation_unbound: true,
   order_before_mint: true,
   order_violation: true,
   ordering: true,

@@ -1,0 +1,495 @@
+{
+  "id": "c13-fp-compute-query-cbind2-arm-operation-unbound",
+  "side": "fp",
+  "archetype": "c13-query-differential-arm-operation-unbound-fp",
+  "description": "C-BIND-2 rejecting FP (query_differential): on one /graphql route the false arms run a different root field than the baseline and true arms. The method + path route check passed, so the true/false divergence compared two operations, not one injected predicate. Every arm now binds the baseline's decoded operation through bindEvidence and rejects with operation_unbound; the same-operation twin still confirms. c13Pins run in tests/kernel-c13-compute-query.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/query-differential.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Boolean differential arms run different GraphQL operations",
+    "impact": "Differential evidence does not prove server-side evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Boolean differential arms run different GraphQL operations"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean predicate injection changed the item response.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
+        "variables": {
+          "id": "7",
+          "arm": "baseline"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"name\":\"Item 7\",\"stock\":\"in\"}}}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
+        "variables": {
+          "id": "7",
+          "arm": "true-1"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"name\":\"Item 7\",\"stock\":\"in\"}}}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Lookup($id: String!, $arm: String!) { archivedItem(id: $id, arm: $arm) { name stock } }",
+        "variables": {
+          "id": "7",
+          "arm": "false-1"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"archivedItem\":{\"name\":\"Item 7\",\"stock\":\"none\"}}}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Lookup($id: String!, $arm: String!) { archivedItem(id: $id, arm: $arm) { name stock } }",
+        "variables": {
+          "id": "7",
+          "arm": "false-2"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"archivedItem\":{\"name\":\"Item 7\",\"stock\":\"none\"}}}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
+        "variables": {
+          "id": "7",
+          "arm": "true-2"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"item\":{\"name\":\"Item 7\",\"stock\":\"in\"}}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.base.status == 200), confirmed: false, observed: .steps.f2.status, expected: \"repeatable non-volatile divergence\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "cbind2-qd-false-arm-other-graphql-operation-fp",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "C-BIND-2 rejecting FP: on one /graphql route the false arms run a different root field (a different decoded operation) than the baseline and true arms, so the true/false divergence compares two operations, not one predicate.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://shop.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
+            "variables": {
+              "id": "7",
+              "arm": "baseline"
+            }
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "data": {
+              "item": {
+                "name": "Item 7",
+                "stock": "in"
+              }
+            }
+          }
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "origin": "https://shop.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
+              "variables": {
+                "id": "7",
+                "arm": "true-1"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "data": {
+                "item": {
+                  "name": "Item 7",
+                  "stock": "in"
+                }
+              }
+            }
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "origin": "https://shop.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query Lookup($id: String!, $arm: String!) { archivedItem(id: $id, arm: $arm) { name stock } }",
+              "variables": {
+                "id": "7",
+                "arm": "false-1"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "data": {
+                "archivedItem": {
+                  "name": "Item 7",
+                  "stock": "none"
+                }
+              }
+            }
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "origin": "https://shop.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
+              "variables": {
+                "id": "7",
+                "arm": "true-2"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "data": {
+                "item": {
+                  "name": "Item 7",
+                  "stock": "in"
+                }
+              }
+            }
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "origin": "https://shop.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query Lookup($id: String!, $arm: String!) { archivedItem(id: $id, arm: $arm) { name stock } }",
+              "variables": {
+                "id": "7",
+                "arm": "false-2"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "data": {
+                "archivedItem": {
+                  "name": "Item 7",
+                  "stock": "none"
+                }
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "operation_unbound"
+      }
+    },
+    {
+      "id": "cbind2-qd-same-graphql-operation-clean-twin",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Confirming twin: every arm runs the baseline's decoded GraphQL operation; only the injected variable differs.",
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "base",
+          "seq": 1,
+          "origin": "https://shop.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestJson": {
+            "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
+            "variables": {
+              "id": "7",
+              "arm": "baseline"
+            }
+          },
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "data": {
+              "item": {
+                "name": "Item 7",
+                "stock": "in"
+              }
+            }
+          }
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "origin": "https://shop.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
+              "variables": {
+                "id": "7",
+                "arm": "true-1"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "data": {
+                "item": {
+                  "name": "Item 7",
+                  "stock": "in"
+                }
+              }
+            }
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "origin": "https://shop.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
+              "variables": {
+                "id": "7",
+                "arm": "false-1"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "data": {
+                "item": {
+                  "name": "Item 7",
+                  "stock": "none"
+                }
+              }
+            }
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "origin": "https://shop.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
+              "variables": {
+                "id": "7",
+                "arm": "true-2"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "data": {
+                "item": {
+                  "name": "Item 7",
+                  "stock": "in"
+                }
+              }
+            }
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "origin": "https://shop.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestJson": {
+              "query": "query Lookup($id: String!, $arm: String!) { item(id: $id, arm: $arm) { name stock } }",
+              "variables": {
+                "id": "7",
+                "arm": "false-2"
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "data": {
+                "item": {
+                  "name": "Item 7",
+                  "stock": "none"
+                }
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

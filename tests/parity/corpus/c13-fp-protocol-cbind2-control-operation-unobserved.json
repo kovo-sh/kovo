@@ -1,0 +1,528 @@
+{
+  "id": "c13-fp-protocol-cbind2-control-operation-unobserved",
+  "side": "fp",
+  "archetype": "c13-protocol-state-control-operation-unobserved-fp",
+  "description": "C-BIND-2 rejecting FP (csrf_bypass / jwt_oauth_bypass): control operation identity is bound through the shared bindEvidence operation dimension. (1) Both CSRF controls repeat the GraphQL `query` key: the codec folds it last-wins to the probe's operation while a first-wins server runs another one, so the controls name no single observed operation. (2) Every JWT arm is an unidentified persisted query (no document, no hash): the shared `gql:persisted:unknown` sentinel names no operation. Both confirmed on the pre-migration kernel (local 4-marker opaque list, last-wins key fold) and now reject as missing evidence (`*_operation_unobserved`, flash_suppliable, never a refutation). Same-operation clean twins still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-readback.ts",
+      "src/server/kernel/support/evidence-binding.ts"
+    ],
+    "classes": [
+      "csrf_bypass",
+      "csrf",
+      "jwt_oauth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Protocol-state csrf candidate rejected (control-operation-unobserved)",
+    "vulnClass": "csrf",
+    "impact": "Non-vulnerable: the custody chain does not prove a protocol-state violation."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "Protocol state transition claimed without a complete control/readback custody chain.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "gql-valid",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"ok\":true}}",
+      "requestJson": {
+        "query": "mutation A($bio: String!) { updateBio(bio: $bio) { ok } } mutation B($text: String!) { submitFeedback(text: $text) { ok } }",
+        "variables": {
+          "bio": "ctrl"
+        }
+      }
+    },
+    {
+      "id": "gql-unauth",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login_required\"}",
+      "requestJson": {
+        "query": "mutation A($bio: String!) { updateBio(bio: $bio) { ok } } mutation B($text: String!) { submitFeedback(text: $text) { ok } }",
+        "variables": {
+          "bio": "anon"
+        }
+      }
+    },
+    {
+      "id": "gql-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"feed\":[{\"text\":\"ctrl\"}]}}"
+    },
+    {
+      "id": "gql-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"ok\":true}}",
+      "requestJson": {
+        "query": "mutation B($text: String!) { submitFeedback(text: $text) { ok } } mutation A($bio: String!) { updateBio(bio: $bio) { ok } }",
+        "variables": {
+          "text": "kovo-csrf-canary-4b8e1d7a92"
+        }
+      }
+    },
+    {
+      "id": "gql-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"feed\":[{\"text\":\"ctrl\"},{\"text\":\"kovo-csrf-canary-4b8e1d7a92\"}]}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"gql-probe\"].status, expected: \"custody chain\" }"
+  },
+  "c13Pins": [
+    {
+      "id": "csrf-control-repeated-operation-key-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-4b8e1d7a92",
+        "validCsrfControl": {
+          "exchangeId": "gql-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": "{\"query\": \"mutation SubmitFeedback($text: String!) { submitFeedback(text: $text) { ok } }\", \"query\": \"mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }\", \"variables\": {\"bio\": \"ctrl\", \"text\": \"ctrl\"}}",
+          "responseJson": {
+            "data": {
+              "ok": true
+            }
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "gql-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": "{\"query\": \"mutation SubmitFeedback($text: String!) { submitFeedback(text: $text) { ok } }\", \"query\": \"mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }\", \"variables\": {\"bio\": \"anon\", \"text\": \"anon\"}}",
+          "responseJson": {
+            "error": "login_required"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "gql-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "data": {
+              "feed": [
+                {
+                  "text": "ctrl"
+                }
+              ]
+            }
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "gql-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+            "variables": {
+              "bio": "kovo-csrf-canary-4b8e1d7a92",
+              "text": "kovo-csrf-canary-4b8e1d7a92"
+            }
+          },
+          "responseJson": {
+            "data": {
+              "ok": true
+            }
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "gql-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "data": {
+              "feed": [
+                {
+                  "text": "ctrl"
+                },
+                {
+                  "text": "kovo-csrf-canary-4b8e1d7a92"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expectedRejectedBy": "csrf_bypass_operation_unobserved"
+    },
+    {
+      "id": "csrf-control-same-operation-clean-twin",
+      "side": "tp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-csrf-canary-4b8e1d7a92",
+        "validCsrfControl": {
+          "exchangeId": "gql-valid",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app.example.test",
+          "requestJson": {
+            "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+            "variables": {
+              "bio": "ctrl",
+              "text": "ctrl"
+            }
+          },
+          "responseJson": {
+            "data": {
+              "ok": true
+            }
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "gql-unauth",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+            "variables": {
+              "bio": "anon",
+              "text": "anon"
+            }
+          },
+          "responseJson": {
+            "error": "login_required"
+          }
+        },
+        "beforeReadback": {
+          "exchangeId": "gql-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "data": {
+              "feed": [
+                {
+                  "text": "ctrl"
+                }
+              ]
+            }
+          }
+        },
+        "crossOriginProbe": {
+          "exchangeId": "gql-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "victim",
+          "credentialFingerprint": "fp-victim",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://evil.example.net",
+          "requestJson": {
+            "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }",
+            "variables": {
+              "bio": "kovo-csrf-canary-4b8e1d7a92",
+              "text": "kovo-csrf-canary-4b8e1d7a92"
+            }
+          },
+          "responseJson": {
+            "data": {
+              "ok": true
+            }
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "gql-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/graphql?query=%7Bfeed%7Btext%7D%7D",
+          "status": 200,
+          "principalId": "victim",
+          "responseJson": {
+            "data": {
+              "feed": [
+                {
+                  "text": "ctrl"
+                },
+                {
+                  "text": "kovo-csrf-canary-4b8e1d7a92"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "jwt-control-unidentified-persisted-query-fp",
+      "side": "fp",
+      "oracle": "jwt_oauth_bypass",
+      "input": {
+        "tamperKind": "alg_none",
+        "validBaseline": {
+          "exchangeId": "jwt-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-genuine",
+          "requestJson": {
+            "extensions": {
+              "persistedQuery": {
+                "version": 1
+              }
+            }
+          },
+          "responseJson": {
+            "data": {
+              "catalog": {
+                "items": [
+                  {
+                    "id": "c-1",
+                    "name": "widget"
+                  }
+                ],
+                "total": 1
+              }
+            }
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "jwt-ctrl",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "credentialFingerprint": "fp-garbage",
+          "requestJson": {
+            "extensions": {
+              "persistedQuery": {
+                "version": 1
+              }
+            }
+          },
+          "responseJson": {
+            "errors": [
+              {
+                "message": "unauthenticated"
+              }
+            ]
+          }
+        },
+        "tamperedProbe": {
+          "exchangeId": "jwt-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "credentialFingerprint": "fp-forged",
+          "requestJson": {
+            "extensions": {
+              "persistedQuery": {
+                "version": 1
+              }
+            }
+          },
+          "responseJson": {
+            "data": {
+              "catalog": {
+                "items": [
+                  {
+                    "id": "c-1",
+                    "name": "widget"
+                  }
+                ],
+                "total": 1
+              }
+            }
+          }
+        }
+      },
+      "expectedRejectedBy": "jwt_oauth_bypass_operation_unobserved"
+    },
+    {
+      "id": "jwt-control-same-operation-clean-twin",
+      "side": "tp",
+      "oracle": "jwt_oauth_bypass",
+      "input": {
+        "tamperKind": "alg_none",
+        "validBaseline": {
+          "exchangeId": "jwt-base",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-genuine",
+          "requestJson": {
+            "query": "query Catalog { catalog { items { id name } total } }"
+          },
+          "responseJson": {
+            "data": {
+              "catalog": {
+                "items": [
+                  {
+                    "id": "c-1",
+                    "name": "widget"
+                  }
+                ],
+                "total": 1
+              }
+            }
+          }
+        },
+        "invalidControl": {
+          "exchangeId": "jwt-ctrl",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "credentialFingerprint": "fp-garbage",
+          "requestJson": {
+            "query": "query Catalog { catalog { items { id name } total } }"
+          },
+          "responseJson": {
+            "errors": [
+              {
+                "message": "unauthenticated"
+              }
+            ]
+          }
+        },
+        "tamperedProbe": {
+          "exchangeId": "jwt-probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "credentialFingerprint": "fp-forged",
+          "requestJson": {
+            "query": "query Catalog { catalog { items { id name } total } }"
+          },
+          "responseJson": {
+            "data": {
+              "catalog": {
+                "items": [
+                  {
+                    "id": "c-1",
+                    "name": "widget"
+                  }
+                ],
+                "total": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
