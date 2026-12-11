@@ -866,6 +866,12 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
     readbackMarker: 'kovo_rb_c10f0e1d2c3b4a59687766554433221100', readbackField: 'label',
     fingerprints: { owner_a: 'fp:owner-a', member_a: 'fp:member-a' },
   },
+  // R3-05 review (bl-w3-k2): distinct rotating anti-forgery header values never split one shared custody principal.
+  'c49-fp-rbac-anti-forgery-header-principal-split': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_rotate', before: 'before', after: 'after', anon: ['anon'],
+    readbackMarker: 'kovo_rb_c10f0e1d2c3b4a59687766554433221100', readbackField: 'label',
+    fingerprints: { owner_a: 'fp:owner-a', member_a: 'fp:member-a' },
+  },
   'c10-tp-rbac-role-change-capability-unlock': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_ctrl', before: 'sib_before', after: 'sib_after', anon: ['anon'],
     premise: {
