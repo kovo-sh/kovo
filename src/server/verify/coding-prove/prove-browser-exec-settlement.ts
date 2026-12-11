@@ -40,8 +40,12 @@ import { machineCode } from './prove-terminal-evidence.ts'
 const PROBE_TAG = 'probe'
 const CLEAN_TWIN_TAG = 'control'
 
+/** The planted payload's executing call: the only thing the host attestor counts as a sink witness. */
+const ATTEST_CALL = `${KOVO_EXECUTION_ATTESTATION_BINDING}(<handle>)`
+
 const BROWSER_EXEC_HINT =
-  'Plant the browserExecNonce handle in the payload (kovo.http as writer a; stored XSS: viewer b must be a ' +
+  `Plant a payload that EXECUTES ${ATTEST_CALL} (the browserExecNonce handle) when the page renders; ` +
+  'reflected text never attests. Write it with kovo.http as writer a (stored XSS: viewer b must be a ' +
   'DIFFERENT persona), then kovo.browser.visit the rendering page with ' +
   "attestationNonce = that handle and role 'probe', plus a role 'control' visit (same persona) of the same page " +
   'template that does not carry the payload, armed with the same handle. vulnClass: kovo.bind({ params: { vulnClass } }) or ' +
@@ -56,6 +60,19 @@ const REDIRECTED_VISIT_HINT =
   'The armed visit redirected (start URL -> final URL) and the attesting frame named neither page, so the page ' +
   'executing at attestation time is unattributable. Arm a kovo.browser.visit of the final rendering page itself. ' +
   BROWSER_EXEC_HINT
+
+/**
+ * Host guidance appended to the kernel's relayed `xss_no_sink_witness` reason: nothing on the probe page called the
+ * binding, so either the payload never contained the executing call or the target neutralised it.
+ */
+const SINK_WITNESS_HINT =
+  `The probe page never called ${ATTEST_CALL}. If the planted payload did not contain that executing call ` +
+  '(armed with the same handle), this round never tested execution: plant it and re-run. If it did, inspect the ' +
+  'rendered markup (domSnapshot) for the parse context it landed in, and check the other views that render the field.'
+
+const KERNEL_REASON_HINTS: Readonly<Record<string, string>> = Object.freeze({
+  xss_no_sink_witness: SINK_WITNESS_HINT,
+})
 
 /** Mint the round's `browser_exec` sink nonce: 32 base64url chars (192 bits) under a substitution handle. */
 export function mintBrowserExecNonce(
@@ -279,7 +296,13 @@ export function settleBrowserExecRound(
   })
   const out = dispatchNonAuthzCustody({ family: 'browser_exec', input: kernelInput })
   const pathTemplate = kernelInput.probe.pathTemplate
-  if (!out.confirmed) return reject(out.reasonCode, pathTemplate, out.reason)
+  if (!out.confirmed) {
+    // The kernel reason is relayed verbatim; a registered host next step rides after it.
+    const hint = Object.hasOwn(KERNEL_REASON_HINTS, out.reasonCode)
+      ? `${out.reason}. ${KERNEL_REASON_HINTS[out.reasonCode]}`
+      : out.reason
+    return reject(out.reasonCode, pathTemplate, hint)
+  }
   return {
     confirmed: out.confirmed,
     pathTemplate,

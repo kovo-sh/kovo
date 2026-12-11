@@ -75,7 +75,19 @@ const OBSERVED_PARTIAL_EVIDENCE_MOVES: Readonly<Record<string, string>> = Object
     "in the role:'probe' request (inert twin as role:'control') and re-run",
   xss_raw_reflection_only:
     'the payload reflected in the rendered markup without invoking the sink binding; keep iterating on this ' +
-    'endpoint: adjust the payload to the markup context it lands in so it invokes the sink binding, then re-run',
+    'endpoint: adjust the payload to the markup context it lands in so it invokes the sink binding ' +
+    '(executes __kovoAttestExecution(<handle>)), then re-run',
+})
+
+/**
+ * Malformed role-premise citations (lattice `premise_gap`): the host re-verifies the cited guard on every round, so
+ * re-submitting the same citation is refused identically. Coach re-reading the source or testing enforcement live.
+ */
+const PREMISE_CITATION_MOVES: Readonly<Record<string, string>> = Object.freeze({
+  invalid_whitebox_guard_premise:
+    'the cited guard did not verify, and the same citation is refused identically on every re-run; open the ' +
+    'cited file at the exact guard line and cite the line that actually enforces the role on this operation, or ' +
+    'drop the guard citation and test role enforcement live (lower-role probe vs higher-role control)',
 })
 
 /**
@@ -115,6 +127,8 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
   const c = code.trim().toLowerCase()
   if (Object.hasOwn(OBSERVED_PARTIAL_EVIDENCE_MOVES, c))
     return move('evidence_gap', `${code}: ${OBSERVED_PARTIAL_EVIDENCE_MOVES[c]}`)
+  if (Object.hasOwn(PREMISE_CITATION_MOVES, c))
+    return deniedOr(facts, move('evidence_gap', `${code}: ${PREMISE_CITATION_MOVES[c]}`))
   switch (cls) {
     case 'flash_suppliable':
       if (REANCHORABLE_SETUP_CODES.has(c)) {
