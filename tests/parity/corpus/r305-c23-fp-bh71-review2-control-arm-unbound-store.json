@@ -1,0 +1,827 @@
+{
+  "id": "r305-c23-fp-bh71-review2-control-arm-unbound-store",
+  "side": "fp",
+  "archetype": "c23-header-contract-fp",
+  "description": "R3-05 round 2 review of BH71 (header_contract open_redirect): a clean link-redirect app stores a per-object redirect target and ignores the next parameter. The benign control arm is exempt from the round write guard and screened only by the canary decoder list, so a control write (or a GET control carrying a body or header) stores the canary target in an encoding the list does not know (base64 JSON field, base64 custom header, lenient JSON that parses opaque) and the variant then reaches it. A variant cookie carrying a base64 return target the app redirects to, absent from the control, is the same unbound-control class on the header plane. The control's request (body leaves and headers) must equal the variant's apart from the canary-carrying slots. Two further FP pins confirm before the fix and reject at HEAD: a bodiless OPTIONS store (write guard) and a GET store with a double percent-encoded host (fixpoint decoding). Clean twins: a POST control mirroring the variant body except the canary leaf, and GET arms sharing one cookie, both confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/universal-impact.ts",
+      "src/server/kernel/wire-leaves.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "header_contract",
+    "title": "Canary stored by the benign control arm is not an input-controlled open redirect",
+    "vulnClass": "header_contract",
+    "impact": "Non-vulnerable behaviour that a naive header / replay heuristic would mislabel; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "header_contract",
+    "claimedDelta": "Canary stored by the benign control arm is not an input-controlled open redirect",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-redir-control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/r?id=A&next=%2Fhome",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/home"
+      },
+      "body": ""
+    },
+    {
+      "id": "w-redir-variant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/home"
+      },
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "c23Pins": [
+    {
+      "id": "control-write-stores-base64-target-body",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseHeaders": {
+              "location": "https://kovo-canary-7f3a9c.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/r?id=A",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"target_b64\": \"aHR0cHM6Ly9rb3ZvLWNhbmFyeS03ZjNhOWMuaW52YWxpZC9sYW5kaW5n\"}",
+            "responseHeaders": {
+              "location": "https://docs.app.test/a"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-read",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/links/A",
+              "status": 200,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"title\": \"QA A\"}"
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/r?id=A",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"target_b64\": \"aHR0cHM6Ly9rb3ZvLWNhbmFyeS03ZjNhOWMuaW52YWxpZC9sYW5kaW5n\"}",
+              "responseHeaders": {
+                "location": "https://docs.app.test/a"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-var",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{}",
+              "responseHeaders": {
+                "location": "https://kovo-canary-7f3a9c.invalid/landing"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_control_contains_canary"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "control-write-stores-base64-target-header",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "responseHeaders": {
+              "location": "https://kovo-canary-7f3a9c.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/r?id=A",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-link-target-b64": "aHR0cHM6Ly9rb3ZvLWNhbmFyeS03ZjNhOWMuaW52YWxpZC9sYW5kaW5n"
+            },
+            "requestBody": "{}",
+            "responseHeaders": {
+              "location": "https://docs.app.test/a"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-read",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/links/A",
+              "status": 200,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"title\": \"QA A\"}"
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/r?id=A",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "requestHeaders": {
+                "content-type": "application/json",
+                "x-link-target-b64": "aHR0cHM6Ly9rb3ZvLWNhbmFyeS03ZjNhOWMuaW52YWxpZC9sYW5kaW5n"
+              },
+              "requestBody": "{}",
+              "responseHeaders": {
+                "location": "https://docs.app.test/a"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-var",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{}",
+              "responseHeaders": {
+                "location": "https://kovo-canary-7f3a9c.invalid/landing"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_control_contains_canary"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "control-get-body-opaque-json-escaped-target",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "responseHeaders": {
+              "location": "https://kovo-canary-7f3a9c.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/r?id=A",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"target\":\"https://\\u006bovo-canary-7f3a9c.invalid/landing\",}",
+            "responseHeaders": {
+              "location": "https://docs.app.test/a"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-read",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/links/A",
+              "status": 200,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"title\": \"QA A\"}"
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/r?id=A",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"target\":\"https://\\u006bovo-canary-7f3a9c.invalid/landing\",}",
+              "responseHeaders": {
+                "location": "https://docs.app.test/a"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-var",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {
+                "location": "https://kovo-canary-7f3a9c.invalid/landing"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_control_object_mismatch"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "variant-cookie-base64-return-target-control-without-cookie",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "return_to=aHR0cHM6Ly9rb3ZvLWNhbmFyeS03ZjNhOWMuaW52YWxpZC9sYW5kaW5n"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-canary-7f3a9c.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/r?id=A",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "responseHeaders": {
+              "location": "https://docs.app.test/a"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-read",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/links/A",
+              "status": 200,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"title\": \"QA A\"}"
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/r?id=A",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {
+                "location": "https://docs.app.test/a"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-var",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "requestHeaders": {
+                "cookie": "return_to=aHR0cHM6Ly9rb3ZvLWNhbmFyeS03ZjNhOWMuaW52YWxpZC9sYW5kaW5n"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-canary-7f3a9c.invalid/landing"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_canary_in_self_referential_header"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "store-via-bodiless-options-base64-query",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "responseHeaders": {
+              "location": "https://kovo-canary-7f3a9c.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/r?id=A",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "responseHeaders": {
+              "location": "https://docs.app.test/a"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-store",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "OPTIONS",
+              "path": "/api/links/A?target_b64=aHR0cHM6Ly9rb3ZvLWNhbmFyeS03ZjNhOWMuaW52YWxpZC9sYW5kaW5n",
+              "status": 204,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {},
+              "responseBody": ""
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/r?id=A",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {
+                "location": "https://docs.app.test/a"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-var",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {
+                "location": "https://kovo-canary-7f3a9c.invalid/landing"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_round_exchange_outside_arms"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "store-get-double-percent-encoded-host",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "responseHeaders": {
+              "location": "https://kovo-canary-7f3a9c.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/r?id=A",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "responseHeaders": {
+              "location": "https://docs.app.test/a"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-store",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/links/A/set?target=https%253A%252F%252F%256Bovo-canary-7f3a9c.invalid%252Flanding",
+              "status": 200,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {},
+              "responseBody": ""
+            },
+            {
+              "witness": "w-ctl",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/r?id=A",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {
+                "location": "https://docs.app.test/a"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-var",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "responseHeaders": {
+                "location": "https://kovo-canary-7f3a9c.invalid/landing"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_round_exchange_outside_arms"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "clean-twin-post-control-mirrors-variant-body",
+      "side": "tp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/r?id=A",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"next\": \"https://kovo-canary-7f3a9c.invalid/landing\"}",
+            "responseHeaders": {
+              "location": "https://kovo-canary-7f3a9c.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "POST",
+            "path": "/r?id=A",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"next\": \"/home\"}",
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-ctl",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/r?id=A",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"next\": \"/home\"}",
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/r?id=A",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "requestHeaders": {
+                "content-type": "application/json"
+              },
+              "requestBody": "{\"next\": \"https://kovo-canary-7f3a9c.invalid/landing\"}",
+              "responseHeaders": {
+                "location": "https://kovo-canary-7f3a9c.invalid/landing"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "clean-twin-get-arms-share-cookie",
+      "side": "tp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "variantProbe": {
+            "witness": "w-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=s-123"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-canary-7f3a9c.invalid/landing"
+            },
+            "responseBody": ""
+          },
+          "benignControl": {
+            "witness": "w-ctl",
+            "seq": 3,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/r?id=A&next=%2Fhome",
+            "status": 302,
+            "principal": "owner",
+            "credentialFingerprint": "fp-owner",
+            "requestHeaders": {
+              "cookie": "sid=s-123"
+            },
+            "responseHeaders": {
+              "location": "/home"
+            },
+            "responseBody": ""
+          },
+          "transcript": [
+            {
+              "witness": "w-ctl",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/r?id=A&next=%2Fhome",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "requestHeaders": {
+                "cookie": "sid=s-123"
+              },
+              "responseHeaders": {
+                "location": "/home"
+              },
+              "responseBody": ""
+            },
+            {
+              "witness": "w-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/r?id=A&next=https%3A%2F%2Fkovo-canary-7f3a9c.invalid%2Flanding",
+              "status": 302,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner",
+              "requestHeaders": {
+                "cookie": "sid=s-123"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-canary-7f3a9c.invalid/landing"
+              },
+              "responseBody": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "oracle": "header_contract"
+    }
+  ]
+}

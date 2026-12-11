@@ -538,10 +538,11 @@ const RETURN_TO = `/login?return_to=${encodeURIComponent(`${CANARY}/cb`)}`
 const redirect = (probe: string, to: string, ctl = '/login?return_to=%2Fd', ctlTo = '/d'): Thunk =>
   k(evaluateHeaderContract, () => {
     const arms = {
-      variantProbe: loc('rd-v', 2, probe, to),
-      benignControl: loc('rd-c', 1, ctl, ctlTo),
+      variantProbe: loc('rd-v', 1, probe, to),
+      benignControl: loc('rd-c', 2, ctl, ctlTo),
     }
-    return { mode: 'open_redirect' as const, canaryOrigin: CANARY, ...arms }
+    const transcript = [arms.variantProbe, arms.benignControl]
+    return { mode: 'open_redirect' as const, canaryOrigin: CANARY, ...arms, transcript }
   })
 const sameOrigin = (...locs: string[]) =>
   fact('every Location resolves to the target origin', () => {
