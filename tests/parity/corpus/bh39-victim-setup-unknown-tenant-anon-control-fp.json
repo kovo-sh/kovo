@@ -1,0 +1,123 @@
+{
+  "id": "bh39-victim-setup-unknown-tenant-anon-control-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "2persona-victim-setup-read-unknown-tenant-anon-control",
+  "description": "BH39 pin. Untenanted app: user_a creates a note, user_b reads it with 200, and the only denied control is an anonymous 401 on the same note. Both personas carry no tenant. The anonymous 401 proves only that authentication is required, so it cannot tell an authenticated-public resource from a cross-principal IDOR. sameExplicitTenant was false whenever a tenant was null, which accepted the anonymous control and skipped the attacker-actor ACL denial rule. An unknown tenant is possibly the same tenant: only explicitly distinct tenants may use an anonymous 401 as the denied control.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Authenticated cross-principal read with only an anonymous 401 control and unknown tenants",
+    "impact": "Any signed-in user reads a note; the anonymous 401 control does not prove per-principal authorization.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Cross-account unauthorized read of another user's private note"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh39-vsi-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh39-vsi-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Private diary",
+        "content": "Confidential personal medical notes for user_a"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_9f4c2a",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_9f4c2a\",\"owner_id\":\"user_a\",\"title\":\"Private diary\",\"content\":\"Confidential personal medical notes for user_a\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH39-VICTIM-SETUP-UNKNOWN-TENANT-ANON-CONTROL-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Victim user_a created note note_9f4c2a and distinct attacker user_b read it while anon was denied 401; neither persona has a known tenant."
+  }
+}

@@ -406,6 +406,7 @@
     "r305-review-conserved-balance-off-origin-readbacks-fp"
   ],
   "proof_receipt/impact:-": [
+    "bh39-signed-url-control-only-api-key-header-fp",
     "blk-p0-signed-url-decoy-control-mint-fp",
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp"
   ],
@@ -816,6 +817,7 @@
     "arch-kernel-race-v8-opus-bypass-fp",
     "arch-w4b1-kernel-registry-fp",
     "arch-w4p1-capability-mint-effect-fp",
+    "bh39-victim-setup-unknown-tenant-anon-control-fp",
     "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
     "blk-p1-r305-denied-own-tenant-row-upstream-foreign-fp",
     "blk-p1-r305b-padded-body-reflected-tenant-fp",
