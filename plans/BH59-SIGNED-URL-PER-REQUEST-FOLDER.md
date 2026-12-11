@@ -1,0 +1,36 @@
+# BH59 bug hunt: signed-URL key_traversal derives per-request folders structurally (audit ID ledger)
+
+- Date: 2026-12-11
+- Scope: `src/server/kernel/support/signed-url-parse.ts` (`extractBucketAndKey`, `ParsedSignedCloudUrl`) and
+  `src/server/kernel/support/signed-url-traversal.ts` (`scanKeyTraversalEscapes`). This is a confirmation-kernel change,
+  so the R3-05 review lane applies.
+- Framing: defensive verification-kernel QA. Bug-hunt 58863afe6, fingerprint
+  `src/server/kernel/support/signed-url-parse.ts:extractBucketAndKey:lossy-normalizer-fail-open`.
+
+## Audit IDs
+
+| ID                                 | Surface                                                       | Defect (false positive)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Guard                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BH59-SIGNED-URL-PER-REQUEST-FOLDER | `extractBucketAndKey` normalizer -> `scanKeyTraversalEscapes` | Parent segments were normalized through an id-shape table (`DYNAMIC_PATH_SEG_RE`: UUID, 16+ hex, 6+ digits, 24+ chars). A fresh per-request random folder outside that table (a default 21-char nanoid) stayed literal. So a safe presign endpoint that writes to `uploads/<random id>/<sanitized name>` re-minted under a new folder for the probe, and `inPrefix` saw a parent_prefix_escape. `verifySignedUrlMintPair` calls the evaluator with no ablation arm, and its `any_component` re-check is satisfied by the separator, so key_traversal confirmed. The same table also hid real escapes. A probe that named a sibling UUID folder was normalized into the control prefix. A benign ablation arm under its own random folder was read as escaped. | The id-shape table and `normalizedParentDir` are deleted. `underControlPrefix` matches the control's parent segments in place against the candidate URL (same host and bucket, at least as deep). A segment that differs counts as the same folder only when neither request names it: the control request does not carry the control segment and the candidate's own request (probe or ablation) does not carry its segment, checked against the raw and decoded carrier. That segment was minted by the server per request. Any segment the input names stays literal, so a steered move into a sibling folder or id is still an escape. A malformed carrier names every segment (fail closed). Ablation URLs are checked against the ablation request carrier. |
+
+## Pins
+
+- Rejecting FP corpus pin (proofReceipt path, `verifySignedUrlMintPair`):
+  `tests/parity/corpus/bh59-signed-url-per-request-folder-fp.json`. It confirms on main and rejects after the fix.
+  Clean twin: `bh59-signed-url-per-request-folder-escape-twin-tp.json`, an escape from the per-request folder to the
+  bucket root.
+- Unit pins with clean twins: `tests/signed-url-key-traversal-per-request-folder.test.ts`.
+  - FP: the stripped filename re-minted under a new folder, the kept separator under a new folder, and the same with
+    an in-prefix ablation arm under its own folder.
+  - TP: bucket root, out of the per-request folder into `uploads/`, a key outside `uploads/`, a sibling folder named
+    by the input, and an escape with an ablation arm under its own folder. The last one was rejected on main as
+    `signed_url_ablation_escaped`.
+  - TP: a sibling UUID folder named by the probe input. On main the id-shape table masked this escape.
+
+## Notes
+
+- A random segment that happens to appear as a substring of the request is kept literal. This is the same verdict as
+  before the fix, not a new false positive.
+- Residual: a server that derives the folder from the filename itself (`uploads/<sanitized name>/…`) puts a segment
+  the probe names into the key, so it stays literal and can still look like an escape. Telling that apart needs a
+  second benign mint with the same name, which the current `key_traversal` input does not carry.
