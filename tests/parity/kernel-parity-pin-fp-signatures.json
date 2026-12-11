@@ -867,6 +867,7 @@
     "c26-fp-link-role-no-controls",
     "c26-fp-link-role-sent-by-owner",
     "c26-fp-member-map-grantee-default-strip",
+    "c26-fp-nested-permission-tail-default-grant-to-prober",
     "c26-fp-org-audience-broader-than-tenant",
     "c26-fp-partner-role-default-grant-to-prober",
     "c26-fp-public-visibility-cross-tenant",
