@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import type { KernelReviewEvalResult } from '../check-kernel-review.ts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 
 const SCRIPTS_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -41,8 +42,8 @@ type ReviewJson = {
   readonly formatEquivalentFiles: readonly string[]
   /** Kernel paths the checker adjudicated emit-equivalent (type-only: emitted JS token-identical; review skipped). */
   readonly typeOnlyEquivalentFiles: readonly string[]
-  /** Kernel paths whose only change the checker adjudicated as dead-export deletion (review skipped). */
-  readonly deadExportDeletions: readonly string[]
+  /** Kernel files whose only change the checker adjudicated as dead-export deletion (review skipped). */
+  readonly deadExportDeletions: NonNullable<KernelReviewEvalResult['deadExportDeletions']>
   readonly violations: readonly string[]
 }
 export type TrainKernelReview = { readonly ok: boolean; readonly note: string }
@@ -55,12 +56,20 @@ function parseReview(stdout: string): ReviewJson | null {
     const v = JSON.parse(stdout) as Partial<ReviewJson>
     if (typeof v.ok !== 'boolean') return null
     const list = (x: unknown) => (Array.isArray(x) ? x.map(String) : [])
+    // The checker emits `{ file, exports }` objects; a malformed entry is dropped so its path stays uncovered
+    // (fail closed) instead of collapsing to '[object Object]'.
+    const deletions = (x: unknown) =>
+      (Array.isArray(x) ? x : []).flatMap(d => {
+        const { file, exports } = (d ?? {}) as { file?: unknown; exports?: unknown }
+        if (typeof file !== 'string' || !Array.isArray(exports)) return []
+        return [{ file, exports: exports.map(String) }]
+      })
     return {
       ok: v.ok,
       kernelFilesTouched: list(v.kernelFilesTouched),
       formatEquivalentFiles: list(v.formatEquivalentFiles),
       typeOnlyEquivalentFiles: list(v.typeOnlyEquivalentFiles),
-      deadExportDeletions: list(v.deadExportDeletions),
+      deadExportDeletions: deletions(v.deadExportDeletions),
       violations: list(v.violations),
     }
   } catch {
@@ -121,7 +130,7 @@ export function trainKernelReview(opts: {
       ...r.kernelFilesTouched,
       ...r.formatEquivalentFiles,
       ...r.typeOnlyEquivalentFiles,
-      ...r.deadExportDeletions,
+      ...r.deadExportDeletions.map(d => d.file),
     ])
     return opts.special.filter(p => !covered.has(p))
   }
