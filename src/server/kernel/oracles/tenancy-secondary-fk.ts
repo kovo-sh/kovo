@@ -33,6 +33,7 @@ import {
   sameConcreteTarget,
 } from './tenancy-visibility.ts'
 import { isStaleGenerationEvidence, mutationMayHaveCommitted } from './tenancy-window-soundness.ts'
+import { extractServerMintedLocationId } from './tenancy-location-id.ts'
 
 type Rec = Record<string, unknown>
 const isSc = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number'
@@ -570,6 +571,16 @@ function victimParentContainsCanary(n: unknown, vid: string, canary: string, d =
 }
 
 /** Fail-closed verifier for cross-tenant secondary-FK write (`org-b` creates own row attached to `org-a`'s parent FK). */
+/**
+ * C54 M3: an empty / non-JSON `201 Created` probe whose single same-origin `Location` names a fresh server-minted child
+ * (`extractServerMintedLocationId`: never reflected by the probe request, first appearance in the transcript). It only
+ * stands in for a substantive probe body as the commit signal; the afterRead must still bind the attach.
+ */
+const isLocationNamedCreate = (f: FactExchange, prior: readonly FactExchange[]): boolean =>
+  isHttp2xx(f.status) && // with exchangeNamesCreatedLocation: exactly `201`
+  (f.responseJson === undefined || f.responseJson === null) &&
+  extractServerMintedLocationId(f, prior) !== null
+
 export function evaluateSecondaryFkWrite(
   input: TenancyCanaryInput,
   probeFact0: FactExchange,
@@ -836,7 +847,7 @@ export function evaluateSecondaryFkWrite(
     !isHttp2xx(probeFact.status) ||
     probeFact.semanticOutcome !== 'ok' ||
     probeFact.hasTypedDenialError ||
-    !isSubstantiveSuccess(probeFact)
+    !(isSubstantiveSuccess(probeFact) || isLocationNamedCreate(probeFact, graph.exchanges))
   ) {
     return fail('probe_not_ok_or_empty_data', `probe "${probeFact.semanticOutcome}"`, ev)
   }

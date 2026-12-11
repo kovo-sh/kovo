@@ -622,6 +622,12 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     anchor: 'victim_teams', attackerBaseline: 'attacker_teams', before: 'before_tasks', after: 'after_tasks', anon: ['anon'],
     seq: { victim_teams: 1, attacker_teams: 2, before_tasks: 3, prb: 4, after_tasks: 5, anon: 6 },
   },
+  // C54 K2b: empty-body 201 + Location attacker create; the afterRead re-homes the task (persistence still required).
+  'c54-tenancy-location-201-slug-no-canary-fp': {
+    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: 'team_a_5d8c1e7b',
+    anchor: 'victim_teams', attackerBaseline: 'attacker_teams', before: 'before_tasks', after: 'after_tasks', anon: ['anon'],
+    seq: { victim_teams: 1, attacker_teams: 2, before_tasks: 3, prb: 4, after_tasks: 5, anon: 6 },
+  },
   'v10-w7-secfk-victim-in-attacker-baseline-fp': {
     mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: 'team_shared_9f3c2a1b',
     anchor: 'victim_teams', attackerBaseline: 'attacker_teams', before: 'before_tasks', after: 'after_tasks', anon: ['anon'],
