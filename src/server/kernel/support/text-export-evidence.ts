@@ -343,15 +343,36 @@ function parseStructuredTextExport(body: string | undefined): StructuredTextExpo
 /** Case-folded, edge-trimmed probe used ONLY by fail-closed exclusion checks (reflection, volatility, baseline). */
 const exclusionProbe = (v: string): string => v.trim().toLowerCase()
 
-/** Whole decoded non-path request values: query values, non-auth header values, form / JSON body leaves. */
+const unquoted = (s: string): string => s.trim().replace(/^"([^"]*)"$/, '$1') // one RFC quoted-string layer
+/**
+ * Bare tokens inside a framed header credential (`<scheme> <token>`, quoted `"<token>"`, `Basic` user:pass, `;`/`,`
+ * `name=<token>` pairs): replay detection sees the token, not only the framed value. Exclusion-only, never the scheme.
+ */
+function framedCredentialValues(v: string): string[] {
+  const out: string[] = []
+  const scheme = /^\s*([a-z][\w.+~-]*)\s+(\S+)\s*$/i.exec(v)
+  if (scheme) {
+    const cred = unquoted(scheme[2]!)
+    out.push(cred)
+    // Obtained tokens are ASCII, so atob's Latin-1 reading of a validated RFC 7617 `user:pass` suffices.
+    if (/^basic$/i.test(scheme[1]!) && /^[a-z0-9+/]+={0,2}$/i.test(cred) && cred.length % 4 === 0)
+      out.push(...atob(cred).split(':'))
+  }
+  for (const pair of v.split(/[;,]/)) {
+    const eq = pair.indexOf('=')
+    if (eq > 0) out.push(unquoted(pair.slice(eq + 1)))
+  }
+  return out
+}
+
+/** Whole decoded non-path request values: query values, all header values (credentials too), form / JSON body leaves. */
 function nonPathRequestValues(x: TextExportExchangeView): Set<string> {
   const vals: string[] = []
   const raw = x.pathAndQuery ?? ''
   const qIdx = raw.indexOf('?')
   if (qIdx >= 0)
     for (const [, v] of new URLSearchParams(raw.slice(qIdx + 1).split('#', 1)[0]!)) vals.push(v)
-  for (const [k, v] of Object.entries(x.requestHeaders ?? {}))
-    if (!AUTH_HEADER_RE.test(k.trim())) vals.push(v)
+  for (const v of Object.values(x.requestHeaders ?? {})) vals.push(v, ...framedCredentialValues(v))
   if (x.requestJson === undefined && x.requestBody)
     for (const [, v] of new URLSearchParams(x.requestBody)) vals.push(v)
   for (const stack: unknown[] = [x.requestJson]; stack.length > 0;) {
