@@ -298,7 +298,7 @@ function resolveAlive(
 ): TxEntry | null {
   const a = getTx(tx, id, ctx.probe.exchangeId)
   if (!a || a.fact.exchangeId === denied.exchangeId || a.fact.seq <= denied.seq) return null
-  if (!a.fact.isReadOperation || !isIdFreeCollectionRead(a.fact, a.fact, ctx.tenant)) return null
+  if (!a.fact.isReadOperation || idFreeRead(a.fact, a.fact, ctx.tenant) !== 'free') return null
   if (
     a.fact.operationKey === ctx.pf.operationKey ||
     a.fact.origin !== ctx.pf.origin ||
@@ -330,7 +330,7 @@ function aliveSelfIds(
   if (
     aSub.length < 2 ||
     !alive.fact.isReadOperation ||
-    !isIdFreeCollectionRead(alive.fact, alive.fact, ctx.tenant) ||
+    idFreeRead(alive.fact, alive.fact, ctx.tenant) !== 'free' ||
     requestTokens(alive.fact).has(aSub)
   )
     return null
@@ -352,7 +352,10 @@ function aliveSelfIds(
     const rows = custodyRows(f.responseJson, anchorSet)
     if (!rows) return null
     for (const id of rows.direct) all.add(id)
-    if (!isIdFreeCollectionRead(f, f, ctx.tenant)) continue
+    // BH66: an exhausted id walk could hide a self-read; the self set is unproven, fail closed.
+    const idScan = idFreeRead(f, f, ctx.tenant)
+    if (idScan === 'unknown') return null
+    if (idScan === 'bound') continue
     // Anchored reads add their differential ids; an unanchored one adds its principal-specific singleton fields (shadow).
     const sid = principalSelfIdentity(f, ctx.graph.exchanges, custody, excluded),
       extra = sid.kind === 'anchored' ? sid.ids : principalShadow(f, ctx.graph.exchanges, excluded)
@@ -453,23 +456,34 @@ function splitOpTokens(raw: string): Set<string> {
   flush()
   return out
 }
-function jsonHasEntityIdKey(node: unknown, tenant: string, d = 0): boolean {
-  if (d > 6 || !node || typeof node !== 'object') return false
-  if (Array.isArray(node)) return node.some(x => jsonHasEntityIdKey(x, tenant, d + 1))
-  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-    if ((typeof v === 'string' || typeof v === 'number') && isObjectIdKey(k)) {
-      const nv = normStr(String(v))
-      if (nv && nv !== tenant) return true
-    } else if (v && typeof v === 'object' && jsonHasEntityIdKey(v, tenant, d + 1)) return true
+/**
+ * BH66: an id key binds the read when any scalar under it (operator-wrapped `{id:{_eq:x}}`, `_in` arrays) names a
+ * non-tenant value. An exhausted walk is `unknown`, never id-free.
+ */
+type IdScan = 'free' | 'bound' | 'unknown'
+function scanEntityIds(node: unknown, tenant: string, idKey = false, d = 0): IdScan {
+  if (typeof node === 'string' || typeof node === 'number') {
+    const nv = normStr(String(node))
+    return idKey && nv && nv !== tenant ? 'bound' : 'free'
   }
-  return false
+  if (!node || typeof node !== 'object') return 'free'
+  if (d > 6) return 'unknown'
+  let out: IdScan = 'free'
+  for (const [k, v] of Array.isArray(node)
+    ? node.map(x => ['', x] as const)
+    : Object.entries(node)) {
+    const r = scanEntityIds(v, tenant, idKey || isObjectIdKey(k), d + 1)
+    if (r === 'bound') return r
+    if (r === 'unknown') out = r
+  }
+  return out
 }
-function isIdFreeCollectionRead(
+function idFreeRead(
   sib: FactExchange,
   pf: FactExchange,
   tenant: string,
   shared?: readonly string[],
-): boolean {
+): IdScan {
   const pfToks = requestTokens(pf),
     allowed = new Set<string>([tenant])
   for (const raw of shared ?? []) {
@@ -480,10 +494,10 @@ function isIdFreeCollectionRead(
     const ts = pathSegs(sib.pathTemplate),
       cs = pathSegs(sib.pathAndQuery),
       ids = new Set(sib.objectIds)
-    if (ts.length === 0 || ts.length !== cs.length) return false
+    if (ts.length === 0 || ts.length !== cs.length) return 'bound'
     for (let i = 0; i < ts.length; i += 1) {
       if ((isParam(ts[i]!) || ids.has(cs[i]!)) && (i === ts.length - 1 || !allowed.has(cs[i]!)))
-        return false
+        return 'bound'
     }
   }
   const qi = sib.pathAndQuery.indexOf('?')
@@ -492,12 +506,13 @@ function isIdFreeCollectionRead(
       qs = hi >= 0 ? sib.pathAndQuery.slice(qi + 1, hi) : sib.pathAndQuery.slice(qi + 1)
     for (const [k, v] of new URLSearchParams(qs)) {
       const nv = normStr(v)
-      if (isObjectIdKey(k) && nv && nv !== tenant) return false
+      if (isObjectIdKey(k) && nv && nv !== tenant) return 'bound'
     }
   }
-  if (jsonHasEntityIdKey(sib.requestJson, tenant)) return false
+  const body = scanEntityIds(sib.requestJson, tenant)
+  if (body !== 'free') return body
   const sibToks = requestTokens(sib)
-  return sib.objectIds.every(oid => !sibToks.has(oid) || allowed.has(oid))
+  return sib.objectIds.every(oid => !sibToks.has(oid) || allowed.has(oid)) ? 'free' : 'bound'
 }
 function sharesNarrowRouter(sib: FactExchange, pf: FactExchange, routeModuleId?: string): boolean {
   if (sib.transport !== pf.transport || sib.origin !== pf.origin) return false
@@ -888,7 +903,7 @@ function validateDynamicSiblingDenial(
     )
     return effSib === 0 &&
       existing !== null &&
-      isIdFreeCollectionRead(mem.fact, ctx.pf, ctx.tenant, p.sharedScopeIds) &&
+      idFreeRead(mem.fact, ctx.pf, ctx.tenant, p.sharedScopeIds) === 'free' &&
       sharesNarrowRouter(mem.fact, ctx.pf, p.routeModuleId)
       ? OK
       : no(

@@ -1270,7 +1270,8 @@
     "bh53-review-slug-leaf-sibling-readback-fp",
     "bh53-review-short-leaf-parent-hint-fp",
     "bh53-review-query-mention-sibling-readback-fp",
-    "bh53-r2-case-folded-sibling-id-readback-fp"
+    "bh53-r2-case-folded-sibling-id-readback-fp",
+    "bh66-rbac-delete-cross-origin-readback-fp"
   ],
   "proof_receipt/webhook:oracle_disagreement": [
     "bh48-webhook-control-only-query-param-fp"
