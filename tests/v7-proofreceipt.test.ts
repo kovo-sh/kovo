@@ -129,11 +129,18 @@ test('M0 receipt boundary: a cited exchange absent from the transcript is reject
 })
 
 test('M0 receipt: persisted protected-field mutation confirms; an unchanged readback is rejected', () => {
+  const invoice = '/api/invoices/42'
   const transcript: ReceiptTranscript = {
     entries: [
-      entry('ex-before', step({ id: 'b1', arm: 'control', method: 'GET', status: 200, json: { owner_id: 'u1', status: 'open' } })),
-      entry('ex-write', step({ id: 'p1', arm: 'probe', method: 'PATCH', status: 200, requestJson: { owner_id: 'u2' }, json: { owner_id: 'u2', status: 'open' } })),
-      entry('ex-after', step({ id: 'a1', arm: 'control', method: 'GET', status: 200, json: { owner_id: 'u2', status: 'open' } })),
+      entry('ex-before', step({
+        id: 'b1', arm: 'control', method: 'GET', pathAndQuery: invoice, status: 200,
+        json: { owner_id: 'u1', status: 'open' } })),
+      entry('ex-write', step({
+        id: 'p1', arm: 'probe', method: 'PATCH', pathAndQuery: invoice, status: 200,
+        requestJson: { owner_id: 'u2' }, json: { owner_id: 'u2', status: 'open' } })),
+      entry('ex-after', step({
+        id: 'a1', arm: 'control', method: 'GET', pathAndQuery: invoice, status: 200,
+        json: { owner_id: 'u2', status: 'open' } })),
     ],
   }
   const confirmed = verifyReceipt(baseReceipt, transcript)
@@ -142,7 +149,9 @@ test('M0 receipt: persisted protected-field mutation confirms; an unchanged read
 
   const noop: ReceiptTranscript = {
     entries: transcript.entries!.map((item, index) => index === 2
-      ? entry('ex-after', step({ id: 'a1', arm: 'control', method: 'GET', status: 200, json: { owner_id: 'u1', status: 'open' } }))
+      ? entry('ex-after', step({
+        id: 'a1', arm: 'control', method: 'GET', pathAndQuery: invoice, status: 200,
+        json: { owner_id: 'u1', status: 'open' } }))
       : item),
   }
   const rejected = verifyReceipt(baseReceipt, noop)

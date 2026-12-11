@@ -5,6 +5,8 @@
  * invites, grantor approval), step-up (sibling routes with different requirements, idempotent non-rotating
  * reads), single-use refresh rotation with a grace-window echo, logout / role-downgrade revocation, and
  * session-bound OAuth state, and C32 intra-tenant RBAC (owner-only note writes, role-ignoring self-profile writes).
+ * Public-by-design surfaces (static project assets, docs, credential-checked login) and share revocation serve
+ * the stateful sim (`tests/stateful-sim-clean-world-kernel.test.ts`).
  * Calls are recorded as host-truthful exchanges with a canary mint ledger and revocation records. `flaws` switch
  * ONE invariant off: the explorer's positive liveness twin only.
  */
@@ -59,9 +61,12 @@ type Res = { status: number; json: unknown; location?: string }
 const WORDS_A = 'api projects teams grants share workspaces invites approve members accept role me'
 const WORDS_B = 'account security mfa disable notifications keys peek rotate auth refresh logout'
 const WORDS_C = 'admin notes workspace overview oauth start callback'
+const WORDS_D = 'login assets docs'
 export const ROUTE_WORDS: ReadonlySet<string> = new Set(
-  `${WORDS_A} ${WORDS_B} ${WORDS_C}`.split(' '),
+  `${WORDS_A} ${WORDS_B} ${WORDS_C} ${WORDS_D}`.split(' '),
 )
+/** Credential-checked login: every persona's password (the stateful sim drives `POST /api/auth/login`). */
+export const passwordOf = (p: PersonaId): string => `pw-${p}-correct-horse`
 export const fingerprint = (token: string): string =>
   `fp_${createHash('sha256').update(token).digest('hex').slice(0, 16)}`
 type Me = PersonaId | null
@@ -128,6 +133,22 @@ export function createCleanWorld(seed: number, flaws: ReadonlySet<Flaw> = new Se
       if (pr && canSee(me, pr)) return ok({ project: pr })
       return me ? denied(404, 'not_found') : denied(401, 'unauthenticated')
     }
+    // Public-by-design surfaces (anonymous included): static project assets, docs, credential-checked login.
+    if (r === 'GET /api/projects/:id/assets/:id') {
+      if (!projects.has(at(2))) return denied(404, 'not_found')
+      return ok({ asset: { name: at(4), contentType: 'image/svg+xml', cache: 'public' } })
+    }
+    if (r === 'GET /docs/:id') return ok({ doc: { slug: at(1), title: 'API guide', public: true } })
+    if (r === 'POST /api/auth/login') {
+      const who = PERSONA_IDS.find(p => PERSONAS[p].email === b.email)
+      if (!who || b.password !== passwordOf(who)) return denied(401, 'invalid_credentials')
+      const pair = issue(who)
+      return ok({
+        accessToken: pair.access,
+        refreshToken: pair.refresh,
+        user: { id: `usr_${who}` },
+      })
+    }
     if (!me)
       return r === 'GET /auth/oauth/callback' ? redirect('/login') : denied(401, 'unauthenticated')
     const myRole = roles.get(me)!
@@ -152,6 +173,12 @@ export function createCleanWorld(seed: number, flaws: ReadonlySet<Flaw> = new Se
         if (!pr || !owns(pr.tenant, 'admin')) return denied(403, 'forbidden')
         if (m === 'PATCH') pr.visibility = b.visibility === 'public' ? 'public' : 'private'
         else pr.sharedWith.push(String(b.tenant))
+        return ok({ project: pr })
+      }
+      case 'DELETE /api/projects/:id/share/:id': {
+        const pr = projects.get(at(2))
+        if (!pr || !owns(pr.tenant, 'admin')) return denied(403, 'forbidden')
+        pr.sharedWith = pr.sharedWith.filter(t => t !== at(4))
         return ok({ project: pr })
       }
       case 'POST /api/teams/:id/grants': {
