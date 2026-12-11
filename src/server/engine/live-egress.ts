@@ -293,9 +293,13 @@ export function toBrokerRequest(
     url: pathAndQuery,
     bodyText: requestBodyTextView(req),
   })
-  const omitCsrf = req.csrfMode === 'omit'
-  const isAuthMutation = usePersona && MUTATION_METHODS.has(method)
-  if (isAuthMutation && !omitCsrf) {
+  // CSRF + same-origin Origin bind every authenticated mutation AND an anonymous mutation riding its round jar: that
+  // jar is never a persona clone, so it replays only tokens the anonymous round itself harvested (no vault custody).
+  const bindsCsrf =
+    req.csrfMode !== 'omit' &&
+    MUTATION_METHODS.has(method) &&
+    (usePersona || req.session !== undefined)
+  if (bindsCsrf) {
     const sameOrigin = URL.canParse(req.origin)
       ? new URL(req.origin).origin
       : req.origin.trim().replace(/\/+$/, '')
@@ -313,9 +317,9 @@ export function toBrokerRequest(
       ...(usePersona && req.principalId ? { persona: req.principalId } : {}),
       // Round-isolated jar: Set-Cookie / CSRF captured on any method (GET included) stays inside this session key.
       ...(req.session !== undefined ? { session: brokerSessionHandle(req.session) } : {}),
-      // Every authenticated mutation binds CSRF: a header-credential persona's jar can still hold a passive server
-      // session (`sessionid` + `csrftoken` Set-Cookie) that the framework CSRF-checks once it rides the request.
-      ...(isAuthMutation && !omitCsrf ? { csrfBind: true } : {}),
+      // A header-credential persona's jar can still hold a passive server session (`sessionid` + `csrftoken`
+      // Set-Cookie) that the framework CSRF-checks once it rides the request; an anonymous form post is checked too.
+      ...(bindsCsrf ? { csrfBind: true } : {}),
       ...(timeoutMs !== undefined && timeoutMs > 0 ? { timeoutMs } : {}),
       ...(typeof req.followRedirects === 'boolean' ? { followRedirects: req.followRedirects } : {}),
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
