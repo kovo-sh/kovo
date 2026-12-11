@@ -21,7 +21,7 @@ import { attributeCanaryMints, proveOperationKeyOf } from './prove-tenant-choreo
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { ProveHttpTransportError, transportReasonCodeOf } from './prove-transport-error.ts'
+import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   extractHandles,
@@ -187,8 +187,7 @@ export async function dispatchExchange(
       ),
     )
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    throw new ProveHttpTransportError(msg, transportReasonCodeOf(err))
+    throw proveSendFailureOf(err, 'http')
   }
 
   // 204 / HEAD / header-less transports: never let an absent body or header map crash the round.
@@ -437,8 +436,7 @@ export async function runProveWebsocket(
     res = await wsSend(req.persona ?? null, req, quiesce)
   } catch (err) {
     // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
-    const msg = err instanceof Error ? err.message : String(err)
-    throw new ProveHttpTransportError(`kovo.ws: ${msg}`, `ws_${transportReasonCodeOf(err)}`)
+    throw proveSendFailureOf(err, 'ws')
   }
   const recorded = recordWebsocketExchange(core, state, persona, input, req, res, usedHandles)
   wsInputsOf(state).set(recorded.exchangeId, { ...input, persona })

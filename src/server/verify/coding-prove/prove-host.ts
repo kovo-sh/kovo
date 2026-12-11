@@ -31,7 +31,11 @@ import {
   type RejectedRoundRecord,
 } from './prove-rejection-diagnostics.ts'
 import { proveRejectionDetailOf } from './prove-rejection-detail.ts'
-import { ProveHttpTransportError, settlementTransportRejection } from './prove-transport-error.ts'
+import {
+  ProveHttpTransportError,
+  retryAfterNoteOf,
+  settlementTransportRejection,
+} from './prove-transport-error.ts'
 import {
   compileProveScript,
   lineSuffixOf,
@@ -274,7 +278,7 @@ export class CodingProveHost {
           failedStage: 'http_error',
           reasonCode: err.reasonCode,
           errorClass: 'http_error',
-          hint: `${err.reasonCode}: ${msg}`,
+          hint: `${err.reasonCode}: ${msg}${retryAfterNoteOf(err)}`,
           errorLine: scriptLineOf(err, filename),
         }
       }

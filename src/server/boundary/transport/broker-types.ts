@@ -30,7 +30,6 @@ import {
 } from '../../run-safety-budgets.ts'
 import {
   type AggregateBucketKind,
-  TARGET_LOAD_POLICY_DEFAULTS,
   type TargetClass,
   type TargetLoadStatusClass,
 } from '../../target-load-policy.ts'
@@ -42,6 +41,7 @@ import type {
 } from './request-admission.ts'
 import type { EgressDenyCode } from '../egress/gateway-types.ts'
 import type { OriginBudgetEventKind } from './origin-budget-breaker.ts'
+import type { DeclaredQuotaPolicy } from './rate-limit-headers.ts'
 import type { BrokerRejection } from '../../core/fx/index.ts'
 
 export interface PublicObservation extends PreparedObservation {
@@ -448,9 +448,10 @@ export class BrokerThrottled extends BrokerCircuitOpen {
   readonly code = 'BROKER_THROTTLED'
   readonly retryAfterMs: number
   constructor(origin: string, retryAfterMs: number, detail: string) {
-    super(origin, `rate-limited, deferred ${Math.ceil(retryAfterMs / 1000)}s (${detail}).`)
+    const waitMs = Number.isFinite(retryAfterMs) ? Math.max(0, Math.ceil(retryAfterMs)) : 0
+    super(origin, `rate-limited, deferred ${Math.ceil(waitMs / 1000)}s (${detail}).`)
     this.message = `Rate-limit admission deferral for ${origin}: ${this.reason}`
-    this.retryAfterMs = retryAfterMs
+    this.retryAfterMs = waitMs
   }
 }
 
@@ -547,24 +548,6 @@ export function routeTemplateForPath(pathname: string): string {
     return seg.toLowerCase()
   })
   return templated.join('/') || '/'
-}
-
-export function parseRetryAfterSeconds(
-  headers: IncomingHttpHeaders | undefined,
-  nowMs: number = Date.now(),
-): number | undefined {
-  const raw = headers?.['retry-after']
-  const value = Array.isArray(raw) ? raw[0] : raw
-  if (!value) return undefined
-  const trimmed = value.trim()
-  if (!trimmed) return undefined
-  const maxSec = TARGET_LOAD_POLICY_DEFAULTS.maxRetryAfterSeconds
-  const asNumber = Number(trimmed)
-  if (Number.isFinite(asNumber) && asNumber >= 0) return Math.min(asNumber, maxSec)
-  const asDate = Date.parse(trimmed)
-  if (Number.isFinite(asDate))
-    return Math.min(Math.max(0, Math.ceil((asDate - nowMs) / 1000)), maxSec)
-  return undefined
 }
 
 export function normalizeHeaders(
@@ -725,6 +708,10 @@ export type OriginHealth = {
   throttleEchoCredit?: number | undefined
   /** Consecutive origin 429-exhaustion pacing cooldowns (doubles the cooldown); reset by a healthy response. */
   throttleCooldowns?: number | undefined
+  /** Last AIMD decrease or `+1` recovery step; `stepThrottleRecovery` waits one recovery window after it. */
+  adaptiveStepAt?: number | undefined
+  /** Latest server-declared windowed quota (`parseRateLimitHeaders`); caps AIMD recovery and sets its window. */
+  declaredQuota?: DeclaredQuotaPolicy | undefined
 }
 
 /**

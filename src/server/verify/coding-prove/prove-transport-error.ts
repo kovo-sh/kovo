@@ -4,6 +4,7 @@
  * structured `settlement_transport_error` verdict instead of the exception crashing the whole prove call.
  */
 import type { ProofScriptErrorClass } from '../../core/ports/kovo-scan-runtime.ts'
+import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
 
 /**
  * A brokered-send refusal or failure, thrown INTO the script as a catchable error. `reasonCode` is structural:
@@ -11,11 +12,35 @@ import type { ProofScriptErrorClass } from '../../core/ports/kovo-scan-runtime.t
  */
 export class ProveHttpTransportError extends Error {
   readonly reasonCode: string
-  constructor(message: string, reasonCode: string) {
+  /**
+   * Wait (ms) before a retry can be admitted: the `BROKER_THROTTLED` deferral's server-declared reset / pacing
+   * cooldown, readable by the script (`catch (e) { e.retryAfterMs }`); `null` for every other failure.
+   */
+  readonly retryAfterMs: number | null
+  constructor(message: string, reasonCode: string, retryAfterMs: number | null = null) {
     super(message)
     this.name = 'ProveHttpTransportError'
     this.reasonCode = reasonCode
+    this.retryAfterMs = retryAfterMs
   }
+}
+
+/** ` (retryAfterMs=N)` suffix for a throttle deferral's hint, else empty. */
+export function retryAfterNoteOf(err: ProveHttpTransportError): string {
+  return err.retryAfterMs === null ? '' : ` (retryAfterMs=${err.retryAfterMs})`
+}
+
+/**
+ * The script-visible error for a failed brokered send: a `BrokerThrottled` deferral anywhere on the cause chain is
+ * `BROKER_THROTTLED` carrying its `retryAfterMs`; anything else keeps its structural `transportReasonCodeOf` code.
+ */
+export function proveSendFailureOf(err: unknown, channel: 'http' | 'ws'): ProveHttpTransportError {
+  const msg = err instanceof Error ? err.message : String(err)
+  const throttle = brokerThrottleOf(err)
+  const code = throttle === null ? transportReasonCodeOf(err) : throttle.code
+  return channel === 'ws'
+    ? new ProveHttpTransportError(`kovo.ws: ${msg}`, `ws_${code}`, throttle?.retryAfterMs ?? null)
+    : new ProveHttpTransportError(msg, code, throttle?.retryAfterMs ?? null)
 }
 
 /**
@@ -59,6 +84,6 @@ export function settlementTransportRejection(
     failedStage: 'settlement_transport_error',
     reasonCode: 'settlement_transport_error',
     errorClass: 'http_error',
-    hint: `host settlement send failed (${err.reasonCode}): ${err.message}`,
+    hint: `host settlement send failed (${err.reasonCode}): ${err.message}${retryAfterNoteOf(err)}`,
   }
 }

@@ -15,6 +15,7 @@ import {
   resolveThrottleCooldownMs,
   resolveThrottleScope,
   stepThrottlePacing,
+  stepThrottleRecovery,
   TARGET_LOAD_POLICY_DEFAULTS,
   type TargetClass,
   type ThrottleScope,
@@ -38,7 +39,6 @@ import {
   BrokerThrottled,
   type GrantScopeCheck,
   type OriginHealth,
-  parseRetryAfterSeconds,
   type PublicAddress,
   routeCircuitKey,
   type RouteScope,
@@ -49,6 +49,7 @@ import {
   toBrokerDenied,
 } from './broker-types.ts'
 import type { Grant, RequestBroker } from './broker.ts'
+import { parseRateLimitHeaders } from './rate-limit-headers.ts'
 
 const sessionHandleRegex = /^[a-z0-9_-]{1,32}$/
 
@@ -126,9 +127,12 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     state.errors429 = state.errors429.filter(ts => now - ts < windowMs)
     state.probeInduced5xx = state.probeInduced5xx.filter(ts => now - ts < windowMs)
     const echoCredit = this.liveThrottleEchoCredit(state, now, windowMs)
+    // Server-declared rate-limit facts: the reset is the authoritative cooldown; the windowed quota caps recovery.
+    const declared = parseRateLimitHeaders(meta?.headers, now)
+    if (declared.policy !== null) state.declaredQuota = declared.policy
 
     if (statusClass === 'throttled') {
-      const retryAfter = parseRetryAfterSeconds(meta?.headers, now)
+      const retryAfter = declared.resetSec
       const configured = Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
       const routeTemplate = meta?.routeTemplate
       const scope = this.recordRouteThrottle(origin, routeTemplate, retryAfter, now, windowMs)
@@ -144,11 +148,12 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       // so requests queued behind this burst refill at `adaptiveRps` instead of each landing as a fresh pace step.
       if (paced && scope === 'origin') state.tokens = 0
       if (scope === 'origin') {
-        if (retryAfter !== undefined && retryAfter > 0)
-          state.retryAfterUntil = now + retryAfter * 1000
+        if (retryAfter !== null && retryAfter > 0) state.retryAfterUntil = now + retryAfter * 1000
         // AIMD: one multiplicative decrease per pace step; in-flight echoes of that burst never re-halve.
-        if (paced)
+        if (paced) {
           state.adaptiveRps = Math.max(1, Math.floor((state.adaptiveRps ?? configured) / 2))
+          state.adaptiveStepAt = now
+        }
       }
       // Only pace steps feed the shared origin 429 window (echoes were dispatched before pacing took effect).
       if (paced) state.errors429.push(now)
@@ -169,15 +174,17 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           targetClass,
           status,
           statusClass,
-          ...(retryAfter !== undefined ? { retryAfterSec: retryAfter } : {}),
+          ...(retryAfter !== null ? { retryAfterSec: retryAfter } : {}),
           ...(state.adaptiveRps !== undefined ? { adaptiveRps: state.adaptiveRps } : {}),
           configuredRps: configured,
           ...(scope !== 'origin' && routeTemplate !== undefined
             ? { routeTemplate: routeScopeTemplate(routeTemplate) }
             : {}),
           reason:
-            retryAfter !== undefined && retryAfter > 0
-              ? `${where} returned HTTP ${status} (Retry-After=${retryAfter}s; ${rpsNote}).`
+            retryAfter !== null && retryAfter > 0
+              ? `${where} returned HTTP ${status} (declared reset=${retryAfter}s${
+                  declared.resetClamped ? ' (clamped to maxRetryAfterSeconds)' : ''
+                }; ${rpsNote}).`
               : `${where} returned HTTP ${status} (${rpsNote}).`,
         },
         meta?.storage,
@@ -188,7 +195,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
           targetClass,
           storage: meta?.storage,
           status,
-          retryAfterSec: retryAfter,
+          declaredResetSec: retryAfter,
         })
       }
       return
@@ -245,10 +252,18 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         state.openReason = undefined
         state.openUntil = undefined
       }
-      const configured = Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
       if (state.adaptiveRps !== undefined) {
-        state.adaptiveRps = Math.min(configured, state.adaptiveRps + 1)
-        if (state.adaptiveRps >= configured) state.adaptiveRps = undefined
+        // AIMD additive increase: one `+1 req/s` step per recovery window, capped by the declared quota rate.
+        const step = stepThrottleRecovery({
+          adaptiveRps: state.adaptiveRps,
+          configuredRps: Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin),
+          // A rate decreased before this field existed anchors its first window at this response.
+          lastStepAt: state.adaptiveStepAt ?? now,
+          now,
+          declaredPolicy: state.declaredQuota ?? null,
+        })
+        state.adaptiveRps = step.adaptiveRps
+        state.adaptiveStepAt = step.adaptiveRps === undefined ? undefined : step.stepAt
       }
       if (state.retryAfterUntil !== undefined && now >= state.retryAfterUntil)
         state.retryAfterUntil = undefined
@@ -269,13 +284,13 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   }
 
   /**
-   * Route-scoped 429 bookkeeping: arm THIS route's cooldown (Retry-After, else the doubling circuit backoff; an
+   * Route-scoped 429 bookkeeping: arm THIS route's cooldown (declared reset, else the doubling circuit backoff; an
    * exclusive burst holder honors Retry-After only) and decide the blast radius via `resolveThrottleScope`.
    */
   private recordRouteThrottle(
     origin: string,
     route: RouteScope | undefined,
-    retryAfterSec: number | undefined,
+    retryAfterSec: number | null,
     now: number,
     windowMs: number,
   ): ThrottleScope {
@@ -299,12 +314,16 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     entry.consecutive += 1
     if (!exclusiveHolder) entry.lastAmbient429At = now
     const cooldownMs =
-      retryAfterSec !== undefined
+      retryAfterSec !== null
         ? retryAfterSec * 1000
         : exclusiveHolder
           ? 0
           : this.cooldownMs(entry.consecutive)
-    entry.retryAfterUntil = Math.max(entry.retryAfterUntil, now + cooldownMs)
+    // A positive declared reset is authoritative (never extended by an earlier, longer backoff deadline).
+    entry.retryAfterUntil =
+      retryAfterSec !== null && retryAfterSec > 0
+        ? now + cooldownMs
+        : Math.max(entry.retryAfterUntil, now + cooldownMs)
     this.routeThrottles.set(key, entry)
     const templates = new Set<string>()
     for (const t of this.routeThrottles.values()) {
@@ -334,14 +353,15 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       targetClass: TargetClass
       storage: SecondOrderStore | undefined
       status: number
-      retryAfterSec: number | undefined
+      /** Server-declared reset (`parseRateLimitHeaders`); authoritative cooldown when positive. */
+      declaredResetSec: number | null
     },
   ): void {
     const observed = state.errors429.length
     state.throttleCooldowns = (state.throttleCooldowns ?? 0) + 1
     const backoffMs = resolveThrottleCooldownMs({
       backoffMs: this.cooldownMs(state.throttleCooldowns),
-      retryAfterSec: meta.retryAfterSec,
+      declaredResetSec: meta.declaredResetSec,
     })
     state.retryAfterUntil = Math.max(state.retryAfterUntil ?? 0, now + backoffMs)
     state.errors429 = []
@@ -354,7 +374,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         targetClass: meta.targetClass,
         status: meta.status,
         statusClass: classifyTargetLoadStatus(meta.status),
-        ...(meta.retryAfterSec !== undefined ? { retryAfterSec: meta.retryAfterSec } : {}),
+        ...(meta.declaredResetSec !== null ? { retryAfterSec: meta.declaredResetSec } : {}),
         ...(state.adaptiveRps !== undefined ? { adaptiveRps: state.adaptiveRps } : {}),
         backoffMs,
         reason: `Observed ${observed} HTTP 429 rate-limit responses within ${Math.round(windowMs / 1000)}s; origin admissions paced for ${backoffMs}ms (cooldown #${state.throttleCooldowns}).`,
