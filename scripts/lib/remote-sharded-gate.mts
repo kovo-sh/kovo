@@ -5,8 +5,8 @@
  * strict-scope / prod-deps / tsc / unwired phases only on shard 1 (fast-test shard k everywhere), and
  * `remote-sharded-gate.mjs` owns the exact-disjoint-cover plan (`planGateShards`) and the fail-closed
  * per-shard verdict/count aggregation (`aggregateGateShards`). This adapter only:
- *   1. leases K = 2..3 online headless pool nodes with >= SHARD_MIN_HEADROOM (`null` => the caller's
- *      single-node gate runs unchanged);
+ *   1. leases K = 2..3 online headless pool nodes with >= pool-headroom SHARD_GATE_MIN_HEADROOM (`null` =>
+ *      the caller's single-node gate runs unchanged; a ledger throw while placing releases what it picked);
  *   2. resolves the authoritative gate scope (`worker-gate.sh --print-plan`) in a temp tip worktree and
  *      shards every scope whose fast suites run (full, or a scoped graph / scripts selection; a docs-only
  *      scope runs no fast suites and stays on one node):
@@ -38,12 +38,8 @@ import { DEFAULT_GATE_CMD } from './merge-batch-landing.mts'
 
 export const SHARD_MIN_NODES = 2
 export const SHARD_MAX_NODES = 3
-/** Operator floor: a shard node keeps >= 20% effective headroom after the merge-gate profile lands. */
-export const SHARD_MIN_HEADROOM = 0.2
 /** Cancelled shards get this long after SIGTERM (remote cleanup traps) before their group is SIGKILLed. */
 export const SHARD_CANCEL_GRACE_MS = 5_000
-/** pool-scheduler remote-gate: ssh / remote repo unreachable before the gate ran (never a gate failure). */
-const REMOTE_UNREACHABLE = 75
 const FAILING_LINE_RE = /^\s*FAIL\s.*$|^worker-gate: FAILED_PHASES=.*$/gm
 
 export interface ShardNode {
@@ -120,6 +116,10 @@ interface PlacementState {
   readonly inflightByNode: Record<string, unknown>
 }
 interface PoolLibs {
+  /** pool-scheduler remote-gate: ssh / remote repo unreachable before the gate ran (never a gate failure). */
+  REMOTE_UNREACHABLE_EXIT_CODE: number
+  /** pool-headroom: the per-shard-node effective headroom floor. */
+  SHARD_GATE_MIN_HEADROOM: number
   probePool(o: { nodes: readonly PoolNode[] }): Promise<{ nodes: PoolNode[] }>
   loadPoolConfig(): PoolNode[]
   selectNode(nodes: PoolNode[], job: string, inflight: unknown, o: object): object
@@ -161,29 +161,63 @@ let libs: Promise<PoolLibs> | null = null
 export function poolLibs(): Promise<PoolLibs> {
   libs ??= Promise.all([
     import(sibling('../pool-scheduler.mjs')),
+    import(sibling('./pool-headroom.mjs')),
     import(sibling('./pool-leases.mjs')),
     import(sibling('./merge-gate-placement.mjs')),
     import(sibling('./remote-sharded-gate.mjs')),
-  ]).then(([ps, pl, mgp, rsg]) => ({ ...ps, ...pl, ...mgp, ...rsg }) as PoolLibs)
+  ]).then(([ps, ph, pl, mgp, rsg]) => ({ ...ps, ...ph, ...pl, ...mgp, ...rsg }) as PoolLibs)
   return libs
 }
 
 const say = (m: string) => process.stderr.write(`${m}\n`)
+const errLine = (err: unknown) =>
+  `${(err as Error)?.name ?? 'Error'}: ${String((err as Error)?.message ?? err).split('\n')[0]}`
 
-/** Leased picks of up to `want` distinct online headless nodes (>= SHARD_MIN_HEADROOM), best first. */
-async function placeHeadlessNodes(want: number): Promise<ShardNode[]> {
-  const lib = await poolLibs()
+/** Drop one shard lease; a ledger throw (lock busy) is logged, never raised (the lease lapses by TTL). */
+function releaseLease(lib: Pick<PoolLibs, 'releasePlacementLease'>, leaseId: string): void {
+  try {
+    lib.releasePlacementLease(leaseId)
+  } catch (err) {
+    say(
+      `merge-batch: sharded gate lease ${leaseId} release failed (${errLine(err)}); TTL reclaims it`,
+    )
+  }
+}
+
+/**
+ * Leased picks of up to `want` distinct online headless nodes (>= SHARD_GATE_MIN_HEADROOM), best first.
+ * A ledger throw mid-placement releases every lease already picked and returns [] (single-node gate).
+ */
+async function placeHeadlessNodes(lib: PoolLibs, want: number): Promise<ShardNode[]> {
   let nodes: PoolNode[]
   try {
     nodes = (await lib.probePool({ nodes: lib.loadPoolConfig() })).nodes
   } catch (err) {
-    const msg = String((err as Error)?.message ?? err).split('\n')[0]
-    say(`merge-batch: sharded gate pool probe failed (${(err as Error)?.name ?? 'Error'}: ${msg})`)
+    say(`merge-batch: sharded gate pool probe failed (${errLine(err)})`)
     return []
   }
   const headless = nodes.filter(n => n?.online && !n.local && !n.interactive)
   const prof = lib.JOB_PROFILES['merge-gate']
   const picked: ShardNode[] = []
+  try {
+    placeInto(lib, headless, prof, want, picked)
+  } catch (err) {
+    say(
+      `merge-batch: sharded gate placement failed (${errLine(err)}); releasing ${picked.length} lease(s)`,
+    )
+    for (const p of picked) releaseLease(lib, p.leaseId)
+    return []
+  }
+  return picked
+}
+
+function placeInto(
+  lib: PoolLibs,
+  headless: readonly PoolNode[],
+  prof: { cores: number; ramGb: number; containers: number },
+  want: number,
+  picked: ShardNode[],
+): void {
   while (picked.length < want) {
     const taken = new Set(picked.map(p => p.name))
     const now = Date.now()
@@ -199,7 +233,7 @@ async function placeHeadlessNodes(want: number): Promise<ShardNode[]> {
           ),
           'merge-gate',
           inflightByNode,
-          { minHeadroom: SHARD_MIN_HEADROOM, lastPlacedAt },
+          { minHeadroom: lib.SHARD_GATE_MIN_HEADROOM, lastPlacedAt },
         ),
       lease: () => ({
         jobKind: 'merge-gate',
@@ -215,12 +249,11 @@ async function placeHeadlessNodes(want: number): Promise<ShardNode[]> {
       JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
     )
     if (d.action !== 'place' || !d.host || taken.has(d.node)) {
-      if (d.leaseId) lib.releasePlacementLease(d.leaseId)
+      if (d.leaseId) releaseLease(lib, d.leaseId)
       break
     }
     picked.push({ name: d.node, host: d.host, leaseId: d.leaseId })
   }
-  return picked
 }
 
 function git(repo: string, args: string[]): { ok: boolean; err: string } {
@@ -372,18 +405,34 @@ export function spawnShardProcess(argv: readonly string[], logPath: string): Sha
   }
 }
 
-export function defaultShardedGateDeps(): ShardedGateDeps {
+/**
+ * Production wiring over the lazily imported pool libs (`libs`: the loader, replaceable for ledger-failure
+ * tests). Release / heartbeat never reject: merge-batch calls them after the gate verdict, and an unhandled
+ * rejection there would kill the batch before landing.
+ */
+export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs): ShardedGateDeps {
   return {
-    placeNodes: placeHeadlessNodes,
+    placeNodes: async want => placeHeadlessNodes(await libs(), want),
     release: node => {
-      if (node.leaseId) void poolLibs().then(l => l.releasePlacementLease(node.leaseId))
+      if (!node.leaseId) return
+      libs().then(
+        l => releaseLease(l, node.leaseId),
+        err =>
+          say(`merge-batch: sharded gate lease ${node.leaseId} release skipped (${errLine(err)})`),
+      )
     },
     heartbeat: node => {
       let stop: () => void = () => {}
       let stopped = false
-      void poolLibs().then(l => {
-        if (!stopped) stop = l.startLeaseHeartbeat(node.leaseId, { tag: 'merge-batch', log: say })
-      })
+      libs().then(
+        l => {
+          if (!stopped) stop = l.startLeaseHeartbeat(node.leaseId, { tag: 'merge-batch', log: say })
+        },
+        err =>
+          say(
+            `merge-batch: sharded gate lease ${node.leaseId} heartbeat skipped (${errLine(err)})`,
+          ),
+      )
       return () => {
         stopped = true
         stop()
@@ -417,7 +466,7 @@ export async function runShardedRemoteGate(
   }
   if (nodes.length < SHARD_MIN_NODES) {
     for (const n of nodes) deps.release(n)
-    return fallback(`${nodes.length} headless node(s) with >= ${SHARD_MIN_HEADROOM} headroom`)
+    return fallback(`${nodes.length} headless node(s) with shard headroom`)
   }
   const stops = nodes.map(n => deps.heartbeat(n))
   try {
@@ -469,7 +518,7 @@ export async function runShardedRemoteGate(
     }
     if (first >= 0) {
       const s = shards[first]
-      const unreachable = codes[first] === REMOTE_UNREACHABLE
+      const unreachable = codes[first] === (await poolLibs()).REMOTE_UNREACHABLE_EXIT_CODE
       const failing = outputs[first].match(FAILING_LINE_RE) ?? []
       const head = unreachable
         ? `[sharded-gate] shard ${s.spec} node ${s.node.name} unreachable; siblings cancelled\n`

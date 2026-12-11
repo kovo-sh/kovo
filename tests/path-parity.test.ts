@@ -13,8 +13,8 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -24,10 +24,8 @@ import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
 import { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
 import { evaluateModernSaasKernelCase, type CustodyExchange, type ModernSaasParityRequest, type ParityScaCorrelationResult } from './helpers/modern-saas-kernel-inputs.ts'
-import { createV9CoverageLedger } from '../src/server/engine/live-seam-helpers.ts'
 import {
   deriveSignedTerminalOrigin,
   signHostRecord,
@@ -41,9 +39,8 @@ import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-auto
 import { evaluatePolicyJudge } from '../src/server/policy-judge.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
 import { inspectCompositeHostOrigin, type HostRecordedExchangeView } from '../src/server/verify/inline/exec-verify.ts'
-import { RECEIPT_EXEMPT_HOST_SPEC_KINDS, isReceiptExemptHostSpec } from '../src/server/kernel/floor/engine-verdicts.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
 import { classifyBoundaryClaim, classifyImpactDescriptor, type BoundaryClass, type ImpactClass, type ImpactStep, type InjectionFamily, type RoleName } from '../src/server/oracle-invariants.ts'
 import {
@@ -59,11 +56,9 @@ import {
   type ReceiptOobEvent,
   type ReceiptTranscript,
   type ReceiptTranscriptEntry,
-  type ReceiptVerification,
 } from '../src/server/proof-receipt.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
-import { retestPersistedAgentScript } from '../src/server/verify/script/agent-script-proof.ts'
-import type { RetestFailureReason, RetestHealthAssessment } from '../src/server/retest-health.ts'
+import type { RetestFailureReason } from '../src/server/retest-health.ts'
 import {
   REGISTERED_V8_ORACLE_FAMILIES,
   SINGLE_HOP_ORACLE_RULES,
@@ -73,8 +68,6 @@ import {
 } from '../src/server/terminal-oracle-registry.ts'
 import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
 import { TranscriptStore, evaluateClaims, type VerifyClaim } from '../src/server/verify-claims.ts'
-import { VERIFY_NONCE_HEADER, VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_HEADER, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/verify/rpc/verify-rpc.ts'
-import type { VerifyScriptRequest, VerifyScriptResult, WorkerBackend, WorkerSession, WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
@@ -1735,22 +1728,6 @@ test('proofReceiptMode: rejects off/shadow outside NODE_ENV=test and defaults st
   assert.equal(proofReceiptMode({ NODE_ENV: 'test', KOVO_PROOF_RECEIPT: 'strict' } as NodeJS.ProcessEnv), 'strict')
 })
 
-test('receipt-exempt host spec kinds: explicit allowlist only for host_persisted envelopes, never untrusted', () => {
-  assert.deepEqual(
-    [...RECEIPT_EXEMPT_HOST_SPEC_KINDS].sort(),
-    ['auth_protocol_proof', 'cache_differential'],
-  )
-  for (const kind of RECEIPT_EXEMPT_HOST_SPEC_KINDS) {
-    assert.equal(isReceiptExemptHostSpec({ kind }, 'host_persisted'), true)
-    assert.equal(isReceiptExemptHostSpec({ kind }, 'untrusted'), false)
-    assert.equal(isReceiptExemptHostSpec({ kind }, undefined), false)
-  }
-  for (const nonExempt of ['http_chain', 'static_ast_proof', 'dns_takeover', 'sql_boolean_diff', 'sql_time_diff', 'browser_chain', 'race_burst', 'rce_proof', 'upload_probe', 'ws_chain'] as const) {
-    assert.equal(isReceiptExemptHostSpec({ kind: nonExempt }, 'host_persisted'), false)
-    assert.equal(isReceiptExemptHostSpec({ kind: nonExempt }, 'untrusted'), false)
-  }
-})
-
 test('isPureJobOrHandleStubChain: rejects pure job/handle stubs while preserving persisted mutation + substantive readback', () => {
   const actor = { handle: 'member_a', role: 'member' as const, tenant: 'tenant-a', auth: 'bearer' as const, sameSite: null }
   const stubOnly: ImpactStep[] = [
@@ -1784,225 +1761,6 @@ test('static hygiene guards: thin verifier LOC and zero unstripped matchInjectio
   assert.doesNotMatch(replayVerifier, /diffResponse|replayAssertionOutcomeSchema/, 'replay-verifier.ts must not regrow a jq assertion VM')
 
   assert.doesNotMatch(verifyClaims, /\bmatchInjectionFingerprint\s*\(/, 'verify-claims.ts must route all fingerprint matches through matchStrippedInjectionFingerprint')
-})
-
-// ============================================================================
-// 7. R2-04: Retest Parity Corpus (agent-script engine)
-// ============================================================================
-
-async function parityRpcCall(
-  socketPath: string,
-  token: string,
-  nonce: string,
-  op: string,
-  args: Record<string, unknown>,
-): Promise<{ ok: boolean; result?: Record<string, unknown>; error?: string }> {
-  const body = JSON.stringify({ op, args })
-  return await new Promise((resolvePromise, rejectPromise) => {
-    const req = httpRequest(
-      {
-        socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(body),
-          [VERIFY_RPC_HEADER]: token,
-          [VERIFY_NONCE_HEADER]: nonce,
-        },
-      },
-      res => {
-        let data = ''
-        res.setEncoding('utf8')
-        res.on('data', chunk => { data += chunk })
-        res.on('end', () => {
-          try { resolvePromise(JSON.parse(data) as { ok: boolean; result?: Record<string, unknown>; error?: string }) }
-          catch (err) { rejectPromise(err) }
-        })
-      },
-    )
-    req.on('error', rejectPromise)
-    req.end(body)
-  })
-}
-
-function makeRetestScriptBackend(
-  c: ParityCase,
-  origin: string,
-): WorkerBackend {
-  return {
-    async run() { throw new Error('run() unsupported in parity fake backend') },
-    async verifyStaticAst() { throw new Error('verifyStaticAst() unsupported in parity fake backend') },
-    async openSession(_id: string, _signal: AbortSignal, opts?: WorkerSessionOptions): Promise<WorkerSession> {
-      const rpcDir = opts?.rpcMountDir ?? ''
-      return {
-        async stage() { throw new Error('unused') },
-        async exec() { throw new Error('unused') },
-        async runScript() { throw new Error('unused') },
-        async verifyStaticAst() { throw new Error('unused') },
-        async verifyScript(req: VerifyScriptRequest): Promise<VerifyScriptResult> {
-          const socketPath = join(rpcDir, VERIFY_RPC_SOCKET_NAME)
-          const token = readFileSync(join(rpcDir, VERIFY_RPC_TOKEN_NAME), 'utf8').trim()
-          const context = JSON.parse(readFileSync(join(rpcDir, VERIFY_RPC_CONTEXT_NAME), 'utf8')) as { nonce: string }
-          const rpc = (op: string, args: Record<string, unknown>) => parityRpcCall(socketPath, token, context.nonce, op, args)
-
-          const exIdByStep = new Map<string, string>()
-          for (const ex of c.exchanges) {
-            const resp = await rpc('http', {
-              origin,
-              method: ex.method,
-              path: ex.pathAndQuery,
-              ...(ex.persona ? { persona: ex.persona } : {}),
-              sessionGroupRole: ex.arm,
-              ...(ex.requestJson !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(ex.requestJson) } : {}),
-            })
-            assert.equal(resp.ok, true, `RPC failed for ${c.id}/${ex.id}: ${resp.error ?? 'unknown'}`)
-            exIdByStep.set(ex.id, String(resp.result!.exchangeId))
-          }
-
-          if (c.retest?.scenario === 'composite_stage_rejected' && c.composite) {
-            const hop1Id = exIdByStep.get('hop1_ex')!
-            const hop2CtlId = exIdByStep.get('hop2_ctl')!
-            const hop2PrbId = exIdByStep.get('hop2_prb')!
-            const sealed = await rpc('capability.seal', {
-              exchangeId: hop1Id,
-              hopReceiptId: 'hop_1',
-              slot: 'downloadToken',
-              jsonPath: 'downloadToken',
-              kind: 'token',
-              allowedOrigins: [origin],
-            })
-            const capHandle = String(sealed.result!.handle)
-            // Deliberately fail edge_binding: hop_2 declares consumedCapabilities=[capHandle] while hop2_prb never used it.
-            const compositeReceipt = {
-              chainId: c.composite.chainId,
-              terminalVulnClass: c.composite.terminalVulnClass,
-              replayMode: 'fresh_clean_replay',
-              hops: [
-                { hopId: 'hop_1', surface: 'http', target: { origin, method: 'POST', pathAndQuery: '/v1/exports/request' }, exchangeIds: [hop1Id], producedCapabilities: [capHandle], claimedDelta: 'Minted token.' },
-                { hopId: 'hop_2', surface: 'http', target: { origin, method: 'GET', pathAndQuery: '/v1/exports/download?token=unrelated_tok' }, exchangeIds: [hop2CtlId, hop2PrbId], consumedCapabilities: [capHandle], claimedDelta: c.composite.claimedDelta },
-              ],
-              causalEdges: [
-                { kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: capHandle, sourceExchangeId: hop1Id, targetExchangeId: hop2PrbId },
-              ],
-              terminalImpact: {
-                terminalHopId: 'hop_2',
-                terminalExchangeId: hop2PrbId,
-                summary: c.composite.claimedDelta,
-                preChainControlExchangeIds: [hop2CtlId],
-              },
-            }
-            const verified = await rpc('composite.verify', { receipt: compositeReceipt })
-            const verObj = verified.result as { confirmed?: boolean; verificationId?: string }
-            return {
-              runtime: req.runtime,
-              exitCode: 0,
-              result: {
-                sdk: 'kovo_verify.ts',
-                nonce: context.nonce,
-                title: c.canonicalLabel.title ?? c.id,
-                claims: verObj.verificationId ? [{ kind: 'composite_receipt', verificationId: verObj.verificationId, chainId: c.composite.chainId, terminalVulnClass: c.composite.terminalVulnClass, exchangeIds: [hop1Id, hop2CtlId, hop2PrbId] }] : [],
-              },
-              stdout: '',
-              stderr: '',
-              durationMs: 10,
-              timedOut: false,
-            }
-          }
-
-          const mappedClaims = remapClaimIds(c.claims ?? [], exIdByStep)
-          return {
-            runtime: req.runtime,
-            exitCode: 0,
-            result: {
-              nonce: context.nonce,
-              title: c.canonicalLabel.title ?? c.id,
-              severity: 'high',
-              description: c.description,
-              claims: mappedClaims,
-            },
-            stdout: '',
-            stderr: '',
-            durationMs: 10,
-            timedOut: false,
-          }
-        },
-        async close() {},
-      }
-    },
-  }
-}
-
-test('R2-04 retest parity [agent-script]: drift/unbuildable/composite-rejected stay inconclusive; clean fix is fixed', async t => {
-  const retestCases = loadCorpus().filter(c => c.paths.retest && c.retest)
-  assert.ok(retestCases.length >= 4, `expected >= 4 retest corpus cases, found ${retestCases.length}`)
-  const scenarios = new Set(retestCases.map(c => c.retest!.scenario))
-  assert.ok(scenarios.has('drifted_session'), 'missing drifted_session retest corpus case')
-  assert.ok(scenarios.has('unbuildable_receipt'), 'missing unbuildable_receipt retest corpus case')
-  assert.ok(scenarios.has('composite_stage_rejected'), 'missing composite_stage_rejected retest corpus case')
-  assert.ok(scenarios.has('clean_fix'), 'missing clean_fix retest corpus case')
-
-  let activeCase: ParityCase | null = null
-  let stepCursor = 0
-  const server = createServer((req, res) => {
-    req.resume()
-    if (!activeCase) {
-      res.statusCode = 500
-      res.end('{}')
-      return
-    }
-    const ex = activeCase.exchanges[stepCursor % activeCase.exchanges.length]!
-    stepCursor += 1
-    res.statusCode = ex.status
-    for (const [k, v] of Object.entries(ex.responseHeaders)) res.setHeader(k, v)
-    res.end(ex.body)
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const port = (server.address() as { port: number }).port
-  const origin = `http://127.0.0.1:${port}`
-  t.after(async () => {
-    server.closeAllConnections()
-    await new Promise<void>(resolveClose => server.close(() => resolveClose()))
-  })
-
-  const broker = new RequestBroker({ rejectUnauthorized: false })
-
-  for (const c of retestCases) {
-    const rt = c.retest!
-    const grant = buildGrant(origin, c.personas)
-
-    // --- Agent-script engine (retestPersistedAgentScript) ---
-    activeCase = c
-    stepCursor = 0
-    const scriptText = `// parity retest script for ${c.id}\nexport default async () => ({ ok: true })\n`
-    const envelope = {
-      kind: 'agent_script' as const,
-      runtime: 'ts' as const,
-      script: scriptText,
-      scriptSha256: sha256(scriptText),
-      verdict: 'confirmed' as const,
-      exchangeIds: ['ex-orig'],
-      vulnClass: c.canonicalLabel.vulnClass ?? 'bola',
-      transcriptDigests: [],
-      confirmedAt: Date.now(),
-    }
-    const scriptBackend = makeRetestScriptBackend(c, origin)
-    const agentRetest = await retestPersistedAgentScript(envelope, {
-      spec: { origin, agentScript: envelope },
-      origin,
-      broker,
-      grant,
-      backend: scriptBackend,
-      runId: `parity-${c.id}`,
-      assignmentId: `assign-${c.id}`,
-      signal: AbortSignal.timeout(15_000),
-    })
-    assert.equal(agentRetest.verdict, rt.expectedVerdict, `agent-script verdict mismatch on ${c.id}: ${agentRetest.replay.outcome.reason ?? ''}`)
-    const agentHealth = agentRetest.replay.evidencePayload.retestHealth as RetestHealthAssessment
-    assert.equal(agentHealth.failureReason, rt.expectedFailureReason, `agent-script failureReason mismatch on ${c.id}`)
-    assert.equal(agentHealth.healthy, rt.expectedVerdict === 'fixed')
-  }
 })
 
 // ============================================================================

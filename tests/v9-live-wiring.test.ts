@@ -3,7 +3,8 @@
  * `Execution` + REAL SQLite `Store` + `createMockResponsesServer` + `RequestBroker` + REAL
  * confirmation kernel against live loopback `paygrid` and `fortress-clean`:
  *
- *   1. `deterministicOnly: true` (`--no-llm`): skips Option 7 cleanly.
+ *   1. `deterministicOnly: true` (`--no-llm`): drives the SAME Option 7 coding swarm bound `disabled_no_llm`
+ *      (`v9.option7.llm_unbound` deterministic floor, never `unconfigured` / `failed`).
  *   2. Live `paygrid`: NEVER emits `v9.option7.deferred`; the promoted Coordinator (scripted by
  *      `coordinatorScriptReply`) spawns ONE `kovo-run` worker whose `kovo-run --prove` gets a structured
  *      host-prove verdict; `v9.option7.completed`, `queryFindings` and `runDetail` mirror that verdict, and the run transitions cleanly to terminal status `'complete'`.
@@ -14,6 +15,7 @@
  * `tests/option7-live-seam-wiring.test.ts`, tests 17-26 in `tests/option7-live-capability-chains.test.ts`;
  * shared helpers live in `tests/helpers/option7-live-harness.ts`.
  */
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -31,7 +33,8 @@ import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { privateModelProfiles, resolveProfilePoolForRole, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { LOOPBACK_ORIGIN_MAX_RPS_CAP } from '../src/server/target-load-policy.ts'
-import { createV9TurnDriver, resolveV9TurnTimeouts, toV9PiMessages } from '../src/server/engine/live-turn-driver.ts'
+import { createV9TurnDriver, resolveV9TurnTimeouts } from '../src/server/engine/live-turn-driver.ts'
+import { toV9PiMessages } from '../src/server/engine/live-turn-call-ids.ts'
 import { createStubWorkerBackend } from './sim/flight-sim.ts'
 import { createMockResponsesServer, type MockReply, type MockRequestContext } from './sim/mock-provider.ts'
 import { setupApprovedRun, stopExecution } from './v4-tier-helpers.ts'
@@ -43,7 +46,7 @@ import {
   coordinatorScriptReply,
 } from './helpers/option7-live-harness.ts'
 
-test('1: deterministicOnly: true (--no-llm) skips Option 7 cleanly', async () => {
+test('1: deterministicOnly: true (--no-llm) drives Option 7 on the deterministic floor (no LLM port)', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'kovo-v9-det-'))
   const restoreEnv = applyEnv({
     KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1',
@@ -76,8 +79,11 @@ test('1: deterministicOnly: true (--no-llm) skips Option 7 cleanly', async () =>
     await stopExecution(execution as never)
     execution = null
     const events = listEventKinds(storage, setup.runId)
-    const v9Events = events.filter(e => e.kind.startsWith('v9.option7.'))
-    assert.equal(v9Events.length, 0, `expected zero v9.option7.* events in deterministicOnly mode, got: ${v9Events.map(e => e.kind).join(', ')}`)
+    const v9Kinds = events.filter(e => e.kind.startsWith('v9.option7.')).map(e => e.kind)
+    assert.equal(v9Kinds.filter(k => k === 'v9.option7.llm_unbound').length, 1, `got: ${v9Kinds.join(', ')}`)
+    for (const kind of ['v9.option7.unconfigured', 'v9.option7.failed', 'v9.option7.deferred']) {
+      assert.equal(v9Kinds.includes(kind), false, `deterministicOnly must not emit ${kind}; got: ${v9Kinds.join(', ')}`)
+    }
   } finally {
     if (execution) await stopExecution(execution as never).catch(() => undefined)
     await runtime.dispose({ timeoutMs: 2_000 }).catch(() => undefined)
@@ -420,7 +426,7 @@ test('4: v9TurnDriver fails over cleanly on mid-stream SSE stall (bounded timeou
       { role: 'user', content: 'start' },
       { role: 'assistant', name: 'call_abc|fc_123', content: JSON.stringify({ tool: 'http_send', arguments: { method: 'GET', path: '/' } }) },
       { role: 'tool', name: 'call_abc|fc_123', content: '{"status":200}' },
-    ], { api: 'openai-completions', provider: 'kovo', id: 'morph-fast' })
+    ], { api: 'openai-completions', provider: 'kovo', id: 'morph-fast', baseUrl: 'http://127.0.0.1:1/v1' }, () => undefined)
     const toolCallMsg = piMessages[1] as { content: Array<{ id?: string }> }
     const toolResMsg = piMessages[2] as { toolCallId?: string }
     assert.equal(toolCallMsg.content[0]?.id, 'call_abc')
@@ -434,7 +440,7 @@ test('4: v9TurnDriver fails over cleanly on mid-stream SSE stall (bounded timeou
     const metrics = { costUsd: 0, tokens: 0, terminationReason: 'completed' as const }
     const driver = createV9TurnDriver({
       storage, signal: ac.signal, run, pool, secrets: [], metrics,
-      deadlineMs: Date.now() + 20_000,
+      horizon: testRunHorizon(Date.now() + 20_000),
       turnTimeouts: { firstEventTimeoutMs: 250, idleTimeoutMs: 250, totalTimeoutMs: 1_500 },
       checkRunLimit: () => null,
       assertRunLimit: () => undefined,

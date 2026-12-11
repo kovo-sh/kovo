@@ -34,6 +34,8 @@ export interface QueueClaim {
 }
 export interface QueueOpts {
   readonly file?: string
+  /** Probed solo fan-out slot count bounding the adaptive batch ceiling (merge-train-batch-size.mts). */
+  readonly soloSlots?: number
 }
 export interface GateRequest {
   readonly baseSha: string

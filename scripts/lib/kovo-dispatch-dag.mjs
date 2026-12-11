@@ -34,14 +34,14 @@ import {
   ABORT_EXIT_CODE,
   BLOCKED_RED_MAIN,
   KovoDispatchUsageError,
-  classifyMergeFailure,
+  classifyMergeResult,
   extractMergeErrorSummary,
   mergeFailureDetail,
 } from './kovo-dispatch-results.mjs'
 import {
   finalExitCode,
   formatSummary,
-  runDeferredMerges,
+  runRepairMerge,
   runPreGateOxfmtAll,
 } from './kovo-dispatch-results.mjs'
 import { withMergeLockReleased } from './kovo-dispatch-merge-lock.mjs'
@@ -54,8 +54,14 @@ import {
 } from './kovo-dispatch-velocity.mjs'
 import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
-import { auditNodeLease } from './kovo-dispatch-dag-lease.mjs'
-import { isCodexModel } from './dispatch-codex.mjs'
+import { auditNodeLease, branchTouchedFiles } from './kovo-dispatch-dag-lease.mjs'
+import { branchKernelScope } from './kovo-dispatch-kernel-guard.mjs'
+import {
+  UNRELATED_GATE_FLAKE,
+  branchFilesFrom,
+  remergeUnrelatedFlake,
+} from './kovo-dispatch-unrelated-flake.mts'
+import { isLocalCliModel } from './dispatch-agy.mts'
 import * as escalate from './kovo-dispatch-repair-brief.mts'
 import { resolveDagNodeAutoMerge } from './kovo-dispatch-auto-merge.mts'
 import { preflightIndexLock } from './kovo-dispatch-stale-index-lock.mts'
@@ -421,10 +427,11 @@ export function rebaseStreamOntoMain({
  */
 export async function runAutoRepair(
   row,
-  { attempts, rebase, remerge, redispatch, reformat, say = () => {} },
+  { attempts, rebase, remerge, redispatch, reformat, kernelScope, branchFiles, say = () => {} },
 ) {
   let current = row
   let repaired = 0
+  let flakeRemerged = false
   let opusRepairs = 0
   // Repeated identical bounce -> next attempt one tier up (kovo-dispatch-repair-escalation.mts).
   let tier = { model: row.model ?? null, effort: row.effort ?? null }
@@ -432,7 +439,15 @@ export async function runAutoRepair(
   let fingerprint = escalate.repairFailureFingerprint(row)
   for (let k = 1; k <= attempts; k++) {
     const text = current.merge?.summary || current.merge?.line || ''
-    const verdict = classifyMergeFailure(text)
+    const verdict = classifyMergeResult(current.merge, kernelScope, branchFiles)
+    if (verdict.reason === UNRELATED_GATE_FLAKE) {
+      const next = await remergeUnrelatedFlake(row, verdict, { again: flakeRemerged, remerge, say })
+      flakeRemerged = true
+      current = { ...current, ...next, opusFindings: opusFindingsOf(next) }
+      if (!next || current.exit === 0 || current.detail !== 'merge-failed') break
+      k -= 1 // the $0 re-merge spends no repair attempt; flakeRemerged bounds it to once
+      continue
+    }
     const p0 = verdict.reason === OPUS_REVIEW_REASON ? p0Findings(opusFindingsOf(current)) : []
     const opus = p0.length > 0 && opusRepairs < Math.min(attempts, MAX_OPUS_REVIEW_REPAIRS)
     if (!verdict.repairable && !opus) {
@@ -490,7 +505,7 @@ export async function runAutoRepair(
       previous,
       current: fingerprint,
       attemptDiff,
-      isCodexModel,
+      isCodexModel: isLocalCliModel, // codex / agy repairs escalate to Opus
     })
     if (step.log) say(step.log)
     ;({ tier, escalation } = step)
@@ -543,8 +558,8 @@ export async function repairMergeFailedRow(row, deps) {
     })
     return lastRebase
   }
-  const remerge = async ({ requireBatch = false } = {}) => {
-    const merged = await runDeferredMerges([row.branch], {
+  const remerge = async (_row, { requireBatch = false } = {}) => {
+    const m = await runRepairMerge(row.branch, {
       repoRoot,
       lockDir: plan.mergeLock,
       env,
@@ -552,7 +567,6 @@ export async function repairMergeFailedRow(row, deps) {
       ...mergeDeps,
       requireBatch,
     })
-    const m = merged[row.branch] ?? { exit: 1, line: 'merge: no result' }
     return { exit: m.exit, merge: m, detail: m.exit === 0 ? null : 'merge-failed' }
   }
   const tipOf = () => {
@@ -579,7 +593,8 @@ export async function repairMergeFailedRow(row, deps) {
         mode: 'implement',
         allowKernel,
         ...(job?.kernelReview ? { kernelReview: true } : {}),
-        ...(effort && !isCodexModel(model) ? { effort } : {}),
+        ...(effort && !isLocalCliModel(model) ? { effort } : {}),
+        ...(job?.allowGeminiImplement && model === row.model ? { allowGeminiImplement: true } : {}),
         ...(job?.serviceTier && model === row.model ? { serviceTier: job.serviceTier } : {}),
       },
     ]
@@ -609,7 +624,7 @@ export async function repairMergeFailedRow(row, deps) {
       )
       return { exit: 1, detail: 'repair-no-advance', merge: null }
     }
-    return remerge({ requireBatch: true })
+    return remerge(row, { requireBatch: true })
   }
   // $0 deterministic oxfmt on the rebased local worktree (the same PRE_GATE_OXFMT as job-done; no LLM).
   const reformat = async () =>
@@ -624,7 +639,18 @@ export async function repairMergeFailedRow(row, deps) {
     )
   try {
     const start = { ...row, effort: row.effort ?? job?.effort ?? null }
-    return await runAutoRepair(start, { attempts, rebase, remerge, redispatch, reformat, say })
+    const kernelScope = branchKernelScope({ repoRoot, branch: row.branch, baseSha, say })
+    const touched = () => branchTouchedFiles({ repoRoot, baseSha, branch: row.branch })
+    return await runAutoRepair(start, {
+      attempts,
+      rebase,
+      remerge,
+      redispatch,
+      reformat,
+      kernelScope,
+      branchFiles: () => branchFilesFrom(touched()),
+      say,
+    })
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
@@ -805,7 +831,10 @@ export async function runDagDispatch(opts, host) {
     }
     stdout.write(formatSummary(rows, exitCode))
     const detail = rows[0]?.detail ?? null
-    const audit = exitCode === 0 ? auditNodeLease(node, plan, host.leaseTouchedFiles) : null
+    const audit =
+      exitCode === 0
+        ? auditNodeLease(node, plan, host.leaseTouchedFiles, host.dagLeaseLedger)
+        : null
     if (audit && !audit.ok) say(`[kovo-dispatch] DAG_LEASE_VIOLATION id=${node.id} ${audit.note}`)
     if (audit && !audit.ok) return { exit: 1, repaired: rows[0]?.repaired ?? 0, detail: audit.note }
     return { exit: exitCode, repaired: rows[0]?.repaired ?? 0, detail }

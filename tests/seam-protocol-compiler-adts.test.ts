@@ -1,12 +1,11 @@
 /**
  * SEAM-ADT-AUDIT Lens 08 (non-kernel protocol compiler seams): explicit identity vs. control compiles, the
  * bodiless REST readback, the binary-carrier projection union (an
- * unprojected binary carrier throws), and family-only hypothesis refinement keeping a stated write / delete mode.
+ * unprojected binary carrier throws). (The hypothesis-registry cases left with the module in DEL-LEGACY W2A-2.)
  * Pure, in-process, no network.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveHypothesisClass } from '../src/server/protocol/hypothesis-registry.ts'
 import {
   encodeRequestBody,
   RequestCarrierError,
@@ -105,47 +104,4 @@ test('binary projection union: text / wire kinds encode; an unprojected binary c
       body: 'plain',
     },
   )
-})
-
-test('family-only hypothesis refinement keeps a stated write / delete mode (never a silent tenancy_read)', () => {
-  const family = { kind: 'familyOnly' } as const
-  assert.equal(
-    resolveHypothesisClass('cross_tenant_write', family)?.hypothesisClass,
-    'tenancy_write',
-  )
-  assert.equal(
-    resolveHypothesisClass('cross-tenant-delete', family)?.hypothesisClass,
-    'tenancy_delete',
-  )
-  assert.equal(resolveHypothesisClass('bola', family)?.hypothesisClass, 'tenancy_read')
-  assert.equal(resolveHypothesisClass('tenancy_delete', family)?.hypothesisClass, 'tenancy_delete')
-  assert.equal(resolveHypothesisClass('not_an_authz_class', family), null)
-
-  const mutation = {
-    method: 'POST',
-    path: '/graphql',
-    headers: JSON_CT,
-    body: '{"query":"mutation { updateDoc(id: \\"d1\\") { id } }"}',
-  }
-  assert.equal(resolveHypothesisClass('idor', mutation)?.hypothesisClass, 'tenancy_write')
-  const query = { ...mutation, body: '{"query":"query { doc(id: \\"d1\\") { id } }"}' }
-  assert.equal(resolveHypothesisClass('cross_tenant_write', query)?.hypothesisClass, 'tenancy_read')
-})
-
-test('operation refinement takes delete mode from HTTP DELETE or an explicit class, never an RPC op name', () => {
-  const rpcDelete = {
-    method: 'POST',
-    path: '/graphql',
-    headers: JSON_CT,
-    body: '{"query":"mutation { deleteDoc(id: \\"d1\\") { id } }"}',
-  }
-  assert.equal(resolveHypothesisClass('bola', rpcDelete)?.hypothesisClass, 'tenancy_write')
-  const trpcRemove = { method: 'POST', path: '/api/trpc/doc.remove', headers: JSON_CT, body: '{}' }
-  assert.equal(resolveHypothesisClass('idor', trpcRemove)?.hypothesisClass, 'tenancy_write')
-  assert.equal(
-    resolveHypothesisClass('tenancy_delete', rpcDelete)?.hypothesisClass,
-    'tenancy_delete',
-  )
-  const httpDelete = { method: 'DELETE', path: '/api/docs/d1' }
-  assert.equal(resolveHypothesisClass('bola', httpDelete)?.hypothesisClass, 'tenancy_delete')
 })

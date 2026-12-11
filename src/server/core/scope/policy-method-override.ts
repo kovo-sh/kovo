@@ -9,9 +9,9 @@ import {
   lastNonWsIndex,
 } from './policy-text-scan.ts'
 import {
-  scanFormUrlEncodedMethodOverrides,
   scanJsonMethodOverrides,
   scanMultipartMethodOverrides,
+  scanUrlEncodedMethodOverrides,
 } from './policy-override-body-scan.ts'
 
 export function isReadOnlyHttpMethod(method: string, body?: string | null): boolean {
@@ -109,32 +109,9 @@ export function detectMethodOverride(input: {
   if (qIdx >= 0) {
     const hIdx = pathAndQuery.indexOf('#', qIdx)
     const rawQuery = hIdx >= 0 ? pathAndQuery.slice(qIdx + 1, hIdx) : pathAndQuery.slice(qIdx + 1)
-    if (rawQuery) {
-      let foundQueryOverride = false
-      const params = new URLSearchParams(rawQuery)
-      for (const [k, v] of params.entries()) {
-        if (k.toLowerCase() === '_method' && v.trim().length > 0) {
-          foundQueryOverride = true
-          carriers.push('query:_method')
-          pushVerb(v)
-        }
-      }
-      if (!foundQueryOverride) {
-        const queryFallbackRe = /(?:^|&|%26)(?:_|%5f)method=([^&#\s]{1,32})/gi
-        let m: RegExpExecArray | null
-        while ((m = queryFallbackRe.exec(rawQuery)) !== null) {
-          let val = m[1]!
-          try {
-            val = decodeURIComponent(val.replaceAll('+', ' '))
-          } catch {
-            /* keep raw */
-          }
-          if (val.trim().length > 0) {
-            carriers.push('query:_method')
-            pushVerb(val)
-          }
-        }
-      }
+    for (const v of scanUrlEncodedMethodOverrides(rawQuery)) {
+      carriers.push('query:_method')
+      pushVerb(v)
     }
   }
 
@@ -170,26 +147,9 @@ export function detectMethodOverride(input: {
         contentType.includes('application/x-www-form-urlencoded') ||
         (!contentType.includes('json') && /(?:^|&|%26)(?:_|%5f)method=/i.test(rawBody))
       if (looksFormLike) {
-        const formVerbs = scanFormUrlEncodedMethodOverrides(rawBody)
-        for (const v of formVerbs) {
+        for (const v of scanUrlEncodedMethodOverrides(rawBody)) {
           carriers.push('form:_method')
           pushVerb(v)
-        }
-        if (formVerbs.length === 0 && rawBody.includes('%26')) {
-          const formFallbackRe = /(?:^|&|%26)(?:_|%5f)method=([^&#\s]{1,32})/gi
-          let m: RegExpExecArray | null
-          while ((m = formFallbackRe.exec(rawBody)) !== null) {
-            let val = m[1]!
-            try {
-              val = decodeURIComponent(val.replaceAll('+', ' '))
-            } catch {
-              /* keep raw */
-            }
-            if (val.trim().length > 0) {
-              carriers.push('form:_method')
-              pushVerb(val)
-            }
-          }
         }
       }
 

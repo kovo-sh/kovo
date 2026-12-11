@@ -7,6 +7,7 @@ import type { ReactNode } from 'react'
 import { approvalPolicyMeta, capabilityTierMeta } from '../../run-state.ts'
 import { formatExchangeAsCurl } from '../../curl-parser.ts'
 import { indexFindingFixStates, normalizeFindingSeverityOverride } from '../../../findings-view.ts'
+import { redactHeaders } from './finding-proof-model.ts'
 import { loadExchange, useFullExchange, useRun, useRunModel } from '../data.tsx'
 import { Disclosure, LinkRow, Section, Tag } from '../display.tsx'
 import { cap, capF, fmtDate, fmtN, fmtRel, fmtTime, fmtUsd, host, plural, prettyBody, words } from '../format.ts'
@@ -136,7 +137,8 @@ export function ExchangeRow({ id, summary, hl = [] }: { id: string; summary?: Ex
       <span className="min-w-0 flex-1 truncate text-fg-subtle">{full === null ? 'Exchange unavailable' : 'Loading exchange…'}</span>
     </div>
   }
-  const H = full ? lower(full.respHeaders) : null
+  // Canonical client mask (sensitive header names + credential-shaped values), same as the proof viewers.
+  const H = full ? lower(redactHeaders(full.respHeaders)) : null
   const k = hl[0]
   let hv: ReactNode = null
   if (k && H) {
@@ -279,7 +281,7 @@ const obsText = (v: unknown) => v == null ? null : typeof v === 'string' ? v : J
  * masked before formatting, so a copied command never carries a live credential. Null when unavailable.
  */
 export async function redactedCurlFor(runId: string, exchangeId: string, summary?: Exchange): Promise<string | null> {
-  const [full, { redactHeaders }] = await Promise.all([loadExchange(runId, exchangeId).catch(() => null), import('./proof-viewers.tsx')])
+  const full = await loadExchange(runId, exchangeId).catch(() => null)
   const ex = full ?? summary
   if (!ex) return null
   return formatExchangeAsCurl({
@@ -422,18 +424,19 @@ export function ReadFinding({ it }: { it: FindingItem }) {
   </>
 }
 
-interface RequestPreview { method?: string; origin?: string; pathAndQuery?: string; headers?: Record<string, string>; bodyPreview?: unknown }
-function parsePreview(a: Approval): RequestPreview {
-  try { const v = JSON.parse(a.requestPreview) as unknown; return v && typeof v === 'object' ? v as RequestPreview : {} } catch { return {} }
+/**
+ * The server-redacted `requestPreview`, verbatim (JSON pretty-printed). Never re-shaped client-side: Tier-3 proof
+ * gates store `{ proofMode, controlStep, probeStep }` and other producers store the request body itself.
+ */
+function approvalPreviewText(requestPreview: string): string {
+  return prettyBody(requestPreview)
 }
 export function ReadApproval({ it, now = Date.now(), duplicateCount = 1 }: { it: ApprovalItem; now?: number; duplicateCount?: number }) {
   const model = useRunModel()
   const links = useLinks()
   const a = it.ap
   const asg = model.workerById.get(a.assignmentId)
-  const rp = parsePreview(a)
-  const raw = !Object.keys(rp).length && a.requestPreview ? a.requestPreview : null
-  const body = prettyBody(rp.bodyPreview)
+  const preview = approvalPreviewText(a.requestPreview)
   const win = a.expiresAt && a.createdAt ? Math.round((a.expiresAt - a.createdAt) / 60000) : null
   const persona = a.personaHandle && a.personaHandle !== 'None' ? a.personaHandle : null
   const policy = model.run.approvalPolicy
@@ -469,13 +472,12 @@ export function ReadApproval({ it, now = Date.now(), duplicateCount = 1 }: { it:
       <p className="text-fg!">{a.rationale}</p>
       <p>The approval policy is <b className="font-medium text-fg">{approvalPolicyMeta[policy ?? 'auto_review'].label}</b>. {a.policyNote ? a.policyNote + ' ' : 'The safety reviewer deferred this state-changing request to you. '}{expired ? 'This approval window has expired.' : a.status === 'pending' ? 'Nothing is sent until you approve.' : ''}</p>
     </Section>
-    <Section title="Request" right="Exactly what will be sent">
-      {raw != null ? <pre className={RW.pre}>{raw}</pre> : <pre className={RW.pre}>
-        <span className="font-semibold text-warn">{rp.method ?? a.method}</span> {rp.pathAndQuery ?? a.pathAndQuery}{'\n'}
-        <span className="text-fg-subtle">Host:</span> {host(rp.origin ?? a.origin)}
-        {Object.entries(rp.headers ?? {}).map(([k, v]) => <span key={k}>{'\n'}<span className="text-fg-subtle">{k}:</span> {String(v)}</span>)}
-        {body ? '\n\n' + body : <>{'\n\n'}<span className="text-fg-subtle">(empty body)</span></>}
-      </pre>}
+    <Section title="Request" right="Recorded request preview">
+      <pre className={RW.pre}>
+        <span className="font-semibold text-warn">{a.method}</span> {a.pathAndQuery}{'\n'}
+        <span className="text-fg-subtle">Host:</span> {host(a.origin)}
+        {'\n\n'}{preview || <span className="text-fg-subtle">(no preview recorded)</span>}
+      </pre>
     </Section>
     {asg && <Section title="Requested by">
       <LinkRow glyph={<StatusGlyph status={asg.status} />} onClick={() => links.worker(asg.id)}

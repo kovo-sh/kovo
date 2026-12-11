@@ -25,7 +25,7 @@ import {
 } from '../src/server/discovery/audit/policy-role-sets.ts'
 import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import { POLICY_ROLE_KEY_SCAN_BUDGETS } from '../src/server/run-safety-budgets.ts'
-import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/live-tenancy-verifier.ts'
+import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/role-premise-projection.ts'
 
 type Files = Readonly<Record<string, string>>
 

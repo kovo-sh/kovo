@@ -12,7 +12,15 @@
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, join } from 'node:path'
 import { HANDOFF_FILENAME } from '../dispatch-worker.mjs'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
@@ -87,6 +95,13 @@ export const OPUS_REVIEW_REASON = 'opus-review'
 export const MAX_OPUS_REVIEW_REPAIRS = 2
 export const OPUS_FINDINGS_LINE = 'opus-review P0 findings: '
 export const OPUS_FINDINGS_DIRNAME = 'kovo-opus-findings'
+/**
+ * Retention of `kovo-opus-findings/*.json` (one file per BLOCKED_OPUS_REVIEW bounce): after every save the oldest
+ * files beyond this count are deleted, so the operator-approved disk bound (BL-R3-SCRIPTS-B) holds across runs.
+ * Bounds an on-disk log of past bounces only; the row that triggered the save keeps its findings in memory.
+ */
+// kovo-cap: physical:OPUS_FINDINGS_DIR_RETAINED_FILES
+export const MAX_RETAINED_OPUS_FINDINGS_FILES = 64
 
 /** -> `{ severity, ruleId, file, line, proof, edge }`, or null when severity / ruleId are missing. */
 export function normalizeOpusFinding(f) {
@@ -148,12 +163,38 @@ export function saveOpusFindings(
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const path = join(dir, `${String(branch).replace(/[^A-Za-z0-9._-]/g, '_')}-${now()}.json`)
     writeFileSync(path, `${JSON.stringify({ branch, findings })}\n`, { mode: 0o600 })
+    pruneOpusFindingsDir(dir, path, say)
     return path
   } catch (err) {
     say(
       `[kovo-dispatch] OPUS_FINDINGS_SAVE_FAILED branch=${branch} error=${err?.code ?? err?.message ?? err}`,
     )
     return null
+  }
+}
+
+/**
+ * Delete the oldest `*.json` files beyond MAX_RETAINED_OPUS_FINDINGS_FILES (mtime, then name; `keep` always
+ * survives) and log the truncation. A prune failure is logged and never fails the save that just succeeded.
+ */
+function pruneOpusFindingsDir(dir, keep, say) {
+  try {
+    const files = readdirSync(dir)
+      .filter(name => name.endsWith('.json'))
+      .map(name => join(dir, name))
+      .filter(p => p !== keep)
+      .map(p => ({ p, mtime: statSync(p, { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+      .sort((a, b) => b.mtime - a.mtime || (a.p < b.p ? 1 : a.p > b.p ? -1 : 0))
+    const stale = files.slice(MAX_RETAINED_OPUS_FINDINGS_FILES - 1)
+    for (const { p } of stale) rmSync(p, { force: true })
+    if (stale.length)
+      say(
+        `[kovo-dispatch] OPUS_FINDINGS_PRUNED dir=${dir} removed=${stale.length} retained=${files.length - stale.length + 1} max=${MAX_RETAINED_OPUS_FINDINGS_FILES}`,
+      )
+  } catch (err) {
+    say(
+      `[kovo-dispatch] OPUS_FINDINGS_PRUNE_FAILED dir=${dir} error=${err?.code ?? err?.message ?? err}`,
+    )
   }
 }
 

@@ -240,10 +240,6 @@ const SPAWNERS: Record<
     decision: 'default',
     reason: '--mode research only: never merges',
   },
-  'scripts/lib/coverage-gap-oracle.mjs': {
-    decision: 'default',
-    reason: '--mode research only: never merges',
-  },
   'scripts/kovo-dispatch-greening.mjs': {
     decision: 'none',
     reason: 'writes a DAG + dry-run hint; never spawns',

@@ -12,34 +12,18 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import {
-  createServer,
-  request as httpRequest,
-  type IncomingMessage,
-  type ServerResponse,
-} from 'node:http'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { after, before, test } from 'node:test'
 import { bindRawWirePath, rawWirePathOf } from '../src/server/boundary/egress/gateway-http1.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import { h2Headers } from '../src/server/boundary/transport/transport-h2.ts'
 import { openProxyHttp1Route } from '../src/server/boundary/transport/transport-proxy-h1.ts'
-import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
-import { labFsSentinelHostView } from '../src/server/runtime/lab/oss-onboarder.ts'
-import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-
-type RpcReply = { ok: boolean; result?: Record<string, unknown>; error?: string }
 
 const work = mkdtempSync(join(tmpdir(), 'kovo-raw-wire-path-'))
 const containerRoot = join(work, 'container')
@@ -91,78 +75,6 @@ const server = createServer((req, res) => {
 })
 
 let origin = ''
-const sinkCalls: ConfirmedOutcome[] = []
-const sink: FindingSink = {
-  confirm: outcome => (
-    sinkCalls.push(outcome),
-    { findingId: `f-${sinkCalls.length}`, created: true }
-  ),
-  adoptPersisted: () => undefined,
-  get confirmedPersisted() {
-    return sinkCalls.length
-  },
-}
-
-function makeReadOnlySentinel(): LabFsSentinelMount {
-  const hostDir = mkdtempSync(join(work, 'kovo-lab-sentinel-'))
-  chmodSync(hostDir, 0o700)
-  writeFileSync(join(hostDir, 'read'), `${readSecret}\n`, { mode: 0o444 })
-  return { readPath: READ_PATH, readSecret, writeDir: '', hostDir, readOnly: true }
-}
-
-async function withRpc<T>(
-  opts: { allowLocalLab?: boolean; withScopePolicy?: boolean },
-  fn: (call: (op: string, args: Record<string, unknown>) => Promise<RpcReply>) => Promise<T>,
-): Promise<T> {
-  const allowLocalLab = opts.allowLocalLab ?? true
-  const grant: Grant = {
-    canRead: o => o.startsWith(origin),
-    audit: () => undefined,
-    allowLocalLab,
-    maxRpsPerOrigin: 500,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    secrets: [],
-    ...(opts.withScopePolicy
-      ? { scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [origin] } }
-      : {}),
-  }
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant,
-    runId: `run-raw-wire-${randomBytes(4).toString('hex')}`,
-    assignmentId: 'a-raw-wire',
-    targetOrigins: [origin],
-    findingSink: sink,
-    fsSentinel: labFsSentinelHostView(makeReadOnlySentinel()),
-  })
-  await rpc.start()
-  const call = (op: string, args: Record<string, unknown>): Promise<RpcReply> =>
-    new Promise((resolve, reject) => {
-      const body = JSON.stringify({ op, args })
-      const headers = {
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(body),
-        [VERIFY_RPC_HEADER]: rpc.token,
-        [VERIFY_NONCE_HEADER]: rpc.nonce,
-      }
-      const req = httpRequest(
-        { socketPath: rpc.socketPath, path: '/rpc', method: 'POST', headers },
-        res => {
-          let data = ''
-          res.on('data', c => (data += c))
-          res.on('end', () => resolve(JSON.parse(data) as RpcReply))
-        },
-      )
-      req.on('error', reject)
-      req.end(body)
-    })
-  try {
-    return await fn(call)
-  } finally {
-    await rpc.close()
-  }
-}
 
 before(async () => {
   mkdirSync(inContainer(PUBLIC_DIR), { recursive: true })
@@ -178,108 +90,6 @@ before(async () => {
 after(async () => {
   await new Promise<void>(r => server.close(() => r()))
   rmSync(work, { recursive: true, force: true })
-})
-
-test('prove.fileBoundary delivers raw relative path segments verbatim on localLab and confirms vulnerable twin at 0 FP on clean twin', async () => {
-  await withRpc({ allowLocalLab: true, withScopePolicy: true }, async call => {
-    receivedWireTargets.length = 0
-    const beforeSink = sinkCalls.length
-    const vuln = await call('prove.fileBoundary', {
-      mode: 'out_of_root_read',
-      baseline: { path: '/vuln/static/readme.txt' },
-      control: { path: '/vuln/static/about.txt' },
-      variant: { path: '/vuln/static/../../..{{sentinelPath}}', followRedirects: true },
-    })
-    assert.equal(vuln.ok, true, vuln.error ?? '')
-    assert.equal(vuln.result?.confirmed, true, `${vuln.result?.rejectedBy}: ${vuln.result?.reason}`)
-    assert.equal(vuln.result?.oracle, 'file_boundary')
-    assert.equal(vuln.result?.subRule, 'out_of_root_read')
-    assert.equal(JSON.stringify(vuln.result).includes(readSecret), false, 'secret stays Plane-1')
-    assert.equal(sinkCalls.length, beforeSink + 1)
-
-    const expectedWire = `/vuln/static/../../..${READ_PATH}`
-    assert.ok(
-      receivedWireTargets.includes(expectedWire),
-      `expected verbatim wire path ${expectedWire}, got ${JSON.stringify(receivedWireTargets)}`,
-    )
-
-    const clean = await call('prove.fileBoundary', {
-      mode: 'out_of_root_read',
-      baseline: { path: '/clean/static/readme.txt' },
-      control: { path: '/clean/static/about.txt' },
-      variant: { path: '/clean/static/../../..{{sentinelPath}}' },
-    })
-    assert.equal(clean.ok, true, clean.error ?? '')
-    assert.equal(clean.result?.confirmed, false)
-    assert.equal(clean.result?.rejectedBy, 'variant_not_2xx')
-    assert.equal(sinkCalls.length, beforeSink + 1, 'clean twin persists nothing (0 FP)')
-  })
-})
-
-test('prove.fileBoundary delivers encoded-separator paths verbatim on localLab and stays non-redirecting', async () => {
-  await withRpc({ allowLocalLab: true, withScopePolicy: true }, async call => {
-    receivedWireTargets.length = 0
-    const beforeSink = sinkCalls.length
-    const vuln = await call('prove.fileBoundary', {
-      mode: 'out_of_root_read',
-      baseline: { path: '/vuln/static/readme.txt' },
-      control: { path: '/vuln/static/about.txt' },
-      variant: { path: '/vuln/static/..%2f..%2f..{{sentinelPath}}' },
-    })
-    assert.equal(vuln.ok, true, vuln.error ?? '')
-    assert.equal(vuln.result?.confirmed, true, `${vuln.result?.rejectedBy}: ${vuln.result?.reason}`)
-    assert.equal(sinkCalls.length, beforeSink + 1)
-    assert.ok(
-      receivedWireTargets.includes(`/vuln/static/..%2f..%2f..${READ_PATH}`),
-      `expected verbatim encoded separator wire path, got ${JSON.stringify(receivedWireTargets)}`,
-    )
-
-    // Worker-supplied followRedirects: true on fileReadRound is ignored (302 does not redirect).
-    receivedWireTargets.length = 0
-    const redir = await call('prove.fileBoundary', {
-      mode: 'out_of_root_read',
-      baseline: { path: '/vuln/static/readme.txt' },
-      control: { path: '/vuln/static/about.txt' },
-      variant: { path: '/redir/..{{sentinelPath}}', followRedirects: true },
-    })
-    assert.equal(redir.ok, true, redir.error ?? '')
-    assert.equal(redir.result?.confirmed, false)
-    assert.equal(redir.result?.rejectedBy, 'variant_not_2xx')
-    assert.equal(
-      receivedWireTargets.filter(p => p === '/vuln/static/readme.txt').length,
-      1,
-      '302 redirect target was not followed',
-    )
-  })
-})
-
-test('generic http.send and worker-spoofed rawWirePath fail closed without dialing the server', async () => {
-  await withRpc({ allowLocalLab: true }, async call => {
-    receivedWireTargets.length = 0
-    const rawRel = `/vuln/static/../../..${READ_PATH}`
-
-    const generic = await call('http.send', { method: 'GET', path: rawRel })
-    assert.equal(generic.ok, false)
-    assert.match(generic.error ?? '', /ambiguous dot-segment|malformed/i)
-
-    const spoofed = await call('http.send', {
-      method: 'GET',
-      path: rawRel,
-      rawWirePath: true,
-    })
-    assert.equal(spoofed.ok, false)
-    assert.match(spoofed.error ?? '', /ambiguous dot-segment|malformed/i)
-
-    const encodedSpoofed = await call('http.send', {
-      method: 'GET',
-      path: `/vuln/static/..%2f..%2f..${READ_PATH}`,
-      rawWirePath: true,
-    })
-    assert.equal(encodedSpoofed.ok, false)
-    assert.match(encodedSpoofed.error ?? '', /ambiguous dot-segment|malformed/i)
-
-    assert.equal(receivedWireTargets.length, 0, 'rejected RPC probes never hit the wire')
-  })
 })
 
 test('admission fail-closed invariants: non-localLab, non-rawWirePath, non-http, CR/LF/NUL, leading //, length cap, and origin scope', () => {

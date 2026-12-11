@@ -20,7 +20,10 @@ import { isolatableOutageStatus } from './swarm-worker-loop.ts'
 export type SwarmRunFailureSettlement =
   | {
       readonly kind: 'provider_outage_no_progress'
-      /** The typed kind of the first outage (e.g. `quota`). */
+      /**
+       * The typed kind of the first soft outage, else (every outage hard) of the first one: `quota` / `auth` names the
+       * run only when every session's pool was auth / quota-dead, never a mixed pool with one dead profile.
+       */
       readonly providerFailureKind: ProviderFailureKind
       /** Its upstream status; `null` for a status-less transport failure. */
       readonly status: number | null
@@ -70,12 +73,13 @@ export function classifySwarmRunFailure(
   if (failures.length === 0) throw new Error('classifySwarmRunFailure: no failure to classify')
   if (progress.provesRun > 0 || progress.confirmed > 0) return { kind: 'engine_failure' }
   const outages = failures.map(providerOutage)
-  const first = outages[0]
-  if (!first || outages.some(o => o === null)) return { kind: 'engine_failure' }
+  if (outages.some(o => o === null)) return { kind: 'engine_failure' }
+  const typed = outages.filter((o): o is ProviderFailureError => o !== null)
+  const named = typed.find(o => !o.hard) ?? typed[0]
   return {
     kind: 'provider_outage_no_progress',
-    providerFailureKind: first.kind,
-    status: first.status ?? null,
+    providerFailureKind: named.kind,
+    status: named.status ?? null,
     failedSessions: outages.length,
   }
 }

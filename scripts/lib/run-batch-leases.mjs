@@ -12,7 +12,9 @@
  *
  * Leases: owner = this process (`pid`), bound after spawn to the job's detached process group (`pgid`)
  * so a job outliving run-batch keeps its reservation; renewed every ttl/3 while the
- * job runs (`renewPlacementLease`), released the moment it ends. A handle shares in-process release
+ * job runs (`renewPlacementLease`), released the moment it ends. A transient ledger failure (lock busy)
+ * in renew / re-record / bind / release is logged and retried by the next heartbeat (or lapses by TTL),
+ * never thrown into a running DAG. A handle shares in-process release
  * wake-ups between the batches that use it (other processes re-probe on their poll interval). With the
  * file ledger disabled (KOVO_POOL_LEASES_OFF / node --test) a handle uses a pool-leases memory store.
  *
@@ -125,35 +127,50 @@ export function createInflightLedger(deps = {}) {
     held.set(job, entry)
   }
 
+  /**
+   * Ledger write on a live job's behalf (renew / re-record / bind / release). A throw (lock busy, IO) is
+   * logged and reported as `false`, never propagated: it runs from timers and job-exit handlers, where it
+   * would crash the whole DAG. The heartbeat retries every ttl/3; an unreleased lease lapses by TTL.
+   */
+  const ledgerOp = (what, job, fn) => {
+    try {
+      fn()
+      return true
+    } catch (err) {
+      const stderr = deps.stderr ?? process.stderr
+      stderr.write(
+        `[run-batch] POOL_LEASE ${what} failed job=${job.name} (${err?.message ?? err})\n`,
+      )
+      return false
+    }
+  }
+
   const heartbeat = (job, entry) => {
     if (held.get(job) !== entry) return
-    const stderr = deps.stderr ?? process.stderr
     let renewed
-    try {
+    const ok = ledgerOp('renew', job, () => {
       renewed = renewPlacementLease(entry.leaseId, {
         ...ledger,
         now: now(),
         pgid: entry.pgid ?? undefined,
       })
-    } catch (err) {
-      // Lock/IO hiccup: the TTL is 3x this interval, so the next tick still renews in time.
-      stderr.write(`[run-batch] POOL_LEASE renew failed job=${job.name} (${err?.message ?? err})\n`)
-      return
-    }
-    if (renewed) return
-    // Pruned under us (TTL lapsed while the event loop was blocked): re-record on the same node.
-    stderr.write(
+    })
+    if (!ok || renewed) return
+    // Pruned under us (TTL lapsed while the event loop was blocked): re-record on the same node. A failed
+    // re-record keeps this entry (and its timer), so the next tick retries it.
+    ;(deps.stderr ?? process.stderr).write(
       `[run-batch] POOL_LEASE lost job=${job.name} node=${entry.node.name}; re-recording\n`,
     )
-    record(job, { force: entry.node })
+    if (!ledgerOp('re-record', job, () => record(job, { force: entry.node }))) return
     if (entry.pgid) bind(job, entry.pgid)
   }
 
   const bind = (job, pgid) => {
     const entry = held.get(job)
     if (!entry || !(Number.isInteger(pgid) && pgid > 1)) return
+    // Set first: a failed bind is retried by the heartbeat, which always renews with entry.pgid.
     entry.pgid = pgid
-    renewPlacementLease(entry.leaseId, { ...ledger, now: now(), pgid })
+    ledgerOp('bind', job, () => renewPlacementLease(entry.leaseId, { ...ledger, now: now(), pgid }))
   }
 
   return {
@@ -172,7 +189,9 @@ export function createInflightLedger(deps = {}) {
       if (!entry) return
       held.delete(job)
       clearInterval(entry.timer)
-      releasePlacementLease(entry.leaseId, { ...ledger, now: now() })
+      ledgerOp('release', job, () =>
+        releasePlacementLease(entry.leaseId, { ...ledger, now: now() }),
+      )
       for (const w of [...waiters]) w()
     },
     entries() {

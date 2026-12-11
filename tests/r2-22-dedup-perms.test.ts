@@ -29,7 +29,6 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_MAX_FN_LINES, runFunctionGrowthCheck } from '../scripts/check-function-growth.ts'
 import { expandPathAliases, loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import * as browserSessionAuth from '../src/server/boundary/auth/browser-session-auth.ts'
 import {
   buildChromiumLaunchArgs,
@@ -40,12 +39,7 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import * as personaAuth from '../src/server/boundary/auth/persona-auth.ts'
 import * as scopedBrowser from '../src/server/boundary/browser/scoped-browser.ts'
-import {
-  VERIFY_RPC_CONTEXT_NAME,
-  VERIFY_RPC_SOCKET_NAME,
-  VERIFY_RPC_TOKEN_NAME,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
+import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/core/ports/kernel-host-ports.ts'
 import {
   LinuxWorkerBackend,
   ensureRpcMountReadable,
@@ -235,91 +229,6 @@ test('PR-22a: browser entrypoints share the single launch.ts builder (no per-ent
   assert.ok(errA.cause instanceof Error)
 })
 
-// ---------------------------------------------------------------------------
-// 2. PR-22b: Worker mount & IPC permission hardening (M-8 / L-7)
-// ---------------------------------------------------------------------------
-
-test('PR-22b static guard: zero 0o777/0o666/0o444/0o711 worker RPC/IPC modes in verify-rpc.ts and worker-backend.ts', () => {
-  const verifyRpcSrc = stripComments(readFileSync(join(SERVER_DIR, 'verify', 'rpc', 'verify-rpc.ts'), 'utf8'))
-  for (const forbidden of ['0o777', '0o666', '0o444', '0o711']) {
-    assert.equal(
-      verifyRpcSrc.includes(forbidden),
-      false,
-      `verify-rpc.ts must not contain world-accessible mode ${forbidden}`,
-    )
-  }
-
-  const workerBackendSrc = stripComments(readFileSync(join(SERVER_DIR, 'runtime', 'sandbox', 'worker-backend.ts'), 'utf8'))
-  // Extract makeOneShotIpcDir and ensureRpcMountReadable bodies for precise mode verification.
-  const makeIpcMatch = /function makeOneShotIpcDir[\s\S]*?\n\}/.exec(workerBackendSrc)
-  assert.ok(makeIpcMatch, 'makeOneShotIpcDir must exist in worker-backend.ts')
-  for (const forbidden of ['0o777', '0o666', '0o444']) {
-    assert.equal(makeIpcMatch[0].includes(forbidden), false, `makeOneShotIpcDir must not use ${forbidden}`)
-  }
-
-  const ensureRpcMatch = /export function ensureRpcMountReadable[\s\S]*?\n\}/.exec(workerBackendSrc)
-  assert.ok(ensureRpcMatch, 'ensureRpcMountReadable must exist in worker-backend.ts')
-  for (const forbidden of ['0o777', '0o666', '0o444', '0o711', '0o011', '0o044', '0o066']) {
-    assert.equal(ensureRpcMatch[0].includes(forbidden), false, `ensureRpcMountReadable must not use ${forbidden}`)
-  }
-})
-
-test('PR-22b: VerifyRpcServer uses group-scoped 0o750/0o640/0o660 (non-10001) and 0o700/0o600 (UID 10001) with zero world bits', async t => {
-  const dummyGrant: Grant = {
-    canRead: () => false,
-    audit: () => undefined,
-  }
-  const prevUmask = process.umask(0o077)
-  t.after(() => { process.umask(prevUmask) })
-
-  // 1. Standard non-10001 host UID -> group-scoped 0o750 / 0o640 / 0o660, zero world bits.
-  const server = new VerifyRpcServer({
-    broker: new RequestBroker({ rejectUnauthorized: false }),
-    grant: dummyGrant,
-    runId: 'run-r2-22-host',
-    assignmentId: 'asgn-r2-22-host',
-    targetOrigins: ['http://127.0.0.1:18080'],
-  })
-  t.after(() => server.close())
-  await server.start()
-
-  const dirMode = statSync(server.hostDir).mode & 0o777
-  const tokenMode = statSync(join(server.hostDir, VERIFY_RPC_TOKEN_NAME)).mode & 0o777
-  const contextMode = statSync(join(server.hostDir, VERIFY_RPC_CONTEXT_NAME)).mode & 0o777
-  const sockMode = lstatSync(server.socketPath).mode & 0o777
-
-  assert.equal(dirMode, 0o750)
-  assert.equal(tokenMode, 0o640)
-  assert.equal(contextMode, 0o640)
-  assert.equal(sockMode, 0o660)
-  assert.equal(dirMode & 0o007, 0)
-  assert.equal(tokenMode & 0o007, 0)
-  assert.equal(contextMode & 0o007, 0)
-  assert.equal(sockMode & 0o007, 0)
-
-  // 2. Host UID 10001 -> strictly owner-only 0o700 / 0o600, zero group or world bits.
-  const origGetuid = process.getuid
-  process.getuid = () => 10001
-  try {
-    const server10001 = new VerifyRpcServer({
-      broker: new RequestBroker({ rejectUnauthorized: false }),
-      grant: dummyGrant,
-      runId: 'run-r2-22-10001',
-      assignmentId: 'asgn-r2-22-10001',
-      targetOrigins: ['http://127.0.0.1:18080'],
-    })
-    t.after(() => server10001.close())
-    await server10001.start()
-
-    assert.equal(statSync(server10001.hostDir).mode & 0o777, 0o700)
-    assert.equal(statSync(join(server10001.hostDir, VERIFY_RPC_TOKEN_NAME)).mode & 0o777, 0o600)
-    assert.equal(statSync(join(server10001.hostDir, VERIFY_RPC_CONTEXT_NAME)).mode & 0o777, 0o600)
-    assert.equal(lstatSync(server10001.socketPath).mode & 0o777, 0o600)
-  } finally {
-    process.getuid = origGetuid
-  }
-})
-
 test('PR-22b: ensureRpcMountReadable strips world bits, workerContainerCreateArgs emits --group-add (never 0), and one-shot IPC is 0o770/0o700', async t => {
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-r2-22-ipc-'))
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -443,56 +352,60 @@ test(
   'PR-22c: check-function-growth.ts is a parser-only (fast) scan in warn-only mode and fails only under --strict',
   { timeout: process.env.CI ? 45_000 : 25_000 },
   t => {
-    // 1. Live scan over src/server/ in warn-only mode.
+    // 1. Parser-only invariant + warn-only contract.
     // Speed is pinned STRUCTURALLY, not by a live wall-clock/CPU budget: a timing assertion under the
     // 24-way parallel worker-gate run was the #1 recurring flake. The scan stays fast because it is
     // parser-only (`ts.createSourceFile`) and never builds a type-checker Program / LanguageService;
     // that invariant is deterministic and is what actually regresses when the analyzer gets slow.
+    // The live src/server walk is NOT repeated here: `scripts/worker-gate.sh` runs
+    // `check-function-growth.ts --baseline` over HEAD as a dedicated static-check phase.
     const analyzerSrc = readFileSync(join(REPO_ROOT, 'scripts/check-function-growth.ts'), 'utf8')
     assert.ok(analyzerSrc.includes('ts.createSourceFile('), 'analyzer must parse with parser-only ts.createSourceFile')
     for (const slowApi of ['createProgram(', 'getTypeChecker(', 'createLanguageService(', 'createWatchProgram(']) {
       assert.equal(analyzerSrc.includes(slowApi), false, `analyzer must stay parser-only (found ${slowApi})`)
     }
-    const live = runFunctionGrowthCheck({ rootDir: REPO_ROOT, dir: 'src/server' })
-    assert.equal(live.ok, true, 'warn-only mode must always return ok=true')
-    assert.equal(live.strict, false)
-    assert.ok(Number.isFinite(live.durationMs) && live.durationMs >= 0, `scan must report its durationMs, got ${live.durationMs}`)
-  assert.ok(live.filesScanned >= 40, `expected >=40 src/server files, got ${live.filesScanned}`)
-  assert.ok(live.functionsScanned >= 200, `expected >=200 functions, got ${live.functionsScanned}`)
-  assert.equal(live.maxFnLines, DEFAULT_MAX_FN_LINES, 'warn-only scan must default to DEFAULT_MAX_FN_LINES')
-  assert.ok(
-    live.oversizedFunctions.every(fn => fn.lines > DEFAULT_MAX_FN_LINES),
-    `every oversized function must exceed the ${DEFAULT_MAX_FN_LINES}L default cap`,
-  )
-  assert.ok(
-    live.oversizedFunctions.some(fn => fn.name === 'verifyReceipt' && fn.file.endsWith(canonicalServerRel('proof-receipt.ts'))),
-    'analyzer should detect known oversized function verifyReceipt in proof-receipt.ts',
-  )
 
-  // 2. Deterministic synthetic fixture: warn-only exits 0; --strict exits 1 on oversized and 0 on clean.
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-fn-growth-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const bodyLines = Array.from({ length: 25 }, (_, i) => `  const v${i} = ${i}`).join('\n')
-  writeFileSync(
-    join(dir, 'sample.ts'),
-    `export function giantHelper(): number {\n${bodyLines}\n  return v0\n}\n`,
-  )
+    // 2. Deterministic synthetic fixture: default-cap warn-only scan; warn-only exits 0; --strict exits 1 on oversized and 0 on clean.
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-fn-growth-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const bodyLines = Array.from({ length: 25 }, (_, i) => `  const v${i} = ${i}`).join('\n')
+    writeFileSync(
+      join(dir, 'sample.ts'),
+      `export function giantHelper(): number {\n${bodyLines}\n  return v0\n}\n`,
+    )
+    const hugeLines = Array.from({ length: DEFAULT_MAX_FN_LINES + 5 }, (_, i) => `  const h${i} = ${i}`).join('\n')
+    writeFileSync(join(dir, 'huge.ts'), `export function hugeHelper(): number {\n${hugeLines}\n  return h0\n}\n`)
 
-  const warnReport = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 10, maxFileLines: 100, strict: false })
-  assert.equal(warnReport.ok, true)
-  assert.equal(warnReport.oversizedFunctions.length, 1)
-  assert.equal(warnReport.oversizedFunctions[0]!.name, 'giantHelper')
+    const defaults = runFunctionGrowthCheck({ rootDir: dir, dir: '.' })
+    assert.equal(defaults.ok, true, 'warn-only mode must always return ok=true')
+    assert.equal(defaults.strict, false)
+    assert.ok(
+      Number.isFinite(defaults.durationMs) && defaults.durationMs >= 0,
+      `scan must report its durationMs, got ${defaults.durationMs}`,
+    )
+    assert.equal(defaults.filesScanned, 2)
+    assert.equal(defaults.maxFnLines, DEFAULT_MAX_FN_LINES, 'warn-only scan must default to DEFAULT_MAX_FN_LINES')
+    assert.deepEqual(defaults.oversizedFunctions.map(fn => fn.name), ['hugeHelper'], 'only the over-default function is flagged')
+    assert.ok(
+      defaults.oversizedFunctions.every(fn => fn.lines > DEFAULT_MAX_FN_LINES),
+      `every oversized function must exceed the ${DEFAULT_MAX_FN_LINES}L default cap`,
+    )
+    rmSync(join(dir, 'huge.ts'))
 
+    const warnReport = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 10, maxFileLines: 100, strict: false })
+    assert.equal(warnReport.ok, true)
+    assert.equal(warnReport.oversizedFunctions.length, 1)
+    assert.equal(warnReport.oversizedFunctions[0]!.name, 'giantHelper')
   const strictFail = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 10, maxFileLines: 100, strict: true })
   assert.equal(strictFail.ok, false)
 
   const strictPass = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 50, maxFileLines: 100, strict: true })
   assert.equal(strictPass.ok, true)
 
-  // 3. CLI smoke test (warn-only exit 0).
+  // 3. CLI smoke test (warn-only exit 0) over the synthetic fixture; the live src/server scan is a worker-gate phase.
   const cliOut = execFileSync(
     process.execPath,
-    [join(REPO_ROOT, 'scripts', 'check-function-growth.ts'), '--dir', 'src/server'],
+    [join(REPO_ROOT, 'scripts', 'check-function-growth.ts'), '--root', dir, '--dir', '.'],
     { cwd: REPO_ROOT, encoding: 'utf8' },
   )
   assert.match(cliOut, /check-function-growth \[WARN-ONLY\] PASS/)

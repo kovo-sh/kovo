@@ -1,6 +1,6 @@
 import type { VerificationTier } from '../../../domain.ts'
-import { declarativeReplaySpecSchema, floorRecipeEnvelopeSchema, replaySpecOrigins } from '../../../replay-spec.ts'
-import type { DeclarativeReplaySpec, ReplayAssertionOutcome } from '../../../replay-spec.ts'
+import { agentScriptProofEnvelopeSchema, declarativeReplaySpecSchema, floorRecipeEnvelopeSchema, replaySpecOrigins } from '../../../replay-spec.ts'
+import type { AgentScriptProofEnvelope, DeclarativeReplaySpec, ReplayAssertionOutcome } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
 import type { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
@@ -8,11 +8,16 @@ import type { Store } from '../../store.ts'
 import type { WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import { validateReplayAgentScriptEnvelope } from '../../proof-receipt.ts'
 import type { ProofReceipt, ProofReceiptMode, ReceiptVerification } from '../../proof-receipt.ts'
-import { persistedAgentScriptOf } from '../script/agent-script-proof.ts'
 import { outcomeText, payloadSha256, retestPersistedProveArtifact } from './replay-prove-retest.ts'
 
-// `exec-verify-finding-store.ts` reads persisted agent-script envelopes through the verifier module.
-export { persistedAgentScriptOf }
+/** Parse a persisted legacy agent-script envelope off a replay spec (`null` when absent or malformed). */
+export function persistedAgentScriptOf(spec: unknown): { envelope: AgentScriptProofEnvelope; origin: string } | null {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return null
+  const record = spec as Record<string, unknown>
+  const parsed = agentScriptProofEnvelopeSchema.safeParse(record.agentScript)
+  if (!parsed.success) return null
+  return { envelope: parsed.data, origin: typeof record.origin === 'string' ? record.origin : '' }
+}
 
 export type ReplayVerdict = 'confirmed' | 'static_verified' | 'dismissed' | 'inconclusive'
 export type RetestVerdict = 'reproduced' | 'fixed' | 'inconclusive'

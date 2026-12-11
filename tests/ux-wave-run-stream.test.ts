@@ -362,6 +362,8 @@ test('A6: Board autocomplete drops non-wakeable handles, routes @coordinator/@al
   const peerCmd = helpers.composerCommandForText('@auth inspect oauth', '@auth inspect oauth')
   assert.equal(peerCmd.action, 'board_post')
   assert.deepEqual(peerCmd.mentions, ['auth'])
+  const longPeer = `@auth ${'x'.repeat(maxBoardBodyLength + 50)}`
+  assert.equal(helpers.composerCommandForText(longPeer, longPeer).body, longPeer, 'Peer posts are never silently sliced')
 
   const coordSrc = readRepoFile('src', 'components', 'run', 'coordinator.tsx')
   assert.equal(coordSrc.includes("plural(items.length, 'message')"), true, 'Board header count must use items.length')
@@ -496,9 +498,9 @@ test('B7 + C: Verify Fix & Generate verified patch are unified and gated on repl
     canVerifyFix: (f: { status: string; replaySpecId?: string | null }) => boolean
     canGeneratePatch: (f: { status: string; codeLocations?: unknown[] }) => boolean
   }>(
-    ['src', 'components', 'run', 'views', 'findings-inspector.tsx'],
+    ['src', 'components', 'run', 'views', 'finding-verify-dag.tsx'],
     'export function canVerifyFix(',
-    'const TIER_L:',
+    'export const TIER_L:',
     { normFStatus: (s: string) => s === 'verified' || s === 'static_verified' ? 'confirmed' : s },
   )
 
@@ -511,7 +513,9 @@ test('B7 + C: Verify Fix & Generate verified patch are unified and gated on repl
   assert.equal(canGeneratePatch({ status: 'confirmed', codeLocations: [] }), false)
   assert.equal(canGeneratePatch({ status: 'pending', codeLocations: [{ repo: 'app', file: 'a.ts', startLine: 1, endLine: 2 }] }), false)
 
-  const inspectorSrc = readRepoFile('src', 'components', 'run', 'views', 'findings-inspector.tsx')
+  // FindingInspector's footer actions (Verify Fix, Generate patch) live in the finding-footer-actions.tsx sibling.
+  const inspectorSrc = ['findings-inspector.tsx', 'finding-footer-actions.tsx']
+    .map(file => readRepoFile('src', 'components', 'run', 'views', file)).join('\n')
   assert.equal(inspectorSrc.includes('toast.undoable'), false, 'FindingInspector Verify Fix must run immediately without undoable delay')
   assert.equal(inspectorSrc.includes('generatePatchAction'), true, 'FindingInspector must support Generate verified patch')
   assert.equal(inspectorSrc.includes('await refresh()'), true, 'FindingInspector Generate Patch must await refresh()')

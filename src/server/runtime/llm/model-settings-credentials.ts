@@ -296,6 +296,28 @@ export function writeCredentialPin(
   return path
 }
 
+function unlinkIfPresent(path: string): void {
+  try {
+    unlinkSync(path)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+}
+
+/**
+ * Remove a credential's secret file, pin sidecar, and ledger entry. The identifier is validated before any
+ * filesystem path is built, so a tampered row can never steer an unlink outside the credentials directory.
+ * Already-absent files are fine; every other failure propagates so a stale secret is never left silently.
+ */
+export function removeCredentialArtifacts(directory: string, credentialId: string): void {
+  const safeId = assertSafeCredentialId(credentialId)
+  unlinkIfPresent(join(kovoCredentialsDir(directory), safeId))
+  unlinkIfPresent(credentialPinPath(directory, safeId))
+  updatePinLedger(directory, pins => {
+    pins.delete(safeId)
+  })
+}
+
 export function credentialPathInDir(credDir: string, credentialId: string): string {
   const safeId = assertSafeCredentialId(credentialId)
   const dirSt = assertNotSymlinkIfExists(credDir, 'credentials directory')

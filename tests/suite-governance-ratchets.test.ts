@@ -20,27 +20,31 @@ import { dirname, join, posix, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runCloneCheck } from '../scripts/check-clones.ts'
-import type { CloneCheckReport } from '../scripts/check-clones.ts'
 import {
   loadConfirmationKernelFiles,
   resolveIdInPlans,
   runFixProvenanceCheck,
 } from '../scripts/check-fix-provenance.ts'
-import { extractSplitTickets, loadSizeBaseline, runFunctionGrowthCheck } from '../scripts/check-function-growth.ts'
+import { loadSizeBaseline, runFunctionGrowthCheck } from '../scripts/check-function-growth.ts'
+import { extractSplitTicketScopes } from '../scripts/lib/split-ticket-scope.mts'
 import {
   checkKernelReviewRepo,
   evaluateKernelReview,
   extractModelFamily,
   formatKernelReviewReport,
   FALLBACK_CONFIRMATION_KERNEL_FILES,
-  gitTrailerLines,
   isConcreteReviewerModelId,
-  isConcreteReviewId,
   loadConfirmationKernelManifest,
-  parseClosesPostReviewTrailers,
-  parsePostReviewPendingTrailers,
   scanPostReviews,
 } from '../scripts/check-kernel-review.ts'
+import {
+  expeditedPostReviewId,
+  gitTrailerLines,
+  isConcreteReviewId,
+  parseClosesPostReviewTrailers,
+  parseExpeditedOverrideTrailer,
+  parsePostReviewPendingTrailers,
+} from '../scripts/lib/kernel-post-review.ts'
 import {
   checkVerdictFlipRepo,
   detectVerdictFlips,
@@ -77,12 +81,12 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
    *     - passes when proper `Verdict-flip:` / `Kernel-change:` + `Reviewed-by:` trailers exist.
    *  2. `scripts/check-kernel-review.ts`:
    *     - passes cleanly on non-kernel diffs;
-   *     - loads `scripts/kernel-manifest.json` when present and falls back to the 18-file kernel set;
+   *     - loads `scripts/kernel-manifest.json` (fail-closed, no hardcoded fallback set);
    *     - rejects kernel diffs missing `Reviewed-by:`, citing a placeholder / non-concrete
    *       reviewer model ID, or citing a missing / non-rejecting (TP) bypass corpus case;
    *     - passes when a concrete `Reviewed-by:` (same-family fresh session allowed, e.g.
    *       `claude-opus-5-5` reviewing `claude-opus-5-5`) + newly added rejecting FP corpus case
-   *       (or `--allow-case-id` / `Expedited-kernel-fix:` override) is present.
+   *       (or a git-trailer `Expedited-kernel-fix:` override, which owes an `expedited-<sha12>` post-review) is present.
    *  3. `scripts/merge-stream.sh` hook & `AGENTS.md` kernel-lane policy.
    */
 
@@ -298,10 +302,9 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
   // ============================================================================
 
   test('R3-05.3: check-kernel-review passes on non-kernel diffs, enforces concrete reviewer (same-family fresh session allowed) + rejecting FP bypass case, and honors Expedited-kernel-fix override', (t) => {
-    // Confirm 18-file canonical fallback list includes the R3-04 additions.
-    assert.equal(FALLBACK_CONFIRMATION_KERNEL_FILES.length, 18)
+    // Confirm the 13-file canonical fallback list (DEL-LEGACY W2A-1/W2A-2 pruned 5 deleted files) includes the R3-04 additions.
+    assert.equal(FALLBACK_CONFIRMATION_KERNEL_FILES.length, 13)
     assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/terminal-oracle-registry.ts'))
-    assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/verify-prove-handlers.ts'))
     assert.ok(FALLBACK_CONFIRMATION_KERNEL_FILES.includes('src/server/composite-autodag.ts'))
 
     // Model family classification
@@ -419,23 +422,64 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(validReview.acceptedReview?.reviewerFamily, 'anthropic-claude')
     assert.equal(validReview.bypassCase?.expectedConfirmed, false)
 
-    // 3g. Operator-signed Expedited-kernel-fix override -> PASS (and malformed override -> FAIL)
+    // 3g. Operator-signed Expedited-kernel-fix override -> PASS only with a trusted signature by the named operator
+    // (unsigned -> FAIL; tests/governance-override-auth.test.ts covers real SSH-signed commits), malformed -> FAIL.
+    const expeditedMsg = [
+      'fix(security): emergency bypass patch',
+      '',
+      'Expedited-kernel-fix: operator:secops critical production bypass; independent review due within 24h',
+    ].join('\n')
+    const expeditedTrailer = parseExpeditedOverrideTrailer(expeditedMsg).valid!
     const expeditedPass = evaluateKernelReview({
       changedFiles: ['src/server/terminal-oracle-registry.ts'],
-      commitMessages: [
-        'fix(security): emergency bypass patch',
-        '',
-        'Expedited-kernel-fix: operator:secops critical production bypass; independent review due within 24h',
-      ].join('\n'),
+      commitMessages: expeditedMsg,
+      expeditedSignatures: [{ commit: 'a'.repeat(40), trailer: expeditedTrailer, status: 'G', signer: 'operator:secops' }],
     })
     assert.equal(expeditedPass.ok, true)
     assert.equal(expeditedPass.expeditedOverride?.operatorId, 'operator:secops')
+    const expeditedUnsigned = evaluateKernelReview({
+      changedFiles: ['src/server/terminal-oracle-registry.ts'],
+      commitMessages: expeditedMsg,
+    })
+    assert.equal(expeditedUnsigned.ok, false)
+    assert.equal(expeditedUnsigned.expeditedOverride, null)
 
     const expeditedMalformed = evaluateKernelReview({
       changedFiles: ['src/server/terminal-oracle-registry.ts'],
       commitMessages: 'fix(security): emergency\n\nExpedited-kernel-fix: secops\n',
     })
     assert.equal(expeditedMalformed.ok, false)
+
+    // 3g'. The override is a git trailer only: an indented / body-prose mention never skips review.
+    for (const prose of [
+      'fix(security): emergency\n\nWhy:\n  Expedited-kernel-fix: only operators may use this\n',
+      'fix(security): emergency\n\nThe Expedited-kernel-fix: trailer\nExpedited-kernel-fix: operator:secops was considered\n',
+    ]) {
+      assert.deepEqual(parseExpeditedOverrideTrailer(prose), { valid: null, malformed: null })
+      const res = evaluateKernelReview({ changedFiles: ['src/server/terminal-oracle-registry.ts'], commitMessages: prose })
+      assert.equal(res.ok, false)
+      assert.equal(res.expeditedOverride, null)
+    }
+    // A prose `Kernel-cosmetic:` mention no longer takes (and fails) the cosmetic path: the review requirement applies.
+    const proseCosmetic = evaluateKernelReview({
+      changedFiles: ['src/server/oracle-invariants.ts', corpusFpPath],
+      addedOrModifiedCorpusFiles: [corpusFpPath],
+      corpusFileContents: corpusFpMap,
+      commitMessages: [
+        'fix(oracle): guard', '', 'This is a behavioral fix, so no trailer like', '  Kernel-cosmetic: comment-only edit', 'applies.', '',
+        'Reviewed-by: claude-opus-5-5 r3-05-bypass-fp',
+      ].join('\n'),
+    })
+    assert.equal(proseCosmetic.ok, true, proseCosmetic.violations.join('; '))
+    // One rejecting predicate: a corpus case without `"side": "fp"` cannot pass at merge time (nor close a post-review).
+    const noSide = evaluateKernelReview({
+      changedFiles: ['src/server/oracle-invariants.ts', corpusFpPath],
+      addedOrModifiedCorpusFiles: [corpusFpPath],
+      corpusFileContents: new Map([[corpusFpPath, JSON.stringify({ id: 'r3-05-bypass-fp', expected: { confirmed: false } })]]),
+      commitMessages: opusMsg('claude-opus-5-5'),
+    })
+    assert.equal(noSide.ok, false)
+    assert.match(noSide.violations.join('\n'), /rejecting case/)
 
     // 3h. Manifest loader reads scripts/kernel-manifest.json when present!
     const manifestDir = makeTempDir(t, 'r305-manifest-')
@@ -457,40 +501,39 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(manifestProtected.manifestSource, 'scripts/kernel-manifest.json')
   })
 
-  test('R3-05.4: check-kernel-review CLI supports --allow-case-id and git repo checks', (t) => {
+  test('R3-05.4: check-kernel-review CLI reads corpus bytes at HEAD (never the working tree) and rejects --allow-case-id', (t) => {
     const { repo, git } = initTempGitRepo(t, 'r305-kr-cli-')
     mkdirSync(join(repo, 'src/server'), { recursive: true })
+    mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
     writeFileSync(join(repo, 'src/server/oracle-invariants.ts'), 'export const v = 1\n')
     git('add', '.')
     git('commit', '-m', 'init')
 
+    const casePath = 'tests/parity/corpus/unit-test-bypass-fp.json'
     writeFileSync(join(repo, 'src/server/oracle-invariants.ts'), 'export const v = 2\n')
-    git('add', 'src/server/oracle-invariants.ts')
-    git(
-      'commit',
-      '-m',
-      [
-        'fix(oracle): tighten guard',
-        '',
-        'Author-model: gemini-2.5-pro',
-        'Reviewed-by: opencode-glm-5 unit-test-bypass-fp',
-      ].join('\n'),
-    )
+    writeFileSync(join(repo, casePath), makeBypassCorpusJson('unit-test-bypass-fp', true, 'tp'))
+    git('add', '.')
+    git('commit', '-m', 'fix(oracle): tighten guard\n\nAuthor-model: gemini-2.5-pro\nReviewed-by: opencode-glm-5 unit-test-bypass-fp')
+    const cli = (base: string, ...args: string[]) =>
+      spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', base, ...args], { encoding: 'utf8' })
 
-    // Without --allow-case-id and without corpus file in diff -> FAIL
-    const failRes = checkKernelReviewRepo({ rootDir: repo, baseRef: 'HEAD~1' })
-    assert.equal(failRes.ok, false)
+    // Committed TP case + an uncommitted rejecting rewrite in the working tree -> FAIL: HEAD bytes are authoritative.
+    writeFileSync(join(repo, casePath), makeBypassCorpusJson('unit-test-bypass-fp', false, 'fp'))
+    const dirty = cli('HEAD~1', '--json')
+    assert.equal(dirty.status, 1, dirty.stderr)
+    const dirtyJson = JSON.parse(dirty.stdout) as { ok: boolean; bypassCase: { side: string | null; expectedConfirmed: boolean | null } }
+    assert.equal(dirtyJson.ok, false)
+    assert.deepEqual([dirtyJson.bypassCase.side, dirtyJson.bypassCase.expectedConfirmed], ['tp', true])
+    // A caller can no longer assert its own skip case.
+    assert.equal(cli('HEAD~1', '--allow-case-id', 'unit-test-bypass-fp', '--json').status, 2)
 
-    // With --allow-case-id unit-test-bypass-fp -> PASS
-    const passCli = spawnSync(
-      process.execPath,
-      [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', 'HEAD~1', '--allow-case-id', 'unit-test-bypass-fp', '--json'],
-      { encoding: 'utf8' },
-    )
-    assert.equal(passCli.status, 0, `expected --allow-case-id PASS: ${passCli.stderr}`)
-    const parsed = JSON.parse(passCli.stdout) as { ok: boolean; bypassCase: { viaAllowList: boolean } }
-    assert.equal(parsed.ok, true)
-    assert.equal(parsed.bypassCase.viaAllowList, true)
+    // Committing the rejecting FP case -> PASS.
+    git('commit', '-am', 'test(parity): rejecting bypass case\n\nReviewed-by: opencode-glm-5 unit-test-bypass-fp')
+    const pass = cli('HEAD~2', '--json')
+    assert.equal(pass.status, 0, pass.stderr)
+    const passJson = JSON.parse(pass.stdout) as { ok: boolean; bypassCase: { corpusFile: string; side: string } }
+    assert.equal(passJson.ok, true)
+    assert.deepEqual([passJson.bypassCase.corpusFile, passJson.bypassCase.side], [casePath, 'fp'])
   })
 
   // ============================================================================
@@ -526,9 +569,10 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     })
     assert.equal(reviewed.ok, true, reviewed.violations.join('; '))
     assert.equal(reviewed.postReviewPending, undefined)
+    // An unsigned expedited override no longer skips review (K-03: signed-operator authentication).
     const expedited = prEval('fix(oracle): hotfix\n\nExpedited-kernel-fix: op-will critical auth bypass hotfix')
-    assert.equal(expedited.ok, true)
-    assert.ok(expedited.expeditedOverride)
+    assert.equal(expedited.ok, false)
+    assert.ok(expedited.violations.some(v => v.startsWith('Unauthenticated "Expedited-kernel-fix:')), expedited.violations.join('; '))
   })
 
   test('R3-05.8: placeholder / malformed post-review IDs and invalid attempted reviews fail closed', () => {
@@ -701,6 +745,47 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(scanPostReviews({ rootDir: repo, since: pendingSha }).ok, true)
     // --since excluding the pending commit sees nothing open; an unresolvable --since fails closed.
     assert.equal(scanPostReviews({ rootDir: repo, since: 'no-such-ref' }).ok, false)
+  })
+
+  test('R3-05.9b: an Expedited-kernel-fix git trailer registers expedited-<sha12> in --fail-on-pending until independently closed', (t) => {
+    const { repo, git } = initTempGitRepo(t, 'r305-expedited-')
+    mkdirSync(join(repo, 'src/server'), { recursive: true })
+    mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
+    writeFileSync(join(repo, PR_KERNEL_FILE), 'export const v = 1\n')
+    git('add', '.')
+    git('commit', '-m', 'init')
+    const cli = (...args: string[]) => spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, ...args], { encoding: 'utf8' })
+    type Scan = { ok: boolean; open: Array<{ reviewId: string; commit: string }>; closed: Array<{ reviewId: string; closedBy: string }> }
+
+    // An indented body mention is prose: it neither skips review nor registers an obligation.
+    writeFileSync(join(repo, PR_KERNEL_FILE), 'export const v = 2\n')
+    git('commit', '-am', 'fix(oracle): guard\n\nNotes:\n  Expedited-kernel-fix: only operators may use this')
+    assert.equal(checkKernelReviewRepo({ rootDir: repo, baseRef: 'HEAD~1' }).ok, false)
+    assert.equal(cli('--fail-on-pending', '--json').status, 0)
+
+    writeFileSync(join(repo, PR_KERNEL_FILE), 'export const v = 3\n')
+    git('commit', '-am', 'fix(oracle): hotfix\n\nExpedited-kernel-fix: operator:secops critical production bypass hotfix')
+    const sha = git('rev-parse', 'HEAD')
+    const reviewId = expeditedPostReviewId(sha)
+    assert.equal(reviewId, `expedited-${sha.slice(0, 12)}`)
+    // Unsigned: the override does not skip review (K-03), yet the obligation is still registered (fail closed).
+    const merge = checkKernelReviewRepo({ rootDir: repo, baseRef: 'HEAD~1' })
+    assert.equal(merge.ok, false)
+    assert.equal(merge.expeditedOverride, null)
+    const open = cli('--fail-on-pending', '--json')
+    assert.equal(open.status, 1, 'the 24h independent-review obligation blocks flips and releases')
+    assert.deepEqual((JSON.parse(open.stdout) as Scan).open.map(e => [e.reviewId, e.commit]), [[reviewId, sha]])
+
+    // Closes through the normal closure path: Closes-post-review + concrete Reviewed-by + rejecting FP case at HEAD.
+    writeFileSync(join(repo, 'tests/parity/corpus/expedited-fp.json'), makeBypassCorpusJson('expedited-fp', false, 'fp'))
+    git('add', '.')
+    git('commit', '-m', `test(parity): close expedited\n\nCloses-post-review: ${reviewId}\nReviewed-by: claude-opus-5-5 expedited-fp`)
+    const closedSha = git('rev-parse', 'HEAD')
+    const closed = cli('--fail-on-pending', '--json')
+    assert.equal(closed.status, 0, closed.stderr)
+    const closedScan = JSON.parse(closed.stdout) as Scan
+    assert.deepEqual(closedScan.closed.map(e => [e.reviewId, e.closedBy]), [[reviewId, closedSha]])
+    assert.equal(closedScan.open.length, 0)
   })
 
   test('R3-05.10: verify-flip-gates.sh fails a default-ON flip verdict closed while a kernel post-review is open', (t) => {
@@ -884,46 +969,10 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     }
   }
 
-  /**
-   * Async twin of `runNodeScript` (same argv/cwd/exit-status/stdout/stderr contract). The live-repo
-   * CLI children are started at module load (see below) so they overlap the equivalent in-process
-   * scans instead of running back-to-back.
-   */
-  function runNodeScriptAsync(
-    scriptRelPath: string,
-    args: string[],
-    cwd = REPO_ROOT,
-  ): Promise<{ status: number; stdout: string; stderr: string }> {
-    return new Promise(resolvePromise => {
-      const child = execFile(
-        process.execPath,
-        [join(REPO_ROOT, scriptRelPath), ...args],
-        { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
-        (err, stdout, stderr) => {
-          const code = (err as { code?: unknown } | null)?.code
-          resolvePromise({
-            status: err ? (typeof code === 'number' ? code : 1) : 0,
-            stdout: typeof stdout === 'string' ? stdout : '',
-            stderr: typeof stderr === 'string' ? stderr : '',
-          })
-        },
-      )
-      child.stdin?.end()
-    })
-  }
-
-  /** Mark a module-load promise handled; the owning test still awaits (and re-throws) it. */
-  function startEarly<T>(promise: Promise<T>): Promise<T> {
-    promise.catch(() => {})
-    return promise
-  }
-
-  // The live-repo (HEAD) CLI runs are independent of every temp-repo case, so both CLI children start
-  // at module load and overlap the main-thread in-process function-growth scan and temp-repo cases.
-  // The check-clones CLI runs once in `--json` mode: its report IS the HEAD clone scan the Step 3 case
-  // asserts on (same `runCloneCheck` defaults: rootDir = this repo), so src/server is walked once.
-  const liveGrowthCli = startEarly(runNodeScriptAsync('scripts/check-function-growth.ts', ['--baseline']))
-  const liveClonesJsonCli = startEarly(runNodeScriptAsync('scripts/check-clones.ts', ['--json']))
+  // The live-HEAD (src/server) function-growth `--baseline` and check-clones scans are NOT repeated
+  // here: `scripts/worker-gate.sh` runs both as dedicated static-check phases on the merged tree, and
+  // their `ok` verdicts already cover every HEAD assert (shrink-only size baseline; empty ticketed
+  // safety-primitive debt, so any safety-primitive duplicate or AST clone fails the CLI).
 
   function makeFunctionSource(name: string, bodyStatements: number): string {
     const lines = Array.from({ length: bodyStatements }, (_, i) => `  const v${i} = ${i} + 1`)
@@ -933,25 +982,6 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
   // ---------------------------------------------------------------------------
   // 1. Monotone Size Ratchet (check-function-growth.ts --baseline)
   // ---------------------------------------------------------------------------
-
-  test('R3-10 Step 1: check-function-growth --baseline passes on HEAD with <=15 files over 4000L', async () => {
-    const report = runFunctionGrowthCheck({
-      rootDir: REPO_ROOT,
-      dir: 'src/server',
-      baseline: true,
-      commitMessages: ['chore: clean baseline verification'],
-    })
-    assert.equal(report.ok, true, `expected HEAD size baseline PASS, got error=${report.error}`)
-    assert.ok(report.baselineEval)
-    assert.equal(report.baselineEval.baselineExists, true)
-    assert.equal(report.baselineEval.unticketedGrowthCount, 0)
-    assert.equal(report.baselineEval.unprunedShrinkCount, 0)
-    assert.ok(report.filesOver4000Lines <= 15, `files over 4000L must stay <= 15, got ${report.filesOver4000Lines}`)
-
-    const cli = await liveGrowthCli
-    assert.equal(cli.status, 0, `CLI --baseline failed: ${cli.stdout}\n${cli.stderr}`)
-    assert.match(cli.stdout, /check-function-growth \[BASELINE\] PASS/)
-  })
 
   test('R3-10 Step 1: rejects unticketed over-limit growth, accepts Split-ticket:, and enforces shrink-only baseline pruning', t => {
     const repo = makeTempDir(t, 'kovo-r3-10-size-')
@@ -995,7 +1025,7 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
 
     const failUnticketed = runNodeScript(
       'scripts/check-function-growth.ts',
-      ['--root', repo, '--dir', 'src/server', '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline'],
+      ['--root', repo, '--dir', 'src/server', '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline', '--base', 'HEAD~1'],
     )
     assert.equal(failUnticketed.status, 1, 'unticketed over-limit growth must fail')
     assert.match(failUnticketed.stdout, /FAIL-GROWTH/)
@@ -1011,14 +1041,16 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
     assert.equal(refuseGrowWrite.ok, false)
     assert.match(refuseGrowWrite.error ?? '', /shrink\/removal-only/i)
 
-    // Amend commit with `Split-ticket: R3-10` -> PASS!
-    git(repo, ['commit', '--amend', '-m', 'fix: urgent security fix in bigHandler\n\nSplit-ticket: R3-10'])
-    assert.deepEqual(extractSplitTickets(['msg\n\nSplit-ticket: R3-10']), ['R3-10'])
-    assert.deepEqual(extractSplitTickets(['msg\n\nSplit-ticket:   ']), [])
+    // Amend commit with a path-scoped `Split-ticket: R3-10 src/server/big.ts` -> PASS!
+    git(repo, ['commit', '--amend', '-m', 'fix: urgent security fix in bigHandler\n\nSplit-ticket: R3-10 src/server/big.ts'])
+    assert.deepEqual(extractSplitTicketScopes(['msg\n\nSplit-ticket: R3-10 src/server/big.ts']), [
+      { id: 'R3-10', paths: ['src/server/big.ts'] },
+    ])
+    assert.deepEqual(extractSplitTicketScopes(['msg\n\nSplit-ticket:   ']), [])
 
     const passTicketed = runNodeScript(
       'scripts/check-function-growth.ts',
-      ['--root', repo, '--dir', 'src/server', '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline'],
+      ['--root', repo, '--dir', 'src/server', '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline', '--base', 'HEAD~1'],
     )
     assert.equal(passTicketed.status, 0, `expected Split-ticket growth to pass, got:\n${passTicketed.stdout}\n${passTicketed.stderr}`)
     assert.match(passTicketed.stdout, /splitTickets=\[R3-10\]/)
@@ -1132,32 +1164,6 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', () => {
   // ---------------------------------------------------------------------------
   // 3. AST Clone Guard (check-clones.ts)
   // ---------------------------------------------------------------------------
-
-  test('R3-10 Step 3: check-clones passes on HEAD with 0 safety-primitive AST clones and 0 constantTimeStringEqual/non-kernel isSensitiveRepoEntry duplicates', async () => {
-    const cli = await liveClonesJsonCli
-    assert.ok(cli.stdout.trimStart().startsWith('{'), `CLI check-clones --json printed no report:\n${cli.stderr}`)
-    const report = JSON.parse(cli.stdout) as CloneCheckReport
-    assert.equal(report.ok, true, `expected HEAD check-clones PASS, error=${report.error}`)
-    assert.equal(report.safetyPrimitiveAstCloneGroups.length, 0, '0 AST clones touching safety primitives')
-    assert.equal(report.unticketedSafetyPrimitiveDuplicates.length, 0, '0 unticketed safety-primitive duplicates')
-    assert.equal(report.newCloneGroups.length, 0)
-    assert.equal(report.expandedCloneGroups.length, 0)
-    assert.equal(report.resolvedCloneGroups.length, 0)
-    assert.equal(report.shrunkCloneGroups.length, 0)
-
-    // Verify 0 constantTimeStringEqual duplicates anywhere in src/server, and 0 non-kernel isSensitiveRepoEntry duplicates.
-    const cteDups = report.safetyPrimitiveDuplicates.filter(d => d.name === 'constantTimeStringEqual')
-    assert.deepEqual(cteDups, [], 'constantTimeStringEqual must have 0 duplicate definitions across src/server')
-    const nonKernelSensitiveDups = report.safetyPrimitiveDuplicates.filter(
-      d =>
-        (d.name === 'isSensitiveRepoEntry' || d.name === 'isSensitiveRepoRelativePath') &&
-        d.file !== 'src/server/exec-verify.ts',
-    )
-    assert.deepEqual(nonKernelSensitiveDups, [], 'non-kernel isSensitiveRepoEntry must have 0 duplicate definitions')
-
-    assert.equal(cli.status, 0, `CLI check-clones failed:\n${cli.stdout}\n${cli.stderr}`)
-    // The human-readable `check-clones PASS` CLI line is asserted on a clean temp root in the next case.
-  })
 
   test('R3-10 Step 3: check-clones detects injected cross-file clone (even with renamed locals) and enforces removal-only baseline', t => {
     const root = makeTempDir(t, 'kovo-r3-10-clones-')

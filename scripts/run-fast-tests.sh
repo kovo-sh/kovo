@@ -225,10 +225,6 @@ EXCLUDE_SPECS=(
   # ui-broken: tests/ui suites already failing on main before the Move 2a eviction (they were excluded and
   # never ran in CI). Kept out of --ui-only so e2e-ui stays green; fix and drop the entry to enable.
   "ui-broken|tests/ui/e2e-findings-ux.test.ts|pre-existing on main: 'footer: Copy fix prompt' case fails (12/13 pass); per-case quarantine needs the QUARANTINE.json lease"
-
-  # golden-e2e-slow: 50s golden multi-hop E2E (run explicitly with `node --test tests/v8-seam1-golden-e2e.test.ts`;
-  # the external benchmark regression floor also drives it against this checkout)
-  "golden-e2e-slow|tests/v8-seam1-golden-e2e.test.ts|50s golden multi-hop E2E suite (run explicitly, never in the fast gate)"
 )
 
 # UI tier members that still live at top level (tier|file|reason): real-Chromium suites that run with

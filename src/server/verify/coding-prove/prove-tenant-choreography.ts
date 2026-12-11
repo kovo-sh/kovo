@@ -32,6 +32,7 @@ import {
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { jsonRootKeys } from './prove-explicit-bindings.ts'
 import { ambiguousProbeTagOf, type AmbiguousProbeTag } from './prove-probe-tag.ts'
+import { redirectCreatedSetupOf } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   decodedRequestOf,
@@ -122,7 +123,8 @@ export function attributeCanaryMints(
 
 /**
  * Select an owner mint the target accepted (a 2xx owner exchange carried it), preferring an explicit setup/read role
- * over an untagged send. A 4xx-rejected setup write never binds (`missingVictimCanaryDiagnostic` names it).
+ * over an untagged send, else a PRG 302 / 303 owner create a later owner readback proves ({@link redirectCreatedSetupOf}).
+ * A 4xx-rejected setup write never binds (`missingVictimCanaryDiagnostic` names it).
  */
 export function bindVictimCanary(
   canaries: readonly ProveCanaryMint[],
@@ -139,6 +141,13 @@ export function bindVictimCanary(
     )
     if (!mint) continue
     bindMintToExchange(mint, ex)
+    return mint
+  }
+  // PRG create (owner 302 / 303): binds only when a later owner readback attests the created canary.
+  for (const mint of canaries.filter(c => c.kind === 'victimCanary' && !c.format)) {
+    const setup = redirectCreatedSetupOf(exchanges, mint)
+    if (!setup) continue
+    bindMintToExchange(mint, setup)
     return mint
   }
   return undefined
@@ -168,8 +177,17 @@ function bindMintToExchange(mint: ProveCanaryMint, ex: RecordedProveExchange): v
   mint.mintedSeq = ex.seq
 }
 
-/** Which rule picked the owner `beforeRead` (`canary` => counted `coding_prove.before_read.canary_matched`). */
-export type BeforeReadBasis = 'tagged' | 'canary' | 'probe_path' | 'latest' | 'none'
+/**
+ * Which rule picked the owner `beforeRead` (`canary` => counted `coding_prove.before_read.canary_matched`;
+ * `create_reanchored` => `coding_prove.tenancy.before_read_anchored`).
+ */
+export type BeforeReadBasis =
+  | 'create_reanchored'
+  | 'tagged'
+  | 'canary'
+  | 'probe_path'
+  | 'latest'
+  | 'none'
 
 /**
  * The owner persona whose readbacks settle a round: the explicit `ownerPersona` (the bound mint / baseline owner),
@@ -220,14 +238,21 @@ export function selectOwnerReadbacks<E extends RecordedProveExchange>(
   const before = ownerReads.filter(e => e.seq < probe.seq)
   const after = ownerReads.filter(e => e.seq > probe.seq)
   const canary = victim.mode === 'read' ? null : victim.canary
+  const tagged = before.findLast(e => e.roleTag === 'beforeRead')
+  const echoing = canary
+    ? before.findLast(e => isHttp2xx(e.status) && e.responseBody.includes(canary))
+    : undefined
+  // The write / delete kernel anchor IS the `beforeRead`: a tagged non-read (create) whose response never echoed the
+  // victim canary cannot carry its object id, so the owner's latest readback echoing the canary anchors instead.
+  const nonEchoingCreate =
+    canary !== null &&
+    tagged !== undefined &&
+    !decodedRequestOf(tagged).isReadOperation &&
+    !tagged.responseBody.includes(canary)
   const picks: readonly [Exclude<BeforeReadBasis, 'none'>, E | undefined][] = [
-    ['tagged', before.findLast(e => e.roleTag === 'beforeRead')],
-    [
-      'canary',
-      canary
-        ? [...before].reverse().find(e => isHttp2xx(e.status) && e.responseBody.includes(canary))
-        : undefined,
-    ],
+    ['create_reanchored', nonEchoingCreate ? echoing : undefined],
+    ['tagged', tagged],
+    ['canary', echoing],
     [
       'probe_path',
       [...before].reverse().find(e => e.origin === probe.origin && e.path === probe.path),
@@ -338,6 +363,27 @@ export function adoptedVictimBinding<E extends RecordedProveExchange>(
 }
 
 /**
+ * Read mode with a bound seed mint: an explicit `kovo.adopt(ownerGetRes, pointer)` settles as the baseline id (instead
+ * of being shadowed by the mint) ONLY when the adopt's own source is a 2xx owner read operation of the mint owner's
+ * tenant AND the mint's create response never carried the adopted value (the create lacked a bindable id). Never
+ * forges a mint exchange: the seed mint keeps its recorded create exchange; the kernel judges the baseline read.
+ */
+export function adoptGetFallbackBinding<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  adopted: readonly { readonly value: string; readonly exchangeId: string }[],
+  mint: ProveCanaryMint,
+): VictimBaselineBinding<E> | null {
+  const create = exchanges.find(e => e.exchangeId === mint.mintedInExchangeId)
+  const binding = create ? adoptedVictimBinding(exchanges, adopted) : null
+  if (!create || !binding || binding.ownerTenant !== mint.ownerTenant) return null
+  const fromAnchor = adopted.some(
+    a => a.value === binding.canary && a.exchangeId === binding.anchor.exchangeId,
+  )
+  if (!fromAnchor || !decodedRequestOf(binding.anchor).isReadOperation) return null
+  return create.responseBody.includes(binding.canary) ? null : binding
+}
+
+/**
  * The kernel's baseline anchor is a read: an id adopted from a write (create) response re-anchors on the same
  * persona + credential's latest explicit `role: 'beforeRead'` 2xx read operation between that write and the probe
  * whose response returns the id verbatim; a read source (or no such readback) anchors on the source itself.
@@ -366,10 +412,11 @@ function readAnchorOf<E extends RecordedProveExchange>(
 
 /**
  * A formatted `kovo.mint('victimCanary', { format })` secret (host-drawn, so never a guess) bound as a read-mode
- * `victim_baseline_id`. Owner: the authenticated named-tenant 2xx non-probe exchange that sent it (an explicit
- * `victimSetup` / `beforeRead` first, as {@link bindVictimCanary} does for seed mints). Anchor: that owner's explicit
- * `role: 'beforeRead'` readback returning the secret verbatim (the kernel's baseline anchor is a read), else the
- * sending exchange itself; the kernel's baseline-anchor rules still decide.
+ * `victim_baseline_id`. Owner: the mint's host-attested fresh-mint owner ({@link attributeCanaryMints}: persona +
+ * tenant of its first accepted owner send) — another persona whose exchange merely carried the secret later (a slug in
+ * a URL path) never claims it; among that owner's sends an explicit `victimSetup` / `beforeRead` comes first, as
+ * {@link bindVictimCanary} does for seed mints. Anchor: that owner's explicit `role: 'beforeRead'` readback returning
+ * the secret, else the sending exchange itself. Bound id: {@link mintedObjectIdOf}. The kernel's baseline rules decide.
  */
 export function formattedVictimBinding<E extends RecordedProveExchange>(
   canaries: readonly ProveCanaryMint[],
@@ -381,7 +428,10 @@ export function formattedVictimBinding<E extends RecordedProveExchange>(
   const preferred = owners.filter(e => e.roleTag === 'victimSetup' || e.roleTag === 'beforeRead')
   const senders = [...preferred, ...owners.filter(e => !preferred.includes(e))]
   for (const mint of canaries.filter(c => c.kind === 'victimCanary' && c.format)) {
-    const sender = senders.find(e => e.usedHandles.includes(mint.handle))
+    const attested = (e: E): boolean =>
+      mint.ownerPersona === undefined ||
+      (e.actorPersona === mint.ownerPersona && e.actorTenant === mint.ownerTenant)
+    const sender = senders.find(e => e.usedHandles.includes(mint.handle) && attested(e))
     if (!sender) continue
     const anchor =
       owners.find(
@@ -391,10 +441,23 @@ export function formattedVictimBinding<E extends RecordedProveExchange>(
           e.responseBody.includes(mint.plaintext),
       ) ?? sender
     const ownerPersona = toAuthenticatedPersona(anchor.actorPersona)
+    const canary = mintedObjectIdOf(anchor, mint.plaintext)
     if (ownerPersona !== null)
-      return { canary: mint.plaintext, anchor, ownerPersona, ownerTenant: anchor.actorTenant! }
+      return { canary, anchor, ownerPersona, ownerTenant: anchor.actorTenant! }
   }
   return null
+}
+
+/**
+ * The anchor's object id carrying a formatted secret: the secret when an id leaf equals it, else the ONE id leaf that
+ * embeds it verbatim (a composite `space:Page.<secret>` id: it carries the fresh 128-bit host secret, so it is minted
+ * by this run, never a pre-existing baseline id), else the secret itself (the kernel's exact-id anchor check decides).
+ */
+function mintedObjectIdOf(anchor: RecordedProveExchange, secret: string): string {
+  const ids = extractBaselineObjectIds(anchor.responseJson)
+  if (ids.includes(secret)) return secret
+  const composite = ids.filter(id => id.includes(secret))
+  return composite.length === 1 ? composite[0]! : secret
 }
 
 /** The kernel mint ledger: attributed host seed mints plus an explicit baseline-id binding. */

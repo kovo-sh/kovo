@@ -6,6 +6,7 @@
  * cycle back into the broker. No transport, scope, or redaction logic lives here.
  */
 import { createHash } from 'node:crypto'
+import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import type { BrokerExchangeResult, BrokerWebsocketResult } from './broker.ts'
 import type { ExchangeCtx, WireRequest } from './spi.ts'
 
@@ -38,10 +39,14 @@ export function openWire(ctx: ExchangeCtx, wire: WireRequest): void {
   grant.audit('allowed', wire.auditOrigin)
 }
 
-/** Adapts a WebSocket probe result into a BrokerExchangeResult so it can be logged as a `WS` broker exchange. */
+/**
+ * Adapts a WebSocket probe result into a BrokerExchangeResult so it can be logged as a `WS` broker exchange. The body is
+ * the received frames joined exactly as the `kovo.ws` recorder joins them (`joinWsFrameTexts`): codecs split it per frame.
+ */
 export function websocketResultToExchange(result: BrokerWebsocketResult): BrokerExchangeResult {
-  const received = result.frames.filter(f => f.direction === 'received').map(f => f.data).join('\n')
-  const sent = result.frames.filter(f => f.direction === 'sent').map(f => f.data).join('\n')
+  const texts = (dir: 'sent' | 'received') => result.frames.filter(f => f.direction === dir).map(f => f.data)
+  const [received, sent] = [joinWsFrameTexts(texts('received')), joinWsFrameTexts(texts('sent'))]
+  // kovo-cap: physical:WS_EXCHANGE_BODY_OOM_GUARD — received-frame text retained per broker WS exchange (`bodyTruncated`).
   const body = received.slice(0, 64 * 1024)
   const status = result.upgradeStatus ?? 0
   return {

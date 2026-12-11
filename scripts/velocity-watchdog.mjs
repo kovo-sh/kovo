@@ -65,6 +65,10 @@ export const SOL_MODEL_ID = 'gpt-6.2-sol'
 export const SIGNALS_EXIT_CODE = 3
 export const ERROR_EXIT_CODE = 1
 export const USAGE_EXIT_CODE = 2
+/** Per-triage wall clock + output ceiling (a hung dispatch never freezes the loop); failed-triage retry backoff. */
+export const TRIAGE_TIMEOUT_MS = 30 * 60_000
+const TRIAGE_MAX_BUFFER_BYTES = 64 * 1024 * 1024
+export const TRIAGE_RETRY_BACKOFF_MS = 2 * 3_600_000
 /** Clip for LLM-authored free text persisted to the incident log (render bound, not a data cap). */
 const TEXT_CLIP_CHARS = 600
 const QUOTA_ERROR_RE =
@@ -301,9 +305,8 @@ export function activeCellTicks(text) {
 
 // ---------- Layer 1: scanner ----------
 
-const signalOf = (signal, job, code, elapsedSec, turns, detail) => {
-  return { signal, job, code, elapsedSec, turns, detail }
-}
+const SIGNAL_FIELDS = ['signal', 'job', 'code', 'elapsedSec', 'turns', 'detail']
+const signalOf = (...values) => Object.fromEntries(SIGNAL_FIELDS.map((k, i) => [k, values[i]]))
 
 function scanMergeLock({ lockDir, logs, thresholds, now, isAlive, host }) {
   const lock = readMergeLock(lockDir, { now, isAlive, host })
@@ -582,24 +585,16 @@ function runTriageAttempt(
     KOVO_WATCHDOG_BRIEF: briefPath,
     KOVO_WATCHDOG_OUT: out,
   }
+  const limits = { cwd: repoRoot, encoding: 'utf8', timeout: TRIAGE_TIMEOUT_MS }
+  Object.assign(limits, { killSignal: 'SIGKILL', maxBuffer: TRIAGE_MAX_BUFFER_BYTES })
+  const dispatchJs = join(repoRoot, 'scripts', 'kovo-dispatch.mjs')
   const r = triageCmd
-    ? spawnSync('bash', ['-c', triageCmd], {
-        cwd: repoRoot,
-        encoding: 'utf8',
-        env: { ...env, ...stubEnv },
-      })
-    : spawnSync(
-        process.execPath,
-        [join(repoRoot, 'scripts', 'kovo-dispatch.mjs'), ...dispatchArgs],
-        {
-          cwd: repoRoot,
-          encoding: 'utf8',
-          env,
-        },
-      )
+    ? spawnSync('bash', ['-c', triageCmd], { ...limits, env: { ...env, ...stubEnv } })
+    : spawnSync(process.execPath, [dispatchJs, ...dispatchArgs], { ...limits, env })
   const report = unlessMissing(() => fs.readFileSync(out, 'utf8'), '')
   const parsed = r.status === 0 ? parseTriageReport(report) : null
-  return { exit: r.status, parsed, failureText: `${r.stdout ?? ''}\n${r.stderr ?? ''}\n${report}` }
+  const exit = r.status ?? r.error?.code ?? r.signal // ETIMEDOUT / ENOBUFS / spawn errors stay visible
+  return { exit, parsed, failureText: `${r.stdout ?? ''}\n${r.stderr ?? ''}\n${report}` }
 }
 
 /**
@@ -700,9 +695,11 @@ export function parseArgs(argv) {
 }
 
 const signalKey = s => `${s.signal}:${s.job}:${s.code}`
+/** `seen`: signal key -> ms until which it is not re-triaged (Infinity once triaged, backoff after a failure). */
+const isSeen = (seen, s, now) => (seen?.get(signalKey(s)) ?? -Infinity) > now
 
 /**
- * One scan, then (with --triage) triage + incident log for the signals not yet in `seen`.
+ * One scan, then (with --triage) triage + incident log for the signals not yet (or no longer) in `seen`.
  * Returns `{ exitCode, scan, triage }`.
  */
 export function runOnce(opts, deps = {}) {
@@ -715,19 +712,19 @@ export function runOnce(opts, deps = {}) {
   if (scan.verdict !== 'SIGNALS_DETECTED') {
     return { exitCode: scan.verdict === 'ALL_HEALTHY' ? 0 : ERROR_EXIT_CODE, scan, triage: null }
   }
-  const fresh = scan.signals.filter(s => !deps.seen?.has(signalKey(s)))
+  const now = deps.now ?? Date.now()
+  const fresh = scan.signals.filter(s => !isSeen(deps.seen, s, now))
   if (!opts.triage || fresh.length === 0) return { exitCode: SIGNALS_EXIT_CODE, scan, triage: null }
   const { triageCmd, codexSessionDir } = opts
   const triage = runTriage(
     { ...scan, signals: fresh },
     { ...deps, env, triageCmd, codexSessionDir },
   )
+  const until = triage.verdict ? Infinity : now + TRIAGE_RETRY_BACKOFF_MS
+  for (const s of fresh) deps.seen?.set(signalKey(s), until)
   if (!triage.verdict) return { exitCode: ERROR_EXIT_CODE, scan, triage }
   const incidents = opts.incidents ?? join(stateDir, 'walltime-incidents.jsonl')
-  for (const s of fresh) {
-    recordWalltimeIncident(incidents, { ...s, ...triage, ts: scan.scannedAt })
-    deps.seen?.add(signalKey(s))
-  }
+  for (const s of fresh) recordWalltimeIncident(incidents, { ...s, ...triage, ts: scan.scannedAt })
   return { exitCode: triage.verdict === 'HEALTHY_PROGRESS' ? 0 : SIGNALS_EXIT_CODE, scan, triage }
 }
 
@@ -772,15 +769,14 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     if (opts.json || result.scan.verdict !== 'ALL_HEALTHY') report(result, io)
     return result.exitCode
   }
-  const seen = new Set()
+  const seen = new Map()
   for (;;) {
-    const before = seen.size
     const result = runOnce(opts, { ...deps, seen })
-    const fresh = result.scan.signals.some(s => !seen.has(signalKey(s)))
-    if (opts.json || seen.size > before || fresh || result.scan.verdict === 'SCAN_ERROR') {
+    const fresh = result.scan.signals.some(s => !isSeen(seen, s, Date.now()))
+    if (opts.json || result.triage || fresh || result.scan.verdict === 'SCAN_ERROR') {
       report(result, io)
     }
-    if (!opts.triage) for (const s of result.scan.signals) seen.add(signalKey(s))
+    if (!opts.triage) for (const s of result.scan.signals) seen.set(signalKey(s), Infinity)
     await new Promise(r => setTimeout(r, opts.intervalSec * 1000))
   }
 }

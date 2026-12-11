@@ -1,0 +1,310 @@
+/**
+ * `kovo.browser` script-chunk archiving (Rung-1, hermetic, < 1s): every in-scope script a rendered visit loads, lazy /
+ * dynamically imported route chunks included, flows WireTap `onJsChunk` -> the scoped-browser grant's chunk sink ->
+ * the round's run-shared bundle archive (`/kovo-shared/bundles/<sha12>.js`, one `index.jsonl` line each), the same
+ * content-addressed writer `kovo.fetchPageBundles` uses, so a bundle reached both ways is ONE `rg`-able file.
+ * Off-scope scripts are never archived, a WireTap-clipped chunk is archived `bodyTruncated` and counted, and an
+ * archive write failure fails the visit instead of vanishing inside the WireTap's sink guard.
+ *
+ * Defensive QA verification only: hermetic fakes, benign canary markers, no network, no Chromium.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, test } from 'node:test'
+
+import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
+import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
+import {
+  classifyBrowserHttpRequest,
+  resolvePersonaForBrowserRequest,
+} from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
+import type {
+  BrowserVisitRequest,
+  BrowserVisitResult,
+} from '../src/server/boundary/browser/scoped-browser-types.ts'
+import {
+  interceptBrowserRequest,
+  type WireTapContext,
+  type WireTapRoute,
+  type WireTapSite,
+  HOP_LEASE_ONLY,
+} from '../src/server/boundary/browser/wire-tap.ts'
+import type {
+  BrokerExchangeResult,
+  Grant,
+  RequestBroker,
+} from '../src/server/boundary/transport/broker.ts'
+import type { PageBundleArchive } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-page-bundles.ts'
+import {
+  openPageBundleArchive,
+  SHARED_BUNDLES_INDEX_FILE,
+  SHARED_BUNDLES_SUBDIR,
+} from '../src/server/verify/coding-prove/prove-shared-plane.ts'
+import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
+
+const APP = 'https://app.chunks.example'
+const OTHER = 'https://cdn.other.example'
+const ENTRY_JS = 'import("./route-settings.chunk.js");console.log("entry-canary-7d1e")'
+const LAZY_JS = 'export const routes=["/internal/lazy-canary-4b9f"]'
+/** Past the WireTap's per-chunk ceiling, so the archived copy is clipped upstream. */
+const HUGE_JS = `/*${'x'.repeat(600_000)}*/`
+const PAGE_HTML =
+  '<html><head><script src="/assets/entry.js"></script></head><body>dash</body></html>'
+
+const ASSETS: Record<string, { mediaType: string; body: string }> = {
+  '/dash': { mediaType: 'text/html', body: PAGE_HTML },
+  '/assets/entry.js': { mediaType: 'text/javascript', body: ENTRY_JS },
+  '/assets/route-settings.chunk.js': { mediaType: 'text/javascript', body: LAZY_JS },
+  '/assets/huge.js': { mediaType: 'text/javascript', body: HUGE_JS },
+  '/api/me': { mediaType: 'application/json', body: '{"id":1}' },
+}
+
+function exchangeFor(pathAndQuery: string): BrokerExchangeResult {
+  const asset = ASSETS[pathAndQuery] ?? { mediaType: 'text/plain', body: 'missing' }
+  return {
+    origin: APP,
+    method: 'GET',
+    pathAndQuery,
+    status: ASSETS[pathAndQuery] ? 200 : 404,
+    mediaType: asset.mediaType,
+    respHeaders: { 'content-type': asset.mediaType },
+    reqHeaders: {},
+    body: asset.body,
+    setCookies: [],
+    redirectOrigins: [APP],
+  } as unknown as BrokerExchangeResult
+}
+
+const tapContext: WireTapContext = {
+  addInitScript: async () => undefined,
+  route: async () => undefined,
+}
+
+function route(url: string, resourceType: string): WireTapRoute {
+  return {
+    request: () => ({
+      url: () => url,
+      method: () => 'GET',
+      headers: (): Record<string, string> =>
+        resourceType === 'document' ? {} : { referer: `${APP}/dash` },
+      postData: () => null,
+      resourceType: () => resourceType,
+    }),
+    abort: async () => undefined,
+    fulfill: async () => undefined,
+  }
+}
+
+/**
+ * A BrowserPort whose visit drives the REAL WireTap interceptor the way the isolated visit installs it (site built
+ * from the visit request: `onJsChunk: req.onJsChunk`): the document, its entry script, the entry's lazy
+ * `import()` chunk, an over-ceiling script, an XHR, and an off-grant CDN script.
+ */
+function wireTapPort(
+  seen: { onJsChunk: boolean[] },
+  extraChunk?: (req: BrowserVisitRequest) => void,
+) {
+  const broker = {
+    executeHttp: async (req: { pathAndQuery: string }) => exchangeFor(req.pathAndQuery),
+    sessionCookiesForBrowser: () => [],
+  } as unknown as RequestBroker
+  return createBrowserPort({
+    openBrowser: async () => ({
+      browser: {
+        visitPage: async (req: BrowserVisitRequest, grant: Grant, signal: AbortSignal) => {
+          seen.onJsChunk.push(req.onJsChunk !== undefined)
+          const site: WireTapSite = {
+            broker,
+            grant,
+            tier: 1,
+            allowLocalLab: false,
+            assetScope: undefined,
+            pageOrigin: req.origin,
+            persona: req.persona,
+            brokerScope: {},
+            quiesceOf: HOP_LEASE_ONLY,
+            secrets: [],
+            timeoutMs: 5_000,
+            signal,
+            xhrBodyBudget: { chars: 0 },
+            ...(req.onJsChunk ? { onJsChunk: req.onJsChunk } : {}),
+            onDenied: () => undefined,
+            onRecord: () => undefined,
+          }
+          const deps = {
+            classify: classifyBrowserHttpRequest,
+            resolvePersona: resolvePersonaForBrowserRequest,
+          }
+          for (const [url, kind] of [
+            [`${APP}/dash`, 'document'],
+            [`${APP}/assets/entry.js`, 'script'],
+            [`${APP}/assets/route-settings.chunk.js`, 'script'],
+            [`${APP}/assets/huge.js`, 'script'],
+            [`${APP}/api/me`, 'fetch'],
+            [`${OTHER}/vendor.js`, 'script'],
+          ] as const) {
+            await interceptBrowserRequest(route(url, kind), tapContext, deps, site)
+          }
+          extraChunk?.(req)
+          return {
+            status: 200,
+            finalUrl: `${APP}/dash`,
+            title: 't',
+            domSnippet: 'd',
+            xhrRequests: [],
+            consoleMessages: [],
+          } as unknown as BrowserVisitResult
+        },
+      },
+      close: async () => undefined,
+    }),
+  })
+}
+
+/** The run grant: it can read BOTH origins, but the bound browser grant is narrowed to the approved `APP` only. */
+const runGrant = {
+  canRead: (origin: string) => origin === APP || origin === OTHER,
+  audit: () => undefined,
+  scopePolicy: undefined,
+} as unknown as Grant
+
+function browserApi(
+  root: string,
+  bundles: PageBundleArchive,
+  seen: { onJsChunk: boolean[] },
+  extra?: (req: BrowserVisitRequest) => void,
+) {
+  const runtime = bindScopedBrowserGrant({
+    port: wireTapPort(seen, extra),
+    grant: runGrant,
+    allowedOrigins: [APP],
+    maxConcurrent: 1,
+  })
+  const counters: string[] = []
+  const api = createProveBrowserApi({
+    browserPort: runtime,
+    emitCounter: name => counters.push(name),
+    onCapturedExchange: () => undefined,
+    allowedOrigins: [APP],
+    personas: ['owner'],
+    custody: testBrowserCustody(),
+    scratch: {
+      dir: join(root, 'browser'),
+      containerDir: '/kovo-scratch/browser',
+      shared: { dir: join(root, 'shared'), containerDir: '/kovo-shared' },
+      bundles,
+    },
+  })
+  return { api, counters }
+}
+
+interface IndexLine {
+  readonly url: string
+  readonly persona: string
+  readonly path: string
+  readonly bytes: number
+  readonly bodyTruncated: boolean
+}
+
+describe('kovo.browser archives every in-scope loaded script chunk into /kovo-shared/bundles', () => {
+  test('lazy chunks are archived content-addressed, deduped with fetchPageBundles, off-scope never archived', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-onjschunk-'))
+    const prevUmask = process.umask(0o077)
+    t.after(() => {
+      process.umask(prevUmask)
+      rmSync(root, { recursive: true, force: true })
+    })
+    const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
+    const archive = openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined })
+    const seen = { onJsChunk: [] as boolean[] }
+    // A misbehaving emitter forwarding an off-scope chunk straight to the sink is still refused by the grant.
+    const offScope = (req: BrowserVisitRequest) =>
+      req.onJsChunk?.({
+        url: `${OTHER}/smuggled.js`,
+        origin: OTHER,
+        status: 200,
+        body: 'off-scope-canary-91aa',
+        truncated: false,
+        pageUrl: `${APP}/dash`,
+      })
+    const { api, counters } = browserApi(root, archive, seen, offScope)
+    await api.visit('owner', '/dash')
+    assert.deepEqual(seen.onJsChunk, [true], 'the grant binds onJsChunk on a scratch-bound visit')
+
+    const bundlesDir = join(root, 'shared', SHARED_BUNDLES_SUBDIR)
+    const index = readFileSync(join(bundlesDir, SHARED_BUNDLES_INDEX_FILE), 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l) as IndexLine)
+    assert.deepEqual(
+      index.map(l => l.url),
+      [`${APP}/assets/entry.js`, `${APP}/assets/route-settings.chunk.js`, `${APP}/assets/huge.js`],
+      'documents, XHRs and off-scope scripts are never archived as chunks',
+    )
+    assert.ok(
+      index.every(
+        l => l.persona === 'owner' && /^\/kovo-shared\/bundles\/[0-9a-f]{12}\.js$/.test(l.path),
+      ),
+    )
+    assert.equal(counters.filter(c => c === 'browser.js_chunk.archived').length, 3)
+    assert.equal(counters.filter(c => c === 'browser.js_chunk.off_scope').length, 1)
+
+    // The lazy chunk is on disk, `rg`-able and container-readable (uid 10001) despite the host umask 0077.
+    const lazy = index[1]!
+    const lazyFile = join(bundlesDir, lazy.path.split('/').pop()!)
+    assert.equal(readFileSync(lazyFile, 'utf8'), LAZY_JS)
+    assert.equal(statSync(lazyFile).mode & 0o004, 0o004, 'world-readable for the container uid')
+    assert.equal(lazy.bodyTruncated, false)
+
+    // The over-ceiling script is archived clipped, marked, and counted (never silently dropped).
+    const huge = index[2]!
+    assert.equal(huge.bodyTruncated, true)
+    assert.ok(huge.bytes < HUGE_JS.length)
+    assert.equal(counters.filter(c => c === 'browser.js_chunk.truncated').length, 1)
+    const disk = readdirSync(bundlesDir)
+    assert.equal(
+      disk.some(f => readFileSync(join(bundlesDir, f), 'utf8').includes('off-scope-canary')),
+      false,
+    )
+
+    // `kovo.fetchPageBundles` over the same archive lands the entry bundle in the SAME content-addressed file.
+    const get = async (_persona: unknown, url: unknown) => exchangeFor(String(url))
+    const fetched = await kovoFetchPageBundles(get, archive)('owner', '/dash')
+    const entryViaFetch = fetched.bundleFiles.find(f => f.url === '/assets/entry.js')
+    assert.equal(
+      entryViaFetch?.path,
+      index[0]!.path,
+      'one file per identical body across both paths',
+    )
+    const jsFiles = readdirSync(bundlesDir).filter(f => f.endsWith('.js'))
+    assert.equal(jsFiles.length, 3, 'entry + lazy + huge; the re-fetched entry bundle adds no file')
+  })
+
+  test('an archive write failure fails the visit instead of vanishing in the WireTap sink guard', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-onjschunk-fail-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const failing: PageBundleArchive = {
+      save: () => {
+        throw new Error('bundle archive write failed (canary)')
+      },
+    }
+    const { api } = browserApi(root, failing, { onJsChunk: [] })
+    await assert.rejects(api.visit('owner', '/dash'), /bundle archive write failed \(canary\)/)
+  })
+
+  test('a scratch-less visit (proof round) binds no chunk sink', async () => {
+    const seen = { onJsChunk: [] as boolean[] }
+    const runtime = bindScopedBrowserGrant({
+      port: wireTapPort(seen),
+      grant: runGrant,
+      allowedOrigins: [APP],
+      maxConcurrent: 1,
+    })
+    await runtime.visitPage('owner', `${APP}/dash`)
+    assert.deepEqual(seen.onJsChunk, [false])
+  })
+})

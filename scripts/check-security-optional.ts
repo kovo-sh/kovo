@@ -37,6 +37,10 @@
  *   Ledger-recorded `from` paths that are still pure re-export shims are skipped in the server scan.
  *   Zero-tolerance kinds are never baselined, so they fail closed in moved/split files too.
  *
+ * Base-relative ratchet: with `KOVO_GATE_BASE_REF` set, every committed baseline key must match a key of the base
+ * ref's baseline (same one-to-one lineage rule; `scripts/lib/ratchet-base-compare.ts`), so a branch cannot baseline
+ * a new optional security input in the same diff that adds it.
+ *
  * Usage:
  *   node scripts/check-security-optional.ts
  *   node scripts/check-security-optional.ts --json
@@ -48,6 +52,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { expandKeyAliases, isPureReexportShim, loadRepoMoveLedger, resolveCanonicalPath } from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
+import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 
 const EXCLUDED_DIRS = new Set(['node_modules', '.git', 'dist', '.output', '.nitro', '.vinxi', '.tanstack', 'coverage'])
 const TEST_FILE_RE = /(?:^|\/)(?:tests?|__tests__)\/|(?:\.test|\.spec)\.[^./\\]+$/i
@@ -406,11 +411,25 @@ export function scanEntryGuardTestCoverage(rootDir: string): Array<{
   })
 }
 
-export function loadBaseline(rootDir: string, baselinePath = join(rootDir, BASELINE_REL_PATH)): Set<string> {
-  if (!existsSync(baselinePath)) return new Set()
-  const raw = JSON.parse(readFileSync(baselinePath, 'utf8')) as Partial<SecurityOptionalBaseline>
+function parseBaselineKeys(text: string): Set<string> {
+  const raw = JSON.parse(text) as Partial<SecurityOptionalBaseline>
   const keys = Array.isArray(raw.baselinedKeys) ? raw.baselinedKeys.filter((k): k is string => typeof k === 'string') : []
   return new Set(keys)
+}
+
+export function loadBaseline(rootDir: string, baselinePath = join(rootDir, BASELINE_REL_PATH)): Set<string> {
+  if (!existsSync(baselinePath)) return new Set()
+  return parseBaselineKeys(readFileSync(baselinePath, 'utf8'))
+}
+
+/** Candidate baseline keys with no one-to-one lineage match in the base ref's baseline (base-relative additions). */
+export function addedSecurityOptionalKeys(
+  base: ReadonlySet<string>,
+  candidate: ReadonlySet<string>,
+  ledger: PathMoveLedger,
+): string[] {
+  const matches = matchBaselinedKeys([...candidate], base, ledger)
+  return [...candidate].filter(k => !matches.has(k)).sort().map(k => `${k} added to the removal-only baseline`)
 }
 
 /**
@@ -686,7 +705,19 @@ export function main(): void {
     }
   }
 
-  const result = scanSecurityOptional(rootDir)
+  const ledger = loadRepoMoveLedger(rootDir)
+  const baselinePath = join(rootDir, BASELINE_REL_PATH)
+  const gate = enforceBaseRatchet({
+    root: rootDir,
+    baselineRel: BASELINE_REL_PATH,
+    candidate: existsSync(baselinePath) ? loadBaseline(rootDir, baselinePath) : null,
+    parse: parseBaselineKeys,
+    compare: (base, candidate) => addedSecurityOptionalKeys(base, candidate, ledger),
+  })
+  for (const m of gate.messages) process.stderr.write(`security-optional: ${m}\n`)
+  if (gate.exitCode !== 0) process.exit(gate.exitCode)
+
+  const result = scanSecurityOptional(rootDir, { moveLedger: ledger })
   if (jsonMode) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   } else if (result.ok) {

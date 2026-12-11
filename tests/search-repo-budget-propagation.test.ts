@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -11,11 +11,13 @@ import {
 import {
   closeSharedUntrustedComputePool,
   runUntrustedTask,
+  UntrustedComputePool,
   type SearchRepoWorkerResult,
 } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import {
   executeSearchRepoScan,
   resolveSearchRepoWorkerRequest,
+  searchRepoHardTimeoutMs,
 } from '../src/server/runtime/sandbox/untrusted-compute-pool-search-repo.ts'
 
 const OPERATOR_ENV: Readonly<Record<string, string>> = {
@@ -156,5 +158,82 @@ describe('search_repo budgets cross the empty-env worker boundary', () => {
     } finally {
       restoreOperatorEnv()
     }
+  })
+})
+
+describe('search_repo hard kill never precedes the cooperative scan deadline', () => {
+  test('the hard timeout sits past the resolved deadline, including the registered ceiling', () => {
+    const atCeiling = resolveSearchRepoWorkerRequest({
+      ...baseRequest(),
+      deadlineMs: RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoDeadlineMs,
+    })
+    assert.equal(atCeiling.deadlineMs, RUN_SAFETY_BUDGET_HARD_CEILINGS.searchRepoDeadlineMs)
+    assert.ok(searchRepoHardTimeoutMs(atCeiling) > atCeiling.deadlineMs)
+  })
+
+  test('a caller timeout shorter than the scan deadline is floored, so the scan returns', async () => {
+    const pool = new UntrustedComputePool({
+      isolation: 'thread',
+      defaultTimeoutMs: 10,
+      workerEntry: new URL(
+        '../src/server/runtime/sandbox/untrusted-compute-pool.ts',
+        import.meta.url,
+      ),
+      workerData: { kovoWorkerRole: 'kovo-host-compute' },
+    })
+    try {
+      const result = await pool.run<SearchRepoWorkerResult>('search_repo', baseRequest(), {
+        timeoutMs: 10,
+      })
+      assert.equal(result.matchCount, 5)
+      assert.equal(result.truncated, false)
+    } finally {
+      await pool.close()
+    }
+  })
+})
+
+describe('search_repo never silently drops skipped files', () => {
+  test('an oversize bundled file marks the scan truncated with a skip count', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-search-skip-'))
+    try {
+      writeFileSync(join(root, 'a.ts'), 'const needle = 1\n')
+      writeFileSync(join(root, 'bundle.js'), `${'x'.repeat(600 * 1024)}\nneedle\n`)
+      const result = executeSearchRepoScan(
+        resolveSearchRepoWorkerRequest({ ...baseRequest(), realTarget: root }),
+      )
+      assert.deepEqual(result.matches, [{ path: '/repos/a.ts', line: 1, text: 'const needle = 1' }])
+      assert.deepEqual(result.skippedFiles, { oversize: 1, unreadable: 0 })
+      assert.equal(result.truncated, true)
+      assert.equal(result.truncationReason, 'skipped_files')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('an unreadable directory is counted, not swallowed', t => {
+    if (process.getuid?.() === 0) return t.skip('root bypasses directory permissions')
+    const root = mkdtempSync(join(tmpdir(), 'kovo-search-skip-'))
+    const locked = join(root, 'locked')
+    try {
+      mkdirSync(locked)
+      writeFileSync(join(locked, 'b.ts'), 'needle\n')
+      chmodSync(locked, 0o000)
+      const result = executeSearchRepoScan(
+        resolveSearchRepoWorkerRequest({ ...baseRequest(), realTarget: root }),
+      )
+      assert.deepEqual(result.skippedFiles, { oversize: 0, unreadable: 1 })
+      assert.equal(result.truncationReason, 'skipped_files')
+    } finally {
+      chmodSync(locked, 0o700)
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a clean exhaustive walk reports no truncation', () => {
+    const result = executeSearchRepoScan(resolveSearchRepoWorkerRequest(baseRequest()))
+    assert.equal(result.matchCount, 5)
+    assert.equal(result.truncated, false)
+    assert.deepEqual(result.skippedFiles, { oversize: 0, unreadable: 0 })
   })
 })

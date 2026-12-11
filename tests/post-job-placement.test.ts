@@ -76,6 +76,8 @@ function setup(t: TestContext) {
   }
   mkdirSync(repo)
   git(repo, 'init', '-q', '-b', 'main')
+  // Opt in as a pool-served repo (the guard reads POOL_REPO_GENESIS from the object store).
+  git(repo, 'fetch', '-q', '--no-tags', REPO_ROOT, pjp.POOL_REPO_GENESIS)
   commit(repo, 'scripts/kernel-manifest.json', JSON.stringify({ files: [KERNEL_FILE] }))
   commit(repo, KERNEL_FILE, 'export const k = 0\n')
   const base = git(repo, 'rev-parse', 'HEAD')

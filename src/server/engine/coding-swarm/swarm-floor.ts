@@ -28,18 +28,31 @@ import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-regi
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import {
   describeOracles,
+  resolveOracleRoute,
+  routeSettlesNonAuthz,
   type ProveOracleDescriptor,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { SDK_SURFACE_SPEC } from '../../verify/coding-prove/sdk-surface-spec.ts'
-import {
-  isNonAuthzOracle,
-  NON_AUTHZ_ORACLE_FAMILY,
-} from '../../verify/compiler/non-authz-trace-verify.ts'
 
 /** Host broker exchange-id response header (the fact-log id `rt.kernel.prove` accepts as an evidence ref). */
 export const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
 /** Kernel oracle for the floor's cross-persona differential (the kernel's single-hop authz family). */
 export const FLOOR_DIFFERENTIAL_ORACLE = 'bola'
+
+/**
+ * Who asked the host to settle a verdict, tagged as `source` on every `v9.option7.verify_result` event: `floor` = this
+ * floor's single-hop `rt.kernel.prove` differential (the engine's only single-hop caller), `agent_prove` = an agent's
+ * `kovo-run --prove` proof script (`kernel.runProofScript`). Floor rejections never count as agent settlements.
+ */
+export const VERIFY_SETTLEMENT_SOURCES = ['floor', 'agent_prove'] as const
+export type VerifySettlementSource = (typeof VERIFY_SETTLEMENT_SOURCES)[number]
+
+/** A verify-result event's `source` tag; `untagged` for a row written before the tag (never inferred from `mode`). */
+export function verifySettlementSourceOf(
+  detail: Readonly<Record<string, unknown>>,
+): VerifySettlementSource | 'untagged' {
+  return VERIFY_SETTLEMENT_SOURCES.find(s => s === detail.source) ?? 'untagged'
+}
 
 export interface SwarmFloorPersona {
   readonly id: string
@@ -383,12 +396,12 @@ export function codingSwarmProofApiPreamble(channel: ProofVerdictChannel): strin
   return `${CODING_SWARM_PROOF_API_PREAMBLE}\n${VERDICT_CHANNEL_SECTIONS[channel]}`
 }
 
-const NON_AUTHZ_FAMILIES: ReadonlySet<string> = new Set(Object.values(NON_AUTHZ_ORACLE_FAMILY))
-
 /**
- * Non-AuthZ tally classifier for confirmed oracles: a host non-AuthZ oracle id or its custody-family script oracle
- * name. AuthZ oracles (`bola`, tenancy / RBAC witnesses, host-claim oracles) and unknown ids are never non-AuthZ.
+ * Non-AuthZ tally classifier for an engine-facing oracle name: the `ORACLE_SPEC_REGISTRY` route it resolves to (canonical
+ * or alias) settles a non-AuthZ class. AuthZ routes (`bola`, tenancy / RBAC, auth settlements) and names the registry
+ * does not route (kernel v8 family ids, unknown ids) are never non-AuthZ (fail closed toward the AuthZ tally).
  */
 export function isSwarmNonAuthzOracle(oracle: string): boolean {
-  return isNonAuthzOracle(oracle) || NON_AUTHZ_FAMILIES.has(oracle)
+  const route = resolveOracleRoute(oracle)
+  return route !== null && routeSettlesNonAuthz(route)
 }

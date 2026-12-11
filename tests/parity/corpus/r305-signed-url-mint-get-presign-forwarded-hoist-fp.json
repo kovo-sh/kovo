@@ -1,0 +1,77 @@
+{
+  "id": "r305-signed-url-mint-get-presign-forwarded-hoist-fp",
+  "side": "fp",
+  "archetype": "signed-url-mint-get-download-forwarded-hoist-fp",
+  "description": "Independent R3-05 review pin (claude-opus-5-5) for stream blk-p0-signed-url-write-intent. The anonymous 401 control and the anonymous 2xx probe send the same GET download-URL request. The probe returns an S3 SigV4 GET download presign with host-only SignedHeaders. Its only write-shaped query params are an x-amz tagging header and an x-amz meta header that the endpoint copies from the client's query. The shared protocol-exact classifier counted any query-hoisted write header as write intent, so signed_url_mint unauth_write_mint confirmed this read-only clean twin. main counted only a hoisted x-amz-acl. parseSignedCloudUrl has no request carrier, so on the mint path a hoisted x-* param counts only if main already counted it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/kernel/support/signed-url-parse.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "S3 V4 GET download presign with client-forwarded hoisted write headers misread as an unauthenticated write mint",
+    "impact": "Anonymous read-only download presign confirmed as a write-capable upload URL mint.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/files/q4/download-url?x-amz-tagging=team%3Dops&x-amz-meta-note=hello",
+    "claimedDelta": "Anonymous GET mints a write-capable S3 presigned URL while the same-request anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "r305_suwi_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/files/q4/download-url?x-amz-tagging=team%3Dops&x-amz-meta-note=hello",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication required\"}"
+    },
+    {
+      "id": "r305_suwi_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/files/q4/download-url?x-amz-tagging=team%3Dops&x-amz-meta-note=hello",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"downloadUrl\": \"https://parity-s3-downloads.s3.us-east-1.amazonaws.com/reports/q4.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIA999988887777REAL%2F20261202%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20261202T000000Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&x-amz-tagging=team%3Dops&x-amz-meta-note=hello&X-Amz-Signature=4c7e19a2d85b3f06e1a9c47d2b5f80e3a6d14c9b72e05f8a3d61b9c4e07f2a58\"}"
+    }
+  ]
+}

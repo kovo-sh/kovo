@@ -5,7 +5,8 @@
  *
  * At process start the consumer records a fingerprint of that code: the git blob ids (same bytes as
  * `git hash-object`) of `scripts/merge-batch.mjs`, `scripts/pool-scheduler.mjs`,
- * `scripts/merge-queue-daemon.mjs` and `scripts/lib/{merge-train,merge-batch,merge-queue,pool}-*.m*`.
+ * `scripts/merge-queue-daemon.mjs` and `scripts/lib/{merge-train,merge-batch,merge-queue,pool,post-merge}-*.m*` (the post-merge review / P0
+ * close modules run on the landing path too).
  * `drainRollingTrain` recomputes it at every cycle boundary (previous cycle settled, consumer flock released,
  * before the next claim). On a change it logs `CONSUMER_CODE_STALE old=<short> new=<short>` and stops
  * claiming; `--daemon` exits EX_TEMPFAIL (75) so systemd (`Restart=on-failure`) restarts it on fresh code.
@@ -19,7 +20,7 @@ import { fileURLToPath } from 'node:url'
 export const CONSUMER_CODE_STALE_EXIT = 75
 const SCRIPTS_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 const TOP_LEVEL = ['merge-batch.mjs', 'merge-queue-daemon.mjs', 'pool-scheduler.mjs']
-const LIB_PREFIXES = ['merge-train-', 'merge-batch-', 'merge-queue-', 'pool-']
+const LIB_PREFIXES = ['merge-train-', 'merge-batch-', 'merge-queue-', 'pool-', 'post-merge-']
 const CODE_EXT = /\.m[jt]s$/
 const SHORT = 12
 

@@ -207,7 +207,8 @@ describe('per-shard stall watchdog vs runaway ceiling', () => {
     assert.match(bad.reason, /^reviewer stream violation: /)
   })
 
-  test('the watchdog clears both timers once disarmed', async () => {
+  test('the watchdog clears both timers once disarmed', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
     let fired = ''
     const wd = cache.armReviewWatchdog({
       child: { pid: 2 ** 22 + 1 },
@@ -218,7 +219,7 @@ describe('per-shard stall watchdog vs runaway ceiling', () => {
       },
     })
     wd.clear()
-    await new Promise(r => setTimeout(r, 200))
+    t.mock.timers.tick(200)
     assert.equal(fired, '')
   })
 })

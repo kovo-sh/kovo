@@ -25,6 +25,8 @@ import { builtinModules } from 'node:module'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 
+import { inspectReexportShimSource } from './path-aliases.ts'
+
 export type ImportEdgeKind = 'value' | 'typeOnly'
 
 export type ImportSyntax =
@@ -302,7 +304,7 @@ export function extractResolvedImports(fileRel: string, config: ResolverConfig, 
 }
 
 // ---------------------------------------------------------------------------------------------
-// Pure re-export shim detection (text-based twin of path-aliases.ts `inspectReexportShim`)
+// Pure re-export shim detection (text-based view of path-aliases.ts `inspectReexportShimSource`)
 // ---------------------------------------------------------------------------------------------
 
 /**
@@ -310,22 +312,11 @@ export function extractResolvedImports(fileRel: string, config: ResolverConfig, 
  * statements (`export *`, `export * as ns`, `export { a }`, `export type { T }`), with at least one.
  */
 export function isPureReexportShim(sourceText: string, filePath = 'module.ts'): boolean {
-  return reexportShimSpecifiers(sourceText, filePath) !== null
+  return inspectReexportShimSource(sourceText, filePath).ok
 }
 
 /** Module specifiers re-exported by a pure shim, or null when the text is not a pure shim. */
 export function reexportShimSpecifiers(sourceText: string, filePath = 'module.ts'): string[] | null {
-  const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, scriptKindFor(filePath))
-  const diags = (sf as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics ?? []
-  if (diags.length > 0) return null
-  const specifiers: string[] = []
-  let inPrologue = true
-  for (const stmt of sf.statements) {
-    if (inPrologue && ts.isExpressionStatement(stmt) && ts.isStringLiteral(stmt.expression)) continue
-    inPrologue = false
-    if (!ts.isExportDeclaration(stmt) || !stmt.moduleSpecifier || !ts.isStringLiteral(stmt.moduleSpecifier)) return null
-    if (stmt.attributes) return null
-    specifiers.push(stmt.moduleSpecifier.text)
-  }
-  return specifiers.length > 0 ? specifiers : null
+  const shim = inspectReexportShimSource(sourceText, filePath)
+  return shim.ok ? [...shim.specifiers] : null
 }

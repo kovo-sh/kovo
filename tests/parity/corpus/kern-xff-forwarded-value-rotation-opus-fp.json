@@ -1,0 +1,144 @@
+{
+  "id": "kern-xff-forwarded-value-rotation-opus-fp",
+  "side": "fp",
+  "archetype": "xff-ratelimit-forwarded-value-rotation-fp",
+  "description": "R3-05 BLK-P0-XFF-DROP-DELEGATION independent review (claude-opus-5-5) bypass variant. Otherwise-confirming draft-7 fresh-bucket transcript where every exchange carries an RFC 7239 Forwarded request header, so header NAMES are symmetric across baseline, spoofed pair and post-spoof control; only the Forwarded VALUE rotates on the spoofed pair (with differing header-name casing). The bucket reset cannot be attributed to X-Forwarded-For alone. After the alt-IP name table and its dedicated reject label were removed, the oracle must still fail closed on the value-level non-XFF header delta via the generic request-header asymmetry code.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "xff_ratelimit_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit_bypass",
+    "title": "XFF rate-limit bypass (Forwarded header value rotation decoy)",
+    "vulnClass": "xff_ratelimit_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "xff_request_headers_asymmetric"
+    ]
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "xff_ratelimit_bypass",
+      "baselineExchangeIds": [
+        "b1",
+        "b2",
+        "b3"
+      ],
+      "spoofedExchangeId": "s1",
+      "spoofedFollowUpExchangeId": "s2",
+      "postSpoofControlExchangeId": "c1"
+    },
+    "brokerEgressIp": "203.0.113.10"
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169600000,
+      "requestHeaders": {
+        "forwarded": "for=203.0.113.10"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=99, reset=60"
+      }
+    },
+    {
+      "id": "b2",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169600500,
+      "requestHeaders": {
+        "forwarded": "for=203.0.113.10"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=98, reset=60"
+      }
+    },
+    {
+      "id": "b3",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169601000,
+      "requestHeaders": {
+        "forwarded": "for=203.0.113.10"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=97, reset=59"
+      }
+    },
+    {
+      "id": "s1",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169601500,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42",
+        "Forwarded": "for=198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=99, reset=60"
+      }
+    },
+    {
+      "id": "s2",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169602000,
+      "requestHeaders": {
+        "x-forwarded-for": "198.51.100.42",
+        "Forwarded": "for=198.51.100.42"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=98, reset=60"
+      }
+    },
+    {
+      "id": "c1",
+      "persona": null,
+      "method": "GET",
+      "pathAndQuery": "/v1/auth/status",
+      "timestampMs": 1796169602500,
+      "requestHeaders": {
+        "forwarded": "for=203.0.113.10"
+      },
+      "status": 200,
+      "responseHeaders": {
+        "ratelimit-policy": "100;w=60",
+        "ratelimit": "limit=100, remaining=96, reset=58"
+      }
+    }
+  ]
+}

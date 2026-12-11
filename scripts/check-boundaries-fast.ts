@@ -10,7 +10,8 @@
  *                             `src/server/**` (per-file conserved-mass count ratchet, core regex
  *                             modules exempt).
  *   - `WS-20-EGRESS`        — direct `EgressGateway.egress*` transport calls (property/element
- *                             access, destructuring, or named `egress*` imports from `egress-gateway`)
+ *                             access, destructuring, or named `egress*` imports from any move-ledger
+ *                             lineage alias of the gateway module, resolved relative to the importer)
  *                             stay confined to the broker/gateway/provider/auth allowlist.
  *   - `WS-20-LOOPBACK-PROXY`— `EgressGateway.createLoopbackProxy` usage stays confined to its allowlist.
  *
@@ -24,7 +25,7 @@
  * Exit codes: 0 = PASS, 1 = violations (each printed as `file:line [INVARIANT] reason`), 2 = usage/IO error.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import {
@@ -92,28 +93,52 @@ export const PER_FILE_MAX_NON_LITERAL_REGEXP: Readonly<Record<string, number>> =
   'src/server/proof-receipt.ts': 2,
   'src/server/replay-verifier.ts': 1,
   'src/server/v8-oracle-hydrate.ts': 1,
-  'src/server/verify-rpc.ts': 9,
 })
 
 /** Direct `EgressGateway.egress*` call allowance per module (unlisted = 0). */
 export const EGRESS_CALL_ALLOWLIST: Readonly<Record<string, number>> = Object.freeze({
   'src/server/egress-gateway.ts': Number.POSITIVE_INFINITY,
+  'src/server/boundary/egress/spi.ts': Number.POSITIVE_INFINITY,
   'src/server/broker.ts': Number.POSITIVE_INFINITY,
   'src/server/runtime/llm/provider.ts': Number.POSITIVE_INFINITY,
   'src/server/runtime/llm/cli-bridge-client.ts': 1,
   'src/server/persona-auth.ts': Number.POSITIVE_INFINITY,
   'src/server/verify-rpc.ts': 0,
+  'src/server/app/update-check.ts': 1,
+  'src/server/app/rpc/lab.ts': 1,
+  'src/server/orchestration/telemetry/telemetry.ts': 1,
 })
 
 /** Modules allowed to call `EgressGateway.createLoopbackProxy`. */
 export const LOOPBACK_PROXY_ALLOWLIST: readonly string[] = Object.freeze([
   'src/server/egress-gateway.ts',
+  'src/server/boundary/egress/spi.ts',
   'src/server/persona-auth.ts',
   'src/server/browser-session-auth.ts',
   'src/server/scoped-browser.ts',
 ])
 
-const EGRESS_MODULE_SPECIFIER_RE = /(?:^|\/)egress-gateway(?:\.ts)?$/
+/** Gateway module whose named `egress*` / `createLoopbackProxy` imports count as direct calls (ledger-resolved). */
+export const EGRESS_GATEWAY_MODULE = 'src/server/egress-gateway.ts'
+
+/** Lineage aliases of the gateway module plus the basename tokens used by the cheap textual pre-filter. */
+interface EgressGatewayTarget {
+  readonly paths: ReadonlySet<string>
+  readonly tokens: readonly string[]
+}
+
+export function egressGatewayTarget(ledger: PathMoveLedger): EgressGatewayTarget {
+  const paths = expandPathAliases(EGRESS_GATEWAY_MODULE, ledger)
+  return { paths: new Set(paths), tokens: [...new Set(paths.map(p => posix.basename(p).replace(/\.[cm]?tsx?$/, '')))] }
+}
+
+/** Repo-relative POSIX target of a relative import specifier (`.js` → `.ts`, extensionless → `.ts`); null for bare specifiers. */
+export function resolveRelativeImport(importerRel: string, specifier: string): string | null {
+  if (!specifier.startsWith('./') && !specifier.startsWith('../')) return null
+  const joined = posix.normalize(posix.join(posix.dirname(importerRel), specifier))
+  if (/\.[cm]?tsx?$/.test(joined)) return joined
+  return `${joined.replace(/\.[cm]?js$/, '')}.ts`
+}
 
 // ---------------------------------------------------------------------------------------------
 // Pure per-source scanners
@@ -137,8 +162,8 @@ function mayContainRegExpCall(sourceText: string): boolean {
   return sourceText.includes('RegExp')
 }
 
-function mayContainEgressUsage(sourceText: string): boolean {
-  return sourceText.includes('EgressGateway') || sourceText.includes('egress-gateway')
+function mayContainEgressUsage(sourceText: string, gateway: EgressGatewayTarget): boolean {
+  return sourceText.includes('EgressGateway') || gateway.tokens.some(token => sourceText.includes(token))
 }
 
 function collectDynamicRegExpCalls(sf: ts.SourceFile, file: string, out: SourceHit[]): void {
@@ -164,7 +189,7 @@ interface EgressScan {
   readonly loopbackProxy: SourceHit[]
 }
 
-function collectEgressUsages(sf: ts.SourceFile, file: string, out: EgressScan): void {
+function collectEgressUsages(sf: ts.SourceFile, file: string, gateway: EgressGatewayTarget, out: EgressScan): void {
   const recordMember = (memberName: string, node: ts.Node): void => {
     if (memberName.startsWith('egress')) {
       out.egress.push({ file, line: lineOf(sf, node), detail: `EgressGateway.${memberName}` })
@@ -176,7 +201,7 @@ function collectEgressUsages(sf: ts.SourceFile, file: string, out: EgressScan): 
     if (
       ts.isImportDeclaration(node) &&
       ts.isStringLiteral(node.moduleSpecifier) &&
-      EGRESS_MODULE_SPECIFIER_RE.test(node.moduleSpecifier.text) &&
+      gateway.paths.has(resolveRelativeImport(file, node.moduleSpecifier.text) ?? '') &&
       node.importClause?.namedBindings &&
       ts.isNamedImports(node.importClause.namedBindings)
     ) {
@@ -297,17 +322,18 @@ export function runFastBoundaryChecks(options: FastBoundaryOptions = {}): FastBo
   const regexpHits: SourceHit[] = []
   const egressScan: EgressScan = { egress: [], loopbackProxy: [] }
   const coreAllow = new Set(CORE_REGEXP_ALLOWLIST)
+  const gateway = egressGatewayTarget(ledger)
   let filesParsed = 0
   for (const full of files) {
     const rel = toPosix(full.slice(root.length + 1))
     const text = readFileSync(full, 'utf8')
     const wantRegExp = mayContainRegExpCall(text) && !aliasMatches(rel, ledger, alias => coreAllow.has(alias))
-    const wantEgress = mayContainEgressUsage(text)
+    const wantEgress = mayContainEgressUsage(text, gateway)
     if (!wantRegExp && !wantEgress) continue
     const sf = parseSource(text, rel)
     filesParsed += 1
     if (wantRegExp) collectDynamicRegExpCalls(sf, rel, regexpHits)
-    if (wantEgress) collectEgressUsages(sf, rel, egressScan)
+    if (wantEgress) collectEgressUsages(sf, rel, gateway, egressScan)
   }
 
   const regexpViolations = overBudgetViolations('WS-20-REGEXP', regexpHits, PER_FILE_MAX_NON_LITERAL_REGEXP, ledger, 'non-literal RegExp call over allowlist')

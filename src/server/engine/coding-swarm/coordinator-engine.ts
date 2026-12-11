@@ -18,8 +18,12 @@
  *     confirmation event and emits the verified host fairness summary at stop; no coverage ledger, completion gate,
  *     route bucketing or invented turn caps (only the operator's own `cfg.maxTurns`, when set, is honored).
  *   - ONE `SwarmBoard` (leases, notes, lifecycle, confirmations) for floor, Root and sub-workers; every session opens
- *     with `buildWorkerSystemPrompt()` (Root / child head); the Root's brief carries the run-shared `/kovo-shared`
- *     wire-index frame count and the compact `$0` repo topology digest (`coding_swarm.opening.repo_topology_bytes`).
+ *     with `buildWorkerSystemPrompt()` (Root / child head); the Root's brief points at the run-shared `/kovo-shared`
+ *     wire index and the `$0` repo topology digest on disk (0 bytes inline: `coding_swarm.opening.repo_topology_bytes`);
+ *     the wire-index frame count is a settlement fact (`host_summary.wire_index_frames`).
+ *   - ONE run clock: `RunStopGate` arms a reactive timer at the config's live (stall-credited) deadline; once the run
+ *     stops, the sub-worker drain is bounded by the registered flush grace, so the stop reason and host summary always
+ *     commit.
  *
  * Every LLM turn is metered per role (`createSwarmRoleMeter`: the Root's conversation family vs sub-workers), reported
  * on the engine result and as `coding_swarm.role.*` counters; the run's ONE terminal disposition is the
@@ -34,10 +38,7 @@ import {
   personaAuthHealthFeed,
   type PersonaAuthHealthEvent,
 } from '../../boundary/transport/persona-auth-custody.ts'
-import {
-  resolveSwarmSessionBriefMaxBytes,
-  resolveToolOutputMaxBytes,
-} from '../../core/budgets/run-safety-budgets-llm.ts'
+import { resolveToolOutputMaxBytes } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { createTurnGate, createTurnProgress } from '../../core/budgets/turn-gate.ts'
 import {
   PassiveRunFactsLedger,
@@ -55,12 +56,14 @@ import type {
 import type { CoverageSummary, LedgerObligation } from '../../core/coverage/coverage-summary.ts'
 import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
-import { renderRootBrief, type RootBriefFacts } from './coordinator-prompts.ts'
+import { renderRootBrief } from './coordinator-prompts.ts'
 import {
+  ProveTransportErrorLedger,
   RootOrchestrator,
   type OracleClassSplit,
   type RootOrchestrationHost,
 } from './root-orchestration.ts'
+import { bindOriginLiveness, type OriginLivenessMonitor } from './origin-liveness.ts'
 import { sharedWireIndexFile, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { classifySwarmRunFailure, SwarmRunFailedError } from './run-failure-settlement.ts'
 import { assertNever, type RunTimeHorizon, type TargetMode } from './seam-contracts.ts'
@@ -69,7 +72,6 @@ import {
   observedSurfaceLines,
   planePath,
   publishRepoTree,
-  renderHeadWithinBytes,
 } from './shared-plane-surface.ts'
 import { SwarmBoard } from './swarm-board.ts'
 import {
@@ -109,18 +111,28 @@ export type CoordinatorEngineResult = KovoEngineResult &
 
 type Counter = (name: string, delta?: number) => void
 
-/** Run stop gate: one abort controller, the first stop reason, and the USD + deadline admission check. */
-class RunStopGate {
+/** Node's `setTimeout` delay is a signed 32-bit int (a larger delay fires at once): longer waits re-arm in steps. */
+const NODE_TIMER_MAX_DELAY_MS = 2 ** 31 - 1
+
+/**
+ * Run stop gate: one abort controller, the first stop reason, the USD + deadline admission check, and a REACTIVE
+ * deadline timer. The timer is armed at the config's live deadline (`cfg.deadlineMs` is a stall-credited read on the
+ * live seam): a fire before the — meanwhile credited — deadline re-arms at the moved deadline, a fire at / after it
+ * trips `stop('deadline')`, aborting every child at once instead of at its next polled boundary. Cleared on stop.
+ */
+export class RunStopGate {
   readonly controller = new AbortController()
   first: string | null = null
   private readonly rt: KovoScanRuntime
   private readonly cfg: KovoEngineConfig
   private readonly now: () => number
+  private timer: ReturnType<typeof setTimeout> | null = null
 
   constructor(rt: KovoScanRuntime, cfg: KovoEngineConfig, now: () => number) {
     this.rt = rt
     this.cfg = cfg
     this.now = now
+    this.armDeadline()
   }
 
   get signal(): AbortSignal {
@@ -128,6 +140,7 @@ class RunStopGate {
   }
 
   stop(reason: string): false {
+    this.clearDeadline()
     if (this.first === null) {
       this.first = reason
       this.rt.telemetry.recordCounter(`${STOP_GATE_TRIPPED_COUNTER_PREFIX}${reason}`)
@@ -143,24 +156,29 @@ class RunStopGate {
     const deadline = this.cfg.deadlineMs
     return deadline !== undefined && this.now() >= deadline ? this.stop('deadline') : true
   }
-}
 
-/** The engine-config horizon as the required seam ADT (deadline + signal together, or why not). */
-function engineHorizon(cfg: KovoEngineConfig): RunTimeHorizon {
-  if (cfg.deadlineMs !== undefined && cfg.signal !== undefined)
-    return { kind: 'bounded', deadlineMs: cfg.deadlineMs, signal: cfg.signal }
-  return { kind: 'unbounded_test', reason: 'engine config declares no deadline + signal pair' }
-}
-
-function horizonDeadline(h: RunTimeHorizon, cfg: KovoEngineConfig): number | null {
-  switch (h.kind) {
-    case 'bounded':
-      return h.deadlineMs
-    case 'unbounded_test':
-      return cfg.deadlineMs ?? null
-    default:
-      return assertNever(h, 'RunTimeHorizon')
+  /** (Re-)arm the deadline timer at the live deadline; a passed deadline stops the run now. */
+  private armDeadline(): void {
+    this.timer = null
+    const deadline = this.cfg.deadlineMs
+    if (deadline === undefined || this.signal.aborted) return
+    const waitMs = deadline - this.now()
+    if (waitMs <= 0) {
+      this.stop('deadline')
+      return
+    }
+    this.timer = setTimeout(() => this.armDeadline(), Math.min(waitMs, NODE_TIMER_MAX_DELAY_MS))
   }
+
+  private clearDeadline(): void {
+    if (this.timer !== null) clearTimeout(this.timer)
+    this.timer = null
+  }
+}
+
+/** The engine-config horizon kind (deadline + signal together, or why not); the deadline itself is read live. */
+function engineHorizonKind(cfg: KovoEngineConfig): RunTimeHorizon['kind'] {
+  return cfg.deadlineMs !== undefined && cfg.signal !== undefined ? 'bounded' : 'unbounded_test'
 }
 
 function targetModeOf(rt: MinimalSwarmRuntime, target: string): TargetMode {
@@ -179,52 +197,47 @@ interface AgenticContext {
   readonly gate: RunStopGate
   readonly failures: unknown[]
   readonly floorSummary: string
+  /** The target origin's broker-fed liveness: relabels unconfirmed proves `infra_unavailable` once lost. */
+  readonly liveness: OriginLivenessMonitor
   readonly counter: Counter
   readonly now: () => number
   /** Every non-dry-run kernel prove of the Root or a sub-worker, split by oracle class (the floor's ran before). */
   readonly provesRun: { authz: number; nonAuthz: number }
   /** The host coverage ledger's frontier facts; `null` when the runtime tracks none. */
   readonly coverageFacts: CoverageFacts | null
+  /** Settlement facts the agentic phase measures before its scratch is released (read by the host summary). */
+  readonly settlement: { wireIndexFrames: number }
 }
 
 /** What the Root's brief needs beyond the run context. */
 interface RootBriefInput {
   readonly ctx: AgenticContext
   readonly scratch: WorkerScratch
-  readonly contextWindow: number
   readonly maxChildren: number
 }
 
 /**
- * The Root's brief (BB + WB parity): target mode, floor result, topology, the live wire-index frames recorded so far
- * and (white-box) the `$0` repo topology digest bounded to a quarter of the opening brief
- * (`opening.repo_topology_bytes` = inline bytes; omitted rows point at the full plane doc). F3: a white-box run whose
- * advisory `/surface/` projection holds zero templates is a degraded advisory stage (`session.advisory_stage.degraded`).
+ * The Root's brief (BB + WB parity): target mode, floor result, topology, the run-shared wire-index path and
+ * (white-box) the `$0` repo topology as a disk POINTER only: the digest is published into the shared plane and the
+ * Turn-0 prefix inlines none of it (`opening.repo_topology_bytes === 0`; its frame count is a settlement fact, never a
+ * Turn-0 one). F3: a white-box run whose advisory `/surface/` projection holds zero templates is a degraded advisory
+ * stage (`session.advisory_stage.degraded`).
  */
-async function renderRootBriefFor(i: RootBriefInput): Promise<string> {
+function renderRootBriefFor(i: RootBriefInput): string {
   const { srt, cfg, counter } = i.ctx
   const plane = i.scratch.shared
   if (srt.repo && !observedSurfaceLines(srt).some(l => l.record.source === 'surface'))
     srt.telemetry.recordCounter('session.advisory_stage.degraded', 1)
-  const frames = await countWireIndexFrames([sharedWireIndexFile(plane)])
-  counter('opening.wire_index_frames', frames)
   const tree = srt.surface.read()?.repoTree ?? null
-  let repoTopology: RootBriefFacts['repoTopology'] = null
-  if (tree !== null) {
-    const path = publishRepoTree(plane, tree)
-    const share = Math.floor(resolveSwarmSessionBriefMaxBytes(i.contextWindow) / 4)
-    const r = renderHeadWithinBytes(tree, share, `full digest: sed -n 'A,Bp' ${path}`)
-    if (r.omitted > 0) counter('opening.repo_topology_lines_omitted', r.omitted)
-    counter('opening.repo_topology_bytes', Buffer.byteLength(r.text, 'utf8'))
-    repoTopology = { text: r.text, path }
-  }
+  const repoTopology = tree === null ? null : { path: publishRepoTree(plane, tree) }
+  if (repoTopology !== null) counter('opening.repo_topology_bytes', 0)
   counter('live_wire_scout.started')
   return renderRootBrief({
     target: cfg.target,
     targetMode: targetModeOf(srt, cfg.target),
     floorSummary: i.ctx.floorSummary,
     maxChildren: i.maxChildren,
-    wireIndex: { path: planePath(plane, WIRE_INDEX_FILE), frames },
+    wireIndex: { path: planePath(plane, WIRE_INDEX_FILE) },
     repoTopology,
   })
 }
@@ -249,19 +262,22 @@ function isLedgerObligation(o: CoverageObligation): o is LedgerObligation {
   return 'kind' in o && 'handlerRef' in o
 }
 
-type CoverageFacts = Pick<RootOrchestrationHost, 'openFrontier' | 'sourceModulesProgress'>
+type CoverageFacts = Pick<RootOrchestrationHost, 'openFrontier' | 'sourceModulesProgress'> & {
+  /** Unattempted `$0` sink-hypothesis obligations: a host-summary terminal fact only (never a Root fact). */
+  unprobedSinkLeadCount(): number
+}
 
 /** A runtime without a coverage ledger: an empty frontier and `0/0` (the Root counts `root.coverage_facts_untracked`). */
 const UNTRACKED_COVERAGE_FACTS: CoverageFacts = {
-  openFrontier: () => ({ tier0Open: [], unprobedSinkLeads: [] }),
+  openFrontier: () => ({ tier0Open: [] }),
   sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
+  unprobedSinkLeadCount: () => 0,
 }
 
 /**
- * The run's coverage facts from the host's earned-completion ledger (`getCoverageSummary`): the open frontier (tier-0
- * obligations and unattempted `$0` sink-hypothesis leads, frontier order) and inspected / seeded source modules —
- * read per turn by the Root and once at stop for the host summary. `null` when the summary carries no source-module
- * progress.
+ * The run's coverage facts from the host's earned-completion ledger (`getCoverageSummary`): the open tier-0 frontier
+ * (frontier order) and inspected / seeded source modules — read per turn by the Root and once at stop for the host
+ * summary (with the unattempted `$0` sink-hypothesis count). `null` when the summary carries no source-module progress.
  */
 function coverageFactsOf(srt: MinimalSwarmRuntime): CoverageFacts | null {
   const read = srt.getCoverageSummary.bind(srt)
@@ -272,17 +288,15 @@ function coverageFactsOf(srt: MinimalSwarmRuntime): CoverageFacts | null {
       throw new Error('coverage summary lost sourceModules mid-run')
     return summary
   }
+  const pending = (): LedgerObligation[] =>
+    full().frontier.pending.map(o => {
+      if (!isLedgerObligation(o)) throw new Error('coverage frontier row lost its ledger kind')
+      return o
+    })
   return {
-    openFrontier: () => {
-      const pending = full().frontier.pending.map(o => {
-        if (!isLedgerObligation(o)) throw new Error('coverage frontier row lost its ledger kind')
-        return o
-      })
-      return {
-        tier0Open: pending.filter(o => o.tier === 0),
-        unprobedSinkLeads: pending.filter(o => o.kind === 'sink_hypothesis' && o.attempts === 0),
-      }
-    },
+    openFrontier: () => ({ tier0Open: pending().filter(o => o.tier === 0) }),
+    unprobedSinkLeadCount: () =>
+      pending().filter(o => o.kind === 'sink_hypothesis' && o.attempts === 0).length,
     sourceModulesProgress: () => {
       const { inspected, total } = full().sourceModules
       return { inspected, total }
@@ -315,13 +329,14 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
     model: llm.model,
     ...(llm.contextWindow !== undefined ? { contextWindow: llm.contextWindow } : {}),
   })
-  const horizon = engineHorizon(cfg)
-  counter(`seam.horizon.${horizon.kind}`)
-  const deadlineMs = horizonDeadline(horizon, cfg)
+  counter(`seam.horizon.${engineHorizonKind(cfg)}`)
+  // Live read: on the live seam `cfg.deadlineMs` moves with every credited provider stall (one run clock).
+  const deadlineMs = (): number | null => cfg.deadlineMs ?? null
   const runRoot = srt.runScratchDir ? ensureRunScratchRoot(srt.runScratchDir) : null
   const scratchRoot = await mkdtemp(join(runRoot ?? tmpdir(), `${CODING_SWARM_COORDINATOR_ID}-`))
   let pool: SwarmWorkerPool | null = null
   let workspace: SwarmWorkspace | undefined
+  let wireIndexFile: string | null = null
   try {
     const admitTurn = createTurnGate({
       ...(cfg.maxTurns !== undefined ? { maxTurns: cfg.maxTurns } : {}),
@@ -331,14 +346,17 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
     // Every kernel prove of the Root or a sub-worker is a `proves_run` fact (the floor's `$0` proofs ran before),
     // split by the same non-AuthZ classifier as the result's `nonAuthzConfirmedCount`.
     const { provesRun } = ctx
+    const transportErrors = new ProveTransportErrorLedger()
     const kernel: MinimalSwarmRuntime['kernel'] = {
       ...srt.kernel,
-      runProofScript: input => {
+      runProofScript: async input => {
         // a static dry run proves nothing
-        if (input.dryRun !== true)
-          if (isSwarmNonAuthzOracle(input.oracle)) provesRun.nonAuthz += 1
-          else provesRun.authz += 1
-        return srt.kernel.runProofScript(input)
+        if (input.dryRun === true) return srt.kernel.runProofScript(input)
+        if (isSwarmNonAuthzOracle(input.oracle)) provesRun.nonAuthz += 1
+        else provesRun.authz += 1
+        const outcome = ctx.liveness.classifyProve(await srt.kernel.runProofScript(input))
+        transportErrors.settle(input, outcome)
+        return outcome
       },
     }
     const art: MinimalSwarmRuntime = { ...srt, kernel }
@@ -378,6 +396,7 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
         provesRun: () => ({ ...provesRun }),
         // The ledger's per-oracle tally equals the board's receipts (`reconcile` fails the run otherwise).
         confirmed: () => oracleClassSplit(ctx.ledger.confirmedByOracle),
+        unresolvedTransportErrorProves: () => transportErrors.unresolved(),
         ...(ctx.coverageFacts ?? untrackedCoverageFacts(counter)),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
@@ -391,8 +410,10 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
     const scratchDir = workspace?.scratchDir ?? join(scratchRoot, ROOT_ID)
     await mkdir(scratchDir, { recursive: true })
     const scratch = new WorkerScratch(scratchDir, workspace)
-    const brief = await renderRootBriefFor({ ctx, scratch, contextWindow, maxChildren })
+    wireIndexFile = sharedWireIndexFile(scratch.shared)
+    const brief = renderRootBriefFor({ ctx, scratch, maxChildren })
     const activity = new WorkerActivity()
+    const rootDeadline = deadlineMs() // the Root session's progress line (the stop gate enforces the live one)
     try {
       const root = await runMinimalCodingWorker({
         rt: observeWorkerRuntime(art, activity, counter),
@@ -410,7 +431,7 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
         signal: gate.signal,
         admitTurn,
         budgetUsd: cfg.budgetUsd,
-        ...(deadlineMs !== null ? { deadlineMs } : {}),
+        ...(rootDeadline !== null ? { deadlineMs: rootDeadline } : {}),
         contextWindow,
         toolOutputMaxBytes,
         nowMs: ctx.now,
@@ -427,10 +448,17 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
     gate.stop('engine_error') // never leave sub-workers running behind a propagating failure
     throw err
   } finally {
+    // Bounded once stopped: a wedged child is abandoned after the registered flush grace (`SwarmWorkerPool.drain`).
     await pool?.drain()
     pool?.dispose()
-    await workspace?.release()
-    if (runRoot === null) await rm(scratchRoot, { recursive: true, force: true })
+    try {
+      // The run-shared wire index after every scout round (read before the scratch / workspace is released).
+      if (wireIndexFile !== null)
+        ctx.settlement.wireIndexFrames = await countWireIndexFrames([wireIndexFile])
+    } finally {
+      await workspace?.release()
+      if (runRoot === null) await rm(scratchRoot, { recursive: true, force: true })
+    }
   }
 }
 
@@ -497,14 +525,16 @@ function terminalFacts(
   provesRun: { readonly authz: number; readonly nonAuthz: number },
   coverage: CoverageFacts | null,
   authNotes: PersonaAuthNotesBinding,
+  settlement: { readonly wireIndexFrames: number },
 ): HostRunTerminalFacts {
-  const frontier = (coverage ?? UNTRACKED_COVERAGE_FACTS).openFrontier()
+  const facts = coverage ?? UNTRACKED_COVERAGE_FACTS
   return {
     provesAuthz: provesRun.authz,
     provesNonAuthz: provesRun.nonAuthz,
-    unprobedSinkLeads: frontier.unprobedSinkLeads.length,
-    tier0Open: frontier.tier0Open.length,
+    unprobedSinkLeads: facts.unprobedSinkLeadCount(),
+    tier0Open: facts.openFrontier().tier0Open.length,
     personaAuthDegradedActive: authNotes.degradedActive(),
+    wireIndexFrames: settlement.wireIndexFrames,
   }
 }
 
@@ -534,11 +564,21 @@ async function runCodingSwarmCoordinator(
   const ledger = createSwarmRunLedger()
   const gate = new RunStopGate(hostRt, cfg, now)
   const failures: unknown[] = []
+  const liveness = bindOriginLiveness({
+    runId: srt.runId,
+    target: cfg.target,
+    board,
+    hostId: HOST_ID,
+    stop: reason => gate.stop(reason),
+    fail: err => failures.push(err),
+    counter,
+  })
   const upstreamAbort = () => gate.stop('upstream_aborted')
   if (cfg.signal?.aborted) upstreamAbort()
   else cfg.signal?.addEventListener('abort', upstreamAbort, { once: true })
   const provesRun = { authz: 0, nonAuthz: 0 }
   const coverageFacts = coverageFactsOf(srt)
+  const settlement = { wireIndexFrames: 0 }
   let bodyCompleted = false
   let summaryError: unknown = null
   let accepted: TerminalDisposition | null = null
@@ -563,7 +603,8 @@ async function runCodingSwarmCoordinator(
     if (llm === null) counter('no_llm_floor_only')
     else {
       const shared = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
-      accepted = await runAgentic({ ...shared, provesRun, coverageFacts })
+      const live = { liveness: liveness.monitor }
+      accepted = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
     }
     failures.push(...reconcile(board, ledger))
     bodyCompleted = true
@@ -588,7 +629,7 @@ async function runCodingSwarmCoordinator(
     gate.stop('run_end')
     // The host summary runs BEFORE the transcript flush, so a flush error never skips it (or the cleanup below).
     try {
-      const terminal = terminalFacts(provesRun, coverageFacts, authNotes)
+      const terminal = terminalFacts(provesRun, coverageFacts, authNotes, settlement)
       facts.emitHostSummary(hostRt.telemetry, {
         distinct2xxOps: ledger.ok2xxOps.size,
         stopReason,
@@ -601,6 +642,7 @@ async function runCodingSwarmCoordinator(
     try {
       await hostRt.transcript.flush()
     } finally {
+      liveness.unbind()
       authNotes.unbind()
       board.dispose()
     }

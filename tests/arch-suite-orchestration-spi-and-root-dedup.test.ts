@@ -748,7 +748,7 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     assert.equal(extractRootViolationEdge({ origin: ORIGIN, vulnClass: 'bola', compositeReceipt: { hops: [{ hopId: 'h', target: { method: 'GET', pathAndQuery: '/v1/a' }, producedCapabilities: ['x'] }] } }), null)
     const noFamily = subjectOf({ id: 'a', method: 'GET', path: '/v1/a' }, {})
     assert.equal(extractRootViolationEdge({ ...noFamily, vulnClass: null, compositeReceipt: { ...(noFamily.compositeReceipt as object), terminalVulnClass: undefined } })?.vulnFamily, null, 'a missing terminal family no longer erases the root')
-    for (const path of ['/login', '/api/session', '/oauth/token', '/auth/refresh', '/healthz', '/me']) {
+    for (const path of ['/login', '/api/session', '/oauth/token', '/auth/token', '/healthz', '/me']) {
       assert.equal(extractRootViolationEdge(subjectOf({ id: 'g', method: 'GET', path: '/v1/a' }, { path })), null, path)
     }
     // A generic route is a root ONLY with credential-lineage class + concrete identity evidence.
@@ -1020,10 +1020,11 @@ describe('BL-R2-C3: shared credential-header + utility-route vocabulary in core/
     }
   })
 
-  test('utility routes never witness aliases and are generic root endpoints (one shared vocabulary)', () => {
+  test('utility routes never witness aliases; only exact endpoints are generic root endpoints (one shared vocabulary)', () => {
     for (const path of ['/', '/api/status', '/healthz', '/auth/callback', '/oauth/token', '/.well-known/openid-configuration']) {
       assert.equal(isSharedUtilityRoute(path), true, path)
-      assert.equal(dedupIndex.isGenericSharedAuthOrUtilityEndpoint(path), true, path)
+      const exactEndpoint = ['/', '/api/status', '/healthz', '/oauth/token'].includes(path)
+      assert.equal(dedupIndex.isGenericSharedAuthOrUtilityEndpoint(path), exactEndpoint, path)
       const utility = originPolicyFromBrokerExchanges([row(PROXY, {}, path), row(UPSTREAM, {}, path)])
       assert.equal(utility.equivalent(PROXY, UPSTREAM), false, path)
     }

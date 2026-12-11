@@ -1,7 +1,7 @@
 /**
  * `$0` Bitter-Lesson subsystem debt scanner + audit ledger for `scripts/next-council-gate.mjs`
- * (`AUTO_BL_AUDIT`). Scans each `src/server/<subdir>` cluster (`.ts` files, LOC, regex-heuristic line
- * hits), routes it to its canonical read-only Research room, and compares against
+ * (`AUTO_BL_AUDIT`). Scans each `src/server/<subdir>` cluster (non-test `.ts` files, LOC,
+ * regex-heuristic line hits), routes routable clusters to `BL_AUDIT_ROUTE`, and compares against
  * `bl-audit-ledger.json` (`{ subdirs: { <subdir>: { lastAuditedSha, auditedAt } } }`).
  */
 import { execFileSync } from 'node:child_process'
@@ -16,21 +16,24 @@ export const BL_AUDIT_THRESHOLDS = Object.freeze({
   /** Non-test commits touching the cluster since `lastAuditedSha` that make an audit stale. */
   staleCommits: 50,
 })
-/** Canonical Gemini Neon Research room per `src/server/<subdir>` cluster; unmapped dirs are never routed. */
-export const BL_RESEARCH_ROOMS: Readonly<Record<string, string>> = Object.freeze({
-  discovery: '@research-saas-recall-agent-sdk',
-  boundary: '@research-saas-recall-agent-sdk',
-  engine: '@research-saas-recall-agent-sdk',
-  orchestration: '@research-saas-recall-agent-sdk',
-  verify: '@research-saas-recall-agent-sdk',
-  core: '@research-kernel-soundness',
-  protocol: '@research-kernel-soundness',
-  kernel: '@research-kernel-soundness',
-  runtime: '@research-infra-sandbox-benchmark',
-  remediation: '@research-infra-sandbox-benchmark',
-})
-/** Heuristic-debt line signal: named regex consts, dynamic RegExp, and regex-literal-shaped spans. */
-const HEURISTIC_LINE = /_RE\b|new RegExp|\/[a-z].*\/[gim]*/
+/**
+ * `AUTO_BL_AUDIT` route: the persistent Research rooms are retired (`DECISION: RETIRE-RESEARCH-ROOMS`);
+ * `@coordinator` spawns a fresh ephemeral Gemini subagent per audit synthesis and kills it on completion.
+ */
+export const BL_AUDIT_ROUTE = '@coordinator'
+/** `src/server/<subdir>` clusters eligible for `AUTO_BL_AUDIT`; unlisted dirs are never routed. */
+const BL_AUDIT_ROUTABLE_SUBDIRS: ReadonlySet<string> = new Set([
+  ...['discovery', 'boundary', 'engine', 'orchestration', 'verify'],
+  ...['core', 'protocol', 'kernel', 'runtime', 'remediation'],
+])
+/**
+ * Heuristic-debt line signal: named regex consts, dynamic RegExp, and regex literals -- a `/` in expression
+ * position (line start or after an operator/opener), so path strings (`'a/b/'`), `//` comments and division never count.
+ */
+const HEURISTIC_LINE =
+  /_RE\b|new RegExp|(?:^|[=(,:!&|?{};[]|\breturn)\s*\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n[])+\/[dgimsuy]*/
+/** Test files never count toward a cluster's debt (same exclusions as `commitsSinceAudit`). */
+const isTestPath = (name: string) => name.endsWith('.test.ts') || name === '__tests__'
 
 export interface BlAuditEntry {
   lastAuditedSha: string
@@ -47,6 +50,7 @@ export interface BlClusterScan {
   regexHits: number
 }
 export interface BlAuditCandidate extends BlClusterScan {
+  /** Audit route handle (always `BL_AUDIT_ROUTE`); field name kept for JSON-shape compatibility. */
   researchRoom: string
   lastAuditedSha: string | null
   auditedAt: string | null
@@ -63,6 +67,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 function walkTs(dir: string, acc: string[]): string[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = join(dir, e.name)
+    if (isTestPath(e.name)) continue
     if (e.isDirectory()) walkTs(p, acc)
     else if (e.isFile() && e.name.endsWith('.ts')) acc.push(p)
   }
@@ -163,14 +168,16 @@ export function collectBlAuditCandidates(o: {
 }): BlAuditCandidate[] {
   const t = BL_AUDIT_THRESHOLDS
   const ledger = loadBlAuditLedger(o.ledgerPath)
+  // A missing scan root (e.g. the gate run outside the repo) is surfaced, never an empty clean bill.
+  if (!existsSync(o.root)) o.probeErrors.push(`bl_audit_root_missing:${o.root}`)
   const out: BlAuditCandidate[] = []
   for (const c of scanBlDebt(o.root)) {
-    const researchRoom = BL_RESEARCH_ROOMS[c.subdir]
-    if (!researchRoom || (c.regexHits < t.minRegexHits && c.loc < t.minLoc)) continue
+    if (!BL_AUDIT_ROUTABLE_SUBDIRS.has(c.subdir)) continue
+    if (c.regexHits < t.minRegexHits && c.loc < t.minLoc) continue
     const prior = ledger.subdirs[c.subdir]
     const base = {
       ...c,
-      researchRoom,
+      researchRoom: BL_AUDIT_ROUTE,
       lastAuditedSha: prior?.lastAuditedSha ?? null,
       auditedAt: prior?.auditedAt ?? null,
     }

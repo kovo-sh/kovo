@@ -2,10 +2,13 @@
  * Quirk-matrix v2 shard: QueryDiff / ComputeExpr / OOB (boolean-differential filter, template evaluation, server-side
  * fetch-and-preview SSRF) composed pairwise with the Q13 JSON:API, Q14 wire-encoding and Q19 edge-turbulence quirk axes,
  * every twin through the REAL seam (`runCell` -> `CodingProveHost` -> untouched kernel) with the pool's live canary
- * broker as the OOB sink. Zero LLM; 0 FP on every clean twin. The clean OOB twin cannot reject before the kernel's
- * `PROVE_OOB_DRAIN_MS` custody drain elapses, so this shard's budget is that physical wait plus headroom.
+ * broker as the OOB sink. Zero LLM; 0 FP on every clean twin. The clean OOB twin cannot reject before the host
+ * custody drain elapses, so this shard narrows that drain to a test-only 3s window (production keeps the 15s
+ * `PROVE_OOB_DRAIN_MS`; `tests/seam-oob-custody-and-arena-listener.test.ts` stays the full-window control) and its
+ * budget is that wait plus headroom.
  */
-import { PROVE_OOB_DRAIN_MS } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
+import { after } from 'node:test'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import {
   defineShardSuite,
   stackAxes,
@@ -142,6 +145,11 @@ const DEFECTS: readonly MatrixDefect[] = [
   },
 ]
 
+/** Test-only clean-twin OOB drain window (loopback callbacks land in milliseconds; a silent twin waits it out). */
+const OOB_DRAIN_MS = 3_000
+const oobDrainWindow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(OOB_DRAIN_MS)
+after(() => oobDrainWindow[Symbol.dispose]())
+
 /** Stacking order, innermost first. */
 const AXIS_IDS: readonly QuirkAxisId[] = ['Q13', 'Q14', 'Q19']
 
@@ -152,5 +160,5 @@ defineShardSuite({
   axes: stackAxes(AXIS_IDS),
   conflicts: [],
   // The clean OOB twin cannot reject before the kernel's custody drain elapses (a physical, registered wait).
-  budgetMs: PROVE_OOB_DRAIN_MS + 15_000,
+  budgetMs: OOB_DRAIN_MS + 15_000,
 })

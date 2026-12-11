@@ -9,6 +9,8 @@ import { readGraphDigest, readWorkerSessionAction } from '../../../actions.ts'
 import type { WorkerSessionData } from '../../../shared/worker-session.ts'
 import { useRun, useRunModel } from '../data.tsx'
 import { Disclosure, EmptyState, FindingTitle, HostLabel, InlineError, LinkRow, Props, Section, Tag } from '../display.tsx'
+import { isRunFinished } from '../../../shared/run-status.ts'
+import { isCancelableStepStatus } from '../../../step-status.ts'
 import {
   deriveRound0PipelineState,
   fmtAgo,
@@ -22,7 +24,7 @@ import {
   plural,
   sharedApex,
 } from '../format.ts'
-import type { Round0HostSignal, Round0PipelineState, Round0PipelineStep, Round0StageKey, Round0StepStatus } from '../format.ts'
+import type { Round0PipelineState, Round0PipelineStep, Round0StageKey } from '../format.ts'
 import { LiveGlyph, SevGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
 import { normFStatus, PHASE_LABEL, prettyCat, stLabel } from '../meta.ts'
@@ -42,9 +44,6 @@ import { RunFilesViewer, WorkerArtifacts } from './run-files-viewer.tsx'
 import { fmtSince, useNowTick } from './workflow.tsx'
 import { createWorkerSessionPoller } from './worker-session-poll.ts'
 import type { WorkerSessionPoller, WorkerSessionPollState } from './worker-session-poll.ts'
-
-const OPEN_STEP = ['pending', 'ready', 'running', 'blocked']
-const runEnded = (s: string) => s === 'complete' || s === 'stopped' || s === 'failed'
 
 const WF_H2 = 'm-0 mb-3 break-words text-[15px] font-semibold leading-[22px] tracking-[-0.012em] text-fg'
 const WF_META = 'mb-2.5 flex flex-wrap gap-1.5'
@@ -494,12 +493,15 @@ function useCancelStep(step: ChainStep | undefined) {
   const { detail, send } = useRun()
   const toast = useToast()
   const [pending, setPending] = useState<string | null>(null)
-  const can = !!step && OPEN_STEP.includes(step.status) && !runEnded(detail.run.status) && pending !== step.id
+  const can = !!step && isCancelableStepStatus(step.status) && !isRunFinished(detail.run, detail.activity) && pending !== step.id
   const cancel = () => {
     if (!step) return
     setPending(step.id)
     void send({ action: 'cancel_step', stepId: step.id }).then(
-      () => toast.show('Step #' + step.seq + ' canceled', { sub: step.title, icon: 'stop' }),
+      () => {
+        setPending(null)
+        toast.show('Step #' + step.seq + ' canceled', { sub: step.title, icon: 'stop' })
+      },
       (e: unknown) => {
         setPending(null)
         toast.show(e instanceof Error ? e.message : 'Could not cancel step.', { tone: 'error' })
@@ -520,9 +522,6 @@ function CancelFooter({ step, label }: { step: ChainStep; label?: ReactNode }) {
 }
 
 // ---------------------------------------------------------------- Round-0 recon pipeline summary
-
-export { deriveRound0PipelineState, isRound0ThreatModelWorker }
-export type { Round0HostSignal, Round0PipelineState, Round0PipelineStep, Round0StageKey, Round0StepStatus }
 
 const ROUND0_HOST_PREVIEW = 6
 

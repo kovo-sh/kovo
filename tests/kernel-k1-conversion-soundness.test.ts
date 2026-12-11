@@ -26,7 +26,7 @@ import {
   type CompositeVerifyOptions,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { selectDeepestConfirmedComposite, type V8CompositeProofBundle } from '../src/server/verify/script/agent-script-proof.ts'
+import { selectDeepestConfirmedComposite, type V8CompositeProofBundle } from '../src/server/kernel/receipts/composite-script.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
 

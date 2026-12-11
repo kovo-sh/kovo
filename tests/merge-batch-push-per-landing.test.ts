@@ -202,9 +202,13 @@ describe('merge-batch per-landing push', () => {
     let syncs = 0
     type CycleEnd = { before: Entry[]; after: Entry[]; settled: { landed: string[] } }
     const cycleEnds: CycleEnd[] = []
+    const dequeueSlots: (number | undefined)[] = [] // the probed pool (3 hosts) sizes the batch ceiling
     const queue = {
       claimableCount: q.claimableCount,
-      dequeueReadyBatch: q.dequeueReadyBatch,
+      dequeueReadyBatch: (o: { soloSlots?: number }) => {
+        dequeueSlots.push(o.soloSlots)
+        return q.dequeueReadyBatch(o)
+      },
       releaseClaims: q.releaseClaims,
       applyBatchResults: (claims: unknown, results: unknown, o: unknown) => {
         const before = q.readQueue(env.file).entries
@@ -229,6 +233,10 @@ describe('merge-batch per-landing push', () => {
       ),
     )
     assert.deepEqual([...s.merged].sort(), ['p1', 'p2', 'p3', 'p4', 'p5'])
+    assert.ok(
+      dequeueSlots.length > 0 && dequeueSlots.every(n => n === 3),
+      `soloSlots ${dequeueSlots}`,
+    )
     assert.ok(slowestEnd > 0, 'the slow solo ran')
     const pushed = [
       ...stderr.matchAll(/LANDING_PUSHED group=(\d+) sha=([0-9a-f]{40}) ms_since_pass=(\d+)/g),

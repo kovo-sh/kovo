@@ -357,7 +357,6 @@ describe('job-stub classification and binding soundness', () => {
     // A2: v8-oracle-families.ts hosts the 5 universal Tier-1 primitives + invariants absorbed from the retired own-org guard.
     assert.ok(loc('src/server/v8-oracle-families.ts') <= 4450)
     assert.ok(loc('src/server/composite-receipt.ts') <= 5050)
-    assert.ok(loc('src/server/verify/rpc/verify-rpc.ts') <= 2300)
   })
 })
 

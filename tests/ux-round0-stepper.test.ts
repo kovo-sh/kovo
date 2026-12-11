@@ -14,11 +14,17 @@ import {
   isRound0ThreatModelWorker,
 } from '../src/components/run/format.ts'
 import type { Round0DerivationInput } from '../src/components/run/format.ts'
+import { CHECK_HEADERS, covCat } from '../src/components/run/meta.ts'
+import { responseCheckIds } from '../src/domain.ts'
+import { categoryToOwaspCoverageCategory } from '../src/server/coverage-category.ts'
+import { responseReview } from '../src/server/storage/store-session-check-rules.ts'
 import { spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
+/** The title the production planner gives the Round-0 worker (`exec-recon-planner.ts` `claimThreatModelWorker`). */
+const ROUND0_PRODUCER_TITLE = 'Phase-0 Surface Discovery'
 
 const SYSTEM_CHROMIUM_CANDIDATES = [
   '/usr/bin/chromium',
@@ -156,7 +162,7 @@ function makeRound0Input(overrides?: {
       phase: 'threat_model',
       status: 'running',
       stepId: null,
-      title: 'Round-0 Threat Model & Surface Ranking',
+      title: ROUND0_PRODUCER_TITLE,
       turnsUsed: 0,
       requestsUsed: 0,
       sourceOrigins: SAMPLE_27_ORIGINS,
@@ -202,21 +208,13 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
   })
 
   it('detects Round-0 orchestrator worker without misclassifying per-host baseline or step workers', () => {
-    assert.equal(isRound0ThreatModelWorker({
-      phase: 'threat_model',
-      stepId: null,
-      title: 'Round-0 Threat Model & Surface Ranking',
-    }), true)
-    assert.equal(isRound0ThreatModelWorker({
-      phase: 'threat_model',
-      stepId: null,
-      title: 'Baseline capture · app.acme-cloud.example',
-    }), false)
-    assert.equal(isRound0ThreatModelWorker({
-      phase: 'investigation',
-      stepId: 'step-1',
-      title: 'Round-0 follow-up check',
-    }), false)
+    // Typed fields only: the real producer title activates the stepper, and title prose never matters.
+    const worker = (phase: string, stepId: string | null, title: string) => ({ phase, stepId, title })
+    assert.equal(isRound0ThreatModelWorker(worker('threat_model', null, ROUND0_PRODUCER_TITLE)), true)
+    assert.equal(isRound0ThreatModelWorker(worker('threat_model', null, 'Any renamed recon pass')), true)
+    assert.equal(isRound0ThreatModelWorker(worker('discovery', null, 'Baseline capture · app.acme-cloud.example')), false)
+    assert.equal(isRound0ThreatModelWorker(worker('threat_model', 'step-1', ROUND0_PRODUCER_TITLE)), false)
+    assert.equal(isRound0ThreatModelWorker(worker('investigation', 'step-1', 'Round-0 follow-up check')), false)
   })
 
   it('derives empty start state cleanly (Step 1 active, Steps 2-5 pending)', () => {
@@ -528,7 +526,7 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
           goalRev,
           `sess-${round0WorkerId}`,
           JSON.stringify(SAMPLE_27_ORIGINS),
-          'Round-0 Threat Model & Surface Ranking',
+          ROUND0_PRODUCER_TITLE,
           'Rank 27 approved hosts by attack-surface richness and seed prioritized chain investigation steps.',
           now - 95_000,
         )
@@ -861,5 +859,35 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       }
       assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join('; ')}`)
     })
+  })
+})
+
+describe('run UI coverage buckets share the server projection', () => {
+  // Every server baseline evidence-review rule `category` label → its OWASP coverage cell.
+  const BASELINE_LABELS: Record<string, string> = {
+    'Transport security': 'crypto-tls-transport',
+    'Browser hardening': 'misconfig-exposure',
+    'Information exposure': 'misconfig-exposure',
+    'UI redress protection': 'cors-client-side',
+    'Cross-origin access control': 'cors-client-side',
+    'Error handling': 'misconfig-exposure',
+    'Session management': 'auth-identity',
+    Authorization: 'broken-access-control',
+  }
+
+  it('maps all 8 server baseline labels identically in the UI and the server', () => {
+    assert.equal(Object.keys(BASELINE_LABELS).length, 8)
+    for (const [label, cell] of Object.entries(BASELINE_LABELS)) {
+      assert.equal(covCat(label), cell, `UI ${label}`)
+      assert.equal(categoryToOwaspCoverageCategory(label), cell, `server ${label}`)
+    }
+    assert.equal(covCat, categoryToOwaspCoverageCategory, 'one projection, no UI copy')
+  })
+
+  it('pins every live response-check rule label and header list', () => {
+    const live = new Set(responseReview(null).map(r => r.rule.category))
+    assert.ok(live.size >= 7, 'response rules expose their category labels')
+    for (const label of live) assert.ok(String(label) in BASELINE_LABELS, `unmapped baseline label "${label}"`)
+    assert.deepEqual(Object.keys(CHECK_HEADERS).sort(), [...responseCheckIds].sort())
   })
 })

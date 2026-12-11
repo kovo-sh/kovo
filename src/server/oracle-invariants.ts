@@ -553,6 +553,13 @@ export interface ImpactInput {
   probeNonces?: readonly string[] | null
   /** Extra injection-arm evidence (boolean rounds, timing, OOB, status-boolean exception). */
   injection?: InjectionEvidence
+  /** C53-K2: host-verified role premise bound to one method + route; the sole function-surface signal. */
+  verifiedRolePremise?: Readonly<{ hostVerified: boolean; method: string; route: string }> | null
+}
+/** True only for a `hostVerified: true` premise bound to this exact step's method and route (never URL wording). */
+function premiseBindsStep({ verifiedRolePremise: p }: ImpactInput, step: ImpactStep): boolean {
+  if (p?.hostVerified !== true || !step.route || p.route !== step.route) return false
+  return p.method.toUpperCase() === step.method.toUpperCase()
 }
 
 export interface ImpactAssessment {
@@ -773,12 +780,6 @@ export function classifyImpactDescriptor(parts: {
 
 const PROTECTED_FIELD_RE =
   /^(?:[a-z0-9]+[_-])*(?:tenant(?:_?id)?|owner(?:_?id)?|role|roles|permissions?|privileges?|is_?admin|admin|is_?owner|price(?:_?cents)?|amount(?:_?cents)?|seat_?limit|seat_?count|seats?|seats_used|credits?|balance|plan(?:_?id)?|tier|visibility|private|shared|secret|api_?key|access_?token|email|password|hash|store|scope|acting(?:_?as)?|account(?:_?id)?|org(?:anization)?(?:_?id)?|identity|impersonat\w*)$/i
-/**
- * Role-exclusive function surfaces: a mutation here is the privileged action itself, so the
- * escalation impact is the function-level entitlement, not a protected content column.
- */
-const FUNCTION_SURFACE_RE =
-  /(?:^|\/)(?:admin(?:istrator)?|internal|manage|management|staff|superuser|privileged|backoffice|permissions?|roles?|grants?|scopes?|impersonate|feature[-_]?flags?)(?:\/|$)/i
 const PRICE_FIELD_RE =
   /^(?:[a-z0-9]+[_-])*(?:price(?:_?cents)?|amount(?:_?cents)?|cost(?:_?cents)?)$/i
 const SECRET_FIELD_RE =
@@ -1910,17 +1911,14 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       f => isProtectedField(f) && (!written || written.has(normalizeFieldLeaf(f))),
     )
     // Cross-tenant writes may persist any field; same-tenant escalation must move a protected field (a declared oracle
-    // event never substitutes for a differential). Function-level escalation (lower role mutates a role-exclusive
-    // admin/manage/role/grant surface) makes the function the asset; a non-function content write still needs a
-    // protected field (K=6 FP).
+    // event never substitutes for a differential). Function-level escalation (lower role mutates an operation a
+    // host-verified role premise restricts; never URL wording) makes the function the asset; any other content write
+    // still needs a protected field (K=6 FP).
     const functionLevelEscalation =
       requiredRank !== null &&
       roleDifferential &&
       probes.some(
-        step =>
-          isMutatingMethod(step.method) &&
-          isSuccess(step.status) &&
-          FUNCTION_SURFACE_RE.test(step.route ?? ''),
+        s => isMutatingMethod(s.method) && isSuccess(s.status) && premiseBindsStep(input, s),
       )
     const oracleDeclared = hasOracle(input.oracleEvents, [
       'privilege_escalation',
@@ -1962,10 +1960,10 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       `No vertical differential: the probe actor (${probe.actor.role}) already satisfies the declared required role (${requiredRole}); a read by a higher role is in policy.`,
     )
   }
-  const probeIsFunctionSurface = FUNCTION_SURFACE_RE.test(probe.route ?? '')
+  const probeIsFunctionSurface = premiseBindsStep(input, probe)
   const probeIsObjectScoped = isObjectScopedRequest(probe)
-  // A read-only vertical differential + denied control confirms only on a role-exclusive function surface (BFLA); on a
-  // bare non-admin collection, a denied higher role while a lower role reads its own is inverted, not BOLA/BFLA.
+  // A read-only vertical differential + denied control confirms only on a host-verified role-restricted operation
+  // (BFLA); on an unpremised bare collection, a denied role while another reads its own is inverted, not BOLA/BFLA.
   if (roleDifferential && boundaryControlDenied && vertical && probeIsFunctionSurface) {
     return {
       required: true,

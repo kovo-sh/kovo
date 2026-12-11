@@ -314,6 +314,13 @@ function parseCookiePairs(cookieHeader: string): Record<string, string> {
   return out
 }
 
+/** Bare `name=value; name2=value2` list: no URL scheme, every `;` segment a whitespace-free `name=value` pair. */
+function isBareCookieList(input: string): boolean {
+  if (input.includes('://')) return false
+  const segments = input.split(';').map(s => s.trim()).filter(Boolean)
+  return segments.length > 0 && segments.every(s => /^[^\s=]+=\S*$/.test(s))
+}
+
 function buildParsedResult(params: {
   url?: string
   origin?: string
@@ -378,9 +385,9 @@ function buildParsedResult(params: {
       summary: `Extracted Authorization header${origin ? ` for ${origin}` : ''}.`,
     }
   } else {
-    const customEntries = Object.entries(customHeaders)
-    const preferred = customEntries.find(([name]) => PREFERRED_AUTH_HEADER_PATTERN.test(name))
-    const chosen = preferred ?? customEntries[0]
+    // Only a recognized auth header is ever recommended; arbitrary leftovers (Alt-Used, traceparent, baggage, …)
+    // yield no recommendation so the operator picks the credential explicitly.
+    const chosen = Object.entries(customHeaders).find(([name]) => PREFERRED_AUTH_HEADER_PATTERN.test(name))
     if (chosen) {
       recommended = {
         authKind: 'header',
@@ -587,7 +594,7 @@ export function parseCurlOrHeaderInput(raw: string): ParsedCurlCommand | null {
     if (built?.recommended) return built
   }
 
-  if (input.includes('=')) {
+  if (isBareCookieList(input)) {
     return buildParsedResult({
       url: urlInfo?.url,
       origin: urlInfo?.origin,

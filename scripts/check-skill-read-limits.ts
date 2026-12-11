@@ -14,9 +14,11 @@
  * Exit 0 when every file fits, 1 otherwise.
  *   node scripts/check-skill-read-limits.ts [--json] [--root <repo-dir>]
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { walkFiles } from './lib/source-walk.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
@@ -94,16 +96,6 @@ function checkFile(
   )
 }
 
-function listMarkdown(dir: string): string[] {
-  const out: string[] = []
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) out.push(...listMarkdown(path))
-    else if (entry.isFile() && entry.name.endsWith('.md')) out.push(path)
-  }
-  return out.sort()
-}
-
 /** Pure check over `<root>/.agents/{skills,rules}/**\/*.md`. Never throws. */
 export function checkSkillReadLimits(
   root: string = REPO_ROOT,
@@ -123,7 +115,7 @@ export function checkSkillReadLimits(
     const treeDir = join(absRoot, tree.dir)
     let paths: string[]
     try {
-      paths = listMarkdown(treeDir)
+      paths = walkFiles(treeDir, { exts: ['.md'] })
     } catch (err) {
       if (!tree.required && (err as NodeJS.ErrnoException).code === 'ENOENT') continue
       report.errors.push(

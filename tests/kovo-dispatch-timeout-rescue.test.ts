@@ -193,7 +193,7 @@ describe('remote SIGTERM rescue (pool-scheduler remote-exec)', () => {
     assert.match(script, /exit "\$cmd_rc"$/)
     assert.match(
       rescueLib.buildRemoteCmdSignalScript('/r/tmp/kovo-remote-x'),
-      /kill -TERM -- "-\$P"/,
+      /kill -s TERM -- "-\$P"/,
     )
     for (const bad of ['relative', '/a/../b', '/a b', '/a;rm'])
       assert.throws(() => rescueLib.buildRemoteCmdSignalScript(bad), TypeError)

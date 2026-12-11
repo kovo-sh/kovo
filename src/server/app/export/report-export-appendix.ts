@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { PatchProposalSummary, ReportBody } from '../../../domain.ts'
 import {
   callerCompatibilityLabels,
@@ -17,7 +17,6 @@ import type { CoverageGapReport } from '../../discovery/audit/coverage-gaps.ts'
 import { exportablePatchDiff, zdrAltersPatchCode } from '../../remediation/patch-code-redaction.ts'
 import type { ReportExportContext, ReportFindingsView } from './report-export-context.ts'
 import type { ReportEvidenceRegistry } from './report-export-evidence.ts'
-import { sha256Hex } from './receipt-export-common.ts'
 import { evidenceLabels, inline, linkTo } from './report-export-markdown.ts'
 
 /** Report-version snapshots the facade resolves before rendering (patches, open proof gaps, operational gaps). */
@@ -31,31 +30,9 @@ const PATCH_EXPORT_BLOCKED_LINE =
   '_Patch diff export blocked: the verified diff contains credential material, so a redacted copy would not be the verified patch._'
 
 /**
- * Evidence appendix digests are stamped only after the whole-document export redaction pass, so each published
- * SHA-256 covers exactly the shipped (redacted) JSON block. JSON.stringify never emits a raw newline inside a value,
- * and every prose line is escaped by `inline`, so this separator only ever precedes an appendix JSON block.
- */
-const EVIDENCE_SHA_PLACEHOLDER = '[[kovo-evidence-sha256]]'
-const EVIDENCE_BLOCK_OPEN = `\n**SHA-256 of the JSON below** \`${EVIDENCE_SHA_PLACEHOLDER}\`\n\n~~~json\n`
-const EVIDENCE_BLOCK_CLOSE = '\n~~~\n'
-
-function stampEvidenceDigests(redactedContent: string): string {
-  const [head = '', ...blocks] = redactedContent.split(EVIDENCE_BLOCK_OPEN)
-  const stamped = blocks.map(block => {
-    const end = block.indexOf(EVIDENCE_BLOCK_CLOSE)
-    if (end === -1)
-      throw new Error('Evidence appendix block lost its closing fence during export redaction.')
-    const sha = sha256Hex(block.slice(0, end))
-    return `\n**SHA-256 of the JSON below** \`${sha}\`\n\n~~~json\n${block}`
-  })
-  return [head, ...stamped].join('')
-}
-
-/**
- * Post-redaction finalization of the whole-document export pass: stamps evidence appendix digests over the redacted
- * JSON, then restores verified diffs. Verified diffs are emitted as opaque tokens so the prose redaction pass never
- * rewrites code. In ZDR mode a diff the ZDR scrub would alter is blocked (never shipped altered); otherwise the diff
- * already passed exact-value-only redaction byte-identically.
+ * Verified diffs are emitted as opaque tokens so the whole-document prose redaction pass never rewrites code;
+ * `restoreVerifiedPatchDiffs` swaps them back after that pass. In ZDR mode a diff the ZDR scrub would alter is
+ * blocked (never shipped altered); otherwise the diff already passed exact-value-only redaction byte-identically.
  */
 export function restoreVerifiedPatchDiffs(
   redactedContent: string,
@@ -63,7 +40,7 @@ export function restoreVerifiedPatchDiffs(
   secrets: ReportExportContext['secrets'],
   zdr: boolean,
 ): string {
-  let content = stampEvidenceDigests(redactedContent)
+  let content = redactedContent
   for (const [token, diff] of verifiedDiffs) {
     const shipped =
       zdr && zdrAltersPatchCode(diff, secrets)
@@ -71,6 +48,20 @@ export function restoreVerifiedPatchDiffs(
         : ['~~~diff', diff, '~~~'].join('\n')
     content = content.split(token).join(shipped)
   }
+  return content
+}
+
+/**
+ * Hashed evidence blocks (digest line + fenced JSON) are emitted as opaque tokens so the whole-document prose
+ * redaction pass never edits bytes after they were hashed; the JSON was already redacted structurally under the
+ * same export policy (`createReportEvidenceRegistry`). Swaps each token back verbatim after that pass.
+ */
+export function restoreHashedEvidenceBlocks(
+  redactedContent: string,
+  hashedBlocks: ReadonlyMap<string, string>,
+): string {
+  let content = redactedContent
+  for (const [token, block] of hashedBlocks) content = content.split(token).join(block)
   return content
 }
 
@@ -184,14 +175,19 @@ export function appendRemediationSections(
   return verifiedDiffs
 }
 
-/** Baseline host coverage, retests, coverage gaps, methodology, and the numbered evidence appendices. */
+/**
+ * Baseline host coverage, retests, coverage gaps, methodology, and the numbered evidence appendices.
+ * Returns the hashed-block token map the caller must pass to `restoreHashedEvidenceBlocks` after redaction.
+ */
 export function appendCoverageAndEvidenceSections(
   lines: string[],
   ctx: ReportExportContext,
   view: ReportFindingsView,
   evidence: ReportEvidenceRegistry,
   inputs: ReportTailInputs,
-) {
+): ReadonlyMap<string, string> {
+  const hashedBlocks = new Map<string, string>()
+  const tokenNonce = randomUUID().slice(0, 8)
   const { run, secrets, body, approved, runRetests } = ctx
   const { findings } = view
   const { attachments, evidenceLinks } = evidence
@@ -259,6 +255,7 @@ export function appendCoverageAndEvidenceSections(
       lines.push('Supporting record unavailable for this report version.', '')
       continue
     }
+    const sha = createHash('sha256').update(entry.json).digest('hex')
     const label =
       entry.label ??
       (entry.kind === 'observation' && run.sourceMode === 'prepared'
@@ -269,12 +266,13 @@ export function appendCoverageAndEvidenceSections(
       `${label} · ${inline(entry.origin, secrets)}`,
       '',
       ...(entry.sources?.length ? ['**Inputs** ' + entry.sources.map(linkTo).join(' · '), ''] : []),
-      `**SHA-256 of the JSON below** \`${EVIDENCE_SHA_PLACEHOLDER}\``,
-      '',
-      '~~~json',
-      entry.json,
-      '~~~',
-      '',
     )
+    const token = `[[kovo-hashed-evidence ${tokenNonce} ${hashedBlocks.size}]]`
+    hashedBlocks.set(
+      token,
+      [`**SHA-256 of the JSON below** \`${sha}\``, '', '~~~json', entry.json, '~~~'].join('\n'),
+    )
+    lines.push(token, '')
   }
+  return hashedBlocks
 }

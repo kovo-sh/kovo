@@ -1,13 +1,17 @@
 /** RPC handlers for report exports and remediation patch generation (`src/actions.ts`). */
-import { exportReportMarkdown } from '../../report-export.ts'
+import { exportReportMarkdown, exportReportText } from '../../report-export.ts'
 import { exportReportSarif } from '../../sarif-export.ts'
 import { isZdrModeEnabled } from '../../redact.ts'
 import type { ActionContext } from '../action-context.ts'
 
-// Both report download surfaces redact under the same explicit ZDR mode (`KOVO_ZDR_MODE`); the persona/model keyring
-// is loaded fail-closed inside each exporter (`loadExportRedactionPolicy`).
+// Every report download surface (Markdown, plain text, SARIF) redacts under the same explicit ZDR mode
+// (`KOVO_ZDR_MODE`); the persona/model keyring is loaded fail-closed inside each exporter (`loadExportRedactionPolicy`).
 function downloadReportMarkdown({ store }: ActionContext, data: { runId: string; reportId: string }) {
   return exportReportMarkdown(store(), data.runId, data.reportId, { zdr: isZdrModeEnabled() })
+}
+
+function exportReportTextDownload({ store }: ActionContext, data: { runId: string; reportId: string }) {
+  return exportReportText(store(), data.runId, data.reportId, { zdr: isZdrModeEnabled() })
 }
 
 function exportSarif({ store }: ActionContext, data: { runId: string; reportId?: string }) {
@@ -22,6 +26,7 @@ async function generatePatch({ execution }: ActionContext, data: { runId: string
 /** Handler table backing the server functions; each entry is `(ctx: ActionContext, data)` (or a subset). */
 export const reportsRpc = Object.freeze({
   downloadReportMarkdown,
+  exportReportText: exportReportTextDownload,
   exportSarif,
   generatePatch,
 })

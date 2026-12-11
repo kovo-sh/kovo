@@ -12,7 +12,8 @@ import { resolve } from 'node:path'
 import { describe, test } from 'node:test'
 
 import { ORIGIN_WIDE_CWE_KEYS, isOriginWideCwe, normalizeCwe } from '../src/finding-keys.ts'
-import { UNCLASSIFIED_TAXONOMY_KEY, cweFamiliesConflict, cweFamiliesIntersect } from '../src/vuln-taxonomy.ts'
+import { UNCLASSIFIED_TAXONOMY_KEY, cweFamiliesConflict } from '../src/vuln-taxonomy.ts'
+import { cweFamiliesIntersect } from './helpers/cwe-family-intersect.ts'
 import * as reportSummary from '../src/report-summary.ts'
 import * as dedupe from '../src/server/core/dedup/dedupe.ts'
 import {

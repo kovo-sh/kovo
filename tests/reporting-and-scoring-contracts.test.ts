@@ -28,7 +28,6 @@ import {
   extractSpecDedupeFields,
 } from '../src/server/core/dedup/dedupe.ts'
 import type { DedupeCandidate, ExistingFindingRef } from '../src/server/core/dedup/dedupe.ts'
-import { assessHttpChainProofStrength } from '../src/server/kernel/floor/recipe-verdicts.ts'
 import {
   alignClaimClass,
   assessAuthorizationImpact,
@@ -46,8 +45,8 @@ import { HostMintedOracle, receiptRuleFor, verifyReceipt } from '../src/server/p
 import type { ReceiptTranscript, ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { Store } from '../src/server/store.ts'
 import { evaluateClaims } from '../src/server/verify-claims.ts'
-import { TranscriptStore } from '../src/server/verify/rpc/verify-rpc.ts'
-import type { VerifyClaim } from '../src/server/verify/rpc/verify-rpc.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
+import type { VerifyClaim } from '../src/server/verify-claims.ts'
 
 // Consolidated from tests/v7-spec-submission.test.ts.
 describe('false-positive evidence capture', () => {
@@ -792,26 +791,6 @@ describe('status-diff confirmation guard', () => {
     assert.equal(bound.confirmed, true, bound.reason)
   })
 
-  test('http_chain: a bare 200 -> 500 assertion is rejected for a non-authz (injection) claim', () => {
-    const spec = {
-      version: 1 as const,
-      origin: 'http://127.0.0.1:1',
-      title: 'POST /api/journals/filter passes unrecognized caller keys',
-      category: 'injection-input',
-      cwe: 'CWE-20',
-      severity: 'high' as const,
-      kind: 'http_chain' as const,
-      steps: [],
-      assertionsJq: '{ confirmed: (.steps["probe"].status == 500) }',
-    }
-    const snapshots = [
-      { index: 0, id: 'control', role: 'control', method: 'POST', route: '/api/journals/filter', pathAndQuery: '/api/journals/filter', actor: 'persona:owner', status: 200, body: '{"items":[]}', bodyBytes: 12, mediaType: 'application/json', json: { items: [] }, secretMatches: 0 },
-      { index: 1, id: 'probe', role: 'probe', method: 'POST', route: '/api/journals/filter', pathAndQuery: '/api/journals/filter', actor: 'persona:owner', status: 500, body: '{"error":"Internal Server Error"}', bodyBytes: 30, mediaType: 'application/json', json: { error: 'Internal Server Error' }, secretMatches: 0 },
-    ]
-    const assessment = assessHttpChainProofStrength(spec as never, snapshots as never)
-    assert.equal(assessment.satisfied, false, 'status-only divergence must never confirm an injection claim')
-    assert.match(assessment.reason, /status/i)
-  })
 })
 
 // Consolidated from tests/v5-integrate-port-dedupe.test.ts.

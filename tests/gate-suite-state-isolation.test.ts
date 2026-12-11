@@ -41,10 +41,11 @@ function tempDir(t: TestContext, prefix: string): string {
 }
 
 describe('kovo-state-dir resolver', () => {
-  test('every location: override env > KOVO_STATE_DIR > $HOME/.config/kovo', () => {
+  test('every location: override env > KOVO_STATE_DIR (when it follows the root) > $HOME/.config/kovo', () => {
     const home = '/fixture-home'
     for (const loc of LOCATIONS) {
       const spec = KOVO_STATE_LOCATIONS[loc]
+      const rootFallback = spec.followsStateRoot ? '/root-state' : join(home, '.config', 'kovo')
       assert.equal(
         resolveKovoStatePath(loc, { HOME: home }),
         join(home, '.config', 'kovo', spec.rel),
@@ -52,7 +53,7 @@ describe('kovo-state-dir resolver', () => {
       )
       assert.equal(
         resolveKovoStatePath(loc, { HOME: home, KOVO_STATE_DIR: '/root-state' }),
-        join('/root-state', spec.rel),
+        join(rootFallback, spec.rel),
         loc,
       )
       assert.equal(
@@ -66,20 +67,47 @@ describe('kovo-state-dir resolver', () => {
       )
       assert.equal(
         resolveKovoStatePath(loc, { HOME: home, KOVO_STATE_DIR: '/root-state', [spec.env]: '  ' }),
-        join('/root-state', spec.rel),
+        join(rootFallback, spec.rel),
         `${loc}: blank override falls through`,
       )
     }
     assert.equal(resolveKovoStateDir({ HOME: home }), join(home, '.config', 'kovo'))
   })
 
-  test('post-merge ledger state falls back to KOVO_STATE_DIR before the host default (incident class)', () => {
-    assert.equal(resolveStateDir({ HOME: '/h', KOVO_STATE_DIR: '/sandbox' }), '/sandbox')
+  test('gate state never follows KOVO_STATE_DIR (ledger/lock writers use KOVO_GATE_STATE_DIR || ~/.config/kovo)', () => {
+    assert.equal(KOVO_STATE_LOCATIONS.gate.followsStateRoot, false)
+    assert.equal(
+      resolveStateDir({ HOME: '/h', KOVO_STATE_DIR: '/sandbox' }),
+      join('/h', '.config', 'kovo'),
+    )
     assert.equal(
       resolveStateDir({ HOME: '/h', KOVO_STATE_DIR: '/sandbox', KOVO_GATE_STATE_DIR: '/g' }),
       '/g',
     )
     assert.equal(resolveStateDir({ HOME: '/h' }), join('/h', '.config', 'kovo'))
+  })
+
+  test('check-post-merge-review --fail-on-open reads the ledger merge-batch writes when only KOVO_STATE_DIR is set (real process)', t => {
+    const home = tempDir(t, 'kss-backstop-')
+    const host = seedHostState(home)
+    const elsewhere = join(home, 'other-state')
+    mkdirSync(elsewhere)
+    const run = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts', 'check-post-merge-review.mts'), '--fail-on-open', '--json'],
+      {
+        cwd: home,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, HOME: home, KOVO_STATE_DIR: elsewhere },
+        timeout: 4000,
+      },
+    )
+    assert.equal(
+      run.status,
+      1,
+      `backstop must see the open P0 in ${host}:\n${run.stdout}\n${run.stderr}`,
+    )
+    assert.equal(JSON.parse(run.stdout).openP0Count, 1)
   })
 
   test('suiteStateEnv pins the root and every override env inside the sandbox dir', () => {

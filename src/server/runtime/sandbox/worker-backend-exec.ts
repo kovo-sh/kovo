@@ -9,13 +9,14 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { readMountedIpcRef } from './worker-ipc.ts'
 import { RunContainerPool, type RunContainerPoolStats } from './run-container-pool.ts'
-import { allocateVerifyRootDir } from './mount-manifest.ts'
+import { allocateVerifyRootDir, normalizePermissions } from './mount-manifest.ts'
 import {
   DockerVerifySemaphore,
   allocateSessionIpcDir,
   clamp,
   cleanupSessionSubdir,
   disposePtcHostDir,
+  resolveWorkerSharedGid,
 } from './worker-backend-docker.ts'
 import { removeContainerConfirmed } from './worker-backend-portability.ts'
 import type { WarmWorkerPoolCore } from './worker-backend-helpers.ts'
@@ -195,6 +196,8 @@ export abstract class WorkerBackendCore {
       untrackContainer: name => {
         host.liveContainers.delete(name)
       },
+      normalizeAttemptPermissions: (path, kind) =>
+        normalizePermissions(path, kind, resolveWorkerSharedGid(host.env)),
       onRunDisposed: disposedRunId => {
         void this.evictRunWorkSlots(disposedRunId)
       },

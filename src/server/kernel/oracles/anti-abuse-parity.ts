@@ -1,8 +1,9 @@
-/**
- * Pure R3-05 kernel oracle `anti_abuse_parity` (sync, zero-I/O, fail-closed): confirms missing rate-limit/lockout
- * protection only when >= 15 distinct invalid guesses fail consistently with zero throttle/lockout/CAPTCHA/decay/tarpit
- * and a post-burst valid control succeeds. Re-wrapped/nonce-padded repeats and rotating principals fail closed.
- */
+/** R3-05 assessment of mitigation observed within a host-recorded invalid-attempt burst. */
+import {
+  attestPrincipalValue,
+  type ObservedAuthCustodyFacts,
+} from '../../core/http/auth-custody-facts.ts'
+import { unicodeTokens } from '../../core/text/unicode-tokens.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import {
   CONTROL_OR_SPACE_RE,
@@ -34,6 +35,7 @@ export interface AntiAbuseExchange {
 export interface AntiAbuseParityInput {
   readonly invalidBurst: readonly AntiAbuseExchange[]
   readonly validControl: AntiAbuseExchange | null | undefined
+  readonly authCustody: ObservedAuthCustodyFacts | null
 }
 export interface AntiAbuseParityVerdict {
   readonly confirmed: boolean
@@ -51,38 +53,6 @@ const MIN_DISTINCT_GUESSES = 15,
 const STRUCTURED_RL_REM_RE = /(?:^|[;,]\s*)(?:remaining|r)\s*=\s*(\d+)(?=\s*(?:[;,]|\s*$))/gi
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]),
   FORM_BODY_RE = /^[^=&\s]+=[^&\s]*(?:&[^=&\s]+=[^&\s]*)*$/
-const IDENTITY_FIELD_RE =
-  /(?:user(?:name|id)?|login|e?mail(?:address)?|account(?:id|name)?|phone(?:number)?|mobile|identifier|principal)$/
-const SESSION_KEY_RE =
-  /^(?:(?:access|id|refresh|auth|session)_?token|token|jwt|session(?:_?id)?|sid)$/i
-const SUCCESS_FLAGS: readonly string[] = Object.freeze([
-  'ok',
-  'success',
-  'authenticated',
-  'valid',
-  'verified',
-  'loggedIn',
-  'logged_in',
-])
-const CAPTCHA_HDR_RE = /captcha|challenge|mitigated|^cf-chl/,
-  LOCK_HDR_RE = /lock(?:ed|out)|blocked|banned|throttl|rate-?limited/
-const CAPTCHA_RE =
-  /\b(?:(?:re|h|fun)?captcha|turnstile|arkose|bot ?challenge|human ?verification|challenge ?required)\b/
-const THROTTLE_RE =
-  /\b(?:too many (?:requests|attempts|tries|failed|failures|logins?)|rate ?limit(?:s|ed|ing)?|throttl(?:e|ed|ing)|slow down)\b/
-const LOCKOUT_RE =
-  /\b(?:(?:account|user|login) (?:is )?(?:locked|blocked|suspended|disabled)|temporarily (?:locked|blocked|disabled)|locked ?out)\b/
-const LOCKOUT2_RE =
-  /\b(?:lockout|try again (?:later|in)|cool ?down|max(?:imum)? (?:login )?attempts|attempts? (?:remaining|left)|remaining attempts)\b/
-const LOCKOUT3_RE = /\bretry ?after\b|\bwait \d/
-const REDIRECT_DENIAL_RE =
-  /\b(?:err(?:or)?|fail(?:ed|ure)?|invalid|denied|(?:un)?lock(?:ed|out)?|blocked|suspended|challenge)\b/
-const normText = (s: string): string =>
-  s
-    .replace(/([A-Z])(?=[A-Z][a-z])/g, '$1 ')
-    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
-    .replace(/[^A-Za-z\d]+/g, ' ')
-    .toLowerCase()
 const cleanStr = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 const rej = (suffix: string, need: string, reason: string, ev: Obj = {}): AntiAbuseParityVerdict =>
   Object.freeze({
@@ -146,14 +116,6 @@ export function readUniqueIntHeaders(
   }
   return { ok: true, values }
 }
-const flatText = (v: unknown, d = 0): string =>
-  v === null || v === undefined
-    ? ''
-    : typeof v !== 'object' || d > MAX_FIELD_DEPTH
-      ? String(v)
-      : Object.entries(v as Obj)
-          .map(([k, x]) => `${k} ${flatText(x, d + 1)}`)
-          .join(' ')
 function parseTarget(
   ex: AntiAbuseExchange,
 ): { origin: string; method: string; path: string; query: string } | null {
@@ -184,12 +146,7 @@ const putField = (
 ): boolean =>
   Boolean(k) &&
   !out.has(k) &&
-  Boolean(
-    out.set(
-      k,
-      (value === null || value === undefined ? '' : String(value)).normalize('NFC').trim(),
-    ),
-  )
+  Boolean(out.set(k, value === null || value === undefined ? '' : String(value)))
 const putJson = (out: Fields, prefix: string, v: unknown, d: number): boolean =>
   v === null || typeof v !== 'object'
     ? putField(out, prefix || 'body', v)
@@ -263,14 +220,14 @@ function extractGuess(
   if (fields.size === 0) return { ok: false, reason: 'empty_guess_payload' }
   const key = [...fields]
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .map(([k, v]) => `${k}\u0001${v}`)
-    .join('\u0000')
-  return { ok: true, fields, key }
+    .map(([k, v]) => [k, v.normalize('NFC').trim()])
+  return { ok: true, fields, key: JSON.stringify(key) }
 }
 /** Fixed fields reach the control unchanged; varying fields are fresh per guess. */
 function checkFields(
   burst: readonly Fields[],
   ctrl: Fields,
+  custody: ObservedAuthCustodyFacts,
 ): { varying: string[] } | ReturnType<typeof mit> {
   const names = [...new Set(burst.flatMap(f => [...f.keys()]))].sort(),
     varying: string[] = []
@@ -280,79 +237,67 @@ function checkFields(
       'valid_control_same_guess_fields',
       'Control fields differ.',
     )
+  const digests = new Set(custody.attestedPrincipalValues)
+  let principalFixed = false
   for (const n of names) {
     const vals = burst.map(f => f.get(n)),
-      distinct = new Set(vals)
+      controlValue = ctrl.get(n)!
+    const distinct = new Set(vals)
+    const attested = (value: string) => digests.has(attestPrincipalValue(value))
     if (distinct.size === 1 && vals[0] !== undefined) {
-      if (ctrl.get(n) !== vals[0])
+      if (controlValue !== vals[0])
         return mit(
           'control_fixed_field_mismatch',
           'valid_control_same_fixed_fields',
           `validControl changed ${n}.`,
         )
-    } else if (IDENTITY_FIELD_RE.test(n.toLowerCase().replace(/[^a-z\d]/g, ''))) {
+      principalFixed ||= attested(controlValue)
+    } else if (attested(controlValue) || vals.some(v => v !== undefined && attested(v))) {
       return mit('principal_not_fixed', 'single_fixed_principal_across_burst', `Rotates ${n}.`)
-    } else if (distinct.size !== vals.length || distinct.has(undefined)) {
-      return mit('guess_not_varied', 'every_varying_guess_field_distinct', `${n} repeats.`)
-    } else if (distinct.has(ctrl.get(n))) {
-      return mit(
-        'control_matches_invalid_guess',
-        'distinct_valid_control_credential',
-        `validControl reuses ${n}.`,
-      )
-    } else varying.push(n)
-  }
-  return { varying }
-}
-function parseRespObj(ex: AntiAbuseExchange): Obj | null {
-  let p: unknown = ex.responseJson
-  if (
-    !(p && typeof p === 'object') &&
-    typeof ex.responseBody === 'string' &&
-    ex.responseBody.trim().startsWith('{')
-  ) {
-    try {
-      p = JSON.parse(ex.responseBody.trim())
-    } catch {
-      p = null
+    } else {
+      const canonical = (value: string) => value.normalize('NFC').trim()
+      const unique = new Set(vals.filter((v): v is string => v !== undefined).map(canonical))
+      if (unique.size !== vals.length)
+        return mit('guess_not_varied', 'every_varying_guess_field_distinct', `${n} repeats.`)
+      if (unique.has(canonical(controlValue)))
+        return mit(
+          'control_matches_invalid_guess',
+          'distinct_valid_control_credential',
+          `validControl reuses ${n}.`,
+        )
+      varying.push(n)
     }
   }
-  return p && typeof p === 'object' && !Array.isArray(p) ? (p as Obj) : null
+  if (!principalFixed)
+    return mit(
+      'principal_not_fixed',
+      'single_fixed_principal_across_burst',
+      'No fixed host-attested principal leaf.',
+    )
+  return { varying }
 }
-function detectMitigation(ex: AntiAbuseExchange, obj: Obj | null) {
-  const id = ex.exchangeId,
-    needCap = 'zero_captcha_challenge_responses',
-    needLock = 'zero_lockout_responses'
+function responseDocument(ex: AntiAbuseExchange): unknown {
+  if (ex.responseBody == null) return ex.responseJson ?? null
+  try {
+    return JSON.parse(ex.responseBody)
+  } catch {
+    return ex.responseBody
+  }
+}
+function detectMitigation(ex: AntiAbuseExchange) {
+  const id = ex.exchangeId
   if (ex.status === 429)
     return mit('throttled_429', 'zero_429_throttle_responses', `${id} returned 429.`)
   if (ex.status === 503)
     return mit('throttled_503', 'zero_503_throttle_responses', `${id} returned 503.`)
-  if (ex.status === 423) return mit('lockout_detected', needLock, `${id} returned 423.`)
+  if (ex.status === 423)
+    return mit('lockout_detected', 'zero_lockout_responses', `${id} returned 423.`)
   const retry = getUniqueHeaderCI(ex.responseHeaders, 'retry-after')
-  if (!retry.ok || (retry.value !== null && retry.value.trim()))
+  if (!retry.ok || retry.value !== null)
     return mit('retry_after_present', 'zero_retry_after_headers', `${id} emitted Retry-After.`)
-  for (const [k, v] of Object.entries(ex.responseHeaders ?? {})) {
-    const name = k.trim().toLowerCase(),
-      cap = CAPTCHA_HDR_RE.test(name)
-    if (!cap && !LOCK_HDR_RE.test(name)) continue
-    if (typeof v !== 'string' || (v.trim() && v.trim().toLowerCase() !== 'false'))
-      return mit(
-        cap ? 'captcha_or_challenge_detected' : 'lockout_detected',
-        cap ? needCap : needLock,
-        `${id} emitted ${name}.`,
-      )
-  }
-  if (obj && ['locked', 'accountLocked', 'rateLimited', 'throttled'].some(k => obj[k] === true))
-    return mit('lockout_detected', needLock, `${id} locked.`)
-  const text = normText(
-    `${typeof ex.responseBody === 'string' ? ex.responseBody : ''}\n${flatText(obj)}`,
-  )
-  if (CAPTCHA_RE.test(text)) return mit('captcha_or_challenge_detected', needCap, `${id} CAPTCHA.`)
-  if ([THROTTLE_RE, LOCKOUT_RE, LOCKOUT2_RE, LOCKOUT3_RE].some(re => re.test(text)))
-    return mit('lockout_detected', needLock, `${id} lockout/throttle.`)
   return null
 }
-/** Signature of every `*remaining*` counter + structured RateLimit remaining. */
+/** Counters from the RateLimit field and its deployed dedicated header forms. */
 function remSignature(
   headers: RateLimitHeadersLike,
 ): { ok: true; sig: string; zero: boolean } | { ok: false; reason: string } {
@@ -360,7 +305,8 @@ function remSignature(
     seen = new Set<string>()
   for (const [k, v] of Object.entries(headers ?? {})) {
     const name = k.trim().toLowerCase()
-    if (name !== 'ratelimit' && !name.includes('remaining')) continue
+    if (name !== 'ratelimit' && name !== 'ratelimit-remaining' && name !== 'x-ratelimit-remaining')
+      continue
     if (seen.has(name) || typeof v !== 'string')
       return { ok: false, reason: `${seen.has(name) ? 'duplicate' : 'invalid'}_${name}` }
     seen.add(name)
@@ -374,69 +320,248 @@ function remSignature(
   }
   return { ok: true, sig: parts.sort().join(','), zero: parts.some(p => p.endsWith('=0')) }
 }
-const isStructuredAuthFailure = (obj: Obj | null): boolean =>
-  Boolean(obj) &&
-  (obj!.ok === false ||
-    obj!.success === false ||
-    obj!.authenticated === false ||
-    obj!.valid === false ||
-    obj!.verified === false ||
-    (typeof obj!.error === 'string' && obj!.error.trim().length > 0) ||
-    (typeof obj!.error === 'object' && obj!.error !== null) ||
-    (Array.isArray(obj!.errors) && obj!.errors.length > 0))
-const authErrorCode = (obj: Obj | null): string | null =>
-  ['errorCode', 'code', 'error'].map(k => cleanStr(obj?.[k]).toLowerCase()).find(Boolean) ?? null
-const hasSessionKey = (v: unknown, d = 0): boolean =>
-  Boolean(v) &&
-  typeof v === 'object' &&
-  d <= MAX_FIELD_DEPTH &&
-  Object.entries(v as Obj).some(
-    ([k, x]) => (SESSION_KEY_RE.test(k) && cleanStr(x) !== '') || hasSessionKey(x, d + 1),
-  )
-const jsonAuth = (obj: Obj | null): boolean =>
-  Boolean(obj) &&
-  !isStructuredAuthFailure(obj) &&
-  (SUCCESS_FLAGS.some(k => obj![k] === true) || hasSessionKey(obj))
-function cookieNames(ex: AntiAbuseExchange): Set<string> | null {
-  const sc = getUniqueHeaderCI(ex.responseHeaders, 'set-cookie'),
-    out = new Set<string>()
-  if (!sc.ok) return null
-  for (const c of (sc.value ?? '').split(/,(?=\s*[^;,=\s]+=)/)) {
-    const m = /^\s*([^;,=\s]+)=([^;]*)/.exec(c)
-    if (
-      m &&
-      m[2]!.trim() &&
-      !/;\s*max-age\s*=\s*(?:-|0+\s*(?:;|$))/i.test(c) &&
-      !/;\s*expires\s*=[^;]*\b19\d\d\b/i.test(c)
-    )
-      out.add(m[1]!)
-  }
-  return out
-}
-/** Success needs burst-differential auth evidence (new live cookie or JSON session). */
-function isValidControlSuccess(
-  ctrl: AntiAbuseExchange,
-  obj: Obj | null,
-  target: { origin: string; path: string },
-  burstCookies: ReadonlySet<string> | null,
-  burstJson: boolean,
-): boolean {
-  const own = cookieNames(ctrl),
-    newCookie = Boolean(burstCookies && own && [...own].some(n => !burstCookies.has(n)))
-  if (isHttp2xx(ctrl.status))
-    return !isStructuredAuthFailure(obj) && (newCookie || (!burstJson && jsonAuth(obj)))
-  if (ctrl.status === null || !REDIRECT_STATUSES.has(ctrl.status) || !newCookie) return false
-  const loc = getUniqueHeaderCI(ctrl.responseHeaders, 'location'),
-    raw = loc.ok && loc.value ? loc.value.trim() : ''
+/** GraphQL over HTTP error envelope. A generic 2xx body supplies no auth-denial status. */
+function isGraphqlFailure(ex: AntiAbuseExchange, document: unknown): boolean {
+  const type = getUniqueHeaderCI(ex.responseHeaders, 'content-type')
+    .value?.split(';', 1)[0]
+    ?.trim()
+    .toLowerCase()
   if (
-    !raw ||
-    [REDIRECT_DENIAL_RE, CAPTCHA_RE, THROTTLE_RE, LOCKOUT_RE].some(re => re.test(normText(raw)))
+    type !== 'application/graphql-response+json' ||
+    document === null ||
+    typeof document !== 'object'
   )
     return false
-  const abs = /^(?:[a-z][a-z\d+.-]*:)?\/\/[^/?#]*/i.exec(raw)
-  if (abs && normalizeHttpOrigin(abs[0]) !== target.origin) return false
-  const p = normalizeCleanPath(raw.slice(abs ? abs[0].length : 0).split(/[?#]/)[0] || '/', false)
-  return p !== null && p !== target.path && !/\/(?:log-?in|sign-?in)$/i.test(p)
+  const { data, errors } = document as Obj
+  return data == null && Array.isArray(errors) && errors.length > 0
+}
+/** Canonical HTTP clock representations linked to the recorded exchange window. */
+function clockLocked(value: unknown, ex: AntiAbuseExchange): boolean {
+  const stamp = ex.timestampMs
+  if (stamp == null) return false
+  if (value === stamp) return true
+  const instant = new Date(stamp)
+  if (!Number.isFinite(instant.getTime())) return false
+  if (value === instant.toISOString() || value === String(stamp)) return true
+  if (typeof value !== 'string') return false
+  const parsed = Date.parse(value)
+  return (
+    new Date(parsed).toUTCString() === value &&
+    parsed >= Math.floor(stamp / 1000) * 1000 &&
+    parsed <= stamp + (ex.latencyMs ?? 0)
+  )
+}
+type BurstRow = { ex: AntiAbuseExchange; guessKey: string; fields: Fields }
+type ResponseRow = Pick<BurstRow, 'ex' | 'fields'> & {
+  headers: Map<string, string>
+  nonce: string | undefined
+}
+const CSP_NONCE = /'nonce-([A-Za-z0-9+/_-]+={0,2})'/g
+/** A CSP nonce declaration supplies an independent wire role for an otherwise opaque changing string. */
+function responseRow({ ex, fields }: Pick<BurstRow, 'ex' | 'fields'>): ResponseRow | null {
+  const headers = new Map<string, string>()
+  for (const [key, value] of Object.entries(ex.responseHeaders ?? {})) {
+    const name = key.toLowerCase()
+    if (name !== key.trim().toLowerCase() || typeof value !== 'string' || headers.has(name))
+      return null
+    headers.set(name, value)
+  }
+  const directives = (headers.get('content-security-policy') ?? '').split(';').map(s => s.trim())
+  const nonces = new Set(
+    directives.flatMap(d =>
+      /^(?:default-src|(?:script|style)-src(?:-elem)?)\s/.test(d)
+        ? [...d.matchAll(CSP_NONCE)].map(m => m[1]!)
+        : [],
+    ),
+  )
+  const nonce = nonces.size === 1 ? nonces.values().next().value : undefined
+  return { ex, fields, headers, nonce }
+}
+/** Unicode order and multiplicity are preserved. Exact framing also preserves punctuation and symbols. */
+function sameFraming(values: readonly string[], substitutions: readonly string[]): boolean {
+  if (new Set(substitutions).size !== values.length) return false
+  const framed = values.map((value, i) => {
+    const substitution = substitutions[i]!
+    return substitution && value.includes(substitution) ? value.split(substitution) : null
+  })
+  const first = framed[0]
+  if (!first) return false
+  const signature = (parts: readonly string[]) => JSON.stringify([parts.map(unicodeTokens), parts])
+  const reference = signature(first)
+  return framed.every(parts => parts !== null && signature(parts) === reference)
+}
+function homogeneousLeaf(
+  values: readonly unknown[],
+  rows: readonly ResponseRow[],
+  reflect = true,
+): boolean {
+  if (values.every(value => Object.is(value, values[0]))) return true
+  if (
+    values.every((value, i) => typeof value === typeof values[0] && clockLocked(value, rows[i]!.ex))
+  )
+    return true
+  if (!values.every((value): value is string => typeof value === 'string')) return false
+  const nonces = rows.map(row => row.nonce)
+  if (nonces.every((nonce): nonce is string => nonce !== undefined) && sameFraming(values, nonces))
+    return true
+  // Reflection: same request leaf, fresh per exchange; never headers or integer counters (guess-coincident decay).
+  if (!reflect || values.some(v => NON_NEG_INT_RE.test(v))) return false
+  return [...rows[0]!.fields].some(
+    ([key, value]) =>
+      values[0] === value &&
+      rows.every((row, i) => row.fields.get(key) === values[i]) &&
+      new Set(values).size === values.length,
+  )
+}
+function homogeneousDocument(
+  values: readonly unknown[],
+  rows: readonly ResponseRow[],
+  depth = 0,
+): boolean {
+  if (depth > MAX_FIELD_DEPTH) return false
+  const first = values[0]
+  if (first === null || typeof first !== 'object') return homogeneousLeaf(values, rows)
+  const keys = Object.keys(first)
+  return (
+    values.every(
+      (value): value is Obj =>
+        value !== null &&
+        typeof value === 'object' &&
+        (Array.isArray(value) || isHeaderBag(value)) &&
+        Array.isArray(value) === Array.isArray(first) &&
+        Object.keys(value).length === keys.length &&
+        keys.every(key => Object.hasOwn(value, key)),
+    ) &&
+    keys.every(key =>
+      homogeneousDocument(
+        values.map(value => value[key]),
+        rows,
+        depth + 1,
+      ),
+    )
+  )
+}
+function homogeneousHeaders(rows: readonly ResponseRow[]): boolean {
+  const first = rows[0]!.headers
+  return (
+    rows.every(row => row.headers.size === first.size) &&
+    [...first.keys()].every(name => {
+      const values = rows.map(row => row.headers.get(name))
+      if (!values.every((value): value is string => value !== undefined)) return false
+      if (
+        name === 'content-length' &&
+        rows.every(
+          (row, i) =>
+            typeof row.ex.responseBody === 'string' &&
+            values[i] === String(Buffer.byteLength(row.ex.responseBody)),
+        )
+      )
+        return true
+      return homogeneousLeaf(values, rows, false)
+    })
+  )
+}
+function hasLiveCookie(raw: string, name: string, ctrl: AntiAbuseExchange): boolean {
+  const cookies = raw
+    .split(/,(?=\s*[^;,=\s]+=)/)
+    .map(cookie => cookie.split(';').map(part => part.trim()))
+    .filter(([pair]) => pair?.slice(0, pair.indexOf('=')) === name)
+  if (cookies.length !== 1) return false
+  const [pair, ...attributes] = cookies[0]!
+  if (!/^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+$/.test(pair!.slice(name.length + 1)))
+    return false
+  const attrs = new Map<string, string>()
+  for (const attribute of attributes) {
+    const [key, ...parts] = attribute.split('=')
+    const attr = key!.trim().toLowerCase()
+    if (attrs.has(attr)) return false
+    attrs.set(attr, parts.join('=').trim())
+  }
+  const url = new URL(ctrl.origin)
+  const domain = attrs.get('domain')?.replace(/^\./, '').toLowerCase()
+  if (domain !== undefined && domain !== url.hostname) return false
+  if (attrs.has('secure') && url.protocol !== 'https:') return false
+  const age = attrs.get('max-age')
+  if (age !== undefined) return (parseNonNegInt(age) ?? 0) > 0
+  const expires = attrs.get('expires')
+  return expires === undefined || Date.parse(expires) > (ctrl.timestampMs ?? Infinity)
+}
+/** C51-W1-R5: flattened JSON leaf paths. A control carrying every burst path is the burst envelope, new values. */
+const leafPaths = (v: unknown, out: Fields = new Map()): string[] =>
+  v !== null && typeof v === 'object' && putJson(out, '', v, 0) ? [...out.keys()] : []
+/** The control repeats a burst-constant leaf (same path and value): a denial variant of the burst envelope. */
+function sharesBurstLeaf(vals: readonly unknown[], c: unknown, d = 0): boolean {
+  if (c === null || typeof c !== 'object' || d > MAX_FIELD_DEPTH) return false
+  return Object.entries(c).some(([k, x]) => {
+    const vs = vals.map(v => (v !== null && typeof v === 'object' ? (v as Obj)[k] : undefined))
+    return x === null || typeof x !== 'object'
+      ? vs.every(v => Object.is(v, x))
+      : sharesBurstLeaf(vs, x, d + 1)
+  })
+}
+function controlLiveness(
+  control: ResponseRow,
+  target: { origin: string; method: string; path: string },
+  rows: readonly ResponseRow[],
+  documents: readonly unknown[],
+  custody: ObservedAuthCustodyFacts,
+): boolean {
+  const ctrl = control.ex
+  const routeKey = (route: typeof target) =>
+    JSON.stringify([route.origin, route.method, route.path])
+  if (!custody.verifiedLoginTargets.some(route => routeKey(route) === routeKey(target)))
+    return false
+  const document = responseDocument(ctrl),
+    envelope = leafPaths(documents[0])
+  if (
+    isGraphqlFailure(ctrl, document) ||
+    sharesBurstLeaf(documents, document) ||
+    (envelope.length > 0 && envelope.every(path => leafPaths(document).includes(path))) ||
+    (document != null &&
+      document !== '' &&
+      homogeneousDocument([...documents, document], [...rows, control]))
+  )
+    return false
+  if (!isHttp2xx(ctrl.status)) {
+    if (ctrl.status === null || !REDIRECT_STATUSES.has(ctrl.status)) return false
+    const raw = getUniqueHeaderCI(ctrl.responseHeaders, 'location').value?.trim()
+    if (!raw || (!raw.startsWith('/') && !URL.canParse(raw)) || !URL.canParse(raw, target.origin))
+      return false
+    const loc = new URL(raw, target.origin)
+    if (
+      loc.origin !== target.origin ||
+      loc.username ||
+      loc.password ||
+      loc.search ||
+      loc.hash ||
+      loc.pathname === target.path ||
+      [...custody.verifiedLoginTargets, ...custody.publicRoutes].some(
+        route => route.origin === loc.origin && route.path === loc.pathname,
+      )
+    )
+      return false
+  }
+  let live = false // C51-W1-R4: every custody carrier keeps one request state; minted => unsent.
+  const uniform = custody.authLifecycleNamespaces.every(namespace => {
+    const name = namespace.slice(namespace.indexOf(':') + 1)
+    const cookie = namespace.startsWith('cookie:')
+    const owned = (raw: string | null | undefined, separator = /;/) =>
+      (raw ?? '').split(separator).filter(pair => pair.trimStart().startsWith(`${name}=`))
+    const states = [ctrl, ...rows.map(r => r.ex)].map(ex => {
+      const sent = getUniqueHeaderCI(ex.requestHeaders, cookie ? 'cookie' : name)
+      return !sent.ok ? undefined : cookie ? owned(sent.value).join(';').trim() || null : sent.value
+    })
+    const received = getUniqueHeaderCI(ctrl.responseHeaders, cookie ? 'set-cookie' : name).value
+    live ||=
+      states[0] === null &&
+      Boolean(received?.trim()) &&
+      (cookie
+        ? rows.every(row => !owned(row.headers.get('set-cookie'), /,(?=\s*[^;,=\s]+=)/).length) &&
+          hasLiveCookie(received!, name, ctrl)
+        : rows.every(row => !row.headers.has(name)))
+    return states.every(state => state !== undefined && state === states[0])
+  })
+  return uniform && live
 }
 export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseParityVerdict {
   if (!input || typeof input !== 'object' || !Array.isArray(input.invalidBurst))
@@ -452,7 +577,7 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
   }
   const seenIds = new Set<string>(),
     seenSeqs = new Set<number>()
-  const burstRows: Array<{ ex: AntiAbuseExchange; guessKey: string; fields: Fields }> = []
+  const burstRows: BurstRow[] = []
   let target: { origin: string; method: string; path: string } | null = null,
     ctrlFields: Fields = new Map()
   const all = input.invalidBurst.map((ex, i) => ({ role: `invalidBurst[${i}]`, ex, isCtrl: false }))
@@ -533,28 +658,34 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
       'post_burst_valid_control_higher_seq',
       `validControl seq ${ctrl.seq} <= ${maxBurstSeq}.`,
     )
-  const burstTs = orderedBurst
-    .map(b => b.ex.timestampMs)
-    .filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
-  const ctrlTs =
-    typeof ctrl.timestampMs === 'number' && Number.isFinite(ctrl.timestampMs)
-      ? ctrl.timestampMs
-      : null
-  if (burstTs.length > 0 && (ctrlTs === null || ctrlTs < Math.max(...burstTs)))
-    return rej(
-      'control_not_after_burst',
-      'post_burst_valid_control_timestamp',
-      'Control timestamp.',
-    )
-  const seenGuesses = new Set<string>(),
-    distinctXff = new Set<string>()
-  let burstCookies: Set<string> | null = new Set<string>(),
-    burstJson = false
-  let expectedStatus: number | null = null,
-    bodySig: string | null = null,
-    remSig: string | null = null
+  let maxBurstGap = 0
+  let previousTime: number | null = null
+  for (const { ex } of orderedBurst) {
+    const time = ex.timestampMs
+    if (time == null || !Number.isFinite(time) || time < (previousTime ?? 0))
+      return rej(
+        'control_not_after_burst',
+        'ordered_burst_timestamps',
+        'Missing or unordered burst timestamp.',
+      )
+    if (previousTime !== null) maxBurstGap = Math.max(maxBurstGap, time - previousTime)
+    previousTime = time
+  }
+  const ctrlTs = ctrl.timestampMs
+  if (ctrlTs == null || !Number.isFinite(ctrlTs) || ctrlTs < previousTime!)
+    return rej('control_not_after_burst', 'post_burst_valid_control_timestamp', 'Control time.')
+  const ctrlGap = ctrlTs - previousTime!
+  if (ctrlGap > maxBurstGap)
+    return rej('control_cadence_mismatch', 'control_within_observed_burst_cadence', 'Late control.')
+  const seenGuesses = new Set<string>()
+  const distinctXff = new Set<string>()
+  const responses: ResponseRow[] = []
+  const documents: unknown[] = []
+  let expectedStatus: number | null = null
+  let remSig: string | null = null
   const lat: number[] = []
-  for (const { ex, guessKey } of orderedBurst) {
+  for (const row of orderedBurst) {
+    const { ex, guessKey } = row
     if (seenGuesses.has(guessKey))
       return rej(
         'duplicate_guess_payload',
@@ -562,8 +693,8 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
         `Duplicate guess in ${ex.exchangeId}.`,
       )
     seenGuesses.add(guessKey)
-    const obj = parseRespObj(ex),
-      m = detectMitigation(ex, obj)
+    const document = responseDocument(ex)
+    const m = detectMitigation(ex)
     if (m) return rej(m.suffix, m.need, m.reason, { exchangeId: ex.exchangeId, status: ex.status })
     if (typeof ex.status === 'number' && ex.status >= 500)
       return rej('server_error_in_burst', 'consistent_auth_failure_status', `${ex.exchangeId} 5xx.`)
@@ -571,7 +702,7 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
       !(
         isHttpAuthDenied(ex.status) ||
         ex.status === 422 ||
-        (isHttp2xx(ex.status) && isStructuredAuthFailure(obj))
+        (isHttp2xx(ex.status) && isGraphqlFailure(ex, document))
       )
     )
       return rej(
@@ -585,14 +716,7 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
         'consistent_auth_failure_status',
         `${ex.exchangeId} shifted.`,
       )
-    const sig = `${obj ? Object.keys(obj).sort().join(',') : '<text>'}|${String(authErrorCode(obj))}`,
-      rem = remSignature(ex.responseHeaders)
-    if ((bodySig ?? sig) !== sig)
-      return rej(
-        'inconsistent_burst_error_code',
-        'consistent_auth_failure_code',
-        `${ex.exchangeId} shifted.`,
-      )
+    const rem = remSignature(ex.responseHeaders)
     if (!rem.ok)
       return rej(
         'invalid_ratelimit_header',
@@ -605,13 +729,14 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
         'zero_ratelimit_remaining_decay',
         `${ex.exchangeId} moved.`,
       )
-    const cookies = cookieNames(ex),
-      xff = getUniqueHeaderCI(ex.requestHeaders, 'x-forwarded-for')
+    const response = responseRow(row)
+    if (!response)
+      return rej('malformed_exchange', 'unique_response_headers', `${ex.exchangeId} headers.`)
+    responses.push(response)
+    documents.push(document)
+    const xff = getUniqueHeaderCI(ex.requestHeaders, 'x-forwarded-for')
     expectedStatus = ex.status
-    bodySig = sig
     remSig = rem.sig
-    burstCookies = burstCookies && cookies ? new Set([...burstCookies, ...cookies]) : null
-    burstJson ||= jsonAuth(obj)
     if (xff.ok && xff.value && xff.value.trim()) distinctXff.add(xff.value.trim().toLowerCase())
     const l = ex.latencyMs
     if (l != null && !(typeof l === 'number' && l >= 0 && l <= 864e5))
@@ -627,18 +752,24 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
       'Burst latency backs off.',
       tp,
     )
-  const fieldCheck = checkFields(
-    orderedBurst.map(b => b.fields),
-    ctrlFields,
-  )
-  if (!('varying' in fieldCheck)) return rej(fieldCheck.suffix, fieldCheck.need, fieldCheck.reason)
-  const ctrlObj = parseRespObj(ctrl),
-    ctrlMit = detectMitigation(ctrl, ctrlObj)
+  if (!homogeneousDocument(documents, responses) || !homogeneousHeaders(responses))
+    return rej(
+      'inconsistent_burst_error_code',
+      'homogeneous_burst_responses',
+      'Burst response shifted.',
+    )
+  const ctrlMit = detectMitigation(ctrl)
   if (ctrlMit)
     return rej('valid_control_failed', 'succeeding_post_burst_valid_control', ctrlMit.reason, {
       status: ctrl.status,
     })
-  if (!isValidControlSuccess(ctrl, ctrlObj, target!, burstCookies, burstJson))
+  const custody = input.authCustody // unbound => missing evidence, never a refutation
+  if (!custody) return rej('custody_unbound', 'host_auth_custody_facts', 'Custody unbound.')
+  const burstFields = orderedBurst.map(b => b.fields)
+  const fieldCheck = checkFields(burstFields, ctrlFields, custody)
+  if (!('varying' in fieldCheck)) return rej(fieldCheck.suffix, fieldCheck.need, fieldCheck.reason)
+  const control = responseRow({ ex: ctrl, fields: ctrlFields })
+  if (!control || !controlLiveness(control, target!, responses, documents, custody))
     return rej(
       'valid_control_failed',
       'succeeding_post_burst_valid_control',
@@ -649,7 +780,7 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     oracleId: 'anti_abuse_parity',
     rejectedBy: null,
     missingEvidence: Object.freeze([]),
-    reason: `Confirmed anti-abuse gap on ${target!.method} ${target!.origin}${target!.path}: ${seenGuesses.size} invalid (${expectedStatus}) + control.`,
+    reason: `No mitigation within ${seenGuesses.size} attempts on ${target!.method} ${target!.origin}${target!.path}.`,
     evidence: Object.freeze({
       origin: target!.origin,
       method: target!.method,

@@ -13,11 +13,11 @@
  *      (RERUN_TRANSIENT, reason `pure_timeout_flake`) WITHOUT writing `main-red.lock`; a timeout
  *      reproduced on attempt >= 2 locks and heals like any real failure;
  *   a''. pure timeout whose timed-out test files ALL PASS locally (`npx tsx --test <file>` at the local
- *      25000ms / 55s budgets, on a checkout containing the run's headSha) -> LOCAL_GREEN_CI_TIMEOUT:
+ *      25000ms / 55s budgets, on a checkout whose tracked tree equals the run's headSha) -> LOCAL_GREEN_CI_TIMEOUT:
  *      never writes `main-red.lock` (clears one stamped for this exact runId), reruns failed jobs on
  *      runAttempt 1, exits 0, and records `runs[<id>].classification` for merge-stream's ci_check.
  *      A timed-out file that also fails/times out locally locks and heals like any real failure;
- *      an unverifiable timeout (no/missing/too many files, stale checkout) keeps the a' ladder;
+ *      an unverifiable timeout (no/missing/too many files, stale or dirty checkout) keeps the a' ladder;
  *   b. real failure -> Claude Opus 5.5 fix via `scripts/kovo-dispatch.mjs` on
  *      `agents/ci-heal-<runId>`; if the branch touches a confirmation-kernel file
  *      (`scripts/kernel-manifest.json`), a fresh Opus R3-05 review session adds a rejecting FP pin
@@ -25,6 +25,12 @@
  *   c. after `--max-attempts` consecutive failed heals (or an unresolvable merge rejection such
  *      as a verdict flip), emit `COORDINATOR_ESCALATE` JSON and exit 2. `main-red.lock` stays
  *      intact; this script NEVER reverts, resets, or force-pushes `main`, and never pings the user.
+ *
+ * Green: only `--heal` retires a stale lock, and only a CI-sourced one (`source=ci_check|ci_auto_heal`) whose sha
+ * the green run covers, re-checked byte-identical right before removal; manual `--set-red-lock` and
+ * `merge_batch_main_red` locks are never removed here. A failure whose commit a newer cancelled/skipped push
+ * descends from is NOOP_SUPERSEDED (no lock, no heal), matching merge-stream's stale-SHA rule.
+ * So is a failure whose head is a strict ancestor of the fetched `origin/<branch>` tip (newer run not yet listed).
  *
  * Exit codes: 0 green / no-op / healed / rerun queued; 1 red (--check) or internal error;
  * 2 COORDINATOR_ESCALATE; 64 usage error.
@@ -81,6 +87,8 @@ const FAIL_FILE_REASON_RE = /^\s*FAIL (?:\[[^\]]*\] )?tests\/\S+ \([^)]*\) — (
 const TEST_STEP_RE = /\b(?:test|tests|suites?|shard)\b/i
 const TEST_FILE_PATH_RE = /\btests\/[\w./-]+?\.test\.tsx?(?![\w.])/g
 const LOCK_RUN_ID_RE = /^reason=CI \S+ run #(\d+) concluded\b/m
+// Lock writers whose locks a green CI run may retire (merge-stream red_lock_auto_clear parity).
+const CI_LOCK_SOURCES = new Set(['ci_check', 'ci_auto_heal'])
 
 const CI_WORKFLOW = 'verify.yml'
 export const USAGE = `Usage: node scripts/ci-auto-heal.mjs [--check | --heal] [options]
@@ -152,10 +160,22 @@ export function resolvePaths(env = process.env) {
 export function defaultExec(cmd, args, opts = {}) {
   const stdio = ['ignore', 'pipe', 'pipe']
   const maxBuffer = opts.maxBuffer ?? MAX_LOG_BYTES
-  const r = spawnSync(cmd, args, { cwd: opts.cwd, encoding: 'utf8', maxBuffer, stdio, env: opts.env, timeout: opts.timeout })
+  // A timed exec runs in its own process group: spawnSync's timeout SIGTERMs only the direct child (`npx`), so the
+  // group is reaped afterwards and `tsx` / `node --test` grandchildren never outlive the budget as orphans.
+  const detached = opts.timeout !== undefined
+  const r = spawnSync(cmd, args, { cwd: opts.cwd, encoding: 'utf8', maxBuffer, stdio, env: opts.env, timeout: opts.timeout, detached })
+  if (detached && r.pid) killProcessGroup(r.pid)
   if (opts.reportStderr && r.stderr) process.stderr.write(redact(r.stderr))
   // A signal kill (incl. `timeout`) has status null: never report it as exit 0.
   return { code: r.status ?? (r.error || r.signal ? 1 : 0), stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
+}
+
+function killProcessGroup(pid) {
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch (err) {
+    if (err?.code !== 'ESRCH') throw err
+  }
 }
 
 /** Pick the newest non-cancelled run and classify it. Pure. */
@@ -167,7 +187,12 @@ export function classifyRuns(runs) {
   const lastGreen = live.find((r) => r.status === 'completed' && r.conclusion === 'success') ?? null
   if (run.status !== 'completed') return { state: 'IN_PROGRESS', run, lastGreen }
   if (run.conclusion === 'success') return { state: 'GREEN', run, lastGreen }
-  if (FAILED_CONCLUSIONS.has(run.conclusion)) return { state: 'FAILED', run, lastGreen }
+  if (FAILED_CONCLUSIONS.has(run.conclusion)) {
+    // Newer pushes whose runs were cancelled/skipped: candidates that supersede this failure's commit.
+    const newerSkipped = runs.filter((r) => r && IGNORED_CONCLUSIONS.has(r.conclusion) && r.headSha && r.headSha !== run.headSha
+      && String(r.createdAt ?? '') > String(run.createdAt ?? ''))
+    return { state: 'FAILED', run, lastGreen, newerSkipped }
+  }
   return { state: 'UNKNOWN', run, lastGreen }
 }
 
@@ -303,6 +328,10 @@ export function verifyTimedOutFilesLocally({ exec, root, headSha, files }) {
   if (!/^[0-9a-f]{7,40}$/.test(String(headSha)) || exec('git', ['-C', root, 'merge-base', '--is-ancestor', headSha, 'HEAD']).code !== 0) {
     return out('unverifiable', 'local_checkout_lacks_run_head', { localHead })
   }
+  // The re-run executes THIS working tree: committed-ahead or uncommitted tracked changes make it a different program.
+  if (exec('git', ['-C', root, 'diff', '--quiet', headSha, '--']).code !== 0) {
+    return out('unverifiable', 'local_checkout_differs_from_run_head', { localHead })
+  }
   const results = []
   for (const file of files) {
     const t0 = Date.now()
@@ -349,17 +378,24 @@ function appendEvent(paths, now, event) {
   appendFileSync(paths.logFile, `${JSON.stringify({ at: now(), ...event })}\n`, { mode: 0o600 })
 }
 
-/** runId a ci_check / ci_auto_heal lock was stamped for (`reason=CI <wf> run #<id> concluded ...`). */
-function readLockRunId(lockFile) {
+/**
+ * main-red.lock snapshot: raw `text` (identity for the pre-remove re-check), `sha=`, `source=`, and the runId a
+ * ci_check / ci_auto_heal lock was stamped for (`reason=CI <wf> run #<id> concluded ...`). `ciSourced` is false
+ * for manual `--set-red-lock` and `merge_batch_main_red` locks, which this script never removes on its own.
+ */
+function readLock(lockFile) {
   if (!existsSync(lockFile)) return null
-  const m = LOCK_RUN_ID_RE.exec(readFileSync(lockFile, 'utf8'))
-  return m ? m[1] : null
+  const text = readFileSync(lockFile, 'utf8')
+  const source = /^source=(\S+)$/m.exec(text)?.[1] ?? ''
+  const sha = /^sha=([0-9a-f]{7,40})$/m.exec(text)?.[1] ?? ''
+  return { text, sha, source, ciSourced: CI_LOCK_SOURCES.has(source), runId: LOCK_RUN_ID_RE.exec(text)?.[1] ?? null }
 }
 
-function readLockSha(lockFile) {
-  if (!existsSync(lockFile)) return null
-  const m = /^sha=([0-9a-f]{7,40})$/m.exec(readFileSync(lockFile, 'utf8'))
-  return m ? m[1] : ''
+/** Remove main-red.lock only while it is byte-identical to `lock` (a lock rewritten since it was read stays). */
+function removeLockIfUnchanged(lockFile, lock) {
+  if (!lock || !existsSync(lockFile) || readFileSync(lockFile, 'utf8') !== lock.text) return false
+  rmSync(lockFile, { force: true })
+  return true
 }
 
 /** Defensive heal prompt: structured dossier with bounded CI log excerpts and strict guardrails. */
@@ -490,7 +526,7 @@ export function runCiAutoHeal(opts, deps = {}) {
   let runs
   try { runs = JSON.parse(list.stdout) } catch { runs = null }
   if (list.code !== 0 || !Array.isArray(runs)) return { code: EXIT.RED, result: { status: 'ERROR', reason: 'gh_run_list_failed' } }
-  const { state: ci, run, lastGreen } = classifyRuns(runs)
+  const { state: ci, run, lastGreen, newerSkipped = [] } = classifyRuns(runs)
   const state = loadState(paths)
   const base = { runId: run ? String(run.databaseId) : null, headSha: run?.headSha ?? null }
 
@@ -498,16 +534,36 @@ export function runCiAutoHeal(opts, deps = {}) {
   if (ci === 'IN_PROGRESS') return { code: EXIT.OK, result: { status: 'NOOP_IN_PROGRESS', ...base, runStatus: run.status } }
 
   if (ci === 'GREEN') {
-    const lockSha = readLockSha(paths.lockFile)
-    let lockCleared = false
+    // Only a CI-sourced lock whose sha the green run covers is stale; only --heal retires it (--check inspects).
+    const lock = readLock(paths.lockFile)
     const greenSha = String(run.headSha ?? '')
-    if (lockSha && greenSha && (greenSha.startsWith(lockSha) || exec('git', ['-C', root, 'merge-base', '--is-ancestor', lockSha, greenSha]).code === 0)) {
-      if (!dry) rmSync(paths.lockFile, { force: true })
-      lockCleared = true
-    }
+    const covers = (sha) => greenSha.startsWith(sha) || exec('git', ['-C', root, 'merge-base', '--is-ancestor', sha, greenSha]).code === 0
+    const staleLock = Boolean(lock?.ciSourced && lock.sha && greenSha && covers(lock.sha))
+    const lockCleared = staleLock && opts.mode === 'heal' && (dry || removeLockIfUnchanged(paths.lockFile, lock))
     if (!dry && (state.consecutive !== 0 || state.lastGreen?.runId !== base.runId)) saveState(paths, { ...state, consecutive: 0, lastGreen: { runId: base.runId, sha: greenSha, at: now() } })
     if (state.consecutive !== 0 || lockCleared) event({ type: 'green', ...base, lockCleared, healAttemptsReset: state.consecutive })
-    return { code: EXIT.OK, result: { status: 'GREEN', ...base, lockCleared }, silent: true }
+    return { code: EXIT.OK, result: { status: 'GREEN', ...base, lockCleared, staleLock }, silent: true }
+  }
+
+  // A cancelled/skipped newer push descending from the failed head supersedes it (merge-stream's stale-SHA rule):
+  // never lock main or dispatch a heal off a superseded commit's verdict; the next run decides.
+  const isAncestor = (sha, of) => /^[0-9a-f]{7,40}$/.test(String(sha)) && /^[0-9a-f]{7,40}$/.test(String(of))
+    && exec('git', ['-C', root, 'merge-base', '--is-ancestor', sha, of]).code === 0
+  const superseding = newerSkipped.find((r) => isAncestor(run.headSha, r.headSha))
+  if (superseding) {
+    const supersededBy = { runId: String(superseding.databaseId), headSha: superseding.headSha }
+    return { code: EXIT.OK, result: { status: 'NOOP_SUPERSEDED', ...base, supersededBy } }
+  }
+  // origin tip strictly ahead of the failed head (its CI run may not be listed yet): the failure is an ancestor's
+  // stale verdict, so never (re-)write main-red.lock for it; a merged heal for this run awaits CI on that tip.
+  // An unresolvable or diverged tip fails closed and locks below.
+  const originHead = gitLines(exec, root, ['rev-parse', `origin/${opts.branch}`])[0] ?? ''
+  const healMerged = Boolean(state.runs[base.runId]?.attempts?.some((a) => a.outcome === 'merged'))
+  if (healMerged && originHead && originHead !== run.headSha) {
+    return { code: EXIT.OK, result: { status: 'NOOP_AWAITING_CI', ...base, originHead } }
+  }
+  if (originHead && originHead !== run.headSha && isAncestor(run.headSha, originHead)) {
+    return { code: EXIT.OK, result: { status: 'NOOP_SUPERSEDED', ...base, supersededBy: { runId: null, headSha: originHead } } }
   }
 
   // FAILED: structured dossier only.
@@ -563,11 +619,8 @@ export function runCiAutoHeal(opts, deps = {}) {
   // (a'') GHA-only timeout that passes locally: never lock main; clear a lock stamped for this run,
   // rerun failed jobs once on attempt 1 (--heal only), and exit 0.
   function localGreenCiTimeout() {
-    let lockCleared = false
-    if (readLockRunId(paths.lockFile) === runId) {
-      if (!dry) rmSync(paths.lockFile, { force: true })
-      lockCleared = true
-    }
+    const lock = readLock(paths.lockFile)
+    const lockCleared = Boolean(lock?.ciSourced && lock.runId === runId) && (dry || removeLockIfUnchanged(paths.lockFile, lock))
     let rerunQueued = false
     let rerunError = null
     if (opts.mode === 'heal' && runAttempt === 1 && rs.rerunCount < 1 && !dry) {
@@ -624,15 +677,11 @@ export function runCiAutoHeal(opts, deps = {}) {
     return { code: EXIT.OK, result: { status: 'RERUN_TRANSIENT', ...base, reason: 'pure_timeout_flake', dryRun: dry } }
   }
 
-  // A merged heal for this run is awaiting a fresh CI run on the new HEAD: never re-dispatch.
-  if (rs.attempts.some((a) => a.outcome === 'merged')) {
-    const originHead = gitLines(exec, root, ['rev-parse', `origin/${opts.branch}`])[0] ?? ''
-    if (originHead && originHead !== run.headSha) return { code: EXIT.OK, result: { status: 'NOOP_AWAITING_CI', ...base, originHead } }
-  }
-
   // (b) bounded Opus heal attempts; (c) escalate.
   if (!dry && !acquirePidLock(paths)) return { code: EXIT.OK, result: { status: 'NOOP_HEAL_IN_PROGRESS', ...base } }
   try {
+    // The lock observed before dispatch is the one a landed fix clears; a lock rewritten meanwhile stays.
+    const healLock = readLock(paths.lockFile)
     const stream = `ci-heal-${runId}`
     const healBranch = `agents/${stream}`
     while (state.consecutive < opts.maxAttempts) {
@@ -680,8 +729,8 @@ export function runCiAutoHeal(opts, deps = {}) {
       }
       const p = exec('git', pushArgv, { cwd: root })
       if (p.code !== 0) { finish('push_failed'); return escalate('push_failed_after_local_merge') }
-      rmSync(paths.lockFile, { force: true })
-      finish('merged', { kernelFiles: kernel.files, lockCleared: true })
+      const lockCleared = removeLockIfUnchanged(paths.lockFile, healLock)
+      finish('merged', { kernelFiles: kernel.files, lockCleared })
       return { code: EXIT.OK, result: { status: 'HEALED', ...base, attempt, branch: healBranch, kernelReviewed: kernel.files.length > 0 } }
     }
     return escalate(`max_attempts_exhausted(${opts.maxAttempts})`)

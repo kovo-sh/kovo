@@ -247,6 +247,8 @@ const isDeliberating = p =>
  * Split council load. Coding = unfinished priorities councils + ledger `launched` councils (phase not
  * `deliberating`) not yet written into priorities. Deliberating = read-only councils: `deliberating`
  * entries, or `proposed`/`launched` entries in `phase: "deliberating"`, touched within the window.
+ * `staleLaunchedCouncils`: unsynced `launched` ids untouched for the window. They still count as coding
+ * (never auto-expired); the gate surfaces them so a mismatched id or a missed `completed` mark is fixed by hand.
  */
 export function countCouncils(prioritiesState, ledger, nowMs = Date.now()) {
   const known = new Set(prioritiesState.plans.map(p => p.id))
@@ -262,7 +264,11 @@ export function countCouncils(prioritiesState, ledger, nowMs = Date.now()) {
       isDeliberating(p) && nowMs - (isoMs(p.updatedAt) ?? isoMs(p.createdAt) ?? nowMs) <= windowMs,
   )
   const codingCouncils = prioritiesState.activePlanIds.length + launched.length
-  return { codingCouncils, deliberatingCouncils: deliberating.length }
+  const stale = launched.filter(
+    p => nowMs - (isoMs(p.updatedAt) ?? isoMs(p.createdAt) ?? nowMs) > windowMs,
+  )
+  const staleLaunchedCouncils = stale.map(p => String(p.planId ?? p.id)).sort(cmpStr)
+  return { codingCouncils, deliberatingCouncils: deliberating.length, staleLaunchedCouncils }
 }
 
 // ---------------------------------------------------------------------------------------------

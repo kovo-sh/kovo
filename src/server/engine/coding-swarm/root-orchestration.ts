@@ -3,20 +3,28 @@
  * ONE `SwarmBoard`, consumed by the Root session of the worker loop (`worker-loop.ts` via `root-session.ts`, W1-S4).
  * Host-owned facts only; the Root (an LLM) owns every decision about what to spawn, message, or finish.
  *
- *   - `spawn_worker({ mode, area, brief })`: `audit` (egress-denied code audit) or `verify` (live verification
- *     through the broker barrier) on a canonical path-prefix lease. When the topology grants no free sub-worker slot
- *     (`max_children === 0` included: the tool stays in the run-constant schema) or the area overlaps a held lease,
- *     the call is refused with ONE raw `[host facts]` line, never an error.
+ *   - `spawn_worker({ mode?, area, brief })`: `verify` (live verification through the broker barrier; the default
+ *     when `mode` is omitted) or an explicit opt-in `audit` (egress-denied code audit) on a canonical path-prefix
+ *     lease. When no sub-worker slot is free (`max_children === 0` included: the tool stays in the run-constant
+ *     schema) or the area overlaps a held lease, the call is refused with ONE raw `[host facts]` line, never an error.
+ *     `max_children` is live (Harness Law #2): the resolved topology, re-sized at every turn and spawn by the run's
+ *     realized USD per agent-second (`resolveBurnBoundMaxSubWorkers`), so an expensive model funds fewer, deeper lanes.
  *   - `wait_for_workers` / `message_worker`: the Coordinator's wire names; a message is a targeted board note the
  *     recipient reads through `SwarmBoard.readScopedDeltaFor` (O(N) delivery, never a full-board fan-out).
  *   - `finish_scan({ disposition, summary })`: the FIRST call gets ONE non-blocking raw-fact reflection (never a
  *     loop or a cage) whenever budget and time remain, whatever `proves_run` / `confirmed` say (C49 Move 6B: zero
  *     class or budget-share thresholds); any later call with an explicit `TerminalDisposition` is accepted at once.
- *     The reflection inlines raw frontier facts (the first `ROOT_REFLECTION_TIER0_LEADS` open tier-0 obligations and
- *     the first `ROOT_REFLECTION_SINK_LEADS` unprobed `$0` sink leads, in the ledger's frontier order) and states that
- *     the next explicit-disposition call is accepted, with no nudge either way (C49 Move 6A).
- *   - `hostFacts()`: the raw per-turn footer facts (remaining runway `left=$<usd> (<pct>%) / <sec>s`, children,
- *     proves and `confirmed` each split
+ *     The reflection inlines raw facts: the `kovo-board lead` hand-offs no worker was spawned on since they were
+ *     posted (`board_leads_unclaimed`, board order) ahead of the first `ROOT_REFLECTION_TIER0_LEADS` open tier-0
+ *     obligations (the ledger's frontier order) and states that the next explicit-disposition call is accepted, with no nudge
+ *     either way (C49 Move 6A). G2: a later call still gets ONE fresh non-terminal `[host facts]` delta whenever the
+ *     host state moved since the previous reflection (board head or `active_children`) AND sub-workers are in flight
+ *     or new lead hand-offs / worker reports landed; an unchanged snapshot is accepted at once (never a repeat loop).
+ *     `disposition=verified` with `confirmed=0` and unresolved transport-error proves is refused toward `inconclusive`
+ *     (a label honesty fact: `inconclusive` is always accepted, so this never holds the scan open).
+ *   - `hostFacts()`: the raw per-turn footer facts (remaining runway `left=$<usd> (<pct>%) / <sec>s` read off the
+ *     run's live, stall-credited deadline; `active_children` / `idle_worker_slots` / `max_children`; proves and
+ *     `confirmed` each split
  *     `(authz=<n> non_authz=<n>)` by the shared non-AuthZ oracle classifier, `tier0_open`,
  *     `source_modules=<inspected>/<total>`), appended to the Root's turn (never a prefix rewrite).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
@@ -25,10 +33,18 @@
  * applies the same segment-prefix rule.
  */
 import {
+  resolveBurnBoundMaxSubWorkers,
   resolveMaxSubWorkers,
+  type LiveMaxSubWorkers,
+  type RealizedAgentBurn,
   type ResolvedMaxSubWorkers,
 } from '../../core/budgets/run-safety-budgets-workload.ts'
-import type { KovoEngineConfig, TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  KovoEngineConfig,
+  ProofScriptInput,
+  ProofScriptOutcome,
+  TerminalDisposition,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
@@ -36,6 +52,7 @@ import {
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
+  DEFAULT_ROOT_WORKER_MODE,
   FINISH_SCAN_PI_TOOL,
   MESSAGE_WORKER_PI_TOOL,
   ROOT_TERMINAL_DISPOSITIONS,
@@ -44,7 +61,7 @@ import {
   WAIT_FOR_WORKERS_PI_TOOL,
   type RootWorkerMode,
 } from './coordinator-tool-surface.ts'
-import type { SwarmBoard } from './swarm-board.ts'
+import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 
 // ---- Canonical path-prefix leases ----
@@ -99,6 +116,8 @@ export interface RootOrchestrationHost {
   provesRun(): OracleClassSplit
   /** Kernel-confirmed findings on the run board so far (floor + Root + sub-workers). */
   confirmed(): OracleClassSplit
+  /** Prove keys whose latest verdict is still a brokered-send transport failure (`ProveTransportErrorLedger`). */
+  unresolvedTransportErrorProves(): number
   /** Coverage obligations still owed an attempt (`open` / `transient_error`), in the ledger's frontier order. */
   openFrontier(): RootOpenFrontier
   /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
@@ -120,6 +139,27 @@ const splitTotal = (s: OracleClassSplit): number => s.authz + s.nonAuthz
 const renderSplit = (s: OracleClassSplit): string =>
   `${splitTotal(s)} (authz=${s.authz} non_authz=${s.nonAuthz})`
 
+/**
+ * Run-scoped tally of prove keys (`oracle` + protocol `opId`, else the verdict's `pathTemplate`) whose LATEST kernel
+ * verdict is a brokered-send transport failure: the typed `errorClass === 'http_error'` bucket, never a text read. Any
+ * later non-transport verdict on the same key (confirmed or a settled rejection) resolves it. One `Set` of open keys,
+ * bounded by the run's distinct prove keys and dropped with the run's agentic scope.
+ */
+export class ProveTransportErrorLedger {
+  private readonly open = new Set<string>()
+
+  /** Fold one non-dry-run prove verdict. */
+  settle(input: ProofScriptInput, outcome: ProofScriptOutcome): void {
+    const key = `${input.oracle} ${input.opId ?? outcome.pathTemplate ?? ''}`
+    if (outcome.errorClass === 'http_error') this.open.add(key)
+    else this.open.delete(key)
+  }
+
+  unresolved(): number {
+    return this.open.size
+  }
+}
+
 /** One open coverage obligation as raw facts (a structural subset of the host ledger's obligation). */
 export interface RootFrontierLead {
   readonly method: string
@@ -129,12 +169,10 @@ export interface RootFrontierLead {
   readonly handlerRef: string | null
 }
 
-/** The open frontier the Root's facts read (both lists complete, best tier first). */
+/** The open frontier the Root's facts read (complete, best tier first). */
 export interface RootOpenFrontier {
   /** Tier-0 obligations still owed an attempt. */
   readonly tier0Open: readonly RootFrontierLead[]
-  /** `$0` static sink-hypothesis obligations no worker has attempted yet. */
-  readonly unprobedSinkLeads: readonly RootFrontierLead[]
 }
 
 /** Inspected vs seeded source modules (the white-box untouched-surface fact). */
@@ -146,14 +184,70 @@ export interface SourceModulesProgress {
 // kovo-cap: render:lane=root_reflection — leads inlined in the one-shot reflection; the rest render as `(+N more)`
 // and count `root.reflection.<list>_truncated` (the full frontier stays on the host ledger).
 const ROOT_REFLECTION_TIER0_LEADS = 10
-// kovo-cap: render:lane=root_reflection
-const ROOT_REFLECTION_SINK_LEADS = 3
+// kovo-cap: render:lane=root_reflection — unclaimed board leads inlined in the one-shot reflection; the rest render as
+// `(+N more)` and count `root.reflection.board_leads_unclaimed_truncated` (every lead stays on the board).
+const ROOT_REFLECTION_BOARD_LEADS = 10
+
+/** A `kovo-board lead` note (the board's explicit `lead` audience). */
+type BoardLead = Extract<SwarmBoardEvent, { readonly kind: 'note'; readonly audience: 'lead' }>
+
+const renderBoardLead = (l: BoardLead): string =>
+  `#${l.seq} (${l.workerId}) -> ${l.targetArea}: ${l.text}`
+
+/**
+ * Lead hand-offs no worker has been spawned on since they were posted (no later `spawned` lifecycle event on an
+ * overlapping area), in board order: a structural board fact, never a text or keyword read.
+ */
+function unclaimedBoardLeads(events: readonly SwarmBoardEvent[]): BoardLead[] {
+  let open: BoardLead[] = []
+  for (const e of events) {
+    if (e.kind === 'note' && e.audience === 'lead') open.push(e)
+    else if (e.kind === 'lifecycle' && e.phase === 'spawned') {
+      const { area } = e
+      open = open.filter(l => !leaseAreasOverlap(l.targetArea, area))
+    }
+  }
+  return open
+}
+
+/**
+ * Realized USD per agent-second since the Root started (Harness Law #2 live burn): agent-seconds integrate
+ * `1 + active_children` over host-clock samples taken at every Root tool call and footer. Two numbers, no buffers.
+ */
+class AgentBurnMeter {
+  private readonly host: RootOrchestrationHost
+  private readonly spend0: number
+  private lastSec: number
+  private lastAgents = 1
+  private agentSec = 0
+
+  constructor(host: RootOrchestrationHost) {
+    this.host = host
+    this.spend0 = host.spendUsd()
+    this.lastSec = host.elapsedSec()
+  }
+
+  /** Fold the wall clock since the previous sample at the previous agent count, then re-read the agent count. */
+  sample(): void {
+    const sec = this.host.elapsedSec()
+    if (sec > this.lastSec) this.agentSec += (sec - this.lastSec) * this.lastAgents
+    this.lastSec = Math.max(this.lastSec, sec)
+    this.lastAgents = 1 + this.host.activeChildren()
+  }
+
+  burn(): RealizedAgentBurn {
+    const spent = this.host.spendUsd() - this.spend0
+    if (!(spent > 0) || !(this.agentSec > 0)) return { kind: 'unmeasured' }
+    return { kind: 'measured', usdPerAgentSec: spent / this.agentSec }
+  }
+}
 
 const renderLead = (l: RootFrontierLead): string =>
   `${l.method} ${l.pathTemplate} oracle=${l.oracleFamily}` +
   (l.handlerRef === null ? '' : ` handler=${l.handlerRef}`)
 
 export interface RootOrchestratorOptions {
+  /** The engine config: its `deadlineMs` is re-read on every fact (a live, stall-credited read on the live seam). */
   readonly cfg: Pick<KovoEngineConfig, 'budgetUsd' | 'deadlineMs' | 'concurrencyTopology'>
   /** The run's one board (leases, lifecycle, targeted messages). */
   readonly board: SwarmBoard
@@ -204,12 +298,20 @@ const isWorkerMode = (v: unknown): v is RootWorkerMode => ROOT_WORKER_MODES.some
 const isDisposition = (v: unknown): v is TerminalDisposition =>
   ROOT_TERMINAL_DISPOSITIONS.some(d => d === v)
 
+/** Board head + in-flight sub-workers a reflection showed the Root. */
+interface ReflectionSnapshot {
+  readonly cursor: number
+  readonly active: number
+}
+
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
 export class RootOrchestrator {
   private readonly o: RootOrchestratorOptions
   private readonly topologyResolved: ResolvedMaxSubWorkers
+  private readonly burnMeter: AgentBurnMeter
   private spawned = 0
-  private reflections = 0
+  /** Host snapshot the previous reflection showed (`null`: none yet); a delta needs a moved snapshot. */
+  private reflected: ReflectionSnapshot | null = null
   private finished: TerminalDisposition | null = null
 
   constructor(o: RootOrchestratorOptions) {
@@ -226,9 +328,13 @@ export class RootOrchestrator {
         RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
       },
     )
+    this.burnMeter = new AgentBurnMeter(o.host)
   }
 
-  /** Resolved sub-worker topology (`maxChildren === 0` = solo Root; `spawn_worker` stays offered and refuses). */
+  /**
+   * Resolved sub-worker topology at boot (`maxChildren === 0` = solo Root; `spawn_worker` stays offered and refuses):
+   * the upper bound the live burn-rate sizing (`liveMaxChildren`) never exceeds.
+   */
   get topology(): ResolvedMaxSubWorkers {
     return this.topologyResolved
   }
@@ -242,6 +348,7 @@ export class RootOrchestrator {
   async dispatch(call: SwarmLlmToolCall): Promise<RootToolOutcome> {
     const name = call.function.name
     this.o.host.counter(`root.tool.${name}`)
+    this.burnMeter.sample()
     if (this.finished !== null)
       return output(`[host facts] finish_scan already accepted (disposition=${this.finished})`)
     const args = rootToolArgs(call)
@@ -265,12 +372,15 @@ export class RootOrchestrator {
   /** Raw sub-worker, prove and coverage facts the Root's `[host progress]` line carries every turn (never a gate). */
   hostFacts(): string {
     const { host } = this.o
-    const { maxChildren } = this.topologyResolved
+    this.burnMeter.sample()
+    const { maxChildren } = this.liveMaxChildren()
     const modules = host.sourceModulesProgress()
+    const active = host.activeChildren()
     return [
       this.runwayFact(host.spendUsd(), this.secondsLeft()),
-      `active_children=${host.activeChildren()} max_children=${maxChildren}`,
-      `proves_run=${renderSplit(host.provesRun())} confirmed=${renderSplit(host.confirmed())}`,
+      `active_children=${active} idle_worker_slots=${Math.max(0, maxChildren - active)} max_children=${maxChildren}`,
+      `proves_run=${renderSplit(host.provesRun())} confirmed=${renderSplit(host.confirmed())}` +
+        this.transportFact(),
       `tier0_open=${host.openFrontier().tier0Open.length}`,
       `source_modules=${modules.inspected}/${modules.total}`,
     ].join(' ')
@@ -285,7 +395,7 @@ export class RootOrchestrator {
     const notice = renderNarrationOnlyNotice(
       {
         activeWorkers: active,
-        idleSlots: Math.max(0, this.topologyResolved.maxChildren - active),
+        idleSlots: Math.max(0, this.liveMaxChildren().maxChildren - active),
         spendUsd: o.host.spendUsd(),
         budgetUsd: o.cfg.budgetUsd,
         elapsedSec,
@@ -305,16 +415,26 @@ export class RootOrchestrator {
     const { board, host } = this.o
     const brief = nonEmpty(args.brief)
     const rawArea = nonEmpty(args.area)
-    if (!isWorkerMode(args.mode) || rawArea === null || brief === null)
-      return `spawn_worker: mode (${ROOT_WORKER_MODES.join(' | ')}), area and brief are required non-empty strings`
+    const mode = args.mode === undefined ? DEFAULT_ROOT_WORKER_MODE : args.mode
+    if (!isWorkerMode(mode) || rawArea === null || brief === null)
+      return (
+        `spawn_worker: mode (${ROOT_WORKER_MODES.join(' | ')}) is optional (default ${DEFAULT_ROOT_WORKER_MODE}); ` +
+        'area and brief are required non-empty strings'
+      )
     const area = canonicalLeaseArea(rawArea)
     if (area === null)
       return `spawn_worker: area '${rawArea}' is not a repo-relative path prefix or label (empty or '..')`
     const active = host.activeChildren()
-    const { maxChildren } = this.topologyResolved
+    const { maxChildren, bound } = this.liveMaxChildren()
     if (active >= maxChildren) {
       host.counter('root.spawn.refused_full')
-      return `[host facts] spawn_worker refused: active_children=${active} max_children=${maxChildren}`
+      if (bound === 'topology')
+        return `[host facts] spawn_worker refused: active_children=${active} max_children=${maxChildren}`
+      host.counter('root.spawn.refused_burn_rate')
+      return (
+        `[host facts] spawn_worker refused: active_children=${active} max_children=${maxChildren} ` +
+        `(burn-rate sized: ${this.burnFact()} topology_max_children=${this.topologyResolved.maxChildren})`
+      )
     }
     const workerId = `w${this.spawned + 1}`
     const conflict = board.leaseConflict(workerId, area)
@@ -326,14 +446,14 @@ export class RootOrchestrator {
     this.spawned += 1
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
     try {
-      host.launch({ workerId, mode: args.mode, area, brief })
+      host.launch({ workerId, mode, area, brief })
     } catch (err) {
       board.releaseArea(workerId, area)
       board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: 'launch_failed' })
       throw err
     }
-    host.counter(`root.spawn.${args.mode}`)
-    return `spawned ${workerId} mode=${args.mode} area='${area}'; active_children=${active + 1} max_children=${maxChildren}`
+    host.counter(`root.spawn.${mode}`)
+    return `spawned ${workerId} mode=${mode} area='${area}'; active_children=${active + 1} max_children=${maxChildren}`
   }
 
   private async wait(args: ToolArgs): Promise<string> {
@@ -361,11 +481,51 @@ export class RootOrchestrator {
       return output(
         `finish_scan: disposition (${ROOT_TERMINAL_DISPOSITIONS.join(' | ')}) and a non-empty summary are required`,
       )
+    const refusal = this.verifiedRefusal(args.disposition)
+    if (refusal !== null) return output(refusal)
     const reflection = this.reflection()
     if (reflection !== null) return output(reflection)
     this.finished = args.disposition
     this.o.host.counter(`root.finish.${args.disposition}`)
     return { kind: 'finished', disposition: args.disposition, summary }
+  }
+
+  /** ` transport_error_unresolved=<n>` when any prove key still ends in a transport failure (else empty). */
+  private transportFact(): string {
+    const n = this.o.host.unresolvedTransportErrorProves()
+    return n === 0 ? '' : ` transport_error_unresolved=${n}`
+  }
+
+  /** `verified` with zero confirmations while transport-failed proves stay unresolved is refused (`inconclusive`). */
+  private verifiedRefusal(disposition: TerminalDisposition): string | null {
+    const { host } = this.o
+    if (disposition !== 'verified' || splitTotal(host.confirmed()) !== 0) return null
+    const unresolved = host.unresolvedTransportErrorProves()
+    if (unresolved === 0) return null
+    host.counter('root.finish.verified_refused_transport_error')
+    return (
+      `[host facts] finish_scan disposition=verified refused: confirmed=0 transport_error_unresolved=${unresolved} ` +
+      '(those proves never reached the target); disposition=inconclusive is accepted.'
+    )
+  }
+
+  /** Live sub-worker ceiling: the resolved topology, re-sized by the realized per-agent burn over the live runway. */
+  private liveMaxChildren(): LiveMaxSubWorkers {
+    const budget = this.o.cfg.budgetUsd
+    const budgetLeftUsd =
+      budget > 0 && Number.isFinite(budget) ? Math.max(0, budget - this.o.host.spendUsd()) : null
+    return resolveBurnBoundMaxSubWorkers(this.topologyResolved, this.burnMeter.burn(), {
+      budgetLeftUsd,
+      secondsLeft: this.secondsLeft(),
+    })
+  }
+
+  /** Raw realized-burn fact for a burn-rate-sized refusal. */
+  private burnFact(): string {
+    const burn = this.burnMeter.burn()
+    return burn.kind === 'measured'
+      ? `usd_per_agent_sec=${burn.usdPerAgentSec.toPrecision(3)}`
+      : 'usd_per_agent_sec=unmeasured'
   }
 
   /** Seconds to the run deadline (`null`: no deadline). */
@@ -399,16 +559,18 @@ export class RootOrchestrator {
   }
 
   /**
-   * ONE non-blocking raw-fact reflection per run on the first `finish_scan` while budget and time remain (no class or
-   * budget-share threshold); `null` = accept.
+   * The first `finish_scan` while budget and time remain gets ONE raw-fact reflection (no class or budget-share
+   * threshold); a later one gets a fresh `delta` only when the host snapshot moved since; `null` = accept.
    */
   private reflection(): string | null {
     const { o } = this
-    if (this.reflections > 0) return null
     const spend = o.host.spendUsd()
     const secondsLeft = this.secondsLeft()
     if (!this.budgetLeft(spend) || secondsLeft === 0) return null
-    this.reflections += 1
+    const { cursor, events } = o.board.readDeltaSince(0)
+    const now: ReflectionSnapshot = { cursor, active: o.host.activeChildren() }
+    if (this.reflected !== null) return this.delta(this.reflected, now, events)
+    this.reflected = now
     o.host.counter('root.finish.reflection')
     o.host.counter(`root.finish.reflection.${this.reflectionLabel()}`)
     const facts = [
@@ -417,20 +579,49 @@ export class RootOrchestrator {
       this.hostFacts(),
     ]
     const frontier = o.host.openFrontier()
-    const lines = [
+    const boardLeads = unclaimedBoardLeads(events)
+    return [
       `[host facts] finish_scan not applied yet (one reflection per run): ${facts.join(' ')}`,
+      ...(boardLeads.length === 0 ? [] : [this.boardLeadsLine(boardLeads)]),
       this.leadsLine('tier0_open', frontier.tier0Open, ROOT_REFLECTION_TIER0_LEADS),
-    ]
-    if (frontier.unprobedSinkLeads.length > 0)
-      lines.push(
-        this.leadsLine(
-          'unprobed_sink_leads',
-          frontier.unprobedSinkLeads,
-          ROOT_REFLECTION_SINK_LEADS,
-        ),
-      )
-    lines.push('[host facts] the next finish_scan call with an explicit disposition is accepted.')
-    return lines.join('\n')
+      '[host facts] the next finish_scan call with an explicit disposition is accepted.',
+    ].join('\n')
+  }
+
+  /**
+   * Non-terminal `[host facts]` delta since the previous reflection: only when the snapshot moved (board head or
+   * `active_children`) AND sub-workers are in flight or new leads / worker reports landed, so an unchanged state is
+   * accepted at once. Worker reports are board events past the previous cursor the Root did not post itself.
+   */
+  private delta(
+    previous: ReflectionSnapshot,
+    now: ReflectionSnapshot,
+    events: readonly SwarmBoardEvent[],
+  ): string | null {
+    const { o } = this
+    if (now.cursor === previous.cursor && now.active === previous.active) return null
+    const newLeads = unclaimedBoardLeads(events).filter(l => l.seq > previous.cursor)
+    const reports = events.filter(e => e.seq > previous.cursor && e.workerId !== o.rootId).length
+    if (now.active === 0 && newLeads.length === 0 && reports === 0) return null
+    this.reflected = now
+    o.host.counter('root.finish.reflection_delta')
+    const since = reports === 0 ? '' : ` (board #${previous.cursor + 1}..#${now.cursor})`
+    return [
+      `[host facts] finish_scan not applied yet (delta since the previous reflection): ${this.hostFacts()} ` +
+        `worker_reports_since=${reports}${since}`,
+      ...(newLeads.length === 0 ? [] : [this.boardLeadsLine(newLeads)]),
+      '[host facts] the next finish_scan call with an explicit disposition is accepted unless these facts move.',
+    ].join('\n')
+  }
+
+  /** `[host facts] board_leads_unclaimed=<n>: <lead>; <lead> (+N more)` (worker hand-offs, ahead of the frontier). */
+  private boardLeadsLine(leads: readonly BoardLead[]): string {
+    const label = 'board_leads_unclaimed'
+    const head = leads.slice(0, ROOT_REFLECTION_BOARD_LEADS).map(renderBoardLead).join('; ')
+    const omitted = leads.length - Math.min(ROOT_REFLECTION_BOARD_LEADS, leads.length)
+    if (omitted > 0) this.o.host.counter(`root.reflection.${label}_truncated`)
+    const more = omitted === 0 ? '' : ` (+${omitted} more)`
+    return `[host facts] ${label}=${leads.length}: ${head}${more}`
   }
 
   /** `[host facts] <label>: <lead>; <lead> (+N more)` over the first `shown` leads (`none` when empty). */
