@@ -193,6 +193,16 @@ describe('C-8 attestation settles on the executing-context runtime origin', () =
     assert.equal(snap.callbackCount, 40)
     assert.equal(snap.callbacks?.length, HOST_EXECUTION_ATTESTATION_BUDGETS.maxCallbackTuples)
     assert.equal(snap.attestedSinks.length, HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags)
+    assert.equal(snap.sinkTagsOmitted, 40 - HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags)
+  })
+
+  test('already-recorded sink tags never count as omitted, even at the tag ceiling', async () => {
+    const { attestor, call } = await attachedAttestor()
+    const main = frame(`${APP}/`, APP)
+    const ceiling = HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags
+    for (let i = 0; i < ceiling; i++) await call({ frame: main }, attestor.nonce, `s${i}`)
+    for (let i = 0; i < 5; i++) await call({ frame: main }, attestor.nonce, 's0')
+    assert.equal(attestor.snapshot().sinkTagsOmitted, 0)
   })
 })
 
@@ -300,6 +310,34 @@ describe('scoped-browser grant projection', () => {
     assert.deepEqual(
       counters.filter(([n]) => n === 'scoped_browser.attestation_callbacks_truncated'),
       [['scoped_browser.attestation_callbacks_truncated', 5]],
+    )
+  })
+
+  test('sink-tag overflow past the registered ceiling emits the sink-tag truncation counter', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-render-boundary-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const ceiling = HOST_EXECUTION_ATTESTATION_BUDGETS.maxSinkTags
+    const attestor = createHostExecutionAttestor({ expectedOrigin: APP })
+    for (let i = 0; i < ceiling + 8; i++) {
+      attestor.handleBindingCall({ frame: frame(`${APP}/`, APP) }, attestor.nonce, `s${i}`, {
+        kind: 'attested',
+        origin: APP,
+      })
+    }
+    const counters: Array<[string, number | undefined]> = []
+    const shared = { dir: join(root, 'shared'), containerDir: '/kovo-shared' }
+    await grantRuntime({ attestation: attestor.snapshot() }).visitPage('owner', `${APP}/`, {
+      scratch: {
+        dir: join(root, 'browser'),
+        containerDir: '/kovo-scratch/browser',
+        shared,
+        bundles: openPageBundleArchive({ shared, scrub: s => s, onCounter: undefined }),
+        onCounter: (name, delta) => counters.push([name, delta]),
+      },
+    })
+    assert.deepEqual(
+      counters.filter(([n]) => n === 'scoped_browser.attestation_sink_tags_truncated'),
+      [['scoped_browser.attestation_sink_tags_truncated', 8]],
     )
   })
 

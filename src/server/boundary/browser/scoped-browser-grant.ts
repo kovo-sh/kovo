@@ -194,6 +194,12 @@ const RUNTIME_ORIGIN_ATTESTED_COUNTER = 'scoped_browser.runtime_origin_attested'
  */
 const ATTESTATION_CALLBACKS_TRUNCATED_COUNTER = 'scoped_browser.attestation_callbacks_truncated'
 
+/**
+ * Verified C-8 callbacks whose new sink tag arrived past the attestor's registered tag ceiling and was dropped from
+ * `attestedSinks` (and so from the verified `trace.sinks`). Emitted as {@link ATTESTATION_SINK_TAGS_TRUNCATED_COUNTER}.
+ */
+const ATTESTATION_SINK_TAGS_TRUNCATED_COUNTER = 'scoped_browser.attestation_sink_tags_truncated'
+
 function attestationCallbacksOmitted(r: BrowserVisitResult): number {
   const a = r.attestation
   return a?.callbacks ? Math.max(0, a.callbackCount - a.callbacks.length) : 0
@@ -277,6 +283,8 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
     if (runtimeAttested > 0) onCounter?.(RUNTIME_ORIGIN_ATTESTED_COUNTER, runtimeAttested)
     const callbacksOmitted = attestationCallbacksOmitted(r)
     if (callbacksOmitted > 0) onCounter?.(ATTESTATION_CALLBACKS_TRUNCATED_COUNTER, callbacksOmitted)
+    const sinkTagsOmitted = r.attestation?.sinkTagsOmitted ?? 0
+    if (sinkTagsOmitted > 0) onCounter?.(ATTESTATION_SINK_TAGS_TRUNCATED_COUNTER, sinkTagsOmitted)
     // Hand-built visit results (port doubles) may carry no exchange list: no brokered document = no `documentLoad`.
     const documentLoad = Array.isArray(r.exchanges)
       ? documentLoadOf(r.exchanges, requested, scrub)
