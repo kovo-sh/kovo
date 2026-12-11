@@ -5,7 +5,9 @@ import { RUN_SAFETY_BUDGET_HARD_CEILINGS } from './run-safety-budgets.ts'
 import { bindRedactHost } from './core/redact/redact-host.ts'
 import { compileSecretMatcher } from './core/redact/redact-matcher.ts'
 import { extractBearerValue, extractHeaderValue, extractKeyValue } from './core/redact/redact-scan.ts'
-import { SYNTHETIC_PROBE_SENTINEL_HEADER_LEAD_RE } from './core/redact/redact-sentinel.ts'
+import {
+  OPAQUE_V9_CAP_HEADER_RE, SYNTHETIC_PROBE_SENTINEL_HEADER_LEAD_RE,
+} from './core/redact/redact-sentinel.ts'
 import type { CredentialDescriptor, NamedSecret } from './core/redact/redact-types.ts'
 
 /**
@@ -39,7 +41,8 @@ const SECRET_KEY_CORE = `(?:[A-Za-z0-9_-]*${SECRET_KEY_SUFFIX_CORE}|authorizatio
 const credentialPatterns = [
   KNOWN_CREDENTIAL_TOKEN_RE,
   JWT_RE,
-  /(?<!")\b(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|apikey|x-auth-token|x-access-token|x-refresh-token|x-session-token|x-session-id|x-csrf-token|x-xsrf-token|x-amz-security-token|x-amz-signature|x-amz-credential|x-goog-signature|x-goog-credential)\s*:\s*[^\n\r"]+/gi,
+  // Any header-shaped `Name: value` run to end of line; sensitivity is decided per name by `sensitiveHeaderAt` below.
+  /(?<!")\b[A-Za-z][A-Za-z0-9_-]{0,63}\s*:\s*[^\n\r"]+/g,
   /\bBearer\s+[a-z0-9._~+/=-]{8,}/gi,
   new RegExp(
     `("${SECRET_KEY_CORE}"\\s*:\\s*)(?:(null|\\{|\\[|"")|"(?:\\\\.|[^"\\\\])*"|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?|true|false)|(?<![A-Za-z0-9_-])${SECRET_KEY_CORE}["']?\\s*[:=]\\s*(?:"(?:\\\\.|[^"\\\\])*"|'[^']*'|[^\\s&,;}"']+)`,
@@ -64,16 +67,53 @@ const STRUCTURED_CAPABILITY_TAG_RE =
 
 const CAPABILITY_TAG_MASK_CHAR = '\uE000'
 
+/** One `Name:` (followed by at least one value char) inside a header-shaped line match. */
+const HEADER_NAME_IN_LINE_RE = /(?<!")\b([A-Za-z][A-Za-z0-9_-]{0,63})\s*:\s*(?=[^\n\r"])/g
+
 /**
- * Heuristic header-line match (`credentialPatterns[2]`, greedy to end of line): keep a leading exact sentinel value
- * verbatim and still redact any further header-shaped secret in the remainder of the line; otherwise `[redacted]`.
+ * First sensitive header at or after `from` in a header-shaped line match. The name, or a `-`-delimited suffix of
+ * it (`X-Forwarded-Cookie`, `foo-authorization`), must satisfy the canonical `SENSITIVE_HTTP_HEADER_RE`, so this
+ * redactor and `redactHeaders()` share one header-name source. Offsets are found on the capability-tag-masked view.
+ */
+function sensitiveHeaderAt(match: string, from: number): { start: number, valueStart: number } | null {
+  const view = maskStructuredCapabilityTags(match)
+  const re = HEADER_NAME_IN_LINE_RE
+  re.lastIndex = from
+  for (let m = re.exec(view); m; m = re.exec(view)) {
+    const name = m[1]!
+    for (let i = 0; i >= 0; i = name.indexOf('-', i) + 1 || -1) {
+      if (SENSITIVE_HTTP_HEADER_RE.test(name.slice(i))) {
+        return { start: m.index + i, valueStart: view.indexOf(':', m.index + name.length) + 1 }
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Heuristic header-line match (`credentialPatterns[2]`, greedy to end of line): non-sensitive leading headers stay
+ * verbatim; from the first sensitive header on, the line becomes `[redacted]`, except an opaque v9 capability value
+ * (kept) or a leading exact sentinel value (kept verbatim, then later sensitive headers on the line still redact).
  */
 function redactHeaderLineMatch(match: string): string {
-  const colon = match.indexOf(':')
-  const lead = colon >= 0 ? SYNTHETIC_PROBE_SENTINEL_HEADER_LEAD_RE.exec(match.slice(colon + 1)) : null
-  if (!lead) return '[redacted]'
-  const keepEnd = colon + 1 + lead[0].length
-  return `${match.slice(0, keepEnd)}${match.slice(keepEnd).replace(new RegExp(credentialPatterns[2]!.source, 'gi'), '[redacted]')}`
+  let out = ''
+  let cursor = 0
+  for (let hit = sensitiveHeaderAt(match, 0); hit; hit = sensitiveHeaderAt(match, cursor)) {
+    const value = match.slice(hit.valueStart)
+    if (OPAQUE_V9_CAP_HEADER_RE.test(value.trim())) break
+    const lead = SYNTHETIC_PROBE_SENTINEL_HEADER_LEAD_RE.exec(value)
+    if (!lead) return `${out}${match.slice(cursor, hit.start)}[redacted]`
+    const keepEnd = hit.valueStart + lead[0].length
+    out += match.slice(cursor, keepEnd)
+    cursor = keepEnd
+  }
+  return `${out}${match.slice(cursor)}`
+}
+
+/** Scan extractor for `credentialPatterns[2]`: the value of the first sensitive header on the line, if any. */
+function extractSensitiveHeaderValue(match: string): string | null {
+  const hit = sensitiveHeaderAt(match, 0)
+  return hit ? extractHeaderValue(match.slice(hit.start)) : null
 }
 
 function maskStructuredCapabilityTags(text: string): string {
@@ -123,7 +163,10 @@ export function redactExactValues(
 const credentialDescriptors: readonly CredentialDescriptor[] = [
   { kind: 'credential', pattern: credentialPatterns[0]!, minValueLength: 0 },
   { kind: 'jwt', pattern: credentialPatterns[1]!, minValueLength: 0 },
-  { kind: 'credential_header', pattern: credentialPatterns[2]!, extract: extractHeaderValue, minValueLength: 6, maskCapabilityTags: true },
+  {
+    kind: 'credential_header', pattern: credentialPatterns[2]!, extract: extractSensitiveHeaderValue, minValueLength: 6,
+    maskCapabilityTags: true,
+  },
   { kind: 'bearer', pattern: credentialPatterns[3]!, extract: extractBearerValue, minValueLength: 6 },
   { kind: 'key_value', pattern: credentialPatterns[4]!, extract: extractKeyValue, minValueLength: 6, maskCapabilityTags: true },
 ]

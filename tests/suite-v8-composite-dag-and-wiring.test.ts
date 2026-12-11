@@ -540,6 +540,7 @@ describe('v8-d3-h3-fix', async () => {
       body?: string
       evidenceRole?: string
       origin?: string
+      responseHeaders?: Record<string, string>
     },
   ): HostTranscriptEntry {
     const actor = overrides.actorPersona !== undefined ? overrides.actorPersona : 'dual_attacker'
@@ -564,6 +565,7 @@ describe('v8-d3-h3-fix', async () => {
         actor: { handle: actor, role: actor ? 'member' : null, tenant, auth: actor ? 'bearer' : 'unknown', sameSite: null },
         ...(overrides.json !== undefined ? { json: overrides.json } : {}),
         ...(overrides.body !== undefined ? { body: overrides.body } : {}),
+        ...(overrides.responseHeaders ? { responseHeaders: overrides.responseHeaders } : {}),
       },
     }
     return { ...entry, hostSignature: signHostRecord(entry, SIGNING_KEY) }
@@ -715,8 +717,9 @@ describe('v8-d3-h3-fix', async () => {
       victimArtifactDigest: 'sha256:stub',
       cleanControl: mkOracleRec('cc1', 900, 403, { actorId: 'dual_attacker', tenantId: 'org_attacker' }),
       victimOrPrimeRequest: mkOracleRec('vp1', 1000, 200, { actorId: 'victim', tenantId: 'org_victim' }),
-      attackerProbe: mkOracleRec('ap1', 1100, 200, { actorId: 'dual_attacker', tenantId: 'org_attacker', artifactDigest: 'sha256:stub', json: nestedStub }),
-      cacheHitObserved: true,
+      attackerProbe: mkOracleRec('ap1', 1100, 200, {
+        actorId: 'dual_attacker', tenantId: 'org_attacker', artifactDigest: 'sha256:stub', json: nestedStub, responseHeaders: { age: '9' },
+      }),
     })
     assert.equal(directCache.satisfied, false)
     assert.equal(directCache.reason, 'terminal_impact_unproven_intermediate_stub')
@@ -738,6 +741,8 @@ describe('v8-d3-h3-fix', async () => {
         makeSignedEntry('ex-hop2', { arm: 'probe', method: 'POST', pathAndQuery: '/api/exports', status: 202, timestampMs: 1100, consumedCapabilities: [cap1], emittedCapabilities: [cap2], json: { data: { export: { id: 'exp-99', signedUrl: '/api/exports/exp-99/download', status: 'queued' } } } }),
         makeSignedEntry('ex-hop3-victim-data', {
           arm: 'probe', method: 'GET', pathAndQuery: '/api/exports/exp-99/download', status: 200, timestampMs: 1200, consumedCapabilities: [cap2],
+          // BH46: host-observed cache hit (RFC 9111 Age) on the attacker probe; cache_primed never confirms on digest alone.
+          responseHeaders: { age: '30' },
           json: { data: { tenantId: 'org_victim', records: [{ id: 'inv-9001', ownerEmail: 'cfo@victim.test', amountCents: 995000 }] } },
         }),
         makeSignedEntry('ex-hop3-own-tenant', {

@@ -31,6 +31,7 @@ import {
   stepUpBypassCustodyRequest,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
+import { STEP_UP_FACTOR_TWIN_GAP } from '../inline/step-up-factor-twin.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import {
@@ -613,6 +614,8 @@ function shapeStepUp(core: ProveHostCore, state: RoundState): ShapeOutcome {
     transcript: state.exchanges.flatMap(ex => factOf(ex) ?? []),
     credentialFingerprintOf: p => (p === null ? null : credentialFingerprintOf(core, p)),
   })
+  if (request === null)
+    return { reasonCode: 'missing_protocol_state_custody', gap: STEP_UP_FACTOR_TWIN_GAP }
   return { request, cited: arms, vulnClass: 'auth_bypass' }
 }
 

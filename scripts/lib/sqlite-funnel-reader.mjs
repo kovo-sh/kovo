@@ -13,6 +13,7 @@
  */
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { isCredentialShapedCode } from './secret-code-sanitizer.mts'
 
 const REDACTED = 'redacted'
 const SESSIONS_DIR = 'agent-sessions'
@@ -21,11 +22,11 @@ const CODE_RE = /^[A-Za-z0-9_.:-]{1,64}$/
 const SECRETISH_RE =
   /(?:bearer|token|secret|password|passwd|cookie|session=|api[_-]?key|eyJ[A-Za-z0-9])/i
 
-/** A stable code or `redacted`: never a URL, path, header value, or free text. */
+/** A stable code or `redacted`: never a URL, path, header value, credential token, or free text. */
 export function sanitizeCode(value) {
   if (value === undefined || value === null) return null
   const s = String(value).trim()
-  if (!CODE_RE.test(s) || SECRETISH_RE.test(s)) return REDACTED
+  if (!CODE_RE.test(s) || SECRETISH_RE.test(s) || isCredentialShapedCode(s)) return REDACTED
   return s
 }
 
@@ -292,7 +293,10 @@ function readEvents(db, acc) {
   }
 }
 
-/** `storage/repos/telemetry-settings.ts` counted-finding filter (superseded + triaged false positives excluded). */
+/**
+ * Mirror of `storage/repos/telemetry-settings.ts` `COUNTED_FINDING_FILTER` (superseded + triaged false positives
+ * excluded), kept import-free of `src/server`; `tests/counted-finding-filter-parity.test.ts` pins the two equal.
+ */
 export const COUNTED_FINDING_FILTER =
   "superseded_by_finding_id IS NULL AND triage_status != 'false_positive'"
 /** Live verification leads: not superseded by a confirmed finding and not dismissed by the operator. */

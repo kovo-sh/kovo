@@ -93,6 +93,50 @@
     {
       "identifier": "classifyPersonaTestError",
       "reason": "persona sign-in message-regex pill classifier retired (bl-w7-3): the pill maps the server's typed PersonaAuthTestOutcome through an exhaustive Record in persona-test-status.ts; do not resurrect"
+    },
+    {
+      "identifier": "evaluatePolicyJudge",
+      "reason": "Tier-2 policy judge + confined repo loader deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production producers; confirmation stays host-kernel only; do not resurrect"
+    },
+    {
+      "identifier": "policyJudge",
+      "reason": "Tier-2 policy judge + confined repo loader deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production producers; confirmation stays host-kernel only; do not resurrect"
+    },
+    {
+      "identifier": "policyJudgeEvaluator",
+      "reason": "Tier-2 policy judge + confined repo loader deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production producers; confirmation stays host-kernel only; do not resurrect"
+    },
+    {
+      "identifier": "policyJudgeDecision",
+      "reason": "Tier-2 policy judge + confined repo loader deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production producers; confirmation stays host-kernel only; do not resurrect"
+    },
+    {
+      "identifier": "withConfinedPolicyJudgeRepoLoader",
+      "reason": "Tier-2 policy judge + confined repo loader deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production producers; confirmation stays host-kernel only; do not resurrect"
+    },
+    {
+      "identifier": "compileFixPredicate",
+      "reason": "0-LLM compiled Verify Fix predicate deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): no compileFixPredicate producer existed; Verify Fix retests via retestReplaySpec only; do not resurrect"
+    },
+    {
+      "identifier": "compileVerifyFixPredicate",
+      "reason": "0-LLM compiled Verify Fix predicate deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): no compileFixPredicate producer existed; Verify Fix retests via retestReplaySpec only; do not resurrect"
+    },
+    {
+      "identifier": "compiledPredicate",
+      "reason": "0-LLM compiled Verify Fix predicate deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): no compileFixPredicate producer existed; Verify Fix retests via retestReplaySpec only; do not resurrect"
+    },
+    {
+      "identifier": "buildAgentScriptRetestInputs",
+      "reason": "agent-script retest classifiers deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production callers; patch retests settle through assessRetestHealth only; do not resurrect"
+    },
+    {
+      "identifier": "classifyAgentScriptOracleFailure",
+      "reason": "agent-script retest classifiers deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production callers; patch retests settle through assessRetestHealth only; do not resurrect"
+    },
+    {
+      "identifier": "evaluateOwnOrgTerminalGuard",
+      "reason": "own-org-terminal-guard re-export shim deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): import the universal primitives from v8-oracle-families / v8-oracle-hydrate directly; do not resurrect"
     }
   ],
   "files": {
@@ -105,7 +149,7 @@
     "capability-ledger.ts": {"NO-SEMANTIC-REGEX": 1},
     "causal-proof-compiler.ts": {"NO-SEMANTIC-REGEX": 1},
     "composite-receipt.ts": {"NO-SEMANTIC-REGEX": 4},
-    "composite-terminal.ts": {"NO-SEMANTIC-REGEX": 7},
+    "composite-terminal.ts": {"NO-SEMANTIC-REGEX": 4},
     "core/dedup/composite-chain-dedup.ts": {"NO-SEMANTIC-REGEX": 1},
     "core/dedup/root-violation-edge.ts": {"NO-SEMANTIC-REGEX": 2},
     "core/http/next-flight.ts": {"NO-SEMANTIC-REGEX": 3},
@@ -120,7 +164,7 @@
     "host-fact-log.ts": {"NO-SEMANTIC-REGEX": 1, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "kernel/fact-graph/builder.ts": {"NO-SEMANTIC-REGEX": 1},
     "kernel/fact-graph/predicates.ts": {"NO-SEMANTIC-REGEX": 1, "NO-SEMANTIC-WORDLIST-MATCHER": 2},
-    "kernel/invariants/baseline-disclosure.ts": {"NO-SEMANTIC-REGEX": 4, "NO-SEMANTIC-WORDLIST-MATCHER": 3},
+    "kernel/invariants/baseline-disclosure.ts": {"NO-SEMANTIC-REGEX": 2, "NO-SEMANTIC-WORDLIST-MATCHER": 3},
     "kernel/invariants/credential-provenance.ts": {"NO-SEMANTIC-REGEX": 6, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "kernel/invariants/state-witness.ts": {"NO-SEMANTIC-REGEX": 1},
     "kernel/invariants/victim-setup-idor.ts": {"NO-SEMANTIC-REGEX": 9},
@@ -132,7 +176,7 @@
     "kernel/oracles/tenancy-canary.ts": {"NO-SEMANTIC-REGEX": 1},
     "kernel/oracles/tenancy-secondary-fk.ts": {"NO-SEMANTIC-REGEX": 1},
     "kernel/oracles/tenancy-visibility.ts": {"NO-SEMANTIC-REGEX": 2, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
-    "kernel/support/conversion-guards.ts": {"NO-SEMANTIC-REGEX": 4},
+    "kernel/support/conversion-guards.ts": {"NO-SEMANTIC-REGEX": 3},
     "kernel/support/stale-privilege-guard.ts": {"NO-SEMANTIC-REGEX": 2},
     "kernel/support/text-export-evidence.ts": {"NO-SEMANTIC-REGEX": 1},
     "oracle-invariants.ts": {"NO-SEMANTIC-REGEX": 14, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
@@ -157,7 +201,6 @@
     "v8-oracle-families.ts": {"NO-SEMANTIC-REGEX": 5},
     "v8-oracle-hydrate.ts": {"NO-SEMANTIC-REGEX": 12},
     "verify-claims.ts": {"NO-SEMANTIC-REGEX": 1},
-    "verify-fix-predicate.ts": {"NO-SEMANTIC-REGEX": 1},
     "verify/adjudicator/v11-claim-adjudicator.ts": {"NO-SEMANTIC-REGEX": 1},
     "verify/inline/live-tenancy-baseline-helpers.ts": {"NO-SEMANTIC-REGEX": 3},
     "verify/inline/role-premise-projection.ts": {"NO-SEMANTIC-REGEX": 7, "NO-SEMANTIC-WORDLIST-MATCHER": 2},

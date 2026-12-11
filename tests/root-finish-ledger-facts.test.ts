@@ -69,7 +69,7 @@ describe('(a) a verdict no kernel round produced is never an obligation attempt'
     assert.equal(counters['coverage.prove_outcomes_classified'], 1)
   })
 
-  it('Reflex #19: a round cut short by an origin outage (BROKER_CIRCUIT_OPEN) is never an attempt', () => {
+  it('Reflex #19: a round cut short by an origin outage or socket loss is never an attempt', () => {
     const { binding, counters, attempts } = tier0CoverageBinding({
       origin: ORIGIN,
       oracle: ORACLE,
@@ -81,14 +81,17 @@ describe('(a) a verdict no kernel round produced is never an obligation attempt'
     binding.observeProofScript(outage('BROKER_CIRCUIT_OPEN'), 'ex-0')
     binding.observeProofScript(outage('HOST_QUARANTINED'), 'ex-1')
     binding.observeProofScript(outage('ws_BROKER_CIRCUIT_OPEN'), 'ex-1')
+    // A mid-flight socket loss during the restart is transport-indeterminate too (Wave-7).
+    binding.observeProofScript(outage('ECONNRESET'), 'ex-0')
+    binding.observeProofScript(outage('ws_EPIPE'), 'ex-1')
     assert.deepEqual(
       attempts(),
       [0, 0],
       'a transient origin restart never drains tier0_unattempted',
     )
-    assert.equal(counters['coverage.prove_outcomes_no_round'], 3)
+    assert.equal(counters['coverage.prove_outcomes_no_round'], 5)
     // Clean twin: any other transport failure is a settled (transient) attempt, as before.
-    binding.observeProofScript(outage('ECONNRESET'), 'ex-0')
+    binding.observeProofScript(outage('transport_error'), 'ex-0')
     assert.deepEqual(attempts(), [1, 0])
     assert.equal(counters['coverage.prove_outcome.transient_error'], 1)
   })

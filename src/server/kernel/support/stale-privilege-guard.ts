@@ -25,11 +25,13 @@
  *
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
+import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
 import { isHttp2xx as is2xx, isHttpAuthDenied as isDeniedStatus } from '../fact-graph/predicates.ts'
 import { normalizeGuardPath } from '../../v8-oracle-families.ts'
 import { isSignatureCarrierKey } from '../invariants/crypto-forgery.ts'
+import { decodeEntryRequest, protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
 import { normalizeV8OracleInputKeys, type HydratableEntry } from '../../v8-oracle-hydrate.ts'
 
 /** Host transcript view consumed by the guard (a `HydratableEntry` plus optional composite metadata). */
@@ -89,24 +91,32 @@ const isBefore = (a: StalePrivilegeEntry, b: StalePrivilegeEntry): boolean =>
     ? a.timestampMs < b.timestampMs ||
       (a.timestampMs === b.timestampMs && finite(a.seq) && finite(b.seq) && a.seq < b.seq)
     : finite(a.seq) && finite(b.seq) && a.seq < b.seq
+/** One operation: method, path, and (BH52) the decoded protocol operation a shared GraphQL / RPC path multiplexes. The decoder
+ * reads only `origin` + the request half of `step`, which every hydratable entry carries. */
+const sameOperation = (x: StalePrivilegeEntry, y: StalePrivilegeEntry): boolean => {
+  const a = x as HostTranscriptEntry,
+    b = y as HostTranscriptEntry
+  return (
+    a.step.method.toUpperCase() === b.step.method.toUpperCase() &&
+    splitQuery(pathOf(x)).path === splitQuery(pathOf(y)).path &&
+    protocolOperationsAgree(decodeEntryRequest(a), decodeEntryRequest(b), a, b)
+  )
+}
 const allDeniedFor = <T extends StalePrivilegeEntry>(
   m: T,
   ids: readonly string[],
   byId: ReadonlyMap<string, T>,
   sameCred: (a: T, b: T) => boolean,
 ): boolean => {
-  const mp = splitQuery(pathOf(m)).path,
-    mm = m.step.method.toUpperCase()
   return Boolean(
-    mp &&
+    splitQuery(pathOf(m)).path &&
     ids.some(id => {
       const c = byId.get(id)
       return Boolean(
         c &&
         c.exchangeId !== m.exchangeId &&
         isDeniedStatus(c.step.status) &&
-        c.step.method.toUpperCase() === mm &&
-        splitQuery(pathOf(c)).path === mp &&
+        sameOperation(c, m) &&
         sameCred(c, m) &&
         !controlDefect(c, m, sameCred),
       )
@@ -313,10 +323,7 @@ export function evaluateStalePrivilegeUseGuard<T extends StalePrivilegeEntry>(
     base = oracleEntry('preRevocationBaseline')
 
   // Rule A: denied terminal controls must refuse the UNMODIFIED credential of the terminal principal.
-  const termPath = splitQuery(pathOf(term)).path,
-    termMethod = term.step.method.toUpperCase()
-  const sameOp = (c: T): boolean =>
-    c.step.method.toUpperCase() === termMethod && splitQuery(pathOf(c)).path === termPath
+  const sameOp = (c: T): boolean => sameOperation(c, term)
   const seen = new Set<string>(),
     denied: T[] = []
   for (const c of [
@@ -427,12 +434,7 @@ export function evaluateStalePrivilegeUseGuard<T extends StalePrivilegeEntry>(
     revScopedToPrim = [...wireKeys(prim)].some(k => !secW.has(k) && revW.has(k))
   // The baseline-generation alternative is the oracle's same-operation stale-generation split only: cross-surface, the accepted
   // artifact must be the one denied (revoking API key K never makes a different, never-revoked session S stale).
-  const splitOp = Boolean(
-    prim &&
-    sec &&
-    prim.step.method.toUpperCase() === sec.step.method.toUpperCase() &&
-    splitQuery(pathOf(prim)).path === splitQuery(pathOf(sec)).path,
-  )
+  const splitOp = Boolean(prim && sec && sameOperation(prim, sec))
   const secReplaysRevoked =
     !revScopedToPrim &&
     (!secArt || secArt === primArt || (splitOp && secArt === baseArt) || (!primArt && !baseArt))

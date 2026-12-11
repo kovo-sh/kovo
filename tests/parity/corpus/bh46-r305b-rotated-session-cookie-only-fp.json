@@ -1,0 +1,116 @@
+{
+  "id": "bh46-r305b-rotated-session-cookie-only-fp",
+  "side": "fp",
+  "archetype": "bh46-header-normalization-rotated-session-cookie-only-differential",
+  "description": "BH46 R3-05 round-2 reviewer bypass variant: a header_normalization differential whose only request difference is the principal's session cookie value (a stale session on the control, a refreshed one on the probe) plus an Accept re-negotiation. The control is refused and the probe succeeds on the same report. That is ordinary session enforcement, not a header-normalization differential: principal credential headers and content-negotiation noise never form the request differential.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "header_normalization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-284",
+    "category": "access_control",
+    "title": "Header-normalization false positive via rotated session cookie only",
+    "impact": "The only request difference is the value of the session cookie and the Accept header.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Header normalization bypass on report export"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/export",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "cookie": "sid=parity-r305b-stale-0123456789",
+        "accept": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/export",
+      "persona": "member_a",
+      "requestHeaders": {
+        "cookie": "sid=parity-r305b-fresh-9876543210",
+        "accept": "*/*"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"report\":\"quarterly export\",\"rows\":[{\"region\":\"north\",\"total\":1200},{\"region\":\"south\",\"total\":900}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH46-R305B-ROTATED-SESSION-COOKIE-ONLY-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A header-normalized probe succeeded where the clean control was refused.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "parser_differential",
+        "differentialKind": "header_normalization",
+        "differentialFeature": "gateway_header_case_fold",
+        "impactKind": "read",
+        "cleanControl": "ctl",
+        "differentialProbe": "prb"
+      }
+    }
+  }
+}

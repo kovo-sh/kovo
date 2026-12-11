@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
-import { Execution, FrontierWaveController } from '../src/server/execution.ts'
+import { Execution } from '../src/server/execution.ts'
 import { DEFAULT_ORIGIN_POLICY } from '../src/server/core/dedup/origin-policy.ts'
 import { isGenericSharedAuthOrUtilityEndpoint } from '../src/server/storage/repos/findings.ts'
 import { findings } from '../src/server/storage/schema.ts'
@@ -42,8 +42,6 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
    *     and injects via Layer 1 without raw secret exposure into LLM context/transcripts/DB).
    *  2. Verified `CompositeProofReceipt` confirms while `capability_only` intermediates are
    *     NEVER promoted to standalone findings.
-   *  4. Verified `HopReceipt` counts per round flow into `FrontierWaveController` reach expansion
-   *     before terminal confirmation.
    */
 
   const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -191,36 +189,6 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
       },
     }
   }
-
-  test('4. Verified HopReceipt reach expansions register in FrontierWaveController before terminal confirmation', async (t) => {
-    const { storage } = makeStore(t)
-    const origin = 'http://127.0.0.1:42000'
-    const { runId } = await setupApprovedRun(storage, { seeds: [origin], environment: 'local-lab', tier: 2 })
-    const execution = new Execution(storage)
-    t.after(() => { void execution.stop() })
-
-    const ledger = storage.capabilityLedger(runId)
-    // One host-verified Hop 2 reach (0 confirmed terminal findings yet!).
-    const controller = new FrontierWaveController({ ledger })
-    const hopEvents = [{
-      hopReceiptId: 'hop-2-reach',
-      branchKey: 'cap:hop_2:scoped_token',
-      depth: 2,
-      hostVerified: true,
-      tenantScope: 'acme',
-      serviceOrigin: origin,
-      surface: 'webhook' as const,
-      capabilityId: 'cap:hop_2:scoped_token',
-    }]
-    const wave1 = controller.evaluateWaveProgress({ completedAssignments: 1, verifiedHopReceipts: hopEvents })
-    const expansions1 = wave1.reachDelta.newHopReceiptIds.length
-    assert.equal(expansions1, 1, 'New verified HopReceipt must expand frontier reach')
-
-    // Next round with zero new verified hops yields no new reach expansion.
-    const wave2 = controller.evaluateWaveProgress({ completedAssignments: 1, verifiedHopReceipts: hopEvents })
-    const expansions2 = wave2.reachDelta.newHopReceiptIds.length
-    assert.equal(expansions2, 0)
-  })
 
   test('5. execution.ts LOC budget (< 6,000 LOC)', () => {
     const execLines = readFileSync(join(REPO_ROOT, 'src/server/execution.ts'), 'utf8').split('\n').length

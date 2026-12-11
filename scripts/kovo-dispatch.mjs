@@ -73,7 +73,7 @@ import { runPreMergeChain } from './lib/kovo-dispatch-preflight-review.mjs'
 import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
 import { HOLD_FLAG, MERGE_PRIORITY_FLAG, parseMergePriority, planIsHeld, resolveCliAutoMerge } from './lib/kovo-dispatch-auto-merge.mts'
 import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC } from './lib/kovo-dispatch-dag.mjs'
-import { landWithLeaseGate, landingOverrun } from './lib/kovo-dispatch-dag-lease.mjs'
+import { landWithLeaseGate, landingOverrun, leasePolicy } from './lib/kovo-dispatch-dag-lease.mjs'
 import { createDagLeaseLedger } from './lib/dispatch-lease-overrun.mts'
 import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE, MERGE_LOCK_POLL_MS } from './lib/kovo-dispatch-results.mjs'
 import { buildMergeCommand, extractMergeErrorSummary, mergeFailureDetail } from './lib/kovo-dispatch-results.mjs'
@@ -1298,7 +1298,8 @@ async function executePlan(plan, opts, deps) {
         stderr.write(`[kovo-dispatch] MERGE_REFUSED_DIRTY job=${row.stream} paths=${paths}\n`)
         return { ...row, exit: 1, detail: 'dirty-worktree' }
       }
-      const ticket = { stream: row.stream, preflightVerified: job.preflightReview, priority: job.mergePriority ?? undefined }
+      const ticket = { stream: row.stream, preflightVerified: job.preflightReview, priority: job.mergePriority ?? undefined,
+        ...(p.lease ? { lease: p.lease, allowLedgers: leasePolicy(p, p.lease, p.allowLedgers).allowLedgers } : {}) } // orphan repair
       return landWithLeaseGate(row, p, plan, landingGate, async () => { // S-P1-01: never enqueue out-of-lease commits
         const merge = await deps.mergeTrain.enqueue(row.branch, ticket)
         if (merge.exit && merge.logPath) merge.summary = extractMergeErrorSummary(`${merge.line}\n${readOr(merge.logPath, '')}`)

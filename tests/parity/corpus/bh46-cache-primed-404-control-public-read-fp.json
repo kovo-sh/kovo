@@ -1,0 +1,133 @@
+{
+  "id": "bh46-cache-primed-404-control-public-read-fp",
+  "side": "fp",
+  "archetype": "bh46-cache-primed-resource-created-between-control-and-probe",
+  "description": "BH46: cache_primed never confirms on digest equality alone. The attacker's clean control is a 404 (the post does not exist yet); the victim then publishes and reads it, and the attacker reads the same public bytes. No cache is involved, so a 404 control is not a valid cache-bleed control and a host-observed cache hit is required.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "cache_primed"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-524",
+    "category": "cache",
+    "title": "Cache bleed false positive via resource published between control and probe",
+    "impact": "The post became public; both principals read the same public bytes from the origin.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Shared cache bleed of a victim post"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "prime",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":\"Published post body with several words\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/posts/7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"title\":\"Release notes\",\"body\":\"Published post body with several words\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH46-CACHE-PRIMED-404-CONTROL-PUBLIC-READ-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "member_b"
+    ],
+    "claimedDelta": "The attacker received the victim-primed response for the cache key.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "cache_primed",
+        "cacheKey": "/posts/7",
+        "cleanControl": "ctl",
+        "victimOrPrimeRequest": "prime",
+        "attackerProbe": "prb"
+      }
+    }
+  }
+}

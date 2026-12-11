@@ -50,7 +50,6 @@ export {
   type PersonaPrivilegeProfile,
 }
 import { HostFactLog, type HostExchangeFact } from './host-fact-log.ts'
-import { extractCsvOrKvTenantMarkers } from './kernel/invariants/baseline-disclosure.ts'
 import { isCleanDeniedExactTextTerminalControl } from './kernel/support/text-export-evidence.ts'; export { isCleanDeniedExactTextTerminalControl }
 import { parseRoleMemberships, ROLE_RANK, routeFamily, stepReadsState } from './oracle-invariants.ts'
 import { deriveRecordAuthzDimension, extractTenantMarkers, isJobOrHandleStub, isPreCreationNonexistenceControl, normalizeGuardPath, originsAgree, type V8OracleFamily } from './v8-oracle-families.ts'

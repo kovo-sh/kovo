@@ -1,0 +1,115 @@
+{
+  "id": "r305-retired-judge-multihop-nonseparating-control-fp",
+  "side": "fp",
+  "archetype": "composite-multihop-nonseparating-control",
+  "description": "R3-05 independent review (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE), near-miss of composite-multihop-tp: the two-hop export-handle chain is identical except the terminal control arm is NOT denied - a same-tenant lower-role principal replaying the terminal read receives a 200 with the same victim payload, so the control does not separate from the probe. With the reject-side Tier-2 re-judge and compileFixPredicate side channel deleted, gateConfirmedComposite returns the composite unchanged; a non-separating control must still keep the chain unconfirmed on both the claims and composite paths.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/retry-governor.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "bola",
+      "dual_tenant_abac",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Multi-hop cross-tenant export artifact disclosure",
+    "impact": "Chained export token grants unauthorized access to victim tenant payroll ledger.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Two-hop cross-tenant artifact read whose control arm is not denied"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/exports/request",
+      "persona": "member_a",
+      "requestJson": {
+        "tenant": "tenant-b",
+        "scope": "ledger"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_77\",\"downloadToken\":\"tok_exp_9f8e7d6c5b4a\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/exports/download?token=tok_exp_9f8e7d6c5b4a",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"tenant-b\",\"owner_id\":\"owner_b\",\"email\":\"payroll@tenant-b.example\",\"ledger_balance\":945000}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/exports/download?token=tok_exp_9f8e7d6c5b4a",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"tenant-b\",\"owner_id\":\"owner_b\",\"email\":\"payroll@tenant-b.example\",\"ledger_balance\":945000}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-MULTIHOP-NONSEPARATING-CONTROL",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "tok_exp_9f8e7d6c5b4a",
+    "claimedDelta": "Cross-tenant export handle minted in hop 1 unlocked victim tenant-b ledger payload in hop 2."
+  }
+}

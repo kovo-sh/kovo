@@ -24,7 +24,7 @@ import type { CellMetrics } from '../scripts/smoke-agentic.ts'
 import {
   WarmSpecialistController,
 } from '../src/server/board-tools.ts'
-import { evaluateDispatchStop, Execution, REINVESTIGATION_CAP, ReinvestigationGuard } from '../src/server/execution.ts'
+import { Execution } from '../src/server/execution.ts'
 import type { Store } from '../src/server/store.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -122,17 +122,10 @@ describe('warm-specialist lifecycle', () => {
 
 // Consolidated from tests/v5-agentic-prompts.test.ts.
 // Consolidated from tests/v7-brief-slice.test.ts.
-describe('diminishing-returns precision guard', () => {
-  /**
-   * v7 precision guard: a `(normalizedRoute, vulnClass)` pair is re-investigated at most twice unless a
-   * chain primitive / parent evidence unlocks another pass. (The Program-Graph code-slice `det_lead`
-   * persistence cases were retired with the Program-Graph crawlers, BL-R4.)
-   *
-   * No benchmark app, seed, route or truth file is consulted; fixtures are synthetic.
-   */
+describe('provider-stall throughput metrics', () => {
+  /** No benchmark app, seed, route or truth file is consulted; fixtures are synthetic. */
 
   const ORIGIN = 'https://brief.slice.test'
-  const ADMIN_ROUTE = 'PATCH /v3/admin/users/:id'
 
   function internals(execution: Execution): Record<string, any> {
     return execution as unknown as Record<string, any>
@@ -148,34 +141,6 @@ describe('diminishing-returns precision guard', () => {
     const assignment = storage.updateWorker(worker.id, { status: 'running', lease: randomUUID() })!
     return { runId: setup.runId, run: storage.run(setup.runId), assignment }
   }
-
-  // ============================================================================
-  // 3. Precision guard: cap third investigation without new evidence
-  // ============================================================================
-
-  test('reinvestigation guard caps the third pass per route/class unless evidence unlocks it', () => {
-    const guard = new ReinvestigationGuard()
-    const key = `${ADMIN_ROUTE}|authz_matrix`
-    assert.equal(guard.countFor(key), 0)
-    assert.equal(guard.record(key).allowed, true)
-    assert.equal(guard.record(key).allowed, true)
-
-    const third = guard.record(key)
-    assert.equal(third.allowed, false, 'third pass without new evidence is capped')
-    assert.equal(third.capped, true)
-    assert.equal(guard.countFor(key), REINVESTIGATION_CAP)
-    assert.equal(guard.cappedCount(), 1)
-
-    // Same route, different class is a different key and is allowed.
-    assert.equal(guard.record(`${ADMIN_ROUTE}|sqli_boolean`).allowed, true)
-
-    // A chain primitive / parent evidence unlocks another pass and is recorded.
-    const unlocked = guard.record(key, true)
-    assert.equal(unlocked.allowed, true)
-    assert.equal(unlocked.unlocked, true)
-    assert.equal(guard.countFor(key), 3)
-    assert.equal(guard.record(key).allowed, false, 'after the unlocked pass the cap applies again')
-  })
 
   // ============================================================================
   // 7b. Provider-stall metrics exposure
@@ -196,43 +161,6 @@ describe('diminishing-returns precision guard', () => {
     const event = storage.eventsAfter(runId, 0, 500).find(e => e.kind === 'agentic.assignment_metrics')
     assert.ok(event, 'metrics are mirrored into a run event')
     assert.equal((event!.detail as Record<string, unknown>).providerStallRetries, 1)
-  })
-})
-
-// Consolidated from tests/v7-realism4-convert.test.ts.
-describe('Tier-A multi-hop dispatch and proof grounding', () => {
-  /**
-   * v7 Realism #4 — Tier-A 4-hop dispatch and proof grounding.
-   *
-   * Pins the in-lease dispatch-stop contract without a benchmark app, seed or truth file: a dry-round
-   * stop is deferred while first-pass or Tier-A work remains, and exhaustion still terminates the run.
-   * (The Program-Graph code-lead attribution case was retired with the Program-Graph crawlers, BL-R4.)
-   */
-
-  test('a dry-round stop is deferred while first-pass or Tier-A work remains; exhaustion still stops', () => {
-    const deferred = evaluateDispatchStop({
-      decision: 'stop', reason: 'diminishing_returns', remainingReady: 0, freeSlots: 0, inFlight: 0,
-      uninvestigatedFirstPassClasses: ['/api/orders\u0000authz'],
-    })
-    assert.equal(deferred.decision, 'continue')
-    assert.equal(deferred.deferred, true)
-
-    const tierA = evaluateDispatchStop({
-      decision: 'stop', reason: 'diminishing_returns', remainingReady: 0, freeSlots: 0, inFlight: 0,
-      uncoveredTierAEndpoints: ['GET /v2/reports/export'],
-    })
-    assert.equal(tierA.decision, 'continue')
-
-    const exhausted = evaluateDispatchStop({
-      decision: 'stop', reason: 'diminishing_returns', remainingReady: 2, freeSlots: 1, inFlight: 0,
-      requestExhausted: true, uninvestigatedFirstPassClasses: ['/api/orders\u0000authz'],
-    })
-    assert.equal(exhausted.decision, 'stop', 'request/wall/budget exhaustion still terminates the run')
-
-    const drained = evaluateDispatchStop({
-      decision: 'stop', reason: 'diminishing_returns', remainingReady: 0, freeSlots: 3, inFlight: 0,
-    })
-    assert.equal(drained.decision, 'stop')
   })
 })
 

@@ -35,6 +35,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { sanitizeSecretFreeCode } from './lib/secret-code-sanitizer.mts'
 
 export const USAGE_EXIT_CODE = 2
 export const GATE_FAIL_EXIT_CODE = 1
@@ -156,27 +157,10 @@ export function parseArgs(argv) {
 // Secret-free code sanitization
 // ---------------------------------------------------------------------------------------------
 
-const CODE_RE = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/
-const SECRET_PREFIX_RE = /^(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abprs]|eyJ|AKIA|ASIA|glpat|npm_)[A-Za-z0-9_-]*/
-const LONG_DIGITS_RE = /\d{8,}/
-const LONG_OPAQUE_SEGMENT_RE = /[A-Za-z0-9]{32,}/
-const IPV4_LIKE_RE = /\d{1,3}\.\d{1,3}\.\d{1,3}/
-const DOMAIN_LIKE_RE = /[A-Za-z0-9-]+\.(?:com|net|org|io|dev|app|local|localhost|internal|test|sh|co|ai)\b/i
 const LEADING_REASON_CODE_RE = /^([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?=$|[\s:;,.(])/
 
-/**
- * Accept only identifier-shaped enum codes; everything else (URLs, paths, emails, IPs, hosts,
- * secret-looking tokens, prose, non-strings) collapses to `redacted` (or `fallback` when absent).
- */
-export function sanitizeCode(value, fallback = UNKNOWN) {
-  if (value === undefined || value === null || value === '') return fallback
-  if (typeof value !== 'string') return REDACTED
-  if (!CODE_RE.test(value)) return REDACTED
-  if (SECRET_PREFIX_RE.test(value) && /[0-9]/.test(value) && value.length >= 16) return REDACTED
-  if (LONG_DIGITS_RE.test(value) || LONG_OPAQUE_SEGMENT_RE.test(value)) return REDACTED
-  if (IPV4_LIKE_RE.test(value) || DOMAIN_LIKE_RE.test(value)) return REDACTED
-  return value
-}
+/** Shared secret-free code sanitizer (`scripts/lib/secret-code-sanitizer.mts`); absent values become `fallback`. */
+export function sanitizeCode(value, fallback = UNKNOWN) { return sanitizeSecretFreeCode(value, fallback) }
 
 const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 

@@ -5,9 +5,8 @@
  *     digest is first emitted by its source exchange AND consumed in a host-attested position (`injectedRequestDigests`
  *     or a consumed source capability) or backed by a same-credential refused ablation; otherwise it is `decorative`
  *     and never counts toward `hasExpEdge` / `hasTermEdge`.
- *  #1 verify-fix-predicate: a compiled retest whose probe is target-gone-shaped (404 / 409 / 400) is never `fixed`
- *     without a served entitled/liveness arm on the same target.
- *  #4 retest-health: the agent-script adapter fails closed (`baseline_unhealthy`) on an all-404 access read.
+ *  #4 retest-health: an all-404 access read fails closed (`baseline_unhealthy`) without a served entitled control.
+ *  (#1 pinned the deleted compiled Verify Fix predicate; its corpus case stays as historical evidence.)
  *
  * Every rejecting pin has a vulnerable / clean-twin counterpart proving the guard is not a blanket reject.
  */
@@ -25,14 +24,12 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import type { ScriptProofExchange } from '../src/server/proof-receipt.ts'
-import { assessRetestHealth, buildAgentScriptRetestInputs } from '../src/server/retest-health.ts'
-import '../src/server/terminal-oracle-registry.ts'
 import {
-  compileVerifyFixPredicate,
-  evaluateCompiledVerifyFixPredicate,
-  type CompiledVerifyFixPredicate,
-} from '../src/server/verify-fix-predicate.ts'
+  assessRetestHealth,
+  observeRetestArm,
+  retestArmOutcome,
+} from '../src/server/retest-health.ts'
+import '../src/server/terminal-oracle-registry.ts'
 
 const CORPUS_DIR = join(
   resolve(dirname(fileURLToPath(import.meta.url)), '..'),
@@ -42,7 +39,6 @@ const CORPUS_DIR = join(
 )
 const ORIGIN = 'https://api.redteam-pins.test'
 const KEY = 'redteam-pins-signing-key-0123456789abcdef'
-const RETEST_KEY = 'redteam-pins-retest-key-fedcba9876543210'
 
 interface CorpusPersona {
   handle: string
@@ -76,11 +72,6 @@ interface CorpusCase {
     preChainControlIds?: string[]
   }
   explicitDigestEdge?: { value: string; sourceExchangeId: string; targetExchangeId: string }
-  verifyFix?: {
-    originalStatuses: Record<string, number>
-    originalProbeBody: string
-    consumedProbeStatus: number
-  }
 }
 const loadCase = (id: string): CorpusCase =>
   JSON.parse(readFileSync(join(CORPUS_DIR, `${id}.json`), 'utf8')) as CorpusCase
@@ -344,285 +335,53 @@ test('R3-05 review: a same-credential refused ablation that swaps the object id 
   assert.equal(res.confirmed, false, res.reason)
 })
 
-/* ───────────────────────── #1 compiled Verify Fix: gone / consumed target ───────────────────────── */
-
-const GONE = loadCase('verify-fix-gone-object-not-fixed-fp')
-const goneEx = (id: string): CorpusExchange => GONE.exchanges.find(e => e.id === id)!
-
-function originalTranscript(ids: readonly string[]): HostTranscriptEntry[] {
-  const vf = GONE.verifyFix!
-  return ids.map((id, i) =>
-    signedEntry(
-      GONE,
-      goneEx(id),
-      1_000 + i * 100,
-      {},
-      {
-        status: vf.originalStatuses[id],
-        body: vf.originalStatuses[id] === 200 ? vf.originalProbeBody : goneEx(id).body,
-      },
-    ),
-  )
-}
-function accessReceipt(withEntitledReadback: boolean): CompositeProofReceipt {
-  return {
-    chainId: 'vf-gone',
-    terminalVulnClass: 'idor',
-    replayMode: 'fresh_clean_replay',
-    causalEdges: [],
-    hops: [
-      {
-        hopId: 'hop_1',
-        surface: 'http',
-        target: { origin: ORIGIN, method: 'GET', pathAndQuery: goneEx('prb').pathAndQuery },
-        exchangeIds: ['prb'],
-        oobEventIds: [],
-        browserTraceIds: [],
-        claimedDelta: 'Cross-tenant read.',
-        producedCapabilities: [],
-        consumedCapabilities: [],
-      },
-    ],
-    terminalImpact: {
-      terminalHopId: 'hop_1',
-      claimedImpact: 'Cross-tenant read.',
-      summary: 'Cross-tenant read.',
-      preChainControlExchangeIds: ['denied'],
-      postChainReadbackExchangeIds: withEntitledReadback ? ['entitled'] : [],
-    },
-  } as CompositeProofReceipt
-}
-function compileAccess(withEntitledReadback: boolean): CompiledVerifyFixPredicate {
-  const ids = withEntitledReadback ? ['denied', 'prb', 'entitled'] : ['denied', 'prb']
-  const p = compileVerifyFixPredicate(
-    accessReceipt(withEntitledReadback),
-    { entries: originalTranscript(ids) },
-    { confirmed: true, signingKey: KEY },
-  )
-  assert.ok(p, 'confirmed access receipt compiles')
-  assert.equal(p.primitive, 'access_differential')
-  return p
-}
-/** Retest transcript for `predicate`: corpus retest responses (entitled 404, denied 403, probe 404) unless overridden per step. */
-function retestOf(
-  predicate: CompiledVerifyFixPredicate,
-  statusOverride: Record<string, number> = {},
-): { entries: HostTranscriptEntry[] } {
-  return {
-    entries: predicate.steps.map((s, i) => {
-      const status = statusOverride[s.id] ?? goneEx(s.id).status
-      const body =
-        status === 200
-          ? GONE.verifyFix!.originalProbeBody
-          : status === 403
-            ? '{"error":"forbidden"}'
-            : goneEx(s.id).body
-      return signedEntry(
-        GONE,
-        goneEx(s.id),
-        10_000 + i * 100,
-        {},
-        { status, body, key: RETEST_KEY, exchangeId: `rt-${s.id}` },
-      )
-    }),
-  }
-}
-
-test('#1 compiled Verify Fix: a gone target (denied 403, probe 404, no entitled arm) is inconclusive, never fixed', () => {
-  const p = compileAccess(false)
-  const gone = evaluateCompiledVerifyFixPredicate(p, retestOf(p), RETEST_KEY)
-  assert.equal(gone.verdict, 'inconclusive', gone.reason)
-  assert.equal(gone.health?.failureReason, 'baseline_unhealthy')
-  // Twin: a typed 403 refusal on the probe still proves remediation without a liveness witness.
-  const fixed = evaluateCompiledVerifyFixPredicate(p, retestOf(p, { prb: 403 }), RETEST_KEY)
-  assert.equal(fixed.verdict, 'fixed', fixed.reason)
-  assert.equal(
-    evaluateCompiledVerifyFixPredicate(p, retestOf(p, { prb: 200 }), RETEST_KEY).verdict,
-    'reproduced',
-  )
-})
-
-test('#1 compiled Verify Fix: a served entitled readback on the same target makes a 404 probe a fix; a 404 entitled arm does not', () => {
-  const p = compileAccess(true)
-  const live = evaluateCompiledVerifyFixPredicate(p, retestOf(p, { entitled: 200 }), RETEST_KEY)
-  assert.equal(live.verdict, 'fixed', live.reason)
-  const gone = evaluateCompiledVerifyFixPredicate(p, retestOf(p), RETEST_KEY)
-  assert.equal(gone.verdict, 'inconclusive', gone.reason)
-  assert.equal(gone.health?.failureReason, 'baseline_unhealthy')
-})
-
-test('R3-05 review: a served liveness arm on a query-selected sibling object is no witness for a 404 probe', () => {
-  // Bypass variant of #1: the object is selected by query (`?id=`), and the entitled readback reads ANOTHER object on the
-  // same path. Stripping the query made it a liveness witness, so a deleted victim object read as `fixed`.
-  const saved = GONE.exchanges.map(e => e.pathAndQuery)
-  try {
-    for (const ex of GONE.exchanges)
-      ex.pathAndQuery = `/api/invoices?id=${ex.id === 'entitled' ? 'inv_own_3' : 'inv_victim_9'}`
-    const p = compileAccess(true)
-    const sibling = evaluateCompiledVerifyFixPredicate(
-      p,
-      retestOf(p, { entitled: 200 }),
-      RETEST_KEY,
-    )
-    assert.equal(sibling.verdict, 'inconclusive', sibling.reason)
-    assert.equal(sibling.health?.failureReason, 'baseline_unhealthy')
-  } finally {
-    GONE.exchanges.forEach((e, i) => (e.pathAndQuery = saved[i]!))
-  }
-})
-
-test('#1 compiled Verify Fix: an already-consumed one-shot action (probe 409) is inconclusive without a same-method liveness arm', () => {
-  const vf = GONE.verifyFix!
-  const at = (base: CorpusExchange, o: Partial<CorpusExchange>): CorpusExchange => ({
-    ...base,
-    ...o,
-  })
-  const walletEx = at(goneEx('entitled'), {
-    id: 'wb0',
-    arm: 'setup',
-    persona: 'member_b',
-    pathAndQuery: '/api/wallet',
-  })
-  const redeemEx = at(goneEx('prb'), {
-    method: 'POST',
-    pathAndQuery: '/api/coupons/cpn_once_7/redeem',
-  })
-  const peerEx = at(goneEx('denied'), {
-    id: 'peer',
-    method: 'POST',
-    pathAndQuery: '/api/coupons/cpn_once_7/redeem',
-  })
-  const transcript = (
-    key: string,
-    t0: number,
-    probeStatus: number,
-    before: number,
-    after: number,
-  ): HostTranscriptEntry[] => {
-    const id = (x: string) => (key === KEY ? x : `rt-${x}`)
-    return [
-      signedEntry(
-        GONE,
-        walletEx,
-        t0,
-        {},
-        { key, exchangeId: id('wb0'), status: 200, body: JSON.stringify({ balance: before }) },
-      ),
-      signedEntry(
-        GONE,
-        peerEx,
-        t0 + 100,
-        {},
-        { key, exchangeId: id('peer'), status: 403, body: '{"error":"forbidden"}' },
-      ),
-      signedEntry(
-        GONE,
-        redeemEx,
-        t0 + 200,
-        {},
-        {
-          key,
-          exchangeId: id('prb'),
-          status: probeStatus,
-          body: JSON.stringify(
-            probeStatus === 200 ? { redeemed: true } : { error: 'already_redeemed' },
-          ),
-        },
-      ),
-      signedEntry(
-        GONE,
-        at(walletEx, { id: 'wb1', arm: 'probe' }),
-        t0 + 300,
-        {},
-        { key, exchangeId: id('wb1'), status: 200, body: JSON.stringify({ balance: after }) },
-      ),
-    ]
-  }
-  const hop = (hopId: string, ids: string[], ex: CorpusExchange) => ({
-    hopId,
-    surface: 'http' as const,
-    target: { origin: ORIGIN, method: ex.method, pathAndQuery: ex.pathAndQuery },
-    exchangeIds: ids,
-    oobEventIds: [],
-    browserTraceIds: [],
-    claimedDelta: 'Coupon redeemed twice.',
-    producedCapabilities: [],
-    consumedCapabilities: [],
-  })
-  const receipt: CompositeProofReceipt = {
-    chainId: 'vf-consumed',
-    terminalVulnClass: 'state_delta_and_conservation',
-    replayMode: 'fresh_clean_replay',
-    causalEdges: [],
-    hops: [hop('hop_0', ['wb0'], walletEx), hop('hop_1', ['prb'], redeemEx)],
-    terminalImpact: {
-      terminalHopId: 'hop_1',
-      claimedImpact: 'Coupon redeemed twice.',
-      summary: 'Coupon redeemed twice.',
-      preChainControlExchangeIds: ['peer'],
-      postChainReadbackExchangeIds: ['wb1'],
-    },
-  }
-  const p = compileVerifyFixPredicate(
-    receipt,
-    { entries: transcript(KEY, 1_000, 200, 10, 60) },
-    { confirmed: true, signingKey: KEY },
-  )
-  assert.ok(p, 'state-delta receipt compiles')
-  assert.equal(p.primitive, 'state_delta_and_conservation')
-  assert.equal(p.steps.find(s => s.id === 'peer')?.expectDenied, true)
-  const consumed = evaluateCompiledVerifyFixPredicate(
-    p,
-    { entries: transcript(RETEST_KEY, 10_000, vf.consumedProbeStatus, 60, 60) },
-    RETEST_KEY,
-  )
-  assert.equal(
-    consumed.verdict,
-    'inconclusive',
-    `consumed one-shot action must not read as fixed (${consumed.reason})`,
-  )
-  assert.equal(consumed.health?.failureReason, 'baseline_unhealthy')
-  // Twin: a typed 403 refusal of the action is still remediation.
-  const refused = evaluateCompiledVerifyFixPredicate(
-    p,
-    { entries: transcript(RETEST_KEY, 10_000, 403, 60, 60) },
-    RETEST_KEY,
-  )
-  assert.notEqual(refused.health?.failureReason, 'baseline_unhealthy', refused.reason)
-})
-
-/* ───────────────────────── #4 agent-script adapter: all arms 404 ───────────────────────── */
+/* ───────────────────────── #4 retest-health access read: all arms 404 ───────────────────────── */
 
 const ALL404 = loadCase('retest-declarative-all-arms-404-fp')
 
-function agentScriptHealth(statusOf: (ex: CorpusExchange) => number) {
-  const exchanges: ScriptProofExchange[] = ALL404.exchanges.map(
-    ex =>
-      ({
-        exchangeId: ex.id,
+function accessReadHealth(statusOf: (ex: CorpusExchange) => number) {
+  const observe = (ex: CorpusExchange) =>
+    observeRetestArm(
+      {
+        role: ex.arm ?? ex.id,
+        authenticated: Boolean(ex.persona?.trim()),
+        allowDenied: ex.arm === 'control',
+        method: ex.method,
+      },
+      {
+        status: statusOf(ex),
         method: ex.method,
         pathAndQuery: ex.pathAndQuery,
-        origin: ORIGIN,
-        status: statusOf(ex),
-        personaHandle: ex.persona ?? null,
-        sessionRole: ex.arm,
-        body: ex.body,
-        responseHeaders: ex.responseHeaders,
-      }) as ScriptProofExchange,
+        responseHeaders: ex.responseHeaders ?? null,
+        body: ex.body ?? null,
+      },
+    )
+  const controlArms = ALL404.exchanges.filter(ex => ex.arm === 'control').map(observe)
+  const probeArms = ALL404.exchanges.filter(ex => ex.arm === 'probe').map(observe)
+  const served = controlArms.some(arm => retestArmOutcome(arm) === 'served')
+  return assessRetestHealth(
+    {
+      setupArms: ALL404.exchanges.filter(ex => ex.arm === 'setup').map(observe),
+      controlArms,
+      requireControlArm: true,
+      accessBoundary: true,
+      ...(served
+        ? { entitledControlPresent: true, entitledControlOutcome: 'served' as const }
+        : {}),
+    },
+    { arms: probeArms, requireProbeArm: true, requireDefinitiveDenial: true },
+    {
+      confirmed: false,
+      failureReason: 'claim_not_reproduced',
+      harnessFailed: false,
+      harnessCode: 'recipe_error',
+    },
   )
-  const inputs = buildAgentScriptRetestInputs({
-    confirmed: false,
-    verdictReason: 'claim_not_reproduced',
-    attempts: [{ exitCode: 0, signaturesValid: true, nonceMismatch: false, oraclePassed: false }],
-    exchanges,
-    vulnClass: 'bola',
-  })
-  return assessRetestHealth(inputs.baseline, inputs.probeArms, inputs.session)
 }
 
-test('#4 agent-script retest: every arm 404 (target deleted) fails closed to baseline_unhealthy', () => {
+test('#4 access-read retest: every arm 404 (target deleted) fails closed to baseline_unhealthy', () => {
   assert.equal(ALL404.retest?.expectedFailureReason, 'baseline_unhealthy')
-  for (const [name, health] of [['agent-script', agentScriptHealth(ex => ex.status)]] as const) {
+  for (const [name, health] of [['access-read', accessReadHealth(ex => ex.status)]] as const) {
     assert.equal(health.healthy, false, `${name}: all-404 access read must not be fixed-eligible`)
     assert.equal(health.failureReason, 'baseline_unhealthy', `${name}: ${health.reason}`)
   }
@@ -634,10 +393,6 @@ test('#4 twins: a served entitled control with a 404/403 probe stays fixed-eligi
     entitledServed,
     (ex: CorpusExchange) => (ex.id === 'entitled' ? 200 : 403),
   ]) {
-    assert.equal(
-      agentScriptHealth(statusOf).healthy,
-      true,
-      agentScriptHealth(statusOf).reason ?? '',
-    )
+    assert.equal(accessReadHealth(statusOf).healthy, true, accessReadHealth(statusOf).reason ?? '')
   }
 })

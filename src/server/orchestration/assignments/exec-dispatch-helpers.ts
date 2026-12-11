@@ -1,7 +1,7 @@
 /**
  * Pure helpers for the exec scheduler (split out of `exec-dispatch.ts`, which re-exports every
  * public name here): paging, provider-error classification, evidence-based origin quarantine,
- * det-lead/route text helpers, turn-latency telemetry, and code-audit suspect normalization.
+ * turn-latency telemetry, and code-audit suspect normalization.
  */
 import { intentFamily } from '../../discovery/detectors/deterministic-engine.ts'
 import { classifyProviderFailure } from '../../runtime/llm/provider.ts'
@@ -10,7 +10,6 @@ import { lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import type {
   DetectQuarantinedOriginsInput,
   DetectQuarantinedOriginsResult,
-  DispatchLaneStep,
   QuarantineObservedExchange,
   QuarantinedOriginRecord,
   TurnLatencySummary,
@@ -278,20 +277,6 @@ export function detectQuarantinedOrigins(
   const quarantinedSet = new Set(quarantined.keys())
   const activeOrigins = approvedList.filter(origin => !quarantinedSet.has(origin))
   return { quarantined, quarantinedSet, activeOrigins, records }
-}
-
-/** A det_lead upgrade is identified by its title/hypothesis contract, not by numeric priority. */
-export function isDetLeadDispatchStep(
-  step: Pick<DispatchLaneStep, 'title' | 'hypothesis'>,
-): boolean {
-  const text = `${step.title} ${step.hypothesis ?? ''}`
-  return (
-    /\bdet[_ ]lead\b/i.test(text) ||
-    /\btier[- ]a code lead\b/i.test(text) ||
-    /deterministic floor observed an unproven/i.test(text) ||
-    /\bunproven\b[^.]{0,80}\blead\b/i.test(text) ||
-    /\blead upgrade\b/i.test(text)
-  )
 }
 
 /** A provider generation longer than this is recorded as a stall turn (flag threshold). */

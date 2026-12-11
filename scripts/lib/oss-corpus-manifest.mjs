@@ -47,7 +47,8 @@ const MIN_SALT_CHARS = 16
 const SLUG_RE = /^[a-z0-9][a-z0-9_.-]{0,99}(?:\/[a-z0-9][a-z0-9_.-]{0,99})?$/
 
 const STATE_DIR = process.env.KOVO_STATE_DIR || join(homedir(), '.config', 'kovo')
-const DEFAULT_MANIFEST = join(STATE_DIR, 'oss-corpus-manifest.json')
+/** Canonical manifest path; consumers default to it so the firewall never silently runs without one. */
+export const DEFAULT_MANIFEST = join(STATE_DIR, 'oss-corpus-manifest.json')
 
 const isHeldOut = cohort => HELD_OUT_COHORTS.has(cohort)
 /** Cohorts a held-out (or graduated) repo must never be (re-)pinned into. */

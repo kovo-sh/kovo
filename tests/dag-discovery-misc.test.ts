@@ -1,8 +1,8 @@
 /**
  * Discovery forbidden-edge elimination guard (Council 15 Phase 2B).
  *
- * `world-graph.ts` reads the dead-end strike limit from `core/ports/discovery-misc.ts` (shared with
- * `frontier-scheduler.ts`, which re-exports the SAME binding), and `deterministic-engine.ts` types
+ * `world-graph.ts` reads the dead-end strike limit from `core/ports/discovery-misc.ts`, and
+ * `deterministic-engine.ts` types
  * persona privileges with the shared `PersonaPrivilege` union instead of the kernel `RoleName`.
  * Neither discovery module may import `kernel`/`orchestration` again.
  */
@@ -16,7 +16,6 @@ import { extractResolvedImports, loadResolverConfig } from '../scripts/lib/ts-im
 import { DEAD_END_STRIKE_LIMIT as coreStrikeLimit } from '../src/server/core/ports/discovery-misc.ts'
 import { deriveOpenChainHypotheses } from '../src/server/discovery/graph/world-graph.ts'
 import type { WorldGraphFactInput } from '../src/server/discovery/graph/world-graph.ts'
-import { DEAD_END_STRIKE_LIMIT as schedulerStrikeLimit } from '../src/server/frontier-scheduler.ts'
 
 const root = resolve(fileURLToPath(import.meta.url), '../..')
 const resolver = createLayerResolver(loadLayerMap(join(root, DEFAULT_LAYER_MAP)))
@@ -56,8 +55,7 @@ describe('discovery -> kernel/orchestration edge elimination', () => {
     )
   })
 
-  test('frontier-scheduler re-exports the single core strike limit', () => {
-    assert.equal(schedulerStrikeLimit, coreStrikeLimit)
+  test('core dead-end strike limit stays at 2', () => {
     assert.equal(coreStrikeLimit, 2)
   })
 

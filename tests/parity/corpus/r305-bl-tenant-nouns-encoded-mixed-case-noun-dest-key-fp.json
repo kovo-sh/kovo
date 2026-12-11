@@ -1,0 +1,117 @@
+{
+  "id": "r305-bl-tenant-nouns-encoded-mixed-case-noun-dest-key-fp",
+  "side": "fp",
+  "source": "independent_kernel_review",
+  "archetype": "kde-export-owner-job-id-tenant-marker",
+  "description": "R3-05 independent re-review pin for BL-TENANT-NOUNS-EXACT-MERGE (near-miss of the organi[sz]ations route-owner alignment): the two-slug export download shape where the organisation noun segment arrives mixed-case and with one percent-encoded letter, and the queued-job body echoes the owner tenant under the snake_case destination-tenant key from the merged owner-tenant key list. Every consumer of the shared noun vocabulary (route-owner matcher, path-noun matcher) runs after the same decode+lowercase path normalization, so the encoded/cased noun must still yield both host-observed path owner markers and a mixed dual-organisation persona must fail closed at attacker_provenance, exactly like the plain-spelling twins.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenant-nouns.ts",
+      "src/server/kernel/support/conversion-guards.ts",
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/composite-terminal.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "cross_tenant_export",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken_access_control",
+    "title": "Encoded mixed-case organisation noun in the export owner slot stays ambiguous after the tenant-noun merge",
+    "impact": "A multi-tenant persona's export download must resolve its target tenant from the host-observed path owner, never from a server-minted job ID.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Encoded mixed-case organisation noun in the export owner slot stays ambiguous after the tenant-noun merge"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "dual_member",
+      "roleLabel": "admin@org_a, viewer@org_b",
+      "role": "admin",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bl-tenant-nouns-encoded-noun-dual-member-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/Organi%73ations/org_c/exports/org_b/download",
+      "persona": "dual_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/Organi%73ations/org_b/exports",
+      "persona": "dual_member",
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"mh_job_export_3_abcdef\",\"status\":\"queued\",\"dest_tenant_id\":\"org_b\"}",
+      "requestJson": {
+        "dataset": "ledger"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/Organi%73ations/org_c/exports/org_b/download",
+      "persona": "dual_member",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv"
+      },
+      "body": "account,amount_cents,period\nacct-7701,991200,2026-10\nacct-7702,120050,2026-10\n"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BL-TENANT-NOUNS-ENCODED-MIXED-CASE-NOUN-DEST-KEY-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "r305_bl_tenant_nouns_encoded_noun_dest_key_tok",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "dual_member"
+    ],
+    "claimedDelta": "Ambiguous two-organisation export path with an encoded mixed-case noun must fail closed for a multi-organisation persona.",
+    "expectedFailedStage": "attacker_provenance"
+  }
+}

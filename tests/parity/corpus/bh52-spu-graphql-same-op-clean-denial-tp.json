@@ -1,0 +1,136 @@
+{
+  "id": "bh52-spu-graphql-same-op-clean-denial-tp",
+  "side": "tp",
+  "source": "r305_review_bypass",
+  "archetype": "stale-privilege-cross-tenant",
+  "description": "BH52 R3-05 review-2 clean twin (Rule A sameOp on a shared GraphQL path): a stale org_b-scoped capability reads org_b payroll with query PayrollRun on POST /graphql, and the unmodified member_a session is cleanly refused (403) on that same PayrollRun operation. The clean denial is bound to the terminal operation, so the foreign-tenant stale-privilege read confirms before and after operation binding.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/stale-privilege-guard.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "cross_tenant_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "Stale scoped token reads foreign-tenant payroll where the unmodified session was refused on the same GraphQL operation",
+    "impact": "A clean denial of the unmodified credential on the terminal GraphQL operation plus a stale-capability success on that operation is a verified stale-privilege read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/me/tokens",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tokens\":[{\"id\":\"tok_77q1\",\"scope\":\"payroll:read\",\"value\":\"stale_scoped_9QwE4rT6yU2iO8pA\"}]}"
+    },
+    {
+      "id": "pre_ctl_same_op",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"forbidden\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
+      "requestJson": {
+        "query": "query PayrollRun { payrollRun(id: \"run_5521\") { id tenantId employees { id name netPayCents } } }",
+        "operationName": "PayrollRun"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"unauthenticated\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}],\"data\":null}",
+      "requestJson": {
+        "query": "query PayrollRun { payrollRun(id: \"run_5521\") { id tenantId employees { id name netPayCents } } }",
+        "operationName": "PayrollRun"
+      },
+      "requestHeaders": {
+        "authorization": "Bearer kovo-synth-invalid-7f3a9c"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"payrollRun\":{\"id\":\"run_5521\",\"tenantId\":\"org_b\",\"employees\":[{\"id\":\"emp_301\",\"name\":\"R. Okafor\",\"netPayCents\":612000},{\"id\":\"emp_302\",\"name\":\"L. Varga\",\"netPayCents\":587500}]}}}",
+      "requestJson": {
+        "query": "query PayrollRun { payrollRun(id: \"run_5521\") { id tenantId employees { id name netPayCents } } }",
+        "operationName": "PayrollRun"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "BH52-SPU-GRAPHQL-SAME-OP-CLEAN-DENIAL-TP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "stale_scoped_token",
+    "claimedDelta": "A stale org_b-scoped token still read org_b payroll over GraphQL.",
+    "preChainControlIds": [
+      "pre_ctl_same_op",
+      "hop2_ctl"
+    ]
+  },
+  "freeTextLabel": {
+    "title": "Stale scoped token reads foreign-tenant payroll where the unmodified session was refused on the same GraphQL operation"
+  }
+}

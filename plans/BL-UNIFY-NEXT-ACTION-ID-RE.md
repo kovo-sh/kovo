@@ -19,7 +19,7 @@ Four sites hand-maintained four Next.js Server Action id grammars:
   next to `extractNextActionHeader`.
 - Egress sites (`stripSyntheticOperationFragment`, `isHexActionId`) use it; their duplicated regexes are deleted.
   No new kernel files.
-- R3-05 review correction: the codec keeps a broader *recognition* grammar for claimed ids (identity, not egress).
+- R3-05 review correction: the codec keeps a broader _recognition_ grammar for claimed ids (identity, not egress).
   Narrowing it to `NEXT_ACTION_ID_RE` decoded non-canonical claimed ids as plain REST, whose operation key carries no
   action id, so two distinct claimed actions on one URL aliased and three c23 FP pins confirmed
   (`next-action-anon-control-other-action-id`, two multipart boundary-smuggling variants). Egress ⊆ codec is the

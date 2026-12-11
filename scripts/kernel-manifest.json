@@ -87,8 +87,10 @@
     "src/server/kernel/support/signed-url-traversal.ts",
     "src/server/kernel/support/stale-privilege-guard.ts",
     "src/server/kernel/support/structural-diff.ts",
+    "src/server/kernel/support/tenant-nouns.ts",
     "src/server/kernel/support/text-export-evidence.ts",
     "src/server/kernel/support/typed-outcome.ts",
+    "src/server/kernel/support/v8-family-evidence.ts",
     "src/server/kernel/wire-leaves.ts",
     "src/server/nonce-ledger.ts",
     "src/server/oracle-invariants.ts",
@@ -262,6 +264,7 @@
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -687,6 +690,8 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
+        "src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle",
+        "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -1285,6 +1290,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
@@ -1350,6 +1356,17 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/support/tenant-nouns.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/text-export-evidence.ts",
       "reasons": [
         "call_graph_reachable"
@@ -1390,6 +1407,24 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
+        "src/server/verify-claims.ts::evaluateClaims"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/v8-family-evidence.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/verify-claims.ts::evaluateClaims"
       ]
     },

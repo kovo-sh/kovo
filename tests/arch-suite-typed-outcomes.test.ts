@@ -14,44 +14,20 @@ import {
   dispatchableReadySteps,
   permanentlyBlockedStepIds,
 } from '../src/server/orchestration/assignments/exec-dispatch.ts'
-import type { ExecReconPlanner } from '../src/server/orchestration/planner/exec-recon-planner.ts'
 import { isTerminalStepStatus } from '../src/step-status.ts'
 import { KOVO_PROVIDER_FAILURE_MESSAGES } from '../src/server/runtime/llm/provider-core-errors.ts'
-import { Execution } from '../src/server/execution.ts'
 import {
   chainStepRetryableStatuses,
   chainStepTerminalStatuses,
 } from '../src/server/storage/schema.ts'
-import type { WorkerBackend, WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
 
 // Consolidated from tests/cq-5-typed-outcomes.test.ts.
-/**
- * CQ-5 (`typed-terminal-outcomes-and-loss-accounting`) + Tier-2 Q6
- * (`FrontierWaveController` dead-end branch suppression) tests.
- */
-describe('CQ-5 typed terminal outcomes and frontier dead-end suppression', () => {
+/** CQ-5 (`typed-terminal-outcomes-and-loss-accounting`) tests. */
+describe('CQ-5 typed terminal outcomes', () => {
   const ORIGIN = 'https://cq5-app.example.invalid'
-  function stubBackend(): WorkerBackend {
-    return {
-      async run() {
-        return { exitCode: 0, stdout: '{}', stderr: '', outputs: {} }
-      },
-      async openSession(): Promise<WorkerSession> {
-        return {
-          close: async () => undefined,
-        }
-      },
-    }
-  }
-  function internals(engine: Execution) {
-    return engine as unknown as {
-      reconPlanner: ExecReconPlanner
-    }
-  }
   // ============================================================================
   // 1. Typed terminal chain-step statuses & worker-runner mapping
   // ============================================================================
@@ -104,43 +80,6 @@ describe('CQ-5 typed terminal outcomes and frontier dead-end suppression', () =>
       ready.map(s => s.id),
       ['s-ready'],
       'only non-terminal ready work is dispatchable',
-    )
-  })
-  // ============================================================================
-  // 5. Q6: FrontierWaveController branch admission
-  // ============================================================================
-  test('Q6: FrontierWaveController suppresses pruned Wave-1 branches', async t => {
-    const { storage } = makeStore(t, 'kovo-cq5-q6-frontier-')
-    const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN], tier: 2 })
-    const engine = new Execution(storage, { backend: stubBackend(), maxDurationMs: 600_000 })
-    t.after(() => engine.stop())
-    const { reconPlanner } = internals(engine)
-    // Dead-end negative edge synced from CapabilityLedger suppresses Wave-1 runtime composite admission
-    const ledger = storage.capabilityLedger(runId)
-    const controller = reconPlanner.frontierControllerFor(runId)
-    ledger.recordNegativeEdge({
-      preconditionCapIds: ['cap:seed_pruned'],
-      targetSurfaceKey: `${ORIGIN}|http|/api/v1/deadend`,
-      hypothesisClass: 'broken-access-control',
-      falsifiedByExchangeIds: ['ex-1', 'ex-2'],
-      reason: 'control_blocked_cleanly',
-      forcePrune: true,
-      notes: 'Pruned dead-end branch',
-    })
-    const suppressed = controller.admitStepBranch({
-      branchKey: 'wave1:deadend',
-      depth: 1,
-      origin: ORIGIN,
-      endpoint: '/api/v1/deadend',
-      method: 'GET',
-      hypothesisClass: 'broken-access-control',
-      goalSummary: 'Should be suppressed',
-      preconditionCapIds: ['cap:seed_pruned'],
-    })
-    assert.equal(
-      suppressed.admitted,
-      false,
-      'FrontierWaveController must suppress dead-end negative-edge branches',
     )
   })
   // ============================================================================

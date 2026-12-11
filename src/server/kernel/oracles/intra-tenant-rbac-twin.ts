@@ -251,9 +251,25 @@ export function evaluateDisposableTwin(
 }
 
 /**
+ * R3-05 review: before = 2xx read; before + after = ONE named non-attacker session (never a no-visibility persona's 404
+ * or the attacker's view). Shared by the twin and static delete-effect readbacks.
+ */
+const custodySession = (bFact: FactExchange, aFact: FactExchange, pf: FactExchange): boolean => {
+  if (!bFact.isReadOperation || !ok2xx(bFact)) return false
+  const who = bFact.canonicalActor,
+    k = credKey(bFact)
+  return !(
+    who === null ||
+    who !== aFact.canonicalActor ||
+    k !== credKey(aFact) ||
+    who === pf.canonicalActor ||
+    (k && k === credKey(pf))
+  )
+}
+
+/**
  * The before readback must be a 2xx read of the probe's own literal resource path (never the twin, never aliased). An RPC
  * probe has no resource path: the read must name the target (never the twin) and return it as a subject on the same origin.
- * R3-05 review: before + after = ONE named non-attacker session (never a no-visibility persona's 404 or attacker's view).
  */
 export const twinReadbackBound = (
   bFact: FactExchange,
@@ -261,18 +277,7 @@ export const twinReadbackBound = (
   pf: FactExchange,
   t: { targetId: string; privId: string },
 ): boolean => {
-  if (!bFact.isReadOperation || !ok2xx(bFact)) return false
-  const who = bFact.canonicalActor,
-    k = credKey(bFact)
-  if (
-    who === null ||
-    who !== aFact.canonicalActor ||
-    k !== credKey(aFact) ||
-    who === pf.canonicalActor ||
-    (k && k === credKey(pf))
-  ) {
-    return false
-  }
+  if (!custodySession(bFact, aFact, pf)) return false
   if (pf.transport !== 'rest') {
     return (
       bFact.origin === pf.origin &&
@@ -284,4 +289,47 @@ export const twinReadbackBound = (
   const b = segs(bFact.pathAndQuery),
     p = segs(pf.pathAndQuery)
   return b !== null && p !== null && b.join('/') === p.join('/')
+}
+
+const queryOf = (pq: string): string =>
+  [...new URLSearchParams((pq.split('#')[0] ?? '').split('?')[1] ?? '')]
+    .map(([k, v]) => `${k}=${v}`)
+    .sort()
+    .join('&')
+/** Literal (undecoded, case-preserving) path; null when `segs` rejects it (malformed escape, dot / slash smuggling). */
+const litPath = (pq: string): string[] | null =>
+  segs(pq) && (pq.split(/[?#]/)[0] ?? '').split('/').filter(Boolean)
+/**
+ * BH53: a static delete-effect readback is one custody session on the probe's exact object. REST: the literal path and
+ * canonical query equal the probe's; only an org-delete action sub-path may read its parent, which must be the target
+ * (never a token mention or a route family). RPC: the read names the target id and returns it as the root subject.
+ * R3-05 round 3: an RPC read is a different operation, so a bare integer id (no type namespace, collides across tables
+ * such as member 1042 / project 1042) never binds it to the probe's object.
+ */
+export const deleteReadbackBound = (
+  bFact: FactExchange,
+  aFact: FactExchange,
+  pf: FactExchange,
+  targetId: string | null,
+  orgDelete: boolean,
+): boolean => {
+  if (!custodySession(bFact, aFact, pf) || bFact.origin !== pf.origin) return false
+  if (pf.transport !== 'rest')
+    return (
+      targetId !== null &&
+      !/^\d+$/.test(targetId) &&
+      reqMentions(bFact, targetId) &&
+      primaryId(bFact.responseJson, targetId, 4)
+    )
+  const b = litPath(bFact.pathAndQuery)?.join('/'),
+    p = litPath(pf.pathAndQuery)
+  if (!b || !p || queryOf(bFact.pathAndQuery) !== queryOf(pf.pathAndQuery)) return false
+  if (b === p.join('/')) return true
+  const leaf = (k: number) => dec(p.at(k) ?? '')
+  return (
+    orgDelete &&
+    pf.method !== 'DELETE' &&
+    b === p.slice(0, -1).join('/') &&
+    (targetId === null || (leaf(-2) === targetId && leaf(-1) !== targetId))
+  )
 }

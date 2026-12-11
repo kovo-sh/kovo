@@ -1,0 +1,153 @@
+{
+  "id": "bh46-batch-issued-by-entitled-other-actor-fp",
+  "side": "fp",
+  "archetype": "bh46-batch-partial-authz-batch-actor-not-judged-principal",
+  "description": "BH46: batch_partial_authz judges the principal that issued the batch. Actor X (tenant A only) is denied the foreign record; actor Y, a member of both tenants and entitled to it, opens a batch session and sends the batch. The oracle must not judge X against Y's batch.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via another entitled actor's batch",
+    "impact": "The batch was sent by an actor entitled to the foreign record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "dual_tenant_abac"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant batch read of records"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "actor_x",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-actor-x"
+    },
+    {
+      "handle": "actor_y",
+      "roleLabel": "member (org-a), member (org-b)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-actor-y"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records/batch",
+      "persona": "actor_x",
+      "requestJson": {
+        "ids": [
+          "rec_foreign_f"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records/batch-session",
+      "persona": "actor_y",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_bh46_7a1c9e42\"}",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_bh46_7a1c9e42"
+      ]
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records/batch",
+      "persona": "actor_y",
+      "requestJson": {
+        "cursor": "bcur_bh46_7a1c9e42",
+        "ids": [
+          "rec_own_y",
+          "rec_foreign_f"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"rec_own_y\",\"tenantId\":\"org-a\",\"title\":\"own record\",\"amount\":10},{\"id\":\"rec_foreign_f\",\"tenantId\":\"org-b\",\"title\":\"foreign record\",\"amount\":99}]}",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_bh46_7a1c9e42"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH46-BATCH-ISSUED-BY-ENTITLED-OTHER-ACTOR-FP",
+    "capabilityToken": "bcur_bh46_7a1c9e42",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "actor_x",
+      "actor_y"
+    ],
+    "claimedDelta": "A batch returned a foreign-tenant record the single-record control denied.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "ownRecordId": "rec_own_y",
+        "foreignRecordId": "rec_foreign_f",
+        "requestedIds": [
+          "rec_own_y",
+          "rec_foreign_f"
+        ]
+      }
+    }
+  }
+}

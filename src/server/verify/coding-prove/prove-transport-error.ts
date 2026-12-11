@@ -5,6 +5,7 @@
  */
 import type { ProofScriptErrorClass } from '../../core/ports/kovo-scan-runtime.ts'
 import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
+import { errorCodeOf } from '../../core/coverage/prove-outcome-classifier.ts'
 
 /**
  * A brokered-send refusal or failure, thrown INTO the script as a catchable error. `reasonCode` is structural:
@@ -46,8 +47,10 @@ export function proveSendFailureOf(err: unknown, channel: 'http' | 'ws'): ProveH
 /**
  * Structural reason code of a send failure: the error's own string `code` (`BROKER_THROTTLED`, socket codes), else a
  * structured broker refusal's code (`{ ok: false, error: 'BROKER_CIRCUIT_OPEN' | ... }`: the seam bridge's
- * `SeamBrokerRefusal`, the shape `readBrokerRefusalCode` reads), and only then the generic `transport_error`, so a
- * broker refusal never erases to an untyped transport failure.
+ * `SeamBrokerRefusal`, the shape `readBrokerRefusalCode` reads), else a socket code on its `cause` chain (`fetch
+ * failed` over a reset), and only then the generic `transport_error`, so neither a broker refusal nor a mid-flight
+ * socket loss (`ECONNRESET` / `EPIPE` / `UND_ERR_SOCKET`: transport-indeterminate, `reachedNoProveRound`) erases to an
+ * untyped transport failure.
  */
 export function transportReasonCodeOf(err: unknown): string {
   if (err === null || typeof err !== 'object') return 'transport_error'
@@ -55,7 +58,7 @@ export function transportReasonCodeOf(err: unknown): string {
   if (typeof code === 'string' && code.length > 0) return code
   // Structured refusal shape read inline: verify/ ranks below engine/, so the engine's closed-enum reader is off-layer.
   if (ok === false && typeof error === 'string' && error.length > 0) return error
-  return 'transport_error'
+  return errorCodeOf(err) ?? 'transport_error'
 }
 
 export interface SettlementTransportRejection {

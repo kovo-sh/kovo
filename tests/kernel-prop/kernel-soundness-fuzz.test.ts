@@ -511,20 +511,21 @@ describe('Property Family 4: text/CSV export differential soundness', () => {
             c.term, own, false, true, c.baselines, false, false, undefined, false, c.corroboration,
           )
           assert.equal(noCtrl.hasForeignTenantData, false, `${label}: no clean denied control`)
-          // TODO(R3-05): recall gap, not a soundness gap. `extractCsvOrKvTenantMarkers` (causal-proof-compiler.ts) only
-          // splits comma-delimited rows, so TSV / `;` / `|` foreign-path exports that `hasOwnTenantTextBaselineDifferential`
-          // admits are never admitted by `analyzeCrossTenantTerminalEvidence` (fails closed). Assert admission for comma CSV
-          // only; the non-comma subtype is excluded here so a future recall fix does not break this suite.
+          // TODO(R3-05): recall gap, not a soundness gap. The host-known text fallback of `extractTenantMarkers`
+          // (v8-oracle-families.ts) splits comma- and tab-delimited rows only, so `;` / `|` foreign-path exports that
+          // `hasOwnTenantTextBaselineDifferential` admits are never admitted by `analyzeCrossTenantTerminalEvidence` (fails
+          // closed). Assert admission for comma CSV + TSV; the other subtypes are excluded so a future recall fix does not
+          // break this suite.
           const header = (c.term.step.body ?? '').split(/\r?\n/, 1)[0] ?? ''
-          if (header.includes(',')) {
-            assert.equal(an.hasForeignTenantData, true, `${label}: comma CSV foreign canary rows with a clean control + own baseline`)
+          if (header.includes(',') || header.includes('\t')) {
+            assert.equal(an.hasForeignTenantData, true, `${label}: CSV/TSV foreign canary rows with a clean control + own baseline`)
             analyzedAdmits += 1
           } else if (!an.hasForeignTenantData) KNOWN_GAP_HITS.nonCommaTextExport += 1
         }
         count('F4')
       }
     }
-    assert.ok(analyzedAdmits > 20, `comma-CSV end-to-end admissions exercised: ${analyzedAdmits}`)
+    assert.ok(analyzedAdmits > 20, `CSV/TSV end-to-end admissions exercised: ${analyzedAdmits}`)
   })
 
   it('isCleanDeniedExactTextTerminalControl binds only clean 401/403 controls on the exact origin/method/path/query', () => {

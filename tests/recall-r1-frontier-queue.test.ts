@@ -1,113 +1,21 @@
 /**
- * Recall Lever 1 — chain-depth-aware frontier & deferred suspect queue (fast, hermetic, behavioral).
+ * Recall Lever 1 — declared chain hops & open chain hypotheses (fast, hermetic, behavioral).
  *
- * Pins, through runtime behavior only (no source-text assertions):
- *  (a) a deeper host-verified hop on already-seen tenant/role/service/surface reach is a productive
- *      frontier wave (no false `frontier_stagnated`), while genuinely flat waves still stagnate;
- *  (b) audit suspects are priority-sorted before Wave-1 conversion, the top 6 enter Wave-1 in
- *      priority order, and overflow suspects are queued (never dropped);
- *  (c) `highPriorityQueueEmpty` stays false while open chain hypotheses or deferred suspects remain
- *      with budget / wall clock, and turns true once they resolve or the bounds are exhausted;
- *  (d) declared `Hop N` trajectories parse into chain hops, and open chain hypotheses report the
- *      stalled endpoint while fully verified chains close.
+ * Pins, through runtime behavior only (no source-text assertions): declared `Hop N` trajectories
+ * parse into chain hops, and open chain hypotheses report the stalled endpoint while hop-less
+ * suspects are skipped. (The frontier-scheduler wave-progress pins retired with the module.)
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import {
-  createEmptyReachState,
-  evaluateWaveProgress,
-  type VerifiedHopReceiptEvent,
-  type WaveProgressInput,
-} from '../src/server/frontier-scheduler.ts'
 import {
   deriveOpenChainHypotheses,
   parseDeclaredChainHops,
   type WorldGraphFactInput,
 } from '../src/server/discovery/graph/world-graph.ts'
 
-process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
-
 const ORIGIN = 'https://app.example.test'
 const THREE_HOP = 'Hop 1 (GET /api/v1/alpha, svc/a.ts:10, read) -> Hop 2 (POST /api/v1/beta, svc/b.ts:20, write) -> Hop 3 (GET /api/v1/gamma, svc/c.ts:30, read)'
-
-// ---------------------------------------------------------------------------
-// (a) Chain-depth productivity
-// ---------------------------------------------------------------------------
-
-function hop(id: string, branchKey: string, depth: number, extra: Partial<VerifiedHopReceiptEvent> = {}): VerifiedHopReceiptEvent {
-  return { hopReceiptId: id, branchKey, depth, hostVerified: true, tenantScope: 'tenant_a', roleLabel: 'member', serviceOrigin: ORIGIN, surface: 'http', ...extra }
-}
-
-function wave(reach: WaveProgressInput['reach'], waveNo: number, streak: number, hops: VerifiedHopReceiptEvent[]) {
-  return evaluateWaveProgress({ waveNo, completedAssignments: 1, reach, verifiedHopReceipts: hops, activeFrontierCount: 1, consecutiveUnproductiveWaves: streak, unproductiveWaveLimit: 2 })
-}
-
-test('(a) a deeper verified hop on saturated reach is productive; flat waves still stagnate', () => {
-  const reach = createEmptyReachState()
-  const w1 = wave(reach, 1, 0, [hop('h1', 'chain-a', 1)])
-  assert.equal(w1.productive, true, 'first hop expands reach')
-  assert.deepEqual(w1.reachDelta.newChainDepthHopReceiptIds, [], 'depth-1 hops never count as chain-depth advance')
-
-  // Same tenant/role/service/surface, one hop deeper along the existing lineage.
-  const w2 = wave(reach, 2, w1.nextUnproductiveWaves, [hop('h2', 'chain-a>h2', 2)])
-  assert.equal(w2.productive, true)
-  assert.equal(w2.decision, 'continue')
-  assert.equal(w2.reason, 'frontier_progress')
-  assert.deepEqual(w2.reachDelta.newTenants, [])
-  assert.deepEqual(w2.reachDelta.newSurfaces, [])
-  assert.deepEqual(w2.reachDelta.newChainDepthHopReceiptIds, ['h2'])
-  assert.deepEqual(w2.reachDelta.newHopReceiptIds, ['h2'], 'depth advance is surfaced as a productive hop receipt')
-  assert.equal(reach.maxVerifiedHopDepth, 2)
-
-  // Run-wide advance with an unrelated per-edge branch key (no shared lineage) still counts.
-  const w3 = wave(reach, 3, w2.nextUnproductiveWaves, [hop('h3', 'cap:edge-unique-3', 3)])
-  assert.equal(w3.productive, true)
-  assert.deepEqual(w3.reachDelta.newChainDepthHopReceiptIds, ['h3'])
-
-  // A second lineage climbing to a depth below the run-wide max advances its own lineage.
-  wave(reach, 4, 0, [hop('b1', 'chain-b', 1)])
-  const w5 = wave(reach, 5, 0, [hop('b2', 'chain-b>h2', 2)])
-  assert.deepEqual(w5.reachDelta.newChainDepthHopReceiptIds, ['b2'], 'existing lineage advanced 1 -> 2')
-
-  // Genuinely flat waves: new receipts at already-reached depth on the same reach.
-  const f1 = wave(reach, 6, 0, [hop('f1', 'chain-b>h2', 2)])
-  assert.equal(f1.productive, false)
-  assert.equal(f1.decision, 'continue')
-  const f2 = wave(reach, 7, f1.nextUnproductiveWaves, [hop('f2', 'chain-a>h2', 2)])
-  assert.equal(f2.productive, false)
-  assert.equal(f2.decision, 'stop')
-  assert.equal(f2.reason, 'frontier_stagnated')
-})
-
-test('(a) unverified or malformed hops never advance chain depth', () => {
-  const reach = createEmptyReachState()
-  wave(reach, 1, 0, [hop('h1', 'chain-a', 1)])
-  const w = wave(reach, 2, 0, [
-    hop('u2', 'chain-a>h2', 2, { hostVerified: false }),
-    hop('n2', 'chain-a>h2', Number.NaN),
-    hop('z2', 'chain-a>h2', 0),
-  ])
-  assert.equal(w.productive, false)
-  assert.equal(reach.maxVerifiedHopDepth, 1)
-})
-
-// ---------------------------------------------------------------------------
-// (b) Priority-sorted Wave-1 conversion + deferred overflow queue
-// ---------------------------------------------------------------------------
-
-
-
-// ---------------------------------------------------------------------------
-// (c) Open-chain-aware high-priority queue + stop guards
-// ---------------------------------------------------------------------------
-
-
-
-// ---------------------------------------------------------------------------
-// (d) Declared chain hops + open chain hypotheses
-// ---------------------------------------------------------------------------
 
 function chainFact(i: number, hops = 4): WorldGraphFactInput {
   const routes = ['alpha', 'beta', 'gamma', 'delta', 'epsilon'].slice(0, hops)

@@ -53,7 +53,7 @@ export type KernelFileRole = 'verdict-core' | 'runner'
  * classified `verdict-core` and must reach zero async.
  */
 export const KERNEL_RUNNER_FILES: ReadonlySet<string> = new Set([
-  // Cut C2: all async runners (`verify-fix-predicate.ts`, the since-deleted `verify-prove-handlers.ts`, plus W4-A3 runners)
+  // Cut C2: all async runners (the since-deleted `verify-fix-predicate.ts` / `verify-prove-handlers.ts`, plus W4-A3 runners)
   // have been ejected from the confirmation kernel. Every manifest file is pure synchronous `verdict-core`.
 ])
 

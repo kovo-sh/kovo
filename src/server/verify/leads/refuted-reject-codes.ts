@@ -72,6 +72,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   burst_delta_not_unit_multiple: true,
   burst_delta_outside_admitted_range: true,
   burst_insufficient_successes: true,
+  cache_hit_not_observed: true,
   canary_absent_from_probe_data: true,
   canary_echo: true,
   canary_entropy_insufficient: true,

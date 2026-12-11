@@ -337,7 +337,7 @@ export interface FindingsViewCounts {
   suppressed: number
   excluded: number
   pending: number
-  /** Tier-2 policy-judge findings held for operator review (never runtime-confirmed). */
+  /** Findings held for operator review (never runtime-confirmed). */
   needsReview: number
   inconclusive: number
   dismissed: number

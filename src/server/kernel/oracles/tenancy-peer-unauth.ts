@@ -13,7 +13,8 @@ import {
 } from '../support/bounded-json-walk.ts'
 import { intraTenantRoleRank } from './intra-tenant-rbac-helpers.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from './tenancy-canary.ts'
-import { innermostCanaryObjectId, responseLeaf } from './tenancy-context-swap.ts'
+import { requestPlaneParityGap } from '../support/signed-url-exchange.ts'
+import { hasQueryConflict, innermostCanaryObjectId, responseLeaf } from './tenancy-context-swap.ts'
 import {
   isBetweenSeq,
   rawResponseContainsCanary,
@@ -31,7 +32,34 @@ import {
 } from './tenancy-visibility.ts'
 
 type Ex = TenancyCanaryExchange
-const parentTemplate = (pf: FactExchange): string => pf.pathTemplate.replace(/\/[^/]+\/?$/, '')
+/** Concrete object path (query / fragment and trailing slashes dropped) and its own concrete parent collection. */
+const objPath = (x: FactExchange): string =>
+  (x.pathAndQuery.split(/[?#]/, 1)[0] ?? '').replace(/\/+$/, '')
+const concreteParent = (x: FactExchange): string => objPath(x).replace(/\/[^/]+$/, '')
+const rawHdr = (ex: Ex, name: string): string =>
+  Object.entries(ex.requestHeaders ?? {})
+    .filter(([k]) => k.trim().toLowerCase() === name)
+    .map(([, v]) => String(v).trim().toLowerCase())
+    .join(',')
+/**
+ * BH49 request-plane binding of two same-principal reads (afterRead vs before-read, peer baseline vs probe): same origin,
+ * Host and negotiated representation (R3-05: a vendor-versioned Accept re-routes the read; an Accept-Language locale with
+ * no translation 404s), no duplicate / conflicting query key, and
+ * BH39 `requestPlaneParityGap` over the RAW wire headers (the fact graph keeps one value per lower-cased name, so a
+ * case-variant duplicate could hide a swapped tenant selector).
+ */
+export function sameRequestPlane(a: Ex, af: FactExchange, b: Ex, bf: FactExchange): boolean {
+  return (
+    normStr(af.origin) === normStr(bf.origin) &&
+    ['host', 'accept', 'accept-language'].every(h => rawHdr(a, h) === rawHdr(b, h)) &&
+    !hasQueryConflict(a) &&
+    !hasQueryConflict(b) &&
+    !requestPlaneParityGap(
+      { ...af, requestHeaders: a.requestHeaders ?? {} },
+      { ...bf, requestHeaders: b.requestHeaders ?? {} },
+    )
+  )
+}
 const factOf = (graph: EvidenceFactGraph, ex: Ex): FactExchange | undefined =>
   graph.exchangesById.get(oracleFactId(ex))
 /** Truly credential-free anonymous exchange: anon labels, no auth-shaped header, no broker credential fingerprint. */
@@ -194,8 +222,9 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
     if ([victimCanary, w.victimId].some(t => rawResponseContainsCanary(ex, t)))
       return 'shared_tenant_resource'
   }
-  // The peer's own unfiltered parent-collection read, between the victim anchor and the probe, must exist (and,
-  // per the scan above, omit the object): an org-wide collection would list it.
+  // The peer's own unfiltered read of the probe's concrete parent collection, between the victim anchor and the probe,
+  // must exist (and, per the scan above, omit the object): an org-wide collection would list it. BH49: a template-equal
+  // sibling parent (numeric / UUID ids collapse to `:id`) trivially omits the object and never stands in for it.
   const b = w.input.attackerBaselineExchange,
     bf = b ? factOf(w.graph, b) : undefined
   if (!b || !bf || !isAttacker(b) || !isBetweenSeq(b, w.anchor, w.input.probeExchange))
@@ -209,7 +238,8 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
     return 'missing_attacker_baseline_control'
   }
   if (
-    bf.pathTemplate !== parentTemplate(w.probeFact) ||
+    objPath(bf) !== concreteParent(w.probeFact) ||
+    !sameRequestPlane(b, bf, w.input.probeExchange, w.probeFact) ||
     !w.isCanonical(b, bf, [w.victimId, victimCanary])
   ) {
     return 'missing_attacker_baseline_control'
@@ -306,9 +336,7 @@ export function assessUnauthPrivateWitness(
     witness: string | null = null,
     tenantWitness: string | null = null,
     objectMutated = false
-  const objPath = (x: FactExchange): string =>
-    (x.pathAndQuery.split(/[?#]/, 1)[0] ?? '').replace(/\/+$/, '')
-  const parent = objPath(probeFact).replace(/\/[^/]+$/, '')
+  const parent = concreteParent(probeFact)
   for (const ex of pool) {
     const f = factOf(graph, ex),
       tenant = normStr(ex.actorTenant)
