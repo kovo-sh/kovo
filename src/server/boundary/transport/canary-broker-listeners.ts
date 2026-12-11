@@ -360,7 +360,6 @@ export abstract class CanaryBrokerListenerBase {
       metadataBaseUrl,
       credentialsUrl,
     }
-    this.imdsTargets.set(minted.runId, target)
     return target
   }
 

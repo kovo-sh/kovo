@@ -45,7 +45,7 @@ export const SDK_MINT_SPECS = Object.freeze({
     '{ base, true/falseArm }',
   ),
   booleanOperands: sdkMint('record', false, ['format'], '{ a, bEqual, bUnequal }', OPERAND_FMT),
-  oobCanary: sdkMint('handle', true, ['carrier'], 'Out-of-band callback URL / inert token.'),
+  oobCanary: sdkMint('handle', true, ['carrier'], "OOB URL; carrier: 'json' | 'imds' | 'inert'."),
   fsSentinel: sdkMint('record', true, ['webRoot'], '{ path, dir, nonce } outside the served root.'),
   fsSnapshot: sdkMint('record', true, [], '{ seq, entries } of the fsSentinel drop dir.'),
   corsCanaryOrigin: sdkMint('handle', true, [], 'Unregistered canary `Origin`.'),
@@ -377,7 +377,7 @@ await kovo.get(a.id, '/fixture-b/render', { query: { q: m.expr }, role: 'probe' 
     note:
       "Required: an independent bare kovo.mint('oobCanary', { carrier: 'inert' }) in its OWN role:'control' exchange " +
       "on the probe's route + slot. Create -> trigger flows run the SAME create -> id -> trigger (role:'afterRead') " +
-      'sequence per arm, control arm first; the trigger never resends the canary.',
+      "sequence per arm, control arm first; never resend the canary. Blind fetch, no echo: carrier: 'imds'.",
     modes: [
       {
         spec: 'oob_custody ssrf | oobCanary | probe ? afterRead',

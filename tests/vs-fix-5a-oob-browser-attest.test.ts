@@ -60,6 +60,8 @@ function scriptedBroker(hitAtMs: Readonly<Record<string, number>>, t0: number): 
     carrierRoleOf: () => 'live',
     issueReadbackToken: () => ({ token: 'unused', httpUrl: 'http://127.0.0.1/r/unused' }),
     issueInertToken: () => ({ token: 'unused', url: 'https://unused.invalid/' }),
+    imdsBaseUrl: () => null,
+    issueImdsCarrierSentinel: () => null,
   }
 }
 
