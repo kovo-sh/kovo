@@ -1,0 +1,64 @@
+/** Pure protocol-decoded readback views shared by the `protocol-state` oracles (sync, zero-I/O, fail-closed). */
+import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
+import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
+import * as H from './protocol-state-helpers.ts'
+import { decodeOp as decodeArm } from './protocol-state-mass-premise.ts'
+
+/** Readback arm + wire headers / raw body for the host codec (tRPC, GraphQL, Flight). */
+export interface ProtocolReadArm extends H.ProtocolExchange {
+  readonly requestHeaders?: Readonly<Record<string, string>>
+  readonly responseHeaders?: Readonly<Record<string, string>>
+  readonly responseBody?: string
+}
+export type ReadArm = ProtocolReadArm | null | undefined
+
+/** Same-operation identity + decoded data payload. */
+export interface ReadView {
+  readonly key: string
+  readonly payload: unknown
+}
+
+/** Read view: REST GET (query dropped; JSON or Flight row) or non-batch tRPC / GraphQL `query` `dataPayload`. */
+function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
+  const d = decodeArm(ex)
+  if (!d.isReadOperation || d.isBatch) return null
+  if (d.transport === 'rest') {
+    if (!H.isGet(t)) return null
+    const flight =
+      ex.responseJson === undefined
+        ? extractNextActionFlightData(ex.responseHeaders, ex.responseBody, t.origin)
+        : undefined
+    return { key: `rest\u0001${t.origin}\u0001${t.path}`, payload: ex.responseJson ?? flight }
+  }
+  if (d.transport !== 'graphql' && d.transport !== 'trpc') return null
+  const res = decodeProtocolResponse(d, {
+    status: ex.status ?? 0,
+    headers: ex.responseHeaders ?? {},
+    ...(ex.responseBody !== undefined ? { body: ex.responseBody } : {}),
+    ...(ex.responseJson !== undefined ? { json: ex.responseJson } : {}),
+  })
+  const key = `${d.transport}\u0001${t.origin}\u0001${d.operationKey}\u0001${H.canonicalJson(d.args)}`
+  return { key, payload: res.outcome === 'ok' ? res.dataPayload : undefined }
+}
+
+/** Same-operation, same-origin readback group views (`null` otherwise). */
+export function readGroup(
+  arms: readonly ProtocolReadArm[],
+  targets: readonly H.Target[],
+  origin: string,
+): ReadView[] | null {
+  const views = arms.map((a, i) =>
+    targets[i]!.origin === origin ? readView(a, targets[i]!) : null,
+  )
+  if (views.some(v => !v || v.key !== views[0]!.key)) return null
+  return views as ReadView[]
+}
+
+/**
+ * The decoded data payload one readback arm exposes to the oracles (the coordinate space every read path param is
+ * resolved in: REST JSON body, GraphQL `data`, tRPC `result.data`); `undefined` when it is not a decodable read.
+ */
+export function readbackPayloadOf(ex: ReadArm): unknown {
+  const t = H.targetOf(ex)
+  return ex && t ? readView(ex, t)?.payload : undefined
+}

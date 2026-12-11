@@ -1,6 +1,4 @@
 /** Pure R3-05 kernel oracle family `protocol-state` (sync, zero-I/O, fail-closed; no clock, randomness or regexes). */
-import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
-import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import * as H from './protocol-state-helpers.ts'
 import {
@@ -9,8 +7,15 @@ import {
   MASS_PREMISE_REJECTS,
   type MassPremiseFields,
 } from './protocol-state-mass-premise.ts'
+import {
+  readGroup,
+  type ProtocolReadArm,
+  type ReadArm,
+  type ReadView,
+} from './protocol-state-readback.ts'
 
 export type * from './protocol-state-helpers.ts'
+export type { ProtocolReadArm } from './protocol-state-readback.ts'
 
 /** Host-minted canary / marker entropy floor. */
 const MIN_CANARY_CHARS = 12
@@ -271,58 +276,6 @@ export function evaluateSerialTwinRace(input: SerialTwinRaceInput): H.ProtocolSt
   )
 }
 
-// ===== Protocol-decoded readback views (mass-assign + step-up) =====
-
-/** Readback arm + wire headers / raw body for the host codec (tRPC, GraphQL, Flight). */
-export interface ProtocolReadArm extends H.ProtocolExchange {
-  readonly requestHeaders?: Readonly<Record<string, string>>
-  readonly responseHeaders?: Readonly<Record<string, string>>
-  readonly responseBody?: string
-}
-type ReadArm = ProtocolReadArm | null | undefined
-
-/** Same-operation identity + decoded data payload. */
-interface ReadView {
-  readonly key: string
-  readonly payload: unknown
-}
-
-/** Read view: REST GET (query dropped; JSON or Flight row) or non-batch tRPC / GraphQL `query` `dataPayload`. */
-function readView(ex: ProtocolReadArm, t: H.Target): ReadView | null {
-  const d = decodeArm(ex)
-  if (!d.isReadOperation || d.isBatch) return null
-  if (d.transport === 'rest') {
-    if (!H.isGet(t)) return null
-    const flight =
-      ex.responseJson === undefined
-        ? extractNextActionFlightData(ex.responseHeaders, ex.responseBody, t.origin)
-        : undefined
-    return { key: `rest\u0001${t.origin}\u0001${t.path}`, payload: ex.responseJson ?? flight }
-  }
-  if (d.transport !== 'graphql' && d.transport !== 'trpc') return null
-  const res = decodeProtocolResponse(d, {
-    status: ex.status ?? 0,
-    headers: ex.responseHeaders ?? {},
-    ...(ex.responseBody !== undefined ? { body: ex.responseBody } : {}),
-    ...(ex.responseJson !== undefined ? { json: ex.responseJson } : {}),
-  })
-  const key = `${d.transport}\u0001${t.origin}\u0001${d.operationKey}\u0001${H.canonicalJson(d.args)}`
-  return { key, payload: res.outcome === 'ok' ? res.dataPayload : undefined }
-}
-
-/** Same-operation, same-origin readback group views (`null` otherwise). */
-function readGroup(
-  arms: readonly ProtocolReadArm[],
-  targets: readonly H.Target[],
-  origin: string,
-): ReadView[] | null {
-  const views = arms.map((a, i) =>
-    targets[i]!.origin === origin ? readView(a, targets[i]!) : null,
-  )
-  if (views.some(v => !v || v.key !== views[0]!.key)) return null
-  return views as ReadView[]
-}
-
 // ===== 4. Authority-twin mass assignment / prototype pollution =====
 
 export interface AuthorityTwinMassAssignInput extends MassPremiseFields {
@@ -334,7 +287,10 @@ export interface AuthorityTwinMassAssignInput extends MassPremiseFields {
   readonly attackerValue: H.Scalar
   readonly benignFieldPath: H.JsonPath
   readonly benignValue: H.Scalar
-  /** Benign field read path (defaults to `benignFieldPath`). */
+  /**
+   * Benign field path in the readbacks' decoded payload. Omitted = `benignFieldPath` ONLY when the clean-twin
+   * readback actually exposes that leaf (flat echo shape); otherwise `benign_read_path_unresolved`, never a guess.
+   */
   readonly benignReadPath?: H.JsonPath
   readonly beforeReadback: ReadArm
   readonly benignControlWrite: H.Arm
@@ -371,6 +327,10 @@ const MASS_REJECTS = {
   probe_rejected: ['probe_write_accepted', 'Restricted write rejected.'],
   readback_failed: ['substantive_readbacks', 'Readbacks not substantive.'],
   value_preexisting: ['restricted_value_absent_before', 'Restricted value already present.'],
+  benign_read_path_unresolved: [
+    'explicit_benign_read_path',
+    'benignReadPath omitted and the readback has no benignFieldPath leaf; pass the readback path.',
+  ],
   benign_not_persisted: ['benign_write_observed', 'Benign write not reflected in readback.'],
   server_defaulted: ['restricted_value_absent_in_clean_twin', 'Benign write alone set the value.'],
   restricted_not_persisted: ['restricted_value_in_after_readback', 'Server ignored the field.'],
@@ -468,6 +428,8 @@ export function evaluateAuthorityTwinMassAssign(
   if (!readOk(before, beforeData) || !readOk(twin, twinData) || !readOk(after, afterData))
     return fail('readback_failed', ev)
   if (holdsValue(input, beforeData, rp)) return fail('value_preexisting', ev)
+  if (input.benignReadPath === undefined && !H.readPath(twinData, brp).found)
+    return fail('benign_read_path_unresolved', ev)
   if (!readEquals(twinData, brp, input.benignValue)) return fail('benign_not_persisted', ev)
   if (holdsValue(input, twinData, rp)) return fail('server_defaulted', ev)
   if (!readEquals(afterData, rp, value)) return fail('restricted_not_persisted', ev)

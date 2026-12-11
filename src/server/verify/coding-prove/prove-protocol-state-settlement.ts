@@ -43,6 +43,7 @@ import { rejectedSettlement, relayCustodyOutcome } from './prove-terminal-eviden
 import { parseProveJsonPath, type OracleModeSpec } from './oracle-spec-registry.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { firstRoleArm } from './prove-preflight-linter.ts'
+import { resolveBenignReadPath } from './prove-mass-assign-read-path.ts'
 
 type SubOracle = ProtocolStateOracleRequest['oracle']
 type JsonPath = readonly string[]
@@ -478,7 +479,7 @@ function shapeSerialTwinRace(core: ProveHostCore, state: RoundState): ShapeOutco
 }
 
 /** Mass assignment / prototype pollution authority twin with a host-recorded `capability_unlock` premise. */
-function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest {
+function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest | ShapeGap {
   const arms = [contractOf('authority_twin_mass_assign')]
   const first = (role: string) => firstRoleArm(state.exchanges, arms, role)
   const arm = (ex: RecordedRoundExchange | undefined) => (ex ? protocolArmOf(core, ex) : null)
@@ -496,6 +497,16 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
       : 'mass_assignment'
   const restrictedWritePath = pathArg(state, 'restrictedWritePath')
   const benignFieldPath = pathArg(state, 'benignFieldPath')
+  const benignValue = scalarAt(benign && requestJsonOf(benign), benignFieldPath)
+  const read = resolveBenignReadPath({
+    explicit:
+      paramsOf(state)['benignReadPath'] === undefined ? null : pathArg(state, 'benignReadPath'),
+    benignFieldPath,
+    benignValue,
+    twinReadback: arm(twinRead),
+  })
+  if ('gap' in read)
+    return { gap: read.gap, reasonCode: 'protocol_state_benign_read_path_unresolved' }
   const writer = probe ? personaInfoOf(core, probe.actorPersona) : null
   const premise: RestrictedFieldPremise | null =
     vulnClass === 'mass_assignment' && probe && denied && granted
@@ -518,10 +529,8 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
         restrictedReadPath: pathArg(state, 'restrictedReadPath'),
         attackerValue: scalarAt(probe && requestJsonOf(probe), restrictedWritePath) ?? '',
         benignFieldPath,
-        benignValue: scalarAt(benign && requestJsonOf(benign), benignFieldPath) ?? '',
-        ...(paramsOf(state)['benignReadPath'] !== undefined
-          ? { benignReadPath: pathArg(state, 'benignReadPath') }
-          : {}),
+        benignValue: benignValue ?? '',
+        benignReadPath: read.path,
         beforeReadback: arm(before),
         benignControlWrite: arm(benign),
         cleanTwinReadback: arm(twinRead),

@@ -552,6 +552,11 @@ await kovo.get(a.id, '/fixture-a/wallet', { role: 'afterRead' })`,
           p('restrictedWritePath', 'json_path', 'Privileged field the probe writes.'),
           p('restrictedReadPath', 'json_path', 'Where the readbacks expose that field.'),
           p('benignFieldPath', 'json_path', 'Benign field the benign control writes.'),
+          p(
+            'benignReadPath',
+            'json_path',
+            'Where the readbacks expose that benign field (decoded payload; differs from a wrapped write body).',
+          ),
         ],
         ex: `await kovo.get(a.id, '/fixture-a/me', { role: 'beforeRead' })
 await kovo.patch(a.id, '/fixture-a/me', { json: { bio: kovo.mint('mutationCanary') }, role: 'benignControl' })

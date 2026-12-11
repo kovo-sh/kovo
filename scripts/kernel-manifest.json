@@ -53,6 +53,7 @@
     "src/server/kernel/oracles/oob-custody.ts",
     "src/server/kernel/oracles/protocol-state-helpers.ts",
     "src/server/kernel/oracles/protocol-state-mass-premise.ts",
+    "src/server/kernel/oracles/protocol-state-readback.ts",
     "src/server/kernel/oracles/protocol-state.ts",
     "src/server/kernel/oracles/query-differential.ts",
     "src/server/kernel/oracles/rotated-artifact-replay.ts",
@@ -944,6 +945,16 @@
       "matchedExports": [
         "assessMassPremise"
       ],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/protocol-state-readback.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
       ]

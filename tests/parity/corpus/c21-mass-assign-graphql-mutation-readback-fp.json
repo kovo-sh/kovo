@@ -6,6 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-readback.ts",
       "src/server/kernel/oracles/protocol-state-helpers.ts"
     ],
     "classes": [
