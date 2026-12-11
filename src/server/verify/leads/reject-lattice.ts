@@ -178,6 +178,12 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   // is missing evidence the host re-supplies, like `missing_valid_control`, never a refutation (a retest stays
   // inconclusive). The decoded contradiction `anti_abuse_operation_unbound` is in the refuted table.
   anti_abuse_operation_unobserved: F,
+  // C-BIND-2: an undecoded control / arm operation (codec sentinel, repeated JSON key) is missing evidence, never a
+  // refutation (query_differential unprefixed; protocol-state oracles prefix their id at runtime).
+  operation_unobserved: F,
+  jwt_oauth_bypass_operation_unobserved: F,
+  csrf_bypass_operation_unobserved: F,
+  step_up_bypass_operation_unobserved: F,
   // C23 W0: malformed / mis-shaped conservation or temporal-revocation evidence (never a lead).
   missing_input: I,
   invalid_leaf_path: I,

@@ -184,6 +184,16 @@ export function evidenceBindingRejectSuffix(b: UnboundEvidence): EvidenceBinding
   }
 }
 
+/** {@link evidenceBindingRejectSuffix} of an operation-only binding (`null` when bound); any other suffix is missing. */
+export function operationBindingSuffix(
+  b: EvidenceBinding,
+): 'operation_unbound' | 'operation_unobserved' | null {
+  if (b.bound) return null
+  return evidenceBindingRejectSuffix(b) === 'operation_unbound'
+    ? 'operation_unbound'
+    : 'operation_unobserved'
+}
+
 /** Host-recorded request fields under the fact-graph / oracle exchange naming (absent headers or body = none sent). */
 export interface RecordedRequest {
   readonly origin: string

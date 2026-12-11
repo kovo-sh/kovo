@@ -137,7 +137,7 @@
       "id": "csrf-control-ambiguous-document-reordered-fp",
       "side": "fp",
       "oracle": "csrf_bypass",
-      "expectedRejectedBy": "csrf_bypass_target_mismatch",
+      "expectedRejectedBy": "csrf_bypass_operation_unobserved",
       "input": {
         "canary": "kovo-csrf-canary-4b8e1d7a92",
         "validCsrfControl": {
@@ -370,7 +370,7 @@
       "id": "jwt-control-ambiguous-document-reordered-fp",
       "side": "fp",
       "oracle": "jwt_oauth_bypass",
-      "expectedRejectedBy": "jwt_oauth_bypass_target_mismatch",
+      "expectedRejectedBy": "jwt_oauth_bypass_operation_unobserved",
       "input": {
         "tamperKind": "alg_none",
         "validBaseline": {

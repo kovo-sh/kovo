@@ -329,6 +329,7 @@
   ],
   "intra_tenant_rbac_bfla/missing_anon_denied_control": [
     "v10-intra-tenant-rbac-graphql-create-marker-swap-anon-validation-400-fp",
+    "v10-intra-tenant-rbac-cbind2-anon-control-repeated-operation-key-fp",
     "v10-intra-tenant-rbac-graphql-create-marker-swap-marker-reuse-fp"
   ],
   "intra_tenant_rbac_bfla/missing_principal_role": [
@@ -465,6 +466,7 @@
     "c13-fp-oob-xss-raw-reflection-no-binding",
     "c13-fp-oob-xss-stored-no-separation",
     "c13-fp-protocol-bh51-control-operation-unbound",
+    "c13-fp-protocol-cbind2-control-operation-unobserved",
     "c13-fp-protocol-csrf-unauth-route",
     "c13-fp-protocol-mass-assign-value-preexisting",
     "c13-fp-protocol-r305-bh51-opaque-operation-sentinel",
@@ -626,6 +628,7 @@
     "c10-fp-abuse-oob-review-bypass",
     "c10-fp-abuse-oob-tarpit-backoff",
     "c13-fp-compute-query-c51-unicode-clock-drift",
+    "c13-fp-compute-query-cbind2-arm-operation-unbound",
     "c13-fp-compute-query-noisy-timestamp-diff",
     "c13-fp-compute-query-r305-c51-review-arm-constant-noise",
     "c13-fp-compute-query-r305-c51-review-same-request-repeats",
@@ -813,6 +816,9 @@
   ],
   "tenancy_canary/missing_same_object_anon_control": [
     "v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp"
+  ],
+  "tenancy_canary/missing_same_operation_denied_control": [
+    "v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp"
   ],
   "tenancy_canary/probe_not_ok_or_empty_data": [
     "v10-tenancy-canary-denied-graphql-error-fp"
