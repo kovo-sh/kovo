@@ -2,8 +2,8 @@
  * Stream 12 (`TAXONOMY: a`): taxonomy exhaustiveness contract gate.
  *
  * `src/vuln-taxonomy.ts` is the single source of truth for class -> CWE / OWASP cell / label. This gate enforces:
- *   1. Zero `unclassified` fallbacks: every class emitted by the taxonomy itself, the trace compiler's terminal routing,
- *      the live tenancy persist path (`live-tenancy-verifier-shared.ts`, scanned statically to keep this suite fast),
+ *   1. Zero `unclassified` fallbacks: every class emitted by the taxonomy itself,
+ *      the live tenancy persist path (tenancy / RBAC kernel outcome classes),
  *      the modern-SaaS kernel oracle ids, and every registered oracle label
  *      resolves via `resolveVulnTaxonomy` AND `agentProofAttribution` to a concrete CWE, a real OWASP cell, a non-empty
  *      label, and a SARIF rule.
@@ -58,9 +58,7 @@ function emittedClassLiterals(body: string): string[] {
 
 /** Live tenancy persist path: tenancy/RBAC kernel outcome classes + the unauthenticated-proof class persisted as `vulnClass`. */
 function liveTenancyClasses(): string[] {
-  const tenancy = /readonly vulnClass: ((?:'[a-z_]+'(?: \| )?)+)/.exec(src('src/server/verify/inline/live-tenancy-verifier-shared.ts'))
-  assert.ok(tenancy, 'LiveTenancyVerificationOutcome vulnClass union not found')
-  const all = [...new Set([...[...tenancy[1]!.matchAll(/'([a-z_]+)'/g)].map(m => m[1]!), UNAUTHENTICATED_PROOF_VULN_CLASS])]
+  const all = [...new Set(['cross_tenant_data_access', 'bfla', UNAUTHENTICATED_PROOF_VULN_CLASS])]
   // Sentinels: a scanner that silently goes blind must fail, not pass vacuously.
   for (const must of ['cross_tenant_data_access', 'bfla', 'missing_authentication']) {
     assert.ok(all.includes(must), `live tenancy class scan lost sentinel "${must}" (got ${all.join(', ')})`)

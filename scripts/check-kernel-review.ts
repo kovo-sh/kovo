@@ -107,7 +107,7 @@ import {
 } from './gen-kernel-manifest.ts'
 
 /**
- * @deprecated Historical R3-05 snapshot of the original kernel set (verify/floor, verify/rpc, verify/script since deleted), kept ONLY as a frozen
+ * @deprecated Historical R3-05 snapshot of the original kernel set (verify/floor, verify/rpc, verify/script, verify-prove-handlers since deleted), kept ONLY as a frozen
  * export for legacy assertions. It is NEVER consulted for membership: `scripts/kernel-manifest.json`
  * is the single fail-closed source (W0-B).
  */
@@ -125,7 +125,6 @@ export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = Object.free
   'src/server/v8-oracle-families.ts',
   'src/server/v8-oracle-hydrate.ts',
   'src/server/verify-claims.ts',
-  'src/server/verify-prove-handlers.ts',
 ])
 
 export interface KernelManifestInfo {

@@ -1,5 +1,5 @@
 /**
- * Role-premise projection parity: the live RBAC verifier's host premises (`buildHostRolePremisesFromPolicy`) and the
+ * Role-premise projection parity: the host-tenancy helpers' host premises (`buildHostRolePremisesFromPolicy`) and the
  * structural coverage index (`buildPolicyOperationIndex`) read ONE projection (`role-premise-projection.ts`), so
  * `op_guarded` is claimed only where the kernel can bind a premise. A restricted operation the projection cannot bind
  * (weak role-less permission guard, non-privileged role premise, a privileged role absent from the guard evidence)
@@ -7,8 +7,8 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { RecordedRequestExchange } from '../src/server/verify/compiler/trace-proof-compiler-types.ts'
-import { buildHostRolePremisesFromPolicy as verifierProjection } from '../src/server/verify/inline/live-tenancy-verifier.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
+import { buildHostRolePremisesFromPolicy as verifierProjection } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   buildPolicyOperationIndex,
   classifyExchangePremiseCoverage,
@@ -63,7 +63,7 @@ const exchange = (id: string, method: string, pathAndQuery: string): RecordedReq
   timestampMs: 1,
 })
 
-test('parity: the verifier re-exports the ONE projection and the index guarded set is exactly its bindable keys', () => {
+test('parity: the host-tenancy helpers re-export the ONE projection and the index guarded set is exactly its bindable keys', () => {
   assert.equal(verifierProjection, buildHostRolePremisesFromPolicy)
   const hostKeys = [...new Set(verifierProjection(MODEL.rolePremises).map(p => p.operationKey))]
   assert.deepEqual(hostKeys, ['DELETE /api/widgets/:id'])

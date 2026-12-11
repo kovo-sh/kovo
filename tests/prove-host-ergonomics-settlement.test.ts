@@ -40,7 +40,7 @@ import {
   TENANCY_ANCHOR_DIAG_COUNTERS,
   tenancyAnchorFactsNote,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
-import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
+import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'

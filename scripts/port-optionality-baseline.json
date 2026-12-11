@@ -35,12 +35,6 @@
     "src/server/orchestration/assignments/oob-drain.ts:FinalizeHost.spawn",
     "src/server/orchestration/planner/exec-recon-planner-state.ts:ExecReconPlannerHost.runMaxDurationMs",
     "src/server/orchestration/planner/exec-recon-planner-state.ts:ExecReconPlannerHost.spawnRunTask",
-    "src/server/orchestration/run-actor-types.ts:Tier3ApprovalCoordinatorHost.registerTimer",
-    "src/server/verify/compiler/trace-witness-factory-seed.ts:WitnessEntityFactoryPort.learnFromExchanges",
-    "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.attestOobCustodyBoundary",
-    "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.exchangeCleanSession",
-    "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.exchangeViewFromTranscript",
-    "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.oobEligiblePersonas",
-    "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.seededPersonaMetadata"
+    "src/server/orchestration/run-actor-types.ts:Tier3ApprovalCoordinatorHost.registerTimer"
   ]
 }

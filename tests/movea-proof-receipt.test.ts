@@ -1,5 +1,5 @@
 /**
- * Move A Part 3a (`WS-5` + `verify-prove-handlers.ts`) — Comprehensive Proof-Receipt & Host-Custody Tests
+ * Move A Part 3a (`WS-5`) — Comprehensive Proof-Receipt & Host-Custody Tests
  *
  * Covers:
  *  1. R2-C-6: HostMintedOracle evaluated-expression differential oracle (randomized per-attempt
@@ -51,15 +51,7 @@ import {
   TerminalOracleRegistry,
   sanitizeSingleHopReceiptForHostCustody,
 } from '../src/server/terminal-oracle-registry.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { signHostRecord, type HostOobEvent } from '../src/server/composite-receipt.ts'
-import {
-  handleProveDifferential,
-  handleProveInjection,
-  handleProveRace,
-  type ProveHandlerHost,
-  type ProveHttpExchangeResult,
-} from '../src/server/verify-prove-handlers.ts'
 
 const ORIGIN = 'https://app.example.invalid'
 const OTHER_ORIGIN = 'https://other.example.invalid'
@@ -76,149 +68,11 @@ function mkStep(
   }
 }
 
-function makeMockProveHost(
-  responder: (args: Record<string, unknown>, callIndex: number) => {
-    status: number
-    body: string
-    durationMs?: number
-    headers?: Record<string, string>
-  },
-  raceResponder?: (args: Record<string, unknown>) => {
-    mode?: 'h2-single-packet' | 'http1-fallback'
-    raceBatchId?: string
-    results: Array<{ status: number; body?: string; durationMs?: number }>
-  },
-): {
-  host: ProveHandlerHost
-  httpCalls: Record<string, unknown>[]
-  raceCalls: Record<string, unknown>[]
-} {
-  const transcript = new TranscriptStore()
-  const httpCalls: Record<string, unknown>[] = []
-  const raceCalls: Record<string, unknown>[] = []
-  let clock = 1_700_000_000_000
-
-  const host: ProveHandlerHost = {
-    runId: 'run-movea-mock-host',
-    transcript,
-    defaultOrigin: ORIGIN,
-    canaryBroker: undefined,
-    scrubRecord: <T,>(v: T): T => v,
-    async runOob(): Promise<unknown> {
-      return {}
-    },
-    async runHttpExchange(args: Record<string, unknown>, nonce: string, stamps?: { hostExpressionChallenge?: unknown; hostBooleanPair?: unknown }): Promise<ProveHttpExchangeResult> {
-      const idx = httpCalls.length
-      httpCalls.push(args)
-      const res = responder(args, idx)
-      const durationMs = res.durationMs ?? 20
-      const startedAt = clock
-      clock += durationMs + 5
-      const method = String(args.method ?? 'GET').toUpperCase()
-      const pathAndQuery = String(args.path ?? '/')
-      const origin = String(args.origin ?? ORIGIN)
-      const reqHeaders = (args.headers as Record<string, string> | undefined) ?? {}
-      const reqBody = typeof args.body === 'string' ? args.body : ''
-      const rec = transcript.record({
-        op: 'http',
-        startedAt,
-        durationMs,
-        ...(stamps?.hostExpressionChallenge ? { hostExpressionChallenge: stamps.hostExpressionChallenge as never } : {}),
-        ...(stamps?.hostBooleanPair ? { hostBooleanPair: stamps.hostBooleanPair as never } : {}),
-        request: {
-          origin,
-          method,
-          pathAndQuery,
-          headers: reqHeaders,
-          bodyBytes: Buffer.byteLength(reqBody),
-          bodySha256: '0'.repeat(64),
-          personaHandle: typeof args.persona === 'string' ? args.persona : null,
-          sessionRole: typeof args.sessionGroupRole === 'string' ? args.sessionGroupRole : null,
-          nonce,
-        },
-        response: {
-          status: res.status,
-          headers: res.headers ?? { 'content-type': 'application/json' },
-          bodyBytes: Buffer.byteLength(res.body),
-          bodySha256: '1'.repeat(64),
-          mediaType: 'application/json',
-        },
-        body: res.body,
-        rawRequestBody: reqBody || undefined,
-      })
-      return {
-        exchangeId: rec.exchangeId,
-        status: res.status,
-        method,
-        pathAndQuery,
-        headers: res.headers ?? { 'content-type': 'application/json' },
-        body: res.body,
-        bodyPreview: res.body.slice(0, 200),
-        bodyBytes: Buffer.byteLength(res.body),
-        bodySha256: '1'.repeat(64),
-        durationMs,
-        personaHandle: typeof args.persona === 'string' ? args.persona : null,
-      }
-    },
-    async runRace(args: Record<string, unknown>, nonce: string): Promise<unknown> {
-      raceCalls.push(args)
-      const reqs = (args.requests as Array<Record<string, unknown>>) ?? []
-      const custom = raceResponder?.(args)
-      const burstStart = clock
-      const items = custom?.results ?? reqs.map(() => ({ status: 200, body: '{"ok":true}', durationMs: 40 }))
-      const results = items.map((item, idx) => {
-        const req = reqs[idx] ?? reqs[0] ?? {}
-        const dur = item.durationMs ?? 40
-        const body = item.body ?? '{"ok":true}'
-        const reqBody = typeof req.body === 'string' ? req.body : ''
-        const rec = transcript.record({
-          op: 'race',
-          startedAt: burstStart + idx,
-          durationMs: dur,
-          request: {
-            origin: String(req.origin ?? ORIGIN),
-            method: String(req.method ?? 'POST').toUpperCase(),
-            pathAndQuery: String(req.path ?? '/'),
-            headers: (req.headers as Record<string, string> | undefined) ?? {},
-            bodyBytes: Buffer.byteLength(reqBody),
-            bodySha256: '0'.repeat(64),
-            personaHandle: typeof req.persona === 'string' ? req.persona : null,
-            sessionRole: 'probe',
-            nonce,
-          },
-          response: {
-            status: item.status,
-            headers: { 'content-type': 'application/json' },
-            bodyBytes: Buffer.byteLength(body),
-            bodySha256: '1'.repeat(64),
-            mediaType: 'application/json',
-          },
-          body,
-          rawRequestBody: reqBody || undefined,
-        })
-        return {
-          exchangeId: rec.exchangeId,
-          status: item.status,
-          durationMs: dur,
-          bodySha256: '1'.repeat(64),
-        }
-      })
-      clock = burstStart + 60
-      return {
-        mode: custom?.mode ?? 'h2-single-packet',
-        raceBatchId: custom?.raceBatchId ?? args.raceBatchId,
-        results,
-      }
-    },
-  }
-  return { host, httpCalls, raceCalls }
-}
-
 // ============================================================================
 // 1. R2-C-6: Host-minted evaluated-expression differential oracle
 // ============================================================================
 
-test('R2-C-6: evaluated-expression oracle requires host-minted randomized operands, rejects worker markers, and downgrades plain body_contains pairs to leads', async () => {
+test('R2-C-6: evaluated-expression oracle requires host-minted randomized operands, rejects worker markers, and downgrades plain body_contains pairs to leads', () => {
   const oracle = new HostMintedOracle()
   const exprRunId = 'run-movea-expr'
   const ch1 = oracle.mintExpressionChallenge('ssti', '*', { runId: exprRunId, origin: ORIGIN, method: 'GET', route: '/api/render', param: 'name', armRole: 'probe', exchangeId: 'p1' })
@@ -307,54 +161,13 @@ test('R2-C-6: evaluated-expression oracle requires host-minted randomized operan
     ],
   }, { hostMintedOracle: oracle })
   assert.equal(staticRepeat.confirmed, false, 'identical outputs across 2 attempts must be rejected')
-
-  // Handler tests (`handleProveInjection`):
-  // (a) Worker-chosen expectedOutput is rejected and downgraded to lead
-  const { host: workerMarkerHost } = makeMockProveHost((args) => {
-    const p = String(args.path ?? '')
-    return { status: 200, body: p.includes('music') ? '{"item":"AcousticGuitarPro"}' : '{"item":"NovelOne"}' }
-  })
-  const workerRes = await handleProveInjection(workerMarkerHost, {
-    control: { path: '/api/catalog?category=books' },
-    probe: { path: '/api/catalog?category=music' },
-    expectedOutput: 'AcousticGuitarPro',
-    vulnClass: 'ssti',
-  }, 'n-1') as Record<string, unknown>
-  assert.equal(workerRes.ok, false)
-  assert.equal(workerRes.confirmed, false)
-  assert.equal(workerRes.lead, true)
-  assert.equal(workerRes.rejectedBy, 'worker_chosen_marker_rejected')
-
-  // (b) Host-minted template evaluates two distinct randomized expressions and confirms
-  const { host: evalHost } = makeMockProveHost((args) => {
-    const p = decodeURIComponent(String(args.path ?? ''))
-    const m = /\{\{(\d+)\*(\d+)\}\}/.exec(p)
-    if (m) return { status: 200, body: `Rendered: ${Number(m[1]) * Number(m[2])}` }
-    return { status: 200, body: 'Rendered: benign' }
-  })
-  const hostEvalRes = await handleProveInjection(evalHost, {
-    control: { path: '/api/render?name=benign' },
-    probe: { path: '/api/render?name={{' + '{{expr}}' + '}}' },
-    expressionFamily: 'ssti',
-  }, 'n-2') as Record<string, unknown>
-  assert.equal(hostEvalRes.ok, true)
-  assert.equal(hostEvalRes.confirmed, true)
-  assert.equal(hostEvalRes.evaluated, true)
-  const minted = hostEvalRes.hostMintedChallenges as Array<Record<string, unknown>>
-  assert.equal(minted.length, 2)
-  assert.notEqual(minted[0]!.challengeId, minted[1]!.challengeId)
-  // R4-C-2: handleProveInjection must NEVER return expectedOutput or operands to the worker.
-  assert.equal('expectedOutput' in minted[0]!, false)
-  assert.equal('expectedOutput' in minted[1]!, false)
-  assert.equal('operandA' in minted[0]!, false)
-  assert.equal('operandB' in minted[0]!, false)
 })
 
 // ============================================================================
 // 2. C-5: Conserved-balance / race oracle
 // ============================================================================
 
-test('C-5: conserved_balance enforces host raceBatchId, rejects reserved evidenceRoles, requires readRoute + identical serial control, narrows serial_rejection to 409/410/422 after serial 2xx, and requires over_credit >= 2*delta', async () => {
+test('C-5: conserved_balance enforces host raceBatchId, rejects reserved evidenceRoles, requires readRoute + identical serial control, narrows serial_rejection to 409/410/422 after serial 2xx, and requires over_credit >= 2*delta', () => {
   assert.equal(isReservedEvidenceRole('baseline_read'), true)
   assert.equal(isReservedEvidenceRole('burst_1'), true)
   assert.equal(isReservedEvidenceRole('serial_control_1'), true)
@@ -444,61 +257,13 @@ test('C-5: conserved_balance enforces host raceBatchId, rejects reserved evidenc
       : e),
   })
   assert.equal(differentWallets.confirmed, false, 'mismatched baseline/post read routes must be rejected')
-
-  // Handler tests (`handleProveRace`):
-  // 1. Rejects worker-supplied reserved evidenceRole
-  const { host: roleHost } = makeMockProveHost(() => ({ status: 200, body: '{"balance":100}' }))
-  const reservedRoleRes = await handleProveRace(roleHost, {
-    readRoute: '/api/wallet',
-    requests: [
-      { target: '/api/wallet/redeem', method: 'POST', body: { amount: 10 }, evidenceRole: 'burst_1' },
-      { target: '/api/wallet/redeem', method: 'POST', body: { amount: 10 } },
-    ],
-  }, 'n-r1') as Record<string, unknown>
-  assert.equal(reservedRoleRes.ok, false)
-  assert.equal(reservedRoleRes.rejectedBy, 'reserved_evidence_role')
-
-  // 2. Requires readRoute (ignores worker baselineExchangeId / postExchangeId / serialExchangeIds fallbacks)
-  const { host: noReadHost } = makeMockProveHost(() => ({ status: 200, body: '{"balance":100}' }))
-  const noReadRes = await handleProveRace(noReadHost, {
-    requests: [
-      { target: '/api/wallet/redeem', method: 'POST', body: { amount: 10 } },
-      { target: '/api/wallet/redeem', method: 'POST', body: { amount: 10 } },
-    ],
-    baselineExchangeId: 'gx-fake-1',
-    postExchangeId: 'gx-fake-2',
-    serialExchangeIds: ['gx-fake-3'],
-  }, 'n-r2') as Record<string, unknown>
-  assert.equal(noReadRes.ok, false)
-  assert.deepEqual(noReadRes.missingEvidence, ['read_route'])
-
-  // 3. Stamps host raceBatchId and forces serial control to be identical to burst request (ignoring serialRequest override)
-  const { host: raceHost, httpCalls, raceCalls } = makeMockProveHost((args, idx) => {
-    if (String(args.path).includes('/wallet/redeem')) return { status: 200, body: '{"ok":true}' }
-    return { status: 200, body: JSON.stringify({ balance: idx === 0 ? 100 : idx === 1 ? 90 : 80 }) }
-  })
-  const raceOut = await handleProveRace(raceHost, {
-    readRoute: '/api/wallet',
-    requests: [
-      { target: '/api/wallet/redeem', method: 'POST', body: { amount: 10 } },
-      { target: '/api/wallet/redeem', method: 'POST', body: { amount: 10 } },
-    ],
-    serialRequest: { target: '/api/unrelated-404', method: 'GET' },
-  }, 'n-r3') as Record<string, unknown>
-  assert.equal(typeof raceOut.raceBatchId, 'string')
-  assert.ok((raceOut.raceBatchId as string).startsWith('race_'))
-  assert.equal(raceCalls.length, 1)
-  assert.equal(raceCalls[0]!.raceBatchId, raceOut.raceBatchId)
-  // Serial call (httpCalls[2]: baseline=0, post=1, serial=2) MUST target /api/wallet/redeem POST, NOT /api/unrelated-404!
-  assert.equal(httpCalls[2]!.path, '/api/wallet/redeem')
-  assert.equal(httpCalls[2]!.method, 'POST')
 })
 
 // ============================================================================
 // 3. H-15: Timing differential oracle
 // ============================================================================
 
-test('H-15: timing oracle enforces strict timingArmIdentity, single differing param, status parity, >=5 interleaved arms, host-minted delay vs zero-delay control, and construct-family class', async () => {
+test('H-15: timing oracle enforces strict timingArmIdentity, single differing param, status parity, >=5 interleaved arms, host-minted delay vs zero-delay control, and construct-family class', () => {
   const oracle = new HostMintedOracle()
   const timingRunId = 'run-movea-timing'
   const cmdiChallenge = oracle.mintTimingChallenge('cmdi', 2_000, undefined, { runId: timingRunId, origin: ORIGIN, method: 'GET', route: '/api/Search', param: 'q' })
@@ -630,25 +395,6 @@ test('H-15: timing oracle enforces strict timingArmIdentity, single differing pa
     hostTimingChallenge: cmdiChallenge,
     entries: buildEntries(),
   }, { hostMintedOracle: oracle }).confirmed, false, 'class mismatch with host construct family must be rejected')
-
-  // Handler test (`handleProveDifferential`): rejects non-host-minted timing & persona mismatch
-  const { host: diffHost } = makeMockProveHost(() => ({ status: 200, body: '{}', durationMs: 20 }))
-  const noTemplate = await handleProveDifferential(diffHost, {
-    mode: 'timing',
-    control: '/api/search?q=1',
-    variant: '/api/search?q=2',
-  }, 'n-t1') as Record<string, unknown>
-  assert.equal(noTemplate.ok, false)
-  assert.deepEqual(noTemplate.missingEvidence, ['host_minted_timing_challenge'])
-
-  const personaMismatch = await handleProveDifferential(diffHost, {
-    mode: 'timing',
-    timingFamily: 'sqli',
-    control: { target: '/api/search?q={{delayToken}}', options: { as: 'alice' } },
-    variant: { target: '/api/search?q={{delayToken}}', options: { as: 'admin' } },
-  }, 'n-t2') as Record<string, unknown>
-  assert.equal(personaMismatch.ok, false)
-  assert.deepEqual(personaMismatch.missingEvidence, ['arm_identity_parity'])
 })
 
 // ============================================================================

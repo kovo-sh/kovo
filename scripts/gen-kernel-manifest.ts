@@ -208,7 +208,6 @@ export const NON_KERNEL_INFRA_BOUNDARY_FILES: ReadonlySet<string> = new Set([
   'src/server/retest-health.ts',
   'src/server/policy-judge.ts',
   'src/server/verify-fix-predicate.ts',
-  'src/server/verify-prove-handlers.ts',
   'src/server/composite-autodag.ts',
   'src/server/causal-proof-compiler.ts',
 ])

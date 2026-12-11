@@ -3,9 +3,7 @@
  *
  * The live engine/orchestration callers (`live-adapters.ts`, `live-egress.ts`, `app-knowledge-index.ts`,
  * `session-static-surface.ts`) import these pure, host-derived helpers from here instead of the legacy
- * verify entry points (`inline/live-tenancy-verifier.ts`, `compiler/trace-to-kernel.ts`,
- * `compiler/oob-custody-trace-assembly.ts`, `engine/verify-reject-leads.ts`), so those modules carry no live
- * edge and can be retired without touching the seam. Nothing here evaluates the kernel: mint ledgers, own-scope
+ * verify entry points (retired in DEL-LEGACY W1/W2A), so those modules carry no live edge. Nothing here evaluates the kernel: mint ledgers, own-scope
  * builders, role premises, fact logs and the rejection lead tap are host custody only.
  */
 import type { ResolvedPersona } from '../../../boundary/custody/vault.ts'
@@ -19,7 +17,7 @@ import {
 } from '../../../host-fact-log.ts'
 import type { HostCanaryMintRecord, IntraTenantRolePremise } from '../../../kernel/index.ts'
 import { TENANCY_MUT_CANARY_RE } from '../../inline/live-tenancy-baseline-helpers.ts'
-import { buildPersonaDirectory, HOST_MARKER_RE } from '../../inline/live-tenancy-verifier-shared.ts'
+import { buildPersonaDirectory, HOST_MARKER_RE } from './host-persona-directory.ts'
 import { parseJsonSafe } from '../../adjudicator/v11-claim-adjudicator.ts'
 import {
   createLeadRejectionTap,
@@ -29,7 +27,7 @@ import {
 
 export type { HostCanaryMintRecord, IntraTenantRolePremise }
 export { registerBaselineIdsFromExchange } from '../../inline/live-tenancy-baseline-helpers.ts'
-export { ownScopeOfRecorded } from '../../inline/live-tenancy-verifier-shared.ts'
+export { ownScopeOfRecorded } from './host-persona-directory.ts'
 export { buildHostRolePremisesFromPolicy } from '../../inline/role-premise-projection.ts'
 export { liveExchangeWallClock } from './oob-custody-assembly.ts'
 

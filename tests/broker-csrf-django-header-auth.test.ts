@@ -11,7 +11,6 @@
  *     cookies ride the request; the pre-fix shape (no `csrfBind`) is the failure class (`403`);
  *   - the header persona's request body is never rewritten by CSRF binding;
  *   - a jar `csrftoken` cookie maps to Django's `X-CSRFToken` header, `XSRF-TOKEN` still maps to `X-XSRF-TOKEN`;
- *   - a non-2xx `ownerExchangeId` setup create never binds the victim seed mint (`findVictimSeedExchange`);
  *   - generic HTML form-token custody across a login: a hidden per-render single-use form token and a session id
  *     rotated at login both ride the run jar, so each submit binds the NEWEST token under the ROTATED session;
  *   - per-round jars (`explore:<n>`, `r1:<n>`, `r2:<n>`) start as a read-only clone of THAT persona's run-scoped
@@ -35,13 +34,6 @@ import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-
 import { toBrokerRequest, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { brokerSessionHandle } from '../src/server/engine/live-wire-body.ts'
 import { extractCsrfFromBody } from '../src/server/core/http/csrf-extract.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { HostCanaryMintRecord, TenancyCanaryInput } from '../src/server/kernel/index.ts'
-import { buildRecordedExchangesFromFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
-import {
-  evaluateLiveTenancyOrRbac,
-  mintTenancyCanaryIntoLedger,
-} from '../src/server/verify/inline/live-tenancy-verifier.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -443,85 +435,6 @@ test('form-token + session rotation: the jar binds the newest hidden token under
   const second = lastSeen('POST', '/items')
   assert.equal(second.sid, first.sid, 'the rotated session stays stable after login')
   assert.notEqual(second.formToken, first.formToken)
-})
-
-test('findVictimSeedExchange: a non-2xx ownerExchangeId setup create never binds the victim seed mint', () => {
-  const tenancyPersonas = new Map<string, ResolvedPersona>([
-    ['org_a_owner', persona('https://app.test', 'org_a_owner', { tenantRef: 'org-a' })],
-    ['org_b_owner', persona('https://app.test', 'org_b_owner', { tenantRef: 'org-b' })],
-  ])
-  const ledger: HostCanaryMintRecord[] = []
-  const victim = mintTenancyCanaryIntoLedger(
-    { purpose: 'victim_seed', persona: 'org_a_owner' },
-    tenancyPersonas,
-    ledger,
-  )
-  assert.ok(victim)
-  const boundMintFor = (setupStatus: number) => {
-    const log = new HostFactLog()
-    const base = {
-      origin: 'https://app.test',
-      requestHeaders: { 'content-type': 'application/json' },
-      responseHeaders: {},
-    }
-    log.recordExchange({
-      ...base,
-      exchangeId: 'ex_setup',
-      method: 'POST',
-      pathAndQuery: '/api/tasks/',
-      status: setupStatus,
-      rawRequestBody: JSON.stringify({ title: victim.token }),
-      rawResponseBody: JSON.stringify(
-        setupStatus < 300 ? { id: 'task_a_1', title: victim.token } : { detail: 'CSRF Failed' },
-      ),
-      actor: 'org_a_owner',
-      arm: 'setup',
-    })
-    log.recordExchange({
-      ...base,
-      exchangeId: 'ex_list',
-      method: 'GET',
-      pathAndQuery: '/api/tasks/?page=1',
-      status: 200,
-      rawRequestBody: null,
-      rawResponseBody: JSON.stringify({ results: [{ id: 'task_a_0', title: victim.token }] }),
-      actor: 'org_a_owner',
-      arm: 'setup',
-    })
-    log.recordExchange({
-      ...base,
-      exchangeId: 'ex_probe',
-      method: 'GET',
-      pathAndQuery: '/api/tasks/task_a_1/',
-      status: 200,
-      rawRequestBody: null,
-      rawResponseBody: JSON.stringify({ id: 'task_a_1', title: victim.token }),
-      actor: 'org_b_owner',
-      arm: 'probe',
-    })
-    let kernelInput: TenancyCanaryInput | undefined
-    evaluateLiveTenancyOrRbac({
-      oracle: 'tenancy_canary',
-      mode: 'read',
-      recordedExchanges: buildRecordedExchangesFromFactLog(log),
-      personas: tenancyPersonas,
-      hostMintLedger: ledger,
-      ownerExchangeId: 'ex_setup',
-      terminalExchangeId: 'ex_probe',
-      onTenancyCanaryEvaluated: input => {
-        kernelInput = input
-      },
-    })
-    assert.ok(kernelInput, 'the tenancy kernel was evaluated')
-    return kernelInput.hostMintLedger?.find(m => m.canary === victim.token)?.mintedInExchangeId
-  }
-
-  assert.equal(boundMintFor(201), 'ex_setup', 'a 2xx owner create binds the victim seed')
-  assert.equal(
-    boundMintFor(403),
-    'ex_list',
-    'a non-2xx owner create never binds; a prior 2xx victim read does',
-  )
 })
 
 interface RoundSeen {

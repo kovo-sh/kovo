@@ -24,7 +24,7 @@ import {
   assembleOobCustodyFromTrace,
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
-} from '../src/server/verify/compiler/oob-custody-trace-assembly.ts'
+} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'

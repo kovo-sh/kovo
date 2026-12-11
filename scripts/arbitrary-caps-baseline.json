@@ -179,9 +179,6 @@
     "src/server/verify/adjudicator/v11-claim-adjudicator.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/verify/inline/exec-verify.ts": { "ARBITRARY-SLICE": 4 },
     "src/server/verify/inline/live-tenancy-baseline-helpers.ts": { "ARBITRARY-SLICE": 1 },
-    "src/server/verify/inline/verify-auto-choreograph.ts": { "ARBITRARY-SLICE": 1, "COUNT-CAP-CONST": 1 },
-    "src/server/verify/inline/verify-prove-handlers-shared.ts": { "ARBITRARY-SLICE": 2 },
-    "src/server/verify/inline/verify-prove-handlers-signed-url.ts": { "ARBITRARY-SLICE": 2 },
     "src/server/verify/policy-loader.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/verify/replay/live-kis-sink.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/worker-session-reader.ts": { "ARBITRARY-SLICE": 1 }

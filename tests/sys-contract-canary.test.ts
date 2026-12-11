@@ -136,7 +136,6 @@ import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-s
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { nextHintFor } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
 import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
@@ -345,9 +344,6 @@ test('zero-account prompt and recovery hints advertise the denied control versus
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
   // The route lives in kovo.d.ts only: the spawn_worker schema carries no choreography recipe of its own.
   assert.ok(!JSON.stringify(spawn?.parameters).includes('control_arm'))
-  assert.ok(nextHintFor('terminal_actor_unapproved', 0).includes('--prove auth_bypass'))
-  assert.ok(nextHintFor('no_victim_setup', 0).includes('--prove auth_bypass'))
-  assert.ok(!nextHintFor('no_victim_setup', 1).includes('--prove auth_bypass'))
 })
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -1051,9 +1047,16 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
     { file: 'src/server/kernel/support/signed-url-mint.ts', symbol: 'assessSignedUrlMintDifferential' },
   ]
   const requiredSymbolNames = new Set(REQUIRED_PRODUCTION_REACHABLE.map(r => r.symbol))
+  // Kernel-file exports whose last product caller was deleted with a legacy path; the kernel-manifest freeze keeps the
+  // export until a kernel-lane stream deletes it (ticket DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS). Exact keys only.
+  const RETIRED_KERNEL_EXPORTS_PENDING_DELETION: ReadonlySet<string> = new Set([
+    // DEL-LEGACY W2A-2: sole caller was the deleted `verify/inline/verify-prove-handlers-signed-url.ts`.
+    'src/server/kernel/support/structural-diff.ts::computeWorkerVisibleBodyDigest',
+  ])
 
   const violations: string[] = []
   for (const key of allUnwiredKeys) {
+    if (RETIRED_KERNEL_EXPORTS_PENDING_DELETION.has(key)) continue
     const symbol = key.includes('::') ? key.slice(key.indexOf('::') + 2) : key
     if (requiredSymbolNames.has(symbol)) {
       violations.push(`Forbidden security primitive listed as unwired: ${key}`)
@@ -1121,15 +1124,13 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
 // ---------------------------------------------------------------------------
 // Check 6 — R4-C-1 & R4-C-2 Host-Minted Per-Exchange Stamp Guard (AST-verified, zero fixed windows)
 // ---------------------------------------------------------------------------
-test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchange host stamps and prove.injection never leaks expectedOutput/operands', () => {
+test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchange host stamps', () => {
   const proofReceiptPath = join(REPO_ROOT, 'src/server/proof-receipt.ts')
   const verifyClaimsPath = join(REPO_ROOT, 'src/server/verify-claims.ts')
-  const proveHandlersPath = join(REPO_ROOT, 'src/server/verify-prove-handlers.ts')
   const oracleInvariantsPath = join(REPO_ROOT, 'src/server/oracle-invariants.ts')
 
   const proofReceiptSf = ts.createSourceFile(proofReceiptPath, readFileSync(proofReceiptPath, 'utf8'), ts.ScriptTarget.Latest, true)
   const verifyClaimsSf = ts.createSourceFile(verifyClaimsPath, readFileSync(verifyClaimsPath, 'utf8'), ts.ScriptTarget.Latest, true)
-  const proveSf = ts.createSourceFile(proveHandlersPath, readFileSync(proveHandlersPath, 'utf8'), ts.ScriptTarget.Latest, true)
   const oracleInvariantsSf = ts.createSourceFile(oracleInvariantsPath, readFileSync(oracleInvariantsPath, 'utf8'), ts.ScriptTarget.Latest, true)
 
   // 6a) AST inspection: ReceiptTranscriptEntry interface declares every per-exchange host stamp field.
@@ -1225,91 +1226,6 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
   //     (5) OOB -> host callback signature verification + unique request-side carrier token
   assert.ok(oobAst.callees.has('verifyOobCallbackSignature'), 'oob rule AST branch must call verifyOobCallbackSignature')
   assert.ok(oobAst.callees.has('entryCarriesTokenInRequest'), 'oob rule AST branch must call entryCarriesTokenInRequest')
-
-  // 6c) AST inspection of verify-prove-handlers.ts: stamps per-exchange hostBooleanPair & hostExpressionChallenge,
-  //     and handleProveInjection NEVER returns expectedOutput or operands to workers.
-  let hasBaselineBooleanStamp = false
-  let expressionExchangeStamps = 0
-  const walkProveStamps = (node: ts.Node) => {
-    if (ts.isCallExpression(node)) {
-      const tail = calleeTailName(node.expression)
-      if (tail === 'stampBooleanPairArm' && node.arguments.length >= 2) {
-        const arg1 = node.arguments[1]!
-        if (ts.isStringLiteral(arg1) && arg1.text === 'baseline') hasBaselineBooleanStamp = true
-      }
-      if (tail === 'runHttpExchange' && node.arguments.length >= 3) {
-        const arg2 = node.arguments[2]!
-        if (ts.isObjectLiteralExpression(arg2)) {
-          for (const p of arg2.properties) {
-            if ((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && propertyNameText(p.name) === 'hostExpressionChallenge') {
-              expressionExchangeStamps += 1
-            }
-          }
-        }
-      }
-    }
-    ts.forEachChild(node, walkProveStamps)
-  }
-  walkProveStamps(proveSf)
-  assert.equal(hasBaselineBooleanStamp, true, 'verify-prove-handlers.ts must stamp baseline boolean pair arm via stampBooleanPairArm(..., "baseline")')
-  assert.ok(expressionExchangeStamps >= 2, `verify-prove-handlers.ts must stamp >= 2 hostExpressionChallenge exchanges via runHttpExchange, found ${expressionExchangeStamps}`)
-
-  const SECRET_CHALLENGE_PROPS = new Set(['expectedOutput', 'expected_output', 'operandA', 'operandB', 'expressionSyntax'])
-  let foundHandleProveInjection = false
-  let foundPublicChallenges = false
-  const inspectProveAst = (node: ts.Node): void => {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === 'handleProveInjection') {
-      foundHandleProveInjection = true
-      const walkFn = (inner: ts.Node): void => {
-        // Inspect publicChallenges array literals
-        if (ts.isVariableDeclaration(inner) && ts.isIdentifier(inner.name) && inner.name.text === 'publicChallenges' && inner.initializer) {
-          foundPublicChallenges = true
-          const checkObj = (sub: ts.Node): void => {
-            if (ts.isPropertyAssignment(sub) || ts.isShorthandPropertyAssignment(sub)) {
-              const propName = propertyNameText(sub.name)
-              if (propName && SECRET_CHALLENGE_PROPS.has(propName)) {
-                assert.fail(`handleProveInjection publicChallenges must NEVER expose "${propName}" to workers`)
-              }
-            }
-            if (ts.isSpreadAssignment(sub)) {
-              assert.fail('handleProveInjection publicChallenges must NOT spread raw challenge objects to workers')
-            }
-            ts.forEachChild(sub, checkObj)
-          }
-          checkObj(inner.initializer)
-        }
-        // Inspect every host.scrubRecord({...}) return object in handleProveInjection
-        if (
-          ts.isCallExpression(inner) &&
-          calleeTailName(inner.expression) === 'scrubRecord' &&
-          inner.arguments.length > 0 &&
-          ts.isObjectLiteralExpression(inner.arguments[0]!)
-        ) {
-          for (const prop of inner.arguments[0]!.properties) {
-            if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
-              const propName = propertyNameText(prop.name)
-              if (propName && SECRET_CHALLENGE_PROPS.has(propName)) {
-                assert.fail(`handleProveInjection return payload must NEVER expose "${propName}" to workers`)
-              }
-              if (propName === 'hostMintedChallenges' && ts.isPropertyAssignment(prop) && ts.isArrayLiteralExpression(prop.initializer)) {
-                for (const elem of prop.initializer.elements) {
-                  if (ts.isIdentifier(elem) && (elem.text === 'ch1' || elem.text === 'ch2')) {
-                    assert.fail('handleProveInjection must NOT return raw ch1/ch2 objects in hostMintedChallenges')
-                  }
-                }
-              }
-            }
-          }
-        }
-        ts.forEachChild(inner, walkFn)
-      }
-      walkFn(node)
-    }
-    ts.forEachChild(node, inspectProveAst)
-  }
-  inspectProveAst(proveSf)
-  assert.equal(foundHandleProveInjection, true, 'handleProveInjection function must exist in verify-prove-handlers.ts')
-  assert.equal(foundPublicChallenges, true, 'handleProveInjection must construct sanitized publicChallenges')
 
   // 6d) Fast runtime fail-closed checks on the verification kernel across all 5 host-minted oracle families.
   const oracle = new HostMintedOracle()

@@ -29,7 +29,7 @@ import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createNullTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { disposeRunScope } from '../../src/server/run-disposers.ts'
 import { Store } from '../../src/server/store.ts'
-import { DYNAMIC_PREMISE_EVALUATED_COUNTER } from '../../src/server/verify/inline/live-tenancy-verifier.ts'
+import { DYNAMIC_PREMISE_EVALUATED_COUNTER } from '../../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { brokerQuiesceLeaseMethods } from '../helpers/verify-quiesce-custody.ts'
 

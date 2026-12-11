@@ -1,10 +1,7 @@
 /**
  * File-boundary replay + admission diagnostics guards (hermetic, no sockets):
- * 1. Raw-wire (`prove.fileBoundary`) exchanges never reach ordinary witness replay: Mode A citing a raw-wire exchange
- *    fails closed with `raw_wire_replay_unsupported` (zero transport calls).
- * 2. A broker admission denial thrown by the transport surfaces as `admission_denied` (+ its closed-enum reason code)
- *    in witness-replay rounds; genuine socket failures stay `transport_error`.
- * 3. Raw wire paths outside Node's `!-ÿ` request-target range fail closed at admission (`malformed_path`,
+ * 1. A broker admission denial is separated from genuine network failures (`admissionDenialCode`).
+ * 2. Raw wire paths outside Node's `!-ÿ` request-target range fail closed at admission (`malformed_path`,
  *    never a silently normalized path) and at the gateway binder (never `ERR_UNESCAPED_CHARACTERS` on write).
  */
 import assert from 'node:assert/strict'
@@ -18,8 +15,6 @@ import {
   toBrokerDenied,
 } from '../src/server/boundary/transport/broker-types.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
-import type { CompileVariantResult } from '../src/server/protocol/request-compiler.ts'
-import { transmit, type RoundCtx } from '../src/server/verify/compiler/trace-witness-round-io.ts'
 
 const ORIGIN = 'http://127.0.0.1:41873'
 const RAW_PATH = '/static/../../var/secret'
@@ -45,36 +40,6 @@ test('admissionDenialCode separates admission/policy denials from network failur
   const rejection = { kind: 'denied' as const, message: 'm', meta: { reasonCode: 'out_of_scope' } }
   assert.equal(toBrokerDenied(rejection).reasonCode, 'out_of_scope')
   assert.equal(toBrokerDenied({ kind: 'denied', message: 'm' }).reasonCode, undefined)
-})
-
-test('witness round transmit keeps admission denials distinct from transport_error', async () => {
-  const compiled = {
-    ok: true,
-    request: {
-      origin: ORIGIN,
-      method: 'GET',
-      path: '/api/a',
-      headers: {},
-      operationKey: 'GET /api/a',
-    },
-  } as unknown as CompileVariantResult
-  const ctxFor = (err: Error) =>
-    ({
-      input: {
-        transport: async () => {
-          throw err
-        },
-      },
-      sealedHopCreds: new Map(),
-    }) as unknown as RoundCtx
-  const denied = await transmit(ctxFor(new BrokerDenied('denied', 'out_of_scope')), compiled, null)
-  assert.ok(
-    'failureCode' in denied && denied.failureCode === 'admission_denied',
-    JSON.stringify(denied),
-  )
-  assert.match('detail' in denied ? denied.detail : '', /out_of_scope/)
-  const net = await transmit(ctxFor(new Error('ETIMEDOUT')), compiled, null)
-  assert.ok('failureCode' in net && net.failureCode === 'transport_error', JSON.stringify(net))
 })
 
 test('rawWirePath admission fails closed on request-target bytes outside \\u0021-\\u00ff (never silently dropped)', () => {

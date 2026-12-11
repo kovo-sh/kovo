@@ -8,7 +8,7 @@
  * reading the JSON files. Recall v11 oracles (K2a `field_scope_rls`, K3 `intra_tenant_rbac` lattice, K4
  * `identity_binding`, M6b `anti_abuse_parity`) replay through the pure v11 claim adjudicator (`evaluateV11Claim`
  * over a host-built `HostFactLog`), the same oracle dispatch `adjudicateTranscript` runs for an explicit `v11Claim` —
- * with zero dependency on the legacy `verify/compiler/*` trace-proof compiler tree.
+ * with zero dependency on the legacy (deleted, DEL-LEGACY W2A-2) `verify/compiler/*` trace-proof compiler tree.
  *
  * Fixtures are generic multi-tenant SaaS mechanisms (`org_a` / `org_b`, `workspace`, `project`, `document`,
  * `item`): zero target-app identifiers, zero secrets. `assertGenericVocabulary` enforces that statically.

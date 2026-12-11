@@ -36,13 +36,6 @@ import type {
   CanonicalOperationKey,
   mintOperationKey,
 } from '../../src/server/protocol/operation-key.ts'
-import type { SiblingDispatchOutcome } from '../../src/server/verify/compiler/trace-witness-priv-twin.ts'
-import type {
-  TracePlan,
-  TracePlanArm,
-  TraceStep,
-} from '../../src/server/verify/compiler/trace-witness-plan-types.ts'
-import type { BaselineReadPlan } from '../../src/server/verify/compiler/trace-witness-modes.ts'
 import type { ConfirmedOutcome, FindingSink } from '../../src/server/verify/finding-sink.ts'
 
 type Minted<F extends (...args: never[]) => unknown> = NonNullable<ReturnType<F>>
@@ -131,53 +124,9 @@ sink.confirm(digestless)
 // @ts-expect-error host-custody outcomes carry no script digest (the receipt digest stands in)
 sink.confirm({ ...kernelOutcome, scriptSha256: 'ab'.repeat(32) })
 
-// --- TracePlan: impossible witness-mode / replay-mode / payload combinations ---
-type PlanArm<M extends TracePlan['witnessMode']> = Extract<TracePlan, { witnessMode: M }>
-declare const step: TraceStep
-declare const baselineRead: BaselineReadPlan
-const baselineMode: PlanArm<'baseline_read'>['mode'] = 'read'
-const fkMode: PlanArm<'secondary_fk_write'>['mode'] = 'write'
-// @ts-expect-error Mode 2 baseline-read terminals always replay in `read` mode
-const baselineWrite: PlanArm<'baseline_read'>['mode'] = 'write'
-// @ts-expect-error Mode 3 secondary-FK terminals always replay in `write` mode
-const fkRead: PlanArm<'secondary_fk_write'>['mode'] = 'read'
-// @ts-expect-error a victim-seed plan never carries a baseline-read payload
-const seedWithBaseline: PlanArm<'victim_seed'>['baselineRead'] = baselineRead
-// @ts-expect-error a setup-free RBAC plan never carries a seed anchor
-const setupFreeAnchor: PlanArm<'rbac_setup_free'>['anchor'] = step
-const anchoredArm: TracePlanArm = { witnessMode: 'victim_seed', anchor: step }
-// @ts-expect-error a baseline-read arm without its non-nullable payload
-const bareBaselineArm: TracePlanArm = { witnessMode: 'baseline_read' }
-// @ts-expect-error a setup-free arm cannot smuggle an anchor
-const anchoredSetupFree: TracePlanArm = { witnessMode: 'rbac_setup_free', anchor: step }
-
-// --- SiblingDispatchOutcome: each status arm carries exactly its own payload ---
-const noRecipe: SiblingDispatchOutcome = { status: 'no_recipe' }
-const mintFailed: SiblingDispatchOutcome = { status: 'mint_failed', reasonCode: 'seed_missing' }
-// @ts-expect-error `no_recipe` carries no reason code
-const noRecipeWithReason: SiblingDispatchOutcome = { status: 'no_recipe', reasonCode: 'x' }
-// @ts-expect-error `mint_failed` requires its reason code
-const mintFailedBare: SiblingDispatchOutcome = { status: 'mint_failed' }
-// @ts-expect-error `sent` requires the recorded host fact and compiled control
-const sentBare: SiblingDispatchOutcome = { status: 'sent' }
-
 export type NominalBrandControls = [
   typeof exchangeAsId,
   typeof opKeyAsExchange,
   typeof repoAsScratch,
   typeof witnessConfirmed,
-  typeof baselineMode,
-  typeof fkMode,
-  typeof baselineWrite,
-  typeof fkRead,
-  typeof seedWithBaseline,
-  typeof setupFreeAnchor,
-  typeof anchoredArm,
-  typeof bareBaselineArm,
-  typeof anchoredSetupFree,
-  typeof noRecipe,
-  typeof mintFailed,
-  typeof noRecipeWithReason,
-  typeof mintFailedBare,
-  typeof sentBare,
 ]
