@@ -52,3 +52,17 @@
     `opMismatch` therefore decodes every `POST /graphql` record as REST and binds by path alone. The pre-fix
     typed-denial branch had the same gap. Fix: hydrate `requestBody` from the host entry (`requestBody` /
     `requestJson`). `v8-oracle-hydrate.ts` sits at its size-baseline allowance.
+
+## Independent re-review after the main merge (claude-opus-5-5)
+
+- All three kernel-lane files were re-audited at `be43236a2`. `matchesBoundTerminalControl` only gains a condition:
+  `protocolOperationsAgree` keeps the replaced Next-Action header check and fails a transport mismatch closed.
+  `opMismatch` rejects a strict superset of what both predecessors rejected. The meta-only `__typename` key cannot
+  equal any root-field key, and because unknown fragment spreads are invalid documents, a data-reading operation
+  cannot fall into that key. No new accept path was found.
+- Near-miss pin: `r305-bh37-gql-multiop-selected-other-op-denied-control-fp`. The denied control is a multi-operation
+  document that textually contains the readback's `project` query, but `operationName` selects `auditLog`. It
+  confirms with main's `composite-terminal.ts` and rejects at this head, which pins the binding to the selected
+  operation rather than to the document text.
+- JSON-RPC and Next.js action POST readbacks are not reads under `stepReadsState`, so on those transports the
+  mixed-dual fallback cannot be reached. A JSON-RPC variant rejects on main too, so it was not committed.

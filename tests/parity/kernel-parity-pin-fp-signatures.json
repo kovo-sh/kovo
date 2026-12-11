@@ -897,6 +897,7 @@
     "r3-h4-junk-bearer-control-fp",
     "r305-34-refused-mutation-decoy-anchor-fp",
     "r305-bh37-gql-aliased-denied-control-other-op-readback-fp",
+    "r305-bh37-gql-multiop-selected-other-op-denied-control-fp",
     "r305-bh37-gql-typename-opname-impersonation-control-fp",
     "r305-bh9-flight-dangling-root-get-readback-fp",
     "r305-blk-p2-spi-r3-timeout-control-self-row-fp",
