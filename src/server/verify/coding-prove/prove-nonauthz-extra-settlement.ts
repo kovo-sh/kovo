@@ -557,12 +557,14 @@ type SignedUrlHandlerCustody =
   | { readonly kind: 'unattested'; readonly reason: string }
 
 function attestSignedUrlHandlerOf(core: ProveHostCore, raw: unknown): SignedUrlHandlerCustody {
-  if (core.guardAnchors.kind !== 'mounted') return { kind: 'unattested', reason: 'no_source_repo' }
+  if (core.sourceRepo.kind !== 'mounted') {
+    return { kind: 'unattested', reason: `no_source_repo:${core.sourceRepo.reason}` }
+  }
   if (!isPlainRecord(raw) || typeof raw.handlerFile !== 'string') {
     return { kind: 'unattested', reason: 'handler_ref_missing' }
   }
   const symbol = typeof raw.handlerSymbol === 'string' ? raw.handlerSymbol : ''
-  const att = attestSignedUrlHandler(core.guardAnchors.repoRoot, `${raw.handlerFile}#${symbol}`)
+  const att = attestSignedUrlHandler(core.sourceRepo.repoRoot, `${raw.handlerFile}#${symbol}`)
   return att.attested
     ? { kind: 'attested', witness: att.witness }
     : { kind: 'unattested', reason: att.reason }
@@ -613,7 +615,6 @@ export function settleSignedUrlUploadPolicy(
       'signed_url_handler_unattested',
     )
   }
-  const handler = custody.witness
   const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
   const requestHeaders = fact ? { ...fact.requestHeaders } : probe.requestHeaders
   const responseHeaders = fact ? { ...fact.responseHeaders } : probe.responseHeaders
@@ -626,6 +627,13 @@ export function settleSignedUrlUploadPolicy(
   const personaPrivilege = signedUrlMintPrivilege(personaInfoOf(core, probe.actorPersona))
   // Anonymity is the broker-observed wire provenance only (absent provenance fails closed in the kernel).
   const wireCredentialProvenance = fact?.wireCredentialProvenance ?? null
+  // `unauthenticatedMint` is a broker-observed wire fact (anon persona + unauthenticated provenance), never a script
+  // claim: the source witness carries only what the host AST-attested over the mounted repo.
+  const handler: SignedUrlHandlerWitness = {
+    ...custody.witness,
+    unauthenticatedMint:
+      personaPrivilege === 'anon' && wireCredentialProvenance?.authenticated === false,
+  }
   const mintedHeaders = stringRecordOf(args.mintedHeaders)
   // Expiry / future-dating are judged on the host clock at settlement; a script-supplied `nowMs` is never read.
   const nowMs = Date.now()

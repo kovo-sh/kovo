@@ -205,7 +205,6 @@ describe('guard_anchor_* detail names the nearest host-verified guard', () => {
     resolve: Extract<ProveGuardAnchorPort, { kind: 'mounted' }>['resolve'],
   ): ProveGuardAnchorPort => ({
     kind: 'mounted',
-    repoRoot: '/repos/unused',
     verify: () => ({ verified: false, reason: 'unused' }),
     resolve,
   })

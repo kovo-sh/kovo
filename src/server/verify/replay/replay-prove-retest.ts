@@ -228,6 +228,8 @@ export async function retestPersistedProveArtifact(
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     kernel: createProveHostKernel(),
     endSession: NO_SESSION_JARS,
+    // A replay spec carries no source checkout: source-attested witnesses (signed-URL handler) settle inconclusive.
+    sourceRepo: { kind: 'unavailable', reason: 'replay_retest_no_source_repo' },
   })
   const verdict = REPLAY_VERDICT[settled.verdict]
   const observed = `prove_script ${settled.verdict}: ${settled.reasonCode}`

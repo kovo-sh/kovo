@@ -623,7 +623,6 @@ export function camGuardAnchorPortOf(
 ):
   | {
       readonly kind: 'mounted'
-      readonly repoRoot: string
       readonly verify: (input: {
         readonly anchor: string
         readonly operationKey: string
@@ -644,7 +643,6 @@ export function camGuardAnchorPortOf(
   }
   return {
     kind: 'mounted',
-    repoRoot: root,
     verify: input => verifyCamGuardAnchor(root, input, { count, policyContext: policyOf }),
     resolve: input => resolveCamGuardAnchor(root, policyOf, input.operationKey, count),
   }

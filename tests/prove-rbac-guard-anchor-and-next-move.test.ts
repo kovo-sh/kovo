@@ -92,7 +92,6 @@ async function settle(
 
 const failingVerifier = (reason: string): ProveGuardAnchorPort => ({
   kind: 'mounted',
-  repoRoot: '/repos/unused',
   verify: () => ({ verified: false, reason }),
   resolve: () => ({ kind: 'unresolved', reason: 'no_verified_route_guard' }),
 })

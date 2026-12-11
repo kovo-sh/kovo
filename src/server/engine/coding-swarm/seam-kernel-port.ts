@@ -495,6 +495,9 @@ export function createSeamKernelPort(
       ? { kind: 'bound', witnesses: filter => ledger.witnesses(filter) }
       : { kind: 'unavailable', reason: 'seam_live_role_denial_ledger_absent' },
     guardAnchors: camGuardAnchorPortOf(st.seam.v9RepoDir ?? null, c => st.bump(c)),
+    sourceRepo: st.seam.v9RepoDir
+      ? { kind: 'mounted', repoRoot: st.seam.v9RepoDir }
+      : { kind: 'unavailable', reason: 'seam_black_box_no_repo' },
     kernelSnapshots: seamKernelSnapshotPort(st),
     onCounter: (name, delta) => st.bump(name, delta),
     onRejected: r => tapRoundRejection(st, r),
