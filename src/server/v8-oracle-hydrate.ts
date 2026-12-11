@@ -2237,11 +2237,11 @@ function hydrateEconomicOperands(
     const okSerial = (e: HEntry): boolean =>
       e.step.arm === 'control' &&
       !isRaceOpEntry(e) &&
-      (is2xx(e.step.status) || SERIAL_DENY.has(e.step.status ?? 0)) &&
+      SERIAL_STATUS.has(e.step.status ?? 0) &&
       actKeySet.has(keyOf(e.step.method, entryRoute(e), actorOfEntry(e)))
     if (actKeys.length === 0 || inWinMut.length === 0 || !inWinMut.every(okSerial)) return
     const serial = inWinMut.map(e => keyOf(e.step.method, entryRoute(e), actorOfEntry(e))),
-      serialOk = inWinMut.filter(e => is2xx(e.step.status)).length
+      serialOk = inWinMut.filter(e => is2xx(e.step.status)).length // 2xx = settled; 0 settled or 0 effect => no ceiling
     if (
       serial.length !== actKeys.length ||
       actKeys.some(k => serial.filter(x => x === k).length !== actKeys.filter(x => x === k).length)
@@ -2249,13 +2249,13 @@ function hydrateEconomicOperands(
       return
     const qb = evaluateJsonPathNumber(parseRecJson(cb), sel),
       qf = evaluateJsonPathNumber(parseRecJson(cf), sel)
-    if (qb !== undefined && qf !== undefined && (qf === qb || serialOk > 0)) {
+    if (qb !== undefined && qf !== undefined && serialOk > 0 && qf !== qb) {
       out.controlDelta = qf - qb
       out.controlSuccessCount = serialOk
     }
   }
 }
-const SERIAL_DENY: ReadonlySet<number> = new Set([403, 409, 412, 429])
+const SERIAL_STATUS: ReadonlySet<number> = new Set([200, 201, 204, 403, 409, 412, 429])
 const LEDGER_ARRAY_KEYS = ['entries', 'transactions', 'ledger'] as const
 const LEDGER_AMOUNT_KEYS: ReadonlySet<string> = keyVarSet('amount amount_cents delta')
 const LEDGER_GROUP_KEYS: ReadonlySet<string> = keyVarSet(

@@ -1283,7 +1283,14 @@
     "r305-bh35-unread-sibling-credit-fp",
     "r305-pmr14fe-race-echoed-form-transfer-pair-fp",
     "r305-pmr14fe-seq-json-text-from-to-topup-fp",
-    "r9-kernel-econ-guard-opus-bypass-fp"
+    "r9-kernel-econ-guard-opus-bypass-fp",
+    "bh77-quantity-conservation-all-serial-control-denied-fp",
+    "r305-bh77-quantity-conservation-multi-denied-409-412-control-fp",
+    "r305-bh77-quantity-conservation-async-202-control-unsettled-fp",
+    "r305-bh77-quantity-conservation-async-202-control-probe-200-fp",
+    "r305-bh77-quantity-conservation-mixed-409-202-control-fp",
+    "r305-bh77-quantity-conservation-partial-206-control-fp",
+    "r305-bh77-quantity-conservation-settled-noop-control-fp"
   ],
   "terminal_impact/v8_oracle_parser_cache_differential": [
     "a2-universal-primitive-cache-control-spoof-neon-fp",
