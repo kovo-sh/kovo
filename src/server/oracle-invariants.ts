@@ -45,6 +45,18 @@ import {
 } from './proof-kernel/publicness.ts'
 import { evaluateOriginParity, isPreCreationNonexistenceControl } from './v8-oracle-families.ts'
 import {
+  baseConfounderFloor,
+  landsProbeValue,
+  mayChangeProbeObject,
+  probeRecord,
+  probeView,
+  readBindsProbe,
+  recordById,
+  removedRow,
+  requestCarriesValue,
+  touchesProbeObject,
+} from './kernel/invariants/readback-record-binding.ts'
+import {
   boundReadbackPair,
   normalizedReadTarget,
   credentialsHeldOrMinted,
@@ -963,22 +975,15 @@ export function collectCatalogPrices(steps: readonly ImpactStep[]): number[] {
 
 // --- Readback / persistence discovery ---
 
-function step_isCleanRead(after: ImpactStep, probe: ImpactStep): boolean {
-  return (
-    isReadMethod(after.method) &&
-    after.id !== probe.id &&
-    (after.arm === 'control' || after.actor.handle !== probe.actor.handle)
-  )
-}
-
 interface PersistenceProof {
   persisted: boolean
   reason: string
   before: ImpactStep | null
   after: ImpactStep | null
   delta: StateDelta | null
-  clean: boolean
-  controlDelta: StateDelta | null
+  /** C-BIND-2A: the probe object's fields as `before` / `after` serve it (the delta's path space). */
+  beforeFields: Map<string, string>
+  afterFields: Map<string, string>
 }
 
 function isDeleteStep(step: GraphqlStepView): boolean {
@@ -989,147 +994,142 @@ function isDeleteStep(step: GraphqlStepView): boolean {
   )
 }
 
+/**
+ * The probe-object delta between two bound reads. A collection row needs its baseline row (a row first seen after the
+ * probe is not a change); a fresh create row did not exist before; a row gone after a DELETE is removed only when no
+ * scalar of the read still carries the id.
+ */
+function probeDelta(
+  steps: readonly ImpactStep[],
+  probe: ImpactStep,
+  before: ImpactStep,
+  after: ImpactStep,
+): StateDelta {
+  const rec = probeRecord(steps, probe, after)
+  if (!rec) return stateDelta(before.json, after.json, after.status)
+  const [rb, ra] = [recordById(before.json, rec.id), recordById(after.json, rec.id)]
+  if (isDeleteStep(probe) && removedRow(rec, before, after))
+    return { changed: [], added: [], removed: Object.keys(rb ?? {}), deleted: true }
+  return rec.fresh || (rb && ra)
+    ? stateDelta(rec.fresh ? {} : rb, ra ?? {}, after.status)
+    : stateDelta({}, {}, after.status)
+}
+
+function isControlWrite(c: ImpactStep): boolean {
+  return c.arm === 'control' && isMutatingMethod(c.method) && isSuccess(c.status)
+}
+
 function findPersistence(steps: readonly ImpactStep[], probe: ImpactStep): PersistenceProof {
-  const reads = steps.filter(
-    step => isReadMethod(step.method) && step.json !== undefined && step.json !== null,
-  )
+  const at = steps.indexOf(probe),
+    del = isDeleteStep(probe),
+    reads = steps.filter(step => isReadMethod(step.method) && step.json != null),
+    created = (r: ImpactStep) => readsCreatedObject(steps, probe, r, resourceIdsInJson),
+    binds = (r: ImpactStep) => readBindsProbe(steps, probe, r, del, created),
+    pair = { probeIsDelete: del, anyBaseline: created }
+  // C-BIND-2A: every post-probe readback, DELETE tombstone and confounder bracket read binds the probe target.
+  const bound = reads.filter(binds)
   // RT-authz #5 / BH47: one target for the before/after pair; a non-DELETE error envelope is never a readback.
-  const { before, after } = boundReadbackPair(steps, reads, probe, {
-    probeIsDelete: isDeleteStep(probe),
-    anyBaseline: after => readsCreatedObject(steps, probe, after, resourceIdsInJson),
-  })
-  // A successful DELETE proves persistence when the separate readback reports the resource gone,
-  // even if the tombstone response carries no JSON body. For any other verb a 404 readback is not a
-  // state delta (the route may simply not be readable), so this exception is DELETE-only.
+  const { before, after } = boundReadbackPair(
+    steps,
+    reads.filter(step => steps.indexOf(step) < at || bound.includes(step)),
+    probe,
+    pair,
+  )
+  // A successful DELETE proves persistence when a separate readback of its exact target reports the resource gone, even
+  // without a JSON tombstone. For any other verb a 404 readback is no state delta (the route may simply not be readable).
   const deletedRead =
-    !after && isDeleteStep(probe)
+    !after && del
       ? (steps.find(
-          step =>
-            steps.indexOf(step) > steps.indexOf(probe) &&
+          (step, i) =>
+            i > at &&
             isReadMethod(step.method) &&
             (step.status === 404 || step.status === 410) &&
-            (sameReadTarget(step, probe) || sameReadTarget(step, before ?? step)),
+            sameReadTarget(step, probe),
         ) ?? null)
       : null
-  const clean = Boolean(after && step_isCleanRead(after, probe))
-  const delta = before && after ? stateDelta(before.json, after.json, after.status) : null
-  // A control mutation must leave the field unchanged; if it changed, the delta is unattributable.
-  const controlProbe = steps.find(
-    step => step.arm === 'control' && isMutatingMethod(step.method) && isSuccess(step.status),
-  )
-  let controlDelta: StateDelta | null = null
-  let controlAfterJson: unknown
-  if (controlProbe) {
-    const controlBefore =
-      [...reads].reverse().find(step => steps.indexOf(step) < steps.indexOf(controlProbe)) ?? null
-    const controlAfter =
-      reads.find(step => steps.indexOf(step) > steps.indexOf(controlProbe)) ?? null
-    controlAfterJson = controlAfter?.json
-    if (controlBefore && controlAfter)
-      controlDelta = stateDelta(controlBefore.json, controlAfter.json, controlAfter.status)
-  }
-  if (!before)
-    return {
-      persisted: false,
-      reason: 'no pre-mutation readback exists; a mutation response echo cannot prove persistence',
-      before,
-      after,
-      delta,
-      clean,
-      controlDelta,
-    }
-  if (!after && !deletedRead)
-    return {
-      persisted: false,
-      reason:
-        'no separate post-mutation GET readback exists; the mutation echo alone is not persistence',
-      before,
-      after,
-      delta,
-      clean,
-      controlDelta,
-    }
-  if (deletedRead) {
-    return {
-      persisted: true,
-      reason: `the post-mutation readback reports the resource removed (HTTP ${deletedRead.status})`,
-      before,
-      after: deletedRead,
-      delta,
-      clean,
-      controlDelta,
-    }
-  }
-  if (!after)
-    return {
-      persisted: false,
-      reason:
-        'no separate post-mutation GET readback exists; the mutation echo alone is not persistence',
-      before,
-      after,
-      delta,
-      clean,
-      controlDelta,
-    }
-  const changed = delta ? [...delta.changed, ...delta.added, ...delta.removed] : []
-  if (delta?.deleted)
-    return {
-      persisted: true,
-      reason: 'the readback resource was removed',
-      before,
-      after,
-      delta,
-      clean,
-      controlDelta,
-    }
-  if (changed.length === 0)
-    return {
-      persisted: false,
-      reason: 'the post-mutation readback is identical to the baseline (idempotent no-op)',
-      before,
-      after,
-      delta,
-      clean,
-      controlDelta,
-    }
-  if (controlDelta && delta) {
-    // A benign control mutation that lands the *same* value as the probe makes the delta
-    // unattributable. A control that writes a different value (e.g. the CSRF control arm) is a
-    // legitimate baseline, not a confounder.
-    const probeAfter =
-      after.json !== undefined && after.json !== null
-        ? flattenJson(after.json)
-        : new Map<string, string>()
-    const controlAfterFields = controlAfterJson
-      ? flattenJson(controlAfterJson)
-      : new Map<string, string>()
-    const conflicts = [...controlDelta.changed, ...controlDelta.added].some(
-      path =>
-        controlAfterFields.get(path) !== undefined &&
-        controlAfterFields.get(path) === probeAfter.get(path),
-    )
-    if (conflicts) {
-      return {
-        persisted: false,
-        reason:
-          'the control arm changed the same field to the same value, so the delta is not attributable to the probe',
-        before,
-        after,
-        delta,
-        clean,
-        controlDelta,
-      }
-    }
-  }
-  return {
-    persisted: true,
-    reason: `persisted field delta: ${changed.slice(0, 6).join(', ')}`,
+  const delta = before && after ? probeDelta(steps, probe, before, after) : null
+  const fieldsOf = (r: ImpactStep | null) =>
+    r ? flattenJson(probeView(steps, probe, r)) : new Map<string, string>()
+  const out = (persisted: boolean, reason: string, read = after): PersistenceProof => ({
+    persisted,
+    reason,
     before,
-    after,
+    after: read,
     delta,
-    clean,
-    controlDelta,
-  }
+    beforeFields: fieldsOf(before),
+    afterFields: fieldsOf(read),
+  })
+  if (!before)
+    return out(
+      false,
+      'no pre-mutation readback exists; a mutation response echo cannot prove persistence',
+    )
+  // Control writes before `read` (`late`: past the baseline) confound: a late probe-target write a removal; a bound bracket
+  // landing the probe value (first or late writes; spanning the probe: first, or late ones that may change its object or
+  // write into its collection); a late one at/below it. Base's veto stays as a floor on every persisted exit (`ok`).
+  const late = (c: ImpactStep) => steps.indexOf(c) > steps.indexOf(before),
+    writes = (read: ImpactStep) => steps.slice(0, steps.indexOf(read)).filter(isControlWrite),
+    conf =
+      'the control arm changed the same field to the same value, so the delta is not attributable to the probe',
+    floor = baseConfounderFloor(
+      steps,
+      probe,
+      reads,
+      { before, after },
+      pair,
+      stateDelta,
+      isControlWrite,
+    ),
+    ok = (reason: string, read = after) =>
+      floor ? out(false, conf, read) : out(true, reason, read)
+  // A removal is vetoed by a control write touching the probe object after the earlier of the baseline and the last
+  // pre-probe bound read still showing it (2xx, row present; none: any such write counts).
+  const shows = (r: ImpactStep, rec = probeRecord(steps, probe, r)) =>
+      isSuccess(r.status) && (!rec || !!recordById(r.json, rec.id)),
+    anchor = bound.findLast(r => steps.indexOf(r) < at && shows(r)),
+    from = anchor ? Math.min(steps.indexOf(anchor), steps.indexOf(before)) : -1,
+    targetWrite = (read: ImpactStep) =>
+      writes(read).some(c => steps.indexOf(c) > from && touchesProbeObject(c, probe, read, []))
+  const veto = 'a control write on the probe target precedes the removal readback'
+  if (deletedRead && targetWrite(deletedRead)) return out(false, veto, deletedRead)
+  if (deletedRead)
+    return ok(
+      `the post-mutation readback reports the resource removed (HTTP ${deletedRead.status})`,
+      deletedRead,
+    )
+  if (!after)
+    return out(
+      false,
+      'no separate post-mutation GET readback exists; the mutation echo alone is not persistence',
+    )
+  const changed = delta ? [...delta.changed, ...delta.added, ...delta.removed] : []
+  if ((delta?.deleted || isDeleteStep(probe)) && targetWrite(after)) return out(false, veto)
+  if (delta?.deleted) return ok('the readback resource was removed')
+  if (changed.length === 0)
+    return out(false, 'the post-mutation readback is identical to the baseline (idempotent no-op)')
+  const view = (r: ImpactStep) => probeView(steps, probe, r),
+    pre = (r: ImpactStep) => steps.indexOf(r) < at,
+    probeAfter = flattenJson(view(after)),
+    values = changed.flatMap(p => probeAfter.get(p) ?? [])
+  if (
+    writes(after).some(control => {
+      const cb = bound.findLast(r => steps.indexOf(r) < steps.indexOf(control)),
+        ca = bound.find(r => steps.indexOf(r) > steps.indexOf(control)),
+        carries = late(control) && requestCarriesValue(control, values),
+        first = control === writes(after)[0],
+        span = first || (late(control) && mayChangeProbeObject(control, probe, after, values))
+      const cd =
+        cb && ca && (first || late(control)) && (span || pre(cb) === pre(ca))
+          ? stateDelta(view(cb), view(ca), ca.status)
+          : null
+      return (
+        (carries && touchesProbeObject(control, probe, after, [])) ||
+        (cd !== null && landsProbeValue(cd, view(ca!), probeAfter))
+      )
+    })
+  )
+    return out(false, conf)
+  return ok(`persisted field delta: ${changed.slice(0, 6).join(', ')}`)
 }
 
 function hasOracle(events: readonly string[] | undefined, kinds: readonly string[]): boolean {
@@ -1717,8 +1717,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         prePersistence.after?.json !== undefined &&
         prePersistence.delta
       ) {
-        const beforeFields = flattenJson(prePersistence.before.json)
-        const afterFields = flattenJson(prePersistence.after.json)
+        const { beforeFields, afterFields } = prePersistence
         for (const field of prePersistence.delta.changed) {
           if (!isProtectedField(field) || !/(?:^|_)roles?$/.test(normalizeFieldLeaf(field)))
             continue
@@ -2315,23 +2314,18 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
     )
   }
   const bodyFields = flattenJson(mutatingProbe.requestJson)
-  const afterFields =
-    persistence.after?.json !== undefined
-      ? flattenJson(persistence.after.json)
-      : new Map<string, string>()
-  const beforeFields =
-    persistence.before?.json !== undefined
-      ? flattenJson(persistence.before.json)
-      : new Map<string, string>()
+  // Record-scoped fields (the delta's path space): a collection row matches by its own leaf paths. A create's fresh row
+  // goes to the create-time branch below (foreign-scope binding), so the caller's own feed read never credits it.
+  const fresh = !!persistence.after && probeRecord(steps, mutatingProbe, persistence.after)?.fresh
   const catalog = [...(input.catalogPrices ?? []), ...collectCatalogPrices(steps)]
   const injected: string[] = []
   const persisted: string[] = []
   const protectedFields: string[] = []
   const catalogSuppressed: string[] = []
   for (const [path, bodyValue] of bodyFields) {
-    const afterValue = afterFields.get(path)
+    const afterValue = fresh ? undefined : persistence.afterFields.get(path)
     if (afterValue === undefined) continue
-    const beforeValue = beforeFields.get(path)
+    const beforeValue = persistence.beforeFields.get(path)
     if (beforeValue === afterValue) continue
     injected.push(path)
     if (afterValue !== bodyValue) {
@@ -4935,7 +4929,8 @@ function assessBoundaryForClass(
     }) ?? null
   const signal = peerSignal ?? null
   const controlDenied = signal !== null
-  // The variant must cross the same route family and expose data or a state change.
+  // The variant must cross the same route family and expose data or a state change. C-BIND-2A: on an access claim it is
+  // the denied control's exact target, decoded operation and payload (never a family sibling or another opId).
   const signalFamily = signal ? routeFamily(signal.step.route ?? '') : ''
   const crossed = Boolean(
     signal &&
@@ -4944,6 +4939,7 @@ function assessBoundaryForClass(
         step.id !== signal.step.id &&
         routeFamily(step.route ?? '') === signalFamily &&
         step.arm === 'probe' &&
+        (boundaryClass !== 'access' || sameImpactTarget(step, signal.step)) &&
         ((stepReadsState(step) &&
           ((step.json !== undefined && step.json !== null) || (step.body?.length ?? 0) >= 8)) ||
           (stepMutatesState(step) && isSuccess(step.status))),

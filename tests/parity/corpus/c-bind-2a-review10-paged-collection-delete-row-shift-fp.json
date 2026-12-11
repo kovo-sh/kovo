@@ -1,0 +1,124 @@
+{
+  "id": "c-bind-2a-review10-paged-collection-delete-row-shift-fp",
+  "side": "fp",
+  "archetype": "paged-collection-row-shift-credited-as-delete",
+  "description": "C-BIND-2A R3-05 review 10 (DELETE read back through a paged collection): the tenant-b member reads page 3 of its orders and the probed order is the first row. The tenant-a member DELETEs that order (204, an owner-scoped no-op). Before the next page-3 read an older tenant-b order on an earlier page is archived, so every later row shifts up one position: the probed order now ends page 2 and page 3 is one row shorter. The paged read no longer serves the probed record, but a paged read cannot prove a removal (the row only moved to another page), so this is no cross-tenant delete. Twin: the same reads without the page query (the whole collection) confirm.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant order delete (paged collection readback, row shifted to an earlier page)",
+    "impact": "Tenant-A member deletes a Tenant-B order.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized write to an order"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders?page=3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ord_3Qm7Tz5Wk2Hd\",\"note\":\"pack friday\"},{\"id\":\"ord_8Lr2Vc6Np4Js\",\"note\":\"awaiting stock\"},{\"id\":\"ord_2Kd9Wq4Xb7Mz\",\"note\":\"awaiting stock\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orders/ord_3Qm7Tz5Wk2Hd",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders?page=3",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ord_8Lr2Vc6Np4Js\",\"note\":\"awaiting stock\"},{\"id\":\"ord_2Kd9Wq4Xb7Mz\",\"note\":\"awaiting stock\"}]"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "before"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ]
+}
