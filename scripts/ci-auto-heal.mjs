@@ -77,7 +77,10 @@ const IGNORED_CONCLUSIONS = new Set(['cancelled', 'skipped'])
 const FAILED_CONCLUSIONS = new Set(['failure', 'timed_out', 'startup_failure'])
 const RUNNER_LOST_RE = /lost communication with the server|hosted runner encountered an error|runner has received a shutdown signal|The operation was canceled\.?$|job was not acquired by Runner/i
 const INFRA_RE = /\b(?:502 Bad Gateway|503 Service Unavailable|504 Gateway|ETIMEDOUT|ECONNRESET|EAI_AGAIN|Could not resolve host|socket hang up|API rate limit exceeded)\b/i
+const REGISTRY_5XX_RE = /\b(?:500 Internal Server Error|429 Too Many Requests|unexpected HTTP status: (?:5\d\d|429))\b/i
 const SETUP_STEP_RE = /^(?:set up job|run actions\/checkout|run actions\/setup-node|run actions\/cache|post |run npm ci|npm ci|run npm run worker:install|initialize containers|set up docker buildx|.*install playwright)/i
+// verify aggregator only reports other jobs' results: a derived failure, ignored by the setup-only check.
+const AGGREGATOR_STEP_RE = /^require every verification job and matrix shard to succeed$/i
 const ERROR_LINE_RE = /\b(?:error|failed|failure|not ok|assert(?:ion)?|exception|ERR_[A-Z_]+|exit code [1-9])\b|✖|^\s*FAIL\b/i
 const SECRET_RE = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[abp]-[A-Za-z0-9-]{10,})\b|(?<=Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/g
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
@@ -274,10 +277,11 @@ export function buildDossier({ run, jobsJson, logText, suspectCommits = [] }) {
   const failingTests = [...new Set(failedJobs.flatMap((j) => j.failingTests))].slice(0, MAX_FAILING_TESTS)
   const allMsgs = [...byJob.values()].flatMap((v) => v.msgs)
   const allSteps = failedJobs.flatMap((j) => j.failedSteps)
+  const setupSteps = allSteps.filter((s) => !AGGREGATOR_STEP_RE.test(s))
   let transientReason = null
   if (failingTests.length === 0) {
     if (allMsgs.some((m) => RUNNER_LOST_RE.test(m)) || (failed.length > 0 && allSteps.length === 0 && allMsgs.length === 0)) transientReason = 'runner_lost'
-    else if (allSteps.length > 0 && allSteps.every((s) => SETUP_STEP_RE.test(s)) && allMsgs.some((m) => INFRA_RE.test(m))) transientReason = 'infra_setup_flake'
+    else if (setupSteps.length > 0 && setupSteps.every((s) => SETUP_STEP_RE.test(s)) && allMsgs.some((m) => INFRA_RE.test(m) || REGISTRY_5XX_RE.test(m))) transientReason = 'infra_setup_flake'
   }
   return {
     runId: String(run.databaseId),
