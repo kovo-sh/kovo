@@ -1,5 +1,5 @@
 import type { PlaywrightPageLike } from './browser-session-auth-types.ts'
-import { SessionLivenessError, verifySessionLiveness } from './session-liveness.ts'
+import { matchesLoginUrl, SessionLivenessError, verifySessionLiveness } from './session-liveness.ts'
 import type {
   AuthLivenessSignature,
   LivenessProbeFn,
@@ -29,9 +29,12 @@ export function mainFrameNavigationResponse(
   }
 }
 
-function navigationUrl(raw: string | undefined): URL | undefined {
-  return raw && URL.canParse(raw) ? new URL(raw) : undefined
+function navigationUrl(raw: string | null | undefined, base?: string): URL | undefined {
+  return raw && URL.canParse(raw, base) ? new URL(raw, base) : undefined
 }
+
+const sameRoute = (a: URL, b: URL): boolean =>
+  a.origin === b.origin && a.pathname === b.pathname && a.search === b.search
 
 interface NavigationRequest {
   method?(): string
@@ -89,6 +92,18 @@ export async function assertBrowserSessionLive(params: {
       documentUrl.pathname === responseUrl.pathname
     return exactUrl || historyUpdate
   }
+  // A bound document's route evidence is its own response URL when that URL IS the verify route: a client-side
+  // query/fragment rewrite of the same document (hydration adding `?tab=…` / `#section`) never moves the verify
+  // route's HTTP evidence off it. A rewrite onto the configured login URL still reports the page URL (login landing).
+  const verifyRoute = navigationUrl(params.verifyPath, params.signature.requestOrigin)
+  const loginUrl = navigationUrl(signature.loginUrl, params.signature.requestOrigin) ?? null
+  const routeEvidenceUrl = (pageUrl: string): string => {
+    const current = navigationUrl(pageUrl)
+    const wireOnVerifyRoute = responseUrl && verifyRoute && sameRoute(responseUrl, verifyRoute)
+    return current && wireOnVerifyRoute && !matchesLoginUrl(current, loginUrl)
+      ? responseUrl.href
+      : pageUrl
+  }
   const settled: { probe: LivenessProbeResult | null } = { probe: null }
   const probeFn: LivenessProbeFn = async () => {
     const startingUrl = page.url()
@@ -107,7 +122,7 @@ export async function assertBrowserSessionLive(params: {
             }
           : undefined,
       status: navigationStable ? response.status?.() : undefined,
-      finalUrl,
+      finalUrl: navigationStable ? routeEvidenceUrl(finalUrl) : finalUrl,
       headers: navigationStable ? response.headers?.() : undefined,
       body: navigationStable ? body : undefined,
       bodyIncomplete: body === undefined || !navigationStable,
