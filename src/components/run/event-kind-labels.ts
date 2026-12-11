@@ -21,7 +21,6 @@ export const EVENT_KIND_LABELS: Readonly<Record<string, string>> = {
   'finding.floor_preserved': 'Verified finding preserved',
   'retest.queued': 'Fix verification queued',
   'retest.complete': 'Fix verification finished',
-  'planner.ready_steps_stranded': 'Queued steps waiting',
   'chain_step.created': 'Plan step added',
   'chain_step.canceled': 'Plan step canceled',
   'fact.recorded': 'Fact recorded',

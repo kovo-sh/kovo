@@ -1050,7 +1050,7 @@ describe('R3-09 run-scoped state, direct DB writes and reachability ratchets', (
           '  private readonly retryCountsByRun: Map<string, number>',
           '  private readonly pendingByAssign = new Map<string, string>()',
           '  constructor(runState: { mapView: (k: string) => Map<string, number> }) {',
-          '    this.retryCountsByRun = runState.mapView("providerRetriesTotal")',
+          '    this.retryCountsByRun = runState.mapView("providerStallRetries")',
           '  }',
           '  track(runId: string, assignmentId: string) {',
           '    this.retryCountsByRun.set(runId, 1)',
@@ -1071,8 +1071,8 @@ describe('R3-09 run-scoped state, direct DB writes and reachability ratchets', (
     test('per-run retry state lives in RunOrchestrationStateStore and disposes cleanly', () => {
       // Kill-v8 Stage 2 retired the ExecWorkerRunner-owned runState (the v8 worker loop is gone); the shared store stays.
       const sharedRunState = new RunOrchestrationStateStore()
-      sharedRunState.ensure('run-r309-a').providerRetriesTotal = 2
-      assert.equal(sharedRunState.get('run-r309-a')?.providerRetriesTotal, 2)
+      sharedRunState.ensure('run-r309-a').providerStallRetries = 2
+      assert.equal(sharedRunState.get('run-r309-a')?.providerStallRetries, 2)
       sharedRunState.disposeRun('run-r309-a')
       assert.equal(sharedRunState.get('run-r309-a'), undefined)
     })

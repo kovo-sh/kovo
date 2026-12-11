@@ -5,22 +5,12 @@
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
 import type { ExecCoordinatorTask } from '../exec-exchange.ts'
-import type { Fact } from '../../store.ts'
-import type { ReinvestigationGuard } from './exec-dispatch.ts'
-import type { FrontierWaveController } from './exec-dispatch-plan.ts'
 import type { OobDrainResult } from './oob-drain.ts'
-import type { DispatchFunnelCounts, QuarantinedOriginRecord } from './exec-dispatch-types.ts'
+import type { QuarantinedOriginRecord } from './exec-dispatch-types.ts'
 
 // ============================================================================
 // Unified per-run orchestration state (Move O5: replaces 40+ parallel Maps/Sets)
 // ============================================================================
-
-export interface RunPlannerErrorState {
-  goalRevision: number
-  consecutiveErrors: number
-  backoffUntil: number
-  breakerTripped: boolean
-}
 
 export interface RunAgenticLaneJob {
   controller: AbortController
@@ -49,7 +39,7 @@ export type RunOobDrainSummary = OobDrainResult
 
 /**
  * Single cohesive per-run orchestration record (Move O5) consolidating planner, lane, auth, lab,
- * telemetry, staging, and frontier bookkeeping so run disposal reclaims every field atomically.
+ * telemetry, and staging bookkeeping so run disposal reclaims every field atomically.
  */
 export interface RunOrchestrationState {
   readonly runId: string
@@ -59,29 +49,13 @@ export interface RunOrchestrationState {
   plannerTask?: ExecCoordinatorTask
   plannerTimerCancel?: () => void
   plannerDirty: boolean
-  plannerDoneRound?: number
-  plannerErrorState?: RunPlannerErrorState
-  dryStreakObserved?: number
-  /** Wave-1 overflow audit suspects awaiting promotion (Recall Lever 1 deferred suspect queue). */
-  deferredAuditSuspects?: Fact[]
-  dispatchFunnel?: DispatchFunnelCounts
-  strandedReadyEvents?: number
-  reinvestigationGuard?: ReinvestigationGuard
-  plannerEmptyRounds?: number
-  plannerDryRounds?: number
-  plannerCompletedAtLastRound?: number
-  plannerEvidenceFrontier?: { confirmed: number; primitives: number }
-  frontierController?: FrontierWaveController
-  plannerSeenCausalEdges?: Set<string>
   quarantinedOrigins?: Map<string, QuarantinedOriginRecord>
   stepIds?: Set<string>
   runLifecycleUnsub?: () => void
   // Auth / floor / vault / trace (lab targets are owned by LabRunner, keyed by run id)
-  recordedPersonaResources?: Set<string>
   runAuthStarted?: string
   runAuthInFlight?: AbortController
   agenticLaneJob?: RunAgenticLaneJob
-  agenticLaneStopping: boolean
   verificationDraining: boolean
   laneStartedAt?: number
   laneWallMs?: number
@@ -101,10 +75,7 @@ export interface RunOrchestrationState {
   providerStallRetries?: number
   providerStallTimeouts?: number
   providerStallWallSaved?: number
-  providerRetryCounts?: Map<string, number>
-  providerRetriesTotal?: number
   wallClockRotations?: number
-  warmSecretEpoch?: string
   warmPoolPolicyRotations?: number
   // Staging isolation
   stagingTaggedMutations?: number
@@ -112,33 +83,16 @@ export interface RunOrchestrationState {
   stagingCleaned?: number
   stagingCreatedEntities?: Set<string>
   stagingGrant?: Grant
-  // Sub-keyed run-scoped sets/maps (reclaimed in O(1) on disposeRun)
-  prePhase0SeededSteps: Map<string, boolean>
+  // Sub-keyed run-scoped sets (reclaimed in O(1) on disposeRun)
   circuitNotified: Set<string>
-  agenticLaneCompleted: Set<string>
-  emittedSealedHandleSets: Map<string, Set<string>>
-  detLeadStepKeys: Set<string>
-  detLeadGateRejected: Set<string>
-  cappedLeadReported: Set<string>
-  tierAStepKeys: Set<string>
-  strandedBackstopReported: Set<string>
 }
 
 export function createRunOrchestrationState(runId: string): RunOrchestrationState {
   return {
     runId,
     plannerDirty: false,
-    agenticLaneStopping: false,
     verificationDraining: false,
-    prePhase0SeededSteps: new Map(),
     circuitNotified: new Set(),
-    agenticLaneCompleted: new Set(),
-    emittedSealedHandleSets: new Map(),
-    detLeadStepKeys: new Set(),
-    detLeadGateRejected: new Set(),
-    cappedLeadReported: new Set(),
-    tierAStepKeys: new Set(),
-    strandedBackstopReported: new Set(),
   }
 }
 
@@ -151,14 +105,6 @@ export type RunBooleanField = NonNullable<
 export type RunOptionalField = NonNullable<
   {
     [K in keyof RunOrchestrationState]-?: undefined extends RunOrchestrationState[K] ? K : never
-  }[keyof RunOrchestrationState]
->
-
-export type RunSubMapField<V> = NonNullable<
-  {
-    [K in keyof RunOrchestrationState]-?: RunOrchestrationState[K] extends Map<string, V>
-      ? K
-      : never
   }[keyof RunOrchestrationState]
 >
 

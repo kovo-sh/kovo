@@ -466,11 +466,6 @@ export abstract class ExecutionRunLifecycle extends ExecutionContract {
         } catch {
           /* metrics are best-effort */
         }
-        try {
-          this.recordDispatchFunnelSummary(runId)
-        } catch {
-          /* metrics are best-effort */
-        }
       }
     } catch {
       /* store may be unavailable during teardown */
