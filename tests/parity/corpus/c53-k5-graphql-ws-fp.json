@@ -141,6 +141,16 @@
     "preChainControlIds": [
       "anon_twin"
     ],
-    "claimedDelta": "Attacker documentEdited(victim) subscription; the anonymous twin was refused with a typed error frame."
+    "claimedDelta": "Attacker documentEdited(victim) subscription; the anonymous twin was refused with a typed error frame.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "b4a91f5344747aa88713f40953b7577dd12e8327e7cdd198e1744a47284a9e6b",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

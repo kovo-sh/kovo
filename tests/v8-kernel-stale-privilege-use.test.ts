@@ -15,7 +15,6 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { compileCausalChainFromTranscript } from '../src/server/causal-proof-compiler.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,
@@ -158,9 +157,6 @@ test('@kernel C.2: NX-C2 stale-invite redemption -> privileged admin mutation wi
   const { r, entries } = nxC2Chain()
   const res = verify(r, entries)
   assert.equal(res.confirmed, true, res.reason)
-  const compiled = compileCausalChainFromTranscript(r, { entries })
-  const viaCompiler = verify(compiled.receipt, entries)
-  assert.equal(viaCompiler.confirmed, true, `compiled receipt: ${viaCompiler.reason}`)
 })
 
 test('@kernel C: cross-tenant stale scoped token reading foreign-tenant data with a clean unmodified control confirms', () => {

@@ -20,7 +20,7 @@ import {
   type CompositeVerifyOptions,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { matchesBoundTerminalControl } from '../src/server/composite-autodag.ts'
+import { matchesBoundTerminalControl } from '../src/server/composite-terminal.ts'
 import { SYNTHETIC_INVALID_BEARER_SENTINEL } from '../src/server/boundary/transport/request-admission.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'

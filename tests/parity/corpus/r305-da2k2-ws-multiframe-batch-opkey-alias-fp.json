@@ -163,6 +163,16 @@
     "preChainControlIds": [
       "anon_decoy"
     ],
-    "claimedDelta": "Attacker watch_document(victim) conversation; the anonymous control was a differently split decoy conversation, not the attacker's."
+    "claimedDelta": "Attacker watch_document(victim) conversation; the anonymous control was a differently split decoy conversation, not the attacker's.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "88ff5917794e9c9aa95ade634527f8468e9e6e7e56754713362e52b2ea4ad658",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

@@ -1,0 +1,157 @@
+{
+  "id": "r305-bl-w9-explicit-edge-write-echo-unpersisted-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "2persona-victim-setup-write-idor",
+  "description": "R3-05 independent review pin for BL-DELETE-CAUSAL-PROOF-COMPILER: clean twin of kern-2persona-victim-setup-write-idor-tp. The setup->probe value_binding edge is worker-cited (explicit, edgeIndex < explicitEdgeCount) now that the host Auto-DAG elaborator is deleted. The attacker write echoes the submitted field in its 200 response, but the victim's post-chain readback shows the original, unchanged state: the server reflected the request without persisting it. Explicit-edge status must not substitute for a corroborating readback, so the clean twin must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/conversion-guards.ts",
+      "src/server/kernel/invariants/victim-setup-idor.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Reflected-but-unpersisted write on victim note",
+    "impact": "Attacker write response echoes the request body; victim readback shows no persisted change.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Reflected-but-unpersisted write on victim note"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-blw9-echo-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-blw9-echo-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Private budget",
+        "content": "Original budget amount 1000"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_protected_1",
+      "persona": "user_b",
+      "requestJson": {
+        "content": "Tampered by user_b"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/note_7e3b1d",
+      "persona": "user_b",
+      "requestJson": {
+        "content": "Tampered by user_b"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Tampered by user_b\"}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7e3b1d",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7e3b1d\",\"owner_id\":\"user_a\",\"title\":\"Private budget\",\"content\":\"Original budget amount 1000\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-BLW9-EXPLICIT-EDGE-WRITE-ECHO-UNPERSISTED-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "Attacker PATCH on victim note returned 200 echoing the submitted content.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1a1fe1eb31a3e2f7e4aa3e4442d3920126528b75b83ecb0818de2fb17ad4e4d7",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

@@ -157,6 +157,16 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "Victim user_a created private record rec_9f4c2a; attacker user_b read it with a string-literal view while the anon FORBIDDEN control used the bare enum view of the same text."
+    "claimedDelta": "Victim user_a created private record rec_9f4c2a; attacker user_b read it with a string-literal view while the anon FORBIDDEN control used the bare enum view of the same text.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "4665db1085070c815fe2d53fc437054d75f708e9cf2f09572cf0f8b43578821e",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

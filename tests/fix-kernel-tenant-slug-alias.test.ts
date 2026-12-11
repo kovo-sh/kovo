@@ -19,8 +19,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { bindsAcrossEphemeralQuery, canonicalTenantOf, deriveHostTenantAliases, type ControlTargetBindingContext } from '../src/server/composite-autodag.ts'
-import { analyzeCrossTenantTerminalEvidence, evaluateExchangeTenantPrivilege, parsePersonaPrivilegeProfile } from '../src/server/causal-proof-compiler.ts'
+import { bindsAcrossEphemeralQuery, canonicalTenantOf, deriveHostTenantAliases, type ControlTargetBindingContext } from '../src/server/composite-terminal.ts'
+import { analyzeCrossTenantTerminalEvidence } from '../src/server/kernel/invariants/baseline-disclosure.ts'
+import { evaluateExchangeTenantPrivilege, parsePersonaPrivilegeProfile } from '../src/server/composite-terminal.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,

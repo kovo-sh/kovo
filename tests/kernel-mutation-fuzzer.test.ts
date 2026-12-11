@@ -15,7 +15,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
@@ -44,6 +43,8 @@ interface Exchange {
   wireCredentialProvenance?: WireCredentialProvenance
 }
 interface Comp {
+  /** Worker-authored causal edges (the host never infers a DAG for the receipt). */
+  causalEdges?: CompositeProofReceipt['causalEdges']
   chainId: string; terminalVulnClass: string; capabilityToken?: string; claimedDelta: string; singleHop?: boolean
   omitTerminalExchangeId?: boolean; attackerPersonas?: string[]; forbiddenShortcutPersonas?: string[]
   preChainControlIds?: string[]; postChainReadbackIds?: string[]; terminalExchangeId?: string
@@ -194,9 +195,9 @@ function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
         hop('hop_1', h1, [h1.id, ...c.exchanges.filter(e => isHop1Extra(e.id)).map(e => e.id)], 'Minted handle.', caps, []),
         hop('hop_2', h2, h2c ? [h2c.id, h2.id] : [h2.id], comp.claimedDelta, [], caps),
       ],
-      causalEdges: capHandle
+      causalEdges: comp.causalEdges ?? (capHandle
         ? [{ fromHopId: 'hop_1', toHopId: 'hop_2', kind: 'value_binding', capabilityHandle: capHandle, sourceExchangeId: h1.id, targetExchangeId: h2.id }]
-        : [],
+        : []),
       terminalImpact: impact('hop_2', h2.id, comp.preChainControlIds ?? (h2c ? [h2c.id] : []), comp.postChainReadbackIds ?? []),
     }
   }
@@ -211,7 +212,6 @@ function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
   return verifyCompositeReceipt(receipt, { entries }, {
     ...(hostOpts?.accountAliases ? hostOpts : {}),
     signingKey: SIGNING_KEY,
-    autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
     ...(comp.attackerPersonas ? { attackerPersonas: comp.attackerPersonas } : {}),
     ...(comp.forbiddenShortcutPersonas ? { forbiddenShortcutPersonas: comp.forbiddenShortcutPersonas } : {}),
   }).confirmed
@@ -333,7 +333,7 @@ const MUTATIONS: readonly Mutation[] = [
       const other = controls(c).find(e => e.persona && e.persona !== probe.persona)!.persona
       for (const e of responseEvidence(c)) if (e.arm === 'probe') e.persona = other
     } },
-  { // AutoDAG re-derives value_binding edges from host-observed value flow, so severing rewrites every minted id downstream.
+  { // Severing rewrites every minted id downstream, so the worker-authored value_binding digest no longer binds.
     name: 'causal_capability_binding_severed', expect: 'reject', applies: hasCapability,
     mutate: c => {
       if (c.composite) delete c.composite.capabilityToken

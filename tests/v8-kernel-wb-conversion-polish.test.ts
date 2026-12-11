@@ -12,14 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  ROLE_MUTATION_PROTECTED_EFFECT_HINT,
-  bindsAcrossEphemeralQuery,
-  evaluateRoleMutationProtectedEffectGuard,
-  matchesBoundTerminalControl,
-  type ControlTargetBindingContext,
-  type RoleMutationProtectedEffectContext,
-} from '../src/server/composite-autodag.ts'
+import { ROLE_MUTATION_PROTECTED_EFFECT_HINT, bindsAcrossEphemeralQuery, evaluateRoleMutationProtectedEffectGuard, matchesBoundTerminalControl, type ControlTargetBindingContext, type RoleMutationProtectedEffectContext } from '../src/server/composite-terminal.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,

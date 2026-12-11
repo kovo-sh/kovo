@@ -137,6 +137,16 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "Untyped GraphQL message-only error without extensions.code must never bind as a clean denied control."
+    "claimedDelta": "Untyped GraphQL message-only error without extensions.code must never bind as a clean denied control.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "095b7a281a04b6ab27953e5bc814d9da74ba0dfab6ad0e87998f84bab6154770",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

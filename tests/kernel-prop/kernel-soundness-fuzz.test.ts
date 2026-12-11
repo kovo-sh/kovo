@@ -12,7 +12,7 @@
  *  2. Substantive payload & mutation completeness: substantive/sensitive fields, scalar wrappers, privileged
  *     paths, corroborated mutations, and multi-hop text/plain exports are never read-only, and valid chains
  *     confirm regardless of JSON key order, header-name casing, or extra benign metadata. Also covers
- *     `analyzeCrossTenantTerminalEvidence`, `compileCausalChainFromTranscript`, `evaluateOwnScopeTerminalGuard`,
+ *     `analyzeCrossTenantTerminalEvidence`, `evaluateOwnScopeTerminalGuard`,
  *     `isJobOrHandleStub`, and the v8 `temporal_revocation` family verifier.
  *  3. Stale-privilege & control integrity: mutated/synthetic/credential-less/signature-only controls,
  *     regenerated post-revocation credentials, own-tenant benign reads, mismatched control
@@ -29,11 +29,7 @@
  */
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import {
-  analyzeCrossTenantTerminalEvidence,
-  compileCausalChainFromTranscript,
-  isReadOnlyDirectoryOrMetadataImpact,
-} from '../../src/server/causal-proof-compiler.ts'
+import { analyzeCrossTenantTerminalEvidence, isReadOnlyDirectoryOrMetadataImpact } from '../../src/server/kernel/invariants/baseline-disclosure.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,
@@ -348,21 +344,6 @@ describe('Property Family 2: substantive payload & mutation completeness', () =>
       assert.equal(isReadOnlyDirectoryOrMetadataImpact(term), false)
       assert.equal(analyzeCrossTenantTerminalEvidence(term, own, false, true, [], false, false).crossTenantSatisfied, false, `F2-text#${i}: unbound opaque text never proves cross-tenant impact`)
       assert.equal(analyzeCrossTenantTerminalEvidence(term, own, true, true, [], false, true).crossTenantSatisfied, false, `F2-text#${i}: a stub never proves cross-tenant impact`)
-      count('F2')
-    }
-  })
-
-  it('compileCausalChainFromTranscript infers the omitted value_binding edge and the compiled chain still confirms', () => {
-    for (let i = 0; i < 150; i++) {
-      const r = base.fork(60_000 + i)
-      const c: ReceiptCase = i % 2 === 0 ? temporalRevocationCase(r, { dropEdges: true, headerRng: r }) : crossTenantStaleCase(r, { dropEdges: true, headerRng: r })
-      const entries = signEntries(c.entries)
-      const compiled = compileCausalChainFromTranscript(c.receipt, { entries })
-      assert.ok(compiled.inferredEdges.some(e => e.kind === 'value_binding' && e.fromHopId === 'hop_1' && e.toHopId === 'hop_2'), `F2-compile#${i}: ${JSON.stringify(compiled.inferredEdges)}`)
-      assert.equal(compiled.receipt.hops.length, c.receipt.hops.length, 'the compiler never drops hops')
-      expectVerdict({ ...c, receipt: compiled.receipt }, true, `F2-compile#${i}`)
-      const again = compileCausalChainFromTranscript(c.receipt, { entries })
-      assert.deepEqual(again.inferredEdges, compiled.inferredEdges, 'compilation is deterministic')
       count('F2')
     }
   })

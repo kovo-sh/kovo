@@ -151,6 +151,16 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "Batched anon getRecord(rec_3e8b51) denial must never bind a slot-swapped batch whose rec_3e8b51 slot invokes recordPreview instead of getRecord."
+    "claimedDelta": "Batched anon getRecord(rec_3e8b51) denial must never bind a slot-swapped batch whose rec_3e8b51 slot invokes recordPreview instead of getRecord.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "e4acdb51bf7e33c5c78b52d07fd9c685ff655fe2db9070c47c7530bf8d116658",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

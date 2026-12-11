@@ -31,7 +31,6 @@ import {
 } from './composite-terminal.ts'
 import { textExportCorroborationCitationError as corrobErr } from './kernel/support/text-export-evidence.ts'
 import {
-  enforceAutoDagEdgesOnly,
   evaluateCompositeChainCompletenessGuard,
   isCredentialIssuanceSegments,
   isCrossTenantClass,
@@ -397,14 +396,6 @@ export interface CompositeVerifyOptions {
   personaRoleLabels?: StrMap
   accountAliases?: StrMap
   tenantAliases?: StrMap
-  autoDagAugmenter?: (
-    r: CompositeProofReceipt,
-    fl: HostFactLog,
-  ) => {
-    receipt: CompositeProofReceipt
-    inferredEdges: readonly unknown[]
-    rewiredEdges: readonly unknown[]
-  }
   verifyTerminalImpact?: (
     r: CompositeProofReceipt,
     tx: HostSignedTranscript,
@@ -3722,18 +3713,8 @@ export function verifyCompositeReceipt(
     )
   }
   const factLog = options.factLog ?? HostFactLog.fromTranscript(hostTranscript)
-  const rawAuto = options.autoDagAugmenter
-    ? options.autoDagAugmenter(parsed.data, factLog)
-    : { receipt: parsed.data, inferredEdges: [], rewiredEdges: [] }
-  const safeAuto = options.autoDagAugmenter
-    ? enforceAutoDagEdgesOnly(parsed.data, rawAuto.receipt)
-    : { ...OK, receipt: parsed.data }
-  if (!safeAuto.ok) return failFor(parsed.data, 'dag_topology', safeAuto.reason)
-  const autoReceipt = safeAuto.receipt,
-    inferredEdges = rawAuto.inferredEdges,
-    rewiredEdges = rawAuto.rewiredEdges
   const { causalReceipt, excludedControlHopIds, explicitEdgeCount } = partitionNonCausalControlHops(
-    autoReceipt,
+    parsed.data,
     hostTranscript,
     parsed.data.causalEdges.length,
   )
@@ -3748,7 +3729,7 @@ export function verifyCompositeReceipt(
       isLoginCap,
     },
   )
-  const totalInferredCount = inferredEdges.length + extraInferredEdges.length
+  const totalInferredCount = extraInferredEdges.length
   const fail = (
     st: CompositeFailureStage,
     reason: string,
@@ -3760,7 +3741,7 @@ export function verifyCompositeReceipt(
   const dagRes = validateDagTopology(receipt)
   if (!dagRes.ok) return fail('dag_topology', dagRes.reason)
   const idx = indexTranscript(hostTranscript),
-    citeErr = verifyCitations(autoReceipt, extraInferredEdges, idx, options.signingKey)
+    citeErr = verifyCitations(parsed.data, extraInferredEdges, idx, options.signingKey)
   if (citeErr) return fail('transcript_integrity', citeErr)
   const { dag } = dagRes,
     verifiedEdges: VerifiedEdgeResult[] = [],
@@ -3880,7 +3861,6 @@ export function verifyCompositeReceipt(
       roots: dag.roots,
       derivedCapabilities: provRes.derivedCapabilities,
       ...(totalInferredCount ? { autoInferredEdgeCount: totalInferredCount } : {}),
-      ...(rewiredEdges.length ? { rewiredEdgeCount: rewiredEdges.length } : {}),
       ...(excludedControlHopIds.length ? { excludedControlHopIds } : {}),
       ...termMeta,
     },

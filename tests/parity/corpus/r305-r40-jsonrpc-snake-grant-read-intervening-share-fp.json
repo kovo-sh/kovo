@@ -163,6 +163,16 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "Attacker getRecord(victim) read after a denied control; the victim grant_read share in between explains the read."
+    "claimedDelta": "Attacker getRecord(victim) read after a denied control; the victim grant_read share in between explains the read.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1bead88a17bc1db527ced240b63376f8b240dde8587a1a85e983d142f08e1c13",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

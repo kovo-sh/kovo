@@ -10,7 +10,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import {
   signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
@@ -73,7 +72,7 @@ function verify(c: Case) {
       preChainControlExchangeIds: pre, postChainReadbackExchangeIds: [],
     },
   } as CompositeProofReceipt
-  return verifyCompositeReceipt(receipt, { entries }, { signingKey: KEY, autoDagAugmenter: augmentCompositeReceiptWithAutoDag })
+  return verifyCompositeReceipt(receipt, { entries }, { signingKey: KEY })
 }
 
 const variant = (c: Case, id: string, edit: (exs: Ex[]) => Ex[]): Case =>

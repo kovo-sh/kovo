@@ -20,7 +20,6 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import {
   signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type CompositeReceiptVerification, type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
@@ -95,7 +94,7 @@ function verifyChain(c: Chain): CompositeReceiptVerification {
     },
   } as unknown as CompositeProofReceipt
   return verifyCompositeReceipt(receipt, { entries: sign(c.exchanges) }, {
-    signingKey: KEY, autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
+    signingKey: KEY,
     personaRoleLabels: Object.fromEntries([...PERSONAS.values()].map(p => [p.handle, p.roleLabel])),
   })
 }

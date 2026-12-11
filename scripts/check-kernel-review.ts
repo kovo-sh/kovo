@@ -112,8 +112,6 @@ import {
  * is the single fail-closed source (W0-B).
  */
 export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = Object.freeze([
-  'src/server/causal-proof-compiler.ts',
-  'src/server/composite-autodag.ts',
   'src/server/composite-receipt.ts',
   'src/server/composite-terminal.ts',
   'src/server/verify/inline/exec-verify.ts',

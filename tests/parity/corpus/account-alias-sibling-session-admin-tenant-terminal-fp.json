@@ -122,6 +122,16 @@
     ],
     "forbiddenShortcutPersonas": [],
     "expectedFailedStage": "attacker_provenance",
-    "claimedDelta": "The tenant-a sibling session of a multi-membership account reads a tenant-a document after the account's tenant-b session minted a share token; the account holds admin standing in tenant-a, so this must reject at attacker_provenance."
+    "claimedDelta": "The tenant-a sibling session of a multi-membership account reads a tenant-a document after the account's tenant-b session minted a share token; the account holds admin standing in tenant-a, so this must reject at attacker_provenance.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "6ce79b73f51072edf443f353cf250274653d577446cc5aada17b0c3226842d54",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

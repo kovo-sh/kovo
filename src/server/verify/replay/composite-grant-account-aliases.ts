@@ -1,6 +1,6 @@
 /** R4-H-6 host-attested account alias grouping for grant personas (feeds composite verify options). */
 import type { Grant } from '../../boundary/transport/broker.ts'
-import { parsePersonaPrivilegeProfile } from '../../causal-proof-compiler.ts'
+import { parsePersonaPrivilegeProfile } from '../../composite-terminal.ts'
 import { parseRoleMemberships } from '../../oracle-invariants.ts'
 
 /**

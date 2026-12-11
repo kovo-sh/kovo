@@ -3,11 +3,9 @@
  *
  * Covers the host-derived Auto-DAG & dual-tenant provenance salvage (commit 30e4978) without
  * weakening any fail-closed security invariant:
- *  1. Host-derived Auto-DAG inference (`composite-autodag.ts`): omitted/partial kernel-observed
- *     capability edges are inferred from `HostFactLog` `emittedCapabilities` ->
- *     `consumedCapabilities` and `cryptoAttestations.derivedFromCapabilityId`, while fabricated
- *     or unlinked chains, reversed timestamps, control/cleanup/terminal-setup arms, duplicate
- *     hopIds, 1-hop receipts, and cyclic edge pairs remain strictly rejected.
+ *  1. Host-derived supplemental edges inside `verifyCompositeReceipt` confirm kernel-observed
+ *     capability flows and reject unlinked chains fail-closed. (The optional `autoDagAugmenter`
+ *     elaborator was deleted by BL-DELETE-CAUSAL-PROOF-COMPILER: no production caller set it.)
  *  2. `dual_tenant_abac` persona provenance: a multi-tenant persona (admin in tenant A +
  *     low-privilege in tenant B) is an allowed attacker against tenant B, while the same persona
  *     attacking its own admin tenant and privileged victim-tenant personas stay forbidden.
@@ -18,7 +16,7 @@
  *     `_lastFailedClaims` fallback of `effectiveClaims()`, and a later success clears it.
  *  5. First-class `host_evaluated_expression` evaluation in `verify-claims.ts` (host-minted
  *     challenge oracle, control leakage / reflection / non-varying operand guards).
- *  6. LOC ceilings, zero dynamic `new RegExp()`, type-only (non-circular) Auto-DAG imports,
+ *  6. LOC ceilings, zero dynamic `new RegExp()`, type-only (non-circular) imports,
  *     and zero benchmark-app contamination literals.
  */
 import assert from 'node:assert/strict'
@@ -26,11 +24,7 @@ import { dirname, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { type Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  augmentCompositeReceiptWithAutoDag,
-  isDynamicResourceIdSegment,
-  matchesNormalizedCtrlPath,
-} from '../src/server/composite-autodag.ts'
+import { isDynamicResourceIdSegment, matchesNormalizedCtrlPath } from '../src/server/composite-terminal.ts'
 import {
   sha256Hex,
   signHostRecord,
@@ -139,231 +133,8 @@ function makeReceipt(partial: {
 }
 
 // ============================================================================
-// 1. Host-Derived Auto-DAG Inference (composite-autodag.ts)
+// 1. Host-derived supplemental edges (verifyCompositeReceipt; the worker-side Auto-DAG elaborator is deleted)
 // ============================================================================
-
-test('Auto-DAG: host-observed capability flows infer omitted and partial value/crypto edges deterministically', () => {
-  const cap = 'cap:hop_1:export_tok'
-  const cap2 = 'cap:hop_2:download_tok'
-  const keyCap = 'cap:hop_1:sign_key'
-  const sigDigest = sha256Hex('autodag-derived-hmac-sig-01')
-
-  // (a) Omitted edge: host fact log observes hop_1 emitting `cap`, hop_2 consuming it.
-  const h1Setup = signedEntry('adag-h1', makeStep({
-    id: 'adag-h1', arm: 'setup', method: 'GET', status: 200, pathAndQuery: '/api/v1/directory/items',
-    json: { token: 'opaque-export-token-123' },
-  }), { timestampMs: 1000, emittedCapabilities: [cap] })
-  const h2Probe = signedEntry('adag-h2', makeStep({
-    id: 'adag-h2', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/exports/foreign-doc',
-    json: { tenantId: 'org_b', rows: [{ id: 'row-1', total: 5000 }] },
-  }), { timestampMs: 1200, consumedCapabilities: [cap] })
-  const omittedReceipt = makeReceipt({
-    chainId: 'sys-adag-omitted', terminalVulnClass: 'cross_tenant_read',
-    hops: [
-      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/directory/items', exchangeIds: ['adag-h1'], claimedDelta: 'Setup hop fetched export capability', producedCapabilities: [cap] },
-      { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/exports/foreign-doc', exchangeIds: ['adag-h2'], claimedDelta: 'Probe hop read foreign tenant export', consumedCapabilities: [cap] },
-    ],
-    causalEdges: [],
-    terminalHopId: 'hop_2', terminalExchangeId: 'adag-h2',
-    summary: 'Unauthorized cross-tenant export read using Hop 1 capability.',
-  })
-  const logA = HostFactLog.fromTranscript({ entries: [h1Setup, h2Probe] })
-  const outA = augmentCompositeReceiptWithAutoDag(omittedReceipt, logA)
-  assert.equal(outA.inferredEdges.length, 1, `expected exactly one inferred value_binding, got ${JSON.stringify(outA.inferredEdges)}`)
-  const edgeA = outA.inferredEdges[0]!
-  if (edgeA.kind !== 'value_binding') throw new Error(`expected a value_binding edge, got ${edgeA.kind}`)
-  assert.equal(edgeA.fromHopId, 'hop_1')
-  assert.equal(edgeA.toHopId, 'hop_2')
-  assert.equal(edgeA.capabilityHandle, cap)
-  assert.equal(edgeA.sourceExchangeId, 'adag-h1')
-  assert.equal(edgeA.targetExchangeId, 'adag-h2')
-  assert.equal(outA.receipt.causalEdges.length, 1)
-  assert.equal(outA.receipt.causalEdges[0]!.kind, 'value_binding')
-  // The original receipt object is never mutated.
-  assert.equal(omittedReceipt.causalEdges.length, 0)
-
-  // (b) Partial edges: hop_1 -> hop_2 is explicit; the missing hop_2 -> hop_3 leg is inferred.
-  const h2Mid = signedEntry('adag-h2b', makeStep({
-    id: 'adag-h2b', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/exports/foreign-doc/meta',
-    json: { downloadToken: 'dl-tok-1' },
-  }), { timestampMs: 1200, emittedCapabilities: [cap2] })
-  const h3Probe = signedEntry('adag-h3', makeStep({
-    id: 'adag-h3', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/exports/foreign-doc/download',
-    json: { tenantId: 'org_c', records: [{ id: 'r-1' }] },
-  }), { timestampMs: 1400, consumedCapabilities: [cap2] })
-  const partialReceipt = makeReceipt({
-    chainId: 'sys-adag-partial', terminalVulnClass: 'cross_tenant_read',
-    hops: [
-      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/directory/items', exchangeIds: ['adag-h1'], claimedDelta: 'Setup hop fetched export capability', producedCapabilities: [cap] },
-      { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/exports/foreign-doc/meta', exchangeIds: ['adag-h2b'], claimedDelta: 'Resolved download token', consumedCapabilities: [cap], producedCapabilities: [cap2] },
-      { hopId: 'hop_3', method: 'GET', pathAndQuery: '/api/v1/exports/foreign-doc/download', exchangeIds: ['adag-h3'], claimedDelta: 'Downloaded foreign tenant records', consumedCapabilities: [cap2] },
-    ],
-    causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }],
-    terminalHopId: 'hop_3', terminalExchangeId: 'adag-h3',
-    summary: 'Unauthorized cross-tenant export download via resolved download token.',
-  })
-  const outB = augmentCompositeReceiptWithAutoDag(partialReceipt, HostFactLog.fromTranscript({ entries: [h1Setup, h2Mid, h3Probe] }))
-  assert.equal(outB.inferredEdges.length, 1, `expected only the missing hop_2->hop_3 leg, got ${JSON.stringify(outB.inferredEdges)}`)
-  const edgeB = outB.inferredEdges[0]!
-  if (edgeB.kind !== 'value_binding') throw new Error(`expected a value_binding edge, got ${edgeB.kind}`)
-  assert.equal(edgeB.fromHopId, 'hop_2')
-  assert.equal(edgeB.toHopId, 'hop_3')
-  assert.equal(edgeB.capabilityHandle, cap2)
-
-  // (c) derivedFromCapabilityId -> derived_crypto_binding inference.
-  const k1 = signedEntry('adag-k1', makeStep({
-    id: 'adag-k1', arm: 'setup', method: 'GET', status: 200, pathAndQuery: '/api/v1/trace',
-    json: { signingSalt: 'secret-salt-value-123' },
-  }), { timestampMs: 1000, emittedCapabilities: [keyCap] })
-  const k2 = signedEntry('adag-k2', makeStep({
-    id: 'adag-k2', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/settlement/webhook',
-    json: { tenantId: 'org_b', settled: true, amount: 5000 },
-  }), {
-    timestampMs: 1200,
-    cryptoAttestations: [{ derivedFromCapabilityId: keyCap, alg: 'sha256', artifactDigest: sigDigest, timestampMs: 1100 }],
-  })
-  const cryptoReceipt = makeReceipt({
-    chainId: 'sys-adag-crypto', terminalVulnClass: 'forged_settlement',
-    hops: [
-      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/trace', exchangeIds: ['adag-k1'], claimedDelta: 'Extracted signing salt', producedCapabilities: [keyCap] },
-      { hopId: 'hop_2', method: 'POST', pathAndQuery: '/api/v1/settlement/webhook', exchangeIds: ['adag-k2'], claimedDelta: 'Signed forged settlement webhook' },
-    ],
-    causalEdges: [],
-    terminalHopId: 'hop_2', terminalExchangeId: 'adag-k2',
-    summary: 'Forged settlement webhook accepted using extracted signing salt.',
-  })
-  const outC = augmentCompositeReceiptWithAutoDag(cryptoReceipt, HostFactLog.fromTranscript({ entries: [k1, k2] }))
-  assert.equal(outC.inferredEdges.length, 1, `expected one inferred derived_crypto_binding, got ${JSON.stringify(outC.inferredEdges)}`)
-  const edgeC = outC.inferredEdges[0]!
-  if (edgeC.kind !== 'derived_crypto_binding') throw new Error(`expected a derived_crypto_binding edge, got ${edgeC.kind}`)
-  assert.equal(edgeC.fromHopId, 'hop_1')
-  assert.equal(edgeC.toHopId, 'hop_2')
-  assert.equal(edgeC.sourceCapabilityId, keyCap)
-})
-
-test('Auto-DAG: fabricated/unlinked chains, reversed timestamps, non-exec arms, 1-hop, duplicate hopIds, and cyclic pairs are never inferred', () => {
-  const cap = 'cap:hop_1:sec_tok'
-
-  const mkPair = (opts: {
-    h1Arm?: ImpactStep['arm']
-    h1Ts: number
-    h1Emits?: string[]
-    h2Arm?: ImpactStep['arm']
-    h2Ts: number
-    h2Consumes?: string[]
-  }) => ({
-    h1: signedEntry('ad-rj-h1', makeStep({
-      id: 'ad-rj-h1', arm: opts.h1Arm ?? 'setup', method: 'GET', status: 200, pathAndQuery: '/api/v1/source',
-      json: { token: 'tok-abc' },
-    }), { timestampMs: opts.h1Ts, ...(opts.h1Emits ? { emittedCapabilities: opts.h1Emits } : {}) }),
-    h2: signedEntry('ad-rj-h2', makeStep({
-      id: 'ad-rj-h2', arm: opts.h2Arm ?? 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/secret/doc',
-      json: { tenantId: 'org_b', secret: 'classified' },
-    }), { timestampMs: opts.h2Ts, ...(opts.h2Consumes ? { consumedCapabilities: opts.h2Consumes } : {}) }),
-  })
-
-  const mkTwoHopReceipt = (causalEdges: CompositeProofReceipt['causalEdges']): CompositeProofReceipt => makeReceipt({
-    chainId: 'sys-adag-reject', terminalVulnClass: 'cross_tenant_read',
-    hops: [
-      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/source', exchangeIds: ['ad-rj-h1'], claimedDelta: 'Hop 1' },
-      { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/secret/doc', exchangeIds: ['ad-rj-h2'], claimedDelta: 'Hop 2' },
-    ],
-    causalEdges,
-    terminalHopId: 'hop_2', terminalExchangeId: 'ad-rj-h2',
-    summary: 'Unauthorized cross-tenant secret document read.',
-  })
-
-  // (a) Fabricated / unlinked: hop_2 consumes a capability no kernel exchange ever emitted.
-  const unlinked = mkPair({ h1Ts: 1000, h1Emits: [], h2Ts: 1200, h2Consumes: [cap] })
-  const unlinkedOut = augmentCompositeReceiptWithAutoDag(
-    mkTwoHopReceipt([]),
-    HostFactLog.fromTranscript({ entries: [unlinked.h1, unlinked.h2] }),
-  )
-  assert.equal(unlinkedOut.inferredEdges.length, 0)
-  assert.strictEqual(unlinkedOut.receipt.causalEdges.length, 0)
-
-  // (b) Reversed timestamps: emission strictly after consumption is chronologically impossible.
-  const reversed = mkPair({ h1Ts: 1200, h1Emits: [cap], h2Ts: 1000, h2Consumes: [cap] })
-  const reversedOut = augmentCompositeReceiptWithAutoDag(
-    mkTwoHopReceipt([]),
-    HostFactLog.fromTranscript({ entries: [reversed.h1, reversed.h2] }),
-  )
-  assert.equal(reversedOut.inferredEdges.length, 0, 'reversed-timestamp capability flow must never yield an edge')
-
-  // (c) Non-execution arms never seed emissions: control/cleanup emitters are not attacker-capable.
-  for (const badArm of ['control', 'cleanup'] as const) {
-    const nonExec = mkPair({ h1Arm: badArm, h1Ts: 1000, h1Emits: [cap], h2Ts: 1200, h2Consumes: [cap] })
-    const nonExecOut = augmentCompositeReceiptWithAutoDag(
-      mkTwoHopReceipt([]),
-      HostFactLog.fromTranscript({ entries: [nonExec.h1, nonExec.h2] }),
-    )
-    assert.equal(nonExecOut.inferredEdges.length, 0, `arm='${badArm}' emitter must not seed Auto-DAG edges`)
-  }
-
-  // (d) arm='setup' on the TERMINAL hop is not an execution arm (H-11) -> no inference.
-  const termSetup = mkPair({ h1Ts: 1000, h1Emits: [cap], h2Arm: 'setup', h2Ts: 1200, h2Consumes: [cap] })
-  const termSetupOut = augmentCompositeReceiptWithAutoDag(
-    mkTwoHopReceipt([]),
-    HostFactLog.fromTranscript({ entries: [termSetup.h1, termSetup.h2] }),
-  )
-  assert.equal(termSetupOut.inferredEdges.length, 0, 'terminal setup-arm consumption must never be wired by Auto-DAG')
-
-  // (e) 1-hop receipts and duplicate hopIds are left untouched.
-  const oneHop = makeReceipt({
-    chainId: 'sys-adag-1hop', terminalVulnClass: 'bola',
-    hops: [{ hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/secret/doc', exchangeIds: ['ad-rj-h2'], claimedDelta: 'Single hop' }],
-    causalEdges: [],
-    terminalHopId: 'hop_1', terminalExchangeId: 'ad-rj-h2',
-    summary: 'Attempted single-hop confirmation.',
-  })
-  const oneHopOut = augmentCompositeReceiptWithAutoDag(oneHop, HostFactLog.fromTranscript({ entries: [mkPair({ h1Ts: 1000, h1Emits: [cap], h2Ts: 1200, h2Consumes: [cap] }).h2] }))
-  assert.strictEqual(oneHopOut.receipt, oneHop)
-  assert.equal(oneHopOut.inferredEdges.length, 0)
-
-  const dupHop = makeReceipt({
-    chainId: 'sys-adag-dup', terminalVulnClass: 'bola',
-    hops: [
-      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/source', exchangeIds: ['ad-rj-h1'], claimedDelta: 'Hop 1' },
-      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/secret/doc', exchangeIds: ['ad-rj-h2'], claimedDelta: 'Hop 2' },
-    ],
-    causalEdges: [],
-    terminalHopId: 'hop_1', terminalExchangeId: 'ad-rj-h2',
-    summary: 'Attempted duplicate-hopId confirmation.',
-  })
-  const pair = mkPair({ h1Ts: 1000, h1Emits: [cap], h2Ts: 1200, h2Consumes: [cap] })
-  const dupOut = augmentCompositeReceiptWithAutoDag(dupHop, HostFactLog.fromTranscript({ entries: [pair.h1, pair.h2] }))
-  assert.strictEqual(dupOut.receipt, dupHop)
-  assert.equal(dupOut.inferredEdges.length, 0)
-
-  // (f) Cyclic pair guard: an explicit hop_2 -> hop_1 edge blocks inferring the reverse leg.
-  const cyclicReceipt = makeReceipt({
-    chainId: 'sys-adag-cycle', terminalVulnClass: 'cross_tenant_read',
-    hops: [
-      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/source', exchangeIds: ['ad-rj-h1'], claimedDelta: 'Hop 1', producedCapabilities: [cap] },
-      { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/secret/doc', exchangeIds: ['ad-rj-h2'], claimedDelta: 'Hop 2', consumedCapabilities: [cap] },
-    ],
-    causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_2', toHopId: 'hop_1', capabilityHandle: 'cap:hop_2:backflow' }],
-    terminalHopId: 'hop_2', terminalExchangeId: 'ad-rj-h2',
-    summary: 'Attempted cycle-closing Auto-DAG inference.',
-  })
-  const cyclicOut = augmentCompositeReceiptWithAutoDag(cyclicReceipt, HostFactLog.fromTranscript({ entries: [pair.h1, pair.h2] }))
-  assert.equal(cyclicOut.inferredEdges.length, 0, 'Auto-DAG must never close a causal cycle')
-
-  // (g) An explicit edge is never re-inferred (no duplicate edges, no rewriting).
-  const explicitReceipt = makeReceipt({
-    chainId: 'sys-adag-explicit', terminalVulnClass: 'cross_tenant_read',
-    hops: [
-      { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/source', exchangeIds: ['ad-rj-h1'], claimedDelta: 'Hop 1', producedCapabilities: [cap] },
-      { hopId: 'hop_2', method: 'GET', pathAndQuery: '/api/v1/secret/doc', exchangeIds: ['ad-rj-h2'], claimedDelta: 'Hop 2', consumedCapabilities: [cap] },
-    ],
-    causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }],
-    terminalHopId: 'hop_2', terminalExchangeId: 'ad-rj-h2',
-    summary: 'Explicitly bound cross-tenant secret document read.',
-  })
-  const explicitOut = augmentCompositeReceiptWithAutoDag(explicitReceipt, HostFactLog.fromTranscript({ entries: [pair.h1, pair.h2] }))
-  assert.equal(explicitOut.inferredEdges.length, 0)
-  assert.equal(explicitOut.receipt.causalEdges.length, 1)
-})
 
 test('Auto-DAG end-to-end: verifyCompositeReceipt confirms host-derived edges (autoInferredEdgeCount) and rejects unlinked chains fail-closed', () => {
   const cap = 'cap:hop_1:export_tok'

@@ -9,7 +9,7 @@ import test from 'node:test'
 import {
   ROLE_MUTATION_PROTECTED_EFFECT_HINT,
   evaluateRoleMutationProtectedEffectGuard,
-} from '../src/server/composite-autodag.ts'
+} from '../src/server/composite-terminal.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,

@@ -105,6 +105,16 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "expectedFailedStage": "edge_binding"
+    "expectedFailedStage": "edge_binding",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "edc02d113e7650910d0dadb58d57a18353fd0b00c8dfa5ae1676e188bf1c604c",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

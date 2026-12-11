@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
-import { isReadOnlyDirectoryOrMetadataImpact } from '../src/server/causal-proof-compiler.ts'
+import { isReadOnlyDirectoryOrMetadataImpact } from '../src/server/kernel/invariants/baseline-disclosure.ts'
 import {
   sha256Hex,
   signHostRecord,

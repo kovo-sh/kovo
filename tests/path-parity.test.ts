@@ -35,7 +35,6 @@ import {
   type HostSignedTranscript,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
 import type { HostRecordedExchangeView } from '../src/server/kernel/receipts/composite-host.ts'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
@@ -231,6 +230,8 @@ interface ParityCase {
     terminalVulnClass: string
     oracleFamily: string
     capabilityToken?: string
+    /** Worker-authored causal edges (the host never infers a DAG for the receipt). */
+    causalEdges?: CompositeProofReceipt['causalEdges']
     claimedDelta: string
     singleHop?: boolean
     omitTerminalExchangeId?: boolean
@@ -895,7 +896,9 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
           consumedCapabilities: capHandle ? [capHandle] : [],
         },
       ],
-      causalEdges: capHandle
+      causalEdges:
+        comp.causalEdges ??
+        (capHandle
         ? [
             {
               fromHopId: 'hop_1',
@@ -906,7 +909,7 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
               targetExchangeId: hop2.id,
             },
           ]
-        : [],
+        : []),
       terminalImpact: {
         terminalHopId: 'hop_2',
         ...(comp.omitTerminalExchangeId ? {} : { terminalExchangeId: hop2.id }),
@@ -928,7 +931,6 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
   const hostOpts = buildCompositeVerifyOptionsFromGrant(buildGrant(origin, c.personas))
   const options = {
     ...(hostOpts?.accountAliases ? hostOpts : {}),
-    autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
     signingKey: SIGNING_KEY,
     ...(comp.attackerPersonas ? { attackerPersonas: comp.attackerPersonas } : {}),
     ...(comp.forbiddenShortcutPersonas ? { forbiddenShortcutPersonas: comp.forbiddenShortcutPersonas } : {}),

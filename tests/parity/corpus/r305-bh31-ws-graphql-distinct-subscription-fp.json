@@ -154,6 +154,16 @@
       "anon_public",
       "anon_admin"
     ],
-    "claimedDelta": "Attacker documentEdited(victim) subscription; the anonymous control only received the public changelogPublished feed."
+    "claimedDelta": "Attacker documentEdited(victim) subscription; the anonymous control only received the public changelogPublished feed.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "e92ba7c28777364828966b71c9419bb1a06727442fb54b0d72048d2113ca43c3",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

@@ -15,7 +15,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import {
   sha256Hex,
   signHostRecord,
@@ -231,11 +230,7 @@ function echoTranscript(
   return out
 }
 const verifyEcho = (receipt: CompositeProofReceipt, entries: HostTranscriptEntry[]) =>
-  verifyCompositeReceipt(
-    receipt,
-    { entries },
-    { signingKey: KEY, autoDagAugmenter: augmentCompositeReceiptWithAutoDag },
-  )
+  verifyCompositeReceipt(receipt, { entries }, { signingKey: KEY })
 const digestModes = (res: ReturnType<typeof verifyEcho>) =>
   res.verifiedEdges
     .filter(e => e.kind === 'value_binding' && e.evidence?.valueDigest)

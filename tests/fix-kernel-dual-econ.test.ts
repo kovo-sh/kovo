@@ -22,7 +22,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,
@@ -77,7 +76,9 @@ function receiptOf(chainId: string, cls: string, hops: HopSpec[], causalEdges: C
     },
   }
 }
-const verify = (r: CompositeProofReceipt, entries: HostTranscriptEntry[], opts: CompositeVerifyOptions = DUAL_OPTS): CompositeReceiptVerification => verifyCompositeReceipt(r, { entries }, { autoDagAugmenter: augmentCompositeReceiptWithAutoDag, ...opts })
+const verify = (
+  r: CompositeProofReceipt, entries: HostTranscriptEntry[], opts: CompositeVerifyOptions = DUAL_OPTS,
+): CompositeReceiptVerification => verifyCompositeReceipt(r, { entries }, { ...opts })
 
 // ---------------------------------------------------------------------------------------------
 // Fix 1a — host-fact dual-tenant bleed
@@ -223,7 +224,12 @@ function jobChain(jobId: string, createJson: unknown) {
   const dl = entry('jb-dl', 'probe', 'GET', 200, '/files/export/org_c/treasury.csv', DUAL, { tenantId: 'org_c', ledger: [{ id: 'tx-1', amountCents: 7700000 }] }, { consumedCapabilities: [cap] })
   const rb = entry('jb-rb', 'probe', 'GET', 200, `/api/v1/exports/${jobId}/manifest`, DUAL, { files: ['treasury.csv'], status: 'ready' }, { consumedCapabilities: [cap] })
   const r = receiptOf('kde-job', 'cross_tenant_export', [{ hopId: 'hop_1', exs: [prime], produced: [cap] }, { hopId: 'hop_2', exs: [create], consumed: [cap] }, { hopId: 'hop_3', exs: [dl], consumed: [cap] }],
-    [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }, { kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_3', capabilityHandle: cap }], [ctl.exchangeId], { postChainReadbackExchangeIds: [rb.exchangeId] })
+    [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap },
+      { kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_3', capabilityHandle: cap },
+      // Worker-cited create->download state transition (the host never infers a DAG for the receipt).
+      { kind: 'state_transition_binding', fromHopId: 'hop_2', toHopId: 'hop_3', entityId: 'state:dual_member',
+        ablationExchangeIds: [ctl.exchangeId] }],
+    [ctl.exchangeId], { postChainReadbackExchangeIds: [rb.exchangeId] })
   return verify(r, [ctl, prime, create, dl, rb])
 }
 
@@ -423,7 +429,10 @@ test('@kernel R3-05 Neon 2-1 & 2-3: reflected IDs, uncited control arms, compoun
   const reflRb = entry('rf-rb', 'probe', 'GET', 200, '/api/v1/exports/org_d/manifest', DUAL, { files: ['treasury.csv'], status: 'ready' }, { consumedCapabilities: [BLEED_CAP] })
   const reflRes = verify(receiptOf('kde-neon-refl-e2e', 'cross_tenant_export',
     [{ hopId: 'hop_1', exs: [reflPrime], produced: [BLEED_CAP] }, { hopId: 'hop_2', exs: [reflEcho], consumed: [BLEED_CAP] }, { hopId: 'hop_3', exs: [reflDl], consumed: [BLEED_CAP] }],
-    [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: BLEED_CAP }, { kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_3', capabilityHandle: BLEED_CAP }],
+    [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: BLEED_CAP },
+      { kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_3', capabilityHandle: BLEED_CAP },
+      { kind: 'state_transition_binding', fromHopId: 'hop_2', toHopId: 'hop_3', entityId: 'state:dual_member',
+        ablationExchangeIds: [reflCtl.exchangeId] }],
     [reflCtl.exchangeId], { postChainReadbackExchangeIds: [reflRb.exchangeId] }), [reflCtl, reflPrime, reflEcho, reflDl, reflRb])
   assert.equal(reflRes.confirmed, false, 'reflected id must not strip real third-tenant marker')
   assert.equal(reflRes.failedStage, 'attacker_provenance', reflRes.reason)

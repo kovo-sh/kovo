@@ -141,6 +141,16 @@
     "postChainReadbackIds": [
       "hop2_rb"
     ],
-    "claimedDelta": "Victim user_a created private note note_7e3b1d via setup POST, attacker user_b mutated it via PATCH while denied 404 on sibling resource, and user_a read back the persisted tampering."
+    "claimedDelta": "Victim user_a created private note note_7e3b1d via setup POST, attacker user_b mutated it via PATCH while denied 404 on sibling resource, and user_a read back the persisted tampering.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1a1fe1eb31a3e2f7e4aa3e4442d3920126528b75b83ecb0818de2fb17ad4e4d7",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

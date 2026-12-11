@@ -74,7 +74,17 @@
     "postChainReadbackIds": [
       "hop2_rb"
     ],
-    "claimedDelta": "Victim user_a created private note note_7e3b1d via a GraphQL mutation, attacker user_b updated it via UpdateNote while denied FORBIDDEN on a protected sibling note, and user_a's readback differs from a pre-probe baseline."
+    "claimedDelta": "Victim user_a created private note note_7e3b1d via a GraphQL mutation, attacker user_b updated it via UpdateNote while denied FORBIDDEN on a protected sibling note, and user_a's readback differs from a pre-probe baseline.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1a1fe1eb31a3e2f7e4aa3e4442d3920126528b75b83ecb0818de2fb17ad4e4d7",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   },
   "exchanges": [
     {

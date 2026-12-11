@@ -132,6 +132,16 @@
     ],
     "forbiddenShortcutPersonas": [],
     "expectedFailedStage": "attacker_provenance",
-    "claimedDelta": "A second pre-seeded account consumes a share token minted by another account's tenant-a sibling session; distinct accounts mixing tenants on probe arms must reject at attacker_provenance."
+    "claimedDelta": "A second pre-seeded account consumes a share token minted by another account's tenant-a sibling session; distinct accounts mixing tenants on probe arms must reject at attacker_provenance.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "e03fdc8afdbcf361c7fe4e7ff5a1bafb7f83c1342762860dbb661836b648800d",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

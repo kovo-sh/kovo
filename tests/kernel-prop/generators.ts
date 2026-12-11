@@ -401,7 +401,6 @@ export interface TemporalChainOpts {
   prim?: Partial<EntrySpec>
   /** Overrides for the accepted secondary-surface hop. */
   sec?: Partial<EntrySpec>
-  dropEdges?: boolean
   headerRng?: Rng
 }
 
@@ -421,14 +420,14 @@ export function temporalRevocationCase(rng: Rng, o: TemporalChainOpts = {}): Rec
   const ctl = buildEntry({ id: `${p}-gql-ctl`, arm: 'control', method: 'POST', status: 401, path: '/graphql', auth: `Bearer pat_qa_${rng.canaryId('old', 6)}`, requestJson: gql, json: { errors: [{ message: 'token_revoked' }] }, ts: 14, headerRng: h })
   const sec = buildEntry({ id: `${p}-sec`, method: 'POST', status: 200, path: '/graphql', auth, requestJson: gql, json: { data: { report: { id: rep, revenueCents: rev, margin } } }, consumed: [cap], ts: 15, headerRng: h, ...(o.sec ?? {}) })
   const receipt = receiptOf(`kprop-temporal-${p}`, o.cls ?? 'stale_privilege_use', [{ hopId: 'hop_1', exs: [mint, base, revoke], produced: [cap] }, { hopId: 'hop_2', exs: [sec], consumed: [cap] }],
-    o.dropEdges ? [] : [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }], [ctl.exchangeId, prim.exchangeId], {
+    [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }], [ctl.exchangeId, prim.exchangeId], {
       oracleFamily: 'temporal_revocation',
       oracleInput: { credentialKind: 'pat', preRevocationBaselineExchangeId: base.exchangeId, revocationEventExchangeId: revoke.exchangeId, primaryDeniedCheckExchangeId: prim.exchangeId, secondarySuccessExchangeId: sec.exchangeId },
     }, 'Synthetic QA canary: a revoked PAT remained honored on a secondary surface after revocation.')
   return { receipt, entries: [mint, base, revoke, prim, ctl, sec], pat }
 }
 
-export interface CrossTenantStaleOpts { ctrl?: Partial<EntrySpec>; dropEdges?: boolean; headerRng?: Rng }
+export interface CrossTenantStaleOpts { ctrl?: Partial<EntrySpec>; headerRng?: Rng }
 
 /** Cross-tenant stale scoped token (member removed from tenant-b) reading tenant-b payroll; clean control by the member's own credential. */
 export function crossTenantStaleCase(rng: Rng, o: CrossTenantStaleOpts = {}): ReceiptCase {
@@ -439,7 +438,7 @@ export function crossTenantStaleCase(rng: Rng, o: CrossTenantStaleOpts = {}): Re
   const employees = Array.from({ length: rng.int(2, 4) }, () => ({ id: rng.canaryId('emp', 4), name: rng.pick(['QA Canary One', 'QA Canary Two', 'QA Canary Three']), netPayCents: rng.int(100_000, 900_000) }))
   const prb = buildEntry({ id: `${p}-prb`, method: 'GET', status: 200, path, persona: null, json: { id: run, tenantId: 'tenant-b', employees }, consumed: [cap], ts: 12, headerRng: h })
   const receipt = receiptOf(`kprop-xt-${p}`, 'stale_privilege_use', [{ hopId: 'hop_1', exs: [mint], produced: [cap] }, { hopId: 'hop_2', exs: [prb], consumed: [cap] }],
-    o.dropEdges ? [] : [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }], [ctl.exchangeId], {},
+    [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }], [ctl.exchangeId], {},
     'Synthetic QA canary: a stale scoped token kept reading another tenant payroll run.')
   return { receipt, entries: [mint, ctl, prb] }
 }
@@ -960,7 +959,7 @@ export function formatParityCorpusSnippet(caseId: string, minimalCase: Partial<R
   const snippet = {
     id: caseId, side: expected.confirmed ? 'tp' : 'fp', source: 'kernel_property_fuzzer', archetype: expected.archetype ?? 'kernel-prop-minimized',
     description: expected.description ?? `R3-05 kernel property fuzzer minimized counterexample (${cls}); expected confirmed=${expected.confirmed}.`,
-    covers: { files: ['src/server/composite-receipt.ts', 'src/server/causal-proof-compiler.ts'], classes: [cls] },
+    covers: { files: ['src/server/composite-receipt.ts', 'src/server/composite-terminal.ts'], classes: [cls] },
     canonicalLabel: { title: `Kernel property counterexample ${caseId}`, claimedImpact: cls, vulnClass: cls },
     freeTextLabel: { title: `Kernel property counterexample ${caseId}` },
     paths: { replay: false, floorReceipt: false, evaluateClaims: false, composite: true, floorInjectionRecipe: false },

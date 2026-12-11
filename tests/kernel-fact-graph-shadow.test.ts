@@ -20,7 +20,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import {
@@ -76,6 +75,8 @@ interface Exchange {
   wireCredentialProvenance?: WireCredentialProvenance
 }
 interface Comp {
+  /** Worker-authored causal edges (the host never infers a DAG for the receipt). */
+  causalEdges?: CompositeProofReceipt['causalEdges']
   chainId: string; terminalVulnClass: string; capabilityToken?: string; claimedDelta: string; singleHop?: boolean
   omitTerminalExchangeId?: boolean; attackerPersonas?: string[]; forbiddenShortcutPersonas?: string[]
   hop1TargetOverride?: { origin?: string; method?: string; pathAndQuery?: string }
@@ -323,9 +324,9 @@ function legacyCompositeConfirmed(c: CorpusCase): boolean {
         hop('hop_1', h1, comp.hop1TargetOverride, h1Ids, 'Minted cross-tenant capability handle.', caps, []),
         hop('hop_2', h2, comp.hop2TargetOverride, h2c ? [h2c.id, h2.id] : [h2.id], comp.claimedDelta, [], caps),
       ],
-      causalEdges: capHandle
+      causalEdges: comp.causalEdges ?? (capHandle
         ? [{ fromHopId: 'hop_1', toHopId: 'hop_2', kind: 'value_binding', capabilityHandle: capHandle, sourceExchangeId: h1.id, targetExchangeId: h2.id }]
-        : [],
+        : []),
       terminalImpact: impact('hop_2', h2.id, comp.preChainControlIds ?? (h2c ? [h2c.id] : []), comp.postChainReadbackIds ?? []),
     }
   }
@@ -333,7 +334,6 @@ function legacyCompositeConfirmed(c: CorpusCase): boolean {
   return verifyCompositeReceipt(receipt, { entries }, {
     ...(hostOpts?.accountAliases ? hostOpts : {}),
     signingKey: SIGNING_KEY,
-    autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
     ...(comp.attackerPersonas ? { attackerPersonas: comp.attackerPersonas } : {}),
     ...(comp.forbiddenShortcutPersonas ? { forbiddenShortcutPersonas: comp.forbiddenShortcutPersonas } : {}),
   }).confirmed
