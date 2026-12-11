@@ -23,6 +23,10 @@ import {
   settleSignedUrlUploadPolicy,
 } from './prove-nonauthz-extra-settlement.ts'
 import { settleProtocolState } from './prove-protocol-state-settlement.ts'
+import {
+  settlesTemporalSameSurface,
+  settleTemporalSameSurface,
+} from './prove-temporal-revocation-settlement.ts'
 import { planSecondaryFkSettlement } from './prove-secondary-fk-settlement.ts'
 import { settleTimingDose } from './prove-timing-dose-settlement.ts'
 import {
@@ -162,6 +166,8 @@ export async function settleRound(
       return settleBrowserExecRound(state, { ...input, oracle }, host)
     }
     default:
+      // The same-surface revocation mode settles through kernel `evaluateUniversalImpact`; every other v8 mode is terminal.
+      if (settlesTemporalSameSurface(input)) return settleTemporalSameSurface(core, state, input)
       return settleTerminalFallback(core, state, input)
   }
 }
