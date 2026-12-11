@@ -449,7 +449,10 @@ export async function settleHeaderContract(
       )
     }
     const control = roleArmOf(state, input, 'control')
-    if (!variant || !control || variant.exchangeId === control.exchangeId) {
+    // The latest exchange under the variant's tag: a resend after an edge turn-away (503 + Retry-After) is the arm, and
+    // the kernel admits the earlier copies only as byte-identical turned-away retries.
+    const redirectVariant = variant && state.exchanges.findLast(e => e.roleTag === variant.roleTag)
+    if (!redirectVariant || !control || redirectVariant.exchangeId === control.exchangeId) {
       return rejectedSettlement(
         pathTemplate,
         'missing_header_contract_arms',
@@ -460,15 +463,15 @@ export async function settleHeaderContract(
     const v = evaluateHeaderContract({
       mode: 'open_redirect',
       canaryOrigin: canary,
-      variantProbe: sealRoundExchange(core, variant),
+      variantProbe: sealRoundExchange(core, redirectVariant),
       benignControl: sealRoundExchange(core, control),
       transcript: state.exchanges.map(e => sealRoundExchange(core, e)),
     })
     return relayHeaderContract(
       v,
-      variant,
+      redirectVariant,
       'open_redirect',
-      [control.exchangeId, variant.exchangeId],
+      [control.exchangeId, redirectVariant.exchangeId],
       '',
     )
   }

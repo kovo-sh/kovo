@@ -108,8 +108,8 @@ Pins:
       Decoders cannot cover every encoding, so guard (4) makes arm order structural. Splitting a repeated cookie name
       was quadratic (216 s at 1 MiB); it is now an in-place push. Request header names are scanned too. The quirk-matrix
       cell `protocol/r15/open-redirect/Q19=503-retry-after` (an edge answers each route's first hit with 503) stays
-      confirmed: its reference script tags the first attempt `probe` and, after a 503, resends it tagged `variant`
-      (settlement prefers `variant`). Guard (2) admits the turned-away copy.
+      confirmed: its reference script tags both attempts `variant` and settlement takes the latest exchange under the
+      variant's tag (seam review: `firstRoleArm` handed the kernel the turned-away copy). Guard (2) admits that copy.
   11. A variant-only hex return cookie whose control value the variant's response set (rotated or cleared) confirmed
       through the jar exemption. The variant may no longer carry a differing cookie. An identical copy that stored the
       target on its first hit confirmed through the copy rule, so copies are now limited to edge turn-aways. Per-call

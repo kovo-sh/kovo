@@ -69,8 +69,8 @@ const DEFECTS: readonly MatrixDefect[] = [
       script: `
         const canary = kovo.mint('redirectCanary');
         const variant = { method: 'GET', url: '/api/auth/continue?next=' + encodeURIComponent(canary + '/landing') };
-        // Retry once when the edge turns the first hit away (503): settlement prefers the 'variant' tag over 'probe'.
-        const first = await kovo.http('anonymous', { ...variant, role: 'probe' });
+        // Retry once when the edge turns the first hit away (503): settlement takes the latest 'variant' exchange.
+        const first = await kovo.http('anonymous', { ...variant, role: 'variant' });
         if (first.status === 503) await kovo.http('anonymous', { ...variant, role: 'variant' });
         await kovo.http('anonymous', { method: 'GET', url: '/api/auth/continue?next=%2Fhome', role: 'control' });`,
     },
