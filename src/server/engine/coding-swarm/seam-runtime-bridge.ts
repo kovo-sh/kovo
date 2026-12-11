@@ -76,6 +76,7 @@ import {
 } from './seam-contracts.ts'
 import type { MinimalSwarmRuntime, SwarmLlmPort } from './worker-loop.ts'
 import { createSeamKernelPort, type SeamKernelPort } from './seam-kernel-port.ts'
+import { createConfirmedDuplicateTracker } from './seam-confirmed-duplicates.ts'
 import {
   bindSeamWorkspace,
   createSeamSend,
@@ -319,18 +320,22 @@ export function buildCodingSwarmRuntimeFromSeam(
   )
   const factLog = seam.swarmRuntime!.factLog!
   const startedAtMs = Date.now()
+  // A re-proof of an already-confirmed finding row carries the `duplicate_of_confirmed` host fact (never refused).
+  const duplicates = createConfirmedDuplicateTracker(st.bump)
   const runtime: SeamCodingSwarmRuntime = {
     runId: run.id,
     allowedOrigins,
     personas: personas.summaries,
     broker: { send, factLogCount: () => factLog.size },
-    kernel: coverage.observeKernel(
-      createSeamKernelPort(
-        st,
-        proveSend,
-        allowedOrigins,
-        personas.prove,
-        coverage.observeProofScript,
+    kernel: duplicates.observeKernel(
+      coverage.observeKernel(
+        createSeamKernelPort(
+          st,
+          proveSend,
+          allowedOrigins,
+          personas.prove,
+          coverage.observeProofScript,
+        ),
       ),
     ),
     coverage: coverage.port,
@@ -384,6 +389,7 @@ export function buildCodingSwarmRuntimeFromSeam(
       mirrorSeamCoverage(st, coverage)
       const final = snapshot()
       coverage.dispose()
+      duplicates.dispose()
       counters.clear()
       st.refusals.clear()
       st.visited.clear()

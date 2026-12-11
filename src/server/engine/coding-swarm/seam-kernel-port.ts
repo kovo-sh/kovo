@@ -353,8 +353,8 @@ function seamHopQuiesce(
 function seamWebsocketPort(st: SeamKernelState, workerId: string | null): ProveWebsocketPort {
   const ws = st.seam.v9WebSocketTransport ?? null
   if (!ws) return { kind: 'unavailable', reason: 'seam_websocket_transport_absent' }
-  const send: CodingProveWsSend = async (persona, req, quiesce) =>
-    ws(persona, req, seamHopQuiesce(quiesce, workerId, 'kovo.ws'))
+  const send: CodingProveWsSend = async (persona, req, quiesce, exchangeId) =>
+    ws(persona, req, seamHopQuiesce(quiesce, workerId, 'kovo.ws'), exchangeId)
   return { kind: 'bound', send }
 }
 

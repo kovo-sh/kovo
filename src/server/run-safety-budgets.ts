@@ -288,12 +288,13 @@ export const ORIGIN_RECOVERY_PROBE_BUDGETS = {
 } as const
 /**
  * How long a re-opened origin breaker may stay unanswered before the run declares `origin_liveness_lost`: a target
- * container restart (5-15s) re-opens the breaker after its 1s half-open probe but answers again inside this window.
+ * container restart (5-15s; heavy unmeasured warm containers 40-55s) re-opens the breaker after its 1s half-open probe
+ * but answers again inside this window.
  * A heavy target's measured cold boot (`observedColdBootMs`, the lab health check's wait) scales it by
  * `coldBootMultiplier`, clamped to `[defaultMs, hardMaxMs]`. The run's own end (deadline / abort / finish) cancels the
  * wait earlier.
  */
-const ORIGIN_RESTART_GRACE_BUDGET = { defaultMs: 30_000, hardMaxMs: 120_000, coldBootMultiplier: 2.5 } as const
+const ORIGIN_RESTART_GRACE_BUDGET = { defaultMs: 60_000, hardMaxMs: 120_000, coldBootMultiplier: 2.5 } as const
 const ORIGIN_RESTART_GRACE_ENV_KEY = 'KOVO_ORIGIN_RESTART_GRACE_MS'
 /** Measured restart evidence for one target origin (`null`: never measured). */
 export interface OriginRestartEvidence {

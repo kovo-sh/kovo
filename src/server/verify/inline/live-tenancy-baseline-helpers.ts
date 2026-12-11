@@ -1,18 +1,10 @@
 /**
  * Host-side helpers for V10 live tenancy-baseline & intra-tenant RBAC verification (layer `verify`).
  *
- * Strict, pure host-side
- * extraction of `victim_baseline_id` records, matching `attackerBaselineExchange` collection GETs,
- * benign field-only `PATCH` readback detection, and privileged sibling capability-unlock pairing.
+ * Strict, pure host-side extraction of `victim_baseline_id` records and sealed host tenancy-canary mint/bind custody.
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import type { z } from 'zod'
-import { personaHandle, type Finding, type HttpMethod } from '../../../domain.ts'
-import { httpChainReplaySpecSchema } from '../../../replay-spec.ts'
-import type { HostCanaryMintRecord, IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
-import { fieldOnlyPatchWrites } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
-import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
-import { calibratedConfirmedSeverity } from '../confirmed-finding-copy.ts'
+import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import { decodeProtocolRequest, decodeProtocolResponse, decodeRequestArgsMeta } from '../../protocol/operation-ir.ts'
 
 export const ID_KEY_RE = /^(?:id|uuid|resourceid|objectid|recordid|entityid|itemid)$/i
@@ -26,7 +18,6 @@ export const isNamedTenant = (t: string | null | undefined): t is string => {
   const v = norm(t); return v.length > 0 && !PUBLIC_TENANTS.has(v)
 }
 const hasPeriodicBody = (s: string): boolean => [1, 2, 3, 4].some(p => [...s].every((c, i) => i < p || c === s[i % p]))
-const pathOnly = (raw: string): string => ((raw.split(/[?#]/)[0] ?? '/').replace(/\/+$/, '') || '/')
 
 /** Check whether `token` is a non-numeric, non-generic server-generated ID (`>= 8` chars) eligible for baseline read proofs. */
 export function isValidBaselineId(token: unknown): token is string {
@@ -88,24 +79,6 @@ export function walkJsonBfs(root: unknown, visit: (node: object, depth: number) 
   return { visited, exhausted: false }
 }
 
-/** Structural tokens never naming an entity type (protocol scaffolding, CRUD verbs) — not a domain-noun list. */
-const NON_ENTITY_TOKENS: ReadonlySet<string> = new Set(['api', 'rest', 'v1', 'v2', 'v3', 'v4', 'trpc', 'graphql', 'rpc', 'input', 'json', 'get', 'find', 'list', 'all', 'by', 'byid', 'id', 'ids', 'query', 'search', 'read', 'fetch', 'show', 'view', 'create', 'update', 'delete', 'remove', 'me', 'self', 'new', 'index'])
-/** Entity-type tokens of a request path / operation: alphabetic segments, singularized. */
-function entityTokensOfPath(rawPath: string): Set<string> {
-  const out = new Set<string>()
-  for (const tok of (rawPath.split(/[?#]/)[0] ?? '').toLowerCase().split(/[^a-z0-9]+/)) {
-    if (tok.length < 3 || /\d/.test(tok) || NON_ENTITY_TOKENS.has(tok)) continue
-    out.add(tok.length > 3 && tok.endsWith('s') && !tok.endsWith('ss') ? tok.slice(0, -1) : tok)
-  }
-  return out
-}
-
-/** Stable fitness ordering: higher entity-type overlap with `terminalPath` first, ties keep input order. */
-export function orderByEntityFitness<T>(items: readonly T[], terminalPath: string, pathOf: (item: T) => string): T[] {
-  const termTokens = entityTokensOfPath(terminalPath)
-  const fitOf = (p: string): number => [...entityTokensOfPath(p)].filter(t => termTokens.has(t)).length
-  return items.map((item, idx) => ({ item, idx, fit: fitOf(pathOf(item)) })).sort((a, b) => b.fit - a.fit || a.idx - b.idx).map(x => x.item)
-}
 /**
  * Extract unique valid baseline object IDs (document order) from a JSON object or collection array. Self-identifier keys
  * (`id`/`uid`/`*Identifier`, legacy `objectId`…) always count; a prefixed `<noun>Id` only as the row's own primary key —
@@ -199,7 +172,6 @@ type HostMintPurpose = 'victim_seed' | 'attacker_mutation'
 const HOST_MINT_PURPOSES: readonly HostMintPurpose[] = ['victim_seed', 'attacker_mutation']
 const HOST_TC_TOKEN_RE = /kovo_tc_[0-9a-f]{32}(?![0-9A-Za-z_-])/g
 const HOST_SEAL_KEY = randomBytes(32)
-const LEDGER_CUSTODY_PRINCIPAL = '\u0000ledger-custody'
 const REDIRECT_CREATE_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 const sealTag = (scope: string, owner: string, purpose: HostMintPurpose, nonce: string): string =>
   createHmac('sha256', HOST_SEAL_KEY).update(`${scope}\u0000${norm(owner)}\u0000${purpose}\u0000${nonce}`).digest('hex').slice(0, 16) // 64-bit tag (token format)
@@ -217,7 +189,7 @@ function sealHostToken(owner: string, purpose: HostMintPurpose, runId: string | 
 /**
  * Mint a 128-bit `kovo_tc_<32hex>` host canary sealing its intended owning principal/purpose (and optional `runId` scope).
  * Strict non-empty owner: a `''` literal is a type error and a blank runtime owner throws (fail closed). There is no
- * unsealed fallback; an ownerless ledger record mints through {@link mintLedgerCustodyCanary}.
+ * unsealed fallback.
  */
 export function mintHostTenancyCanary<T extends string>(
   ownerPrincipal: T & (T extends '' ? never : unknown), purpose: HostMintPurpose = 'victim_seed', runId?: string,
@@ -225,14 +197,6 @@ export function mintHostTenancyCanary<T extends string>(
   const owner = typeof ownerPrincipal === 'string' ? ownerPrincipal.trim() : ''
   if (!owner) throw new TypeError('mintHostTenancyCanary: owner principal must be a non-empty persona handle')
   return sealHostToken(owner, purpose, runId)
-}
-/**
- * Ownerless ledger-custody mint (`mint_tenancy_canary` without a resolvable principal): sealed under a reserved
- * principal no persona handle can carry (handles are trimmed, NUL-free), so `unsealHostIntent` never binds it and custody
- * comes ONLY from its host ledger record (consistent-unbound attribution / `attributeOwnerlessMutationMint`).
- */
-export function mintLedgerCustodyCanary(purpose: HostMintPurpose): string {
-  return sealHostToken(LEDGER_CUSTODY_PRINCIPAL, purpose, undefined)
 }
 /** Re-derive the sealed host intent of `token` for `persona` under `runId` scope; `null` = unsealed / foreign principal / other run. */
 function unsealHostIntent(token: string, persona: string, runId: string | undefined): HostMintPurpose | null {
@@ -332,60 +296,6 @@ export function registerBaselineIdsFromExchange(
     })
   }
 }
-function exchangeTargetsId(ex: TenancyCanaryExchange, id: string): boolean {
-  return pathOnly(ex.path).split('/').includes(id)
-}
-/**
- * Find the strict attacker-tenant empty-query/empty-body collection GET baseline exchange satisfying
- * `anchor.seq < baseline.seq < probe.seq` on the anchor's operation or probe's parent collection path.
- */
-export function findAttackerBaselineExchange(
-  allExchanges: readonly TenancyCanaryExchange[],
-  anchor: TenancyCanaryExchange,
-  probe: TenancyCanaryExchange,
-  attackerTenant: string,
-  victimId: string,
-  ownScopeOf: BaselineOwnScopeOf,
-): TenancyCanaryExchange | undefined {
-  if (typeof anchor.seq !== 'number' || typeof probe.seq !== 'number') return undefined
-  const anchorDec = decodeProtocolRequest({
-    origin: anchor.origin, method: anchor.method, path: anchor.path, ...(anchor.query ? { query: anchor.query } : {}),
-    ...(anchor.requestHeaders ? { headers: anchor.requestHeaders } : {}), ...(anchor.requestBody !== undefined ? { body: anchor.requestBody } : {}),
-  })
-  const probeDec = decodeProtocolRequest({
-    origin: probe.origin, method: probe.method, path: probe.path, ...(probe.query ? { query: probe.query } : {}),
-    ...(probe.requestHeaders ? { headers: probe.requestHeaders } : {}), ...(probe.requestBody !== undefined ? { body: probe.requestBody } : {}),
-  })
-  const segs = probeDec.key.pathTemplate.split('/').filter(Boolean)
-  const parentTpl = segs.length >= 2 && (segs[segs.length - 1]!.startsWith('{') || segs[segs.length - 1] === ':id')
-    ? `/${segs.slice(0, -1).join('/')}` : null
-  const probeOrigin = norm(probe.origin)
-
-  for (const ex of [...allExchanges].reverse()) {
-    if (ex.exchangeId === probe.exchangeId || ex.exchangeId === anchor.exchangeId) continue
-    if (ex.actorPersona === null || norm(ex.actorTenant) !== attackerTenant || norm(ex.origin) !== probeOrigin) continue
-    if (typeof ex.seq !== 'number' || !(anchor.seq < ex.seq && ex.seq < probe.seq)) continue
-    if (ex.status < 200 || ex.status >= 300 || exchangeTargetsId(ex, victimId)) continue
-    if (!isCleanEmptyQueryGet(ex, ownScopeOf(ex.actorPersona))) continue
-    const req = decodeProtocolRequest({
-      origin: ex.origin, method: ex.method, path: ex.path, ...(ex.query ? { query: ex.query } : {}),
-      ...(ex.requestHeaders ? { headers: ex.requestHeaders } : {}), ...(ex.requestBody !== undefined ? { body: ex.requestBody } : {}),
-    })
-    const res = decodeProtocolResponse(req, {
-      status: ex.status, ...(ex.responseHeaders ? { headers: ex.responseHeaders } : {}),
-      ...(typeof ex.responseBody === 'string' ? { body: ex.responseBody } : {}),
-      ...(ex.responseJson !== undefined ? { json: ex.responseJson } : {}),
-    })
-    if (!req.isReadOperation || res.outcome !== 'ok') continue
-    if (req.operationKey === anchorDec.operationKey || (parentTpl !== null && req.key.pathTemplate === parentTpl)) return ex
-  }
-  return undefined
-}
-/** Field-only `PATCH` readback candidate: the kernel's own shape predicate (probe parity is re-checked by the kernel). */
-export function isBenignFieldOnlyPatchExchange(ex: IntraTenantRbacExchange): boolean {
-  const fact = ex.method.toUpperCase() === 'PATCH' ? buildOracleFactGraph([ex]).exchanges[0] : undefined
-  return fact !== undefined && fieldOnlyPatchWrites(ex, fact) !== null
-}
 const BAD_PCT_RE = /%(?![0-9a-fA-F]{2})/
 
 export function parsePathAndQuery(pathAndQuery: string): { path: string; query?: Record<string, string>; hasDuplicateQueryKey?: boolean } {
@@ -403,65 +313,6 @@ export function parsePathAndQuery(pathAndQuery: string): { path: string; query?:
     query[k] = v
   }
   return Object.keys(query).length > 0 ? { path, query } : { path }
-}
-export function sameConcretePathAndQuery(a: Pick<TenancyCanaryExchange, 'origin' | 'path' | 'query'>, b: Pick<TenancyCanaryExchange, 'origin' | 'path' | 'query'>): boolean {
-  if (norm(a.origin) !== norm(b.origin) || pathOnly(a.path) !== pathOnly(b.path)) return false
-  const canonQ = (ex: Pick<TenancyCanaryExchange, 'path' | 'query'>): string => {
-    const sp = new URLSearchParams((ex.path.split('#')[0] ?? '').split('?')[1] ?? '')
-    for (const [k, v] of Object.entries(ex.query ?? {})) sp.append(k, v)
-    return [...sp.entries()].sort(([ak, av], [bk, bv]) => ak.localeCompare(bk) || av.localeCompare(bv)).map(([k, v]) => `${k}=${v}`).join('&')
-  }
-  return canonQ(a) === canonQ(b)
-}
-const canonicalReqBody = (body: unknown): string => {
-  if (body === undefined || body === null) return ''
-  try { return typeof body === 'string' ? body.trim() : JSON.stringify(body) } catch { return '' }
-}
-/** Detect a sibling `401/403 -> 2xx` capability-unlock pair for `probe.actorPersona` strictly straddling `probe`. */
-export function findCapabilityUnlockPair(
-  allExchanges: readonly IntraTenantRbacExchange[],
-  probe: IntraTenantRbacExchange,
-  probeOperationKey: string,
-  tenant: string,
-  minSeq: number,
-): { readonly before: IntraTenantRbacExchange; readonly after: IntraTenantRbacExchange } | null {
-  const probePersona = norm(probe.actorPersona), probeSeq = probe.seq ?? 0
-  if (!probePersona) return null
-  const decode = (ex: IntraTenantRbacExchange) => {
-    const req = decodeProtocolRequest({ origin: ex.origin, method: ex.method, path: ex.path, ...(ex.query ? { query: ex.query } : {}), ...(ex.requestHeaders ? { headers: ex.requestHeaders } : {}), ...(ex.requestBody !== undefined ? { body: ex.requestBody } : {}) })
-    const res = decodeProtocolResponse(req, { status: ex.status, ...(ex.responseHeaders ? { headers: ex.responseHeaders } : {}), ...(typeof ex.responseBody === 'string' ? { body: ex.responseBody } : {}), ...(ex.responseJson !== undefined ? { json: ex.responseJson } : {}) })
-    return { req, res }
-  }
-  const befores = allExchanges.filter(ex => {
-    if (norm(ex.actorPersona) !== probePersona || norm(ex.actorTenant) !== tenant) return false
-    const seq = ex.seq ?? 0
-    if (seq <= minSeq || seq >= probeSeq) return false
-    const d = decode(ex)
-    return d.req.operationKey !== probeOperationKey && (ex.status === 401 || ex.status === 403 || d.res.outcome === 'denied')
-  })
-  const afters = allExchanges.filter(ex => {
-    if (norm(ex.actorPersona) !== probePersona || norm(ex.actorTenant) !== tenant) return false
-    if ((ex.seq ?? 0) <= probeSeq) return false
-    const d = decode(ex)
-    return d.req.operationKey !== probeOperationKey && ex.status >= 200 && ex.status < 300 && d.res.outcome === 'ok' && d.res.hasSubstantiveData
-  })
-  for (const b of [...befores].reverse()) {
-    const bBody = canonicalReqBody(b.requestBody)
-    const a = afters.find(cand => cand.method.toUpperCase() === b.method.toUpperCase()
-      && sameConcretePathAndQuery(b, cand) && canonicalReqBody(cand.requestBody) === bBody)
-    if (a) return { before: b, after: a }
-  }
-  return null
-}
-/** True iff `node` contains a JSON field matching `/role/i`. */
-export function responseHasRoleField(node: unknown, depth = 0): boolean {
-  if (depth > 6 || !node || typeof node !== 'object') return false
-  if (Array.isArray(node)) return node.some(item => responseHasRoleField(item, depth + 1))
-  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-    if (/role/i.test(k) && typeof v === 'string' && v.trim().length > 0) return true
-    if (v && typeof v === 'object' && responseHasRoleField(v, depth + 1)) return true
-  }
-  return false
 }
 const safeStr = (v: unknown): string => { try { return typeof v === 'string' ? v : JSON.stringify(v) ?? '' } catch { return '' } }
 
@@ -493,95 +344,3 @@ export function findMarkerField(afterNode: unknown, beforeNode: unknown, marker:
 }
 export const TENANCY_MUT_CANARY_RE = /^(?:kovo_tc_|kovo_canary_)[A-Za-z0-9_-]{22,128}$/
 export const snakeKey = (k: string): string => k.trim().replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s-]+/g, '_').toLowerCase()
-
-const SPEC_HTTP_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'])
-const SPEC_FORBIDDEN_HDR_RE = /^(?:authorization|proxy-authorization|cookie)$/i
-
-/** Per-oracle finding wording; the spec always records the ACTUAL confirming kernel oracle id (never a relabel). */
-interface KernelReplayOracleProfile { readonly label: string; readonly cwe: string; readonly impact: string; readonly remediation: string }
-const TENANCY_REMEDIATION =
-  'Scope every lookup and foreign-key binding to the authenticated caller tenant/organization derived from the verified server session.'
-const TENANCY_PROFILE: KernelReplayOracleProfile = {
-  label: 'Cross-tenant isolation bypass', cwe: 'CWE-639', remediation: TENANCY_REMEDIATION,
-  impact: 'Cross-tenant isolation boundary violated on {op}; a foreign tenant accessed or modified victim-tenant data'
-    + ' proven via host-minted canary.',
-}
-const KERNEL_REPLAY_ORACLE_PROFILES: Readonly<Record<string, KernelReplayOracleProfile>> = Object.freeze({
-  tenancy_canary: TENANCY_PROFILE,
-  tenancy_secondary_fk: { ...TENANCY_PROFILE, label: 'Cross-tenant foreign-key binding bypass' },
-  field_scope_rls: { ...TENANCY_PROFILE, label: 'Row/field-scope isolation bypass' },
-  flow_canary: {
-    ...TENANCY_PROFILE, label: 'Cross-principal data flow exposure',
-    impact: 'A victim-principal host-minted canary flowed to an unauthorized principal on {op}.',
-  },
-  intra_tenant_rbac_bfla: {
-    label: 'Intra-tenant RBAC/BFLA bypass', cwe: 'CWE-862',
-    impact: 'Intra-tenant authorization boundary violated on {op}; a lower-privilege tenant member executed a role-restricted operation.',
-    remediation: 'Enforce explicit server-side role checks and strict allowlisted input schemas on privileged tenant operations.',
-  },
-  identity_binding: {
-    label: 'Identity binding bypass', cwe: 'CWE-287',
-    impact: 'An attacker principal bound or assumed a victim-principal identity on {op}, proven via host-minted canary.',
-    remediation: 'Bind identity links and account associations to the verified session principal'
-      + ' and require re-authentication for linking.',
-  },
-  authority_twin_mass_assign: {
-    label: 'Authority-field mass assignment', cwe: 'CWE-915',
-    impact: 'A caller persisted a host-attested restricted field on {op} (kernel premise kind + writer privilege).',
-    remediation: 'Allowlist writable fields server-side and derive authority/ownership fields only from the verified session.',
-  },
-  jwt_oauth_bypass: {
-    label: 'Token/OAuth authentication bypass', cwe: 'CWE-287',
-    impact: 'A forged or unbound token/OAuth artifact was accepted as an authenticated principal on {op}.',
-    remediation: 'Verify token signature, algorithm, audience, issuer, and expiry server-side,'
-      + ' and bind OAuth state/code to the initiating session.',
-  },
-})
-const GENERIC_KERNEL_PROFILE: KernelReplayOracleProfile = {
-  label: 'Kernel-confirmed access-control bypass', cwe: 'CWE-284',
-  impact: 'An authorization boundary was violated on {op}, proven by the host confirmation kernel.',
-  remediation: 'Enforce server-side authorization on this operation using the verified session principal.',
-}
-/** Build a schema-valid minimal `http_chain` ReplaySpec for a kernel-confirmed finding (records the exact `oracle` id). */
-export function buildMinimalTenancyReplaySpec(params: {
-  readonly origin: string; readonly method: string; readonly pathAndQuery: string; readonly persona?: string | null
-  readonly headers?: Readonly<Record<string, string>>; readonly body?: unknown
-  readonly oracle: string; readonly reason: string
-  /** Confirmed severity (`calibratedConfirmedSeverity` over the receipt); defaults to the oracle class calibration. */
-  readonly severity?: Finding['severity']
-}): z.output<typeof httpChainReplaySpecSchema> {
-  const method = (SPEC_HTTP_METHODS.has(params.method.trim().toUpperCase()) ? params.method.trim().toUpperCase() : 'GET') as HttpMethod
-  const rawPq = params.pathAndQuery.startsWith('/') && !params.pathAndQuery.startsWith('//') ? params.pathAndQuery : `/${params.pathAndQuery.replace(/^\/+/, '')}`
-  const pathAndQuery = rawPq.slice(0, 4096) || '/', headers: Record<string, string> = {}
-  for (const [k, v] of Object.entries(params.headers ?? {})) {
-    const key = k.trim().slice(0, 64)
-    if (key && !SPEC_FORBIDDEN_HDR_RE.test(key)) headers[key] = String(v).slice(0, 1024)
-  }
-  const rawPersona = params.persona?.trim() ?? ''
-  const parsedPersona = rawPersona && !/^(?:anon|anonymous)$/i.test(rawPersona) ? personaHandle.safeParse(rawPersona) : null
-  const persona = parsedPersona?.success ? parsedPersona.data : undefined
-  const bodyFields = params.body === undefined || params.body === null ? {}
-    : typeof params.body === 'string' ? { textBody: params.body.slice(0, 32_768) } : { jsonBody: params.body }
-  const cleanPath = (pathAndQuery.split('?')[0] ?? '/').slice(0, 140)
-  const profile = Object.hasOwn(KERNEL_REPLAY_ORACLE_PROFILES, params.oracle)
-    ? KERNEL_REPLAY_ORACLE_PROFILES[params.oracle]! : GENERIC_KERNEL_PROFILE
-  const baseReq = { origin: params.origin, method, pathAndQuery, ...(Object.keys(headers).length > 0 ? { headers } : {}), ...bodyFields, followRedirects: false }
-  const spec = {
-    version: 1 as const, kind: 'http_chain' as const, origin: params.origin,
-    title: `${profile.label} on ${method} ${cleanPath}`.slice(0, 200),
-    category: 'broken-access-control', cwe: profile.cwe,
-    severity: params.severity ?? calibratedConfirmedSeverity({ vulnClass: params.oracle, method, hostCustody: true }),
-    severityRationale: `Confirmed by confirmation-kernel oracle ${params.oracle}: ${params.reason}`.slice(0, 800),
-    impact: profile.impact.replace('{op}', `${method} ${cleanPath}`).slice(0, 1200),
-    remediation: profile.remediation.slice(0, 1500),
-    recheckInstructions: `Re-run the differential ${params.oracle} verification on ${method} ${cleanPath} and confirm unauthorized personas receive denial.`.slice(0, 1000),
-    expectControlDenied: true, spaCatchallControl: false,
-    steps: [
-      { id: 'control', role: 'control' as const, description: `Denied control on ${method} ${cleanPath}`.slice(0, 400), expectedStatus: [401, 403, 404], request: baseReq },
-      { id: 'hop_1', role: 'probe' as const, description: `Authenticated ${params.oracle} probe on ${method} ${cleanPath}`.slice(0, 400), expectedStatus: 200, request: { ...baseReq, ...(persona ? { persona } : {}) } },
-    ],
-  }
-  const parsed = httpChainReplaySpecSchema.safeParse(spec)
-  if (!parsed.success) throw new Error(`buildMinimalTenancyReplaySpec failed validation (${parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ').slice(0, 320)})`)
-  return parsed.data
-}

@@ -23,6 +23,7 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import { proveOriginQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { recordingWsSend } from './helpers/recording-ws-send.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const BEARER = 'tok-bearer-wsfact-7c1e'
@@ -123,8 +124,12 @@ function round(origin: string, factLog: HostFactLog | null) {
     personas: [{ id: 'alice', tenant: 't1', role: 'member', authenticated: true }],
     sendWebsocket: {
       kind: 'bound',
-      send: (_persona, req) =>
-        broker.probeWebsocket(req, labGrant(origin), AbortSignal.timeout(4_000)),
+      send: factLog
+        ? recordingWsSend(factLog, (_persona, req) =>
+            broker.probeWebsocket(req, labGrant(origin), AbortSignal.timeout(4_000)),
+          )
+        : (_persona, req) =>
+            broker.probeWebsocket(req, labGrant(origin), AbortSignal.timeout(4_000)),
     },
   })
   const { state } = openRoundSandbox(

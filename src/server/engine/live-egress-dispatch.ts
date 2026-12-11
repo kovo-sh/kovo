@@ -4,18 +4,23 @@
  * (`onQuiesceAdmitted`), so a request parked behind another worker's exclusive hold never bounds that worker's window.
  * A fact that lands on a dispatch the barrier never admitted keeps its fail-closed send-time mark and is surfaced as a
  * `coding_prove.quiesce.dispatch_recorded_unadmitted` run event (a transport bypassing the barrier hook, never silent).
+ * A `kovo.ws` conversation opens its own `WS` dispatch through the shared `sendRecordedWsConversation` primitive
+ * ({@link wsConversationCustody}).
  */
 import type {
   BrokerExchangeResult,
   BrokerHttpRequest,
   Grant,
 } from '../boundary/transport/broker.ts'
-import type { HostFactLog } from '../host-fact-log.ts'
+import type { HostExchangeFact, HostFactLog } from '../host-fact-log.ts'
+import type { NamedSecret } from '../redact.ts'
 import {
   DISPATCH_RECORDED_UNADMITTED_EVENT,
   originDispatchLedgerOf,
   type OriginDispatch,
 } from '../verify/coding-prove/prove-origin-dispatch-ledger.ts'
+import type { WsConversationCustody } from '../verify/coding-prove/prove-ws-fact.ts'
+import { stripNamedSecrets } from './exchange-custody-helpers.ts'
 import type { LiveRunGraph } from './live-bootstrap.ts'
 
 export interface EgressDispatchScope {
@@ -52,15 +57,49 @@ function surfacedDispatch(
     settle: dispatch.settle,
     recorded: fact => {
       const outcome = dispatch.recorded(fact)
-      if (outcome === 'recorded_unadmitted') {
-        e.host.storage.event(
-          e.run.id,
-          DISPATCH_RECORDED_UNADMITTED_EVENT,
-          'dispatch recorded without origin quiesce admission; send-time mark kept (fail closed)',
-          { assignmentId: e.assignmentId, exchangeId: fact.exchangeId, origin, method },
-        )
-      }
+      if (outcome === 'recorded_unadmitted')
+        surfaceRecordedUnadmitted(e, { ...fact, origin, method })
       return outcome
     },
+  }
+}
+
+function surfaceRecordedUnadmitted(
+  e: EgressDispatchScope,
+  fact: Pick<HostExchangeFact, 'exchangeId' | 'origin' | 'method'>,
+): void {
+  e.host.storage.event(
+    e.run.id,
+    DISPATCH_RECORDED_UNADMITTED_EVENT,
+    'dispatch recorded without origin quiesce admission; send-time mark kept (fail closed)',
+    {
+      assignmentId: e.assignmentId,
+      exchangeId: fact.exchangeId,
+      origin: fact.origin,
+      method: fact.method,
+    },
+  )
+}
+
+/**
+ * One seam `kovo.ws` conversation's run-fact custody for the shared `sendRecordedWsConversation` primitive (the WS
+ * side of this ledger): its one `WS` fact is recorded under the prove host's round id with the grant persona's tenant
+ * and privilege, persona secrets stripped; a fact landing on a dispatch the barrier never admitted is surfaced exactly
+ * like an HTTP hop's (never silent).
+ */
+export function wsConversationCustody(
+  e: EgressDispatchScope & { readonly secrets: readonly NamedSecret[] },
+  actor: string | null,
+  exchangeId: string,
+): WsConversationCustody {
+  const pRec = actor ? e.grant.personas?.get(actor) : undefined
+  return {
+    factLog: e.factLog ?? null,
+    exchangeId,
+    actor,
+    actorTenant: pRec?.tenantRef ?? null,
+    actorPrivilege: pRec?.privilege ?? null,
+    clean: v => stripNamedSecrets(v, e.secrets),
+    onRecordedUnadmitted: fact => surfaceRecordedUnadmitted(e, fact),
   }
 }

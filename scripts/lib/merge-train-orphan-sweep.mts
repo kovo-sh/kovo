@@ -35,6 +35,7 @@ import {
 import { join, resolve } from 'node:path'
 import { acquireRepairClaim, type RepairClaim } from './kovo-dispatch-repair-claim.mts'
 import { repairFailureFingerprint } from './kovo-dispatch-repair-brief.mts'
+import { dispatchStreamOf, streamKeyOf } from './merge-train-stream-key.mts'
 import { resolveStateDir } from './post-merge-review-ledger.mts'
 
 type Env = Record<string, string | undefined>
@@ -387,7 +388,8 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
   const launch = deps.spawnDispatch ?? spawnDetachedDispatch
   const dir = join(queueStateDir(env), 'orphan-repairs')
   const out: OrphanRepairJob[] = []
-  for (const entry of candidates) {
+  for (const stored of candidates) {
+    const entry = { ...stored, stream: streamKeyOf(stored.stream || stored.branch) } // legacy `agents/<x>` keys
     if (live.streams.has(entry.stream)) continue
     if (entry.lease === undefined) {
       say(
@@ -416,7 +418,7 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
   return out
 
   function spawnJob(entry: QueueEntry, job: Omit<OrphanRepairJob, 'pid'>): number {
-    const pid = launch({ repo, args: job.args, logFile: join(dir, `${entry.stream}.log`), say })
+    const pid = launch({ repo, args: job.args, logFile: join(dir, `${job.stream}.log`), say })
     if (typeof pid !== 'number') throw new Error('dispatch spawn returned no pid')
     settleOrphanRepair(file, entry, new Date(nowMs).toISOString())
     say(
@@ -454,12 +456,13 @@ function prepareJob(
   dir: string,
   kernelFiles: string[] | null,
 ): Omit<OrphanRepairJob, 'pid'> {
+  // A ticket kovo-dispatch would reject (or repair on another branch) fails loudly here, never as a doomed spawn.
+  const target = dispatchStreamOf(entry)
+  if (!target.ok) throw new Error(`undispatchable orphan: ${target.reason}`)
   const lease = recordedLease(entry)
   const kernel = kernelFiles === null || kernelFiles.length > 0
   mkdirSync(dir, { recursive: true })
-  // A stream may carry `/` (e.g. `agents/x` when enqueued with an explicit stream): flatten it so the brief
-  // always lands directly in `dir` instead of an unmade subdirectory (ENOENT retry loop).
-  const fileStem = entry.stream.replace(/[^A-Za-z0-9._-]/g, '-')
+  const fileStem = target.stream
   const promptFile = resolve(dir, `${fileStem}-${entry.sha.slice(0, 12)}.md`)
   const brief = buildOrphanRepairBrief(entry, {
     tail: logTail(entry.logPath),
@@ -467,10 +470,10 @@ function prepareJob(
   })
   writeFileSync(promptFile, brief)
   const manifestFile = resolve(dir, `${fileStem}-${entry.sha.slice(0, 12)}.dag.json`)
-  const manifest = orphanDispatchManifest({ stream: entry.stream, promptFile, kernel, lease })
+  const manifest = orphanDispatchManifest({ stream: target.stream, promptFile, kernel, lease })
   writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`)
   const args = orphanDispatchArgs({ manifestFile, kernel })
-  return { stream: entry.stream, branch: entry.branch, sha: entry.sha, kernel, args, promptFile }
+  return { stream: target.stream, branch: entry.branch, sha: entry.sha, kernel, args, promptFile }
 }
 
 const routeLabel = (job: { kernel: boolean }) => (job.kernel ? 'opus+kernel' : 'sol/local')

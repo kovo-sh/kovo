@@ -235,10 +235,10 @@ describe('the anonymous recovery probe is the lab health check primitive', () =>
   })
 
   it('the grace is the registered budget: env override clamped to its hard ceiling', () => {
-    assert.equal(resolveOriginRestartGraceMs({}), 30_000)
+    assert.equal(resolveOriginRestartGraceMs({}), 60_000)
     assert.equal(resolveOriginRestartGraceMs({ KOVO_ORIGIN_RESTART_GRACE_MS: '5000' }), 5_000)
     assert.equal(resolveOriginRestartGraceMs({ KOVO_ORIGIN_RESTART_GRACE_MS: '999999' }), 120_000)
-    assert.equal(resolveOriginRestartGraceMs({ KOVO_ORIGIN_RESTART_GRACE_MS: '0' }), 30_000)
+    assert.equal(resolveOriginRestartGraceMs({ KOVO_ORIGIN_RESTART_GRACE_MS: '0' }), 60_000)
   })
 
   it('sliced multi-path discovery measures the cold boot from its first probe, not the last slice', async t => {

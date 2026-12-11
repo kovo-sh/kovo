@@ -23,6 +23,7 @@ import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { installGeneratedJsonMergeDriver } from './merge-driver-generated-json.mts'
 import { createDagMergeTrain } from './merge-train-queue.mjs'
+import { streamKeyOf } from './merge-train-stream-key.mts'
 
 /** Default for KOVO_MERGE_LOCK_WAIT_SEC (merge-stream.sh's documented lock wait). */
 const LAND_WAIT_SEC = 3600
@@ -159,7 +160,10 @@ async function landViaMergeTrain(
     lockPollMs: LAND_POLL_MS,
   })
   deps.say(`merge-stream: enqueue ${o.branch} onto the coalescing merge train (base=main)`)
-  const r = await train.enqueue(o.branch, { stream: o.branch, preflightVerified: false })
+  const r = await train.enqueue(o.branch, {
+    stream: streamKeyOf(o.branch),
+    preflightVerified: false,
+  })
   const elapsed = Math.round((Date.now() - t0) / 1000)
   const reason = r.exit === 0 ? '' : r.line
   const log = r.logPath ? `, log=${r.logPath}` : ''

@@ -7,11 +7,11 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
+import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { buildHostRolePremisesFromPolicy as verifierProjection } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   buildPolicyOperationIndex,
-  classifyExchangePremiseCoverage,
+  classifyPremiseCoverage,
   type PolicyModelOperations,
 } from '../src/server/verify/inline/role-premise-coverage.ts'
 import {
@@ -52,16 +52,13 @@ const MODEL: PolicyModelOperations = {
 }
 const INDEX = buildPolicyOperationIndex(MODEL)
 
-const exchange = (id: string, method: string, pathAndQuery: string): RecordedRequestExchange => ({
-  exchangeId: id,
-  origin: ORIGIN,
-  method,
-  pathAndQuery,
-  persona: 'org_a_member',
-  requestHeaders: { 'content-type': 'application/json' },
-  status: 200,
-  timestampMs: 1,
-})
+const probe = (method: string, path: string) =>
+  decodeProtocolRequest({
+    origin: ORIGIN,
+    method,
+    path,
+    headers: { 'content-type': 'application/json' },
+  })
 
 test('parity: the host-tenancy helpers re-export the ONE projection and the index guarded set is exactly its bindable keys', () => {
   assert.equal(verifierProjection, buildHostRolePremisesFromPolicy)
@@ -79,8 +76,8 @@ test('parity: the host-tenancy helpers re-export the ONE projection and the inde
 })
 
 test('coverage classes: bindable -> op_guarded; weak_perm-only / unbindable -> op_guarded_unbindable; zero FP otherwise', () => {
-  const cover = (id: string, method: string, path: string) =>
-    classifyExchangePremiseCoverage(exchange(id, method, path), INDEX)
+  const cover = (_id: string, method: string, path: string) =>
+    classifyPremiseCoverage(probe(method, path), INDEX)
   assert.equal(cover('hx_del', 'DELETE', '/api/widgets/4021'), 'op_guarded')
   for (const [id, method, path] of [
     ['hx_patch', 'PATCH', '/api/widgets/4021'],

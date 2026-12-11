@@ -123,6 +123,7 @@ const PRE_ENQUEUE_REASONS: ReadonlyMap<string, string> = new Map([
   ['fast-test', 'fast-test'],
   ['conflict', 'conflict'],
   // The gate's commit-message static phases: a `static-other` gate bounce (a message rewrite).
+  ['contract-change', STATIC_OTHER],
   ['verdict-flip', STATIC_OTHER],
   ['fix-provenance', STATIC_OTHER],
 ])

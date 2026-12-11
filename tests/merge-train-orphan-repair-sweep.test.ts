@@ -154,7 +154,7 @@ describe('merge-train orphan repair sweep', () => {
     assert.ok(e.orphanRepairAt)
   })
 
-  test('a stream containing "/" writes its brief flat in orphan-repairs/ (no ENOENT)', () => {
+  test('an explicit agents/<x> stream is keyed <x>: brief flat in orphan-repairs/, dispatchable job', () => {
     const state = tmp('kovo-orphan-slash-')
     const file = join(state, 'merge-train-queue.json')
     q.enqueueBranch({ branch: 'agents/slashy', stream: 'agents/slashy', sha: fakeSha(7) }, { file })
@@ -182,7 +182,8 @@ describe('merge-train orphan repair sweep', () => {
     assert.equal(launched.length, 1)
     const p = dagJob(launched[0].args).promptFile
     assert.equal(dirname(p), join(state, 'orphan-repairs'))
-    assert.match(basename(p), /^agents-slashy-/)
+    assert.match(basename(p), /^slashy-/)
+    assert.equal(dagJob(launched[0].args).stream, 'slashy')
     assert.ok(existsSync(p))
   })
 

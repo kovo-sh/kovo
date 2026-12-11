@@ -28,7 +28,6 @@ import {
   redactWithMatcher,
   type NamedSecret,
 } from '../../redact.ts'
-import { extractEnvelopeEntityIds } from '../../protocol/entity-slot.ts'
 import type { RedactedWireBody } from '../../../shared/brands.ts'
 
 export { SENSITIVE_HTTP_HEADER_RE, buildSecretEncodingVariants }
@@ -332,35 +331,3 @@ export function createEgressSanitizer(options: EgressSanitizerOptions = {}): Egr
 
 /** Re-export helper for direct HTTP header redaction callers migrating from `redactHeaders`. */
 export { redactHeaders }
-
-/**
- * No product caller; kept only as the last active-engine edge into `protocol/entity-slot.ts`
- * (DEL-LEGACY-W2A3-CASCADE).
- */
-export function extractRequestEntityIds(
-  args: Record<string, unknown>,
-  pathAndQuery: string,
-  rawBody?: string,
-  headers?: Readonly<Record<string, string>>,
-): string[] {
-  const method =
-    typeof args.method === 'string' && args.method.trim()
-      ? args.method.trim().toUpperCase()
-      : rawBody
-        ? 'POST'
-        : 'GET'
-  const effHeaders =
-    headers ??
-    (args.headers && typeof args.headers === 'object' && !Array.isArray(args.headers)
-      ? (args.headers as Readonly<Record<string, string>>)
-      : undefined)
-  return extractEnvelopeEntityIds({
-    method,
-    path: pathAndQuery,
-    ...(effHeaders ? { headers: effHeaders } : {}),
-    ...(rawBody !== undefined ? { body: rawBody } : {}),
-    ...(typeof args.entityId === 'string' && args.entityId.trim()
-      ? { explicitEntityId: args.entityId.trim() }
-      : {}),
-  })
-}

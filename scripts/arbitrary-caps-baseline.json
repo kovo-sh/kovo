@@ -108,7 +108,6 @@
     "src/server/discovery/audit/policy-callee-guards.ts": { "COUNT-CAP-CONST": 1, "WORDLIST-REGEX": 3 },
     "src/server/discovery/audit/policy-model-extractor.ts": { "ARBITRARY-SLICE": 1, "WORDLIST-REGEX": 21 },
     "src/server/discovery/graph/world-graph-openapi.ts": { "COUNT-CAP-CONST": 1 },
-    "src/server/discovery/graph/world-graph.ts": { "COUNT-CAP-CONST": 1, "UNPAGED-STORE-READ": 2 },
     "src/server/discovery/surface/subdomain-discovery.ts": { "COUNT-CAP-CONST": 1, "ALIASED-CAP-CONST": 1 },
     "src/server/discovery/workspace-file-budget.ts": { "ALIASED-CAP-CONST": 1 },
     "src/server/engine/live-bootstrap.ts": { "COUNT-CAP-CONST": 1, "UNPAGED-STORE-READ": 1 },

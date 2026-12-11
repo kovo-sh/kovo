@@ -475,6 +475,7 @@ describe('W2-A transport and broker pipeline', () => {
           if (protocol === 'ws') {
             ctx.websocketResult = {
               origin: 'https://app.w2a.example', pathAndQuery: '/path', personaHandle: null, originHeader: null,
+              requestHeaders: {},
               connected: true, upgradeStatus: 101, upgradeHeaders: {}, subprotocol: null, sentFrames: 0,
               receivedFrames: 0, totalBytes: 0, frames: [], closeCode: null, closeReason: null, error: null, durationMs: 1,
               graphqlWs: null,
