@@ -30,7 +30,7 @@ export interface CoolingSiblingWaitInput<T extends { readonly id: string }> {
 
 export interface CoolingSiblingWait<T> {
   readonly waitedMs: number
-  /** Recovered untried siblings in circuit order (empty when the wait was aborted or nothing recovered). */
+  /** Untried siblings in circuit order after the wait (empty when the wait was aborted). */
   readonly next: readonly T[]
 }
 
@@ -82,6 +82,6 @@ export async function awaitCoolingSibling<T extends { readonly id: string }>(
       return { waitedMs: soonestMs, next: [] }
     }
   }
-  const { ordered, allOpenFallback } = circuit.orderCandidates(untried)
-  return { waitedMs: soonestMs, next: allOpenFallback ? ordered.slice(0, 1) : ordered }
+  // An all-cooling re-route keeps its earliest-expiry order: the driver's next hop re-routes and keeps one of them.
+  return { waitedMs: soonestMs, next: circuit.orderCandidates(untried).ordered }
 }
