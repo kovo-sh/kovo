@@ -530,7 +530,10 @@ export const missingAuthentication = spec<RxP>('missing_authentication', {
     const probe = rxArm(route!, 200, docBody(`doc_${hex(r, 8)}`), post)
     const guard = rxArm(sib!, 401, '{"error":"Unauthorized"}', post)
     // The guard's exact request replayed with persona-vault credentials is served 2xx: the 401 is auth-dependent.
-    const witness = rxArm(sib!, 200, docBody(`doc_${hex(r, 8)}`), { ...as, wire: vaultWire(alice.handle) })
+    const witness = rxArm(sib!, 200, docBody(`doc_${hex(r, 8)}`), {
+      ...as,
+      wire: vaultWire(alice.handle),
+    })
     const extra = [guard, witness]
     return { ctrl, probe, extra, probeFirst: false, vulnClass: 'missing_authentication' }
   },
