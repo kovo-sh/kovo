@@ -20,6 +20,7 @@ import { MAX_KEYWORD_SCAN_CHARS } from './approval-judge-request-shape.ts'
 import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { hasDestructiveActionToken } from '../../approval-pattern.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 
 /**
  * Strictly parses a JSON-RPC 2.0 single or batch payload without regex-only body sniffing.
@@ -69,38 +70,51 @@ export function inspectJsonRpcPayloadWith(
   )
   if (!hasAnyJsonRpcField) return empty
 
-  const methods: string[] = []
-  let malformed = false
-  let hasDestructiveMethod = false
-  let hasMutationMethod = false
-
-  for (const item of items) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      malformed = true
-      hasMutationMethod = true
-      continue
-    }
-    const rec = item as Record<string, unknown>
-    if (rec.jsonrpc !== '2.0' || typeof rec.method !== 'string' || !rec.method.trim()) {
-      malformed = true
-      hasMutationMethod = true
-      continue
-    }
-    const rpcMethod = rec.method.trim()
-    methods.push(rpcMethod)
-    // Fail-closed: a method name never proves a read, so every JSON-RPC call is a mutation;
-    // destructive verbs only escalate it further.
-    hasMutationMethod = true
-    if (hasDestructiveActionToken(rpcMethod)) hasDestructiveMethod = true
+  const malformedRpc: JsonRpcInspection = {
+    ...empty,
+    isJsonRpc: true,
+    malformed: true,
+    hasMutationMethod: true,
   }
-
+  // One authoritative decode: the shared protocol codec owns JSON-RPC framing. A JSON-RPC-marked envelope the codec
+  // does not decode as JSON-RPC (mixed batch, non-call item, invalid method, another transport claiming it) or whose
+  // batch overflows the codec's decoded calls is undecodable: fail closed as malformed (mutating).
+  const decoded = decodeProtocolRequest({ method: 'POST', path: '/', headers, body: parsed })
+  if (decoded.transport !== 'jsonrpc') return malformedRpc
+  const operations = decoded.subOperations ?? [decoded.opId]
+  if (operations.length !== items.length) return malformedRpc
+  const methods: string[] = []
+  for (const op of operations) {
+    if (!op.startsWith(JSONRPC_OP_PREFIX)) return malformedRpc
+    methods.push(op.slice(JSONRPC_OP_PREFIX.length))
+  }
   return {
     isJsonRpc: true,
-    malformed,
+    malformed: false,
     methods,
-    hasDestructiveMethod,
-    hasMutationMethod,
+    hasDestructiveMethod: methods.some(methodSpellsDestructiveAction),
+    // Fail-closed: the codec never decodes a body-carried procedure as a read.
+    hasMutationMethod: !decoded.isReadOperation,
   }
+}
+
+const JSONRPC_OP_PREFIX = 'jsonrpc:'
+
+/**
+ * Destructive-action escalation for one decoded JSON-RPC method via the shared verb predicate (no method wordlist).
+ * Case-delimited identifiers (`ui.dropdownOptions`, `undeleteDraft`) are judged on their whole tokens. A segment with
+ * no internal word boundary (`deleteaccount`, `DELETEUSER`, `Removeprunedfunds`) cannot be tokenized, so every leading
+ * run of it is a candidate verb (fails closed, matching the verb-at-segment-start reading of unsegmented names).
+ */
+function methodSpellsDestructiveAction(method: string): boolean {
+  if (hasDestructiveActionToken(method)) return true
+  for (const segment of method.split(/[^A-Za-z0-9]+/)) {
+    if (!segment || /[a-z0-9][A-Z]|[A-Z][A-Z][a-z]/.test(segment)) continue
+    for (let end = 1; end < segment.length; end++) {
+      if (hasDestructiveActionToken(segment.slice(0, end))) return true
+    }
+  }
+  return false
 }
 
 function headerLookup(headers: Record<string, string> | undefined, name: string): string {
