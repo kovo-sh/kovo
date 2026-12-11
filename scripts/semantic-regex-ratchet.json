@@ -3,6 +3,10 @@
   "description": "Per-file semantic-regex / semantic-wordlist counts for src/server (scripts/check-no-semantic-regex.ts). Counts only move down: lower with --update-baseline; new files must be 0. Tombstones are retired identifiers that may never return.",
   "tombstones": [
     {
+      "identifier": "PROSE_FAMILY_RE",
+      "reason": "verify-claims injection-family prose fallback retired (BL-VERIFY-CLAIMS-ORPHANS-AND-PROSE): inferInjectionFamily reads typed signals only (explicit family, CWE, claim vulnClass, category); worker-authored title/description prose never selects a family; do not resurrect"
+    },
+    {
       "identifier": "TEMPORAL_REV_SEG_RE",
       "reason": "v8-oracle-families route-verb / header-name wordlist retired (BL-KILL-V8-ORACLE-FAMILIES-WORDLISTS): revocation is proven structurally by a same-actor 2xx baseline on the denied resource and credential headers come from core/http/credential-headers.ts; do not resurrect"
     },

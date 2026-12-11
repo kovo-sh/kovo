@@ -1025,5 +1025,8 @@
   "tenancy_canary/mutation_canary_not_in_bound_object": [
     "bh43-tenancy-write-child-create-subtree-canary-fp",
     "bh43-r305-tenancy-write-child-id-collision-fp"
+  ],
+  "claims/confirmation": [
+    "r305-k3-prose-only-sqli-search-miss-body-diff-fp"
   ]
 }

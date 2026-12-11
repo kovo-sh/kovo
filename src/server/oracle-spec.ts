@@ -1454,9 +1454,6 @@ export const REGISTERED_IMPACT_CLASSES: ReadonlySet<string> = new Set(
     .filter((v): v is Exclude<OracleImpactClass, 'other'> => Boolean(v)),
 )
 
-export const isRegisteredImpactClass = (value: string): boolean =>
-  REGISTERED_IMPACT_CLASSES.has(value)
-
 /** Single authoritative label/CWE/claim-kind resolver (always selects strongest `strictnessRank`). */
 export function labelToOracle(
   input: string | LabelToOracleQuery,

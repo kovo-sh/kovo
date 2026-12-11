@@ -30,7 +30,8 @@ import {
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { hydrateV8OracleInput, type HydratableTranscriptIndex } from '../src/server/v8-oracle-hydrate.ts'
-import { TranscriptStore, compileSafeClaimRegex, evaluateClaim } from '../src/server/verify-claims.ts'
+import { compileSafeClaimRegex } from '../src/server/safe-regex.ts'
+import { TranscriptStore, evaluateClaim } from '../src/server/verify-claims.ts'
 
 const ORIGIN = 'https://api.example.test'
 const SIGNING_KEY = 't2-composite-hydrate-signing-key-9012345678'

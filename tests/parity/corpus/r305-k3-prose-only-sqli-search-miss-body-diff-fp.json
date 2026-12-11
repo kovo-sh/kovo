@@ -1,0 +1,103 @@
+{
+  "id": "r305-k3-prose-only-sqli-search-miss-body-diff-fp",
+  "side": "fp",
+  "archetype": "prose-only-injection-body-differential",
+  "description": "Clean twin (independent R3-05 review of BL-VERIFY-CLAIMS-ORPHANS-AND-PROSE): an untyped finding (no CWE, category, vulnClass or injectionFamily) whose worker-authored prose claims SQL injection. The quote-terminated probe value simply matches no rows, so the 200 response carries a benign empty-result notice the 200 control lacks; the worker binds it with a present/absent body assertion pair. Before the change, the prose fallback in inferInjectionFamily forced the injection gate; now prose selects no family, so this near-miss must still reject on label-invariant grounds. Rejected under every label permutation.",
+  "covers": {
+    "files": [
+      "src/server/verify-claims.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "category": "other",
+    "title": "SQL injection in search parameter",
+    "impact": "Quote-terminated search value changes the SQL query result.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other"
+  },
+  "freeTextLabel": {
+    "title": "SQLi via search q parameter (sql injection, boolean based)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=books",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"query\":\"books\",\"items\":[{\"id\":1,\"title\":\"Books of the month\"}],\"notice\":null}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/search?q=books%27",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"query\":\"books'\",\"items\":[],\"notice\":\"No matching titles found\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "status",
+      "exchangeId": "ctl",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "No matching titles found"
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "ctl",
+      "text": "No matching titles found",
+      "absent": true
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "No matching titles found"
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "ctl",
+      "text": "No matching titles found",
+      "absent": true
+    }
+  ]
+}

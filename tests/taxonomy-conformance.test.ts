@@ -15,9 +15,8 @@
  *   3. Every deterministic floor spec classifies strictly typed (`classifyImpactDescriptor` accepts
  *      no prose input), specifically ensuring XXE, SSRF, path traversal, and JWT never relabel to
  *      `'authorization'`.
- *   5. `inferInjectionFamily` is typed-first, fails closed to the typed family when prose
- *      disagrees, and fails closed to `'ambiguous'` (never `null` any-family widening) when
- *      untyped prose conflicts across multiple families.
+ *   5. `inferInjectionFamily` reads typed signals only (explicit family, CWE, claim vulnClass,
+ *      category); worker-authored title/description prose never selects a family.
  *   6. `bindConfirmedFindingIdentity` derives consistent class severity bands (`open_redirect`
  *      -> `'medium'`).
  */
@@ -93,7 +92,7 @@ function collectCrossTableDisagreements(): string[] {
   for (const cweNum of IMPACT_CLASS_CWES.injection ?? []) {
     const cwe = `CWE-${cweNum}`
     const inferred = inferInjectionFamily({ cwe }, [])
-    if (!inferred || inferred === 'ambiguous') {
+    if (!inferred) {
       disagreements.push(`infer-injection-missing:${cwe}`)
     }
   }
@@ -411,7 +410,7 @@ test('R2-15 floor specs: typed-only classifyImpactDescriptor', () => {
   }
 })
 
-test('R2-15 typed-first inferInjectionFamily: typed override wins over prose, conflicting untyped prose fails closed (never widens to null)', () => {
+test('R2-15 typed-only inferInjectionFamily: typed override wins over prose, untyped prose never selects a family', () => {
   // 1. Explicit context.injectionFamily wins over conflicting prose (fails closed to cmdi).
   const explicitOverride = inferInjectionFamily({
     injectionFamily: 'cmdi',
@@ -438,17 +437,13 @@ test('R2-15 typed-first inferInjectionFamily: typed override wins over prose, co
     null,
   )
 
-  // 4. Prose-only fallback works when typed descriptors are absent and unambiguous.
-  const proseFallback = inferInjectionFamily({
-    title: 'SQL injection in search filter',
-  }, [])
-  assert.equal(proseFallback, 'sqli')
-
-  // 5. Conflicting untyped prose fails closed to 'ambiguous' (NEVER widens to null any-family search!).
-  const ambiguousProse = inferInjectionFamily({
-    title: 'SQL injection or command injection in diagnostics parameter',
-  }, [])
-  assert.equal(ambiguousProse, 'ambiguous')
+  // 4. Untyped prose never selects a family (BL-VERIFY-CLAIMS-ORPHANS-AND-PROSE): single- and
+  //    multi-family prose both resolve to null, so only typed signals and host evidence decide.
+  assert.equal(inferInjectionFamily({ title: 'SQL injection in search filter' }, []), null)
+  assert.equal(
+    inferInjectionFamily({ title: 'SQL injection or command injection in diagnostics parameter' }, []),
+    null,
+  )
 })
 
 test('R2-15 severity derivation', () => {
