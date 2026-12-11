@@ -120,7 +120,7 @@
     "host-fact-log.ts": {"NO-SEMANTIC-REGEX": 1, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "kernel/fact-graph/builder.ts": {"NO-SEMANTIC-REGEX": 1},
     "kernel/fact-graph/predicates.ts": {"NO-SEMANTIC-REGEX": 1, "NO-SEMANTIC-WORDLIST-MATCHER": 2},
-    "kernel/invariants/baseline-disclosure.ts": {"NO-SEMANTIC-REGEX": 4, "NO-SEMANTIC-WORDLIST-MATCHER": 3},
+    "kernel/invariants/baseline-disclosure.ts": {"NO-SEMANTIC-REGEX": 2, "NO-SEMANTIC-WORDLIST-MATCHER": 3},
     "kernel/invariants/credential-provenance.ts": {"NO-SEMANTIC-REGEX": 6, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "kernel/invariants/state-witness.ts": {"NO-SEMANTIC-REGEX": 1},
     "kernel/invariants/victim-setup-idor.ts": {"NO-SEMANTIC-REGEX": 9},
