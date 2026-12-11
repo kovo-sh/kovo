@@ -741,6 +741,7 @@
     "r3-05-oob-custody-imds-attribution-fp",
     "r3-05-oob-custody-internal-shared-secret-fp",
     "r3-05-oob-custody-late-readback-receipt-fp",
+    "r3-05-oob-custody-lookalike-readback-kind-fp",
     "r3-05-oob-custody-misaligned-encoded-echo-fp",
     "r3-05-oob-custody-readback-imds-fp"
   ],

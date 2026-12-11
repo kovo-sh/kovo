@@ -551,6 +551,30 @@ const READBACK_KINDS: ReadonlySet<string> = new Set(['readback_served', 'interna
 const IMDS_KINDS: ReadonlySet<string> = new Set(['imds_hit'])
 const INTERNAL_KINDS: ReadonlySet<string> = new Set(['internal_hit'])
 
+const plainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' &&
+  v !== null &&
+  !Array.isArray(v) &&
+  [Object.prototype, null].includes(Object.getPrototypeOf(v))
+
+/** A present `readback` is a plain object: hex `responseSecret` + plain-object receipt of an exact Tier A kind. */
+function readbackShapeOk(rb: unknown): boolean {
+  if (!plainObject(rb) || typeof rb.responseSecret !== 'string') return false
+  const r = rb.receipt
+  return (
+    RESPONSE_SECRET_RE.test(rb.responseSecret) &&
+    plainObject(r) &&
+    typeof r.receiptKind === 'string' &&
+    READBACK_KINDS.has(r.receiptKind) &&
+    okText(r.token) &&
+    typeof r.tokenRunId === 'string' &&
+    typeof r.protocol === 'string' &&
+    okMs(r.receivedAtMs) &&
+    typeof r.servedSecretSha256 === 'string' &&
+    SHA256_HEX_RE.test(r.servedSecretSha256)
+  )
+}
+
 /** Strict host attestation that the external callback base is non-private and the internal sentinel base private. */
 const addressClassDisjoint = (a: OobAddressClass | null | undefined): boolean =>
   Boolean(a) &&
@@ -625,6 +649,9 @@ function boundaryTier(input: OobCustodyInput, ctrl: OobCarrierArm): TierResult {
   ]
   if (!planes.every(okPlane) || !probeReadbackOk(b.probeReadback, input.probe))
     return { code: 'oob_malformed_input' }
+  // A present readback that is malformed or of a lookalike kind fails closed; it is never re-read as Tier B.
+  if (b.readback !== null && b.readback !== undefined && !readbackShapeOk(b.readback))
+    return { code: 'oob_readback_unattested' }
   const a = readbackTier(b, input, ctrl)
   if (a?.code === 'ok') return a
   // An isolation veto on the internal sentinel's own secret also voids the blind tier over that receipt plane.
