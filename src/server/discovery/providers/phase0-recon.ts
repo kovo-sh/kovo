@@ -8,6 +8,9 @@
  *      is not a self-served 2xx) -> dead-host and vendor-neutral edge-wall facts for the quarantine.
  *   3. Surface tail (`finalizePhase0DiscoverySurface`): operation ledger + declared RouteGuardIR folded into `endpoints`
  *      BEFORE `phase0CompletedAt` is set. An aborted run never marks Phase 0 complete, so a resume re-runs it.
+ *   4. Runtime declared specs (`projectRuntimeDeclaredSpecs`, Tier >= 1, only when the static surface is empty): the
+ *      conventional spec locations of each live origin through the same declared-spec codec, plus the raw
+ *      `static_coverage` fact (`phase0.static_coverage`).
  *
  * Navigation, ID resolution, parameter discovery and payload synthesis belong to the agent (`kovo.get`, `kovo.browser`,
  * `/repos` `rg` / `ast-grep`), never to a pre-LLM crawler.
@@ -22,6 +25,7 @@ import { resolvePhase0RequestTimeoutMs } from './phase0-timeout.ts'
 import { ingestDeclaredSurface } from './phase0/declared-surface.ts'
 import { phase0MountedRepos } from './phase0/repo-files.ts'
 import { probeOriginLiveness, type Phase0ProbeLedger, type Phase0ProbeStopReason } from './phase0/root-probe.ts'
+import { projectRuntimeDeclaredSpecs } from './phase0/runtime-spec-probe.ts'
 import type {
   DeclaredSurfaceSummary, EdgeProtectedOriginRecord, Phase0DeadHostRecord, Phase0ReconParams, Phase0ReconResult,
 } from './phase0/types.ts'
@@ -90,13 +94,15 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   const skippedDeadHosts: Phase0DeadHostRecord[] = []
   const edgeProtectedOrigins: EdgeProtectedOriginRecord[] = []
   const stops: Array<{ origin: string; reason: Phase0ProbeStopReason }> = []
+  const liveOrigins: string[] = []
+  const timeoutMs = resolvePhase0RequestTimeoutMs(params.requestTimeoutMs)
   if (params.tier > 0) {
-    const timeoutMs = resolvePhase0RequestTimeoutMs(params.requestTimeoutMs)
     let hostsDone = 0
     await mapOriginsWithConcurrency(origins, async origin => {
       const outcome = await probeOriginLiveness(params, origin, ledger, timeoutMs)
       hostsDone += 1
       if (outcome.kind === 'stopped') stops.push({ origin, reason: outcome.reason })
+      else if (outcome.liveness.kind === 'live') liveOrigins.push(origin)
       else if (outcome.liveness.kind === 'dead') {
         skippedDeadHosts.push({ origin, reason: outcome.liveness.reason, requestsUsed: outcome.requestsUsed })
       }
@@ -116,11 +122,16 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     skippedDeadHosts, edgeProtectedOrigins, stops,
   })
   if (signal.aborted) return { skippedDeadHosts, edgeProtectedOrigins }
-  finalizePhase0DiscoverySurface({
-    storage, scopeRevision: params.scopeRevision,
-    mountedRepos: phase0MountedRepos(params.reposDir, staticSnapshot), runId, origins, grant: params.grant, signal,
+  const mountedRepos = phase0MountedRepos(params.reposDir, staticSnapshot)
+  const surface = finalizePhase0DiscoverySurface({
+    storage, scopeRevision: params.scopeRevision, mountedRepos, runId, origins, grant: params.grant, signal,
     ...(params.reposDir ? { repoRoot: params.reposDir } : {}),
     ...(staticSnapshot ? { sourceFiles: staticSnapshot.sourceByPath } : {}),
+  })
+  await projectRuntimeDeclaredSpecs({
+    params, liveOrigins: origins.filter(o => liveOrigins.includes(o)), ledger, timeoutMs,
+    staticRows: declared.endpoints + declared.sdlRoutes + surface.spi.endpoints,
+    surface: { storage, scopeRevision: params.scopeRevision, mountedRepos, runId, grant: params.grant },
   })
   if (!signal.aborted) storage.updateRunPhase0Completed(runId, Date.now())
   return { skippedDeadHosts, edgeProtectedOrigins }
