@@ -54,11 +54,6 @@
     "src/server/discovery/audit/data-access-obligations.ts::isSchemaUniqueKey",
     "src/server/discovery/audit/data-access-obligations.ts::restrictToRelRoots",
     "src/server/discovery/audit/data-access-obligations.ts::schemaUniqueFields",
-    "src/server/discovery/audit/privilege-tier-lattice.ts::denyGateShape",
-    "src/server/discovery/audit/privilege-tier-lattice.ts::guardChainEvidence",
-    "src/server/discovery/audit/privilege-tier-lattice.ts::recordReachedTaint",
-    "src/server/discovery/audit/sibling-premise-eligibility.ts::routerSiblingPremiseEligible",
-    "src/server/discovery/audit/sibling-role-attestation.ts::attestSiblingRolePremise",
     "src/server/discovery/route-ir/walker.ts::repoRelSourcePath",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/engine/seed-surface.ts::armedRunSeedSurface",
@@ -339,36 +334,6 @@
       "owner": "c52-w2-delete-sink-compiler",
       "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/discovery/audit/privilege-tier-lattice.ts::denyGateShape",
-      "owner": "c52-w2-delete-sink-compiler",
-      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/discovery/audit/privilege-tier-lattice.ts::guardChainEvidence",
-      "owner": "c52-w2-delete-sink-compiler",
-      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/discovery/audit/privilege-tier-lattice.ts::recordReachedTaint",
-      "owner": "c52-w2-delete-sink-compiler",
-      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/discovery/audit/sibling-premise-eligibility.ts::routerSiblingPremiseEligible",
-      "owner": "del-legacy-w2b",
-      "ticket": "DLV-W2B-1-ORPHAN-CASCADE",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/discovery/audit/sibling-role-attestation.ts::attestSiblingRolePremise",
-      "owner": "del-legacy-w2b",
-      "ticket": "DLV-W2B-1-ORPHAN-CASCADE",
-      "expires": "2027-01-10"
     },
     {
       "key": "src/server/discovery/route-ir/walker.ts::repoRelSourcePath",

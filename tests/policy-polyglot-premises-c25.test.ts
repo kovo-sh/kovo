@@ -14,10 +14,7 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import {
-  attestSiblingRolePremise,
-  resolveVerifiedRolePremise,
-} from '../src/server/discovery/audit/sibling-role-attestation.ts'
+import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import { mintOperationKey } from '../src/server/protocol/operation-key.ts'
 
 type Files = Readonly<Record<string, string>>
@@ -432,34 +429,4 @@ test('resolveVerifiedRolePremise: one fail-closed lookup across route shapes (pa
     ],
   }
   assert.equal(resolveVerifiedRolePremise(siblingOnly, 'DELETE /teams/:id'), undefined)
-})
-
-test("sibling attestation consults the replayed operation's own verified premise (handler_not_weaker, fail-closed)", () => {
-  const files: Files = {
-    'app/controllers/teams_controller.rb': `class TeamsController < ApplicationController
-  def destroy
-    raise Forbidden unless current_user.admin?
-    Team.find(params[:id]).destroy!
-  end
-
-  def archive
-    Team.find(params[:id]).update!(archived: true)
-  end
-end
-`,
-    'config/routes.rb': `Rails.application.routes.draw do
-  resources :teams, only: [:destroy] do
-    post :archive, on: :member
-  end
-end
-`,
-  }
-  withRepo(files, root => {
-    const free = attestSiblingRolePremise(root, 'archive', 'destroy')
-    assert.equal(free.attested, true, 'the unguarded sibling is weaker than the admin-guarded one')
-    const guardedOp = attestSiblingRolePremise(root, 'archive', 'destroy', {
-      operationKey: 'DELETE /teams/:team_id',
-    })
-    assert.deepEqual(guardedOp, { attested: false, reason: 'handler_not_weaker' })
-  })
 })

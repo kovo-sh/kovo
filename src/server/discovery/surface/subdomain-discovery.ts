@@ -1,5 +1,6 @@
 import { resolve4, resolve6 } from 'node:dns/promises'
 import { isMultiTenantPublicSuffix, registrableApex } from '../../public-suffix.ts'
+import type { EndpointSource } from '../../../domain.ts'
 import type { Store } from '../../store.ts'
 import { discoverApexSubdomains, type ApexDiscoveryPass } from './subdomain-discovery-apex.ts'
 import { buildDnsSource } from './subdomain-discovery-apply.ts'
@@ -8,6 +9,7 @@ import {
   normalizeCandidateHost,
   rankAndCapCandidates,
   sprawlPatternKey,
+  subdomainPrefixScore,
 } from './subdomain-discovery-candidates.ts'
 import { combineSignals, resolveCnameChain, withTimeout } from './subdomain-discovery-dns.ts'
 import {
@@ -87,16 +89,11 @@ export interface RankedScopeAsset<T extends ScopeRankableAsset = ScopeRankableAs
   noisy: boolean
 }
 
-const SCOPE_HIGH_VALUE_TIER1: ReadonlySet<string> = new Set([
-  'api', 'app', 'auth', 'admin', 'billing', 'oauth', 'sso', 'login', 'portal',
-  'dashboard', 'console', 'graphql', 'gateway', 'accounts', 'account',
-])
-
-const SCOPE_HIGH_VALUE_TIER2: ReadonlySet<string> = new Set([
-  'www', 'pay', 'payments', 'checkout', 'mcp', 'cloud', 'engine', 'internal',
-  'staging', 'stage', 'dev', 'beta', 'sandbox', 'studio', 'web', 'my', 'id',
-  'identity', 'token', 'webhooks', 'webhook', 'docs', 'blog', 'status',
-])
+/**
+ * Declared-surface sources (`EndpointSource` members a repo / spec declares): an asset sourced from one ranks just
+ * below seeds. Exact enum members, never substrings of free-form operator text.
+ */
+const DECLARED_SURFACE_SOURCES: ReadonlySet<string> = new Set<EndpointSource>(['openapi', 'graphql', 'repo_ast'])
 
 function canonicalOriginKey(origin: string): string {
   try {
@@ -173,25 +170,18 @@ export function rankScopeAssets<T extends ScopeRankableAsset>(
       relativePrefix = depth > 0 ? parts.slice(0, depth).join('.') : ''
     }
 
-    const firstLabel = relativePrefix ? (relativePrefix.split('.')[0] ?? '') : ''
     const noisy = relativePrefix ? sprawlPatternKey(relativePrefix) !== null : false
 
     const src = (asset.source ?? '').toLowerCase()
     let score: number
     if (isExactSeed || src === 'project seed' || (!asset.dnsSource && !isDiscoveredSubdomainSource(asset.source) && src === '')) {
       score = 1000
-    } else if (/repo|spec|openapi|swagger|github|graphql/.test(src)) {
+    } else if (DECLARED_SURFACE_SOURCES.has(src)) {
       score = 850
     } else if (depth === 0 && sameApexAsSeed) {
       score = 760
-    } else if (noisy) {
-      score = 50
-    } else if (SCOPE_HIGH_VALUE_TIER1.has(firstLabel)) {
-      score = Math.max(300, 700 - Math.max(0, depth - 1) * 40)
-    } else if (SCOPE_HIGH_VALUE_TIER2.has(firstLabel)) {
-      score = Math.max(200, 550 - Math.max(0, depth - 1) * 40)
     } else {
-      score = Math.max(100, 440 - depth * 40)
+      score = subdomainPrefixScore(relativePrefix)
     }
 
     if (seedOrigins.length > 0 && !sameApexAsSeed) {
