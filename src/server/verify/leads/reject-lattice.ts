@@ -68,8 +68,10 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   same_request_repeats: F,
   seed_lacks_canary: F,
   missing_privileged_control: F,
-  invalid_privileged_control: F,
-  privileged_control_not_before_readback: F,
+  // A mis-ordered / malformed SCRIPT-authored privilegedControl is refused identically on every unchanged re-run (the
+  // host cannot reorder it): a malformed-input hard drop whose next move names the required role order (never a retry).
+  invalid_privileged_control: I,
+  privileged_control_not_before_readback: I,
   // C26-W2: a malformed disposable-twin DELETE control is host-resuppliable (re-mint a distinct same-template twin).
   disposable_twin_operation_mismatch: F,
   disposable_twin_entity_collision: F,
@@ -123,6 +125,16 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   // A share/grant / victim-issued handle reached the attacker in the proof window: the proof SETUP was contaminated
   // (re-anchor on a never-shared resource), never a refutation of the target, so it must not poison the lead escrow.
   intervening_share_or_grant: F,
+  // TENANCY-HANDLE-SQUAT: an unstamped fact log, a missing denied control D, an unproven handle publication or a malformed
+  // commitment / mirror write is host-resuppliable evidence; anonymous principal_a is outside the v1 oracle; a batched /
+  // ambiguous witness target is malformed evidence.
+  missing_fact_log_order: F,
+  missing_denied_control: F,
+  handle_predictability_unproven: F,
+  handle_commit_invalid: F,
+  handle_mirror_write_invalid: F,
+  anon_prober_unsupported: T,
+  ambiguous_target: I,
   origin_quiesce_proof_invalid: I,
   origin_quiesce_epoch_mismatch: I,
   graph_integrity: I,

@@ -90,6 +90,23 @@ const PREMISE_CITATION_MOVES: Readonly<Record<string, string>> = Object.freeze({
     'drop the guard citation and test role enforcement live (lower-role probe vs higher-role control)',
 })
 
+/** The intra-tenant RBAC kernel's required role sequence (`privilegedControl` precedes every readback and the probe). */
+const PRIVILEGED_CONTROL_ORDER = 'privilegedControl -> beforeRead -> probe -> afterRead'
+
+/**
+ * Script-authored privileged-control defects (lattice `integrity`): the kernel refuses the same script identically on
+ * every re-run, so coach the concrete reorder / control fix instead of an unchanged retry.
+ */
+const PRIVILEGED_CONTROL_MOVES: Readonly<Record<string, string>> = Object.freeze({
+  privileged_control_not_before_readback:
+    `the privilegedControl ran after the beforeRead; an unchanged re-run is refused identically. Reorder the ` +
+    `script to exactly ${PRIVILEGED_CONTROL_ORDER}, then re-run`,
+  invalid_privileged_control:
+    'the privilegedControl is not a valid control; an unchanged re-run is refused identically. Send it from a ' +
+    'distinct, outranking same-tenant persona as a 2xx on the same operation and target as the probe, in the ' +
+    `order ${PRIVILEGED_CONTROL_ORDER}, then re-run`,
+})
+
 /**
  * The kernel's run-wide prior-grant veto marker (`tenancy-prior-grant-scope.ts`, R305-GRANT-01): the named grant was
  * recorded OUTSIDE the proof window, so it seats the shared persona pair for every resource of the run.
@@ -129,6 +146,8 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
     return move('evidence_gap', `${code}: ${OBSERVED_PARTIAL_EVIDENCE_MOVES[c]}`)
   if (Object.hasOwn(PREMISE_CITATION_MOVES, c))
     return deniedOr(facts, move('evidence_gap', `${code}: ${PREMISE_CITATION_MOVES[c]}`))
+  if (Object.hasOwn(PRIVILEGED_CONTROL_MOVES, c))
+    return deniedOr(facts, move('evidence_gap', `${code}: ${PRIVILEGED_CONTROL_MOVES[c]}`))
   switch (cls) {
     case 'flash_suppliable':
       if (REANCHORABLE_SETUP_CODES.has(c)) {

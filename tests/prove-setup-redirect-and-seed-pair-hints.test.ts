@@ -22,7 +22,7 @@ after(async () => {
 })
 
 const REDIRECT_LINE =
-  /^org_a setup returned HTTP 303 \(PRG\/redirect; followRedirects is disabled in prove mode\) — seed via a 2xx API\/REST\/AJAX write endpoint \(or check Location for login redirect\) instead of retrying a 3xx form POST\.$/m
+  /^org_a setup returned HTTP 303 \(PRG\/redirect; followRedirects is disabled in prove mode\) — complete the PRG as org_a: send a follow-up GET to the Location target .*\.$/m
 const PAIR_LINE =
   /^Write\/delete mode requires BOTH kovo\.mint\('victimCanary'\) \(sent in an owner 2xx write setup\) AND kovo\.mint\('mutationCanary'\) \(sent in the probe\); /m
 const SESSIONS: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }

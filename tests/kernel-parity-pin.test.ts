@@ -387,6 +387,10 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r3-05-tenancy-created-id-bearer-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-client-slug-echo-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-prior-sighting-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // TENANCY-HANDLE-SQUAT S1: a predicted Location id stays unbound for tenancy_canary (non-interference pin).
+  'tenancy-handle-squat-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  // R3-05 review: the attacker planted the victim canary into its own same-handle object (provenance tainted).
+  'r3-05-tenancy-handle-squat-planted-canary-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-nested-escape-sighting-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-self-labeled-feed-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-static-alias-route-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },

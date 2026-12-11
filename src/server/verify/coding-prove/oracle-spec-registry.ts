@@ -331,7 +331,8 @@ await kovo.get(b.id, '/fixture-a/projects/' + pid, { role: 'afterRead' })`,
     note:
       'The role premise is host-derived, never script-declared: an outranking same-tenant persona 2xx plus the ' +
       'probe persona 403 on a sibling GET under the probe path and a probe-persona active-session GET (read ' +
-      'probes need a white-box guard premise).',
+      'probes need a white-box guard premise). Role order: privilegedControl -> beforeRead -> probe -> afterRead ' +
+      '(a distinct outranking persona 2xx on the same target, before any readback).',
     modes: [
       {
         spec: 'intra_tenant_rbac bfla | mutationCanary +anon | privilegedControl probe ? beforeRead afterRead',
