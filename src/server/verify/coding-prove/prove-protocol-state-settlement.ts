@@ -19,7 +19,10 @@ import type {
   ProtocolStateOracleRequest,
   StepUpFactorBypassInput,
 } from '../../kernel/oracles/protocol-state.ts'
-import type { RestrictedFieldPremise } from '../../kernel/oracles/protocol-state-mass-premise.ts'
+import {
+  decodeOp,
+  type RestrictedFieldPremise,
+} from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { assertNever } from '../../run-status.ts'
 import { TranscriptStore } from '../../verify-claims.ts'
@@ -527,12 +530,19 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
   if ('gap' in read)
     return { gap: read.gap, reasonCode: 'protocol_state_benign_read_path_unresolved' }
   const writer = probe ? personaInfoOf(core, probe.actorPersona) : null
+  // Multiplexed transports (GraphQL / JSON-RPC / Server Action / WS) share one path: the premise target also names
+  // the probe's decoded operation, through the kernel's own decoder (no second decode grammar).
+  const probeOpId = probe ? decodeOp(protocolArmOf(core, probe)).opId : ''
   const premise: RestrictedFieldPremise | null =
     vulnClass === 'mass_assignment' && probe && denied && granted
       ? {
           kind: 'capability_unlock',
           hostVerified: true,
-          target: { method: probe.method, pathTemplate: normalizePathTemplate(probe.path) },
+          target: {
+            method: probe.method,
+            pathTemplate: normalizePathTemplate(probe.path),
+            ...(probeOpId ? { opId: probeOpId } : {}),
+          },
           fieldPath: restrictedWritePath,
           deniedBefore: protocolArmOf(core, denied),
           grantedAfter: protocolArmOf(core, granted),
