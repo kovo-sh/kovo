@@ -1614,6 +1614,14 @@ merge_args_base() {
   MERGE_ARGS=(merge --no-edit)
 }
 
+# manifest_conflict_regen <pre-merge-sha> <ref>: the conflicted merge in WORKTREE_DIR completes only when the
+# conflict set is exactly scripts/kernel-manifest.json (regen + --check + kernel review; MANIFEST_AUTO_REGEN on
+# stderr) via scripts/lib/merge-train-manifest-conflict.mts; otherwise the worktree is reset and this returns 1.
+manifest_conflict_regen() {
+  node "${SCRIPT_DIR}/lib/merge-train-manifest-conflict.mts" --worktree "$WORKTREE_DIR" --base "$1" \
+    --branch "$2" --deps-source "$REPO_ROOT" >/dev/null
+}
+
 SERIALIZE_GATE="${KOVO_SERIALIZE_MAIN_GATE:-}"
 if [[ -z "$SERIALIZE_GATE" && "$BASE_REF" == "main" ]]; then SERIALIZE_GATE=1; fi
 resolve_merge_lock_path
@@ -1729,7 +1737,7 @@ if (( TRAIN == 1 )); then
   BUILT_REFS=()
   BUILT_TIP=""
   build_train_tip() {
-    local ref
+    local ref pre_sha
     BUILT_REFS=()
     BUILT_TIP="$CUR_BASE"
     if ! reset_worktree "$WORKTREE_DIR" "$CUR_BASE"; then
@@ -1743,7 +1751,9 @@ if (( TRAIN == 1 )); then
         BUILT_REFS+=("$ref")
         continue
       fi
-      if git -C "$WORKTREE_DIR" "${MERGE_ARGS[@]}" "${REF_SHA[$ref]}" -m "Merge ${ref} (merge train)" >/dev/null 2>&1; then
+      pre_sha="$(git -C "$WORKTREE_DIR" rev-parse HEAD)"
+      if git -C "$WORKTREE_DIR" "${MERGE_ARGS[@]}" "${REF_SHA[$ref]}" -m "Merge ${ref} (merge train)" >/dev/null 2>&1 \
+        || manifest_conflict_regen "$pre_sha" "$ref"; then
         BUILT_REFS+=("$ref")
       else
         git -C "$WORKTREE_DIR" merge --abort >/dev/null 2>&1 || git -C "$WORKTREE_DIR" reset --hard -q HEAD >/dev/null 2>&1 || true
@@ -1972,6 +1982,7 @@ if [[ -n "$STREAM_REF" && "$STREAM_SHA" != "$BASE_SHA" ]]; then
     else
       git -C "$WORKTREE_DIR" "${MERGE_ARGS[@]}" "$STREAM_REF" || merge_ok=0
     fi
+    if (( merge_ok == 0 )) && manifest_conflict_regen "$BASE_SHA" "$STREAM_REF"; then merge_ok=1; fi
     if (( merge_ok == 0 )); then
       git -C "$WORKTREE_DIR" merge --abort >/dev/null 2>&1 || true
       elapsed=$(( $(date +%s) - t0 ))
