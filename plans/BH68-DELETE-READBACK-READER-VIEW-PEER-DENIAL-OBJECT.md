@@ -84,3 +84,9 @@
   (pre-existing, confirm on main too): a reader whose prior view was a different record under the same id (tenant-scoped
   id namespaces), and a reader who loses access between the view and the readback (membership revoked), still witness a
   removal; a peer denial addressed by a non-protocol request header (`x-account-id`) is not told apart from the probe's.
+- R3-05 review round 10 (independent `claude-opus-5-5`): APPROVE, no kernel change. Both readback vetoes only
+  reject. The peer-denial `sameImpactTarget` binder is stricter than the old `sameRoute` + `sameRequestBody` +
+  `isUnprovenEntityControl` checks (it adds method, exact query and decoded arguments). A trailing-slash peer refusal
+  still rejects on both main and this branch. Pin (rejects on main and here, a near-miss for the dropped
+  `sameRequestBody`): `r305-bh68-review10-business-logic-peer-denial-other-body-fp`. That case is a peer refused on the
+  probe's exact object with a different body.

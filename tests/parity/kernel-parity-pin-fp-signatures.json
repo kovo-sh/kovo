@@ -321,6 +321,7 @@
   "proof_receipt/impact:oracle_disagreement": [
     "bh68-authz-delete-prober-own-404-readback-fp",
     "bh68-business-logic-peer-denial-other-query-object-fp",
+    "r305-bh68-review10-business-logic-peer-denial-other-body-fp",
     "bl-del-k5-cross-tenant-export-bare-collection-own-tenant-opus-review-fp",
     "bh2-01-host-expr-single-or-late-control-opus-fp",
     "c10-fp-tenancy-anon-control-off-object-read",
