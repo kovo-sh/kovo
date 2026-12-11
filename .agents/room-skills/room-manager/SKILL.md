@@ -74,7 +74,12 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 - **IDs at the edge:** task IDs, branches, and commits go at the end of the line or in a table column, never in backticks and never as a sentence's subject (Pino links them itself).
 - **No room shorthand:** spell out codes like R3-05, BL, TA, SLA, WB/BB, exit codes, and ALL_CAPS status constants, or drop them. Explain milestones (M0–M5) once.
 - **Once:** no recap line or `<pino-facts>` that repeats the paragraph (use `<pino-facts>` only for non-redundant key numbers: ONE short line of 2–6 items of ≤ 40 chars separated by `·`).
-- **Decisions:** `DECISION: TAG: a` alone on its own line, last, before any handoff.
+- **Decisions (green "Decided" cards):** write `DECISION: TAG: a` alone on its own line, last, before any handoff. Shapes:
+  - `DECISION: TAG: a` — the picked option's words become the card.
+  - `DECISION: TAG: a — what happens now, in one sentence.` — chip plus sentence.
+  - No question card: `DECISION: TAG: what was decided (item one, item two, item three) and what follows.` — a bracketed list of 3+ items, or a long `;` list, shows as bullets.
+  - Several decisions: one line each, adjacent, no prose between them (they merge into one "Decided (N)" block).
+  - Avoid: wrapping the line in backticks, putting it inside a `<pino-…>` card or mid bullet list, and writing `pending` (state open questions in prose or keep the card open).
 - **Handoffs:** the first line is a plain ask of 8 words or fewer (40 characters or fewer) — that line is the card title and fits one phone line. The body is for the receiving agent: exact paths, flags, and codes in steps or tables, with **bold labels, never `##` headings** (a heading ends the card). Include Will's quote verbatim.
 - **Structure & readability:** use `##` headings past one screen, put >3 parallel items in a list or table with a `Status` column (Pino turns statuses into chips), keep paragraphs to ≤ 3 sentences, use `**Verdict:**` or `> [!VERDICT]` for conclusions, and link files as `[x.ts:12](file:///abs/path#L12)` rather than raw paths.
 - **Progress posts are update cards:** when planned work moved (finished, started, waiting, next), write `<pino-update title='news in ≤ 8 words' summary='one sentence'>` with one `<done>` / `<running>` / `<waiting>` / `<next>` child per item (one plain sentence each, IDs in `ref='…'`) and `<needs-you>` every time (`"Nothing"` or the exact decision). Markdown form also works: a lead line, then `## Done` / `## Running` / `## Waiting` / `## Next` / `## Needs you`. `DECISION: TAG: a` stays on its own last line under the card.
