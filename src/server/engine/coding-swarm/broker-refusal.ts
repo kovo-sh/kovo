@@ -14,6 +14,18 @@ export const SEAM_BROKER_REFUSAL_CODES = [
 ] as const
 export type SeamBrokerRefusalCode = (typeof SEAM_BROKER_REFUSAL_CODES)[number]
 
+import { CrossTenantSelfGrantBlocked } from '../../verify/cross-tenant-self-grant-guard.ts'
+
+/**
+ * The refusal's operator/agent-facing detail: an explicit detail wins; otherwise a host guard refusal whose own
+ * message is a secret-free diagnostic (the cross-tenant membership-grant guard names the grantor/grantee personas and
+ * the legitimate alternative) keeps that diagnostic instead of collapsing to `BROKER_DENIED: <origin>`.
+ */
+function refusalDetailOf(cause: unknown, detail: string | undefined): string | undefined {
+  if (detail !== undefined) return detail
+  return cause instanceof CrossTenantSelfGrantBlocked ? cause.message : undefined
+}
+
 export class SeamBrokerRefusal extends Error {
   readonly ok = false
   readonly error: SeamBrokerRefusalCode
@@ -26,8 +38,9 @@ export class SeamBrokerRefusal extends Error {
     cause?: unknown,
     detail?: string,
   ) {
+    const note = refusalDetailOf(cause, detail)
     super(
-      `${error}${reasonCode ? ` (${reasonCode})` : ''}: ${origin}${detail ? ` — ${detail}` : ''}`,
+      `${error}${reasonCode ? ` (${reasonCode})` : ''}: ${origin}${note ? ` — ${note}` : ''}`,
       cause === undefined ? undefined : { cause },
     )
     this.name = 'SeamBrokerRefusal'
