@@ -444,6 +444,7 @@
     "blk-p0-signed-url-decoy-control-mint-fp",
     "r305-bh39-signed-url-duplicate-header-order-swap-fp",
     "r305-bh59-signed-url-header-id-folder-fp",
+    "r305-bh59-signed-url-steered-subdir-under-fresh-folder-fp",
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [

@@ -50,3 +50,17 @@
 - Rejection-reason precedence: a probe without a bound traversal input that leaves the control prefix literally still
   reports `signed_url_no_traversal_input` (the R4-C-6 benign multi-folder pin in `tests/r4-proof-kernel.test.ts`),
   even when the moved segment is a per-request folder. This only changes the rejection reason. It never confirms.
+
+## R3-05 independent review (claude-opus-5-5, second pass)
+
+- Audited both kernel files. `normalizedParentDir` and `DYNAMIC_PATH_SEG_RE` have no remaining readers. The ablation
+  `ablCarrier` null branch fails closed (`signed_url_ablation_escaped`) and is unreachable after the
+  `signed_url_ablation_unusable` gate. `single_param` keeps the steered set to the one differing parameter.
+- Probe-side delta vs main: the only new accept path is a differing parent segment that is a path component of the
+  probe's own differing parameter and was id-shaped on main. That includes a control that names its own id folder and
+  a probe that steers to a sibling id through a traversal construct. This has the same structure as the pinned BLK-P0
+  TP (`folder=reports` -> `reports/../invoices`), so it stays an escape. Main's rejection came from the lossy table.
+  A trailing control-named trim was tried and reverted because it turned that TP into an FN.
+- Near-miss pin: `r305-bh59-signed-url-steered-subdir-under-fresh-folder-fp`. The sanitizer drops only the leading
+  traversal construct, so the probe-named directory lands deeper, inside a fresh per-request folder. In-place matching
+  must keep it in-prefix. Main confirmed it.
