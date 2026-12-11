@@ -143,3 +143,24 @@ export function projectExactScrubbedWireView(res: EngineHttpResponse): EngineHtt
   )
   return attachRawCapture({ ...res, headers, bodyText: redactExactValues(raw.body, secrets) }, raw)
 }
+
+/** M1/M3 broker wire custody of one response: body truncation, clean-binary bytes, raw `Location` count, header clip. */
+export type WireCustodyFields = Pick<
+  EngineHttpResponse,
+  'bodyTruncated' | 'rawResponseBodyBase64' | 'locationCount' | 'headerTruncated'
+>
+
+/**
+ * The shared projection of broker wire custody onto every downstream view (engine response, host fact, runtime
+ * response): only the fields the broker attested are carried, never defaulted, so absence stays distinguishable.
+ */
+export function wireCustodyOf(src: WireCustodyFields): WireCustodyFields {
+  return {
+    ...(src.bodyTruncated !== undefined ? { bodyTruncated: src.bodyTruncated } : {}),
+    ...(src.rawResponseBodyBase64 !== undefined
+      ? { rawResponseBodyBase64: src.rawResponseBodyBase64 }
+      : {}),
+    ...(src.locationCount !== undefined ? { locationCount: src.locationCount } : {}),
+    ...(src.headerTruncated !== undefined ? { headerTruncated: src.headerTruncated } : {}),
+  }
+}
