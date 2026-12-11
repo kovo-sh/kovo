@@ -177,6 +177,36 @@ describe('BH48 anon-control guard: a denied control must be a principal-bound pe
     }
   })
 
+  it("R3-05 review: a control sharing any of the probe's credential values (a superset) is no peer", () => {
+    const bearer = 'Bearer parity-bh48-member_a'
+    const supersets: Array<Record<string, string>> = [
+      { authorization: bearer, 'x-api-key': 'parity-bh48-extra-key' },
+      { authorization: 'Bearer parity-bh48-member_b', cookie: 'sid=parity-bh48-a-session' },
+    ]
+    const probe = step('prb_cookie', 'probe', MEMBER_A, 'GET', KEYS, 200, ownKeys, {
+      requestHeaders: { authorization: bearer, cookie: 'theme=dark; sid=parity-bh48-a-session' },
+    })
+    for (const headers of supersets) {
+      const ctl = step('ctl_superset', 'control', MEMBER_B, 'GET', KEYS, 403, {
+        error: 'forbidden',
+      })
+      ctl.requestHeaders = headers
+      const v = verdict([anon401, ctl, probe], 'disclosure')
+      assert.equal(v.confirmed, false, `${JSON.stringify(headers)}: ${v.reason}`)
+    }
+  })
+
+  it("R3-05 review: a peer's denial recorded after the probe's own DELETE is the delete's effect", () => {
+    const NOTE = '/api/notes/note_a1'
+    const own = { id: 'note_a1', owner: 'member_a', tenant: 'tenant-one', text: 'own note' }
+    const read = step('ctl_a_read', 'control', MEMBER_A, 'GET', NOTE, 200, own)
+    const del = step('prb_del', 'probe', MEMBER_A, 'DELETE', NOTE, 200, { deleted: true })
+    const peer = step('ctl_b_del', 'control', MEMBER_B, 'DELETE', NOTE, 404, { error: 'not found' })
+    const after = step('ctl_a_after', 'control', MEMBER_A, 'GET', NOTE, 404, { error: 'not found' })
+    const v = verdict([read, del, peer, after], 'bola')
+    assert.equal(v.confirmed, false, `post-delete peer 404 bound as a peer denial: ${v.reason}`)
+  })
+
   it("clean twin: a peer principal denied the probe's own operation on its exact object still confirms", () => {
     const peer403 = step('ctl_peer', 'control', MEMBER_B, 'GET', KEYS, 403, { error: 'forbidden' })
     const v = verdict([anon401, peer403, ownRead], 'disclosure')

@@ -425,6 +425,8 @@
     "bh48-disclosure-own-principal-bogus-child-denial-fp",
     "r305-bh48-disclosure-unattested-api-key-401-peer-fp",
     "r305-bh48-disclosure-unattested-bearer-401-peer-fp",
+    "r305-bh48-disclosure-shared-bearer-superset-peer-fp",
+    "r305-bh48-authz-own-delete-post-delete-peer-404-fp",
     "bl-del-k5-cross-tenant-export-bare-collection-own-tenant-opus-review-fp",
     "bh2-01-host-expr-single-or-late-control-opus-fp",
     "c10-fp-tenancy-anon-control-off-object-read",

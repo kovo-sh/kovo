@@ -28,7 +28,7 @@ import {
   constructHostEvidence,
   deriveHostObservedDeletionTenant,
   deriveHostObservedRequiredRole,
-  isBoundPeerDenial,
+  isBoundPeerDenial as peerDenied,
   isHostEvidence,
   type ArmProvenance,
   type HostEvidence,
@@ -2546,7 +2546,7 @@ export function verifyReceipt(
     //   structured transports) on the probe's exact object (`exactResourceKey`). A route-family or template
     //   neighbour, a parent/child route, or a sibling id never binds.
     // Without such a peer denial, the claim below needs a verified boundary differential or foreign disclosure.
-    const hasAuthDeniedCtrl = deniedCtrls.some(c => okAuthProbes.some(p => isBoundPeerDenial(c, p)))
+    const hasPeerDenial = deniedCtrls.some(c => okAuthProbes.some(p => peerDenied(c, p, steps)))
     const authEvidence = assessment.evidence as
       | { crossTenant?: boolean; roleDifferential?: boolean }
       | undefined
@@ -2555,7 +2555,7 @@ export function verifyReceipt(
       authEvidence?.crossTenant === true || authEvidence?.roleDifferential === true
     if (
       deniedCtrls.length > 0 &&
-      !hasAuthDeniedCtrl &&
+      !hasPeerDenial &&
       !hasVerifiedBoundaryDiff &&
       okAuthProbes.length > 0
     ) {

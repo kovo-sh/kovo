@@ -16,6 +16,7 @@ import {
 } from './kernel/support/signed-url-exchange.ts'
 import {
   deniedControlTenantCompatible,
+  stepMutatesState,
   stepReadsState,
   type ImpactClass,
   type ImpactStep,
@@ -298,13 +299,21 @@ const HOST_ROLE_RANK: Readonly<Record<string, number>> = {
   owner: 4,
 }
 
-/** BH48: the step's principal-credential headers (`isPrincipalCredentialHeader`), canonical; `''` when none. */
-function credentialKey(s: ImpactStep): string {
+/**
+ * BH48: the step's principal-credential header values (`isPrincipalCredentialHeader`), one entry per cookie pair. R3-05:
+ * sharing ANY one with the probe is a shared credential, so a superset (the probe's bearer plus one more header or
+ * cookie) never passes as another principal.
+ */
+function credentialParts(s: ImpactStep): string[] {
   return Object.entries(s.requestHeaders ?? {})
-    .filter(([k, v]) => isPrincipalCredentialHeader(k, new Set()) && String(v).trim())
-    .map(([k, v]) => JSON.stringify([k.trim().toLowerCase(), String(v).trim()]))
-    .sort()
-    .join(',')
+    .filter(([k]) => isPrincipalCredentialHeader(k, new Set()))
+    .flatMap(([k, v]) => {
+      const name = k.trim().toLowerCase()
+      return (name === 'cookie' ? String(v).split(';') : [String(v)])
+        .map(x => x.trim())
+        .filter(Boolean)
+        .map(x => JSON.stringify([name, x]))
+    })
 }
 
 /** BH48: same operation (method + decoded protocol operation and its arguments) on the same exact object. */
@@ -327,20 +336,27 @@ export function sameOperationOnObject(a: ImpactStep, b: ImpactStep): boolean {
 /**
  * BH48: an authenticated denied control is a PEER denial of an ok probe only when another host persona (distinct,
  * non-anonymous handles on both sides, never a shared credential) was denied (403/404, never 401) the probe's operation
- * on its exact object in a compatible tenant. A raw credential no persona vouches for is no principal (R3-05): its 401
+ * on its exact object in a compatible tenant, before a mutating probe. A raw credential no persona vouches for is no principal (R3-05): its 401
  * is the server authenticating nobody. The probe principal's own denial (bogus child id, other verb), an anonymous
  * control, or a route-family match never stands in for one.
  */
-export function isBoundPeerDenial(control: ImpactStep, probe: ImpactStep): boolean {
+export function isBoundPeerDenial(
+  control: ImpactStep,
+  probe: ImpactStep,
+  steps: readonly ImpactStep[],
+): boolean {
   const ch = normalizedPersonaHandle(control.actor.handle),
     ph = normalizedPersonaHandle(probe.actor.handle),
-    cred = credentialKey(control)
+    probeCred = new Set(credentialParts(probe))
   return (
     control.status !== 401 &&
     ch !== null &&
     ph !== null &&
     ch !== ph &&
-    (cred === '' || cred !== credentialKey(probe)) &&
+    !credentialParts(control).some(c => probeCred.has(c)) &&
+    // R3-05: a denial recorded after the probe's own write (a 404 after its DELETE) is the write's effect, not a peer
+    // boundary; it must precede a mutating probe in host transcript order.
+    (!stepMutatesState(probe) || steps.indexOf(control) < steps.indexOf(probe)) &&
     deniedControlTenantCompatible(control, probe) &&
     sameOperationOnObject(control, probe)
   )

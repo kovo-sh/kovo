@@ -55,3 +55,22 @@
 - Residual (out of scope, ticket a follow-up): `isBoundPeerDenial` ignores ordering, so a peer's 404 recorded after
   the probe's own DELETE of the same object still binds as a peer denial. Webhook request-plane parity may also reject
   a pair whose arms carry different per-request id headers (false-negative only).
+
+## R3-05 independent review, round 2 (claude-opus-5-5)
+
+- Verdict: deletion-tenant and webhook changes re-confirmed as strict narrowings (a `null` `resourceTenant` only removes
+  accept paths in `oracle-invariants.ts`). `isBoundPeerDenial` had two residual FP holes, both pre-existing on main
+  (the route-family predicate accepted them too), fixed in place:
+  - Shared-credential superset: the alias veto compared the whole principal-credential set for equality, so a control
+    stamped with another persona but carrying the probe's own bearer plus one extra header (or the probe's session
+    cookie among others) passed as a peer. Fix: sharing ANY principal-credential value (cookies split per pair) vetoes.
+  - Post-write ordering: a peer's 404 recorded after the probe's own DELETE of the object bound as a peer denial and
+    skipped the foreign-disclosure requirement (an owner deleting their own note confirmed `bola`). Fix: a peer
+    denial must precede a mutating probe in host transcript order (`isBoundPeerDenial(control, probe, steps)`).
+- Pins: `r305-bh48-disclosure-shared-bearer-superset-peer-fp` (Reviewed-by) and
+  `r305-bh48-authz-own-delete-post-delete-peer-404-fp`, both confirm on the first-review HEAD and reject after; unit
+  variants in `tests/anon-control-guard-principal-binding.test.ts`.
+- Residuals (out of scope, follow-up): seq is completion-ordered, so a peer DELETE racing the probe's DELETE can still
+  complete first; masked (redacted) live credential values on both sides veto the peer (false-negative only); an
+  owner's own DELETE with a PRE-write peer denial on the same object still confirms through
+  `assessAuthorizationImpact` (no probe-owns-object check), independent of this guard.
