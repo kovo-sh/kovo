@@ -351,21 +351,23 @@ test('@kernel TP: bound 1-hop anon 401/403 -> 200/201 synthetic sentinel differe
   const r2 = verify(singleHopReceipt('tp-sentinel-upload-403', 'broken_access_control', prb2, { origin: UPLOAD_ORIGIN, controls: [ctl2.exchangeId] }), [ctl2, prb2], opts)
   assert.equal(r2.confirmed, true, `unscoped-origin 403->200 case-insensitive sentinel bypass must confirm (${r2.reason})`)
 
-  // 3) Mutating POST 401 -> 201 with canonical JSON body equality (reordered keys) + post-chain readback delta
-  const pre3 = anonEntry('tp3-pre', 'control', 'GET', 200, '/api/admin/settings', { json: { allowPublic: false } })
+  // 3) Mutating POST 401 -> 201 with canonical JSON body equality (reordered keys) + post-chain readback delta.
+  // BH70: the readback binds through object binding (it reads back every argument the terminal wrote); a bare baseline
+  // delta of a read that reflects nothing the terminal wrote no longer witnesses it.
+  const pre3 = anonEntry('tp3-pre', 'control', 'GET', 200, '/api/admin/settings', { json: { scope: 'org', allowPublic: false } })
   const ctl3 = anonEntry('tp3-ctl', 'control', 'POST', 401, '/api/admin/settings', {
     requestHeaders: { 'Content-Type': 'application/json' },
-    requestJson: { b: 2, a: 1 },
+    requestJson: { scope: 'org', allowPublic: true },
     json: { error: 'missing bearer header' },
   })
   const prb3 = anonEntry('tp3-prb', 'probe', 'POST', 201, '/api/admin/settings', {
     requestHeaders: { 'content-type': 'application/json', Authorization: SENTINEL_HEADER },
-    requestJson: { a: 1, b: 2 },
+    requestJson: { allowPublic: true, scope: 'org' },
     actorAuth: 'bearer',
     wireCredentialProvenance: sentinelWireProvenance(),
     json: { updated: true, allowPublic: true },
   })
-  const post3 = anonEntry('tp3-post', 'control', 'GET', 200, '/api/admin/settings', { json: { allowPublic: true } })
+  const post3 = anonEntry('tp3-post', 'control', 'GET', 200, '/api/admin/settings', { json: { scope: 'org', allowPublic: true } })
   const r3 = verify(singleHopReceipt('tp-sentinel-post-201', 'auth_bypass', prb3, { controls: [ctl3.exchangeId], readbacks: [post3.exchangeId] }), [pre3, ctl3, prb3, post3], opts)
   assert.equal(r3.confirmed, true, `POST 401->201 sentinel bypass with readback must confirm (${r3.reason})`)
 
