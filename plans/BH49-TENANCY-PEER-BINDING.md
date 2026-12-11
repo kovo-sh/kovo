@@ -36,6 +36,12 @@ squashed commit and pinned with the reviewer's bypass cases:
   Unit pin in `tests/tenancy-delete-readback-header-parity.test.ts`.
 - Additional reviewer variants that already rejected on the first revision, pinned in the corpus:
   `bh49-review-fp-tenancy-delete-readback-cookie-selector-swap` and `bh49-review-fp-tenancy-peer-baseline-sibling-ancestor`.
+- R3-05 review round 2 (fresh `claude-opus-5-5` session): `Accept` is a BH39 transport-plane header, so it was exempt
+  from the identity-header parity. A delete afterRead negotiating another vendor-versioned media type (a different API
+  version route) answered 404 and confirmed a delete that never happened. `sameRequestPlane` now binds the raw `Accept`
+  next to Host on both arms (afterRead vs before-read, peer baseline vs probe). The author's clean-twin unit test that
+  pinned Accept drift as harmless now keeps Accept equal and drifts only `user-agent`. Pin:
+  `bh49-review2-fp-tenancy-delete-readback-accept-version-drift`.
 
 ## Notes
 

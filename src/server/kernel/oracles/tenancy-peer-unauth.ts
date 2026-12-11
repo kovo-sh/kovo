@@ -36,20 +36,21 @@ type Ex = TenancyCanaryExchange
 const objPath = (x: FactExchange): string =>
   (x.pathAndQuery.split(/[?#]/, 1)[0] ?? '').replace(/\/+$/, '')
 const concreteParent = (x: FactExchange): string => objPath(x).replace(/\/[^/]+$/, '')
-const hostHdr = (ex: Ex): string =>
+const rawHdr = (ex: Ex, name: string): string =>
   Object.entries(ex.requestHeaders ?? {})
-    .filter(([k]) => k.trim().toLowerCase() === 'host')
+    .filter(([k]) => k.trim().toLowerCase() === name)
     .map(([, v]) => String(v).trim().toLowerCase())
     .join(',')
 /**
- * BH49 request-plane binding of two same-principal reads (afterRead vs before-read, peer baseline vs probe): same origin
- * and Host, no duplicate / conflicting query key, and BH39 `requestPlaneParityGap` over the RAW wire headers (the fact
- * graph keeps one value per lower-cased name, so a case-variant duplicate could hide a swapped tenant selector).
+ * BH49 request-plane binding of two same-principal reads (afterRead vs before-read, peer baseline vs probe): same origin,
+ * Host and Accept (R3-05: a vendor-versioned media type re-routes the read), no duplicate / conflicting query key, and
+ * BH39 `requestPlaneParityGap` over the RAW wire headers (the fact graph keeps one value per lower-cased name, so a
+ * case-variant duplicate could hide a swapped tenant selector).
  */
 export function sameRequestPlane(a: Ex, af: FactExchange, b: Ex, bf: FactExchange): boolean {
   return (
     normStr(af.origin) === normStr(bf.origin) &&
-    hostHdr(a) === hostHdr(b) &&
+    ['host', 'accept'].every(h => rawHdr(a, h) === rawHdr(b, h)) &&
     !hasQueryConflict(a) &&
     !hasQueryConflict(b) &&
     !requestPlaneParityGap(

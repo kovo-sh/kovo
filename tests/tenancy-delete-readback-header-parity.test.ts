@@ -148,15 +148,31 @@ test('BH49 R3-05 review: case-variant duplicate selector, Host drift and duplica
   assert.equal(run(dupQuery), REJECT)
 })
 
+test('BH49 R3-05 review 2: a readback negotiating another representation (Accept) never confirms', () => {
+  const drift = load()
+  exOf(drift, 'before').requestHeaders = { accept: 'application/vnd.notes.v2+json' }
+  exOf(drift, 'after').requestHeaders = { accept: 'application/vnd.notes.v1+json' }
+  assert.equal(run(drift), REJECT)
+  const addedOnly = load()
+  exOf(addedOnly, 'after').requestHeaders = {
+    ...exOf(addedOnly, 'before').requestHeaders,
+    accept: 'application/vnd.notes.v1+json',
+  }
+  assert.equal(run(addedOnly), REJECT)
+})
+
 test('BH49 delete readback clean twin: the same selector on both readbacks still confirms', () => {
   const twin = load()
   exOf(twin, 'after').requestHeaders = { ...exOf(twin, 'before').requestHeaders }
   assert.equal(run(twin), 'confirmed')
-  // Transport-only header drift (accept / user-agent) is not request identity.
+  // Transport-only header drift (user-agent) is not request identity; an equal Accept on both readbacks still confirms.
   const transport = load()
-  exOf(transport, 'after').requestHeaders = {
+  exOf(transport, 'before').requestHeaders = {
     ...exOf(transport, 'before').requestHeaders,
     accept: 'application/json',
+  }
+  exOf(transport, 'after').requestHeaders = {
+    ...exOf(transport, 'before').requestHeaders,
     'user-agent': 'kovo-readback',
   }
   assert.equal(run(transport), 'confirmed')
