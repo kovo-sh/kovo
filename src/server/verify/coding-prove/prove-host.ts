@@ -88,6 +88,7 @@ import {
   fileBoundaryOracleCapability,
 } from './prove-file-boundary-settlement.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
+import { mintedRedirectCanaryOrigins } from './prove-explore-redirect-canary.ts'
 import { acquireQuietWindowAtRoundOpen, takeQuietWindowRace } from './prove-quiet-window.ts'
 import {
   HOST_PROMISE_HOOKS_ACTIVE,
@@ -490,6 +491,7 @@ export class CodingProveHost {
           notes,
           exchanges,
           consoleSnapshot: () => state.console.snapshot(),
+          redirectCanaryOrigins: () => mintedRedirectCanaryOrigins(state.mints.values()),
           scrub: t => scrubMintedSecretsFromBody(t, state),
         }
       },

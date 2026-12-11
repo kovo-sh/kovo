@@ -291,6 +291,8 @@ export interface ExploreScriptExchange {
   readonly preview: string
   /** Secret-free request body metadata (byte length + sha256), never the raw body. */
   readonly requestBody?: { readonly bytes: number; readonly sha256: string }
+  /** Raw host fact: the `3xx` `Location` resolved to this round's minted `redirectCanary` origin (exact equality). */
+  readonly redirectCanaryOrigin?: string
 }
 
 export interface ExploreScriptErrorInfo {

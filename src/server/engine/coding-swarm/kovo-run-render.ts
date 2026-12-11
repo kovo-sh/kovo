@@ -319,6 +319,9 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
       `#${i + 1} ${ex.persona} ${ex.method} ${ex.path} -> ${ex.status} (${ex.bytes} B)` +
         `${snippet ? ` ${snippet}` : ''}`,
     )
+    const canary = ex.redirectCanaryOrigin
+    if (canary)
+      lines.push(`   [redirect_canary_origin_matched] Location -> ${canary} (host-minted)`)
     const archived = archiveLineOf(ex)
     if (archived) lines.push(`   ${archived}`)
   })

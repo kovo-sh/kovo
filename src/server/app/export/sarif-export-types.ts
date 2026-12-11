@@ -58,6 +58,9 @@ export interface SarifFindingInput extends Omit<
   severityChangeConditions?: string | null
   codeLocations?: SarifCodeLocation[] | null
   endpoint?: string | null
+  /** HTTP method / parameter name of the persisted proof receipt's `target` (attested, never inferred). */
+  method?: string | null
+  param?: string | null
   compositeReceipt?: SarifCompositeReceiptInput | null
 }
 

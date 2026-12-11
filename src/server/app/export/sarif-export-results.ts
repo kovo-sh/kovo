@@ -19,6 +19,7 @@ import {
 } from './sarif-export-rules.ts'
 import type {
   SarifCodeFlow,
+  SarifCodeLocation,
   SarifCompositeReceiptInput,
   SarifFindingInput,
   SarifFix,
@@ -45,6 +46,13 @@ export interface SarifResultContext {
 }
 
 type SarifRuleMeta = ReturnType<typeof canonicalRuleId>
+
+interface SarifCodeLocationAnchor {
+  uri: string
+  startLine: number
+  endLine?: number
+  label?: string
+}
 
 function ensureFindingRule(
   ctx: SarifResultContext,
@@ -100,6 +108,35 @@ function ensureFindingRule(
   return ruleIndex
 }
 
+function codeLocationUri(loc: SarifCodeLocation): string {
+  return loc.repo && !loc.file.startsWith(loc.repo + '/')
+    ? `${loc.repo}/${loc.file}`.replace(/^\/+/, '')
+    : loc.file.replace(/^\/+/, '')
+}
+
+/**
+ * Structured anchors of a confirmed/advisory result: the proof receipt's attested HTTP `method` / `param` and the
+ * finding's source `codeLocations` (repo-relative uri + line range), each emitted only when the finding carries it.
+ */
+function buildFindingAnchors(
+  finding: SarifFindingInput,
+  secrets: readonly NamedSecret[],
+): { method?: string; param?: string; codeLocations?: SarifCodeLocationAnchor[] } {
+  const method = finding.method?.trim().toUpperCase()
+  const param = finding.param?.trim()
+  const codeLocations = (finding.codeLocations ?? []).map(loc => ({
+    uri: redact(codeLocationUri(loc), secrets),
+    startLine: Math.max(1, loc.startLine),
+    ...(loc.endLine && loc.endLine >= loc.startLine ? { endLine: loc.endLine } : {}),
+    ...(loc.label ? { label: redact(loc.label, secrets) } : {}),
+  }))
+  return {
+    ...(method ? { method } : {}),
+    ...(param ? { param: redact(param, secrets) } : {}),
+    ...(codeLocations.length > 0 ? { codeLocations } : {}),
+  }
+}
+
 function buildFindingLocations(
   finding: SarifFindingInput,
   ruleMeta: SarifRuleMeta,
@@ -120,13 +157,9 @@ function buildFindingLocations(
   const codeLocs = finding.codeLocations ?? []
   if (codeLocs.length > 0) {
     for (const loc of codeLocs) {
-      const uri =
-        loc.repo && !loc.file.startsWith(loc.repo + '/')
-          ? `${loc.repo}/${loc.file}`.replace(/^\/+/, '')
-          : loc.file.replace(/^\/+/, '')
       locations.push({
         physicalLocation: {
-          artifactLocation: { uri: redact(uri, secrets) },
+          artifactLocation: { uri: redact(codeLocationUri(loc), secrets) },
           region: {
             startLine: Math.max(1, loc.startLine),
             ...(loc.endLine && loc.endLine >= loc.startLine ? { endLine: loc.endLine } : {}),
@@ -330,6 +363,7 @@ export function buildFindingSarifResult(
         verificationTier,
         runtimeConfirmed: !isStaticVerified,
         tierSection: suppressed ? 'suppressed' : isStaticVerified ? 'static_advisory' : 'confirmed',
+        ...buildFindingAnchors(finding, secrets),
         ...(runtimeProofGap ? { runtimeProofGap } : {}),
         exchangeIds: approvedExchanges,
         ...(replaySpecSha256 ? { replaySpecSha256 } : {}),

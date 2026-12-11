@@ -198,6 +198,7 @@ describe('run-shared plane: wiretap header values + page bundle archive', () => 
         notes: new Map(),
         exchanges,
         consoleSnapshot: () => [],
+        redirectCanaryOrigins: () => new Set<string>(),
         scrub,
       }
     }
