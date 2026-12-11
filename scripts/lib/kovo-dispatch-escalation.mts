@@ -5,9 +5,10 @@
  * node reports `exit=0` the moment any tier lands, so its dependents run; only an exhausted ladder fails it).
  *
  * Ladder: opus -> sol-fast -> sol-6 -> neon -> opencode. A job starts at its own model's rung; an off-ladder model
- * (fable, sol, carbon, ...) never escalates. Each retry reuses the same `--stream` (the preserved agents/<stream>
- * worktree + `.kovo-handoff.json`); `neon` runs with `allowGeminiImplement` (the rescued worktree carries the
- * exit-42 proof), `opencode` runs local through dispatch-worker `--tier security-adjacent --fallback opencode`.
+ * (fable, sol, carbon, ...) never escalates (bar fable's Tier-1.5 cyber hop below). Each retry reuses the same
+ * `--stream` (the preserved agents/<stream> worktree + `.kovo-handoff.json`); `neon` runs with `allowGeminiImplement`
+ * (the rescued worktree carries the exit-42 proof), `opencode` runs local through dispatch-worker
+ * `--tier security-adjacent --fallback opencode`.
  *
  * Triggers (structured producer codes only; anything else is an ordinary failure left to --auto-repair):
  *  - exit 42 handoff (genuine safety stop, fallback credit = provider capacity, unrecovered synthetic) -> next tier;
@@ -16,15 +17,22 @@
  *    `requires_<cap>`) -> next tier; `codex-turn-failed:hardware_key_gate` also emits CODEX_HW_KEY_ALERT;
  *  - exit 77 AUTH_MISSING -> AUTH_MISSING_ALERT, the node is cooled for the rest of this dispatch run, the SAME tier
  *    retries on the healthy sibling nodes `--pool` allows; only when none is left does the job fall forward.
- * Tier 1.5 (`opus-cyber`, the cyber-verified Opus proxy): ONLY an `opus` genuine safety stop (exit 42) while the
- * coordinator's cyber env file is provisioned hops opus -> opus-cyber; quota-gated, capacity, AUTH_MISSING and every
- * other trigger skip it. Any opus-cyber trigger (429 / capacity handoff, quota, safety stop, `cyber-env-missing`, a
- * rejected proxy key) falls through to sol-fast and never cools the node. `--mode review` (the R3-05 Opus reviewer)
- * takes that single opus -> opus-cyber hop and stops there: Codex / Neon / OpenCode never review.
+ * Tier 1.5 (`opus-cyber` / `fable-cyber`, the cyber-verified Claude proxy): ONLY an `opus` / `fable` genuine safety
+ * stop (exit 42) while the coordinator's cyber env file is provisioned hops opus -> opus-cyber / fable -> fable-cyber;
+ * quota-gated, capacity, AUTH_MISSING and every other trigger skip it. Any cyber-tier trigger (429 / capacity
+ * handoff, quota, safety stop, `cyber-env-missing`, a rejected proxy key) falls through to its base model's next rung
+ * (opus-cyber -> sol-fast; fable is off-ladder, so fable-cyber stops) and never cools the node. `--mode review`
+ * takes that single cyber hop and stops there: Codex / Neon / OpenCode never review.
  * Never: `--mode research|ops`, exit 0, `--no-auto-escalate`, or a job with `"autoEscalate": false`.
  */
 import { formatAuthMissingAlert, isAuthMissingExit } from './dispatch-claude-auth.mts'
 import { AGY_DONE_PREFIX, isAgyModel, isLocalCliModel } from './dispatch-agy.mts'
+import {
+  CYBER_ENV_MISSING_REASON,
+  cyberBaseModel,
+  cyberTierFor,
+  isCyberModel,
+} from './dispatch-cyber-env.mts'
 
 type Row = {
   stream: string
@@ -66,7 +74,6 @@ type ResultsLib = {
   finalExitCode(exits: number[]): number
   readOr(path: string | null | undefined, fallback: string): string
 }
-type WorkerLib = { OPUS_CYBER_MODEL: string; CYBER_ENV_MISSING_REASON: string }
 type HelpersLib = {
   classifySyntheticHandoff(record: unknown): { retry: boolean; verdict: string }
   readFreshHandoff(path: string | null): unknown
@@ -78,7 +85,6 @@ const runBatch = (await lib('../run-batch.mjs')) as RunBatchLib
 const scheduler = (await lib('../pool-scheduler.mjs')) as SchedulerLib
 const results = (await lib('./kovo-dispatch-results.mjs')) as ResultsLib
 const helpers = (await lib('./kovo-dispatch-helpers.mjs')) as HelpersLib
-const worker = (await lib('../dispatch-worker.mjs')) as WorkerLib
 
 /** Tier 5: OpenCode via dispatch-worker (never spawns claude). */
 export const OPENCODE_TIER = 'opencode'
@@ -107,9 +113,7 @@ const PROVIDER_TURN_CODES = Object.freeze([
   'agy-no-result',
 ])
 const CAPABILITY_CODE_PREFIX = 'requires_'
-/** Tier 1.5 (dispatch-worker `--model opus-cyber`); kept off AUTO_ESCALATE_LADDER so only a safety stop reaches it. */
-const OPUS_CYBER_TIER = worker.OPUS_CYBER_MODEL
-const CYBER_ENV_MISSING_REASON = worker.CYBER_ENV_MISSING_REASON
+/** Tier 1.5 (dispatch-worker `--model opus-cyber|fable-cyber`) stays off AUTO_ESCALATE_LADDER: safety-stop hop only. */
 const CYBER_HOP_REASON = 'genuine-safety-stop'
 
 export type EscalationTrigger =
@@ -134,19 +138,20 @@ export function nextLadderModel(model: string): string | null {
 
 /**
  * The model a `trigger.reason` on `model` escalates to (null = stop). `--mode review` only ever takes the Tier-1.5
- * hop; `cyberReady` is consulted only for that hop (an opus genuine safety stop).
+ * hop; `cyberReady` is consulted only for that hop (an opus / fable genuine safety stop).
  */
 export function nextEscalationModel(
   model: string,
   reason: string,
   { mode, cyberReady }: { mode: string; cyberReady(): boolean },
 ): string | null {
-  if (model === 'opus' && reason === CYBER_HOP_REASON && cyberReady()) return OPUS_CYBER_TIER
+  const cyber = cyberTierFor(model)
+  if (cyber && reason === CYBER_HOP_REASON && cyberReady()) return cyber
   if (mode !== 'implement') return null
-  return model === OPUS_CYBER_TIER ? nextLadderModel('opus') : nextLadderModel(model)
+  return nextLadderModel(cyberBaseModel(model) ?? model)
 }
 
-/** True when the last kovo-dispatch DONE line of a job log carries the opus-cyber custody miss. */
+/** True when the last kovo-dispatch DONE line of a job log carries the cyber-tier custody miss. */
 function cyberEnvMissing(logText: string): boolean {
   const done = String(logText ?? '')
     .split('\n')
@@ -173,7 +178,7 @@ export function classifyEscalationTrigger(
   { handoffVerdict, logText }: { handoffVerdict(row: Row): string; logText(row: Row): string },
 ): EscalationTrigger {
   if (row.exit === 0) return NONE
-  if (row.model === OPUS_CYBER_TIER) {
+  if (isCyberModel(row.model ?? '')) {
     // A rejected proxy key says nothing about the node's own Claude login: fall through, never cool the node.
     if (isAuthMissingExit(row.exit)) return { kind: 'fall-forward', reason: 'cyber-auth-missing' }
     if (cyberEnvMissing(logText(row)))
@@ -232,9 +237,9 @@ export function escalatedJob(job: Job, to: string): Job {
   }
 }
 
-/** implement jobs walk the ladder; an Opus review job may only take the Tier-1.5 cyber hop. */
+/** implement jobs walk the ladder; an Opus / Fable review job may only take the Tier-1.5 cyber hop. */
 const escalates = (job: Job) =>
-  job.mode === 'implement' || (job.mode === 'review' && job.model === 'opus')
+  job.mode === 'implement' || (job.mode === 'review' && cyberTierFor(job.model) !== null)
 
 export type EscalationHost = {
   /** Quota gate + run + synthetic retry + landing for one plan (kovo-dispatch executeDispatch). */
@@ -245,7 +250,7 @@ export type EscalationHost = {
   registry(): PoolNode[]
   /** Local path of the job's exit-42 handoff record (null when none was relayed). */
   handoffPath(planJob: PlanJob, row: Row): string | null
-  /** The coordinator's cyber env file is provisioned (gates the Tier-1.5 opus -> opus-cyber hop). */
+  /** The coordinator's cyber env file is provisioned (gates the Tier-1.5 opus/fable -> *-cyber hop). */
   cyberReady(): boolean
   say(line: string): void
 }

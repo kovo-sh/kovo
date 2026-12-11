@@ -1,5 +1,5 @@
 /**
- * Tier-1.5 cyber-verified Opus proxy (`--model opus-cyber`) — Rung 1, zero live LLM calls.
+ * Tier-1.5 cyber-verified Claude proxy (`--model opus-cyber|fable-cyber`) — Rung 1, zero live LLM calls.
  *
  * Real-process: `node scripts/kovo-dispatch.mjs` (worker-exec + run-batch + wt-new.sh + dispatch-worker run for real)
  * in a temp repo whose `scripts` links to this checkout, against a mock `claude` (KOVO_DISPATCH_CLAUDE_BIN) that logs
@@ -60,7 +60,7 @@ const CLAUDE_STUB = `#!/usr/bin/env node
 const fs = require('node:fs'); const path = require('node:path')
 const argv = process.argv.slice(2)
 const alias = argv[argv.indexOf('--model') + 1]
-const M = alias.startsWith('claude-') ? alias : 'claude-opus-5-5'
+const M = alias.startsWith('claude-') ? alias : alias === 'fable' ? 'claude-fable-5-2' : 'claude-opus-5-5'
 const cyber = Boolean(process.env.ANTHROPIC_BASE_URL)
 const mode = cyber ? process.env.FAKE_CLAUDE_CYBER : process.env.FAKE_CLAUDE
 fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ cwd: process.cwd(), mode, alias,
@@ -173,7 +173,12 @@ function makeRepo(behavior: { claude: string; cyber: string; cyberEnv: string | 
 
 function cli(args: string[], cwd: string, env: Record<string, string>) {
   const base: Record<string, string | undefined> = { ...process.env, KOVO_POOL_OFF: '', CI: '' }
-  for (const k of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'KOVO_CYBER_OPUS_MODEL'])
+  for (const k of [
+    'ANTHROPIC_BASE_URL',
+    'ANTHROPIC_API_KEY',
+    'KOVO_CYBER_OPUS_MODEL',
+    'KOVO_CYBER_FABLE_MODEL',
+  ])
     delete base[k]
   const r = spawnSync(process.execPath, [KOVO_DISPATCH, ...args], {
     cwd,
@@ -194,6 +199,9 @@ function assertInOrder(text: string, patterns: RegExp[]) {
 }
 
 const CYBER_ENV = `export ANTHROPIC_BASE_URL="${FAKE_URL}"\nexport ANTHROPIC_API_KEY='${FAKE_KEY}'\n`
+const FAKE_TOKEN = 'cyber-bearer-canary-9876543210'
+/** Bearer-token custody (the proxy's ANTHROPIC_AUTH_TOKEN form, no ANTHROPIC_API_KEY). */
+const CYBER_TOKEN_ENV = `ANTHROPIC_BASE_URL=${FAKE_URL}\nexport ANTHROPIC_AUTH_TOKEN="${FAKE_TOKEN}"\n`
 const review = (stream: string, brief: string, model: string) => [
   '--stream',
   stream,
@@ -321,6 +329,95 @@ describe('real-process kovo-dispatch --model opus-cyber', () => {
       /AUTO_ESCALATE_STOP job=cy-f model=opus-cyber reason=genuine-safety-stop \(review-opus-only\)/,
     ])
     assert.equal(fx.codex().length, 0, 'Codex never reviews')
+  })
+})
+
+describe('real-process kovo-dispatch --model fable-cyber', () => {
+  it('g: regular fable never loads the cyber env file nor its proxy credentials', () => {
+    const fx = makeRepo({ claude: 'clean', cyber: 'clean', cyberEnv: CYBER_TOKEN_ENV })
+    const r = cli(review('fc-g', fx.brief, 'fable'), fx.repo, fx.env)
+    assert.equal(r.code, 0, r.all)
+    const [call] = fx.claude()
+    assert.deepEqual(
+      [call.alias, call.baseUrl, call.apiKey, call.authToken],
+      ['fable', null, null, 'host-login-token'],
+    )
+  })
+
+  it('h: --model fable-cyber takes ANTHROPIC_AUTH_TOKEN custody, pins KOVO_CYBER_FABLE_MODEL, never logs it', () => {
+    const fx = makeRepo({ claude: 'clean', cyber: 'clean', cyberEnv: CYBER_TOKEN_ENV })
+    const r = cli(review('fc-h', fx.brief, 'fable-cyber'), fx.repo, fx.env)
+    assert.equal(r.code, 0, r.all)
+    const pinned = 'claude-fable-5-2-cyber-canary'
+    const pins = `KOVO_CYBER_OPUS_MODEL=claude-opus-5-5-wrong\nKOVO_CYBER_FABLE_MODEL=${pinned}\n`
+    writeFileSync(fx.env.KOVO_CYBER_ENV_FILE, `${CYBER_TOKEN_ENV}${pins}`)
+    const again = cli(review('fc-h2', fx.brief, 'fable-cyber'), fx.repo, fx.env)
+    assert.equal(again.code, 0, again.all)
+    assert.deepEqual(
+      fx.claude().map(c => [c.alias, c.baseUrl, c.apiKey, c.authToken]),
+      [
+        ['claude-fable-5-2', FAKE_URL, null, FAKE_TOKEN],
+        [pinned, FAKE_URL, null, FAKE_TOKEN],
+      ],
+    )
+    for (const out of [r.all, again.all])
+      assert.ok(!out.includes(FAKE_TOKEN), 'the proxy token is never printed')
+    const logs = spawnSync('grep', ['-rl', FAKE_TOKEN, fx.state], { encoding: 'utf8' })
+    assert.equal(logs.stdout.trim(), '', 'no worker log holds the proxy token')
+  })
+
+  it('i: a fable genuine safety stop hops to fable-cyber only when the cyber env exists', () => {
+    const fx = makeRepo({ claude: 'safety', cyber: 'edit', cyberEnv: CYBER_TOKEN_ENV })
+    const r = cli(implement('fc-i', fx.brief, 'fable'), fx.repo, fx.env)
+    assert.equal(r.code, 0, r.all)
+    assert.match(
+      r.stderr,
+      /AUTO_ESCALATE job=fc-i from=fable to=fable-cyber reason=genuine-safety-stop/,
+    )
+    assert.match(r.stdout, /fc-i \| implement \| fable-cyber \| local \| 0 \| clean/)
+    assert.deepEqual(
+      fx.claude().map(c => [c.alias, c.baseUrl]),
+      [
+        ['fable', null],
+        ['claude-fable-5-2', FAKE_URL],
+      ],
+    )
+
+    const absent = makeRepo({ claude: 'safety', cyber: 'edit', cyberEnv: null })
+    const s = cli(implement('fc-i2', absent.brief, 'fable'), absent.repo, absent.env)
+    assert.notEqual(s.code, 0, s.all)
+    assert.match(
+      s.stderr,
+      /AUTO_ESCALATE_STOP job=fc-i2 model=fable reason=genuine-safety-stop \(off-ladder-model\)/,
+    )
+    assert.doesNotMatch(s.all, /fable-cyber/)
+    assert.equal(absent.claude().length, 1)
+    assert.equal(absent.codex().length, 0)
+  })
+
+  it('j: fable-cyber 429 and cyber-env-missing stop cleanly (fable is off-ladder)', () => {
+    const fx = makeRepo({ claude: 'clean', cyber: 'ratelimit', cyberEnv: CYBER_TOKEN_ENV })
+    const r = cli(implement('fc-j', fx.brief, 'fable-cyber'), fx.repo, fx.env)
+    assert.notEqual(r.code, 0, r.all)
+    assert.match(
+      r.stderr,
+      /AUTO_ESCALATE_STOP job=fc-j model=fable-cyber reason=\S+ \(off-ladder-model\)/,
+    )
+    assert.equal(fx.codex().length, 0)
+    assert.ok(fx.claude().every(c => c.baseUrl === FAKE_URL))
+
+    const missing = makeRepo({
+      claude: 'clean',
+      cyber: 'clean',
+      cyberEnv: `ANTHROPIC_BASE_URL=${FAKE_URL}\n`,
+    })
+    const m = cli(implement('fc-j2', missing.brief, 'fable-cyber'), missing.repo, missing.env)
+    assert.notEqual(m.code, 0, m.all)
+    assert.match(
+      m.stderr,
+      /AUTO_ESCALATE_STOP job=fc-j2 model=fable-cyber reason=cyber-env-missing \(off-ladder-model\)/,
+    )
+    assert.equal(missing.claude().length, 0, 'a key-less cyber env file never spawns claude')
   })
 })
 
