@@ -14,6 +14,7 @@
  *   - `taxonomy_unclassified` no oracle covers the attempt's class (witness may admit)
  */
 import type { LeadRejectClass } from '../../../lead.ts'
+import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
 import { REFUTED_KERNEL_REJECT_CODES } from './refuted-reject-codes.ts'
 
 type C = LeadRejectClass
@@ -338,15 +339,16 @@ const own = (table: object, key: string): boolean =>
  */
 export const GUARD_ANCHOR_STAGE_PREFIX = 'guard_anchor_'
 
-/** Oracle ids `rejectVerdict` prefixes onto protocol-state literals (the kernel `ProtocolStateOracleId` union). */
-const PREFIXED_ORACLE_IDS: readonly string[] = [
-  'jwt_oauth_bypass',
-  'csrf_bypass',
-  'serial_twin_race',
-  'authority_twin_mass_assign',
-  'step_up_bypass',
-  'protocol_state',
-]
+/** Oracle ids `rejectVerdict` prefixes onto protocol-state literals: a total record over the kernel union, so the
+ * compiler rejects a missing or stale oracle id. */
+const PREFIXED_ORACLE_IDS: readonly ProtocolStateOracleId[] = Object.keys({
+  jwt_oauth_bypass: true,
+  csrf_bypass: true,
+  serial_twin_race: true,
+  authority_twin_mass_assign: true,
+  step_up_bypass: true,
+  protocol_state: true,
+} satisfies Record<ProtocolStateOracleId, true>) as ProtocolStateOracleId[]
 
 /**
  * BH76: the kernel literal behind a runtime `<oracleId>_<literal>` protocol-state code, or `null`. The runtime spelling
