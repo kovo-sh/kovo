@@ -1,3 +1,18 @@
+import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+
+/**
+ * W3C Secure Contexts "potentially trustworthy" origin for cookie `Secure` / `SameSite=None` semantics: `https:`, or
+ * plain `http:` on a loopback literal host (`localhost`, `127.0.0.0/8`, `[::1]`), where Chromium stores `Secure`
+ * cookies and attaches `SameSite=None; Secure` cookies to cross-site requests. Non-loopback `http:` (RFC1918, DNS
+ * names that merely resolve to loopback) is never trustworthy. The ONE predicate shared by cookie capture
+ * (`readSetCookieRecords`), HTTP replay (`frameForSessionOrigin`) and browser seeding (`filterCookiesForOrigin`,
+ * `toPlaywrightSeedCookie`), so a cookie the vault keeps is attached identically in HTTP and browser modes.
+ */
+export function isTrustworthyCookieOrigin(url: URL): boolean {
+  if (url.protocol === 'https:') return true
+  return url.protocol === 'http:' && isLoopbackLiteral(url.hostname)
+}
+
 /** A single cookie captured for a persona session (including `HttpOnly` cookies). */
 export interface PersonaCookieRecord {
   name: string
@@ -408,17 +423,12 @@ export function orderCookiesByPathSpecificity<T extends { path: string }>(
     .map(entry => entry.cookie)
 }
 
-function cookieAppliesToOrigin(
-  cookie: PersonaCookieRecord,
-  origin: URL,
-  requireSecure: boolean,
-): boolean {
+function cookieAppliesToOrigin(cookie: PersonaCookieRecord, origin: URL): boolean {
   const host = origin.hostname.toLowerCase()
   const domain = cookie.domain.toLowerCase()
   const hostMatches = host === domain || host.endsWith(`.${domain}`)
   if (!hostMatches) return false
-  if (cookie.secure === true && origin.protocol !== 'https:') return false
-  if (requireSecure && origin.protocol !== 'https:') return false
+  if (cookie.secure === true && !isTrustworthyCookieOrigin(origin)) return false
   if (typeof cookie.expires === 'number' && cookie.expires > 0 && cookie.expires < Date.now())
     return false
   return true
@@ -491,7 +501,7 @@ export function frameForSessionOrigin(
   const cookies = orderCookiesByPathSpecificity(
     (bundle.cookies ?? []).filter(cookie => {
       if (allowedCookieNames && !allowedCookieNames.has(cookie.name)) return false
-      return cookieAppliesToOrigin(cookie, parsedOrigin, false)
+      return cookieAppliesToOrigin(cookie, parsedOrigin)
     }),
   )
 

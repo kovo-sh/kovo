@@ -8,20 +8,9 @@
  *   trustworthy origin (`https:` / loopback), downgraded to `Lax` elsewhere, and vault
  *   domain cookies (leading `.` stripped) re-dotted only for strict subdomains of the cookie domain.
  */
-import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
+import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import type { BrowserSeedCookie, BrowserSessionBundle } from './scoped-browser.ts'
-
-/**
- * W3C Secure Contexts "potentially trustworthy" origin for cookie `Secure` / `SameSite=None` semantics: `https:`, or
- * plain `http:` on a loopback literal host (`localhost`, `127.0.0.0/8`, `[::1]`), where Chromium stores `Secure`
- * cookies and attaches `SameSite=None; Secure` cookies to cross-site requests. Non-loopback `http:` (RFC1918, DNS
- * names that merely resolve to loopback) is never trustworthy.
- */
-export function isTrustworthyCookieOrigin(url: URL): boolean {
-  if (url.protocol === 'https:') return true
-  return url.protocol === 'http:' && isLoopbackLiteral(url.hostname)
-}
 
 /** Wrap any storage hydration script so it executes ONLY when `window.location.origin === targetOrigin`. */
 export function originLockInitScript(script: string, targetOrigin: string): string {
