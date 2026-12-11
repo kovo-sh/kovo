@@ -66,6 +66,15 @@ from LLM discovery before spending live tokens or editing production code.
   `@coordinator` spawns a fresh ephemeral Gemini council subagent (0 context,
   read-only, killed immediately on completion) only when a structural cluster
   triggers a 5-seat recall council — never for routine per-app Gate-2 forensics.
+- **Step 2c (`>= 1`-cell Engine-Resilience Trigger):** whenever any (`>= 1`)
+  live cell exits with `root_failed`, `origin_liveness_lost`, or
+  `PREMATURE_NON_BUDGET_STOP`, `@foundry-warm-farm-ops` attaches the Engine
+  Resilience Audit (`src/server/engine/**`, respecting Harness Design Laws) +
+  `$0 / <30s` fault-injection chaos regression test requirement directly to its
+  1-hop `@coordinator` action pack alongside per-app `CLOSE`/`PARTIAL`/`LOST`
+  lenses, and forbids re-running the live cohort until the `<30s / $0`
+  fault-injection test passes (see
+  [`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md) #19).
 
 ### Gate 3 — Controlled 3-Arm Ablation (`~/foundry`-Only, Zero `~/guardian` Contamination)
 
@@ -105,3 +114,12 @@ from LLM discovery before spending live tokens or editing production code.
 5. **Mandatory `SANDBOX-RULE`:** every target app, clean twin, and benchmark
    artifact runs exclusively inside an unprivileged container or VM/microVM —
    never directly on the host.
+6. **`>= 1`-cell Engine-Resilience Trigger:** whenever any (`>= 1`) live cell
+   exits with `root_failed`, `origin_liveness_lost`, or
+   `PREMATURE_NON_BUDGET_STOP`, `@foundry-warm-farm-ops` attaches the Engine
+   Resilience Audit (`src/server/engine/**`, respecting Harness Design Laws) +
+   `$0 / <30s` fault-injection chaos regression test requirement to its 1-hop
+   `@coordinator` action pack alongside per-app `CLOSE`/`PARTIAL`/`LOST` lenses,
+   and no live cohort re-run is permitted until the `<30s / $0` fault-injection
+   test passes ([`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md)
+   #19).
