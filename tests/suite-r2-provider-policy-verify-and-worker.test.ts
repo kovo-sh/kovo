@@ -901,12 +901,12 @@ describe('R2-WS15 verify UX and script integrity', () => {
 
     // Substring spoof in title/impact MUST NOT match.
     assert.equal(
-      findOobMatchingReplaySpec([spoofRow, wrongOriginRow], { subscriptionId: subId, carrierExchangeId: carrierId, origin }),
+      findOobMatchingReplaySpec([spoofRow, wrongOriginRow], { subscriptionId: subId, carrierExchangeId: carrierId, origin, cwe: 'CWE-918' }),
       undefined,
     )
     // Structured match on same origin MUST match the real row.
     assert.equal(
-      findOobMatchingReplaySpec([spoofRow, wrongOriginRow, realRow], { subscriptionId: subId, carrierExchangeId: carrierId, origin })?.id,
+      findOobMatchingReplaySpec([spoofRow, wrongOriginRow, realRow], { subscriptionId: subId, carrierExchangeId: carrierId, origin, cwe: 'CWE-918' })?.id,
       realRow.id,
     )
 
