@@ -70,7 +70,10 @@ test('write-only lab env is masked on every client read, round-trips on save, an
     name: 'Lab env projection twin',
     seeds: ['http://localhost:3001'],
     environment: 'local-lab',
-    labConfig: labConfigSchema.parse({ enabled: true, services: [{ name: 'cache', image: 'redis:7' }] }),
+    labConfig: labConfigSchema.parse({
+      enabled: true,
+      services: [{ name: 'cache', image: 'redis:7' }],
+    }),
   })
 
   const assertMasked = (lab: LabConfig | null | undefined, where: string) => {
@@ -83,27 +86,35 @@ test('write-only lab env is masked on every client read, round-trips on save, an
   const workspace = projectsRpc.workspaceData(ctx)
   assertMasked(workspace.projects.find(p => p.id === project.id)?.labConfig, 'workspaceData')
   assert.doesNotMatch(JSON.stringify(workspace), CANARY_RE)
-  assert.deepEqual(workspace.projects.find(p => p.id === twin.id)?.labConfig, storage.project(twin.id).labConfig)
+  assert.deepEqual(
+    workspace.projects.find(p => p.id === twin.id)?.labConfig,
+    storage.project(twin.id).labConfig,
+  )
 
   // Project detail.
   const detail = projectsRpc.projectData(ctx, { projectId: project.id })
   assertMasked(detail.project.labConfig, 'projectData')
   assert.doesNotMatch(JSON.stringify(detail), CANARY_RE)
-  assert.deepEqual(projectsRpc.projectData(ctx, { projectId: twin.id }).project, storage.project(twin.id))
+  assert.deepEqual(
+    projectsRpc.projectData(ctx, { projectId: twin.id }).project,
+    storage.project(twin.id),
+  )
   assert.deepEqual(toClientProject(storage.project(twin.id)), storage.project(twin.id))
 
   // Run detail / bounded run projection.
-  const run = storage.createRun(newRun.parse({
-    requestId: randomUUID(),
-    projectId: project.id,
-    goal: 'Verify write-only lab env projection',
-    sourceMode: 'public',
-    capabilityTier: 1,
-    approvalPolicy: 'auto_review',
-    budgetUsd: 1,
-    budgetRequests: 50,
-    maxRpsPerOrigin: 1,
-  }))
+  const run = storage.createRun(
+    newRun.parse({
+      requestId: randomUUID(),
+      projectId: project.id,
+      goal: 'Verify write-only lab env projection',
+      sourceMode: 'public',
+      capabilityTier: 1,
+      approvalPolicy: 'auto_review',
+      budgetUsd: 1,
+      budgetRequests: 50,
+      maxRpsPerOrigin: 1,
+    }),
+  )
   const runView = runProjectionRpc.runData(ctx, { runId: run.id })
   assertMasked(runView.project.labConfig, 'runData')
   assert.doesNotMatch(JSON.stringify(runView), CANARY_RE)
@@ -114,13 +125,24 @@ test('write-only lab env is masked on every client read, round-trips on save, an
   const saveInput = {
     requestId,
     projectId: project.id,
-    labConfig: labConfigSchema.parse({ ...masked, repo: 'acme/web', env: { ...masked.env, EXTRA: '1' } }),
+    labConfig: labConfigSchema.parse({
+      ...masked,
+      repo: 'acme/web',
+      env: { ...masked.env, EXTRA: '1' },
+    }),
   }
   const saved = projectsRpc.updateProjectLabConfig(ctx, saveInput)
-  assert.deepEqual(saved.labConfig?.env, { DATABASE_URL: LAB_ENV_VALUE_MASK, EXTRA: LAB_ENV_VALUE_MASK })
+  assert.deepEqual(saved.labConfig?.env, {
+    DATABASE_URL: LAB_ENV_VALUE_MASK,
+    EXTRA: LAB_ENV_VALUE_MASK,
+  })
   assert.deepEqual(saved.labConfig?.services?.[0]?.env, { POSTGRES_PASSWORD: LAB_ENV_VALUE_MASK })
   assert.doesNotMatch(JSON.stringify(saved), CANARY_RE)
-  const record = storage.db.select().from(tables.operations).where(eq(tables.operations.id, requestId)).get()
+  const record = storage.db
+    .select()
+    .from(tables.operations)
+    .where(eq(tables.operations.id, requestId))
+    .get()
   assert.ok(record)
   assert.doesNotMatch(record.result, CANARY_RE)
   assert.doesNotMatch(JSON.stringify(projectsRpc.updateProjectLabConfig(ctx, saveInput)), CANARY_RE)
@@ -131,17 +153,22 @@ test('write-only lab env is masked on every client read, round-trips on save, an
 
   // A masked per-service value with no stored value (renamed service) fails closed.
   assert.throws(
-    () => projectsRpc.updateProjectLabConfig(ctx, {
-      requestId: randomUUID(),
-      projectId: project.id,
-      labConfig: labConfigSchema.parse({
-        ...masked,
-        services: [{ name: 'db2', image: 'postgres:16', env: { POSTGRES_PASSWORD: LAB_ENV_VALUE_MASK } }],
+    () =>
+      projectsRpc.updateProjectLabConfig(ctx, {
+        requestId: randomUUID(),
+        projectId: project.id,
+        labConfig: labConfigSchema.parse({
+          ...masked,
+          services: [
+            { name: 'db2', image: 'postgres:16', env: { POSTGRES_PASSWORD: LAB_ENV_VALUE_MASK } },
+          ],
+        }),
       }),
-    }),
     /POSTGRES_PASSWORD" \(service "db2"\) has no stored value/,
   )
-  assert.deepEqual(storage.project(project.id).labConfig?.services?.[0]?.env, { POSTGRES_PASSWORD: SERVICE_SECRET })
+  assert.deepEqual(storage.project(project.id).labConfig?.services?.[0]?.env, {
+    POSTGRES_PASSWORD: SERVICE_SECRET,
+  })
 
   // The lab launch path keeps reading the stored plaintext.
   await labRpc.startRunLab(ctx, { runId: run.id })

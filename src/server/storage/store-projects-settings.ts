@@ -13,7 +13,11 @@ import {
 import type { ApprovedEndpointPattern, LabConfig, newProject } from '../../domain.ts'
 import { redact } from '../redact.ts'
 import * as tables from './schema.ts'
-import { LAB_ENV_VALUE_MASK, ProjectsRepositoryCore, toClientProject } from './store-projects-core.ts'
+import {
+  LAB_ENV_VALUE_MASK,
+  ProjectsRepositoryCore,
+  toClientProject,
+} from './store-projects-core.ts'
 
 /** Replace masked env values with the stored value; a mask with nothing stored fails closed. */
 function unmaskEnv(
@@ -47,7 +51,14 @@ function unmaskLabConfigEnv(next: LabConfig | null, stored: LabConfig | null): L
       ? {
           services: next.services.map(svc =>
             svc.env
-              ? { ...svc, env: unmaskEnv(svc.env, storedServiceEnv.get(svc.name), ` (service "${svc.name}")`) }
+              ? {
+                  ...svc,
+                  env: unmaskEnv(
+                    svc.env,
+                    storedServiceEnv.get(svc.name),
+                    ` (service "${svc.name}")`,
+                  ),
+                }
               : svc,
           ),
         }
