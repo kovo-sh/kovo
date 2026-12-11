@@ -15,8 +15,12 @@ The guard now decides tenant scope by value and custody:
 - **Foreign** (`pathForeign`), when either of these holds:
   - A non-own segment equals the host-attested tenant (`step.actor.tenant`) of a different account outside every own tenant.
   - A non-own dynamic segment was minted (`findEntityCreationExchange`) by such an account.
-- **Self-owned lifecycle**: this rejection no longer fires when the created entity is used under a different
-  non-own parent value than the one it was minted under (`rescoped`: same neighbouring segments, swapped slot value).
+- **Self-owned lifecycle**: unchanged. An own-minted entity reached under a swapped, unattested parent value is still the
+  own lifecycle (R3-05 review deleted a custody-free `rescoped` escape; pin
+  `r305-blkdelk2-rescoped-own-entity-unattested-parent-fp`). `kde-job-id-export-owner-tp` now carries the `org_c`
+  persona custody it needs.
+- **Unknown own tenant**: `pathForeign` still requires a non-empty own-tenant set, so it fails closed when the attacker's
+  own tenant is unknown.
 - **`hasDyn`** (plain-create detection) excludes own-token segments instead of segments that follow a tenant noun.
 
 An own-scoped collection GET with no foreign custody stays `OWN_COLLECTION_GET_ERR` whatever the path noun is (`/teams`,

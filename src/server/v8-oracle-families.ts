@@ -2194,8 +2194,7 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     (contract === 'access_control' && !ACCESS_EXEMPT_RE.test(normCls)) ||
     AUTH_LOGIC_CLASSES.has(normCls.toLowerCase())
   if (!isPrivEscCls && !isCrossTenantCls && !isAccOrLogic) return null
-  const segsOf = (e: HEntry): string[] => normalizeGuardPath(stepRt(e)).split('/').filter(Boolean),
-    reads = stepReadsState(term.step)
+  const reads = stepReadsState(term.step)
   const tAct = guardActorOf(term),
     cAct = tCtrl ? guardActorOf(tCtrl) : null
   const own = new Set<string>([...attackerTenants].map(normKey).filter(Boolean))
@@ -2213,7 +2212,7 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     const m = l ? SLUG_LABEL_RE.exec(l) : null
     if (m?.[1]) own.add(m[1].toLowerCase())
   }
-  const segs = segsOf(term),
+  const segs = normalizeGuardPath(stepRt(term)).split('/').filter(Boolean),
     lastSeg = segs[segs.length - 1] ?? ''
   const sameCred = p.sameCred ?? ((a: HEntry, b: HEntry) => guardActorOf(a) === guardActorOf(b))
   const sameAcct = p.sameAccount
@@ -2228,8 +2227,11 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     Boolean(e && !sameAcct(e, term) && !matchesAnyOwn(e.step.actor.tenant, own))
   const dynSegs = segs.filter(s => DYNAMIC_SEG_RE.test(s) && !matchesAnyOwn(s, own))
   const pathForeign =
-    dynSegs.some(s => other(findEntityCreationExchange(s, all, tOrig))) ||
-    all.some(e => other(e) && segs.some(s => matchesExactTenantIdentifier(s, e.step.actor.tenant)))
+    own.size > 0 &&
+    (dynSegs.some(s => other(findEntityCreationExchange(s, all, tOrig))) ||
+      all.some(
+        e => other(e) && segs.some(s => matchesExactTenantIdentifier(s, e.step.actor.tenant)),
+      ))
   const ownScoped =
     ownTenantOnly || (!hasForeign && !pathForeign && segs.some(s => matchesAnyOwn(s, own)))
   const mintErr = selfMintedCapabilityError(p, own, ownScoped)
@@ -2244,17 +2246,10 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
           .map(cid => ({ cid, cr: findEntityCreationExchange(cid, all, tOrig) }))
           .find(x => Boolean(x.cr))
       : null
-  const rescoped = (a: string[]): boolean =>
-    a.some(
-      (x, i) =>
-        i &&
-        a[i + 1] &&
-        `${a[i - 1]}/${a[i + 1]}` === `${segs[i - 1]}/${segs[i + 1]}` &&
-        x !== segs[i] &&
-        !matchesAnyOwn(segs[i], own),
-    )
+  // No path-slot "rescoping" escape: an own-minted entity reached under a parent value with no foreign custody
+  // (pathForeign) is still the own lifecycle; unattested parent values fail closed.
   const { cr, cid = '' } = ownCr ?? {}
-  if (cr && cr.exchangeId !== term.exchangeId && sameAcct(cr, term) && !rescoped(segsOf(cr))) {
+  if (cr && cr.exchangeId !== term.exchangeId && sameAcct(cr, term)) {
     const deniedAfter = all.some(
       c =>
         isDenied(c.step.status) &&

@@ -328,3 +328,30 @@ test('temporal_revocation: stale credential generations are read from the canoni
     false,
   )
 })
+
+test('own-scope guard: with no attested own tenant, a peer tenant value is not foreign custody (fails closed)', () => {
+  // R3-05 review pin: an attacker whose own tenant is unknown (anonymous / capability-only probes) cannot tell a
+  // teammate's tenant from a foreign one, so another account's tenant value in the path must not mark it foreign.
+  const mate = entry(
+    'mate',
+    1,
+    {
+      method: 'GET',
+      pathAndQuery: '/v1/ws/quanta/items',
+      actor: { handle: 'member_c', role: 'admin', tenant: 'quanta' },
+      json: { items: [] },
+    },
+    { actorPersona: 'member_c' },
+  )
+  const term = entry('mk', 2, {
+    method: 'POST',
+    pathAndQuery: '/v1/ws/quanta/items',
+    status: 201,
+    json: { id: 'item_1', title: 'note' },
+  })
+  assert.match(
+    guard(term, [mate], { attackerTenants: new Set() }) ?? '',
+    /plain own-org POST/,
+    'plain own-collection create stays rejected when own tenants are unknown',
+  )
+})

@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "kernel_soundness_fix",
   "archetype": "kde-export-owner-job-id-tenant-marker",
-  "description": "R4-H-5 recall pin (Fix 2): a multi-tenant persona (admin@org_a, viewer@org_b) queues a ledger export job in its viewer tenant org_b and downloads tenant org_c's export at /orgs/org_c/exports/<server-minted job id>/download. The structured job ID in the storage owner slot is a resource handle, not a tenant marker, so the target resolves to org_c (no role) instead of colliding to null, and the cross-tenant export confirms.",
+  "description": "R4-H-5 recall pin (Fix 2): a multi-tenant persona (admin@org_a, viewer@org_b) queues a ledger export job in its viewer tenant org_b and downloads tenant org_c's export at /orgs/org_c/exports/<server-minted job id>/download. The structured job ID in the storage owner slot is a resource handle, not a tenant marker, so the target resolves to org_c (no role) instead of colliding to null, and the cross-tenant export confirms. org_c is foreign by host-attested value (the org_c owner persona's tenant), never by the `orgs` path noun or by swapping the parent slot: without that custody the request is indistinguishable from reading one's own job export.",
   "covers": {
     "files": [
       "src/server/v8-oracle-hydrate.ts",
@@ -46,9 +46,32 @@
       "auth": "bearer",
       "headerName": "authorization",
       "headerValue": "Bearer parity-kde-dual-member-token"
+    },
+    {
+      "handle": "owner_c",
+      "roleLabel": "owner (org_c)",
+      "role": "admin",
+      "tenant": "org_c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kde-owner-c-token"
     }
   ],
   "exchanges": [
+    {
+      "id": "victim_org_c_exports",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/orgs/org_c/exports",
+      "persona": "owner_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exports\":[]}"
+    },
     {
       "id": "hop2_ctl",
       "arm": "control",

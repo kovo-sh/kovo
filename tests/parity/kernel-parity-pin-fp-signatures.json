@@ -895,6 +895,7 @@
     "r305-blk-p2-spi-r3-timeout-control-self-row-fp",
     "r305-blk-p2-spi-rereview-echoed-id-empty-rows-fp",
     "r305-blk-p2-spi-sync-core-null-envelope-fp",
+    "r305-blkdelk2-rescoped-own-entity-unattested-parent-fp",
     "r305-blkp1-mint-readback-caller-owner-leaf-fp",
     "r305-c21-w0b-flight-envelope-decoy-row-stub-readback-fp",
     "r305-c51-ws-login-compound-frame-dead-session-control-fp",
