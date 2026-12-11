@@ -12,6 +12,13 @@
 | ----------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | BL-KERNEL-ANON-CREDENTIAL-WORDLISTS | `text-export-evidence.ts` `nonPathRequestValues` (`AUTH_HEADER_RE` exclusion) | The owner-corroboration replay detection dropped credential-header values (via the private 4-name `AUTH_HEADER_RE`). So an owner read that replayed an attacker-obtained `x-auth-token` value counted as independent, principal-bound corroboration. | Replay detection keeps every header value, which can only add owner exclusions. Corpus FP pin `kcsv-foreign-path-owner-replays-attacker-auth-header-denial-row-fp` confirms on main and rejects after (`terminal_impact_unproven`). TP `kcsv-foreign-path-text-export-baseline-differential-tp` still confirms. |
 
+## R3-05 review hardening
+
+- `nonPathRequestValues` also reads the bare token inside a framed header credential (`framedCredentialValues`:
+  `<scheme> <token>` and `name=<token>` pairs, never the scheme word). The whole-value-only read missed an owner read
+  replaying the attacker-obtained token as `Bearer <token>` or as a cookie pair. That read confirmed on the branch tip.
+  The change only adds exclusion values. Rejecting pin: `kcsv-owner-replays-obtained-bearer-scheme-credential-opus-fp`.
+
 ## Rows left in place (`Vestigial-skip`)
 
 - `text-export-evidence.ts` `AUTH_HEADER_RE` in `extractActorProfile.hasAuthHeader`: R3-05 review (claude-opus-5-5)

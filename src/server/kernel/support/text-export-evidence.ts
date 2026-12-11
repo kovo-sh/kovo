@@ -343,6 +343,21 @@ function parseStructuredTextExport(body: string | undefined): StructuredTextExpo
 /** Case-folded, edge-trimmed probe used ONLY by fail-closed exclusion checks (reflection, volatility, baseline). */
 const exclusionProbe = (v: string): string => v.trim().toLowerCase()
 
+/**
+ * Bare tokens inside a framed header credential (`<scheme> <token>`, `name=<token>` pairs): replay detection must see
+ * the token itself, never only the framed whole value. Exclusion-only (adds values), never the scheme word.
+ */
+function framedCredentialValues(v: string): string[] {
+  const out: string[] = []
+  const scheme = /^\s*[a-z][\w.+~-]*\s+(\S+)\s*$/i.exec(v)
+  if (scheme) out.push(scheme[1]!)
+  for (const pair of v.split(';')) {
+    const eq = pair.indexOf('=')
+    if (eq > 0) out.push(pair.slice(eq + 1))
+  }
+  return out
+}
+
 /** Whole decoded non-path request values: query values, all header values (credentials too), form / JSON body leaves. */
 function nonPathRequestValues(x: TextExportExchangeView): Set<string> {
   const vals: string[] = []
@@ -350,7 +365,7 @@ function nonPathRequestValues(x: TextExportExchangeView): Set<string> {
   const qIdx = raw.indexOf('?')
   if (qIdx >= 0)
     for (const [, v] of new URLSearchParams(raw.slice(qIdx + 1).split('#', 1)[0]!)) vals.push(v)
-  for (const v of Object.values(x.requestHeaders ?? {})) vals.push(v)
+  for (const v of Object.values(x.requestHeaders ?? {})) vals.push(v, ...framedCredentialValues(v))
   if (x.requestJson === undefined && x.requestBody)
     for (const [, v] of new URLSearchParams(x.requestBody)) vals.push(v)
   for (const stack: unknown[] = [x.requestJson]; stack.length > 0;) {
