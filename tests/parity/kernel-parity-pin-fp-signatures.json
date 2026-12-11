@@ -712,7 +712,8 @@
     "r305-c23-fp-bh71-review12-variant-without-canary-undecodable-slot",
     "r305-c23-fp-bh71-review13-semicolon-selector-in-canary-slot",
     "r305-c23-fp-bh71-review14-volatile-transport-header-carrier",
-    "r305-c23-fp-bh71-review15-turned-away-copy-identity"
+    "r305-c23-fp-bh71-review15-turned-away-copy-identity",
+    "r305-c23-fp-bh71-review16-location-shape-and-arm-seq"
   ],
   "proof_receipt/oob:oracle_disagreement": [
     "c10-fp-abuse-oob-cross-run-oob-token",

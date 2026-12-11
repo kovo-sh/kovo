@@ -141,6 +141,13 @@ Pins:
       themselves are not bound by principal / credential binding (recorded headers omit broker-injected credentials);
       guards (2) and (4) carry soundness there. Case `r305-c23-fp-bh71-review15-turned-away-copy-identity` (the
       `Reviewed-by` case).
+  16. APPROVE (independent R3-05 review). No new false-positive bypass; no kernel change. Near-misses pinned on the
+      Location shapes and arm order: a variant with two Location headers (canary plus same-origin), a control Location
+      reaching the canary through userinfo, a scheme-relative reference or upper-case scheme and host, a control at the
+      variant's own `seq`, and a shared header naming the canary in upper case each reject. The next-echo clean twin
+      confirms. Informational: shared-header carriers in JSON `\u`, HTML-entity or `%u` escapes still confirm, which is
+      the out-of-scope shared-header residual below (pre-existing on main). Case
+      `r305-c23-fp-bh71-review16-location-shape-and-arm-seq` (the `Reviewed-by` case).
 - Performance at the 1 MiB body / header cap: at most about 0.75 s per call for bodies and cookies (base64 of nested
   `%25` chains, distinct code points, form and JSON bodies, 1 MiB of repeated cookie names). About 2 s for 1 MiB of
   distinct request header names, where main takes 1.4 to 2.5 s; most of it is shared seal validation in `wire-leaves.ts`. Larger scans stop at the `REDIRECT_SCAN_CHARS` budget (16 MiB read across every
