@@ -103,7 +103,11 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
       } as never,
       { actorTenant: persona === 'anonymous' ? null : 't-a', startedAt },
     )
-    return { status: res.status, headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId }, body }
+    return {
+      status: res.status,
+      headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId },
+      body,
+    }
   }
 }
 
@@ -132,7 +136,11 @@ describe('0-callback oob_no_hit host diagnostics', () => {
   it('surfaces probeRejectedHttpStatus + mintedCarrierScheme when the probe drew a 4xx', async () => {
     const hint = await proveSilent('oob-probe-400', '127.0.0.1', '/strict')
     assert.match(hint, /probeRejectedHttpStatus=400, mintedCarrierScheme=http:/)
-    assert.doesNotMatch(hint, /loopbackFallback/, 'loopback target + loopback broker is the legitimate local case')
+    assert.doesNotMatch(
+      hint,
+      /loopbackFallback/,
+      'loopback target + loopback broker is the legitimate local case',
+    )
     assert.doesNotMatch(hint, /kovo-canary-[0-9a-f]{24}/, 'the facts are secret-free (no token)')
   })
 
@@ -145,7 +153,12 @@ describe('0-callback oob_no_hit host diagnostics', () => {
 
   it('flags loopbackFallback when the loopback callback base was handed to a non-loopback target', async () => {
     const hint = await proveSilent('oob-loopback-fallback', REMOTE_HOST, '/queue')
-    assert.match(hint, new RegExp(`loopbackFallback=true: the probe's target origin http://${REMOTE_HOST}:\\d+ is not`))
+    assert.match(
+      hint,
+      new RegExp(
+        `loopbackFallback=true: the probe's target origin http://${REMOTE_HOST}:\\d+ is not`,
+      ),
+    )
     assert.match(hint, /KOVO_CANARY_PUBLIC_URL/)
     assert.doesNotMatch(hint, /probeRejectedHttpStatus/)
   })
