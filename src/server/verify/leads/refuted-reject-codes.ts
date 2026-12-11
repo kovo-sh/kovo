@@ -149,6 +149,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   duplicate_ratelimit_policy_param: true,
   economic_conservation: true,
   egress_ip_mismatch: true,
+  // BH76: a role-dependent mass-assign premise written by an elevated writer (like actor_role_not_below_required).
+  elevated_writer_role_dependent_premise: true,
   empty_bound_object: true,
   empty_clause: true,
   empty_or_ack_only_body: true,
@@ -312,9 +314,6 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   // C-BIND-2 (`operationBindingSuffix`): a control / arm DECODED to a different operation than the probe / baseline
   // (query_differential unprefixed; protocol-state oracles prefix their id). An undecoded one is `*_operation_unobserved`.
   operation_unbound: true,
-  jwt_oauth_bypass_operation_unbound: true,
-  csrf_bypass_operation_unbound: true,
-  step_up_bypass_operation_unbound: true,
   order_before_mint: true,
   order_violation: true,
   ordering: true,
@@ -391,6 +390,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   revocation_event_unrelated_origin: true,
   rotation_enforced: true,
   rotation_not_declared: true,
+  // BH76 step-up rotation: the rotated value was already known before the probe (not a fresh server mint).
+  rotation_not_fresh: true,
   route_mismatch: true,
   route_missing_base_path: true,
   same_persona_victim_and_attacker: true,

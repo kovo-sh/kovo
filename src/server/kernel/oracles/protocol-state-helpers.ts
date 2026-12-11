@@ -313,6 +313,42 @@ export function requestCarries(ex: ProbeWrite, v: string): boolean {
   return bodies.some(t => t.toLowerCase().includes(c)) || carriedOutsideBody(ex, v)
 }
 
+const decodeLoose = (s: string): string => {
+  try {
+    return decodeURIComponent(s.split('+').join(' '))
+  } catch {
+    return s
+  }
+}
+/** Header names + values the after-readback adds or changes vs the before-readback (lower-cased, raw + decoded). */
+function changedHeaderTexts(after: ProbeWrite, before: ProbeWrite): string[] {
+  const lc = (ex: ProbeWrite) =>
+    Object.entries(ex.requestHeaders ?? {}).map(([k, x]) => [k.toLowerCase(), String(x)] as const)
+  const prior = new Map(lc(before))
+  return lc(after)
+    .filter(([k, x]) => prior.get(k) !== x)
+    .flatMap(([k, x]) => [k, x.toLowerCase()])
+    .flatMap(t => [t, decodeLoose(t)])
+}
+/** A coercing reader's view of one header token: numeric forms equal the number; booleans also as `1` / `0`. */
+const tokenIs = (tok: string, v: number | boolean): boolean =>
+  typeof v === 'number'
+    ? tok !== '' && Number(tok) === v
+    : tok === String(v) || tok === (v ? '1' : '0')
+
+/**
+ * R3-05: the after-readback reflects `v` unless it is the before-readback's own request (the caller binds the route):
+ * a different body (any nesting or encoding) vetoes, and a header it adds or changes must not carry `v` (raw or
+ * percent-decoded, case-insensitive; typed scalars as a coerced token). Headers shared with the before-readback can
+ * not be the echo source: that readback passed `value_preexisting`.
+ */
+export function readbackEchoes(after: ProbeWrite, before: ProbeWrite, v: Scalar): boolean {
+  if (bodyText(after) !== bodyText(before)) return true
+  const texts = changedHeaderTexts(after, before)
+  if (typeof v === 'string') return texts.some(t => t.includes(v.toLowerCase()))
+  return texts.some(t => t.split(/[^a-z0-9.+-]+/).some(tok => tokenIs(tok, v)))
+}
+
 /**
  * Restricted probe-body custody: the value sits at `wp`; with `sole` (pollution canary) that leaf is the canary's only
  * occurrence anywhere in the request (other body leaves, keys, nested-encoded strings, query / path, headers), so an

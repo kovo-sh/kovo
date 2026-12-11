@@ -348,6 +348,7 @@ const MASS_REJECTS = {
   benign_not_persisted: ['benign_write_observed', 'Benign write not reflected in readback.'],
   server_defaulted: ['restricted_value_absent_in_clean_twin', 'Benign write alone set the value.'],
   restricted_not_persisted: ['restricted_value_in_after_readback', 'Server ignored the field.'],
+  after_readback_echo: ['plain_after_readback', 'After-readback request carries the value.'],
   missing_transcript: ['host_transcript', 'Host transcript missing or malformed.'],
   intervening_mutation: ['zero_intervening_mutations', 'Uncited mutation inside the window.'],
   ...H.PROBE_BODY_REJECTS,
@@ -452,6 +453,8 @@ export function evaluateAuthorityTwinMassAssign(
   if (!readEquals(twinData, brp, input.benignValue)) return fail('benign_not_persisted', ev)
   if (holdsValue(input, twinData, rp)) return fail('server_defaulted', ev)
   if (!readEquals(afterData, rp, value)) return fail('restricted_not_persisted', ev)
+  if (!sameRoute(after, before) || H.readbackEchoes(after, before, value))
+    return fail('after_readback_echo', ev)
   const gate = ma
     ? assessMassPremise(input, { wp, rp, value, arms: [before, benign, twin, probe, after] })
     : null
