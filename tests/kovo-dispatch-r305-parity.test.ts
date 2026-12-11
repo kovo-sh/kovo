@@ -172,6 +172,7 @@ describe('R3-05 reviewer prompt lists every kernel-lane file', () => {
       stream: 's',
       branch: 'agents/s',
       kernelFiles: files,
+      fixesTrailers: [],
     })
     for (const [i, f] of files.entries()) assert.ok(prompt.includes(`${i + 1}. \`${f}\``), f)
   })

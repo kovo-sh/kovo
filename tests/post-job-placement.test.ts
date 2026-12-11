@@ -208,6 +208,7 @@ describe('R3-05 kernel review placement', () => {
       stream: 'feat',
       branch: 'agents/feat',
       kernelFiles: [KERNEL_FILE],
+      fixesTrailers: [],
     })
     assert.equal(Buffer.from(b64, 'base64').toString('utf8'), prompt)
     // Pulled back onto agents/feat in the worktree; both dispatcher gates saw exactly that head.
