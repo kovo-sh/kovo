@@ -192,7 +192,6 @@ describe('worker kovo-run wiring: [diff] footer, coverage plane, --from kovo.sta
         runExploreScript: async () => explore,
       },
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-      browser: { navigate: async () => ({ status: 200 }) },
       repo: null,
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {

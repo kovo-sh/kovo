@@ -402,7 +402,6 @@ describe('run scratch producer -> run-file viewer loopback', () => {
         listOracles: () => ['bola'],
       }),
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-      browser: { navigate: async () => ({ status: 200 }) },
       repo: {
         rootDir: '/repo',
         readSlice: async (_p, s, e) =>

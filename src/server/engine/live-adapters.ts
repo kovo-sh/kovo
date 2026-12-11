@@ -242,7 +242,7 @@ export function buildV9LiveSeam(
   return {
     storage: host.storage, v9Transport, v9Llm,
     ...(v9WebSocketTransport ? { v9WebSocketTransport } : {}),
-    // Real rendered visits (`rt.browser`); each visit exchange persists through the run's canonical exchange recorder.
+    // Real rendered visits (the prove host's `kovo.browser`); each visit exchange persists through the run's canonical exchange recorder.
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], exchange =>
       host.exchangeRecorder.record({ assignmentId: assignment.id, exchange, secrets, attribution: { workerId: assignment.id } }).id),
     v9RepoDir, routes, allowedOrigins: [...approvedOrigins],

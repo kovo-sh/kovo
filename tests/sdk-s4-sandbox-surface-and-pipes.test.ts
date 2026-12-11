@@ -120,7 +120,6 @@ async function runSteps(
       ...kernel,
     },
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-    browser: { navigate: async () => ({ status: 200 }) },
     repo: null,
     sandbox: bashSandbox,
     transcript: { recordTurn: () => {}, flush: async () => {} },

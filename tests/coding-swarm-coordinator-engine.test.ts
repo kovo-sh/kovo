@@ -208,7 +208,6 @@ function runtime(llm: SwarmLlmPort | null) {
       roleDenialCount: () => 0,
     },
     surface: { read: () => null },
-    browser: { navigate: async () => ({ status: 200 }) },
     repo: null,
     transcript: { recordTurn: t => void turns.push(t), flush: async () => {} },
     telemetry: {
