@@ -96,20 +96,23 @@ export function sameImpactPrincipal(a: BindingStep, b: BindingStep): boolean {
   return key !== '[]' && key === JSON.stringify(credentialEntries(b))
 }
 
-const credentialAtoms = (s: BindingStep): string[] =>
+/** `[name, atom]` per presented credential: a cookie pair keyed by cookie name, else the header's last token. */
+const credentialAtoms = (s: BindingStep): Array<readonly [string, string]> =>
   credentialEntries(s).flatMap(([k, v]) =>
     k === 'cookie'
       ? v
           .split(';')
           .map(p => p.trim())
           .filter(Boolean)
-      : [v.split(/\s+/).pop() ?? v],
+          .map(p => [`cookie:${p.split('=')[0]!.trim()}`, p] as const)
+      : [[k, v.split(/\s+/).pop() ?? v] as const],
   )
 
 /**
- * `post` presents at least one principal credential, and every credential atom it presents is one `pre` held or one
- * `minter`'s response issued (Set-Cookie / body token). A credential-less read is an anonymous read (a public resource),
- * never the account's session crossing its gate.
+ * `post` presents at least one principal credential, every credential atom it presents is one `pre` held or one
+ * `minter`'s response issued (Set-Cookie / body token), and it drops no credential name `pre` presented (a rotated
+ * session keeps its cookie / header name). A credential-less read, or one that keeps only an ancillary cookie, is an
+ * anonymous read (a public resource), never the account's session crossing its gate.
  */
 export function credentialsHeldOrMinted(
   pre: BindingStep,
@@ -117,9 +120,15 @@ export function credentialsHeldOrMinted(
   minter: BindingStep,
 ): boolean {
   const presented = credentialAtoms(post)
-  const held = new Set(credentialAtoms(pre))
+  const held = credentialAtoms(pre)
+  const heldAtoms = new Set(held.map(([, a]) => a))
+  const presentedNames = new Set(presented.map(([n]) => n))
   const issued = `${Object.values(minter.responseHeaders ?? {}).join('\n')}\n${minter.body ?? ''}`
-  return presented.length > 0 && presented.every(a => held.has(a) || issued.includes(a))
+  return (
+    presented.length > 0 &&
+    presented.every(([, a]) => heldAtoms.has(a) || issued.includes(a)) &&
+    held.every(([n]) => presentedNames.has(n))
+  )
 }
 
 /** A post-mutation readback is a 2xx read; a 404/410 counts only after a DELETE (an error envelope is no record). */

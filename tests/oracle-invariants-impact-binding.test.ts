@@ -551,16 +551,22 @@ describe('R3-05 review: bypass variants of the same binding class', () => {
       auth: 'cookie',
       sameSite: null,
     }
+    // `jar`: an ancillary (non-session) cookie every account request carries, e.g. `; consent=yes`.
+    let jar = ''
     const cookie = (s: ImpactStep, sid: string): ImpactStep => ({
       ...s,
-      requestHeaders: { cookie: `sid=${sid}` },
+      requestHeaders: { cookie: `sid=${sid}${jar}` },
     })
     const flow = (opts: {
       who?: ActorIdentity
       challenge?: boolean
       postSid?: string
       minted?: string
+      jar?: string
+      /** Raw post-read cookie header (overrides `postSid` and `jar`). */
+      postCookie?: string
     }) => {
+      jar = opts.jar ?? ''
       const who = opts.who ?? A
       const challenge = cookie(
         st(
@@ -596,7 +602,11 @@ describe('R3-05 review: bypass variants of the same binding class', () => {
             }),
             opts.postSid ?? 'half',
           ),
-        ],
+        ].map(s =>
+          s.id === 'post' && opts.postCookie !== undefined
+            ? { ...s, requestHeaders: { cookie: opts.postCookie } }
+            : s,
+        ),
       })
     }
     test('no code check at all does not cross the gate', () => {
@@ -611,6 +621,23 @@ describe('R3-05 review: bypass variants of the same binding class', () => {
     test('clean twin: the session cookie the challenge issued crosses the gate', () => {
       const r = flow({ postSid: 'full', minted: 'full' })
       assert.equal(r.satisfied, true, r.reason)
+    })
+    test('R3-05 review: a post read keeping only a held ancillary cookie (session dropped) is anonymous', () => {
+      assert.equal(flow({ jar: '; consent=yes', postCookie: 'consent=yes' }).satisfied, false)
+      assert.equal(
+        flow({ jar: '; consent=yes', minted: 'full', postCookie: 'consent=yes' }).satisfied,
+        false,
+      )
+    })
+    test('clean twin: the full jar, or the issued session under the same name, crosses the gate', () => {
+      const held = flow({ jar: '; consent=yes' })
+      assert.equal(held.satisfied, true, held.reason)
+      const rotated = flow({
+        jar: '; consent=yes',
+        postCookie: 'sid=full; consent=yes',
+        minted: 'full',
+      })
+      assert.equal(rotated.satisfied, true, rotated.reason)
     })
   })
 })

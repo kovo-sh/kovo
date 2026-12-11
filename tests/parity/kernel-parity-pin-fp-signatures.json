@@ -1111,7 +1111,8 @@
   ],
   "claims/boundary+impact+mfa": [
     "r305-bh47-review-mfa-credentialless-post-public-read-fp",
-    "r305-bh47-review2-mfa-swapped-session-post-read-fp"
+    "r305-bh47-review2-mfa-swapped-session-post-read-fp",
+    "r305-bh47-review3-mfa-dropped-session-held-ancillary-cookie-fp"
   ],
   "intra_tenant_rbac_bfla/missing_readback_field": [
     "bh53-rbac-delete-sibling-readback-fp",

@@ -55,6 +55,14 @@
   session by its middleware) confirmed an MFA bypass even after a refused code check. The post read must now present at
   least one credential atom. Pins: unit (`R3-05 review: a post read presenting no credential ...`) and corpus
   `r305-bh47-review-mfa-credentialless-post-public-read-fp` (confirmed on the prior head, rejects now).
+- Third independent R3-05 review (`claude-opus-5-5`, fresh session): `credentialsHeldOrMinted` only required one
+  presented atom, so a post read that dropped the session cookie but kept an ancillary cookie the pre read also held was
+  an anonymous public read that still confirmed. The post read must now present every credential name the pre read
+  presented (a cookie name or credential header); a rotated session keeps its name and carries a value the challenge
+  issued. Pins: unit (`R3-05 review: a post read keeping only a held ancillary cookie ...` plus a rotated-session clean
+  twin) and corpus `r305-bh47-review3-mfa-dropped-session-held-ancillary-cookie-fp` (confirmed on the prior head, rejects
+  now). Recall trade-off (accepted, fail-closed): a grant that rotates the session under a different cookie name no
+  longer confirms.
 - Residual (reviewer note, pre-existing, not widened): `boundReadbackPair` binds the readback to its baseline, not to the
   probe's own target, so a readback of a different object that changed for another reason between the two reads still
   diffs. Binding it to the probe target needs a sub-resource rule (`POST /orders/5/items` then `GET /orders/5`).
