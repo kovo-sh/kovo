@@ -221,6 +221,7 @@
     "xss-escaped-echo-fp"
   ],
   "claims/impact+race": [
+    "bl-w4-k1-race-untyped-alias-readback-roles-opus-bypass-fp",
     "k1-retired-race-burst-divergent-conserved-opus-bypass-fp",
     "race-claim-tighten-bare-cwe362-divergent-opus-bypass-fp"
   ],

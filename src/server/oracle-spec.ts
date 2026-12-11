@@ -1448,11 +1448,6 @@ export const REGISTERED_SINGLE_HOP_RULES: readonly OracleRuleId[] = Object.freez
 export const REGISTERED_V8_FAMILIES: readonly V8OracleFamilyId[] = Object.freeze(
   DEFAULT_ORACLE_SPEC_REGISTRY.listV8Families(),
 )
-export const REGISTERED_IMPACT_CLASSES: ReadonlySet<string> = new Set(
-  DEFAULT_ORACLE_SPEC_REGISTRY.list()
-    .map(s => s.impactClass)
-    .filter((v): v is Exclude<OracleImpactClass, 'other'> => Boolean(v)),
-)
 
 /** Single authoritative label/CWE/claim-kind resolver (always selects strongest `strictnessRank`). */
 export function labelToOracle(
@@ -1498,22 +1493,10 @@ export function resolveReceiptRule(
 
 export const isSignedUrlMintLabel = (vulnClass: string): boolean =>
   resolveSh(vulnClass)?.id === 'impact:signed_url_mint'
-export const isAuthBypassLabel = (vulnClass: string): boolean =>
-  resolveSh(vulnClass)?.id === 'auth_bypass'
 export const isConservedBalanceLabel = (vulnClass: string): boolean =>
   resolveSh(vulnClass)?.id === 'conserved_balance'
 export const isOobLabel = (vulnClass: string): boolean =>
   resolveSh(vulnClass)?.id === 'oob' && vulnClass.trim().toLowerCase() !== 'webhook_forgery'
-
-export function resolveImpactClassForLabel(
-  vulnClass: string,
-): Exclude<OracleImpactClass, 'other'> | undefined {
-  const spec = resolveSh(vulnClass)
-  return spec?.singleHopRule === 'impact' ? spec.impactClass : undefined
-}
-
-export const canonicalVulnClassForImpact = (impactClass: string): string | undefined =>
-  REGISTERED_IMPACT_CLASSES.has(impactClass) ? impactClass : undefined
 
 /** CWE-306 has no single-hop spec and is never an `auth_bypass` label (no denied-control / R4-H-7 stage). */
 const TERMINAL_ONLY_CONTRACTS: Readonly<Record<string, OracleTerminalContractKind>> = {
