@@ -70,7 +70,8 @@ export function rbPair(c: RefundReadbacks): boolean {
 /**
  * over_refund: refund `action` counts `amount` (its echoed refund) only when every present readback (baseline and
  * final, the records paidAmount and the refund totals come from) reads the concrete object the action addresses, the
- * action's body carries no number but `amount` itself (a numeric id may select another payment or order), and the
+ * action's body carries no number but `amount` itself, once (a numeric id may select another payment or order, even
+ * one equal to the amount), and the
  * window from the earliest to the latest of them and the refund is bound (`windowBound`). A refund on another order
  * never sums against this order's paid amount; no readback, or a readback without a host entry, fails closed
  * (`undefined`).
@@ -85,10 +86,24 @@ export function refundOn(
   return target !== undefined &&
     amount !== undefined &&
     rbs !== null &&
+    numbersIn(target) <= 1 &&
     rbs.every(rb => readsActionObject(rb, target, v => v === amount)) &&
     windowBound(rbs, [...rbs, target], c.idx.entriesById.values())
     ? amount
     : undefined
+}
+
+/**
+ * Numeric values in a flat request body (JSON number leaves, or urlencoded values spelled as numbers): a refund body
+ * carries the counted amount once, so a numeric id that equals the amount never passes as the amount.
+ */
+const numbersIn = (e: Entry): number => {
+  const b = e.step.requestJson
+  if (typeof b === 'string')
+    return [...new URLSearchParams(b)].filter(([, v]) => /^-?\d+(\.\d+)?$/.test(v)).length
+  return b !== null && typeof b === 'object'
+    ? Object.values(b).filter(v => typeof v === 'number').length
+    : 0
 }
 
 /**
