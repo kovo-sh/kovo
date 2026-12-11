@@ -387,7 +387,16 @@ interface KovoBrowserVisitResult {
   readonly c8Attestation: {
     readonly verified: boolean; readonly callbackCount: number; readonly rejectedAttempts: number
     readonly frameOrigin: string | null; readonly attestedAtMs: number | null
+    /** Each verified callback's invoking frame URL + host-read executing-context origin, in arrival order. */
+    readonly callbacks: ReadonlyArray<{
+      readonly frameUrl: string; readonly runtimeOrigin: string | null; readonly attestedAtMs: number
+    }>
   } | null
+  /** Top-level document load as brokered: requested URL, each native 3xx hop, final URL + status; absent when unbrokered. */
+  readonly documentLoad?: {
+    readonly url: string; readonly finalUrl: string; readonly status: number
+    readonly hops: ReadonlyArray<{ readonly url: string; readonly status: number }>
+  }
   readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
 }
 
