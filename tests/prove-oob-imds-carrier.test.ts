@@ -66,12 +66,16 @@ const suffixScript = (carrier: 'live' | 'imds'): string => `
   await kovo.http('alice', { method: 'POST', url: '/apps/' + p.json().id + '/deployments', role: 'afterRead' })
 `
 
-/** A POSTing webhook fetcher that appends its own path; the probe route echoes the fetched body only in `echo`. */
+/**
+ * A POSTing webhook fetcher that appends its own path; the probe route echoes the fetched body only in `echo`.
+ * The inert control follows the probe so the host extends its watch to span the observed probe callback latency
+ * (a pre-probe control is clipped at the probe start: a real-time race under host load).
+ */
 const internalScript = `
   const live = kovo.mint('oobCanary', { carrier: 'internal' })
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '/hook', json: { url: inert }, role: 'control' })
   await kovo.http('alice', { method: 'POST', url: '/hook', json: { url: live }, role: 'probe' })
+  await kovo.http('alice', { method: 'POST', url: '/hook', json: { url: inert }, role: 'control' })
 `
 
 let broker: CanaryBroker
