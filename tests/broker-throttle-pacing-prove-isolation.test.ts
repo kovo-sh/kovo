@@ -5,6 +5,8 @@
  *   (b) the seam surfaces `BrokerThrottled` as the typed `BROKER_THROTTLED` fact, never as `BROKER_CIRCUIT_OPEN`;
  *   (c) an `EXCLUSIVE_PROVE` round waits out a pre-wire throttle cooldown inside its own deadline instead of dying
  *       with `transport_error`, while a hard circuit-open still fails the round fast.
+ *   (d) a retry window past the round clock's remaining budget is deferred at once as the typed `BROKER_THROTTLED`
+ *       `http_error`, never a doomed sleep ending in `sandbox_timeout`.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -186,4 +188,33 @@ test('(c) an EXCLUSIVE_PROVE round waits out a pre-wire throttle; a hard circuit
   })
   assert.equal(hard.failedStage, 'http_error')
   assert.equal(hardCalls, 1, 'a hard circuit-open is never retried')
+})
+
+test('(d) a throttle window past the round deadline is deferred at once as typed BROKER_THROTTLED', async () => {
+  const counters: string[] = []
+  let calls = 0
+  const host = createCodingProveHost({
+    ...proveHostTestPorts(),
+    runId: 'run-g2-explore-deferred',
+    targetOrigin: ORIGIN,
+    personas: [...PERSONAS],
+    onCounter: name => void counters.push(name),
+    send: async () => {
+      calls += 1
+      throw new BrokerThrottled(ORIGIN, 120_000, 'origin 429 reset window')
+    },
+  })
+  const started = Date.now()
+  const out = await host.runExploreScript({
+    timeoutMs: 30_000,
+    script: `await kovo.http('alice', { url: '/api/items' })`,
+  })
+  const elapsedMs = Date.now() - started
+  assert.equal(out.ok, false)
+  assert.equal(out.error?.reasonCode, 'BROKER_THROTTLED', JSON.stringify(out.error))
+  assert.equal(out.error?.errorClass, 'http_error')
+  assert.ok(elapsedMs < 1_000, `deferred without sleeping into the deadline (${elapsedMs}ms)`)
+  assert.equal(calls, 1, 'a doomed retry window is never re-admitted')
+  assert.ok(counters.includes('coding_prove.broker_throttled_deferred'))
+  assert.ok(!counters.includes('coding_prove.broker_throttled_wait'))
 })
