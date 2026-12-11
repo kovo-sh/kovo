@@ -114,6 +114,12 @@ function driver(): BrowserHandle {
               sinkTagsOmitted: 0,
               frameOrigin: ok > 0 ? req.origin : null,
               attestedAt: ok > 0 ? Date.now() : null,
+              // The host attestor's executing-context tuple per verified callback (Seam Edge E7).
+              callbacks: Array.from({ length: ok }, () => ({
+                frameUrl: page.url,
+                runtimeOrigin: req.origin,
+                attestedAt: Date.now(),
+              })),
             },
           }
         : {}),

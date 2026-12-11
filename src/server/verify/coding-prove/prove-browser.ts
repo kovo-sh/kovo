@@ -394,13 +394,18 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     const nonce = valid.port.attestationNonce
     if (nonce !== undefined) {
       // A port that returned no attestor snapshot for an armed visit attested nothing (zero counters, unverified).
-      // Witness provenance is the attestor's verified-callback source frame, never the page URL; absent = null.
+      // Witness provenance is the first verified callback whose executing-context `runtimeOrigin` the host read from
+      // the invoking frame (Seam Edge E7), never the page URL nor a frame-URL-derived origin; none = null.
       const a = result.c8Attestation
       const verified = result.c8Attested && a !== null && a.verified
+      const executing = verified ? a.callbacks.find(c => c.runtimeOrigin !== null) : undefined
+      const runtimeOrigin = executing?.runtimeOrigin ?? null
       const callback =
-        verified && a.frameOrigin !== null && a.attestedAtMs !== null
-          ? { frameOrigin: a.frameOrigin, attestedAtMs: a.attestedAtMs }
+        executing !== undefined && runtimeOrigin !== null
+          ? { frameOrigin: runtimeOrigin, attestedAtMs: executing.attestedAtMs }
           : null
+      if (verified && callback === null)
+        emitCounter('coding_prove.browser.callback_runtime_origin_unattested')
       const stepUrls = steps.flatMap(s => (s.kind === 'navigate' ? [s.url] : []))
       custody.recordNavigation({
         navigatedUrls: [target.href, ...stepUrls, result.finalUrl],
