@@ -123,8 +123,9 @@ export function explicitModesOf(oracle: string): readonly string[] {
  * the registry row(s) its settlement declares for it (`settlementModesOf`), `[]` when none does (the preflight
  * rejects that call before any round, `unregisteredModeRejection`). Without one: the mode named by the oracle name
  * itself (protocol-state sub-oracle aliases), else the route default, else every mode of the route. A registered
- * kernel v8 family: its sub-rule row named by `mode`, else every row (the kernel infers the sub-rule from the bound
- * role fields, never from `mode`). `[]` for a bare kernel vulnClass.
+ * kernel v8 family: its sub-rule row named by `mode` (a `mode_forwarded` row's mode is also sent to the kernel),
+ * else every row (the dry run refuses an unregistered `mode`; the kernel infers the sub-rule from the bound role
+ * fields). `[]` for a bare kernel vulnClass.
  */
 export function oracleModeContractsOf(
   oracle: string,
@@ -706,12 +707,15 @@ export function proofContractChecklist(input: ProofScriptInput): ProofContractCh
     (v8FamilySpecOf(input.oracle) === null ? null : 'v8_family')
   const { facts } = scanScript(input.script)
   const settlementGaps = v8DryRunSettlementGaps(input, facts.roleTags)
+  // Fail closed: a call with no registry mode contract (zero rows / unregistered mode) is never dry_run_ready.
   if (settlement === null || modes.length === 0) {
     const lines =
       settlementGaps.length > 0
         ? settlementGaps
-        : [`${input.oracle}: no registry role contract; preflight passed`]
-    return { ready: settlementGaps.length === 0, lines, expectedRoles: null }
+        : [
+            `${input.oracle}: no registry mode contract to check; refusing dry_run_ready (fail closed)`,
+          ]
+    return { ready: false, lines, expectedRoles: null }
   }
   const argKeys = new Set(Object.keys(input.args ?? {}))
   const rows = modes.map(m => {

@@ -28,10 +28,6 @@ import type { CompositeDagEdgeSummary, CompositeDagSummary } from './findings-in
 
 // ---------------------------------------------------------------- redaction (pure)
 
-// Shared primitives live in the zero-JSX model so plain `node --test` suites and the fix-prompt
-// builder use the exact same sensitive-header table (one authoritative redaction path).
-export { isSensitiveHeader, REDACTED, redactHeaders, redactSecretText } from './finding-proof-model.ts'
-
 const CLIPBOARD_MAX_ITEMS = 500
 
 /** Visible marker appended wherever a bounded view drops content (never truncate silently). */

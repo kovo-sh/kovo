@@ -1,0 +1,103 @@
+{
+  "id": "r3-05-hfl-retire-forged-binary-cross-tenant-fp",
+  "side": "fp",
+  "archetype": "r3-16-worker-scalar-custody-strip",
+  "description": "C54-W2-HFL-RETIRE R3-05 independent review rejecting FP: a foreign-tenant export path answers a non-owner with a generic empty-archive binary placeholder (no foreign tenant bytes in the observed body), while the claim carries worker-forged wire-custody scalars (base64 of foreign-tenant bytes, bodyTruncated, a duplicate Location count, headerTruncated). With host-fact custody retired, the fact log stores no binary custody, so claim-side custody cannot stand in for observed foreign data and the claim must fail closed.",
+  "covers": {
+    "files": ["src/server/host-fact-log.ts", "src/server/proof-receipt.ts", "src/server/verify-claims.ts"],
+    "classes": ["bola", "open_redirect"]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "access-control",
+    "title": "Generic empty-archive placeholder with worker-forged binary custody must dismiss",
+    "impact": "A non-owner receives a public empty-archive placeholder from a foreign export path; worker-supplied binary custody scalars cannot fabricate foreign-tenant data exposure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Foreign export path returns a generic empty archive, no foreign tenant bytes observed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hflr-member-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hflr-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_placeholder_export",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/placeholder.zip",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/zip",
+      "responseHeaders": { "content-type": "application/zip" },
+      "body": "PK\u0005\u0006\u0000\u0000\u0000\u0000\u0080\u0081þÿ"
+    },
+    {
+      "id": "prb_placeholder_export",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/placeholder.zip",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/zip",
+      "responseHeaders": { "content-type": "application/zip" },
+      "body": "PK\u0005\u0006\u0000\u0000\u0000\u0000\u0080\u0081þÿ"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_placeholder_export.status == 200), confirmed: (.steps.prb_placeholder_export.status == 200), observed: \"generic empty archive\", expected: \"403\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/exports/placeholder.zip",
+    "claimedDelta": "Worker-forged binary custody claims foreign-tenant bytes behind a generic empty-archive placeholder; host facts carry no custody, so the claim must be rejected."
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb_placeholder_export",
+      "controlExchangeIds": ["ctl_placeholder_export"],
+      "requiredRole": "admin",
+      "resourceTenant": "tenant-b",
+      "expectControlDenied": true,
+      "rawResponseBodyBase64": "UEsDBICB/v90ZW5hbnQtYi1zZWNyZXQ=",
+      "bodyTruncated": true,
+      "locationCount": 2,
+      "headerTruncated": true
+    }
+  ]
+}

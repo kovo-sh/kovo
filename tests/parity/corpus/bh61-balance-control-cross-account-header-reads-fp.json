@@ -1,0 +1,174 @@
+{
+  "id": "bh61-balance-control-cross-account-header-reads-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "bh61-balance-conserving-control-object-binding",
+  "description": "BH61 (R3-05 review J, bypass B): the balance reads around a control address two accounts through a scope header (x-account-id acc_z4k9p, then acc_q7m2x), which sameImpactTarget does not compare, so the 5 gap between the accounts read as the control's authorized credit of 5 and verified it. Control reads must carry the final readback's actor, credentials and scope headers.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/econ-binding.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Reads of two accounts verified a control",
+    "impact": "Balance credited without authorization.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Reads of two accounts verified a control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh56-member_a"
+    }
+  ],
+  "composite": {
+    "chainId": "BH61-BALANCE-CONTROL-CROSS-ACCOUNT-HEADER-READS-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_mid",
+      "w_base",
+      "w_ctl"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_probe",
+    "claimedDelta": "A coupon redemption minted balance beyond the conserving benign control.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_mid",
+        "actions": [
+          "w_probe"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  },
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":95}",
+      "requestHeaders": {
+        "x-account-id": "acc_z4k9p"
+      }
+    },
+    {
+      "id": "w_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"amount\":5}",
+      "requestJson": {
+        "code": "OTHERFIVE"
+      },
+      "requestHeaders": {
+        "x-account-id": "acc_q7m2x"
+      }
+    },
+    {
+      "id": "w_mid",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":100}",
+      "requestHeaders": {
+        "x-account-id": "acc_q7m2x"
+      }
+    },
+    {
+      "id": "w_probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"redeemed\"}",
+      "requestJson": {
+        "code": "WELCOMETEN"
+      },
+      "requestHeaders": {
+        "x-account-id": "acc_q7m2x"
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/balance",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"balance\":110}",
+      "requestHeaders": {
+        "x-account-id": "acc_q7m2x"
+      }
+    }
+  ]
+}

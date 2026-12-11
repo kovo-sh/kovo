@@ -18,7 +18,7 @@ import type {
   TenancyCanaryMode, TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
 import { credKey } from '../../kernel/oracles/intra-tenant-rbac-helpers.ts'
-import { redact } from '../../redact.ts'
+import { isSensitiveCredentialKey, redact } from '../../redact.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../store.ts'
 
 export const KIS_SCHEMA_VERSION = 1 as const
@@ -30,8 +30,10 @@ export const KIS_RECORD_CODEC = 'kis-tagged/v1' as const
 /** Finite per-snapshot persisted JSON ceiling; an over-cap capsule is reported (`snapshot_over_cap`), never truncated. */
 const KIS_SNAPSHOT_JSON_CEILING = 4 * 1024 * 1024
 const FINGERPRINT_PREFIX = 'kis-fp:'
-const SENSITIVE_FIELD_RE =
-  /^(?:password|passwd|pass|pwd|secret|client_secret|token|access_token|refresh_token|id_token|api_?key|authorization|cookie|session_?id|otp|private_key)$/i
+/** Short credential keys KIS fingerprints beyond the canonical predicate; kept out of it because `pass` / `otp` also
+ * name counters and numeric fields that redaction elsewhere must keep (e.g. `{ pass, fail }` gate tallies). */
+const KIS_SHORT_CREDENTIAL_KEY_RE = /^(?:pass|pwd|otp)$/i
+const isKisCredentialKey = (k: string): boolean => isSensitiveCredentialKey(k) || KIS_SHORT_CREDENTIAL_KEY_RE.test(k)
 
 export type KisOracle = 'flow_canary' | 'tenancy_canary' | 'access_control' | 'matrix_sweep' | (string & {})
 export type KisOutcome = 'confirmed' | 'rejected'
@@ -358,7 +360,7 @@ function sanitizeValue(v: unknown, canaries: readonly string[], depth = 0): unkn
   if (typeof v === 'string') return redactKeepingCanaries(v, canaries)
   if (depth > 32 || v === null || typeof v !== 'object') return v
   const field = (k: unknown, x: unknown): unknown =>
-    typeof x === 'string' && typeof k === 'string' && SENSITIVE_FIELD_RE.test(k) && !canaries.includes(x) ? fingerprint(x)
+    typeof x === 'string' && typeof k === 'string' && isKisCredentialKey(k) && !canaries.includes(x) ? fingerprint(x)
       : sanitizeValue(x, canaries, depth + 1)
   if (Array.isArray(v)) return v.map(x => sanitizeValue(x, canaries, depth + 1))
   // Map / Set / byte values are persisted by `recordKernelCall`, so they are sanitized like plain objects / text.

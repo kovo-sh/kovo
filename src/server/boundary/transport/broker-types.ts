@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { HttpMethod, PreparedObservation } from '../../../domain.ts'
 import type { CsrfBind } from '../../../replay-spec.ts'
+import type { ReauthOutcome } from '../auth/session-liveness.ts'
+import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import {
   CREDENTIAL_HEADERS,
   isPrincipalCredentialHeader,
@@ -43,6 +45,7 @@ import type { EgressDenyCode } from '../egress/gateway-types.ts'
 import type { OriginBudgetEventKind } from './origin-budget-breaker.ts'
 import type { DeclaredQuotaPolicy } from './rate-limit-headers.ts'
 import type { BrokerRejection } from '../../core/fx/index.ts'
+import { HEADER_VALUE_CEILING_CHARS, joinedHeaderValue } from './broker-response-custody.ts'
 
 export interface PublicObservation extends PreparedObservation {
   origin: string
@@ -144,18 +147,23 @@ export interface BrokerReauthOptions {
 
 /**
  * Rate-limited persona re-authentication invoked by the broker on a persona-bound session expiry. `options` bounds it
- * by the caller's abort signal. Returning true retries the request once.
+ * by the caller's abort signal. A refreshed result (`true` / `void` / a succeeded {@link ReauthOutcome}) retries the
+ * request once; a typed `no_handler` outcome tells the persona custody no replayable refresh exists.
  */
 export type BrokerReauthHandler = (
   personaHandle: string,
   runId?: string,
   origin?: string,
   options?: BrokerReauthOptions,
-) => Promise<boolean | void>
+) => Promise<boolean | void | ReauthOutcome>
 
 export type { WireCredentialProvenance, WireCredentialSource }
 
-export interface BrokerExchangeResult {
+/**
+ * `BrokerWireCustody` (M2, `broker-wire-custody.ts`): request JWS attestation, non-credential header digest and served
+ * JWS digests; absent on exchanges no H1/H2 dispatch projected (WebSocket, replayed / synthesized exchanges).
+ */
+export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
   origin: string
   finalOrigin: string
   redirectOrigins: string[]
@@ -173,9 +181,16 @@ export interface BrokerExchangeResult {
   setCookies: SetCookieSummary[]
   bodyPreview: string
   body: string
+  /** SHA-256 over the redacted bytes: the exact bytes of clean non-UTF-8 bodies, else the redacted UTF-8 text. */
   bodySha256: string
   bodyBytes: number
   bodyTruncated: boolean
+  /** M1: canonical base64 of clean non-UTF-8 response bytes only (`projectResponseBodyCustody`); else absent. */
+  rawResponseBodyBase64?: string
+  /** M3: raw `Location` lines on the final hop's wire (before parser dedupe); absent when no reader attested them. */
+  locationCount?: number
+  /** True when a response header value exceeded the broker header ceiling (`respHeaders` carries it clipped). */
+  headerTruncated?: boolean
   /**
    * Redacted projection of the originating request's wire body (first hop; a 307/308 re-sends it, a 301-303 rewrite
    * drops it): `null` when the request carried no body. Evidence/display only — never a confirmation-kernel input.
@@ -328,6 +343,12 @@ export type RawHttpResponse = {
   body?: string
   bodyBytes?: number
   bodyTruncated?: boolean
+  /** Exact capped post-decompression body bytes (`body` is their UTF-8 decoding), when the reader settled them. */
+  rawBytes?: Buffer
+  /** Reader-attested raw `Location` header lines on the wire (before parser dedupe). */
+  locationCount?: number
+  /** Reader-attested: some raw header value exceeded the broker header ceiling. */
+  headerTruncated?: boolean
   tls?: TlsMetadata | undefined
   egressIp?: string | null
 }
@@ -577,7 +598,7 @@ export function normalizeHeaders(
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(headers)) {
     if (v === undefined) continue
-    out[k.toLowerCase()] = (Array.isArray(v) ? v.join(', ') : String(v)).slice(0, 2048)
+    out[k.toLowerCase()] = joinedHeaderValue(v).slice(0, HEADER_VALUE_CEILING_CHARS)
   }
   return out
 }

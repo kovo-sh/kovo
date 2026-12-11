@@ -34,7 +34,12 @@
     "floorReceipt": false,
     "evaluateClaims": true,
     "composite": false,
-    "floorInjectionRecipe": false
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
   },
   "expected": {
     "confirmed": false

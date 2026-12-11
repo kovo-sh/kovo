@@ -1,27 +1,151 @@
 import assert from 'node:assert/strict'
-import { executionAsyncId } from 'node:async_hooks'
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import {
+  HOST_PROMISE_HOOKS_ACTIVE,
+  promiseHooksActive,
+} from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 
 // Proof realms bound their own microtask queue with the V8 watchdog (`prove-realm-microtasks.ts`). A
 // terminated drain can stop inside Node's promise-hook bookkeeping, and the next callback-scope pop then
 // aborts the whole process ("async hook stack has become corrupted"). So any process that runs proof
-// realms, the test runner included, must run without promise hooks. node:test on Node 24 < 24.23
-// enabled an async_hooks.createHook in every test process.
+// realms, the test runner included, must run without promise hooks: node:test on Node 24 < 24.23
+// enabled an async_hooks.createHook in every test process, and the prove host refuses a round
+// (`host_promise_hooks_active`) whenever `promiseHooksActive()`.
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 const NODE_FLOOR = { major: 24, minor: 23 } as const
+const CHILD_TIMEOUT_MS = 4_000
+const CORRUPTED = /async hook stack has become corrupted/
+const ENABLE_HOOK = `(await import('node:async_hooks')).createHook({ init() {} }).enable()`
+
+const moduleUrl = (rel: string) => pathToFileURL(join(REPO_ROOT, rel)).href
+
+function runChild(src: string) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => k !== 'NODE_TEST_CONTEXT' && k !== 'NODE_OPTIONS'),
+  )
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', src], {
+    cwd: REPO_ROOT,
+    env,
+    encoding: 'utf8',
+    timeout: CHILD_TIMEOUT_MS,
+  })
+  return { status: run.status, signal: run.signal, stdout: run.stdout, stderr: run.stderr }
+}
+
+/** A child that runs `rounds` raw watchdog-terminated `afterEvaluate` drains, each inside `setImmediate`. */
+const rawRealmChild = (hooks: boolean, rounds: number) => `
+  ${hooks ? ENABLE_HOOK : ''}
+  const { createContext, Script } = await import('node:vm')
+  const realm = createContext({}, { microtaskMode: 'afterEvaluate' })
+  new Script('globalThis.spin = async () => { for (;;) await 0 }').runInContext(realm)
+  const drain = new Script('')
+  let timeouts = 0
+  const bounded = script => {
+    try { script.runInContext(realm, { timeout: 1 }) } catch (err) {
+      if (err.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err
+      timeouts++
+    }
+  }
+  for (let i = 0; i < ${rounds}; i++) {
+    await new Promise(done => setImmediate(() => { bounded(new Script('spin()')); bounded(drain); done() }))
+  }
+  console.log(JSON.stringify({ timeouts }))
+`
+
+/** A child that runs `rounds` spin proof rounds (plus one explore round) through the real prove host. */
+const proveHostChild = (hooks: boolean, rounds: number) => `
+  ${hooks ? ENABLE_HOOK : ''}
+  const { createCodingProveHost } = await import(${JSON.stringify(moduleUrl('src/server/verify/coding-prove/index.ts'))})
+  const { proveHostTestPorts } = await import(${JSON.stringify(moduleUrl('tests/helpers/prove-host-test-ports.ts'))})
+  let sends = 0
+  const host = createCodingProveHost({
+    ...proveHostTestPorts(),
+    runId: 'promise-hook-guard',
+    targetOrigin: 'http://127.0.0.1:9',
+    personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
+    send: async () => { sends++; return { status: 200, headers: {}, body: '{}' } },
+  })
+  const spin = "for (;;) { try { await kovo.http('alice', 42) } catch {} }"
+  const codes = []
+  let refused = 0
+  for (let i = 0; i < ${rounds}; i++) {
+    const out = await host.runProofScript({ oracle: 'tenancy_canary', timeoutMs: 5, script: spin })
+    codes.push(out.reasonCode)
+    if (out.preflightRefused === true) refused++
+  }
+  const explore = await host.runExploreScript({ script: 'for (;;) { await 0 }', timeoutMs: 5 })
+  console.log(JSON.stringify({ codes: [...new Set(codes)], refused, sends, explore: explore.error?.reasonCode }))
+`
+
+const lastJson = (stdout: string) => JSON.parse(stdout.trim().split('\n').at(-1) ?? 'null')
 
 describe('proof-realm host runtime is promise-hook free', () => {
-  it('a promise continuation in this test process carries no async id (no promise hooks)', async () => {
-    await Promise.resolve()
+  it('this test process runs without promise hooks', async () => {
     assert.equal(
-      executionAsyncId(),
-      0,
+      await promiseHooksActive(),
+      false,
       `promise hooks are active under Node ${process.version}: a watchdog-terminated proof-realm drain ` +
         'would abort this process; run tests on Node >= 24.23 and never enable async_hooks.createHook',
     )
+  })
+
+  it('promiseHooksActive() detects an enabled createHook in a child and stays false hook-free', () => {
+    const src = (hooks: boolean) => `
+      ${hooks ? ENABLE_HOOK : ''}
+      const { promiseHooksActive } = await import(${JSON.stringify(moduleUrl('src/server/verify/coding-prove/prove-realm-microtasks.ts'))})
+      const inImmediate = await new Promise(done => setImmediate(() => promiseHooksActive().then(done)))
+      console.log(JSON.stringify([await promiseHooksActive(), inImmediate]))
+    `
+    for (const hooks of [true, false]) {
+      const run = runChild(src(hooks))
+      assert.equal(run.status, 0, run.stderr)
+      assert.deepEqual(lastJson(run.stdout), [hooks, hooks], `hooks=${hooks}`)
+    }
+  })
+
+  it('A: under promise hooks a watchdog-terminated afterEvaluate drain aborts the process', t => {
+    const run = runChild(rawRealmChild(true, 50))
+    if (run.status === 0) {
+      // Observed on Node 26.14: exit 1 + "async hook stack has become corrupted (actual: N, expected: 1)".
+      t.diagnostic(`crash mechanism did not reproduce on Node ${process.version}: ${run.stdout}`)
+      return
+    }
+    assert.match(run.stderr, CORRUPTED, `status=${run.status} signal=${run.signal}`)
+  })
+
+  it('B: hook-free, 50 watchdog-terminated drains at timeout 1 exit cleanly', () => {
+    const run = runChild(rawRealmChild(false, 50))
+    assert.equal(run.status, 0, run.stderr)
+    assert.doesNotMatch(run.stderr, CORRUPTED)
+    assert.ok(lastJson(run.stdout).timeouts >= 50, run.stdout)
+  })
+
+  it('C: under promise hooks the prove host refuses the round (no realm, no send, no crash)', () => {
+    const run = runChild(proveHostChild(true, 1))
+    assert.equal(run.status, 0, run.stderr)
+    assert.doesNotMatch(run.stderr, CORRUPTED)
+    assert.deepEqual(lastJson(run.stdout), {
+      codes: [HOST_PROMISE_HOOKS_ACTIVE],
+      refused: 1,
+      sends: 0,
+      explore: HOST_PROMISE_HOOKS_ACTIVE,
+    })
+  })
+
+  it('D: hook-free, 50 spin rounds at timeoutMs 5 all end sandbox_timeout', () => {
+    const run = runChild(proveHostChild(false, 50))
+    assert.equal(run.status, 0, run.stderr)
+    assert.deepEqual(lastJson(run.stdout), {
+      codes: ['sandbox_timeout'],
+      refused: 0,
+      sends: 0,
+      explore: 'sandbox_timeout',
+    })
   })
 
   it('every verify.yml setup-node step pins Node >= 24.23', () => {

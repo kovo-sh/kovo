@@ -9,7 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
-import { createSynthLlmServer, type SynthPolicy } from '../../scripts/lib/synth-llm/index.ts'
+import type { SynthPolicy } from '../../scripts/lib/synth-llm/policies.ts'
+import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import type { Option7TurnRequest } from '../../src/server/engine/engine-contracts.ts'
 import { createSynthTurnDriver } from '../helpers/synth-turn-driver.ts'
 import { withEnv } from '../helpers/with-env.ts'

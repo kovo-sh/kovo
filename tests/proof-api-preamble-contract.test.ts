@@ -27,10 +27,11 @@ import { compileProveScript } from '../src/server/verify/coding-prove/prove-expl
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 
 /**
- * ~545 tokens at 4 bytes per token, including the registry-derived menu and the generated types and recipes pointers.
- * The member line is rendered from `SDK_SURFACE_SPEC`, so each new `kovo.*` member (e.g. `storedCompute`) grows it.
+ * ~553 tokens at 4 bytes per token, including the registry-derived menu and the generated types and recipes pointers.
+ * The member line is rendered from `SDK_SURFACE_SPEC`, so each new `kovo.*` member (e.g. `storedCompute`, `settle`,
+ * `oob`) grows it.
  */
-const CORE_BYTE_BUDGET = 2200
+const CORE_BYTE_BUDGET = 2212
 
 describe('proof API preamble contract: a static pointer into the host catalogs', () => {
   test('the core fits the ~500-token budget and carries no hand-written skeleton scripts', () => {

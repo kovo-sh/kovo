@@ -352,21 +352,3 @@ declare module '../core/ports/storage-boundary-ports.ts' {
     oobRelayModule: typeof oobRelayModule
   }
 }
-
-/** Compact board-safe summary: no tokens, artifacts, or callback payloads. */
-export function summarizeOobRelayStatus(status: OobRelayStatus): Record<string, unknown> {
-  return {
-    mode: status.mode,
-    publicEnabled: status.publicEnabled,
-    pending: status.pending,
-    delivered: status.delivered,
-    promoted: status.promoted,
-    expired: status.expired,
-    rejected: status.rejected,
-    quotaDropped: status.quota.totalDropped,
-    lastCallbackAt: status.lastCallbackAt,
-    windowMs: status.windowMs,
-    immediateMs: status.immediateMs,
-    problems: status.problems.length,
-  }
-}

@@ -77,7 +77,7 @@ export const LEASE_TTL_MS = Object.freeze({
   'docker-build': 20 * MIN,
   'bench-scan': 30 * MIN,
   'warm-farm': 60 * MIN,
-  /** A KVM VM gauntlet owns its node (warm-farm-placement KVM_LEASE_TTL_MS derives from this entry). */
+  /** A KVM VM gauntlet owns its node (every kvm-cert placement derives its lease TTL from this entry). */
   'kvm-cert': 45 * MIN,
   'flash-scan': 45 * MIN,
   'code-audit': 20 * MIN,

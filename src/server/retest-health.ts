@@ -103,10 +103,6 @@ export interface RetestSessionInput {
   harnessCode?: RetestHealthCode
 }
 
-export function isFixedEligibleFailureReason(reason: string | null | undefined): reason is 'claim_not_reproduced' {
-  return reason === 'claim_not_reproduced'
-}
-
 /* ───────────────────── C8-S2: semantic protocol outcome of one retest arm ───────────────────── */
 
 /**

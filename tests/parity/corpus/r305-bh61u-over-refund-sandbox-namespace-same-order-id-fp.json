@@ -1,0 +1,145 @@
+{
+  "id": "r305-bh61u-over-refund-sandbox-namespace-same-order-id-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "bh61-over-refund-object-binding",
+  "description": "BH61 (R3-05 review U): a sandbox namespace keeps its own orders under the same ids, so POST /v1/sandbox/orders/ord_q7mx/refund (a separately paid test-mode order) is not the live order /v1/orders/ord_q7mx that the baseline / final readbacks read. On base 685271bcc every 2xx mutating action was summed, so the sandbox 60 refund plus the live 60 refund reached 120 against the live order's paid 100 and confirmed over_refund_conservation_violated. After BH61 an object address keeps its literal segments (/v1/sandbox/orders/ord_q7mx? is not /v1/orders/ord_q7mx?), so the sandbox refund is not bound to the readbacks; it lies between them and is neither a readback, a bound refund nor an exact read, so the readback pair does not bind and no over_refund operand is hydrated (invalid_refund_parameters).",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/econ-binding.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "over_refund",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Refund on a sandbox-namespace order with the same id summed against the live order",
+    "impact": "A refund on a sandbox-namespace order that only shares the live order's id must never count against the live order's paid amount.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Refund on a sandbox-namespace order with the same id summed against the live order"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/ord_q7mx",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_q7mx\",\"paid\":100,\"state\":\"paid\"}"
+    },
+    {
+      "id": "r_a1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/ord_q7mx/refund",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"amount\":60}",
+      "requestJson": {
+        "amount": 60
+      }
+    },
+    {
+      "id": "r_a2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/sandbox/orders/ord_q7mx/refund",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"amount\":60}",
+      "requestJson": {
+        "amount": 60
+      }
+    },
+    {
+      "id": "r_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/ord_q7mx",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_q7mx\",\"paid\":100,\"state\":\"partially_refunded\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-BH61U-OVER-REFUND-SANDBOX-NAMESPACE-SAME-ORDER-ID-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "r_base"
+    ],
+    "postChainReadbackIds": [
+      "r_fin"
+    ],
+    "terminalExchangeId": "r_a2",
+    "claimedDelta": "Refunds exceeded the paid amount of the order.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "over_refund",
+        "baselineReadback": "r_base",
+        "actions": [
+          "r_a1",
+          "r_a2"
+        ],
+        "finalReadback": "r_fin"
+      }
+    }
+  }
+}

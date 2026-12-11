@@ -6,6 +6,7 @@
  *     `missing_negative_control` in the kernel's control-legitimacy stage;
  *   - a `file_boundary` call whose literally tagged arms carry statically known, different HTTP methods: fail-closed
  *     `arm_method_mismatch` in the kernel's arm-shape check;
+ *   - a v8 family with zero registry mode rows, or an explicit `--mode` naming none of its rows (never forwarded);
  * while a complete, controlled `dual_tenant_abac` call and a same-method `file_boundary` call stay `dry_run_ready`
  * (exit 0) and other oracles never gain a settlement gap (0 false gaps).
  */
@@ -95,17 +96,30 @@ describe('--dry-run settlement gaps of kernel v8 families', () => {
     }
   })
 
-  it('never adds a settlement gap to non-v8 oracles or v8 families without a control contract', () => {
+  it('never adds a settlement gap to non-v8 oracles', () => {
     const tags = new Set(['probe'])
     assert.deepEqual(v8DryRunSettlementGaps({ oracle: 'bola', script: '' }, tags), [])
-    assert.deepEqual(
-      v8DryRunSettlementGaps({ oracle: 'parser_cache_differential', script: '' }, tags),
-      [],
-    )
     assert.deepEqual(
       v8DryRunSettlementGaps({ oracle: 'unknown_oracle', mode: 'x', script: '' }, tags),
       [],
     )
+  })
+
+  it('refuses a v8 family with zero mode rows or an unregistered --mode (fail closed)', async () => {
+    const tags = new Set(['cleanControl', 'differentialProbe'])
+    const [zero] = v8DryRunSettlementGaps({ oracle: 'economic_conservation', script: '' }, tags)
+    assert.match(zero ?? '', /economic_conservation registers no mode row/)
+    const unknown = { oracle: 'parser_cache_differential', mode: 'cache_poisoning', script: '' }
+    assert.match(
+      v8DryRunSettlementGaps(unknown, tags)[0] ?? '',
+      /parser_differential \| cache_primed/,
+    )
+    const script = [get('cleanControl'), get('differentialProbe')].join('\n')
+    const bad = await dryRun('parser_cache_differential', script, 'cache_poisoning')
+    assert.equal(bad.out.reasonCode, 'dry_run_contract_gaps')
+    assert.equal(bad.rendered.exitCode, 2)
+    const good = await dryRun('parser_cache_differential', script, 'parser_differential')
+    assert.equal(good.out.reasonCode, 'dry_run_ready', good.out.hint ?? '')
   })
 })
 

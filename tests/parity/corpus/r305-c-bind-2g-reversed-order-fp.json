@@ -31,8 +31,12 @@
     "evaluateClaims": true,
     "composite": false,
     "floorInjectionRecipe": false,
-    "proofReceipt": false,
+    "proofReceipt": true,
     "agentScriptReceipt": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Creates an unapproved pending draft request that remains pending on readback."
   },
   "expected": {
     "confirmed": false

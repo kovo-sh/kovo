@@ -159,7 +159,7 @@ const positive = (flag, raw, int) => {
   return n
 }
 
-/** Validate engines / target / host names shared by recall-canary and tight-loop. */
+/** Validate engines / target / host names for recall-canary. */
 export function normalizeCanaryOpts(o) {
   const engines = Array.isArray(o.engines) ? o.engines : csv(o.engines)
   if (engines.length === 0) throw new CanaryUsageError('--engines needs at least one engine')

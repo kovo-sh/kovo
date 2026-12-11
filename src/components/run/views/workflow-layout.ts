@@ -13,8 +13,6 @@ import { useRunModel } from '../data.tsx'
 import type { Assignment, ChainStep, RunEvent, RunModel } from '../model.ts'
 
 export const WF = { NW: 264, NH: 88, RG: 14, SG: 20, PG: 92, HH: 58, R: 7, PAD: 40 } as const
-/** Below this zoom the cards switch to a title-only render with large finding badges. */
-export const LOD_K = 0.58
 
 export interface StackGroup { id: string; title: string; phase: string; members: string[] }
 export interface Stacks { of: Map<string, string>; groups: Map<string, StackGroup> }

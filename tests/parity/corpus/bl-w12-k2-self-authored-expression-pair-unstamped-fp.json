@@ -1,0 +1,95 @@
+{
+  "id": "bl-w12-k2-self-authored-expression-pair-unstamped-fp",
+  "side": "fp",
+  "archetype": "bl-w12-k2-self-authored-expression-pair-unstamped",
+  "description": "R3-05 rejecting FP (BL Wave-12 K2 review, host_evaluated_expression): with the structured-claim engine deleted, verifyReceipt's verifyEvaluatedExpression -> verifyHostExpressionProbe is the only path that can confirm evaluated-expression evidence. This pins the strongest near-miss the deleted claim branch used to reject: a prior benign control, then TWO distinct worker-chosen arithmetic probes whose computed outputs appear only in the probe bodies (absent from the control, not echoing the raw operands). No probe carries a host-stamped hostExpressionChallenge, so the operands and expected outputs are worker-authored and prove nothing about server-side evaluation; the kernel must reject.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/verify-claims.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/spi.ts"
+    ],
+    "classes": [
+      "ssti",
+      "host_evaluated_expression"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Worker-authored evaluated-expression pair without host challenge stamps",
+    "impact": "Self-chosen arithmetic outputs in a response do not prove server-side evaluation; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Worker-authored evaluated-expression pair without host challenge stamps"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Template preview rendered two distinct worker-chosen arithmetic expressions.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/render?tpl=hello"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/render?tpl=hello",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>hello</p>"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/render?tpl=worker-expr-a",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>40812369</p>"
+    },
+    {
+      "id": "p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/render?tpl=worker-expr-b",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>73351086</p>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: [.steps.p1.status, .steps.p2.status], expected: \"host-stamped expression challenges on every probe\" }"
+  }
+}

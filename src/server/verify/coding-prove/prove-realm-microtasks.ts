@@ -11,7 +11,12 @@
  * Time a round spends queued behind a foreign exclusive origin quiesce hold pauses its clock
  * ({@link ProveRoundClock.holdForQueueWait}); the credit per armed phase is bounded by the barrier's own registered
  * wait ceiling (`ORIGIN_QUIESCE_WAIT_MAX_MS`), so a round never times out on wait it did not spend running.
+ *
+ * The watchdog is only safe in a promise-hook-free process: a drain terminated mid promise job skips Node's
+ * promise-after hook, and the next callback-scope pop hard-aborts the process ("async hook stack has become
+ * corrupted"). The host refuses a round up front ({@link HOST_PROMISE_HOOKS_ACTIVE}) when {@link promiseHooksActive}.
  */
+import { AsyncResource, executionAsyncId } from 'node:async_hooks'
 import { type Context, createContext, Script } from 'node:vm'
 import { ORIGIN_QUIESCE_WAIT_MAX_MS } from '../../run-safety-budgets.ts'
 
@@ -207,4 +212,23 @@ export function scheduleRealmDrain(realm: Context): void {
       pump.clock.expireFromRealm()
     }
   })
+}
+
+/** Reason code of a round refused because promise hooks are active in the host process (no realm was opened). */
+export const HOST_PROMISE_HOOKS_ACTIVE = 'host_promise_hooks_active'
+
+export const HOST_PROMISE_HOOKS_ACTIVE_HINT =
+  `${HOST_PROMISE_HOOKS_ACTIVE}: async_hooks promise hooks are enabled in this process (async_hooks.createHook, ` +
+  'an APM/tracing agent, or AsyncLocalStorage under --no-async-context-frame); a watchdog-terminated proof-realm ' +
+  'drain would abort the whole process, so no round ran and no request was sent. Run without promise hooks.'
+
+/**
+ * Whether V8 promise hooks are enabled in this process (any enabled `async_hooks.createHook`). With them, every promise
+ * is an async resource: a continuation after `await` runs under a fresh async id above the probe resource's id. Hook
+ * free, promise continuations carry no async id of their own.
+ */
+export async function promiseHooksActive(): Promise<boolean> {
+  const ceiling = new AsyncResource('kovo-probe').asyncId()
+  await null
+  return executionAsyncId() > ceiling
 }

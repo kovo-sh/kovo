@@ -22,6 +22,7 @@
  * relayed verbatim (its reason code), so a silent target / missing twin / blind webhook confirms nothing (0 FP).
  */
 import { toReadbackJsonUrl } from '../../boundary/transport/canary-broker-listeners.ts'
+import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { receiptRuleFor } from '../../proof-receipt.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import {
@@ -340,6 +341,35 @@ function blindWebhookDiagnostic(imdsAvailable: boolean): string {
         "fetched body; use carrier: 'json' for JSON-only importers, role:'afterRead' for a later read)."
 }
 
+/**
+ * `oob_no_hit` (0 broker callbacks): the round's live callback bases as host facts — the secret-free origin of each
+ * live mint's substituted URL (the broker's effective callback base; token + path stripped), flagged when host-loopback
+ * (a containerized / remote target cannot route to it) — plus `carrier: 'imds'` only when this broker can mint it.
+ */
+function noHitCallbackBaseDiagnostic(
+  live: readonly ProveOobMint[],
+  imdsAvailable: boolean,
+): string {
+  const origins = [
+    ...new Set(live.flatMap(m => (URL.canParse(m.value) ? [new URL(m.value).origin] : []))),
+  ]
+  const loopback = origins.filter(o => isLoopbackLiteral(new URL(o).hostname))
+  const baseFact =
+    `Live callback base(s) the target was given: ${origins.join(', ') || 'none recorded'}` +
+    (loopback.length > 0
+      ? ` (${loopback.join(', ')} is host-loopback: a containerized or remote target cannot reach it).`
+      : '.')
+  if (!imdsAvailable)
+    return (
+      `${baseFact} This broker has no isolated internal metadata base (${IMDS_BASE_ENV}), so carrier: 'imds' is ` +
+      'unavailable: confirm the target fetches at all (e.g. a readback the target echoes) before re-running.'
+    )
+  return live.some(m => m.carrier === 'imds')
+    ? `${baseFact} The round's carrier: 'imds' canary also drew no callback.`
+    : `${baseFact} This broker has an isolated internal metadata base: re-run the probe with ` +
+        "kovo.mint('oobCanary', { carrier: 'imds' }) (internal metadata sentinel, Tier B)."
+}
+
 /** Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. */
 const requestPlanes = (f: Readonly<HostExchangeFact>): string[] =>
   [f.pathAndQuery, ...Object.values(f.requestHeaders), f.rawRequestBody ?? ''].map(v =>
@@ -529,7 +559,9 @@ export async function attestRoundOobCustody(args: {
               "live canary role:'probe' and re-run."
             : verdict.reasonCode === 'oob_external_blind_webhook_only'
               ? blindWebhookDiagnostic(port.imdsAvailable)
-              : ''
+              : reasonCode === 'oob_no_hit'
+                ? noHitCallbackBaseDiagnostic(live, port.imdsAvailable)
+                : ''
     return {
       kind: 'rejected',
       reasonCode,

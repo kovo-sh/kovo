@@ -788,6 +788,57 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
     assert.equal(closedScan.open.length, 0)
   })
 
+  test('R3-05.9d: range mode fails when the range deletes a corpus case cited by an accepted post-review closure', (t) => {
+    const { repo, git } = initTempGitRepo(t, 'r305-closure-pin-')
+    mkdirSync(join(repo, 'src/server'), { recursive: true })
+    mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
+    writeFileSync(join(repo, PR_KERNEL_FILE), 'export const v = 1\n')
+    git('add', '.')
+    git('commit', '-m', 'init')
+    writeFileSync(join(repo, PR_KERNEL_FILE), 'export const v = 2\n')
+    git('commit', '-am', 'fix(oracle): optimistic kernel merge\n\nAuthor-model: claude-opus-5-5\nPost-review: pending k3-pin-guard')
+    const corpus = (id: string) => join(repo, 'tests/parity/corpus', `${id}.json`)
+    writeFileSync(corpus('k3-cited-fp'), makeBypassCorpusJson('k3-cited-fp', false, 'fp'))
+    writeFileSync(corpus('k3-uncited-fp'), makeBypassCorpusJson('k3-uncited-fp', false, 'fp'))
+    git('add', '.')
+    git('commit', '-m', 'test(parity): close post-review\n\nCloses-post-review: k3-pin-guard\nReviewed-by: claude-opus-5-5 k3-cited-fp')
+    const closerSha = git('rev-parse', 'HEAD')
+    const base = closerSha
+    const onBase = (msg: string, edit: () => void): void => {
+      git('switch', '-q', '--detach', base)
+      edit()
+      git('add', '-A')
+      git('commit', '-m', msg)
+    }
+
+    onBase('test(parity): drop uncited pin', () => rmSync(corpus('k3-uncited-fp')))
+    const uncited = checkKernelReviewRepo({ rootDir: repo, baseRef: base })
+    assert.equal(uncited.ok, true, uncited.violations.join('; '))
+
+    onBase('test(parity): drop cited pin', () => rmSync(corpus('k3-cited-fp')))
+    const cited = checkKernelReviewRepo({ rootDir: repo, baseRef: base })
+    assert.equal(cited.ok, false, 'deleting a cited bypass case must fail on the deleting branch')
+    assert.equal(cited.violations.length, 1, cited.violations.join('; '))
+    for (const needle of ['"k3-cited-fp"', '"k3-pin-guard"', closerSha.slice(0, 12)]) {
+      assert.ok(cited.violations[0]!.includes(needle), needle)
+    }
+    const cli = spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', base], { encoding: 'utf8' })
+    assert.equal(cli.status, 1, cli.stdout)
+    assert.match(cli.stderr, /FAIL[\s\S]*"k3-cited-fp"[\s\S]*"k3-pin-guard"/)
+
+    // Renaming the cited id away is a deletion too.
+    onBase('test(parity): rename cited pin', () => writeFileSync(corpus('k3-cited-fp'), makeBypassCorpusJson('k3-renamed-fp', false, 'fp')))
+    assert.equal(checkKernelReviewRepo({ rootDir: repo, baseRef: base }).ok, false)
+
+    // A new accepted closure for the same review in the deleting range keeps the review closed.
+    onBase('test(parity): re-pin\n\nCloses-post-review: k3-pin-guard\nReviewed-by: claude-opus-5-5 k3-new-fp', () => {
+      rmSync(corpus('k3-cited-fp'))
+      writeFileSync(corpus('k3-new-fp'), makeBypassCorpusJson('k3-new-fp', false, 'fp'))
+    })
+    const reclosed = checkKernelReviewRepo({ rootDir: repo, baseRef: base })
+    assert.equal(reclosed.ok, true, reclosed.violations.join('; '))
+  })
+
   test('R3-05.10: verify-flip-gates.sh fails a default-ON flip verdict closed while a kernel post-review is open', (t) => {
     const { repo, git } = initTempGitRepo(t, 'r305-flip-backstop-')
     // Re-root the runner on a temp checkout that reuses the real scripts/ tree.

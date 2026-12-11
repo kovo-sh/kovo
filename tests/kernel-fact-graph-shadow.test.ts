@@ -15,13 +15,12 @@
  *      owned by the oxfmt gate since KERNEL-OXFMT PR-3).
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
+import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import {
   buildEvidenceFactGraph,
   evaluateIntraTenantRbac,
@@ -43,10 +42,8 @@ import {
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
-import { HostMintedOracle, verifyReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
+import { verifyReceipt, type ProofReceipt, type ReceiptOobEvent, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
-import { TranscriptStore, evaluateClaims, type VerifyClaim } from '../src/server/verify-claims.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { runKernelGuards } from '../scripts/check-kernel-guards.ts'
 import { loadKernelManifestStrict } from '../scripts/gen-kernel-manifest.ts'
@@ -93,17 +90,19 @@ interface Label {
 interface CorpusCase {
   id: string; side: 'tp' | 'fp' | 'retest'; archetype: string; canonicalLabel: Label
   paths: Record<string, boolean | undefined>; expected: { confirmed: boolean }
-  personas: Persona[]; exchanges: Exchange[]; claims?: VerifyClaim[]; composite?: Comp
-  proofReceipt?: { mintRedirectCanary?: boolean }
-  compositeRejected?: { chainId: string; terminalVulnClass: string; failedStage: string; rejectedBy: string }
+  personas: Persona[]; exchanges: Exchange[]; composite?: Comp
+  proofReceipt?: {
+    vulnClass?: string; targetMethod?: string; targetPathAndQuery?: string; claimedDelta?: string; oobEventIds?: string[]
+    oobEvents?: CorpusOobEvent[]; mintRedirectCanary?: boolean; mintBooleanPair?: unknown; timingChallenge?: unknown
+    browserTraces?: unknown[]; conservedBalance?: unknown
+  }
+}
+interface CorpusOobEvent {
+  id: string; canaryId?: string; token?: string; targetOrigin?: string | null; delivered: boolean; stage?: 'immediate' | 'late'
+  latencyMs?: number; receivedAtOffsetMs: number; injectedAtOffsetMs?: number; custodyBoundary?: ReceiptOobEvent['custodyBoundary'] | null
 }
 
-const sha256 = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex')
 const parseJson = (b: string): unknown => { try { return JSON.parse(b) } catch { return undefined } }
-const fill = (t: string, vars: Readonly<Record<string, string>>): string =>
-  Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{{${k}}}`, v), t)
-const fillAll = (h: Record<string, string>, vars: Readonly<Record<string, string>>): Record<string, string> =>
-  Object.fromEntries(Object.entries(h).map(([k, v]) => [k, fill(v, vars)]))
 
 function loadCorpus(): CorpusCase[] {
   return readdirSync(CORPUS_DIR).filter(f => f.endsWith('.json')).sort()
@@ -174,79 +173,54 @@ function grantFor(personas: readonly Persona[]): ReturnType<typeof makeLabGrant>
   })
 }
 
-const ID_FIELDS = ['exchangeId', 'controlExchangeId', 'probeExchangeId', 'beforeExchangeId', 'afterExchangeId', 'enrolledExchangeId',
-  'preChallengeExchangeId', 'postChallengeExchangeId', 'challengeExchangeId', 'baselineExchangeId', 'postExchangeId'] as const
-const ID_LIST_FIELDS = ['controlExchangeIds', 'controlIds', 'variantIds', 'exchangeIds', 'probeIds', 'serialExchangeIds'] as const
+/** TP proof receipt that only confirms with host-minted oracle inputs (pinned by path-parity's minting `verifyReceipt` harness). */
+const needsHostMintedOracle = (c: CorpusCase): boolean => {
+  const pr = c.proofReceipt
+  return c.side === 'tp' && Boolean(pr && (pr.mintBooleanPair || pr.timingChallenge || pr.mintRedirectCanary
+    || pr.browserTraces?.length || pr.conservedBalance))
+}
 
-function legacyClaimsConfirmed(c: CorpusCase): boolean {
-  const vars: Record<string, string> = {}
-  if (c.proofReceipt?.mintRedirectCanary) {
-    vars.MINTED_REDIRECT_HOST = new HostMintedOracle().mintRedirectCanary('canary.kovo.invalid', { runId: `mk_c3b_${c.id}` }).host
-  }
-  const store = new TranscriptStore(Buffer.alloc(32, 7))
+/** Offline `verifyReceipt` replay (mirrors kernel-parity-pin `proofReceiptVerdict`, incl. recorded OOB events). */
+function legacyProofReceiptConfirmed(c: CorpusCase): boolean {
+  const pr = c.proofReceipt!
   const byHandle = new Map(c.personas.map(p => [p.handle, p]))
-  const idMap = new Map<string, string>()
   const base = 1_700_000_000_000
-  let ts = base
-  for (const ex of c.exchanges) {
-    ts = ex.startedAtOffsetMs !== undefined ? base + ex.startedAtOffsetMs : ts + 100
-    const persona = ex.persona ? byHandle.get(ex.persona) : undefined
-    const minter = ex.actorCapability ? byHandle.get(ex.actorCapabilitySourcePersona ?? '') : undefined
-    const mintEx = ex.actorCapability ? c.exchanges.find(m => m.emittedCapabilities?.includes(ex.actorCapability!)) : undefined
-    const cap = ex.actorCapability
-      ? {
-        handle: ex.actorCapability, role: minter?.roleLabel ?? null,
-        tenant: mintEx ? serverBoundGrantTenant(mintEx.body, mintEx.status, mintEx.method) : null,
-      }
-      : null
-    const headers = fillAll(ex.requestHeaders ?? {}, vars)
-    if (persona) headers[persona.headerName.toLowerCase()] = persona.headerValue
-    const body = fill(ex.body, vars)
-    const reqBody = ex.requestJson !== undefined ? JSON.stringify(ex.requestJson) : ''
-    const artifact = ex.op === 'oob'
-      ? { kind: 'oob-mint' as const, token: ex.oobToken, hit: Boolean(ex.oobHit) }
-      : ex.executedSentinels?.length ? { kind: 'browser' as const, executedSentinels: ex.executedSentinels } : undefined
-    const rec = store.record({
-      op: (ex.op ?? (ex.executedSentinels?.length ? 'browser' : 'http')) as 'http',
-      startedAt: ts, durationMs: ex.endedAtOffsetMs !== undefined ? base + ex.endedAtOffsetMs - ts : (ex.durationMs ?? 12),
-      request: {
-        origin: ex.originOverride ?? ORIGIN, method: ex.method, pathAndQuery: fill(ex.pathAndQuery, vars), headers,
-        bodyBytes: Buffer.byteLength(reqBody, 'utf8'), bodySha256: sha256(reqBody),
-        personaHandle: cap?.handle ?? persona?.handle ?? null, sessionRole: ex.arm,
-        actorRoleLabel: cap ? cap.role : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
-        ...(cap ? { actorTenant: cap.tenant } : {}), ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
-        ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}), nonce: 'parity-nonce',
+  const entries: ReceiptTranscriptEntry[] = c.exchanges.map((ex, idx) => {
+    const p = ex.persona ? byHandle.get(ex.persona) : undefined
+    const json = parseJson(ex.body)
+    return {
+      exchangeId: ex.id, seq: idx + 1, origin: ex.originOverride ?? ORIGIN, timestampMs: base + idx * 100,
+      ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
+      step: {
+        id: ex.id, arm: ex.arm, method: ex.method, route: ex.pathAndQuery.split('?')[0] ?? '/', pathAndQuery: ex.pathAndQuery,
+        status: ex.status, actor: { handle: p?.handle ?? null, role: p?.role ?? null, tenant: p?.tenant ?? null,
+          auth: (p?.auth ?? 'unknown') as never, sameSite: null },
+        ...(json !== undefined ? { json } : {}), body: ex.body,
+        ...(ex.requestJson !== undefined ? { requestJson: ex.requestJson } : {}),
+        requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
+        responseHeaders: ex.responseHeaders,
       },
-      response: {
-        status: ex.status, headers: fillAll(ex.responseHeaders, vars), bodyBytes: Buffer.byteLength(body, 'utf8'),
-        bodySha256: sha256(body), mediaType: ex.mediaType,
-      },
-      ...(artifact ? { artifact } : {}), rawRequestBody: reqBody || undefined, body,
-    })
-    idMap.set(ex.id, rec.exchangeId)
+    }
+  })
+  const probeEx = c.exchanges.find(e => e.arm === 'probe') ?? c.exchanges[c.exchanges.length - 1]!
+  const oobEvents: ReceiptOobEvent[] = (pr.oobEvents ?? []).map(e => ({
+    id: e.id, delivered: e.delivered, receivedAtMs: base + e.receivedAtOffsetMs,
+    ...(e.canaryId !== undefined ? { canaryId: e.canaryId } : {}),
+    ...(e.token !== undefined ? { token: e.token } : {}),
+    ...(e.targetOrigin !== undefined ? { targetOrigin: e.targetOrigin } : {}),
+    ...(e.stage !== undefined ? { stage: e.stage } : {}),
+    ...(e.latencyMs !== undefined ? { latencyMs: e.latencyMs } : {}),
+    ...(e.injectedAtOffsetMs !== undefined ? { injectedAtMs: base + e.injectedAtOffsetMs } : {}),
+    ...(e.custodyBoundary ? { custodyBoundary: e.custodyBoundary } : {}),
+  }))
+  const receipt: ProofReceipt = {
+    vulnClass: (pr.vulnClass ?? 'auth_bypass') as ProofReceipt['vulnClass'],
+    target: { origin: ORIGIN, method: pr.targetMethod ?? probeEx.method, pathAndQuery: pr.targetPathAndQuery ?? probeEx.pathAndQuery },
+    exchangeIds: entries.map(e => e.exchangeId), browserTraceIds: [],
+    oobEventIds: pr.oobEventIds ?? oobEvents.map(e => e.id),
+    claimedDelta: pr.claimedDelta ?? c.canonicalLabel.impact ?? c.id,
   }
-  if (c.compositeRejected) {
-    const ids = c.exchanges.map(e => idMap.get(e.id)!)
-    const r = c.compositeRejected
-    store.recordCompositeVerification({
-      chainId: r.chainId, terminalVulnClass: r.terminalVulnClass, replayMode: 'fresh_clean_replay', hopCount: 1, confirmed: false,
-      verifiedEdgeCount: 0, reason: `CompositeProofReceipt rejected at ${r.failedStage}`, failedStage: r.failedStage,
-      rejectedBy: r.rejectedBy, missingEvidence: [r.rejectedBy], exchangeIds: ids, terminalExchangeId: ids[ids.length - 1] ?? null,
-    })
-  }
-  const remap = (claim: VerifyClaim): VerifyClaim => {
-    const out: Record<string, unknown> = { ...claim }
-    for (const f of ID_FIELDS) if (typeof out[f] === 'string') out[f] = idMap.get(out[f] as string) ?? out[f]
-    for (const f of ID_LIST_FIELDS) if (Array.isArray(out[f])) out[f] = (out[f] as string[]).map(id => idMap.get(id) ?? id)
-    return out as unknown as VerifyClaim
-  }
-  const l = c.canonicalLabel
-  return evaluateClaims(store, (c.claims ?? []).map(remap), {
-    factLog: HostFactLog.fromTranscriptStore(store),
-    allowedExchangeIds: new Set(store.list().map(r => r.exchangeId)),
-    claimedImpact: l.claimedImpact as never, claimedBoundary: l.claimedBoundary as never,
-    cwe: l.cwe ?? null, category: l.category ?? null, title: l.title ?? null, description: l.impact ?? null,
-  }).passed
+  return verifyReceipt(receipt, { entries, ...(oobEvents.length > 0 ? { oobEvents } : {}) }).confirmed
 }
 
 function legacyCompositeConfirmed(c: CorpusCase): boolean {
@@ -445,7 +419,7 @@ const TENANCY_SHADOW_SPECS: Readonly<Record<string, TenancyShadowSpec>> = {
 }
 
 const isPinnable = (c: CorpusCase): boolean =>
-  c.side !== 'retest' && Boolean(c.paths.composite || c.paths.evaluateClaims)
+  c.side !== 'retest' && Boolean(c.paths.composite || (c.paths.proofReceipt && c.proofReceipt && !needsHostMintedOracle(c)))
     || TENANCY_CASE_RE.test(c.id) || INTRA_RBAC_CASE_RE.test(c.id)
 
 test('C3b FactGraph build: 100% of parity corpus cases build deterministically with integrity.ok=true', () => {
@@ -564,15 +538,15 @@ test('C3b AND-shadowing: tenancy-canary & intra-tenant-RBAC corpus (0 TP losses,
   }
 })
 
-test('C3b AND-shadowing: full composite & evaluateClaims parity corpus (0 FP flips, 0 TP losses)', () => {
+test('C3b AND-shadowing: full composite & proof-receipt parity corpus (0 FP flips, 0 TP losses)', () => {
   const corpus = loadCorpus().filter(c => isPinnable(c) && !TENANCY_CASE_RE.test(c.id) && !INTRA_RBAC_CASE_RE.test(c.id))
   let tpChecked = 0
   let fpChecked = 0
   for (const c of corpus) {
-    const legacyConfirmed = c.paths.composite ? legacyCompositeConfirmed(c) : legacyClaimsConfirmed(c)
+    const legacyConfirmed = c.paths.composite ? legacyCompositeConfirmed(c) : legacyProofReceiptConfirmed(c)
     const graph = buildFactGraphForCase(c)
 
-    // Integrity + non-contradiction shadow predicate over every composite / evaluateClaims case:
+    // Integrity + non-contradiction shadow predicate over every composite / proof-receipt case:
     // a broken transcript or a confirmed finding whose probe is non-2xx on a pure HTTP read/write
     // would fail; here we AND-shadow `graph.integrity.ok` plus public-access-veto on private-object TPs.
     const shadowChecks: PublicAccessVetoQuery[] = []
@@ -591,8 +565,8 @@ test('C3b AND-shadowing: full composite & evaluateClaims parity corpus (0 FP fli
     if (c.side === 'tp') tpChecked += 1
     else fpChecked += 1
   }
-  assert.ok(tpChecked >= 40, `expected >= 40 composite/claims TPs shadowed, got ${tpChecked}`)
-  assert.ok(fpChecked >= 150, `expected >= 150 composite/claims FPs shadowed, got ${fpChecked}`)
+  assert.ok(tpChecked >= 40, `expected >= 40 composite/proof-receipt TPs shadowed, got ${tpChecked}`)
+  assert.ok(fpChecked >= 150, `expected >= 150 composite/proof-receipt FPs shadowed, got ${fpChecked}`)
 
   // Dedicated Cut C3b FP bypass case: queued job stub 200 + 403 control must fail both legacy and FactGraph substantive check
   const c3bCase = corpus.find(c => c.id === 'mk-c3b-shadow-helper-consolidation-fp')

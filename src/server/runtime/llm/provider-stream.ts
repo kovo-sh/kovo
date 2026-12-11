@@ -5,7 +5,7 @@
  */
 import type { ProviderSettings } from '../../../domain.ts'
 import { redactSecrets } from '../../boundary/egress/sanitizer.ts'
-import type { NamedSecret } from '../../redact.ts'
+import { isSensitiveCredentialKey, type NamedSecret } from '../../redact.ts'
 import {
   CONTENT_BLOCK_TYPES,
   STRUCTURED_ITEM_TYPES,
@@ -85,7 +85,6 @@ export interface StreamSanitizeOptions {
   onFrame?: (data: Record<string, unknown> | '[DONE]') => void
 }
 
-const credentialField = /^(?:authorization|proxy-authorization|cookie|set-cookie|password|api[_-]?key|token|session[_-]?(?:id|key)|client[_-]?secret|service[_-]?role[_-]?key)$/i
 const terminalEvents = new Set(['response.completed', 'response.incomplete', 'response.failed', 'message_stop', 'error'])
 
 /**
@@ -229,7 +228,7 @@ export function sanitizeProviderValue(
     }
 
     // Non-tool-call credential headers/fields on recorded payloads.
-    if (credentialField.test(name)) {
+    if (isSensitiveCredentialKey(name)) {
       if (item !== replacement) patches.set(name, replacement)
       continue
     }

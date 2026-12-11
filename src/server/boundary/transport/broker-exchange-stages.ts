@@ -5,7 +5,6 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
-import { createHash } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import {
@@ -23,6 +22,12 @@ import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { type GlobalKillSwitch, KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { ExchangeCtx } from './spi.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
+import {
+  emitBinaryCustodyEvents,
+  headersExceedCeiling,
+  projectResponseBodyCustody,
+} from './broker-response-custody.ts'
+import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { computeCredentialFingerprint } from './origin-budget-breaker.ts'
 import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { observed, parseSetCookies, preferredPinnedAddress } from './broker-helpers.ts'
@@ -42,7 +47,6 @@ import {
   BrokerDenied,
   type BrokerExchangeResult,
   type BrokerHttpRequest,
-  type BrokerRequestBodyProjection,
   collectExchangeSecretMatches,
   computeWireCredentialFingerprint,
   defaultMaxBodyBytes,
@@ -66,34 +70,18 @@ import {
 } from '../../core/http/csrf-extract.ts'
 import { BrokerWsBase } from './broker-ws.ts'
 import { sessionDestructiveLogoutDenial } from './session-destructive-path.ts'
+import {
+  mintedSessionEndCustody,
+  SHARED_SESSION_END_CUSTODY,
+  type SessionEndCustody,
+} from './session-end-carriers.ts'
+import { getPrincipalCustodyStore } from '../custody/principal.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 
 export { SOFT200_RPC_REAUTH_CHECKED_EVENT } from './persona-auth-custody.ts'
+export { projectRequestBody }
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
-
-/**
- * Redacted request-body projection: scrub registered/persona secrets (and secret-shaped values) from the whole body
- * first, then clip to the exchange's existing body ceiling so a secret straddling the cut can never leak a prefix.
- * An absent or empty body projects to `null`.
- */
-export function projectRequestBody(
-  body: string | Buffer | null,
-  secrets: readonly NamedSecret[],
-  maxBytes: number,
-): BrokerRequestBodyProjection | null {
-  if (body === null || body.length === 0) return null
-  const wireBytes = typeof body === 'string' ? Buffer.byteLength(body) : body.byteLength
-  const scrubbed = Buffer.from(
-    redact(typeof body === 'string' ? body : body.toString('utf8'), secrets),
-  )
-  const truncated = scrubbed.byteLength > maxBytes
-  return {
-    text: (truncated ? scrubbed.subarray(0, maxBytes) : scrubbed).toString('utf8'),
-    wireBytes,
-    truncated,
-  }
-}
 
 /**
  * Mutable state of one brokered H1/H2 exchange, written stage by stage (`session-binding` binds
@@ -421,6 +409,31 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
   }
 
   /**
+   * The session the hop EFFECTIVELY rides for the session-end shield: shared (incl. a failed isolated mint that fell
+   * back to the shared headers), else the minted isolated session against every other host-custody value of the run.
+   */
+  protected sessionEndCustody(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+  ): SessionEndCustody {
+    const sessionHeaders = s.effectivePersona.personaHeaders
+    if (s.effectivePersona.isolatedKey === null || !s.personaHandle || !sessionHeaders)
+      return SHARED_SESSION_END_CUSTODY
+    const runKey = this.resolveScopeRunKey(req, grant)
+    return mintedSessionEndCustody({
+      personaHandle: s.personaHandle,
+      sessionHeaders,
+      hostCustody: [
+        ...s.secrets,
+        ...this.getRegisteredSecrets(runKey),
+        ...(getPrincipalCustodyStore(runKey)?.scrubDescriptors() ?? []),
+        ...s.extraSecrets,
+      ],
+    })
+  }
+
+  /**
    * Route-scope, target-class and run telemetry for the hop, then the admission-bounded slot lease
    * (`ctx.hop.release`). The wire deadline restarts after admission. Returns the pinned address.
    */
@@ -431,6 +444,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     grant: Grant,
     lease: {
       method: BrokerHttpRequest['method']
+      /** The hop's own caller body (before host CSRF binding; a 301-303 rewrite to GET drops it). */
+      body: string | Buffer | undefined
       signal: AbortSignal
       /** The caller's `executePreparedHttp` concurrency option (H2 never bypasses). */
       slot: Pick<Parameters<RequestBroker['executePreparedHttp']>[4], 'bypassConcurrency'>
@@ -453,17 +468,32 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     const template = routeCircuitKey(s.url.origin, s.hopRouteTemplate)
     const brick = this.authCustody.selfBrickDenial(brickKey, lease.method, template)
     if (brick) this.denyExchangeHop(s, req, grant, lease.method, brick)
+    // Own-principal mutation on the shared session (another principal / isolated session stays admitted).
+    const selfIds = this.authCustody.selfPrincipals
+    const ownCred =
+      brickKey && s.personaHandle && !req.authMutation
+        ? selfIds.ownPrincipalMutationDenial(
+            scopeRunKey,
+            s.personaHandle,
+            lease.method,
+            s.url.pathname,
+          )
+        : null
+    if (ownCred) this.denyExchangeHop(s, req, grant, lease.method, ownCred)
     // Effective-isolation re-check: admission saw only the DECLARED isolated session; a failed isolated mint rides the
-    // shared persona headers, so its session end is denied here (same shared predicate, post-resolution truth).
+    // shared persona headers, so its session end is denied here; a minted one proves every carrier against custody.
     const ended = sessionDestructiveLogoutDenial(
       {
         method: lease.method,
         personaHandle: s.includePersona ? s.personaHandle : null,
         authMutation: req.authMutation,
         allowSessionDestructive: req.allowSessionDestructive,
-        isolatedPersonaSession: s.effectivePersona.isolatedKey !== null,
+        headers: s.cleanHeaders,
+        body: lease.body,
+        multipartParts: req.multipartParts,
       },
-      s.url.pathname,
+      `${s.url.pathname}${s.url.search}`,
+      this.sessionEndCustody(s, req, grant),
     )
     if (ended) this.denyExchangeHop(s, req, grant, lease.method, ended.reason)
     const quiesce = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
@@ -653,9 +683,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     },
   ): BrokerExchangeResult {
     const { response, rawBody, url, personaHandle, outboundHeaders, obs } = s
+    const runKey = this.resolveScopeRunKey(req, grant)
     const effectiveSecrets: NamedSecret[] = [
       ...s.secrets,
-      ...this.getRegisteredSecrets(this.resolveScopeRunKey(req, grant)),
+      ...this.getRegisteredSecrets(runKey),
       ...s.extraSecrets,
     ]
     const rawResponseHeaders = normalizeHeaders(response.headers)
@@ -684,7 +715,20 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       effectiveSecrets,
     )
     const safeBody = redact(rawBody, effectiveSecrets)
-    const bodySha256 = createHash('sha256').update(safeBody).digest('hex')
+    const bodyBytes = response.bodyBytes ?? Buffer.byteLength(rawBody)
+    const custody = projectResponseBodyCustody(response.rawBytes, {
+      rawBody,
+      safeBody,
+      effectiveSecrets,
+    })
+    const store = this.options.storage ?? grant.storage
+    emitBinaryCustodyEvents(store, runKey, custody, bodyBytes)
+    const wire = attestWireCustody(store, runKey, {
+      outboundHeaders,
+      attestedHeaderNames: s.wireCredentialProvenance.vaultHeaderNames,
+      rawResponseHeaders: response.headers,
+      rawBody,
+    })
     const scrubbedReqHeaders = redactHeaders(normalizeHeaders(outboundHeaders), effectiveSecrets)
     if (hops.injectedCsrfHeaderName && hops.injectedCsrfHeaderName in scrubbedReqHeaders) {
       scrubbedReqHeaders[hops.injectedCsrfHeaderName] = '[redacted]'
@@ -705,9 +749,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       setCookies: parseSetCookies(response.headers),
       bodyPreview: safeBody.slice(0, bodyPreviewLimit),
       body: safeBody,
-      bodySha256,
-      bodyBytes: response.bodyBytes ?? Buffer.byteLength(rawBody),
+      bodySha256: custody.bodySha256,
+      bodyBytes,
       bodyTruncated: Boolean(response.bodyTruncated),
+      ...(custody.outcome === 'preserved'
+        ? { rawResponseBodyBase64: custody.rawResponseBodyBase64 }
+        : {}),
+      ...(response.locationCount !== undefined ? { locationCount: response.locationCount } : {}),
+      headerTruncated: response.headerTruncated === true || headersExceedCeiling(response.headers),
       reqBody: projectRequestBody(
         s.wireRequestBody,
         effectiveSecrets,
@@ -730,6 +779,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       observation: obs,
       ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
       ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
+      ...wire,
     }
   }
 

@@ -2,6 +2,7 @@
  * TerminalOracleRegistry — Unified host-custody verification boundary over `HostFactLog`.
  * Dispatches single-hop ProofReceipts, 6 v8 multi-hop families, CompositeProofReceipt DAGs, and modern-SaaS oracles.
  */
+import { createHash } from 'node:crypto'
 import {
   compositeProofReceiptSchema,
   registerDefaultCompositeOracleEvaluator,
@@ -79,8 +80,8 @@ import { isHttp2xx } from './kernel/fact-graph/predicates.ts'
 import {
   computeHostExchangeContentDigest,
   evaluateScaCorroboratedCve,
+  extractContentTypeMime,
   isHostVerifiedExchangeWitness,
-  type HostVerifiedExchangeWitness,
   type ModernSaasOracleVerdict,
   type ScaCorroboratedCveInput,
 } from './kernel/oracles/sca-corroborated-cve.ts'
@@ -1301,72 +1302,87 @@ export class TerminalOracleRegistry {
   }
 }
 
-interface ModernSaasExchangeBinding {
-  readonly role: string
-  readonly witness: HostVerifiedExchangeWitness | unknown
-  readonly origin?: string
-  readonly method?: string
-  readonly path?: string
-  readonly status?: number | null
-  readonly actor?: string
+type CustodyFact = NonNullable<ReturnType<HostFactLog['getExchange']>>
+type CustodyAgree = (claimed: unknown, custody: unknown) => boolean
+/** Oracle input field -> [projection from the recorded HostFactLog exchange, agreement with a pointer-supplied copy]. */
+type CustodyFields = Readonly<Record<string, readonly [(f: CustodyFact) => unknown, CustodyAgree?]>>
+
+const canonJson = (v: unknown): string | undefined =>
+  JSON.stringify(v, (_k, x: unknown) =>
+    isRecord(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x,
+  )
+const canonHeaders = (h: unknown): string =>
+  JSON.stringify(
+    isRecord(h)
+      ? Object.entries(h)
+          .map(([k, v]) => [k.toLowerCase(), String(v)])
+          .sort()
+      : [],
+  )
+const sameCase =
+  (upper = false): CustodyAgree =>
+  (p, c) =>
+    typeof p === 'string' && typeof c === 'string' && normCase(p, upper) === normCase(c, upper)
+const sha256Of = (s: string | null): string =>
+  createHash('sha256')
+    .update(s ?? '', 'utf8')
+    .digest('hex')
+function responseJsonOf(f: CustodyFact): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(f.rawResponseBody ?? '')
+    return isRecord(v) ? v : null
+  } catch {
+    return null // unparseable recorded body: no custody JSON, so any pointer responseJson fails closed
+  }
 }
 
-function collectModernSaasExchangeBindings(
-  pointerRef: Extract<TerminalOraclePointerRef, { kind: 'modern_saas' }>,
-): ModernSaasExchangeBinding[] {
-  const out: ModernSaasExchangeBinding[] = []
-  const push = (
-    role: string,
-    ex:
-      | {
-          hostWitness?: unknown
-          origin?: string
-          method?: string
-          status?: number | null
-          actor?: string
-        }
-      | null
-      | undefined,
-    path?: string,
-  ): void => {
-    if (ex)
-      out.push({
-        role,
-        witness: ex.hostWitness,
-        origin: ex.origin,
-        method: ex.method,
-        path,
-        status: ex.status,
-        actor: ex.actor,
-      })
-  }
-  if (pointerRef.oracle === 'sca_corroborated_cve') {
-    push('exchange', pointerRef.input?.exchange, pointerRef.input?.exchange?.livePath)
-    push(
-      'negativeControl',
-      pointerRef.input?.negativeControl,
-      pointerRef.input?.negativeControl?.livePath,
-    )
-    return out
-  }
-  if (pointerRef.oracle === 'signed_url_upload_policy') {
-    push(
-      'exchange',
-      pointerRef.input?.exchange,
-      pointerRef.input?.exchange?.pathAndQuery ?? undefined,
-    )
-    return out
-  }
-  if (Array.isArray(pointerRef.input?.baseline))
-    pointerRef.input.baseline.forEach((ex, i) => push(`baseline[${i}]`, ex, ex?.path))
-  for (const [role, ex] of [
-    ['spoofed', pointerRef.input?.spoofed],
-    ['spoofedFollowUp', pointerRef.input?.spoofedFollowUp],
-    ['postSpoofControl', pointerRef.input?.postSpoofControl],
-  ] as const)
-    push(role, ex, ex?.path)
-  return out
+const HEADERS: CustodyFields = {
+  requestHeaders: [f => f.requestHeaders, (p, c) => canonHeaders(p) === canonHeaders(c)],
+  responseHeaders: [f => f.responseHeaders, (p, c) => canonHeaders(p) === canonHeaders(c)],
 }
+const TARGET: CustodyFields = {
+  origin: [f => f.origin, sameCase()],
+  method: [f => f.method, sameCase(true)],
+  status: [f => f.status],
+}
+const CONTENT_TYPE: CustodyFields = {
+  contentType: [
+    f => extractContentTypeMime(null, f.responseHeaders),
+    (p, c) => extractContentTypeMime(p, null) === c,
+  ],
+}
+const ACTOR = [(f: CustodyFact) => f.actor ?? 'anon', sameCase()] as const
+const MODERN_SAAS_CUSTODY = {
+  xff_ratelimit_bypass: {
+    ...TARGET,
+    ...HEADERS,
+    path: [f => f.pathAndQuery],
+    ts: [f => f.timestampMs],
+    actor: ACTOR,
+    requestBodyHash: [f => sha256Of(f.rawRequestBody), sameCase()],
+  },
+  sca_corroborated_cve: {
+    ...TARGET,
+    ...CONTENT_TYPE,
+    responseHeaders: HEADERS.responseHeaders!,
+    livePath: [f => f.pathAndQuery],
+    bodyHash: [f => sha256Of(f.rawResponseBody), sameCase()],
+    responseBody: [f => f.rawResponseBody ?? ''],
+  },
+  signed_url_upload_policy: {
+    ...HEADERS,
+    ...CONTENT_TYPE,
+    status: TARGET.status!,
+    persona: ACTOR,
+    pathAndQuery: [f => f.pathAndQuery],
+    requestBody: [f => f.rawRequestBody ?? ''],
+    responseJson: [responseJsonOf],
+    wireCredentialProvenance: [
+      f => f.wireCredentialProvenance ?? null,
+      (p, c) => isRecord(p) && isRecord(c) && p.authenticated === c.authenticated,
+    ],
+  },
+} as const satisfies Record<string, CustodyFields>
 
 function evaluateModernSaasPointerRef(
   factLog: HostFactLog,
@@ -1380,12 +1396,13 @@ function evaluateModernSaasPointerRef(
     modernSaasVerdict: verdict,
     evidence: { ...verdict.evidence },
   })
+  const custody: { failure: TerminalOracleResult | null } = { failure: null }
   const rejectCustody = (
     rejectedBy: string,
     reason: string,
     evidence: Record<string, unknown>,
-  ): TerminalOracleResult =>
-    toResult(
+  ): null => {
+    custody.failure ??= toResult(
       Object.freeze({
         confirmed: false,
         oracleId: pointerRef.oracle,
@@ -1395,50 +1412,81 @@ function evaluateModernSaasPointerRef(
         evidence: Object.freeze({ ...evidence }),
       }),
     )
-
-  for (const b of collectModernSaasExchangeBindings(pointerRef)) {
-    if (!isHostVerifiedExchangeWitness(b.witness)) continue
-    const id = b.witness.signedExchangeId,
+    return null
+  }
+  // Every cited exchange is rebuilt from its digest-verified HostFactLog fact: a pointer copy that disagrees with
+  // custody (or names a field custody never recorded) fails closed, and omitted fields are filled from custody.
+  const bind = <T>(role: string, ex: T): T => {
+    if (!isRecord(ex) || !isHostVerifiedExchangeWitness(ex.hostWitness)) return ex
+    const id = ex.hostWitness.signedExchangeId,
       fact = factLog.getExchange(id)
-    if (!fact) {
-      return rejectCustody(
-        'host_fact_log_missing_exchange',
-        `HostFactLog custody check failed: cited exchange "${id}" (${b.role}) not present in HostFactLog.`,
-        { role: b.role, missingExchangeId: id },
+    if (!fact)
+      return (
+        rejectCustody(
+          'host_fact_log_missing_exchange',
+          `HostFactLog custody check failed: cited exchange "${id}" (${role}) not present in HostFactLog.`,
+          { role, missingExchangeId: id },
+        ) ?? ex
       )
-    }
     if (
-      !b.witness.contentDigest ||
-      b.witness.contentDigest.toLowerCase() !== computeHostExchangeContentDigest(fact)
-    ) {
-      return rejectCustody(
-        'host_fact_log_digest_mismatch',
-        `HostFactLog contentDigest mismatch for exchange "${id}" (${b.role}); witness does not match recorded host exchange.`,
-        { role: b.role, exchangeId: id },
+      !ex.hostWitness.contentDigest ||
+      ex.hostWitness.contentDigest.toLowerCase() !== computeHostExchangeContentDigest(fact)
+    )
+      return (
+        rejectCustody(
+          'host_fact_log_digest_mismatch',
+          `HostFactLog contentDigest mismatch for exchange "${id}" (${role}); witness does not match recorded host exchange.`,
+          { role, exchangeId: id },
+        ) ?? ex
       )
-    }
-    const mismatch =
-      (typeof b.origin === 'string' && normCase(fact.origin) !== normCase(b.origin)) ||
-      (typeof b.method === 'string' && normCase(fact.method, true) !== normCase(b.method, true)) ||
-      (b.status !== undefined && fact.status !== b.status) ||
-      (typeof b.path === 'string' && fact.pathAndQuery.split('?')[0] !== b.path.split('?')[0]) ||
-      (typeof b.actor === 'string' && normCase(fact.actor ?? 'anon') !== normCase(b.actor))
-    if (mismatch) {
-      return rejectCustody(
-        'host_fact_log_field_mismatch',
-        `HostFactLog field binding mismatch for exchange "${id}" (${b.role}).`,
-        { role: b.role, exchangeId: id },
+    const bound: Record<string, unknown> = { ...ex }
+    for (const [field, [read, agree]] of Object.entries<
+      readonly [(f: CustodyFact) => unknown, CustodyAgree?]
+    >(MODERN_SAAS_CUSTODY[pointerRef.oracle])) {
+      const value = read(fact),
+        claimed = ex[field]
+      if (
+        claimed != null &&
+        !(agree ? agree(claimed, value) : canonJson(claimed) === canonJson(value))
       )
+        return (
+          rejectCustody(
+            'host_fact_log_field_mismatch',
+            `HostFactLog field binding mismatch for exchange "${id}" (${role}.${field}).`,
+            { role, exchangeId: id, field },
+          ) ?? ex
+        )
+      bound[field] = value
     }
+    return bound as T
   }
 
   switch (pointerRef.oracle) {
-    case 'sca_corroborated_cve':
-      return toResult(evaluateScaCorroboratedCve(pointerRef.input))
-    case 'signed_url_upload_policy':
-      return toResult(evaluateSignedUrlUploadPolicy(pointerRef.input))
-    case 'xff_ratelimit_bypass':
-      return toResult(evaluateXffRateLimitBypass(pointerRef.input))
+    case 'sca_corroborated_cve': {
+      const input = {
+        ...pointerRef.input,
+        exchange: bind('exchange', pointerRef.input?.exchange),
+        negativeControl: bind('negativeControl', pointerRef.input?.negativeControl),
+      }
+      return custody.failure ?? toResult(evaluateScaCorroboratedCve(input))
+    }
+    case 'signed_url_upload_policy': {
+      const input = { ...pointerRef.input, exchange: bind('exchange', pointerRef.input?.exchange) }
+      return custody.failure ?? toResult(evaluateSignedUrlUploadPolicy(input))
+    }
+    case 'xff_ratelimit_bypass': {
+      const xff = pointerRef.input
+      const input = {
+        ...xff,
+        baseline: Array.isArray(xff?.baseline)
+          ? xff.baseline.map((ex, i) => bind(`baseline[${i}]`, ex))
+          : xff?.baseline,
+        spoofed: bind('spoofed', xff?.spoofed),
+        spoofedFollowUp: bind('spoofedFollowUp', xff?.spoofedFollowUp),
+        postSpoofControl: bind('postSpoofControl', xff?.postSpoofControl),
+      }
+      return custody.failure ?? toResult(evaluateXffRateLimitBypass(input))
+    }
     default: {
       const badOracle = String((pointerRef as { oracle?: unknown }).oracle)
       throw new UnregisteredTerminalOracleError(

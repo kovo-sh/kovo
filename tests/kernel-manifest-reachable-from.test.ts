@@ -31,9 +31,9 @@ const FIXTURE: Readonly<Record<string, string>> = {
     '}',
     '',
   ].join('\n'),
-  'src/server/verify-claims.ts': [
+  'src/server/composite-receipt.ts': [
     "import { sharedHelper } from './shared-helper.ts'",
-    'export function evaluateClaims(v: string): boolean {',
+    'export function verifyCompositeReceipt(v: string): boolean {',
     '  return sharedHelper(v)',
     '}',
     '',
@@ -59,8 +59,8 @@ test('gen-kernel-manifest CLI attributes a shared helper chain to every reaching
     assert.deepEqual(manifest.files, Object.keys(FIXTURE).sort())
     const reachable = new Map(manifest.entries.map(e => [e.file, e.reachableFrom]))
     const bothRoots = [
+      'src/server/composite-receipt.ts::verifyCompositeReceipt',
       'src/server/proof-receipt.ts::verifyReceipt',
-      'src/server/verify-claims.ts::evaluateClaims',
     ]
     assert.deepEqual(reachable.get('src/server/shared-helper.ts'), bothRoots)
     assert.deepEqual(

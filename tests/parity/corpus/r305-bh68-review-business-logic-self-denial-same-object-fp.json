@@ -29,7 +29,12 @@
     "floorReceipt": false,
     "evaluateClaims": true,
     "composite": false,
-    "floorInjectionRecipe": false
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A member confirms an order a same-role peer was refused."
   },
   "expected": {
     "confirmed": false
@@ -89,7 +94,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"ok\":true}",
+      "body": "{\"id\":\"o1\",\"memo\":\"confirm-ref-77aa\"}",
       "requestJson": {
         "memo": "confirm-ref-77aa"
       }

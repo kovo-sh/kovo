@@ -184,13 +184,13 @@ test('disableAutoReauth makes zero re-auth calls on 401 and 200 GraphQL UNAUTHEN
   }
 })
 
-test('composed broker threads the caller signal into PersonaAuthManager.requestReauth', async () => {
+test('composed broker threads the caller signal into PersonaAuthManager.requestReauthOutcome', async () => {
   const requested: unknown[][] = []
   const personaAuth = {
     sessions: { has: () => true },
-    requestReauth: async (...args: unknown[]) => {
+    requestReauthOutcome: async (...args: unknown[]) => {
       requested.push(args)
-      return true
+      return { kind: 'refreshed' }
     },
   } as unknown as PersonaAuthManager
   let captured: BrokerReauthHandler | undefined
@@ -215,6 +215,8 @@ test('composed broker threads the caller signal into PersonaAuthManager.requestR
   )
   assert.ok(captured, 'owned broker is wired to persona re-auth')
   const signal = new AbortController().signal
-  assert.equal(await captured('member_a', 'run-1', APP_ORIGIN, { signal }), true)
+  assert.deepEqual(await captured('member_a', 'run-1', APP_ORIGIN, { signal }), {
+    kind: 'refreshed',
+  })
   assert.deepEqual(requested, [['member_a', undefined, 'run-1', signal]])
 })

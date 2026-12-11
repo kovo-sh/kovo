@@ -34,6 +34,7 @@ import {
   rotationAttested,
   serialize,
 } from './identity-binding.ts'
+import { extractWireLeafSet } from '../wire-leaves.ts'
 
 export interface AuthStateMachineClaim {
   readonly attackerPrincipal: string
@@ -144,13 +145,107 @@ function requestSig(ex: FactExchange, param: string, skip: ReadonlySet<string>):
 const carriesParam = (ex: FactExchange, param: string): boolean =>
   requestSig(ex, param, NO_SKIP) !== requestSig(ex, '\u0000', NO_SKIP) ||
   hasReflectionInRequest(ex, param)
-/** T's view off the credential / volatile header plane: a session or CSRF token is never the flawed parameter. */
-const offCredPlane = (ex: FactExchange): FactExchange => ({
+/** Main's credential-plane view: credential / volatile headers (and `gone` header values) stripped, everything else raw. */
+const credHdrsOff = (
+  ex: FactExchange,
+  gone: (v: unknown) => boolean = () => false,
+): FactExchange => ({
   ...ex,
   requestHeaders: Object.fromEntries(
-    Object.entries(ex.requestHeaders).filter(([k]) => !CRED_SET.has(k) && !VOLATILE_HDRS.has(k)),
+    Object.entries(ex.requestHeaders).filter(
+      ([k, x]) => !CRED_SET.has(k) && !VOLATILE_HDRS.has(k) && !gone(x),
+    ),
   ),
 })
+/** T's view off the credential plane: credential / volatile headers and every request field whose value is `held` (an
+ * attacker-held secret: issued CSRF token / nonce, own session, login password) are never the flawed parameter (BH65). A
+ * nested container holding such a value (a token envelope) or left empty is dropped with its key; content past the walk
+ * depth counts as absent (fail closed). */
+function offCredPlane(
+  ex: FactExchange,
+  held: (v: string, asKey: boolean) => boolean,
+): FactExchange {
+  const gone = (v: unknown): boolean =>
+    (typeof v === 'string' || typeof v === 'number') && held(String(v), false)
+  const drop = ([k, x]: readonly [string, unknown], keyed = true): boolean =>
+    gone(x) || (keyed && held(k, true))
+  const strip = (v: unknown, depth: number): unknown => {
+    if (depth > 6) return null
+    const keyed = isRec(v)
+    const kids = Array.isArray(v) || keyed ? Object.entries(v) : null
+    if (!kids) return v
+    if (depth > 0 && kids.some(e => drop(e, keyed))) return undefined
+    const kept = kids
+      .filter(e => !drop(e, keyed))
+      .map(([k, x]) => [k, strip(x, depth + 1)] as const)
+      .filter(([, x]) => x !== undefined)
+    if (kids.length > 0 && kept.length === 0) return undefined
+    return keyed ? Object.fromEntries(kept) : kept.map(([, x]) => x)
+  }
+  // Raw `&` segments are kept byte-for-byte: re-encoding (space -> `+`, JSON re-serialization) must never mint a needle
+  // the raw request lacks (R3-05: byte-identical arms confirmed via a whitespace-free re-serialized body).
+  const form = (q: string): string =>
+    q
+      .split('&')
+      .filter(seg => [...new URLSearchParams(seg)].every(e => !drop(e)))
+      .join('&')
+  const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
+    qi = q.indexOf('?')
+  const fq = qi < 0 ? q : `${q.slice(0, qi)}?${form(q.slice(qi + 1))}`
+  const json =
+    ex.requestJson === undefined
+      ? undefined
+      : gone(ex.requestJson)
+        ? null
+        : (strip(ex.requestJson, 0) ?? null)
+  const jsonBody = serialize(json) === serialize(ex.requestJson) ? ex.requestBody : serialize(json)
+  return {
+    ...credHdrsOff(ex, gone),
+    pathAndQuery: fq === q ? ex.pathAndQuery : fq,
+    requestJson: json,
+    requestBody: json !== undefined ? jsonBody : ex.requestBody && form(ex.requestBody),
+  }
+}
+const reqText = (ex: FactExchange): string =>
+  `${ex.pathAndQuery}\n${serialize(ex.requestHeaders)}\n${reqBody(ex)}`
+/** Exact decoded request body (shared wire-leaf decoder: JSON / form / multipart / XML ...) and query field values plus an
+ * RFC 7617 Basic password; `truncated` when the decoder hit a ceiling (callers fail closed on raw containment). */
+function fieldValues(ex: FactExchange): { vals: Set<string>; truncated: boolean } {
+  const wire = extractWireLeafSet({
+    body: ex.requestBody,
+    json: ex.requestJson,
+    headers: ex.requestHeaders,
+  })
+  const vals = new Set(
+    wire.leaves.filter(l => l.format !== 'hdr' && l.format !== 'cookie').map(l => l.value.trim()),
+  )
+  const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
+    qi = q.indexOf('?')
+  if (qi >= 0) for (const [, x] of new URLSearchParams(q.slice(qi + 1))) vals.add(x.trim())
+  const basic = /^\s*basic\s+([a-z0-9+/]+={0,2})\s*$/i.exec(
+    ex.requestHeaders.authorization ?? '',
+  )?.[1]
+  if (basic && basic.length % 4 === 0) {
+    const bin = atob(basic) // RFC 7617: UTF-8 octets; keep the Latin-1 reading too
+    for (const cred of [
+      bin,
+      new TextDecoder().decode(Uint8Array.from(bin, ch => ch.charCodeAt(0))),
+    ])
+      vals.add(cred.replace(/^[^:]*:/, ''))
+  }
+  return { vals, truncated: wire.truncated }
+}
+/** `c` occurs in `s` as a whole token (no adjacent word / `-` character). */
+function bounded(s: string, c: string): boolean {
+  const sep = /[^\w-]/g
+  for (let i = s.indexOf(c); i >= 0; i = s.indexOf(c, sep.lastIndex)) {
+    if (!/[\w-]/.test(s[i - 1] ?? ' ') && !/[\w-]/.test(s[i + c.length] ?? ' ')) return true
+    // A later bounded occurrence j needs a separator at j - 1 >= i: resume after the next one (linear scan).
+    sep.lastIndex = i
+    if (!sep.exec(s)) return false
+  }
+  return false
+}
 
 function verdict(
   ok: boolean,
@@ -248,7 +343,79 @@ export function evaluateAuthStateMachineOracle(
   if (t.hasTypedDenialError || (isHttp2xx(t.status) && t.semanticOutcome !== 'ok')) {
     return reject('transition_not_successful', 'transition carries a denial or soft-200 error', ctx)
   }
-  if (!carriesParam(offCredPlane(t), param))
+  // Attacker-held (raw or percent-encoded), memoized over per-exchange facts computed once: (a) contains a strong attacker
+  // credential atom; (b) issued whole (>= STRONG_ATOM_LEN; a field name also needs token shape) by an earlier attacker
+  // response whose request did not carry it; (c) (>= 8 chars) an exact decoded field, or token-bounded inside one, of an
+  // earlier attacker exchange that minted a strong attacker credential atom it was not sent (login, also before a refresh)
+  // or that issued a value a later minting exchange carried (one MFA-challenge hop).
+  const atoms = graph.exchanges
+    .filter(x => x.canonicalActor === attacker)
+    .flatMap(credAtoms)
+    .filter(a => a.length >= STRONG_ATOM_LEN)
+  // Token sets ([\w-]+ runs, built once per exchange) answer word-only values in O(1); other values pre-check their runs.
+  const toks = (x: string): Set<string> => new Set(x.match(/[\w-]+/g) ?? [])
+  const prior = graph.exchanges
+    .filter(y => y.canonicalActor === attacker && y.seq < t.seq)
+    .map(y => {
+      const sent = reqText(y),
+        res = responseText(y)
+      const f = fieldValues(y),
+        valText = [...f.vals].join('\n')
+      return {
+        seq: y.seq,
+        sent,
+        res,
+        sentTok: toks(sent),
+        resTok: toks(res),
+        valText,
+        valTok: toks(valText),
+        ...f,
+      }
+    })
+  type Prior = (typeof prior)[number]
+  const carries = (p: Prior, v: string): boolean =>
+    /^[\w-]+$/.test(v) ? p.sentTok.has(v) : p.sent.includes(v)
+  const issuedBy = (p: Prior, v: string): boolean =>
+    (/^[\w-]+$/.test(v)
+      ? p.resTok.has(v)
+      : [...toks(v)].every(r => p.resTok.has(r)) && bounded(p.res, v)) && !carries(p, v)
+  // Token-bounded inside a decoded body / query field value (GraphQL inline literal, JSON-in-string), never headers.
+  const inField = (p: Prior, v: string): boolean =>
+    /^[\w-]+$/.test(v)
+      ? p.valTok.has(v)
+      : [...toks(v)].every(r => p.valTok.has(r)) && bounded(p.valText, v)
+  const m0 = prior.filter(p => atoms.some(a => p.res.includes(a) && !p.sent.includes(a)))
+  // Hop sources: exact fields plus every word token of the minting request (a challenge in a GraphQL literal, JSON
+  // string, header or path segment).
+  const hop = m0.flatMap(m =>
+    [...new Set([...m.vals, ...m.sentTok])]
+      .filter(x => x.length >= STRONG_ATOM_LEN)
+      .map(x => ({ x, seq: m.seq })),
+  )
+  const minting = prior.filter(
+    p => m0.includes(p) || hop.some(h => p.seq < h.seq && issuedBy(p, h.x)),
+  )
+  const memo = new Map<string, boolean>()
+  const held = (raw: string, asKey: boolean): boolean => {
+    const v = raw.trim(),
+      id = `${asKey}:${v}`
+    const known = memo.get(id)
+    if (known !== undefined) return known
+    const forms = [v, encodeURIComponent(v.toWellFormed())]
+    const h =
+      v.length >= MIN_PARAM_LEN &&
+      (atoms.some(a => forms.some(f => f.includes(a))) ||
+        (v.length >= STRONG_ATOM_LEN &&
+          (!asKey || /^(?=\D*\d\D*\d)(?=[^a-z]*[a-z][^a-z]*[a-z])/i.test(v)) &&
+          forms.some(f => prior.some(p => issuedBy(p, f)))) ||
+        (!asKey &&
+          v.length >= 8 &&
+          minting.some(m => m.vals.has(v) || inField(m, v) || (m.truncated && carries(m, v)))))
+    memo.set(id, h)
+    return h
+  }
+  // Both views must carry the flaw: the held-stripped view never widens main's raw header-stripped view.
+  if (!carriesParam(credHdrsOff(t), param) || !carriesParam(offCredPlane(t, held), param))
     return reject('transition_missing_flawed_parameter', 'transition lacks flawed parameter', ctx)
   if (!sameOp(n, t)) return reject('control_not_paired', 'control is not the same transition', ctx)
   if (!nOp.bound) {
@@ -267,7 +434,8 @@ export function evaluateAuthStateMachineOracle(
     return reject('control_not_denied', 'transition without flawed parameter succeeded', ctx)
   if (
     credKey(n) !== credKey(t) ||
-    requestSig(n, param, NO_SKIP) !== requestSig(t, param, NO_SKIP)
+    requestSig(n, param, NO_SKIP) !== requestSig(t, param, NO_SKIP) ||
+    Object.entries(t.requestHeaders).some(([k, v]) => held(v, false) && n.requestHeaders[k] !== v)
   ) {
     return reject(
       'control_not_paired',

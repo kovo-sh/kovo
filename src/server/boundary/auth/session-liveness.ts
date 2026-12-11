@@ -20,6 +20,7 @@ import type { BrowserLivenessCalibration, PlaywrightStorageState } from '../cust
 import { bindBearerToOrigin } from './persona-cookie-jar.ts'
 import { decodeJwtPayloadObject, isJwtTokenCharCode } from './persona-auth-tokens.ts'
 import type { AuthLivenessCalibration } from './spi.ts'
+import type { SessionLivenessEvidence } from './session-liveness-refusal.ts'
 
 export interface AuthLivenessSignature extends AuthLivenessCalibration {
   verifyMethod: string
@@ -133,7 +134,7 @@ function httpUrl(raw: string | undefined | null, base = PROBE_BASE): URL | null 
   return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password ? url : null
 }
 
-function matchesLoginUrl(target: URL, configured: URL | null): boolean {
+export function matchesLoginUrl(target: URL, configured: URL | null): boolean {
   if (!configured || target.origin !== configured.origin ||
       target.pathname !== configured.pathname || target.hash !== configured.hash) return false
   return [...new Set(configured.searchParams.keys())].every(key => {
@@ -396,10 +397,13 @@ export type SessionLivenessFailureCode = 'SESSION_DEAD' | 'SESSION_BLOCKED' | 'S
 export class SessionLivenessError extends Error {
   readonly verdict: FailedLiveness
   readonly code: SessionLivenessFailureCode
-  constructor(verdict: FailedLiveness) {
+  /** Secret-free settle evidence (status + landing origin/path); `null` when the refusal had no bound probe. */
+  readonly evidence: SessionLivenessEvidence | null
+  constructor(verdict: FailedLiveness, evidence: SessionLivenessEvidence | null = null) {
     super(`Browser session refresh refused: liveness probe ${verdict.status} (${verdict.reason}).`)
     this.name = 'SessionLivenessError'
     this.verdict = verdict
+    this.evidence = evidence
     this.code = verdict.status === 'dead' ? 'SESSION_DEAD' : verdict.status === 'blocked' ? 'SESSION_BLOCKED' : 'SESSION_INCONCLUSIVE'
   }
 }

@@ -11,6 +11,7 @@ import {
   verifyReceipt,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { withHostCarrier } from './helpers/host-carrier.ts'
 
 const ORIGIN = 'http://127.0.0.1:4500'
 const FP_CASE = 'tests/parity/corpus/bh32-conserved-balance-cross-query-readback-fp.json'
@@ -69,7 +70,7 @@ function verdict(exchanges: readonly CorpusExchange[]) {
     exchangeIds: entries.map(e => e.exchangeId),
     claimedDelta: 'Two acknowledged concurrent transfers of 10 under-debited the account balance.',
   })
-  return verifyReceipt(receipt, { entries })
+  return verifyReceipt(receipt, { entries: entries.map(withHostCarrier) })
 }
 
 /** Rewrites one exchange's request target and/or balance on a copy of the FP corpus exchanges. */

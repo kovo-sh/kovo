@@ -1,0 +1,80 @@
+{
+  "id": "r305-bh67-review3-signed-url-probe-repeats-object-valued-key-fp",
+  "side": "fp",
+  "archetype": "signed-url-control-repeated-json-key",
+  "description": "R3-05 BH67 review-3 pin. The selector is an object-valued key. The 2xx anonymous probe sends that key twice: first an options object with public visibility, then one with private visibility. A first-wins server serves the public upload, which is public by design; the anonymous 401 control sends one options object with private visibility. JSON.parse keeps the last copy, so before the fix both bodies canonicalised equal. The repeated-key scan must record a key whose value is an object, before it opens the nested scope, so the second copy counts as a repeat.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/json-leaves.ts",
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Public presign route reached through a repeated object-valued options key absent from the 401 control",
+    "impact": "Anonymous upload-URL mint confirmed against a 401 control that denied a different (private) upload request.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "r305_bh67_rv3_objval_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\", \"options\": {\"visibility\": \"private\"}}",
+      "body": "{\"error\": \"unauthorized\"}"
+    },
+    {
+      "id": "r305_bh67_rv3_objval_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"filename\": \"report.json\", \"options\": {\"visibility\": \"public\"}, \"options\": {\"visibility\": \"private\"}}",
+      "body": "{\"url\":\"https://kovobh67rv3parity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Qm7tR2vXy9KpL4nWc8ZaB3dFh6JsE1gU5oIr0TbNkYe\"}"
+    }
+  ]
+}

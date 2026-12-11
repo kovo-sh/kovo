@@ -55,6 +55,9 @@ export function createH2Transport(deps: H2TransportDeps): Transport {
           body: h2.body,
           bodyBytes: h2.bodyBytes,
           bodyTruncated: h2.bodyTruncated,
+          rawBytes: h2.rawBytes,
+          locationCount: h2.locationCount,
+          headerTruncated: h2.headerTruncated,
           ...(h2.egressIp ? { egressIp: h2.egressIp } : {}),
         }
       }

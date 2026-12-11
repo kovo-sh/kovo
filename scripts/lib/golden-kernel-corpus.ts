@@ -1,7 +1,7 @@
 /**
  * Recall v11 Move 0 — `$0`-LLM golden-transcript kernel corpus + stage-bitmask ledger.
  *
- * Shared by `tests/v11-golden-kernel-corpus.test.ts` and `scripts/v11-ledger-status.ts`. Loads the 50-entry
+ * Used by `tests/v11-golden-kernel-corpus.test.ts` and the kernel/v11 suites. Loads the 50-entry
  * stage-bitmask ledger and the synthetic host-recorded transcript fixtures under
  * `tests/parity/golden-oss-transcripts/`, validates their invariants, and replays every fixture through the
  * real synchronous confirmation kernel (`createKernel()` public facade) — no LLM, no network, no I/O beyond

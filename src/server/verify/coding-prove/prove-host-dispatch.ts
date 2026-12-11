@@ -21,6 +21,7 @@ import { attributeCanaryMints, proveOperationKeyOf } from './prove-tenant-choreo
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
 import {
   WS_EXCHANGE_METHOD as WS_METHOD,
   wsFrameTexts,
@@ -58,6 +59,7 @@ import {
   type CodingProveWsSend,
 } from './prove-ws-external.ts'
 import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.ts'
+import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import {
   credentialFingerprintOf,
   dispatchPersonaOf,
@@ -75,11 +77,13 @@ import {
 /**
  * A pre-wire `BrokerThrottled` deferral (zero bytes left — typically an explore burst's 429 cooldown on the origin) is
  * pacing, never a round failure: the hop waits out `retryAfterMs` (else one circuit backoff base) inside its own round
- * deadline — still holding its `EXCLUSIVE_PROVE` lease — then re-admits with a fresh custody stamp. A round whose
- * deadline lapses mid-wait surfaces the typed `BROKER_THROTTLED` fact, never an untyped `transport_error`.
+ * deadline — still holding its `EXCLUSIVE_PROVE` lease — then re-admits with a fresh custody stamp. A retry window
+ * that already reaches past the round clock's remaining budget is deferred at once (no doomed sleep): the hop
+ * surfaces the typed `BROKER_THROTTLED` fact, never an untyped `transport_error` / `sandbox_timeout`.
  */
 async function sendThroughThrottle<T>(
   core: ProveHostCore,
+  clock: ProveRoundClock,
   signal: AbortSignal,
   send: () => Promise<T>,
 ): Promise<T> {
@@ -89,11 +93,16 @@ async function sendThroughThrottle<T>(
     } catch (err) {
       const throttle = brokerThrottleOf(err)
       if (throttle === null) throw err
-      core.onCounter?.('coding_prove.broker_throttled_wait')
       const waitMs =
         throttle.retryAfterMs > 0
           ? throttle.retryAfterMs
           : TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffBaseMs
+      const remainingMs = clock.drainTimeoutMs()
+      if (remainingMs !== undefined && waitMs >= remainingMs) {
+        core.onCounter?.('coding_prove.broker_throttled_deferred')
+        throw throttle
+      }
+      core.onCounter?.('coding_prove.broker_throttled_wait')
       await delay(waitMs, undefined, { signal }).catch(() => {
         throw throttle
       })
@@ -162,12 +171,14 @@ export async function dispatchExchange(
     : substituteBodyHandles(rawBody, state.mints)
   if (preProbeControlDue(state, rawReq.role, method, resolvedUrl, resolvedHeaders, resolvedBody))
     await sendPreProbeAnonControl(core, state, method, resolvedHref, resolvedHeaders, resolvedBody)
+  const postRevocation = revocationEventRecorded(state)
+  if (postRevocation) core.onCounter?.('coding_prove.temporal_revocation.auto_reauth_disabled')
   let res: RuntimeHttpResponse
   try {
     // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
     // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
     const quiesce = await roundHopQuiesceOf(core, state, resolvedUrl.origin, signal)
-    res = await sendThroughThrottle(core, signal, () =>
+    res = await sendThroughThrottle(core, state.clock, signal, () =>
       core.sendFn(
         persona,
         {
@@ -178,6 +189,7 @@ export async function dispatchExchange(
           ...(!wireBody && resolvedBody !== undefined ? { body: resolvedBody } : {}),
           ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
           ...(followRedirects ? { followRedirects } : {}),
+          ...(postRevocation ? { disableAutoReauth: true } : {}),
           session: state.session,
           ...(quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}),
         },
@@ -231,6 +243,7 @@ export async function dispatchExchange(
     responseHeaders: resHeaders,
     responseBody: resBody,
     responseJson: parseStructuredProveResponse(resBody, resHeaders),
+    ...(res.headerCustody ? { headerCustody: res.headerCustody } : {}),
     actorPersona: persona,
     actorTenant: pInfo.tenant,
     actorRole: pInfo.role,
@@ -241,6 +254,20 @@ export async function dispatchExchange(
   rememberProveWireBody(recorded, resolvedWireBody)
   state.exchanges.push(recorded)
   return recorded
+}
+
+/** Every `temporal_revocation` mode contract (the registry's `revocationEvent` role and its synonyms). */
+const TEMPORAL_REVOCATION_MODES = oracleModeContractsOf('temporal_revocation', undefined)
+
+/**
+ * True once the round recorded its `temporal_revocation` `revocationEvent` exchange: every later hop is a
+ * post-revocation verification arm (`effectAfter`, `postRevokeReplay`, `primaryDeniedCheck`, ...) whose
+ * expired-session response IS the evidence, so the transport must return it as-is instead of transparently re-logging
+ * the persona in and retrying (a re-minted session would mask an enforced revocation). Pre-revocation arms keep normal
+ * broker re-auth, so a stale pre-round session still refreshes before the revocation.
+ */
+function revocationEventRecorded(state: RoundState): boolean {
+  return firstRoleArm(state.exchanges, TEMPORAL_REVOCATION_MODES, 'revocationEvent') !== undefined
 }
 
 /**

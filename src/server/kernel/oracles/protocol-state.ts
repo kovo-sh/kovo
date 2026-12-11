@@ -314,6 +314,8 @@ export interface AuthorityTwinMassAssignInput extends MassPremiseFields {
   readonly cleanTwinReadback: ReadArm
   readonly probeWrite: H.Arm
   readonly afterReadback: ReadArm
+  /** Host-complete round transcript: an uncited mutation inside the custody window vetoes. */
+  readonly transcript: readonly H.Arm[]
 }
 
 const MASS_REJECTS = {
@@ -346,6 +348,8 @@ const MASS_REJECTS = {
   benign_not_persisted: ['benign_write_observed', 'Benign write not reflected in readback.'],
   server_defaulted: ['restricted_value_absent_in_clean_twin', 'Benign write alone set the value.'],
   restricted_not_persisted: ['restricted_value_in_after_readback', 'Server ignored the field.'],
+  missing_transcript: ['host_transcript', 'Host transcript missing or malformed.'],
+  intervening_mutation: ['zero_intervening_mutations', 'Uncited mutation inside the window.'],
   ...H.PROBE_BODY_REJECTS,
   ...MASS_PREMISE_REJECTS,
 } as const
@@ -452,6 +456,11 @@ export function evaluateAuthorityTwinMassAssign(
     ? assessMassPremise(input, { wp, rp, value, arms: [before, benign, twin, probe, after] })
     : null
   if (gate) return fail(gate, ev)
+  const u = ma ? input.restrictedFieldPremise : null
+  const ux = u?.kind === 'capability_unlock' ? [u.deniedBefore, u.grantedAfter] : []
+  const cited = [before, benign, twin, probe, after, ...ux]
+  const mid = H.windowMutation(input.transcript, cited, before, ux[1] ?? after, true)
+  if (mid) return H.midFail(fail, mid)
   const pk = ma
     ? {
         premiseKind: input.restrictedFieldPremise!.kind,
@@ -579,13 +588,6 @@ const LOGIN_REJECTS = {
 } as const
 type LoginGap = keyof typeof LOGIN_REJECTS
 const loginFail = H.makeFail('step_up_bypass', LOGIN_REJECTS)
-
-const DENIAL_KINDS: ReadonlySet<string> = new Set(['unauthenticated', 'forbidden', 'refused'])
-/** Enforcement: 401/403/4xx refusal or 2xx structured failure (never 404, 5xx, throttle). */
-const isExplicitDenial = (ex: H.ProtocolExchange): boolean => {
-  const kind = foldStatus(ex.status).kind
-  return !H.isAccepted(ex) && (DENIAL_KINDS.has(kind) || kind === 'ok')
-}
 
 const filled = (v: unknown): v is string | number =>
   (typeof v === 'string' && v.trim() !== '') || Number.isFinite(v)
@@ -740,17 +742,11 @@ export function evaluateStepUpFactorBypass(input: StepUpFactorBypassInput): H.Pr
   ) {
     return fail('ordering')
   }
-  if (!Array.isArray(input.transcript)) return fail('missing_transcript')
   const extra = login ? [login.enrollmentWitness!, login.wrongFactorReadback!] : []
   const all = [before, wrong, unauth, probe, after, ...extra]
-  const armIds = new Set(all.map(x => H.cleanStr(x.exchangeId)))
-  const start = login ? login.enrollmentWitness!.seq : before.seq
-  for (const ex of input.transcript) {
-    const xt = H.targetOf(ex)
-    if (!ex || !xt) return fail('missing_transcript')
-    if (armIds.has(H.cleanStr(ex.exchangeId)) || ex.seq <= start || ex.seq >= after.seq) continue
-    if (H.isMutating(xt)) return fail('intervening_mutation', { intervening: ex.exchangeId })
-  }
+  const start = login ? login.enrollmentWitness! : before
+  const mid = H.windowMutation(input.transcript, all, start, after, false)
+  if (mid) return H.midFail(fail, mid)
   const ev = {
     probe: probe.exchangeId,
     before: before.exchangeId,
@@ -760,7 +756,7 @@ export function evaluateStepUpFactorBypass(input: StepUpFactorBypassInput): H.Pr
   if (H.isAccepted(unauth)) return fail('unauth_route', ev)
   if (!H.isAuthDenied(unauth.status)) return fail('unauth_control_not_denied', ev)
   if (H.isAccepted(wrong)) return fail('wrong_factor_accepted', ev)
-  if (!isExplicitDenial(wrong)) return fail('wrong_factor_not_denied', ev)
+  if (!H.isExplicitDenial(wrong)) return fail('wrong_factor_not_denied', ev)
   if (!H.isAccepted(probe)) return fail('probe_rejected', ev)
   const prior = [
     ...all.filter(x => x.seq < probe.seq),

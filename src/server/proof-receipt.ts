@@ -16,7 +16,8 @@ import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { z } from 'zod'
 import { rawExpressionEchoExplainsOutput } from './kernel/oracles/compute-expr.ts'
 import { isHttp2xx as is2xxStatus } from './kernel/fact-graph/predicates.ts'
-import { exactReadKey, exactResourceKey as resourceOf } from './kernel/support/resource-identity.ts'
+import { exactReadKey } from './kernel/support/resource-identity.ts'
+import * as CW from './kernel/support/conserved-balance-window.ts'
 import { requestPlaneParityGap } from './kernel/support/signed-url-exchange.ts'
 import {
   foldStatus,
@@ -62,6 +63,7 @@ import {
   knownOracleEvent,
   routeFamily,
   stepMutatesState,
+  stepReadsState,
 } from './oracle-invariants.ts'
 import type { ImpactClass, ImpactInput, ImpactStep, RoleName } from './oracle-invariants.ts'
 import {
@@ -2775,23 +2777,7 @@ function hostRequestDebitOf(step: ImpactStep): number | null {
   return null
 }
 
-function entryHostOrder(
-  entry: ReceiptTranscriptEntry,
-  transcriptOrder: ReadonlyMap<string, number>,
-): number {
-  if (typeof entry.seq === 'number' && Number.isFinite(entry.seq)) return entry.seq
-  return transcriptOrder.get(entry.exchangeId) ?? 0
-}
-
-function entryWindow(entry: ReceiptTranscriptEntry): { start: number; end: number } | null {
-  if (typeof entry.startedAt !== 'number' || !Number.isFinite(entry.startedAt)) return null
-  const start = entry.startedAt
-  const end =
-    typeof entry.endedAt === 'number' && Number.isFinite(entry.endedAt)
-      ? Math.max(start, entry.endedAt)
-      : start + Math.max(0, entry.durationMs ?? entry.step.durationMs ?? 0)
-  return { start, end }
-}
+const { entryHostOrder, entryWindow } = CW
 
 /**
  * Fail-closed `conserved_balance` rule (race / double-spend / oversell), all host-recorded, in host order:
@@ -2822,15 +2808,7 @@ function verifyConservedBalanceReceipt(
       'A conserved_balance receipt must not reuse the same exchange ID across roles.',
     )
   }
-  const cited = uniqueIds
-    .map(id => entriesById.get(id)!)
-    .sort((a, b) => {
-      const orderDiff = entryHostOrder(a, transcriptOrder) - entryHostOrder(b, transcriptOrder)
-      if (orderDiff !== 0) return orderDiff
-      const startA = typeof a.startedAt === 'number' ? a.startedAt : 0
-      const startB = typeof b.startedAt === 'number' ? b.startedAt : 0
-      return startA - startB
-    })
+  const cited = uniqueIds.map(id => entriesById.get(id)!).sort(CW.byHostOrder(transcriptOrder))
   const roleOf = (entry: ReceiptTranscriptEntry): string =>
     (entry.evidenceRole ?? '').trim().toLowerCase()
   const off = rejectOffOrigin(receipt, rule, entriesById)
@@ -2887,22 +2865,16 @@ function verifyConservedBalanceReceipt(
   }
   const burstMethod = burstEntries[0]!.step.method.toUpperCase()
   const burstRoute = routeOf(burstEntries[0]!.step)
-  const burstKey = resourceOf(burstEntries[0]!.step)
-  const burstActor = (burstEntries[0]!.step.actor.handle ?? '').trim().toLowerCase()
   const burstOrigin = burstEntries[0]!.origin ? normalizeOrigin(burstEntries[0]!.origin) : null
+  // BH72: burst and serial mutations bind by the BH63 request key (method + resource + actor + raw body bytes).
+  const readKey = (entry: ReceiptTranscriptEntry) => exactReadKey(entry, parseBodyFromCarrierText)
+  const burstKey = readKey(burstEntries[0]!)
   for (const entry of burstEntries) {
-    if (entry.step.method.toUpperCase() !== burstMethod || resourceOf(entry.step) !== burstKey) {
+    if (readKey(entry) !== burstKey) {
       return reject(
         receipt,
         rule,
-        'All concurrent burst exchanges must target the exact same HTTP method and resource (path + query).',
-      )
-    }
-    if ((entry.step.actor.handle ?? '').trim().toLowerCase() !== burstActor) {
-      return reject(
-        receipt,
-        rule,
-        'All concurrent burst exchanges must execute under the exact same actor.',
+        'All concurrent burst exchanges must send the exact same HTTP method and resource (path + query), request body and actor.',
       )
     }
     if (!evaluateOriginParity(entry, burstEntries[0]!).ok) {
@@ -3061,7 +3033,6 @@ function verifyConservedBalanceReceipt(
   const postEntry = cited[postIdx]!
 
   // C-5 / BH32 / BH63: every readback MUST share method, resource (path + query), actor and raw body bytes.
-  const readKey = (entry: ReceiptTranscriptEntry) => exactReadKey(entry, parseBodyFromCarrierText)
   const readResource = readKey(baselineEntry)
   if (readKey(postEntry) !== readResource) {
     return reject(
@@ -3071,23 +3042,19 @@ function verifyConservedBalanceReceipt(
     )
   }
 
-  // Timestamp sanity: baseline never starts after the burst; post-burst never before it.
-  const minBurstStart = Math.min(...ackedWindows.map(w => w.start))
-  const maxBurstEnd = Math.max(...ackedWindows.map(w => w.end))
+  // BH72: host seq is completion-ordered, so each readback window lies fully outside every burst window.
   const baseWin = entryWindow(baselineEntry)
   const postWin = entryWindow(postEntry)
-  if (baseWin && baseWin.start > maxBurstEnd) {
+  const burstWins = burstEntries.map(entryWindow)
+  if (
+    !baseWin ||
+    !postWin ||
+    burstWins.some(w => !w || w.start <= baseWin.end || w.end >= postWin.start)
+  ) {
     return reject(
       receipt,
       rule,
-      'Baseline readback timestamp is after the concurrent burst in the host transcript.',
-    )
-  }
-  if (postWin && postWin.start < minBurstStart) {
-    return reject(
-      receipt,
-      rule,
-      'Post-burst readback timestamp precedes the concurrent burst in the host transcript.',
+      'Baseline and post-burst readbacks must carry host timestamps and end before / start after every burst exchange window.',
     )
   }
 
@@ -3117,16 +3084,10 @@ function verifyConservedBalanceReceipt(
       serialIndices.push(index)
     }
   })
-  if (serialIndices.some(idx => idx > firstBurstIdx && idx < lastBurstIdx)) {
-    return reject(
-      receipt,
-      rule,
-      'Serial control exchanges must not be interleaved inside the concurrent burst.',
-    )
-  }
   const serialMutations = serialIndices.map(i => cited[i]!)
   const serialPreIdx = cited.findIndex(entry => SERIAL_PRE_ROLES.has(roleOf(entry)))
-  const serialPreEntry = serialPreIdx >= 0 ? cited[serialPreIdx] : undefined
+  const serialPre = serialPreIdx >= 0 ? cited[serialPreIdx] : undefined
+  const serialPreEntry = is2xxStatus(serialPre?.step.status) ? serialPre : undefined
   const serialPostIdx = cited.findIndex(
     (entry, index) =>
       index !== baselineIdx &&
@@ -3146,18 +3107,11 @@ function verifyConservedBalanceReceipt(
   // C-5: Every serial control mutation MUST target the exact same method, route, origin, and actor
   // as the concurrent burst (rejecting unrelated 404/409 requests on other routes).
   for (const sm of serialMutations) {
-    if (sm.step.method.toUpperCase() !== burstMethod || resourceOf(sm.step) !== burstKey) {
+    if (readKey(sm) !== burstKey) {
       return reject(
         receipt,
         rule,
-        `Serial control exchange ${sm.exchangeId} (${sm.step.method} ${routeOf(sm.step)}) does not match the burst mutation (${burstMethod} ${burstRoute}).`,
-      )
-    }
-    if ((sm.step.actor.handle ?? '').trim().toLowerCase() !== burstActor) {
-      return reject(
-        receipt,
-        rule,
-        `Serial control exchange ${sm.exchangeId} does not execute under the burst actor.`,
+        `Serial control exchange ${sm.exchangeId} does not match the burst mutation (method, resource, request body, actor).`,
       )
     }
     if (!evaluateOriginParity(sm, burstEntries[0]!).ok) {
@@ -3189,6 +3143,28 @@ function verifyConservedBalanceReceipt(
       receipt,
       rule,
       'Serial post-readback must occur chronologically after the serial control mutation in the host transcript.',
+    )
+  }
+  // BH72: only cited writers may move the balance in a measured window (a non-2xx pre: from post).
+  const writer = CW.conservedWindowWriter(
+    entriesById.values(),
+    transcriptOrder,
+    receipt.target.origin,
+    entry => entry.op !== 'oob' && !stepReadsState(entry.step),
+    [
+      [baselineEntry, ...burstEntries, postEntry],
+      ...(serialPostEntry
+        ? [[serialPreEntry ?? postEntry, ...serialMutations, serialPostEntry]]
+        : []),
+    ],
+  )
+  if (writer) {
+    return reject(
+      receipt,
+      rule,
+      writer === 'missing_transcript'
+        ? 'Host timing cannot exclude an uncited writer inside a measured readback window.'
+        : `Exchange ${writer} may change the balance inside a measured readback window (only the cited burst or serial writers may).`,
     )
   }
   const serial5xx = serialMutations.filter(
@@ -3230,10 +3206,9 @@ function verifyConservedBalanceReceipt(
         'Serial control mutations succeeded without a 2xx post-serial numeric readback (or subsequent 409/410/422 serial rejection) proving the serial boundary.',
       )
     }
-    const serialPreVal =
-      serialPreEntry && is2xxStatus(serialPreEntry.step.status)
-        ? numericFieldFrom(serialPreEntry.step, conserved.field)
-        : conserved.post
+    const serialPreVal = serialPreEntry
+      ? numericFieldFrom(serialPreEntry.step, conserved.field)
+      : conserved.post
     const serialPostVal = numericFieldFrom(serialPostEntry.step, conserved.field)
     if (serialPreVal === null || serialPostVal === null) {
       return reject(
@@ -4653,7 +4628,7 @@ function entryToSignedUrlMintExchange(
     status: step.status,
     actorHandle: step.actor.handle ?? null,
     requestHeaders: step.requestHeaders ?? null,
-    requestBody: reqBody,
+    requestBody: step.requestJson === undefined ? reqBody : (step.requestBody ?? reqBody),
     requestJson: step.requestJson,
     responseHeaders: step.responseHeaders ?? null,
     responseBody: step.body ?? null,

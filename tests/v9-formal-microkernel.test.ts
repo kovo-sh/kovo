@@ -443,8 +443,9 @@ test('@kernel V9-C1 evaluateKernelInvariants: evaluates exactly the supplied inv
 
   const forged = ex('k-term', 'probe', 'POST', 200, '/webhooks/payments', { headers: { 'x-signature': 'sha256=deadbeef' }, json: { ok: true } })
   const syn = ex('k-syn', 'control', 'POST', 403, '/webhooks/payments', { headers: { authorization: 'Bearer kovo-synth-invalid-0002' } })
-  const pre = ex('k-pre', 'probe', 'GET', 200, '/api/v1/projects/prj_1', { ts: 500, json: { visibility: 'private' } })
-  const rb = ex('k-rb', 'probe', 'GET', 200, '/api/v1/projects/prj_1', { ts: 3_000, json: { visibility: 'public' } })
+  // BH70: an aggregate balance read (numeric-only delta) witnesses the webhook terminal; an unrelated route's read never binds.
+  const pre = ex('k-pre', 'probe', 'GET', 200, '/api/v1/balance', { ts: 500, json: { balanceCents: 1000 } })
+  const rb = ex('k-rb', 'probe', 'GET', 200, '/api/v1/balance', { ts: 3_000, json: { balanceCents: 1500 } })
   const all = evaluateKernelInvariants({
     baselineDisclosure: disclosureInput(ex('k-doc', 'probe', 'GET', 200, '/api/v1/docs/doc_1', { json: { doc: META } })),
     stateWitness: witnessInput(forged, [pre, forged, rb], ['k-rb']),
@@ -529,9 +530,10 @@ test('@kernel R3-05 #34 s07-01 decoy anchor: a refused direct mutation is never 
   // An exact-resource 2xx mutation (e.g. a method-override bypass after the refused attempt) is a direct witness.
   const bypass = ex('d-bypass', 'probe', 'PATCH', 200, prj, { actor: 'attacker', ts: 2_100, requestJson: { visibility: 'public' }, json: { id: 'prj_1', visibility: 'public' } })
   assert.equal(evaluateStateWitnessInvariant(witnessInput(bypass, [c403, refused, bypass, rb], ['d-rb'])).holds, true, 'exact-resource 2xx anchor still witnesses its readback')
-  // A host-observed pre-probe baseline delta (private -> public) brackets the readback even with a decoy anchor.
+  // BH70: a moved baseline of the decoy's parent resource is no binding (only object binding or an aggregate quantity read).
   const base = ex('d-rb0', 'control', 'GET', 200, prj, { actor: 'owner_b', tenant: 'org_b', ts: 500, json: { id: 'prj_1', org_id: 'org_b', visibility: 'private' } })
-  assert.equal(evaluateStateWitnessInvariant(witnessInput(star, [base, c403, refused, star, rb], ['d-rb'])).holds, true, 'bracketing baseline delta keeps the readback attributable')
+  const parentDelta = evaluateStateWitnessInvariant(witnessInput(star, [base, c403, refused, star, rb], ['d-rb']))
+  assert.equal(parentDelta.holds, false, 'a parent-resource baseline delta never binds a sub-action anchor')
   // A refused CONTROL (the standard pre-mutation denied control) never contaminates the readback.
   const deniedCtrl = ex('d-ctl-patch', 'control', 'PATCH', 403, prj, { actor: 'attacker', ts: 1_500, json: { error: 'forbidden' } })
   // C-BIND-2C: an exact-resource anchor (a sub-action anchor's parent read no longer binds; its sub-segment may be a slug).

@@ -356,7 +356,6 @@ export function recordRunAssignmentMetrics(
         }
       : {}),
   }
-  ctx.lastAssignmentMetrics.set(runId, metrics)
   ctx.safeEvent(
     runId,
     'agentic.assignment_metrics',

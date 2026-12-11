@@ -97,6 +97,18 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
     return match?.id ?? null
   }
 
+  /** Newest-first project runs (any status) that approved `personaId`; their redaction keyrings need it. */
+  projectRunIdsApprovingPersona(projectId: string, personaId: string): string[] {
+    return this.db
+      .select({ id: runs.id, approvedPersonaIds: runs.approvedPersonaIds })
+      .from(runs)
+      .where(and(eq(runs.projectId, projectId), eq(runs.workspaceId, this.workspaceId)))
+      .orderBy(desc(runs.createdAt))
+      .all()
+      .filter(row => row.approvedPersonaIds.includes(personaId))
+      .map(row => row.id)
+  }
+
   /** Newest-first project runs the canonical `isTerminalRunStatus` (incl. legacy aliases) leaves non-terminal. */
   nonTerminalProjectRunIds(projectId: string): string[] {
     return this.db

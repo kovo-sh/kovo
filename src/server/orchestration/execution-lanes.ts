@@ -343,16 +343,10 @@ export abstract class ExecutionLanes extends ExecutionGrants {
         wallClockRotationsByRun: this.wallClockRotationsByRun,
         proofObligationByRun: this.proofObligationByRun,
         gapValidationByRun: this.gapValidationByRun,
-        lastAssignmentMetrics: this.lastAssignmentMetrics,
       },
       runId,
       reason,
     )
-  }
-
-  /** Last recorded Phase-B throughput metrics for a run (test/benchmark seam). */
-  getAssignmentThroughput(runId: string): AssignmentThroughputMetrics | null {
-    return this.lastAssignmentMetrics.get(runId) ?? null
   }
 
   /** Live structured per-run token, prompt-cache, cost, stall, rotation & tool-bloat telemetry snapshot. */

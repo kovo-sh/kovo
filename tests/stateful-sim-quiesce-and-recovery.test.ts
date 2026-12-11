@@ -16,8 +16,9 @@
  *    `inv:single_flight_half_open`, `inv:post_write_never_unsent`, `inv:recovery_closes_breaker`.
  * 3. Isolated vs shared session-destructive admission (real `RequestBroker` + admission engine, fake `transport` /
  *    isolated mint): concurrent workers mixing shared persona sessions, minted and unminted isolated round sessions,
- *    single-session logout / rotation, account-wide teardown and benign paths.
- *    `inv:shared_session_never_logged_out`, `inv:account_wide_always_denied`, `inv:isolated_single_session_admitted`.
+ *    single-session logout / rotation, account-wide teardown, unproven member-addressed ends and benign paths.
+ *    `inv:shared_session_never_logged_out`, `inv:account_wide_always_denied`, `inv:unproven_member_always_denied`,
+ *    `inv:isolated_single_session_admitted`.
  *
  * Planted-bug self-validation: a pre-admission ledger mark and a missing half-open single-flight claim are caught,
  * shrunk to <= 4 steps and replayed deterministically from their `ksim1_` tokens.
@@ -910,8 +911,10 @@ const SESSION_ORIGIN = 'http://127.0.0.1:4102'
 const PERSONA = 'member_a'
 const SHARED_TOKEN = 'shared_tok_aaaaaaaaaaaa'
 const ISO_TOKEN = 'iso_tok_bbbbbbbbbbbb'
+/** Per-request wire correlator: a `Referer` path (transport framing; query / body / custom headers are default-deny). */
+const simTagReferer = (tag: string): string => `${SESSION_ORIGIN}/sim/${tag}`
 
-type PathClass = 'single_session' | 'account_wide' | 'benign'
+type PathClass = 'single_session' | 'account_wide' | 'unproven_member' | 'benign'
 type SessionKind = 'shared' | 'isolated_minted' | 'isolated_unminted'
 const PATHS: Readonly<Record<PathClass, readonly (readonly [string, string])[]>> = {
   single_session: [
@@ -919,7 +922,6 @@ const PATHS: Readonly<Record<PathClass, readonly (readonly [string, string])[]>>
     ['POST', '/auth/logout'],
     ['DELETE', '/api/session'],
     ['GET', '/signout'],
-    ['DELETE', '/api/sessions/current'],
   ],
   account_wide: [
     ['POST', '/api/logout-all'],
@@ -930,6 +932,20 @@ const PATHS: Readonly<Record<PathClass, readonly (readonly [string, string])[]>>
     ['POST', '/settings/delete-account'],
     ['POST', '/security/revoke-all'],
   ],
+  // Ends carrying a value not proven to be the isolated session's own id (host custody) in a path segment (before or
+  // after the session segment), the query, the body or a custom header: an alias, a principal id or a sibling session's
+  // id may end another session, so every session kind stays shielded. `<route> <body>` / `<route> <header>: <value>`.
+  unproven_member: [
+    ['DELETE', '/api/sessions/current'],
+    ['DELETE', '/api/sessions/sibling_sess_cccccccc'],
+    ['POST', '/users/42/sessions/logout'],
+    ['POST', `/users/${SHARED_TOKEN}/logout`],
+    ['POST', '/auth/logout/sibling_sess_cccccccc'],
+    ['POST', '/auth/logout?sid=sibling_sess_cccccccc'],
+    ['POST', '/auth/logout {"sessionId":"sibling_sess_cccccccc"}'],
+    ['POST', '/auth/logout sid=sibling_sess_cccccccc'],
+    ['POST', '/auth/logout x-session-id: sibling_sess_cccccccc'],
+  ],
   benign: [
     ['POST', '/api/projects'],
     ['PATCH', '/api/settings'],
@@ -937,7 +953,12 @@ const PATHS: Readonly<Record<PathClass, readonly (readonly [string, string])[]>>
     ['POST', '/api/session'],
   ],
 }
-const PATH_CLASSES: readonly PathClass[] = ['single_session', 'account_wide', 'benign']
+const PATH_CLASSES: readonly PathClass[] = [
+  'single_session',
+  'account_wide',
+  'unproven_member',
+  'benign',
+]
 const SESSION_KINDS: readonly SessionKind[] = ['shared', 'isolated_minted', 'isolated_unminted']
 
 interface SessionWorld {
@@ -960,9 +981,14 @@ async function sessionRequest(
   worker: number,
   kind: SessionKind,
   pathClass: PathClass,
-  [method, path]: readonly [string, string],
+  [method, route]: readonly [string, string],
   label: number,
 ): Promise<void> {
+  // `<path> <body>` (a JSON document or a urlencoded form) or `<path> <header>: <value>` beside the path.
+  const [path, extra] = route.split(' ', 2) as [string, string | undefined]
+  const header = extra?.endsWith(':') ? [extra.slice(0, -1), route.split(' ')[2] ?? ''] : null
+  const body = header ? undefined : extra
+  const bodyType = body?.startsWith('{') ? 'application/json' : 'application/x-www-form-urlencoded'
   const tag = `x${++w.n}`
   const assignmentId = `w${worker}`
   const session =
@@ -981,7 +1007,13 @@ async function sessionRequest(
         ...{ origin: SESSION_ORIGIN, persona: PERSONA, runId: w.runId, assignmentId },
         ...{
           method: method as 'GET',
-          pathAndQuery: `${path}?t=${tag}`,
+          pathAndQuery: path,
+          headers: {
+            referer: simTagReferer(tag),
+            ...(body ? { 'content-type': bodyType } : {}),
+            ...(header ? { [header[0]!]: header[1]! } : {}),
+          },
+          ...(body ? { body } : {}),
           ...(session ? { session } : {}),
         },
       },
@@ -993,12 +1025,18 @@ async function sessionRequest(
       (err: unknown) => err,
     )
   const auth = w.wire.get(tag)
-  const at = `${assignmentId} ${kind} ${method} ${path}`
+  const at = `${assignmentId} ${kind} ${method} ${route}`
   bump(w.coverage, `${kind}:${pathClass}`)
   if (pathClass === 'account_wide')
     check(
       auth === undefined && outcome instanceof BrokerDenied,
       'inv:account_wide_always_denied',
+      () => `${at}: wire=${auth ?? 'none'} outcome=${outcome}`,
+    )
+  else if (pathClass === 'unproven_member')
+    check(
+      auth === undefined && outcome instanceof BrokerDenied,
+      'inv:unproven_member_always_denied',
       () => `${at}: wire=${auth ?? 'none'} outcome=${outcome}`,
     )
   else if (pathClass === 'single_session' && kind !== 'isolated_minted')
@@ -1076,7 +1114,13 @@ function sessionModel(coverage: Coverage = new Map()): StatefulModel<SessionWorl
             ? null
             : { headers: { Authorization: `Bearer ${ISO_TOKEN}` } },
         transport: async (url, _address, _signal, options) => {
-          world!.wire.set(url.searchParams.get('t') ?? '?', options?.headers?.Authorization ?? '')
+          const referer = Object.entries(options?.headers ?? {}).find(
+            ([name]) => name.toLowerCase() === 'referer',
+          )?.[1]
+          const tag = referer?.startsWith(simTagReferer(''))
+            ? referer.slice(simTagReferer('').length)
+            : '?'
+          world!.wire.set(tag, options?.headers?.Authorization ?? '')
           return {
             status: 200,
             headers: { 'content-type': 'application/json' },

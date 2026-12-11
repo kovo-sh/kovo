@@ -75,7 +75,17 @@ export interface SecondOrderStore {
   ): unknown
 }
 
-export interface CanaryListenerInfo {
+/**
+ * Host-verified raw address class (loopback / RFC1918 / link-local / ULA / `.internal`) of the external callback base
+ * and the internal-route base; `null` when that base does not exist. Blind internal-boundary confirmation needs
+ * `externalIsPrivate === false && internalIsPrivate === true`.
+ */
+export interface CanaryAddressClass {
+  externalIsPrivate: boolean | null
+  internalIsPrivate: boolean | null
+}
+
+export interface CanaryListenerInfo extends CanaryAddressClass {
   running: boolean
   host: string | null
   port: number | null
@@ -86,10 +96,10 @@ export interface CanaryListenerInfo {
   dnsRunning: boolean
   dnsHost: string | null
   dnsPort: number | null
-  /** Separate internal metadata listener (never the public/external callback listener). */
+  /** Dedicated internal listener (own port; never the public/external callback listener). */
   imdsRunning?: boolean
   imdsPort?: number | null
-  /** Validated private/internal metadata base URL, or `null` when no isolated route exists. */
+  /** Validated private/internal base of the internal routes, or `null` when no isolated route exists. */
   imdsBaseUrl?: string | null
 }
 
@@ -109,7 +119,7 @@ export interface CanaryHit {
   bodyBytes?: number
   /** Causal artifact supplied by the verifier when it minted the callback URL. */
   artifact?: string
-  /** Secret-bearing body served for this hit (`readback_served` / `imds_hit`); absent on legacy OOB hits. */
+  /** Secret-bearing body served for this hit (`readback_served` / `internal_hit` / `imds_hit`); absent on legacy hits. */
   receiptKind?: CanaryReceiptKind
   responseBodyMode?: CanaryResponseBodyMode
   /** sha256(responseSecret) attesting the exact per-token secret served (never the raw secret). */
@@ -141,7 +151,11 @@ export interface MintedCanary {
 
 /** Listener body served for a token: legacy `kovo-canary-ok`, a per-token secret, or simulated IMDS JSON. */
 export type CanaryResponseBodyMode = 'secret_readback' | 'imds_json' | 'default'
-export type CanaryReceiptKind = 'readback_served' | 'imds_hit'
+/**
+ * `internal_hit`: the internal sentinel served its readback secret on the dedicated internal listener. `imds_hit`
+ * stays the simulated-IMDS receipt until the OOB custody kernel consumes `internal_hit` for both.
+ */
+export type CanaryReceiptKind = 'readback_served' | 'internal_hit' | 'imds_hit'
 
 /** Air-gapped simulated IMDS target: fetch `credentialsUrl` and read back `imdsCanaryToken` as `Token`. */
 export interface CanaryImdsTarget extends MintedCanary {
@@ -151,6 +165,18 @@ export interface CanaryImdsTarget extends MintedCanary {
   /** IMDS root (`<listener>/i/<token>`) — v1 GET and v2 `PUT /latest/api/token` both work below it. */
   metadataBaseUrl: string
   credentialsUrl: string
+}
+
+/**
+ * Internal sentinel minted on the dedicated internal listener: ANY method on `<sentinelBaseUrl>/<carrier>[/*]` (or
+ * `Host: <token>.<carrier>.localhost`) with a same-run `carrier` token returns `responseSecret` and records an
+ * `internal_hit` receipt attesting sha256(responseSecret), plus a plain hit on the carrier.
+ */
+export interface CanaryInternalSentinel extends MintedCanary, CanaryAddressClass {
+  responseSecret: string
+  responseBodyMode: 'secret_readback'
+  /** `<internal base>/s/<token>`. */
+  sentinelBaseUrl: string
 }
 
 export interface CanaryCheckResult {

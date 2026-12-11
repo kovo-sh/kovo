@@ -4,10 +4,12 @@
  * - Storage hydration init scripts (origin-locked) plus a content fingerprint and the persona auth epoch, so a
  *   pooled context created with a pre-refresh token / pre-rotation auth epoch is retired instead of reused.
  * - Cookie normalization for Playwright `context.addCookies`: epoch-ms `expires` -> Unix seconds,
- *   `SameSite=None` without `Secure` repaired (Chromium otherwise rejects the WHOLE batch), and vault
+ *   `SameSite=None` without `Secure` repaired (Chromium otherwise rejects the WHOLE batch): marked `Secure` on a
+ *   trustworthy origin (`https:` / loopback), downgraded to `Lax` elsewhere, and vault
  *   domain cookies (leading `.` stripped) re-dotted only for strict subdomains of the cookie domain.
  */
 import { isIpLiteralHost } from '../../public-suffix.ts'
+import { isTrustworthyCookieOrigin } from '../custody/vault-bundle.ts'
 import type { BrowserSeedCookie, BrowserSessionBundle } from './scoped-browser.ts'
 
 /** Wrap any storage hydration script so it executes ONLY when `window.location.origin === targetOrigin`. */
@@ -49,7 +51,7 @@ export function seedStorageInitScript(bundle: BrowserSessionBundle | null, origi
  * Strictly filter bundle cookies to those applicable to `targetOrigin` (H9):
  * - Host-only cookies (no leading `.`) require exact hostname match.
  * - Domain cookies (leading `.`) require domain or subdomain match (never IP suffix matches).
- * - `Secure` cookies are never hydrated onto plaintext `http:` origins.
+ * - `Secure` cookies are never hydrated onto untrustworthy origins (plain `http:` off loopback).
  */
 export function filterCookiesForOrigin(
   cookies: readonly BrowserSeedCookie[],
@@ -62,12 +64,12 @@ export function filterCookiesForOrigin(
     return []
   }
   const targetHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  const isHttps = parsed.protocol === 'https:'
+  const trustworthy = isTrustworthyCookieOrigin(parsed)
   const targetIsIp = isIpLiteralHost(targetHost)
 
   return cookies.filter(cookie => {
     if (!cookie.name || !cookie.domain) return false
-    if (cookie.secure && !isHttps) return false
+    if (cookie.secure && !trustworthy) return false
     const rawDomain = cookie.domain.trim().toLowerCase().replace(/^\[|\]$/g, '')
     if (!rawDomain) return false
     if (rawDomain.startsWith('.')) {
@@ -106,12 +108,12 @@ export function toPlaywrightSeedCookie<T extends BrowserSeedCookie>(cookie: T, o
     expires = Math.floor(rawExpires > 1e11 ? rawExpires / 1000 : rawExpires)
     if (expires * 1000 <= nowMs) return null
   }
-  let https = false
-  try { https = new URL(origin).protocol === 'https:' } catch { https = false }
+  let trustworthy = false
+  try { trustworthy = isTrustworthyCookieOrigin(new URL(origin)) } catch { trustworthy = false }
   let secure = cookie.secure === true
   let sameSite = cookie.sameSite
   if (sameSite === 'None' && !secure) {
-    if (https) secure = true
+    if (trustworthy) secure = true
     else sameSite = 'Lax'
   }
   return {

@@ -6,6 +6,8 @@
  *     `kovo-run --prove` script never carries one, so every script call rejects `<family>_requires_composite_dag`;
  *   - control-less call: every registry mode of the family names a denied-control role field its control-legitimacy
  *     stage reads; no such role tagged literally means a fail-closed `missing_negative_control` rejection;
+ *   - uncheckable call: a family with zero registered mode rows (no role contract to check) or an explicit `--mode`
+ *     naming none of its rows (settlement forwards only a registered mode to the kernel) is never `dry_run_ready`;
  *   - arm-method mismatch (route settlements whose kernel compares arm methods, e.g. `file_boundary`): two registry
  *     arms of the mode tagged literally on requests whose HTTP methods are statically known and differ, which the
  *     kernel rejects fail-closed as `arm_method_mismatch` before reading any response.
@@ -48,6 +50,27 @@ function compositeOnlyGap(family: string, via: '--prove' | '--mode'): string {
 /** The mode's denied-control role fields plus their registry synonyms. */
 function controlTagsOf(m: V8FamilyModeSpec): readonly string[] {
   return m.controlRoles.flatMap(r => [r, ...(m.roleAliases[r] ?? [])])
+}
+
+/** A v8 family call the registry cannot check: zero mode rows, or an explicit `--mode` naming none of them. */
+function uncheckableModeGap(
+  family: string,
+  mode: string | undefined,
+  modes: readonly V8FamilyModeSpec[],
+): string {
+  const valid = modes.map(m => m.mode)
+  if (valid.length === 0) {
+    return (
+      `settlement gap: ${family} registers no mode row, so the dry run cannot check its kernel role fields and ` +
+      `refuses dry_run_ready (fail closed). Fix: prove the impact with an oracle that lists a mode contract ` +
+      '(kovo-run --help lists them), or run the real round and read its kernel verdict.'
+    )
+  }
+  return (
+    `settlement gap: --mode ${JSON.stringify(mode)} is not a registered ${family} mode, so settlement would not ` +
+    `forward it to the kernel (fail closed). Fix: --mode one of ${valid.join(' | ')} (or omit --mode), then re-run ` +
+    `--dry-run (kovo-run --oracle ${family} --help prints each mode's recipe).`
+  )
 }
 
 function controlLessGap(family: string, modes: readonly V8FamilyModeSpec[]): string {
@@ -171,9 +194,9 @@ function armMethodGaps(input: Pick<ProofScriptInput, 'oracle' | 'mode' | 'script
 }
 
 /**
- * The settlement gap lines of a `--dry-run` call (`[]` = none provable): v8 family composite-only / control-less
- * calls and same-method-arm route arm mismatches. `roleTags` = the script's literal `role` tags; a dynamic role tag
- * never stands in for the denied control (the host cannot see it statically).
+ * The settlement gap lines of a `--dry-run` call (`[]` = none provable): v8 family composite-only / uncheckable /
+ * control-less calls and same-method-arm route arm mismatches. `roleTags` = the script's literal `role` tags; a
+ * dynamic role tag never stands in for the denied control (the host cannot see it statically).
  */
 export function v8DryRunSettlementGaps(
   input: Pick<ProofScriptInput, 'oracle' | 'mode' | 'script'>,
@@ -185,8 +208,9 @@ export function v8DryRunSettlementGaps(
   const spec = v8FamilySpecOf(input.oracle)
   if (spec === null) return []
   if (isCompositeOnly(input.mode)) return [compositeOnlyGap(input.mode, '--mode')]
-  if (spec.modes.length === 0) return []
   const named = spec.modes.filter(m => m.mode === input.mode)
+  if (spec.modes.length === 0 || (input.mode !== undefined && named.length === 0))
+    return [uncheckableModeGap(spec.canonicalName, input.mode, spec.modes)]
   const scoped = named.length > 0 ? named : spec.modes
   const controlled = scoped.some(m => controlTagsOf(m).some(t => roleTags.has(t)))
   return controlled ? [] : [controlLessGap(spec.canonicalName, scoped)]

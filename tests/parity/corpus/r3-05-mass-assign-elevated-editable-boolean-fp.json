@@ -338,7 +338,8 @@
           "schemaRef": "#/components/schemas/UserUpdate",
           "file": "openapi.yaml",
           "line": 42
-        }
+        },
+        "transcript": []
       }
     }
   ]

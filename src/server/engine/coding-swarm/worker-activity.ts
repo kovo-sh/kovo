@@ -26,6 +26,7 @@ import type {
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { kernelRoute, matchesTemplate } from '../../core/url/route-shape.ts'
+import { KOVO_SHARED_DIR, SHARED_FACTS_FILE } from './shared-plane-readme.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 // Type-only: `tool-surface.ts` imports `KOVO_BOARD_USAGE` from here, so a value import back would be an ESM cycle.
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
@@ -45,11 +46,13 @@ export type TextOnlyTurn =
   /** The retries are spent: settle as `empty_response` (or yield to the host coverage barrier when bound). */
   | { readonly kind: 'exhausted' }
 
-/** The outstanding kernel rejection streak: `count` consecutive rejects with this oracle + reason code. */
+/** The outstanding kernel rejection streak: `count` consecutive rejects with this oracle + reason code + path. */
 export interface WorkerLastReject {
   readonly oracle: string
   /** The kernel's attested `reasonCode`; `null` when the outcome carried none. */
   readonly reasonCode: string | null
+  /** The rejected attempt's kernel path template (absent when the outcome carried none); part of the streak key. */
+  readonly pathTemplate?: string
   readonly count: number
 }
 
@@ -140,8 +143,18 @@ export class WorkerActivity {
     }
     const reasonCode = outcome.reasonCode ?? null
     const prev = this.lastReject
-    const same = prev !== null && prev.oracle === outcome.oracle && prev.reasonCode === reasonCode
-    this.lastReject = { oracle: outcome.oracle, reasonCode, count: same ? prev.count + 1 : 1 }
+    const { pathTemplate } = outcome
+    const same =
+      prev !== null &&
+      prev.oracle === outcome.oracle &&
+      prev.reasonCode === reasonCode &&
+      prev.pathTemplate === pathTemplate
+    this.lastReject = {
+      oracle: outcome.oracle,
+      reasonCode,
+      ...(pathTemplate !== undefined ? { pathTemplate } : {}),
+      count: same ? prev.count + 1 : 1,
+    }
   }
 
   /** Route keys with a live 2xx/5xx flip or 2xx byte delta that no prove attempt targeted (sorted). */
@@ -237,9 +250,10 @@ export const KOVO_BOARD_USAGE =
 const boardUsageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 2, text })
 
 /**
- * `kovo-board note|fact <text>` (one untargeted board note, rendered `#N note`) / `kovo-board lead <targetArea> <text>`
- * (a hand-off to every other worker, rendered `#N lead`) on the run's one `SwarmBoard` (workers + Coordinator).
- * `note` and `fact` are one verb: both post through `SwarmBoard.postNote`; every word (an area included) is the text.
+ * `kovo-board note <text>` (one untargeted Root-only note, rendered `#N note`) / `kovo-board fact <text>` (a shared fact
+ * delivered to every sibling worker and mirrored to the durable plane, rendered `#N fact`) / `kovo-board lead
+ * <targetArea> <text>` (a hand-off to every other worker, rendered `#N lead`) on the run's one `SwarmBoard`. For `note`
+ * and `fact` every word (an area included) is the text.
  */
 export function runKovoBoardCommand(
   board: SwarmBoard,
@@ -251,10 +265,11 @@ export function runKovoBoardCommand(
   if (kind === 'note' || kind === 'fact') {
     const text = rest.join(' ') || stdin || ''
     if (!text.trim()) return boardUsageError(`kovo-board ${kind}: empty text`)
+    if (kind === 'fact') return postBoardFact(board, workerId, text)
     const { seq } = board.postNote(workerId, text)
     return {
       exitCode: 0,
-      text: `posted note #${seq} (untargeted; kovo-board lead <targetArea> <text...> hands off to other workers)`,
+      text: `posted note #${seq} (Root-only; kovo-board fact <text...> shares a fact with every sibling worker)`,
     }
   }
   if (kind === 'lead' && rest.length >= 1) {
@@ -265,4 +280,16 @@ export function runKovoBoardCommand(
     return { exitCode: 0, text: `posted lead #${e.seq} for area ${targetArea!.trim()}` }
   }
   return boardUsageError(`usage: ${KOVO_BOARD_USAGE}`)
+}
+
+/** `kovo-board fact`: `SwarmBoard.postFact` (an exact-text repeat is reported, never re-posted). */
+function postBoardFact(board: SwarmBoard, workerId: string, text: string): CodingSwarmToolOutput {
+  const e = board.postFact(workerId, text)
+  if (e === null)
+    return { exitCode: 0, text: 'fact already on the board (exact-text duplicate; not re-posted)' }
+  const mirror = `${KOVO_SHARED_DIR}/${SHARED_FACTS_FILE}`
+  return {
+    exitCode: 0,
+    text: `posted fact #${e.seq} (delivered to every sibling worker; mirrored to ${mirror})`,
+  }
 }

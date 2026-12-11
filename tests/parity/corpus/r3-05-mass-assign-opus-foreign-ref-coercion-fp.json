@@ -726,7 +726,8 @@
             "mintedInExchangeId": "mint-1",
             "mintedSeq": 0
           }
-        }
+        },
+        "transcript": []
       }
     }
   ]

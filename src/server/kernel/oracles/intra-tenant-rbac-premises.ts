@@ -298,7 +298,8 @@ function resolveAlive(
 ): TxEntry | null {
   const a = getTx(tx, id, ctx.probe.exchangeId)
   if (!a || a.fact.exchangeId === denied.exchangeId || a.fact.seq <= denied.seq) return null
-  if (!a.fact.isReadOperation || !isIdFreeCollectionRead(a.fact, a.fact, ctx.tenant)) return null
+  if (!a.fact.isReadOperation || idFreeRead(a.fact, a.fact, ctx.tenant, 'filter') !== 'free')
+    return null
   if (
     a.fact.operationKey === ctx.pf.operationKey ||
     a.fact.origin !== ctx.pf.origin ||
@@ -330,8 +331,8 @@ function aliveSelfIds(
   if (
     aSub.length < 2 ||
     !alive.fact.isReadOperation ||
-    !isIdFreeCollectionRead(alive.fact, alive.fact, ctx.tenant) ||
-    requestTokens(alive.fact).has(aSub)
+    idFreeRead(alive.fact, alive.fact, ctx.tenant, 'filter') !== 'free' ||
+    requestTokens(alive.fact)?.has(aSub) !== false
   )
     return null
   const own = principalSelfIdentity(alive.fact, ctx.graph.exchanges, custody, excluded)
@@ -352,13 +353,17 @@ function aliveSelfIds(
     const rows = custodyRows(f.responseJson, anchorSet)
     if (!rows) return null
     for (const id of rows.direct) all.add(id)
-    if (!isIdFreeCollectionRead(f, f, ctx.tenant)) continue
+    // BH66: an exhausted id walk could hide a self-read; the self set is unproven, fail closed. `literal`: an
+    // operator-filtered self-read still widens self (R3-05 review).
+    const idScan = idFreeRead(f, f, ctx.tenant, 'literal')
+    if (idScan === 'unknown') return null
+    if (idScan === 'bound') continue
     // Anchored reads add their differential ids; an unanchored one adds its principal-specific singleton fields (shadow).
     const sid = principalSelfIdentity(f, ctx.graph.exchanges, custody, excluded),
       extra = sid.kind === 'anchored' ? sid.ids : principalShadow(f, ctx.graph.exchanges, excluded)
     if (!extra) return null
     const fToks = requestTokens(f)
-    for (const id of extra) if (!fToks.has(id)) all.add(id)
+    for (const id of extra) if (!fToks?.has(id)) all.add(id)
   }
   return all
 }
@@ -417,6 +422,7 @@ function custodyRows(root: unknown, anchors: ReadonlySet<string>): CustodyRows |
 }
 const namesSelf = (f: FactExchange, self: ReadonlySet<string>): boolean => {
   const toks = requestTokens(f)
+  if (!toks) return true
   for (const id of self) if (toks.has(id)) return true
   return false
 }
@@ -453,37 +459,64 @@ function splitOpTokens(raw: string): Set<string> {
   flush()
   return out
 }
-function jsonHasEntityIdKey(node: unknown, tenant: string, d = 0): boolean {
-  if (d > 6 || !node || typeof node !== 'object') return false
-  if (Array.isArray(node)) return node.some(x => jsonHasEntityIdKey(x, tenant, d + 1))
-  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-    if ((typeof v === 'string' || typeof v === 'number') && isObjectIdKey(k)) {
-      const nv = normStr(String(v))
-      if (nv && nv !== tenant) return true
-    } else if (v && typeof v === 'object' && jsonHasEntityIdKey(v, tenant, d + 1)) return true
+/**
+ * BH66: under `filter` an id key binds the read when any scalar under it (operator-wrapped `{id:{_eq:x}}`, `_in` arrays)
+ * names a non-tenant value; `literal` binds only a scalar directly under the key. An exhausted walk is `unknown`, never
+ * id-free. R3-05 review: accept gates use `filter`; the self-set union uses `literal`, since a `bound` read is skipped
+ * there and skipping an operator-filtered self-read narrows self (the permissive direction).
+ */
+type IdScan = 'free' | 'bound' | 'unknown'
+type IdBinding = 'filter' | 'literal'
+function scanEntityIds(
+  node: unknown,
+  tenant: string,
+  mode: IdBinding,
+  idKey = false,
+  d = 0,
+): IdScan {
+  if (typeof node === 'string' || typeof node === 'number') {
+    const nv = normStr(String(node))
+    return idKey && nv && nv !== tenant ? 'bound' : 'free'
   }
-  return false
+  if (!node || typeof node !== 'object') return 'free'
+  if (d > 6) return 'unknown'
+  let out: IdScan = 'free'
+  for (const [k, v] of Array.isArray(node)
+    ? node.map(x => ['', x] as const)
+    : Object.entries(node)) {
+    const r = scanEntityIds(
+      v,
+      tenant,
+      mode,
+      isObjectIdKey(k) || (mode === 'filter' && idKey),
+      d + 1,
+    )
+    if (r === 'bound') return r
+    if (r === 'unknown') out = r
+  }
+  return out
 }
-function isIdFreeCollectionRead(
+function idFreeRead(
   sib: FactExchange,
   pf: FactExchange,
   tenant: string,
+  mode: IdBinding,
   shared?: readonly string[],
-): boolean {
+): IdScan {
   const pfToks = requestTokens(pf),
     allowed = new Set<string>([tenant])
   for (const raw of shared ?? []) {
     const s = normStr(raw)
-    if (s && pfToks.has(s)) allowed.add(s)
+    if (s && pfToks?.has(s)) allowed.add(s)
   }
   if (sib.transport === 'rest') {
     const ts = pathSegs(sib.pathTemplate),
       cs = pathSegs(sib.pathAndQuery),
       ids = new Set(sib.objectIds)
-    if (ts.length === 0 || ts.length !== cs.length) return false
+    if (ts.length === 0 || ts.length !== cs.length) return 'bound'
     for (let i = 0; i < ts.length; i += 1) {
       if ((isParam(ts[i]!) || ids.has(cs[i]!)) && (i === ts.length - 1 || !allowed.has(cs[i]!)))
-        return false
+        return 'bound'
     }
   }
   const qi = sib.pathAndQuery.indexOf('?')
@@ -492,12 +525,14 @@ function isIdFreeCollectionRead(
       qs = hi >= 0 ? sib.pathAndQuery.slice(qi + 1, hi) : sib.pathAndQuery.slice(qi + 1)
     for (const [k, v] of new URLSearchParams(qs)) {
       const nv = normStr(v)
-      if (isObjectIdKey(k) && nv && nv !== tenant) return false
+      if (isObjectIdKey(k) && nv && nv !== tenant) return 'bound'
     }
   }
-  if (jsonHasEntityIdKey(sib.requestJson, tenant)) return false
+  const body = scanEntityIds(sib.requestJson, tenant, mode)
+  if (body !== 'free') return body
   const sibToks = requestTokens(sib)
-  return sib.objectIds.every(oid => !sibToks.has(oid) || allowed.has(oid))
+  if (!sibToks) return 'unknown'
+  return sib.objectIds.every(oid => !sibToks.has(oid) || allowed.has(oid)) ? 'free' : 'bound'
 }
 function sharesNarrowRouter(sib: FactExchange, pf: FactExchange, routeModuleId?: string): boolean {
   if (sib.transport !== pf.transport || sib.origin !== pf.origin) return false
@@ -653,7 +688,7 @@ function findExistingCollectionTarget(
   for (const id of itemIds) {
     if (id.length < 2 || excluded.has(id) || (want && id !== want)) continue
     if (respIds.size > 0 && !respIds.has(id)) continue
-    const bound = restItemSeg !== null ? restItemSeg === id : pfToks.has(id)
+    const bound = restItemSeg !== null ? restItemSeg === id : !!pfToks?.has(id)
     if (bound && !entityCreatedByAttacker(ctx, id)) return id
   }
   return null
@@ -679,7 +714,7 @@ function validateServerPageGate(
     return no('page_gate_probe_is_read', 'server_page_gate requires non-read probe')
   const aSub = normStr(p.actorSubject),
     tSub = normStr(p.targetSubject)
-  if (aSub.length < 2 || aSub === tSub || requestTokens(ctx.pf).has(aSub)) {
+  if (aSub.length < 2 || aSub === tSub || requestTokens(ctx.pf)?.has(aSub) !== false) {
     return no('page_gate_self_mutation', 'server_page_gate requires non-self attested actorSubject')
   }
   const tx = indexTx(ctx.graph, ctx.transcript),
@@ -853,8 +888,8 @@ function validateDynamicSiblingDenial(
       eid === normStr(ctx.probe.actorPersona) ||
       self.has(eid) ||
       namesSelf(ctx.pf, self) ||
-      !requestTokens(mem.fact).has(eid) ||
-      !requestTokens(ctx.pf).has(eid) ||
+      !requestTokens(mem.fact)?.has(eid) ||
+      !requestTokens(ctx.pf)?.has(eid) ||
       entityCreatedByAttacker(ctx, eid)
     ) {
       return no(
@@ -888,7 +923,7 @@ function validateDynamicSiblingDenial(
     )
     return effSib === 0 &&
       existing !== null &&
-      isIdFreeCollectionRead(mem.fact, ctx.pf, ctx.tenant, p.sharedScopeIds) &&
+      idFreeRead(mem.fact, ctx.pf, ctx.tenant, 'filter', p.sharedScopeIds) === 'free' &&
       sharesNarrowRouter(mem.fact, ctx.pf, p.routeModuleId)
       ? OK
       : no(
@@ -921,7 +956,7 @@ export const validateDynamicPremise = (
       ? validateDynamicSiblingDenial(p, withAttestedCarriers(ctx, p.attestedAuthHeaders))
       : validateCausalEscalation()
 const bindsEntity = (f: FactExchange, eid: string): boolean =>
-  requestTokens(f).has(eid) ||
+  !!requestTokens(f)?.has(eid) ||
   f.objectIds.includes(eid) ||
   collectSubjectIds(f.responseJson).has(eid)
 export function verifyDynamicReadback(
@@ -974,7 +1009,8 @@ export function verifyDynamicReadback(
     return no('non_monotonic_sibling_effect_rank', 'rank-2 probe requires durable delete readback')
   if (p.scope === 'same_owner_entity') {
     const eid = normStr(p.entityId)
-    return bindsEntity(bF, eid) && (delEffect ? requestTokens(aF).has(eid) : bindsEntity(aF, eid))
+    return bindsEntity(bF, eid) &&
+      (delEffect ? !!requestTokens(aF)?.has(eid) : bindsEntity(aF, eid))
       ? OK
       : no('sibling_entity_not_bound_by_probe', 'before/after readback must bind entity E')
   }
@@ -1002,7 +1038,7 @@ export function verifyDynamicReadback(
       existing !== null &&
       bindsEntity(bF, existing) &&
       collectResponsePrimaryIds(bF.responseJson).has(existing) &&
-      requestTokens(aF).has(existing)
+      !!requestTokens(aF)?.has(existing)
     return sameOwnerSession && delBound
       ? OK
       : no(

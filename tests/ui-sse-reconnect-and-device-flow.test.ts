@@ -15,11 +15,7 @@ import {
   SSE_RECONNECT_BACKOFF,
 } from '../src/components/retry-backoff.ts'
 import type { TimerPort } from '../src/components/retry-backoff.ts'
-import {
-  isPatchInFlight,
-  patchInFlightRunCount,
-  runExclusivePatch,
-} from '../src/components/run/patch-inflight.ts'
+import { isPatchInFlight, runExclusivePatch } from '../src/components/run/patch-inflight.ts'
 import { isNonTerminalRunStatus } from '../src/shared/run-status.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -122,7 +118,6 @@ test('patch in-flight set is shared across views and drained on settle or failur
     /boom/,
   )
   assert.equal(isPatchInFlight('run-a', 'f-3'), false)
-  assert.equal(patchInFlightRunCount(), 0)
 })
 
 test('device flow: only expired/denied end the flow; error and thrown polls retry', () => {

@@ -56,6 +56,7 @@ import {
 import { evaluateBoundaryWitness } from './boundary-witness.ts'
 import { priorRunGrantVeto, windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import { createdObjectBinding, createdParentSubresourceId } from './tenancy-created-id.ts'
+import { sanitizedSubsetVeto } from './tenancy-sanitized-subset.ts'
 import {
   assessPeerIsolation,
   assessPeerTier,
@@ -844,7 +845,7 @@ function findDeniedControl(
 }
 
 export function evaluateTenancyCanary(input: TenancyCanaryInput): TenancyCanaryVerdict {
-  const v = canaryCore(input)
+  const v = sanitizedSubsetVeto(input, canaryCore(input))
   return priorRunGrantVeto(input, v, v.evidence.victimTenant, { interveningShareFree: false })
 }
 function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {

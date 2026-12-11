@@ -22,6 +22,19 @@ import type { MintedPersonaSession, ResolvedPersona } from '../src/server/bounda
 import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
 import { Store } from '../src/server/store.ts'
 
+/** Log out one worker's tracked persona clones (siblings untouched), mirroring production per-worker clone custody. */
+function logoutWorkerClones(execution: Execution, assignmentId: string): number {
+  type TrackedClone = { clone: { isLoggedOut(): boolean; logout(): void } }
+  const tracked = (execution as unknown as { workerSessionClones: Map<string, TrackedClone[]> }).workerSessionClones
+  let loggedOut = 0
+  for (const { clone } of tracked.get(assignmentId) ?? []) {
+    if (clone.isLoggedOut()) continue
+    clone.logout()
+    loggedOut += 1
+  }
+  return loggedOut
+}
+
 const APP_ORIGIN = 'https://app.example.test'
 const PUBLIC_ADDRESS = { address: '93.184.216.34', family: 4 }
 
@@ -255,7 +268,7 @@ test('A1a: sessionPool.rotate() updates headers seen by an already-cloned worker
   )
 
   // Logging out workerB still isolates workerB while workerA keeps receiving v2
-  assert.equal(execution.logoutWorkerSession(workerB.assignmentId), 1)
+  assert.equal(logoutWorkerClones(execution, workerB.assignmentId), 1)
   assert.equal(buildPersonaHeader(workerB.grant.personas!.get('imported_live')!, APP_ORIGIN), null)
   assert.equal(
     buildPersonaHeader(workerA.grant.personas!.get('imported_live')!, APP_ORIGIN)?.Cookie,

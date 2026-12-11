@@ -30,7 +30,6 @@ import {
   inferV8OracleFamilyDetailed,
   type HydratableTranscriptIndex,
 } from '../src/server/v8-oracle-hydrate.ts'
-import { TranscriptStore, evaluateClaims } from '../src/server/verify-claims.ts'
 import '../src/server/terminal-oracle-registry.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -74,90 +73,6 @@ function signedEntry(
   }
   return { ...base, hostSignature: signHostRecord(base, SIGNING_KEY) }
 }
-
-test('Fix 1b (R3-05 Must-Fix 1): evaluateClaims validates signed raceTransport for h2-single-packet and includes op="race" in transcriptStatusSteps & citedRecords', () => {
-  const store = new TranscriptStore(Buffer.from('r4-race-transport-secret'))
-  const mkRead = (bal: number, startedAt: number, role: 'setup' | 'control') => store.record({
-    op: 'http', startedAt, durationMs: 5,
-    request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/wallet', headers: {}, bodyBytes: 0, bodySha256: sha256Hex(''), nonce: `w-${startedAt}`, sessionRole: role, personaHandle: 'member_a' },
-    response: { status: 200, headers: { 'content-type': 'application/json' }, bodyBytes: 16, bodySha256: sha256Hex(`{"balance":${bal}}`), mediaType: 'application/json' },
-    body: `{"balance":${bal}}`,
-  })
-  const mkRace = (transport: 'h2-single-packet' | 'http1-fallback' | undefined, body: string, startedAt: number, raceBatchId: string, path = '/api/redeem') => store.record({
-    op: 'race',
-    ...(transport ? { raceTransport: transport } : {}),
-    startedAt,
-    durationMs: 30,
-    request: { origin: ORIGIN, method: 'POST', pathAndQuery: path, headers: {}, bodyBytes: 13, bodySha256: sha256Hex('{"amount":10}'), nonce: `n-${startedAt}`, sessionRole: 'probe', personaHandle: 'member_a', raceBatchId } as never,
-    rawRequestBody: '{"amount":10}',
-    response: { status: 200, headers: { 'content-type': 'application/json' }, bodyBytes: body.length, bodySha256: sha256Hex(body), mediaType: 'application/json' },
-    body,
-  })
-  const pre = mkRead(100, 9_900, 'setup')
-  const h2a = mkRace('h2-single-packet', '{"redeemed":1}', 10_000, 'batch-r4-h2')
-  const h2b = mkRace('h2-single-packet', '{"redeemed":2}', 10_002, 'batch-r4-h2')
-  const h1a = mkRace('http1-fallback', '{"redeemed":1}', 10_000, 'batch-r4-h1')
-  const h1b = mkRace('http1-fallback', '{"redeemed":2}', 10_002, 'batch-r4-h1')
-  const noTr = mkRace(undefined, '{"redeemed":3}', 10_003, 'batch-r4-h2')
-  const post = mkRead(90, 10_100, 'control')
-  const serial = store.record({
-    op: 'http', startedAt: 10_200, durationMs: 10,
-    request: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/redeem', headers: {}, bodyBytes: 13, bodySha256: sha256Hex('{"amount":10}'), nonce: 's1', sessionRole: 'control', personaHandle: 'member_a' },
-    rawRequestBody: '{"amount":10}',
-    response: { status: 200, headers: { 'content-type': 'application/json' }, bodyBytes: 14, bodySha256: sha256Hex('{"redeemed":1}'), mediaType: 'application/json' },
-    body: '{"redeemed":1}',
-  })
-  const serialPost = mkRead(80, 10_300, 'control')
-  const cons = {
-    baselineExchangeId: pre.exchangeId, postExchangeId: post.exchangeId,
-    serialExchangeIds: [serial.exchangeId], serialPostExchangeId: serialPost.exchangeId,
-    balanceField: 'balance',
-  }
-
-  // Bare race claims without conservation evidence MUST fail closed under 'other'/empty labels
-  assert.equal(evaluateClaims(store, [{ kind: 'race', exchangeIds: [h2a.exchangeId, h2b.exchangeId], mode: 'h2-single-packet' }]).passed, false)
-  // h2-single-packet passes ONLY when all race records have signed raceTransport='h2-single-packet' + conservation evidence
-  assert.equal(evaluateClaims(store, [{ kind: 'race', exchangeIds: [h2a.exchangeId, h2b.exchangeId], mode: 'h2-single-packet', ...cons }]).passed, true)
-  assert.equal(evaluateClaims(store, [{ kind: 'race', exchangeIds: [h1a.exchangeId, h1b.exchangeId], mode: 'h2-single-packet', ...cons }]).passed, false)
-  assert.equal(evaluateClaims(store, [{ kind: 'race', exchangeIds: [h2a.exchangeId, h1b.exchangeId], mode: 'h2-single-packet', ...cons }]).passed, false)
-  assert.equal(evaluateClaims(store, [{ kind: 'race', exchangeIds: [h2a.exchangeId, noTr.exchangeId], mode: 'h2-single-packet', ...cons }]).passed, false)
-  // http1-fallback still passes when mode is 'http1-fallback' + conservation evidence
-  assert.equal(evaluateClaims(store, [{ kind: 'race', exchangeIds: [h1a.exchangeId, h1b.exchangeId], mode: 'http1-fallback', ...cons }]).passed, true)
-
-  // op='race' exchanges participate in citedRecords (intermediate-stub gate catches a queued-job race record)
-  const stubStore = new TranscriptStore(Buffer.from('r4-race-stub-secret'))
-  const stubBody = '{"jobId":"job_9911","status":"queued"}'
-  const stubRace = stubStore.record({
-    op: 'race', raceTransport: 'h2-single-packet', startedAt: 20_000, durationMs: 10,
-    request: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/jobs/export', headers: {}, bodyBytes: 2, bodySha256: sha256Hex('{}'), nonce: 'n2', sessionRole: 'probe', personaHandle: 'member_a' },
-    response: { status: 202, headers: { 'content-type': 'application/json' }, bodyBytes: stubBody.length, bodySha256: sha256Hex(stubBody), mediaType: 'application/json' },
-    body: stubBody,
-  })
-  const stubEval = evaluateClaims(stubStore, [{ kind: 'body_contains', exchangeId: stubRace.exchangeId, text: 'job_9911' }])
-  assert.equal(stubEval.passed, false, 'op="race" queued-job stub must be caught by citedRecords intermediate-stub gate')
-  assert.ok(stubEval.failures.some(f => /terminal_impact_unproven/i.test(f)))
-
-  // op='race' exchanges participate in transcriptStatusSteps (status-only divergence gate sees race probe vs control)
-  const divStore = new TranscriptStore(Buffer.from('r4-race-div-secret'))
-  const ctrlRec = divStore.record({
-    op: 'http', startedAt: 30_000, durationMs: 10,
-    request: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/items', headers: {}, bodyBytes: 2, bodySha256: sha256Hex('{}'), nonce: 'n3', sessionRole: 'control', personaHandle: 'member_a' },
-    response: { status: 200, headers: { 'content-type': 'application/json' }, bodyBytes: 11, bodySha256: sha256Hex('{"ok":true}'), mediaType: 'application/json' },
-    body: '{"ok":true}',
-  })
-  const errRace = divStore.record({
-    op: 'race', raceTransport: 'http1-fallback', startedAt: 30_050, durationMs: 10,
-    request: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/items', headers: {}, bodyBytes: 2, bodySha256: sha256Hex('{}'), nonce: 'n4', sessionRole: 'probe', personaHandle: 'member_a' },
-    response: { status: 500, headers: { 'content-type': 'application/json' }, bodyBytes: 17, bodySha256: sha256Hex('{"error":"fault"}'), mediaType: 'application/json' },
-    body: '{"error":"fault"}',
-  })
-  const divEval = evaluateClaims(divStore, [
-    { kind: 'status', exchangeId: ctrlRec.exchangeId, expected: 200 },
-    { kind: 'status', exchangeId: errRace.exchangeId, expected: 500 },
-  ])
-  assert.equal(divEval.passed, false, 'status-only divergence against op="race" must be seen by transcriptStatusSteps')
-  assert.ok(divEval.failures.some(f => /status-only divergence/i.test(f)))
-})
 
 // ============================================================================
 // 3. parser_cache_differential mode normalization & full PARSER_CACHE_INF_KEYS

@@ -7,7 +7,7 @@ import { runLifecycleLabel } from '../run-state.ts'
 import type { IconName } from './icons.tsx'
 
 // The one run vocabulary (mode × lifecycle × phase) lives in `run-state.ts`; re-exported for run views.
-export { lifecycleBreakdown, RUN_LIFECYCLES, RUN_PHASES, runLifecycleLabel, runLifecycleMeta, runLifecycleOf, runModeMeta, runModeOf, runPhaseOf } from '../run-state.ts'
+export { runLifecycleMeta, runLifecycleOf } from '../run-state.ts'
 export type { RunLifecycle, RunMode, RunPhaseInfo, RunPhaseKey } from '../run-state.ts'
 
 export const VIEW_IDS = ['overview', 'workflow', 'queue', 'findings', 'report', 'surface', 'exchanges', 'activity'] as const

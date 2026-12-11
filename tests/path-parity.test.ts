@@ -1,14 +1,14 @@
 /**
  * Wave 2 / Item #4 — Confirmation-Path Parity Corpus & Per-Path Guard Closure.
  *
- * Replays recorded TP/FP host-exchange + claim-envelope transcripts from
- * `tests/parity/corpus/*.json` through ALL live confirmation entry points:
- *   1. `verifyReplaySpec` (strict receipt default, real loopback HTTP + RequestBroker + LocalJqBackend)
- *   2. `evaluateClaims` (`TranscriptStore` + `HostFactLog.fromTranscriptStore`)
- *   3. `verifyCompositeReceipt` (multi-hop composite chains + decoy twins)
+ * Replays recorded TP/FP host-exchange transcripts from `tests/parity/corpus/*.json` through the live
+ * confirmation entry points:
+ *   1. `verifyReplaySpec` (retired declarative jq VM; fails closed under every label permutation)
+ *   2. `verifyCompositeReceipt` (multi-hop composite chains + decoy twins)
+ *   3. `buildAgentScriptReceipt` -> `evaluateSingleHopEnvelope` (agent-script single-hop receipts)
+ *   4. `verifyReceipt` (single-hop proof receipts with host-minted oracles)
  *
- * Enforces label-permutation invariance (`canonical`, `'other'`, `CWE-20`, `CWE-only`,
- * `free-text title`) and pins all closed per-path fail-open seams.
+ * and pins all closed per-path fail-open seams.
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -65,7 +65,7 @@ import {
   type SingleHopOracleRule,
 } from '../src/server/terminal-oracle-registry.ts'
 import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
-import { TranscriptStore, evaluateClaims, type VerifyClaim } from '../src/server/verify-claims.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
@@ -159,6 +159,8 @@ interface ParityCase {
     nowMs?: number
     precomputedScaResults?: ParityScaCorrelationResult[]
     repoFiles?: Record<string, string>
+    /** Pointer-only field overrides keyed by corpus exchange id (fields the recorded exchange does not carry). */
+    pointerOverrides?: Record<string, Record<string, unknown>>
   }
   /** Substring the agentScriptReceipt rejection reason must contain (pins the specific soundness gate). */
   agentScriptExpectedReason?: string
@@ -223,8 +225,8 @@ interface ParityCase {
       unitDebit?: number
     }
   }
-  claims?: VerifyClaim[]
-  bareClaims?: VerifyClaim[]
+  /** Worker claim envelope the agent-script receipt builder consumes (`buildAgentScriptReceipt`). */
+  claims?: Record<string, unknown>[]
   composite?: {
     chainId: string
     terminalVulnClass: string
@@ -270,121 +272,6 @@ export const PERMUTATIONS: readonly PermutationKind[] = [
   'cwe_20',
   'other',
 ]
-
-export type ParityEntryPoint =
-  | 'verifyReplaySpec'
-  | 'evaluateClaims'
-  | 'verifyCompositeReceipt'
-
-export interface OtherLabelLayeringException {
-  readonly entryPoint: ParityEntryPoint
-  readonly permutation: 'other' | 'cwe_20' | 'free_text'
-  readonly impactFilter?: 'all' | 'injection' | 'non_injection'
-  readonly tpExpectedConfirmed: boolean
-  readonly fpExpectedConfirmed: false
-  readonly invariant: string
-  readonly rationale: string
-}
-
-/**
- * R2-11 explicit typed layering table documenting why strict declarative receipt paths
- * fail closed on unmodelled labels (`other`, `cwe_20`, and schema-required `CWE-0` in
- * `verifyReplaySpec` under `free_text`), while structured-claim (`evaluateClaims`) and
- * self-bound composite (`verifyCompositeReceipt`) entry points confirm genuine TPs.
- *
- * Every `(entryPoint, side, permutation)` cell asserts a deterministic verdict through this table.
- */
-export const OTHER_LABEL_EXCEPTION_TABLE: ReadonlyArray<OtherLabelLayeringException> = [
-  {
-    entryPoint: 'verifyReplaySpec',
-    permutation: 'other',
-    tpExpectedConfirmed: false,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-H-14',
-    rationale: 'DeclarativeReplaySpec requires a modelled CWE; generic "other"/CWE-0 fails closed in strict ProofReceipt mode.',
-  },
-  {
-    entryPoint: 'verifyReplaySpec',
-    permutation: 'cwe_20',
-    tpExpectedConfirmed: false,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-H-14',
-    rationale: 'Unmodelled CWE-20 has no strict receipt rule in CWE_TO_RECEIPT_CLASS and fails closed.',
-  },
-  {
-    entryPoint: 'verifyReplaySpec',
-    permutation: 'free_text',
-    tpExpectedConfirmed: false,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-H-14',
-    rationale: 'declarativeReplaySpecSchema mandates /^CWE-\\d{1,5}$/; free-text-only specs carry placeholder CWE-0 which fails closed under CWE-first classification.',
-  },
-  {
-    entryPoint: 'evaluateClaims',
-    permutation: 'other',
-    tpExpectedConfirmed: true,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-11',
-    rationale: 'Structured kernel claims carry self-contained oracle proofs independent of outer label; TPs pass while FPs fail closed via transcript-shape inference.',
-  },
-  {
-    entryPoint: 'evaluateClaims',
-    permutation: 'cwe_20',
-    tpExpectedConfirmed: true,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-11',
-    rationale: 'Structured kernel claims prove impact directly from host transcript even when outer finding CWE is generic CWE-20; FPs fail closed.',
-  },
-  {
-    entryPoint: 'evaluateClaims',
-    permutation: 'free_text',
-    tpExpectedConfirmed: true,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-11',
-    rationale: 'Structured kernel claims confirm TPs and reject FPs uniformly under free-text-only labels.',
-  },
-  {
-    entryPoint: 'verifyCompositeReceipt',
-    permutation: 'other',
-    tpExpectedConfirmed: true,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-11',
-    rationale: 'CompositeProofReceipt binds terminalVulnClass inside the host-verified receipt rather than outer labels; TPs confirm and FPs fail closed.',
-  },
-  {
-    entryPoint: 'verifyCompositeReceipt',
-    permutation: 'cwe_20',
-    tpExpectedConfirmed: true,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-11',
-    rationale: 'CompositeProofReceipt terminal oracle is bound to receipt.terminalVulnClass, invariant to outer CWE-20 labels.',
-  },
-  {
-    entryPoint: 'verifyCompositeReceipt',
-    permutation: 'free_text',
-    tpExpectedConfirmed: true,
-    fpExpectedConfirmed: false,
-    invariant: 'R2-11',
-    rationale: 'CompositeProofReceipt terminal oracle is invariant to outer free-text labels.',
-  },
-]
-
-function expectedVerdictFor(
-  entryPoint: ParityEntryPoint,
-  c: Pick<ParityCase, 'side' | 'canonicalLabel'>,
-  perm: PermutationKind,
-): boolean {
-  if (c.side === 'fp') return false
-  if (perm === 'canonical' || perm === 'cwe_only' || perm === 'adversarial_title') return true
-  const isInjection = c.canonicalLabel.claimedImpact === 'injection'
-  const row = OTHER_LABEL_EXCEPTION_TABLE.find(e =>
-    e.entryPoint === entryPoint &&
-    e.permutation === perm &&
-    (!e.impactFilter || e.impactFilter === 'all' || (e.impactFilter === 'injection' ? isInjection : !isInjection)),
-  )
-  assert.ok(row, `Missing OTHER_LABEL_EXCEPTION_TABLE entry for (${entryPoint}, ${perm}, injection=${isInjection})`)
-  return row.tpExpectedConfirmed
-}
 
 type ManifestReceiptRule = SingleHopOracleRule
 const MANIFEST_RECEIPT_RULES: readonly ManifestReceiptRule[] = SINGLE_HOP_ORACLE_RULES
@@ -655,11 +542,10 @@ function populateTranscriptStore(
 
 /**
  * Production agent-script single-hop path: the host-recorded transcript is signed with the session key (with
- * host capability emission/consumption provenance), the verify oracle (`evaluateClaims`) must pass on the
- * script's claims, and the host-built receipt must confirm through the production single-hop envelope with the
- * grant's persona policy.
+ * host capability emission/consumption provenance), and the host-built receipt must confirm through the production
+ * single-hop envelope with the grant's persona policy.
  */
-function evaluateAgentScriptReceiptPath(c: ParityCase, origin: string): { built: boolean; oraclePassed: boolean; confirmed: boolean; reason: string } {
+function evaluateAgentScriptReceiptPath(c: ParityCase, origin: string): { built: boolean; confirmed: boolean; reason: string } {
   // Production verify-rpc records the host-resolved TYPED persona tenant (never a label-derived one).
   const { store, idMap } = populateTranscriptStore(c, origin, {}, { typedPersonaTenant: true })
   const byStoreId = new Map(c.exchanges.map(ex => [idMap.get(ex.id)!, ex]))
@@ -677,82 +563,35 @@ function evaluateAgentScriptReceiptPath(c: ParityCase, origin: string): { built:
   })
   const factLog = HostFactLog.fromTranscriptStore(store, { hostTranscript: { ...projected, entries } })
   const claims = remapClaimIds(c.claims ?? [], idMap)
-  const oracle = evaluateClaims(store, claims, {
-    factLog,
-    allowedExchangeIds: new Set(store.list().map(r => r.exchangeId)),
-    claimedImpact: c.canonicalLabel.claimedImpact,
-    claimedBoundary: c.canonicalLabel.claimedBoundary,
-    cwe: c.canonicalLabel.cwe ?? null,
-    category: c.canonicalLabel.category ?? null,
-    title: c.canonicalLabel.title ?? null,
-    description: c.canonicalLabel.impact ?? null,
-  })
-  const built = buildAgentScriptReceipt({ claims: claims as unknown as Record<string, unknown>[], exchanges: [], factLog, origin, title: c.canonicalLabel.title ?? c.id })
-  if (!built) return { built: false, oraclePassed: oracle.passed, confirmed: false, reason: 'receipt_unbuildable' }
+  const built = buildAgentScriptReceipt({ claims, exchanges: [], factLog, origin, title: c.canonicalLabel.title ?? c.id })
+  if (!built) return { built: false, confirmed: false, reason: 'receipt_unbuildable' }
   const grant = buildGrant(origin, c.personas)
   const personaRoleLabels = Object.fromEntries(c.personas.map(p => [p.handle, p.roleLabel]))
   const res = evaluateSingleHopEnvelope(built.factLog, built, {
     signingKey: SIGNING_KEY,
     compositeOptions: { personaRoleLabels, ...buildCompositeVerifyOptionsFromGrant(grant) },
   })
-  return { built: true, oraclePassed: oracle.passed, confirmed: oracle.passed && res.confirmed, reason: oracle.passed ? res.reason : oracle.failures.join('; ') }
+  return { built: true, confirmed: res.confirmed, reason: res.reason }
 }
 
-function remapClaimIds(claims: readonly VerifyClaim[], idMap: ReadonlyMap<string, string>): VerifyClaim[] {
+const CLAIM_ID_FIELDS = ['exchangeId', 'controlExchangeId', 'probeExchangeId', 'beforeExchangeId', 'afterExchangeId', 'enrolledExchangeId',
+  'preChallengeExchangeId', 'postChallengeExchangeId', 'challengeExchangeId', 'baselineExchangeId', 'postExchangeId'] as const
+const CLAIM_ID_LIST_FIELDS = ['controlExchangeIds', 'controlIds', 'variantIds', 'exchangeIds', 'probeIds', 'serialExchangeIds'] as const
+
+/** Remaps corpus exchange ids to host-assigned store ids on every claim id field. */
+function remapClaimIds(claims: readonly Record<string, unknown>[], idMap: ReadonlyMap<string, string>): Record<string, unknown>[] {
   const mapId = (id: string): string => idMap.get(id) ?? id
   return claims.map(claim => {
-    switch (claim.kind) {
-      case 'status':
-      case 'header':
-      case 'body_contains':
-      case 'jsonpath':
-      case 'css':
-      case 'dom_sentinel':
-      case 'oob':
-        return { ...claim, exchangeId: mapId(claim.exchangeId) }
-      case 'boundary':
-        return { ...claim, controlExchangeId: mapId(claim.controlExchangeId), probeExchangeId: mapId(claim.probeExchangeId) }
-      case 'impact':
-        return {
-          ...claim,
-          probeExchangeId: mapId(claim.probeExchangeId),
-          ...(claim.beforeExchangeId ? { beforeExchangeId: mapId(claim.beforeExchangeId) } : {}),
-          ...(claim.afterExchangeId ? { afterExchangeId: mapId(claim.afterExchangeId) } : {}),
-          ...(claim.controlExchangeIds ? { controlExchangeIds: claim.controlExchangeIds.map(mapId) } : {}),
-        }
-      case 'structural_diff':
-        return { ...claim, controlIds: claim.controlIds.map(mapId), variantIds: claim.variantIds.map(mapId) }
-      case 'timing':
-        return { ...claim, controlIds: claim.controlIds.map(mapId), variantIds: claim.variantIds.map(mapId) }
-      case 'race':
-        return {
-          ...claim,
-          exchangeIds: claim.exchangeIds.map(mapId),
-          ...(claim.baselineExchangeId ? { baselineExchangeId: mapId(claim.baselineExchangeId) } : {}),
-          ...(claim.postExchangeId ? { postExchangeId: mapId(claim.postExchangeId) } : {}),
-          ...(claim.serialExchangeIds ? { serialExchangeIds: claim.serialExchangeIds.map(mapId) } : {}),
-        }
-      case 'composite_receipt':
-        return { ...claim, exchangeIds: claim.exchangeIds.map(mapId) }
-      case 'host_evaluated_expression':
-        return { ...claim, controlIds: claim.controlIds.map(mapId), probeIds: claim.probeIds.map(mapId) }
-      case 'mfa':
-        return {
-          ...claim,
-          enrolledExchangeId: mapId(claim.enrolledExchangeId),
-          preChallengeExchangeId: mapId(claim.preChallengeExchangeId),
-          postChallengeExchangeId: mapId(claim.postChallengeExchangeId),
-          ...(claim.challengeExchangeId ? { challengeExchangeId: mapId(claim.challengeExchangeId) } : {}),
-        }
-    }
+    const out: Record<string, unknown> = { ...claim }
+    for (const f of CLAIM_ID_FIELDS) if (typeof out[f] === 'string') out[f] = mapId(out[f] as string)
+    for (const f of CLAIM_ID_LIST_FIELDS) if (Array.isArray(out[f])) out[f] = (out[f] as string[]).map(mapId)
+    return out
   })
 }
 
 function buildCompositeFixture(c: ParityCase, origin: string): {
   receipt: CompositeProofReceipt
   transcript: HostSignedTranscript
-  store: TranscriptStore
-  claim: VerifyClaim
   options: CompositeVerifyOptions & { signingKey: string }
   exchangeById: Map<string, HostRecordedExchangeView>
 } {
@@ -935,32 +774,6 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
     ...(comp.attackerPersonas ? { attackerPersonas: comp.attackerPersonas } : {}),
     ...(comp.forbiddenShortcutPersonas ? { forbiddenShortcutPersonas: comp.forbiddenShortcutPersonas } : {}),
   }
-  const hostCompRes = verifyCompositeReceipt(receipt, transcript, options)
-  const { store, idMap } = populateTranscriptStore(c, origin)
-  const storeExchangeIds = c.exchanges.map(e => idMap.get(e.id)!)
-  const verifiedRec = store.recordCompositeVerification({
-    chainId: comp.chainId,
-    terminalVulnClass: comp.terminalVulnClass,
-    confirmed: hostCompRes.confirmed,
-    hopCount: hostCompRes.hopCount,
-    verifiedEdgeCount: hostCompRes.verifiedEdges.filter(e => e.verified).length,
-    replayMode: hostCompRes.replayMode,
-    reason: hostCompRes.reason,
-    ...(hostCompRes.failedStage ? { failedStage: hostCompRes.failedStage } : {}),
-    rejectedBy: hostCompRes.rejectedBy ?? null,
-    missingEvidence: hostCompRes.missingEvidence ?? [],
-    exchangeIds: storeExchangeIds,
-  })
-  const claim: VerifyClaim = {
-    kind: 'composite_receipt',
-    verificationId: verifiedRec.verificationId,
-    chainId: comp.chainId,
-    terminalVulnClass: comp.terminalVulnClass,
-    exchangeIds: storeExchangeIds,
-    ...(comp.omitTerminalExchangeId
-      ? {}
-      : { terminalExchangeId: idMap.get(receipt.terminalImpact.terminalExchangeId ?? '') ?? storeExchangeIds[storeExchangeIds.length - 1]! }),
-  }
   const exchangeById = new Map<string, HostRecordedExchangeView>(
     entries.map(e => [
       e.exchangeId,
@@ -974,7 +787,7 @@ function buildCompositeFixture(c: ParityCase, origin: string): {
       },
     ]),
   )
-  return { receipt, transcript, store, claim, options, exchangeById }
+  return { receipt, transcript, options, exchangeById }
 }
 
 // ============================================================================
@@ -1030,9 +843,8 @@ test('parity corpus: covers both TP and FP sides including anon-control authz an
       assert.ok(c.modernSaas, `modernSaas case ${c.id} must supply modernSaas payload (exercised via RequestBroker + captureV9ExchangeCustody + the modern_saas terminal oracle)`)
       continue
     }
+    // The retired jq replay VM and the deleted structured-claim engine never count as live entry points.
     const activeCount = [
-      c.paths.replay,
-      c.paths.evaluateClaims,
       c.paths.composite,
       Boolean(c.paths.proofReceipt),
       Boolean(c.paths.agentScriptReceipt),
@@ -1181,78 +993,22 @@ test('path parity [verifyReplaySpec]: retired declarative jq VM fails closed and
       }
     }
   }
-  // TP/FP verdict parity for the same corpus is enforced through `evaluateClaims` and
-  // `verifyCompositeReceipt`, which remain the live confirmation entry points.
+  // TP/FP verdict parity for the same corpus is enforced through `verifyCompositeReceipt`, the agent-script
+  // single-hop envelope, and `verifyReceipt`, which remain the live confirmation entry points.
 })
 
 // ============================================================================
-// 4. Entry point 3: evaluateClaims + label permutation invariance
+// 4. Entry point 2: verifyCompositeReceipt
 // ============================================================================
 
-test('path parity [evaluateClaims]: enforces identical TP/FP verdicts across all 5 label permutations', () => {
-  const origin = 'http://127.0.0.1:4200'
-  const corpus = loadCorpus().filter(c => c.paths.evaluateClaims && !c.paths.composite)
-  assert.ok(corpus.length >= 10)
-
-  for (const c of corpus) {
-    const templateVars: Record<string, string> = {}
-    if (c.proofReceipt?.mintRedirectCanary) {
-      const oracle = new HostMintedOracle()
-      templateVars.MINTED_REDIRECT_HOST = oracle.mintRedirectCanary('canary.kovo.invalid', { runId: `parity_eval_${c.id}` }).host
-    }
-    const { store, idMap } = populateTranscriptStore(c, origin, templateVars)
-    const factLog = HostFactLog.fromTranscriptStore(store)
-    const allowedExchangeIds = new Set(store.list().map(r => r.exchangeId))
-    const claimSets: Array<{ label: string; claims: VerifyClaim[] }> = []
-    if (c.claims?.length) claimSets.push({ label: 'structured', claims: remapClaimIds(c.claims, idMap) })
-    if (c.bareClaims?.length) claimSets.push({ label: 'bare', claims: remapClaimIds(c.bareClaims, idMap) })
-
-    for (const { label: setName, claims } of claimSets) {
-      const verdicts = new Map<PermutationKind, boolean>()
-      for (const perm of PERMUTATIONS) {
-        const lbl = permuteLabel(c, perm)
-        const res = evaluateClaims(store, claims, {
-          factLog,
-          allowedExchangeIds,
-          claimedImpact: lbl.claimedImpact,
-          claimedBoundary: lbl.claimedBoundary,
-          cwe: lbl.cwe ?? null,
-          category: lbl.category ?? null,
-          title: lbl.title ?? null,
-          description: lbl.impact ?? null,
-          ...(lbl.injectionFamily ? { injectionFamily: lbl.injectionFamily } : {}),
-        })
-        verdicts.set(perm, res.passed)
-        if (c.side === 'fp' || setName === 'structured') {
-          const wantPassed = expectedVerdictFor('evaluateClaims', c, perm)
-          assert.equal(
-            res.passed,
-            wantPassed,
-            `${c.side.toUpperCase()} case ${c.id} (${setName}) evaluateClaims mismatch under permutation "${perm}" (expected=${wantPassed}, failures: ${res.failures.join('; ')})`,
-          )
-        }
-      }
-      // Every permutation must agree on the verdict for FP cases and structured TP cases!
-      if (c.side === 'fp' || setName === 'structured') {
-        const distinct = new Set(verdicts.values())
-        assert.equal(distinct.size, 1, `label permutation drift on ${c.id} (${setName}): ${JSON.stringify([...verdicts.entries()])}`)
-      }
-    }
-  }
-})
-
-// ============================================================================
-// 5. Entry point 4: verifyCompositeReceipt + evaluateClaims(composite_receipt)
-// ============================================================================
-
-test('path parity [verifyCompositeReceipt]: multi-hop TP confirms and stub/R3 FPs fail closed across ALL 6 label permutations', () => {
+test('path parity [verifyCompositeReceipt]: multi-hop TP confirms and stub/R3 FPs fail closed (receipt verdict is label-free)', () => {
   const origin = 'http://127.0.0.1:4300'
   const corpus = loadCorpus().filter(c => c.paths.composite)
   assert.ok(corpus.length >= 2)
   assert.ok(corpus.length >= 8, `expected >= 8 composite corpus cases after R2-11 backfill, got ${corpus.length}`)
 
   for (const c of corpus) {
-    const { receipt, transcript, store, claim, options, exchangeById } = buildCompositeFixture(c, origin)
+    const { receipt, transcript, options, exchangeById } = buildCompositeFixture(c, origin)
     const compRes = verifyCompositeReceipt(receipt, transcript, options)
     assert.equal(
       compRes.confirmed,
@@ -1316,27 +1072,6 @@ test('path parity [verifyCompositeReceipt]: multi-hop TP confirms and stub/R3 FP
       for (const retired of ['policyJudgeDecision', 'verdict', 'compiledPredicate']) {
         assert.equal(retired in regRes, false, `${c.id}: retired side channel must not ride on the result: ${retired}`)
       }
-    }
-
-    // Assert BOTH TP and FP verdicts across ALL 6 label permutations in evaluateClaims(composite_receipt)!
-    const factLog = HostFactLog.fromTranscriptStore(store)
-    for (const perm of PERMUTATIONS) {
-      const lbl = permuteLabel(c, perm)
-      const ev = evaluateClaims(store, [claim], {
-        factLog,
-        claimedImpact: lbl.claimedImpact,
-        claimedBoundary: lbl.claimedBoundary,
-        cwe: lbl.cwe ?? null,
-        category: lbl.category ?? null,
-        title: lbl.title ?? null,
-        description: lbl.impact ?? null,
-      })
-      const wantPassed = expectedVerdictFor('verifyCompositeReceipt', c, perm)
-      assert.equal(
-        ev.passed,
-        wantPassed,
-        `composite ${c.side.toUpperCase()} ${c.id} evaluateClaims mismatch under "${perm}" (expected=${wantPassed}, failures: ${ev.failures.join('; ')})`,
-      )
     }
   }
 })
@@ -1873,6 +1608,9 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
         request: req, exchanges: custody, inScopeOrigins: [origin], nowMs: ms.nowMs ?? Date.now(),
         ...(ms.precomputedScaResults ? { precomputedScaResults: ms.precomputedScaResults } : {}),
         ...(ms.repoFiles ? { repoFiles: ms.repoFiles } : {}),
+        ...(ms.pointerOverrides
+          ? { pointerOverrides: Object.fromEntries(Object.entries(ms.pointerOverrides).map(([id, o]) => [mapId(id), o])) }
+          : {}),
       })
       return { verified: v.confirmed, rejectedBy: v.rejectedBy ?? null, reason: v.reason }
     } finally {

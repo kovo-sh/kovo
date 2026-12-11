@@ -10,6 +10,11 @@
  *                   caller has one, by `oracle` + kernel `operationKey`. No route families, path regexes or text
  *                   parsing: two confirmations are the same only when the kernel says so.
  *
+ * C54 M5: a `fact` note (`postFact`, the `kovo-board fact` verb) is the cross-worker shared fact: exact-value scrubbed of
+ * Kovo vault values in memory by the REQUIRED fact plane (`bindFactPlane`, fail closed when unbound), exact-text
+ * deduplicated, delivered to every sibling worker's scoped view, and mirrored by the plane to the durable
+ * `/kovo-shared/shared-facts.jsonl` (full `redact()` there). A fact never targets an area and is never a lead.
+ *
  * `readDeltaSince(cursor)` returns only the events appended after the caller's cursor, so a consumer appends the
  * delta to its own history and every earlier turn (its KV-cache prefix) stays byte-identical. A cursor outside
  * `[0, head]` is a caller bug and throws (never a silent full replay). `dispose()` drops all run-scoped state.
@@ -24,6 +29,7 @@
  * every consumer (worker deltas, Coordinator footers, handoff seeds) renders.
  */
 import { SWARM_BOARD_ENTRY_TEXT_MAX_BYTES } from '../../core/budgets/run-safety-budgets-swarm.ts'
+import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import { leaseAreasOverlap } from './root-orchestration.ts'
 import { assertNever } from './seam-contracts.ts'
 
@@ -45,13 +51,15 @@ export function boundBoardEntryText(
 
 /**
  * Who a `note` is for — the explicit discriminant scoped deltas switch on (never inferred from text or key presence):
- *   - `board`       — an untargeted note (`kovo-board note|fact`, floor summaries): full-board readers (the Root) only;
+ *   - `board`       — an untargeted note (`kovo-board note`, floor summaries): full-board readers (the Root) only;
+ *   - `fact`        — a vault-scrubbed shared fact (`kovo-board fact`): delivered to every sibling worker (no area);
  *   - `worker`      — addressed to one worker (`postMessage`): delivered to `toWorkerId` only;
  *   - `lead`        — a `kovo-board lead` hand-off for `targetArea`: delivered to every other worker;
  *   - `all_workers` — a host system alert (e.g. `[auth_degraded]`): delivered to every worker.
  */
 export type SwarmNoteAudience =
   | { readonly audience: 'board' }
+  | { readonly audience: 'fact' }
   | { readonly audience: 'worker'; readonly toWorkerId: string }
   | { readonly audience: 'lead'; readonly targetArea: string }
   | { readonly audience: 'all_workers' }
@@ -111,9 +119,45 @@ type EventInput = SwarmBoardEvent extends infer E
     : never
   : never
 
+/** One posted shared fact as the durable mirror receives it (already exact-scrubbed and bounded by the board). */
+export interface SwarmSharedFact {
+  readonly seq: number
+  readonly workerId: string
+  readonly text: string
+}
+
+/** Exact-value scrubber over Kovo-held values (vault, persona credentials, operator keys, minted values). */
+export interface BoardVaultScrubber {
+  /** Distinct exact values the scrubber matches (reported as `board.vault_scrubber_exact_values`). */
+  readonly exactValues: number
+  readonly scrub: (text: string) => string
+}
+
+/** `redactExactValues` over the given Kovo-held values: exact matches only, never a secret-name regex. */
+export function buildBoardVaultScrubber(secrets: readonly NamedSecret[]): BoardVaultScrubber {
+  const values = [...secrets]
+  return {
+    exactValues: new Set(values.map(s => s.value)).size,
+    scrub: text => redactExactValues(text, values),
+  }
+}
+
+/** The REQUIRED fact plane of a run's board: in-memory vault scrub, run counters and the durable fact mirror. */
+export interface SwarmBoardFactPlane {
+  readonly scrubber: BoardVaultScrubber
+  /** Run counter sink (`coding_swarm.board.fact_*`, `coding_swarm.board.vault_scrubber_*`). */
+  readonly count: (name: string, delta?: number) => void
+  /** Durable mirror of one posted fact (`/kovo-shared/shared-facts.jsonl`, full `redact()` applied there). */
+  readonly mirror: (fact: SwarmSharedFact) => void
+}
+
+type FactPlaneState =
+  | { readonly kind: 'unbound' }
+  | { readonly kind: 'bound'; readonly plane: SwarmBoardFactPlane }
+
 /**
  * One raw board event as a single deterministic line (worker deltas, Coordinator footers, handoff seeds). The lines a
- * worker can post name the `kovo-board` verb that posts them (`#N note`, `#N lead`; see `KOVO_BOARD_USAGE`).
+ * worker can post name the `kovo-board` verb that posts them (`#N note`, `#N fact`, `#N lead`; `KOVO_BOARD_USAGE`).
  */
 export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
   switch (e.kind) {
@@ -121,6 +165,8 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
       switch (e.audience) {
         case 'board':
           return `#${e.seq} note (${e.workerId}) ${e.text}`
+        case 'fact':
+          return `#${e.seq} fact (${e.workerId}) ${e.text}`
         case 'worker':
           return `#${e.seq} note (${e.workerId} -> ${e.toWorkerId}) ${e.text}`
         case 'lead':
@@ -154,6 +200,7 @@ function noteReaches(
     case 'worker':
       return e.toWorkerId === workerId
     case 'lead':
+    case 'fact':
       return e.workerId !== workerId
     case 'all_workers':
       return true
@@ -172,6 +219,9 @@ export class SwarmBoard {
   private readonly operations = new Set<string>()
   /** Area each worker was spawned on (scoped deltas resolve a `stopped` event's lease through it). */
   private readonly spawnAreas = new Map<string, string>()
+  /** Exact (scrubbed, bounded) text of every fact on the board: a repeat post is a no-op. */
+  private readonly factTexts = new Set<string>()
+  private factPlane: FactPlaneState = { kind: 'unbound' }
   private readonly onTruncated: (omittedBytes: number) => void
   private listener: SwarmBoardListener | null = null
   private disposed = false
@@ -195,6 +245,18 @@ export class SwarmBoard {
   listen(listener: SwarmBoardListener): void {
     this.assertLive()
     this.listener = listener
+  }
+
+  /**
+   * Bind the run's ONE fact plane (vault scrubber, counters, durable mirror); `postFact` refuses (throws) until it is
+   * bound, so an unscrubbed fact never reaches a sibling. A second binding is a caller bug.
+   */
+  bindFactPlane(plane: SwarmBoardFactPlane): void {
+    this.assertLive()
+    if (this.factPlane.kind === 'bound') throw new Error('SwarmBoard.bindFactPlane: already bound')
+    this.factPlane = { kind: 'bound', plane }
+    plane.count('board.vault_scrubber_bound')
+    plane.count('board.vault_scrubber_exact_values', plane.scrubber.exactValues)
   }
 
   /** Exclusive raw area labels; only the holder may reclaim or release an area. */
@@ -238,9 +300,31 @@ export class SwarmBoard {
     return this.appendNote('postLead', workerId, text, { audience: 'lead', targetArea: area })
   }
 
-  /** An untargeted fact: full-board readers (the Root) see it; scoped worker deltas do not. */
+  /** An untargeted Root-only note: full-board readers (the Root) see it; scoped worker deltas do not. */
   postNote(workerId: string, text: string): SwarmBoardEvent {
     return this.appendNote('postNote', workerId, text, { audience: 'board' })
+  }
+
+  /**
+   * A cross-worker shared fact: vault-scrubbed (exact values) before it lands in memory, delivered to every sibling
+   * worker, mirrored to the durable plane. `null` when the identical (scrubbed) text is already on the board.
+   */
+  postFact(workerId: string, text: string): SwarmBoardEvent | null {
+    this.assertLive()
+    if (this.factPlane.kind === 'unbound')
+      throw new Error('SwarmBoard.postFact: no vault scrubber bound (fail closed)')
+    const { plane } = this.factPlane
+    const body = boundBoardEntryText(plane.scrubber.scrub(text), this.onTruncated)
+    if (body.length === 0) throw new Error('SwarmBoard.postFact: text must be non-empty')
+    if (this.factTexts.has(body)) {
+      plane.count('board.fact_duplicate')
+      return null
+    }
+    this.factTexts.add(body)
+    const event = this.append({ kind: 'note', workerId, text: body, audience: 'fact' })
+    plane.count('board.fact_posted')
+    plane.mirror({ seq: event.seq, workerId, text: body })
+    return event
   }
 
   /** A host system alert (e.g. `[auth_degraded]`): `readScopedDeltaFor` delivers it to every worker. */
@@ -294,8 +378,9 @@ export class SwarmBoard {
   /**
    * O(N) worker view of the events with `seq > cursor`: every confirmation by another worker, notes addressed to
    * `workerId`, every host system alert, every other worker's lead, and lifecycle events of other workers whose
-   * (canonical) lease overlaps the worker's own. Untargeted `board` facts and the worker's own events are skipped;
-   * the returned cursor is the board head (deltas compose).
+   * (canonical) lease overlaps the worker's own, and every sibling's shared `fact`. Untargeted Root-only `board` notes
+   * and the worker's own events are skipped (a checkpoint resume re-reads its own posts from `readDeltaSince(0)`); the
+   * returned cursor is the board head (deltas compose). Delivered facts count `board.fact_delivered`.
    */
   readScopedDeltaFor(workerId: string, cursor: number): SwarmBoardDelta {
     const { cursor: head, events } = this.readDeltaSince(cursor)
@@ -310,7 +395,11 @@ export class SwarmBoard {
       if (e.kind === 'confirmed') return true
       return overlapsOwn(e.phase === 'spawned' ? e.area : this.spawnAreas.get(e.workerId))
     }
-    return { cursor: head, events: events.filter(relevant) }
+    const delivered = events.filter(relevant)
+    const facts = delivered.filter(e => e.kind === 'note' && e.audience === 'fact').length
+    if (facts > 0 && this.factPlane.kind === 'bound')
+      this.factPlane.plane.count('board.fact_delivered', facts)
+    return { cursor: head, events: delivered }
   }
 
   /** Drop all run-scoped state; the board refuses further use afterwards. */
@@ -321,6 +410,8 @@ export class SwarmBoard {
     this.receipts.clear()
     this.operations.clear()
     this.spawnAreas.clear()
+    this.factTexts.clear()
+    this.factPlane = { kind: 'unbound' }
     this.listener = null
   }
 

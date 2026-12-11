@@ -214,7 +214,7 @@ export function principalSelfIdentity(
   return differentialSelfIdentity({
     own: f.responseJson,
     peers: peerResponses(f, all),
-    custody: custody.filter(c => !toks.has(normStr(c))),
+    custody: toks ? custody.filter(c => !toks.has(normStr(c))) : [],
     excluded,
   })
 }

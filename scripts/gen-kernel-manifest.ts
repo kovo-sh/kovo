@@ -6,14 +6,14 @@
  * canonical confirmation-kernel file manifest semantically rather than relying on a
  * static filename allowlist:
  *   1. Export-signature discovery across `src/server/*.ts`: any module exporting
- *      `assess*`, `verify*Receipt`, `evaluate*Oracle`, `evaluateClaims`,
- *      or `evaluateV8OracleFamily` is a kernel root.
+ *      `assess*`, `verify*Receipt`, `evaluate*Oracle`, or `evaluateV8OracleFamily`
+ *      is a kernel root.
  *   2. Explicit confirmation-entry roots: the pure verdict halves of the demoted verification runners —
  *      the W4-A2 core `kernel/receipts/composite-host.ts` (the prod-dead script-replay / composite-script
  *      verdict cores were deleted by BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR).
  *      A root whose file or symbol disappears FAILS `--check` (no silent drop on moves).
  *   3. Call-graph walk from pure verdict/oracle root functions (`verifyReceipt`,
- *      `evaluateClaims`, `verifyCompositeReceipt`, `evaluateTerminalOracle`,
+ *      `verifyCompositeReceipt`, `evaluateTerminalOracle`,
  *      `evaluateV8OracleFamily`, `assess*`) via `ts.TypeChecker`,
  *      following resolved callee symbols across `src/server/*.ts` (stopping at
  *      explicitly declared non-verdict infrastructure boundaries). Each root is walked independently
@@ -126,7 +126,7 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   // kernel; it normalizes verified-terminal method tokens through this pure kernel module (BL-TRIM-COMPOSITE-HOST-
   // AND-STRUCTURAL-DIFF deleted its prod-dead host-origin / persistence-gate exports).
   { file: 'src/server/kernel/receipts/composite-host.ts', symbols: ['normalizeMethodToken'] },
-  // Pure structural-diff core invoked by `verify-claims.ts::evaluateStructuralDiffClaim` via registered claim dispatch.
+  // Pure structural-diff core (its structured-claim caller left with the deleted `evaluateClaims` engine).
   { file: 'src/server/kernel/support/structural-diff.ts', symbols: ['assessStructuralDifferential'] },
   // W4-A3 pure boolean-pair minting/parity guard (zero I/O, zero purity violations).
   { file: 'src/server/kernel/support/boolean-pair.ts', symbols: ['mintHostBooleanPair', 'verifyBooleanArmBaseParity'] },
@@ -152,6 +152,9 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   // Micro-Kernel v2 Cut C3b: pure EvidenceFactGraph builder & live public-access veto (seeds the protocol codec walk).
   { file: 'src/server/kernel/fact-graph/builder.ts', symbols: ['buildEvidenceFactGraph'] },
   { file: 'src/server/kernel/fact-graph/predicates.ts', symbols: ['hasPublicAccessVeto'] },
+  // BH61: economic_conservation readback object binding, called from `hydrateV8OracleInput` (the registry stores
+  // `defaultV8FamilyHandler` as a value, so the call-graph walk never descends into v8 hydration).
+  { file: 'src/server/kernel/support/econ-binding.ts', symbols: ['refundOn', 'rbPair', 'ctlRead', 'ctlBound'] },
 ])
 
 /**
@@ -160,7 +163,6 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
  */
 const CALL_GRAPH_ROOT_FILES: ReadonlySet<string> = new Set([
   'src/server/proof-receipt.ts',
-  'src/server/verify-claims.ts',
   'src/server/composite-receipt.ts',
   'src/server/terminal-oracle-registry.ts',
   'src/server/v8-oracle-families.ts',

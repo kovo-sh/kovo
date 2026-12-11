@@ -298,9 +298,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '21903ee37ba23e7deecbc152438b063b52b686c021d56d51258fb5e67c7fc07b',
+    root: '6d85705f6feba645ee1023edc90b6bd691420f8dde779c3766db74b8fc9137be',
     child_audit: '8523786ba384bfdf4f33e49178e9432a36e394bec3a1df53c3e22bd8596ba78b',
-    child_verify: '569d4b1116d8499fc56e01d2a7e41bcb691a64fe528b4a9b7e95d125862f66c2',
+    child_verify: '6ea42bc3d95e07118f36d19f87abc308919f771fe7011689214c3fd85ce1a4cb',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -971,7 +971,8 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
     { file: 'src/server/composite-terminal.ts', symbol: 'collectCitedReceiptExchanges' },
     // `synthesizeInvariantsInWorker` left this set in Purge D2: its only production caller (v8 invariant
     // seeding) was deleted, so no host path synthesizes invariants at all (sandboxed or in-process).
-    { file: 'src/server/proof-receipt.ts', symbol: 'verifyHostExpressionProbe' },
+    // `verifyHostExpressionProbe` left this set in BL Wave-12: its only cross-module caller was the deleted
+    // `evaluateClaims` engine; Check 6 pins its live in-module path through `verifyEvaluatedExpression`.
     // `computeWorkerVisibleBodyDigest` left this set in DEL-LEGACY Wave 2A-1: its only product path ran through the
     // deleted `VerifyRpcServer` (`verify/rpc/**`) into the legacy `prove.signedUrlMint` handler.
     { file: 'src/server/kernel/support/signed-url-mint.ts', symbol: 'assessSignedUrlMintDifferential' },
@@ -1049,10 +1050,8 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
 // ---------------------------------------------------------------------------
 test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchange host stamps', () => {
   const proofReceiptPath = join(REPO_ROOT, 'src/server/proof-receipt.ts')
-  const verifyClaimsPath = join(REPO_ROOT, 'src/server/verify-claims.ts')
 
   const proofReceiptSf = ts.createSourceFile(proofReceiptPath, readFileSync(proofReceiptPath, 'utf8'), ts.ScriptTarget.Latest, true)
-  const verifyClaimsSf = ts.createSourceFile(verifyClaimsPath, readFileSync(verifyClaimsPath, 'utf8'), ts.ScriptTarget.Latest, true)
 
   // 6a) AST inspection: ReceiptTranscriptEntry interface declares every per-exchange host stamp field.
   let entryInterface: ts.InterfaceDeclaration | undefined
@@ -1104,34 +1103,13 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
   assert.ok(booleanAst.callees.has('verifyStampedBooleanPairRound'), 'boolean rule AST branch must call verifyStampedBooleanPairRound')
   assert.ok(statusAst.callees.has('verifyStampedBooleanPairRound'), 'status_differential rule AST branch must call verifyStampedBooleanPairRound')
 
-  //     (2) evaluated-expression -> full AST of verifyEvaluatedExpression + evaluateClaim case 'host_evaluated_expression'
+  //     (2) evaluated-expression -> full AST of verifyEvaluatedExpression
   assert.ok(verifyEvalExprFn, 'verifyEvaluatedExpression function declaration must exist in proof-receipt.ts')
   const evalExprAst = collectAstCallsAndProps(verifyEvalExprFn, proofReceiptSf)
   assert.ok(evalExprAst.qualifiedProps.has('probe.hostExpressionChallenge'), 'verifyEvaluatedExpression must require per-exchange probe.hostExpressionChallenge')
   assert.equal(evalExprAst.qualifiedProps.has('transcript.hostExpressionChallenges'), false, 'verifyEvaluatedExpression must NEVER fall back to transcript.hostExpressionChallenges')
   assert.ok(evalExprAst.callees.has('verifyHostExpressionProbe'), 'verifyEvaluatedExpression must delegate to verifyHostExpressionProbe')
 
-  let evaluateClaimFn: ts.FunctionDeclaration | undefined
-  let hostEvalExprCase: ts.CaseClause | undefined
-  const walkVerifyClaims = (node: ts.Node) => {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === 'evaluateClaim') {
-      evaluateClaimFn = node
-      const walkClaimBody = (inner: ts.Node) => {
-        if (ts.isCaseClause(inner) && ts.isStringLiteral(inner.expression) && inner.expression.text === 'host_evaluated_expression') {
-          hostEvalExprCase = inner
-        }
-        ts.forEachChild(inner, walkClaimBody)
-      }
-      walkClaimBody(node)
-    }
-    ts.forEachChild(node, walkVerifyClaims)
-  }
-  walkVerifyClaims(verifyClaimsSf)
-  assert.ok(evaluateClaimFn, 'verify-claims.ts must export evaluateClaim')
-  assert.ok(hostEvalExprCase, 'evaluateClaim in verify-claims.ts must handle case "host_evaluated_expression"')
-  const claimsExprAst = collectAstCallsAndProps(hostEvalExprCase, verifyClaimsSf)
-  assert.ok(claimsExprAst.callees.has('verifyHostExpressionProbe'), 'verify-claims.ts must delegate host_evaluated_expression to verifyHostExpressionProbe')
-  assert.ok(claimsExprAst.propAccesses.has('hostExpressionChallenge'), 'verify-claims.ts must forward per-exchange hostExpressionChallenge stamp')
 
   //     (3) timing -> oracle.verifyTimingChallenge + delayToken/controlToken binding
   assert.ok(timingAst.qualifiedCalls.has('oracle.verifyTimingChallenge'), 'timing rule AST branch must call oracle.verifyTimingChallenge')

@@ -1,9 +1,9 @@
 /**
  * Recorded-exchange core port: `core/ports/recorded-exchange.ts` is the canonical, dependency-free home of the wire
  * record type, the duplicate-JSON-key scanner, and the role-effect readback field table. Pins (1) the core effect-field
- * table stays key-total against the kernel's `RoleDefiningEffectKind` union and value-equal to the verify projection's
- * table, (2) the legacy compiler barrels re-export the same scanner identity, and (3) the live engine/lead importers
- * read the core port instead of a legacy compiler / live-verifier module.
+ * table stays key-total against the kernel's `RoleDefiningEffectKind` union, (2) the legacy compiler barrels re-export
+ * the same scanner identity, and (3) the live engine/lead importers and the verify role-premise projection read the core
+ * port (its only effect-field table) instead of a legacy compiler / live-verifier module.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -13,7 +13,6 @@ import {
   DEFAULT_EFFECT_FIELD,
   hasDuplicateJsonKey,
 } from '../src/server/core/ports/recorded-exchange.ts'
-import { DEFAULT_EFFECT_FIELD as PROJECTION_EFFECT_FIELD } from '../src/server/verify/inline/role-premise-projection.ts'
 
 type CoreEffectKind = keyof typeof DEFAULT_EFFECT_FIELD
 // Compile-time key totality in both directions against the kernel union.
@@ -22,10 +21,9 @@ const kernelCoversCore: readonly RoleDefiningEffectKind[] = Object.keys(
   DEFAULT_EFFECT_FIELD,
 ) as CoreEffectKind[]
 
-test('core effect-field table is key-total vs the kernel union and equals the verify projection', () => {
+test('core effect-field table is key-total vs the kernel union', () => {
   assert.equal(Object.isFrozen(DEFAULT_EFFECT_FIELD), true)
   assert.deepEqual(kernelCoversCore.toSorted(), Object.keys(coreCoversKernel).toSorted())
-  assert.deepEqual({ ...DEFAULT_EFFECT_FIELD }, { ...PROJECTION_EFFECT_FIELD })
   const fields = Object.values(DEFAULT_EFFECT_FIELD)
   assert.equal(new Set(fields).size, fields.length, 'inverse map field -> kind must be unambiguous')
 })
@@ -41,6 +39,7 @@ test('live engine and lead importers read the core recorded-exchange port', () =
     'src/server/engine/live-role-denial-ledger.ts',
     'src/server/engine/live-seam-helpers.ts',
     'src/server/verify/leads/rejection-tap.ts',
+    'src/server/verify/inline/role-premise-projection.ts',
   ]
   for (const file of live) {
     const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
