@@ -55,6 +55,20 @@ const TRANSIENT_GLUE_CODES: ReadonlySet<string> = new Set(['throttled_429', 'thr
  */
 const REANCHORABLE_SETUP_CODES: ReadonlySet<string> = new Set(['intervening_share_or_grant'])
 
+/**
+ * Lattice `integrity` rejects where the broker OBSERVED outbound reachability (a callback) that the kernel could not
+ * bind to a K4 boundary tier / the probe carrier. Never a refutation and never a denied-probe pivot (the target did
+ * fetch): coach the missing binding so the worker keeps iterating on the real callback.
+ */
+const OOB_REACHABILITY_MOVES: Readonly<Record<string, string>> = Object.freeze({
+  oob_external_blind_webhook_only:
+    'outbound reachability is observed but no K4 boundary tier bound it; keep iterating on this carrier: read the ' +
+    "fetched secret back (role:'afterRead' or a json carrier) or reach the internal IMDS boundary",
+  oob_callback_unattributed:
+    'the broker observed a callback the probe carrier did not bind; keep iterating: send the live canary verbatim ' +
+    "in the role:'probe' request (inert twin as role:'control') and re-run",
+})
+
 const DENIED_PROBE_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 
 const move = (category: ProveNextMoveClass, why: string): ProveNextMove => ({
@@ -117,9 +131,14 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
         )
       }
       return deniedOr(facts, evidenceGap(code))
+    case 'integrity': {
+      const c = code.trim().toLowerCase()
+      return Object.hasOwn(OOB_REACHABILITY_MOVES, c)
+        ? move('evidence_gap', `${code}: ${OOB_REACHABILITY_MOVES[c]}`)
+        : deniedOr(facts, evidenceGap(code))
+    }
     case 'premise_gap':
     case 'unseedable_custody':
-    case 'integrity':
       return deniedOr(facts, evidenceGap(code))
     default:
       return assertNever(cls, 'LeadRejectClass')
