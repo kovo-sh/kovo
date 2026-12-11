@@ -180,6 +180,8 @@ export type ProviderOptions = {
   onTelemetry?: TelemetryCallback
   /** Called in real time on each upstream SSE data frame (resets no-token stall watchdogs). */
   onStreamActivity?: () => void
+  /** Called once per attempt right after its process-wide AIMD permit is granted (time queued locally is not provider time). */
+  onPermitGranted?: () => void
   onProfileSuccess?: (profileId: string) => void
   onProfileFailure?: (
     profileId: string,

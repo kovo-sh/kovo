@@ -166,6 +166,7 @@ export interface ProviderOptionsForInput {
   onUsage?: UsageCallback
   onTelemetry?: TelemetryCallback
   onStreamActivity?: () => void
+  onPermitGranted?: () => void
   onProfileSuccess?: (profileId: string) => void
   onProfileFailure?: (profileId: string, err: string, hard: boolean) => void
   onCandidatePolicy?: (policy: ProviderRuntimePolicy, candidate: ProviderConfig) => void
@@ -595,6 +596,7 @@ export function providerOptionsFor(
     ...(overrides.onUsage ? { onUsage: overrides.onUsage } : {}),
     ...(overrides.onTelemetry ? { onTelemetry: overrides.onTelemetry } : {}),
     ...(overrides.onStreamActivity ? { onStreamActivity: overrides.onStreamActivity } : {}),
+    ...(overrides.onPermitGranted ? { onPermitGranted: overrides.onPermitGranted } : {}),
     ...(overrides.onProfileSuccess ? { onProfileSuccess: overrides.onProfileSuccess } : {}),
     ...(overrides.onProfileFailure ? { onProfileFailure: overrides.onProfileFailure } : {}),
     ...(overrides.onCandidatePolicy ? { onCandidatePolicy: overrides.onCandidatePolicy } : {}),
