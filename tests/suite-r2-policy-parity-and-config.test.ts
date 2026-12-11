@@ -126,7 +126,7 @@ describe('effective_config emission, wordlist default, and Store write guard', (
    *  5. `verify-rpc.ts` + `kovo_verify.ts` align on `kovo_verify/v8` and enforce the `hello` / header
    *     handshake (rejecting stale `v6-mvp` or mismatched versions, accepting matching `kovo_verify/v8`).
    *  6. `scripts/benchmark-backend.ts` resolves `KOVO_WORKER_IMAGE` identically to `LinuxWorkerBackend`
-   *     and parses `kovo.worker.source_hash` / `kovo.worker.sdk_version` LABELs (matching `worker/Dockerfile`).
+   *     and parses the `kovo.worker.source_hash` LABEL (matching `worker/Dockerfile`).
    *  7. `scripts/hillclimb-loop.sh` exits non-zero when the agentic leg is skipped (no Docker socket).
    */
 
@@ -288,18 +288,16 @@ describe('effective_config emission, wordlist default, and Store write guard', (
       const inspected = await inspectDockerWorkerImage('kovo-worker:custom-sha', async (_file, args) => {
         if (args[0] === 'info') return { code: 0, stdout: '27.0.0\n', stderr: '' }
         assert.equal(args[args.length - 1], 'kovo-worker:custom-sha')
-        return { code: 0, stdout: 'sha256:deadbeef0123\tabcdef123456\tkovo_verify/v8\n', stderr: '' }
+        return { code: 0, stdout: 'sha256:deadbeef0123\tabcdef123456\n', stderr: '' }
       })
       assert.deepEqual(inspected, {
         imageRef: 'kovo-worker:custom-sha',
         imageId: 'sha256:deadbeef0123',
         sourceHash: 'abcdef123456',
-        sdkVersion: 'kovo_verify/v8',
       })
       const dockerfile = readFileSync(join(REPO_ROOT, 'worker/Dockerfile'), 'utf8')
       assert.match(dockerfile, /ARG\s+KOVO_WORKER_SOURCE_HASH/)
       assert.match(dockerfile, /LABEL\s+[^\n]*kovo\.worker\.source_hash=/)
-      assert.match(dockerfile, /kovo\.worker\.sdk_version=/)
     })
 
     test('7. hillclimb-loop.sh fails (never skips) the agentic leg when docker is unreachable', t => {

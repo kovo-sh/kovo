@@ -135,7 +135,7 @@ test('non-authz ids never collide with the existing AuthZ catalog', () => {
 
 test('turn scripts are deterministic, host-settled, and credential/probe free', () => {
   const secret = 'ubtok_never_in_non_authz_turns'
-  // The real `ctx.prove` surface (`worker/kovo_verify/kovo_verify.ts` `createVerifyProveApi` + universal ops). Every
+  // The `ctx.prove` surface (sandbox prove API + universal kernel ops). Every
   // Mode-D trace must call one of these; an invented method name would throw inside the worker and collapse to
   // `claims_missing` instead of a kernel verdict.
   const PROVE_METHODS = new Set([

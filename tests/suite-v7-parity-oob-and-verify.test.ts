@@ -1,8 +1,6 @@
 
 import assert from 'node:assert/strict'
-import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import {
   defaultHostMintedOracle,
   type ImpactStep,
@@ -172,7 +170,6 @@ describe('v7-kovo-verify-default', () => {
    */
 
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-  const SDK_DIR = join(dirname(fileURLToPath(import.meta.url)), '../worker/kovo_verify')
 
   const ORIGIN = 'https://app.example.invalid'
 

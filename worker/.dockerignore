@@ -4,7 +4,4 @@ node_modules
 !package-lock.json
 !bridge.ts
 !shell-exec.ts
-!bin/kovo-cli.ts
-!examples
-!examples/**
 !Dockerfile

@@ -7,7 +7,7 @@
  * - Write-time disk spill: once combined stdout+stderr exceeds `maxInlineBytes`, the full raw output streams to
  *   `<scratch>/outputs/turn-<seq>.txt` and the response carries head + tail + `outputPath` + `totalBytes`.
  *
- * Executables stay on the immutable rootfs (`/usr/local/bin/kovo-*`); `/tmp` is mounted `noexec`.
+ * Executables stay on the immutable rootfs (`/usr/local/bin`); `/tmp` is mounted `noexec`.
  * Runtime imports are `node:*` only and protocol imports are type-only (Node type stripping in the image).
  */
 import { spawn } from 'node:child_process'
@@ -24,11 +24,7 @@ export const SHELL_ENV_ALLOWLIST: readonly string[] = Object.freeze([
   'TMPDIR',
   'KOVO_REPO',
   'KOVO_SHARED',
-  'KOVO_EXAMPLES',
   'KOVO_SCRATCH',
-  'KOVO_RPC_SOCKET',
-  'KOVO_RPC_TOKEN_FILE',
-  'KOVO_RPC_CONTEXT_FILE',
   'LANG',
 ])
 
@@ -36,7 +32,6 @@ const SHELL_BIN = '/bin/bash'
 const DEFAULT_PATH =
   '/opt/kovo-venv/bin:/opt/kovo-worker/node_modules/.bin:/usr/local/bin:/usr/bin:/bin'
 const DEFAULT_SCRATCH = '/tmp/kovo-scratch'
-const DEFAULT_EXAMPLES = '/opt/kovo-examples'
 const DEFAULT_REPO = '/repos'
 // kovo-cap: physical:SHELL_EXEC_BUDGETS — byte-identical mirror of the registered host table in
 // `src/server/core/budgets/run-safety-budgets-shell.ts` (the image is built from `worker/` alone, so it cannot import
@@ -71,7 +66,6 @@ export function buildShellEnv(
     HOME: '/tmp',
     TMPDIR: scratchDir,
     KOVO_SCRATCH: scratchDir,
-    KOVO_EXAMPLES: DEFAULT_EXAMPLES,
     LANG: 'C.UTF-8',
   }
   for (const key of SHELL_ENV_ALLOWLIST) {

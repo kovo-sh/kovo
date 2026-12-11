@@ -134,7 +134,6 @@ export const BASELINE_SOURCE_TEXT_PROBES: Readonly<Record<string, number>> = Obj
   'tests/v8-sdk-adoption.test.ts': 1,
   'tests/v8-sdk-strict-camel.test.ts': 3,
   'tests/v8-wire-graph.test.ts': 3,
-  'tests/v9-shared-worker-rpc.test.ts': 1,
   'tests/wavea-route-template.test.ts': 8,
   'tests/wavea-skills-kovo.test.ts': 4,
 })

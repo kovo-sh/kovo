@@ -22,7 +22,6 @@ export interface WorkerImageIdentity {
   imageRef: string
   imageId: string | null
   sourceHash: string | null
-  sdkVersion: string | null
 }
 
 /** Resolve the exact Docker worker image ref that `LinuxWorkerBackend` honors (`KOVO_WORKER_IMAGE` or default). */
@@ -42,11 +41,11 @@ export async function inspectDockerWorkerImage(
 ): Promise<WorkerImageIdentity | null> {
   const info = await execFn('docker', ['info', '--format', '{{.ServerVersion}}'], 8_000)
   if (info.code !== 0) return null
-  const format = '{{.Id}}\t{{index .Config.Labels "kovo.worker.source_hash"}}\t{{index .Config.Labels "kovo.worker.sdk_version"}}'
+  const format = '{{.Id}}\t{{index .Config.Labels "kovo.worker.source_hash"}}'
   const res = await execFn('docker', ['image', 'inspect', '--format', format, imageRef], 8_000)
   if (res.code !== 0) return null
   const line = res.stdout.trim().split(/\r?\n/)[0] ?? ''
-  const [rawId = '', rawHash = '', rawSdk = ''] = line.split('\t')
+  const [rawId = '', rawHash = ''] = line.split('\t')
   const clean = (v: string): string | null => {
     const trimmed = v.trim()
     return trimmed && trimmed !== '<no value>' ? trimmed : null
@@ -55,7 +54,6 @@ export async function inspectDockerWorkerImage(
     imageRef,
     imageId: clean(rawId),
     sourceHash: clean(rawHash),
-    sdkVersion: clean(rawSdk),
   }
 }
 

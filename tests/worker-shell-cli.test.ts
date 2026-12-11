@@ -1,12 +1,11 @@
 /**
- * Worker native shell (`shell_exec` session op) + `kovo-{http,prove}` CLI + canonical prove specs.
+ * Worker native shell (`shell_exec` session op).
  *
- * Hermetic: local `node worker/bridge.ts --session` children, and the CLI driven end to end against the REAL host
- * `VerifyRpcServer` (per-session socket + token + nonce context) fronting a loopback target (no Docker / LLM).
+ * Hermetic: local `node worker/bridge.ts --session` children (no Docker / LLM).
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -31,9 +30,6 @@ import {
 
 const ROOT = join(import.meta.dirname, '..')
 const BRIDGE = join(ROOT, 'worker', 'bridge.ts')
-const CLI = join(ROOT, 'worker', 'bin', 'kovo-cli.ts')
-const EXAMPLES = join(ROOT, 'worker', 'examples')
-const PROVE_EXAMPLES = ['accessBoundary', 'persistedMutation']
 const SECRET_SENTINEL = 'shell-host-secret-sentinel-value'
 
 // ---------------------------------------------------------------------------
@@ -114,11 +110,7 @@ describe('worker shell_exec session op', () => {
       'TMPDIR',
       'KOVO_REPO',
       'KOVO_SHARED',
-      'KOVO_EXAMPLES',
       'KOVO_SCRATCH',
-      'KOVO_RPC_SOCKET',
-      'KOVO_RPC_TOKEN_FILE',
-      'KOVO_RPC_CONTEXT_FILE',
       'LANG',
     ])
     // bash itself exports PWD / SHLVL / `_`.
@@ -189,50 +181,18 @@ describe('worker shell_exec session op', () => {
 })
 
 // ---------------------------------------------------------------------------
-// kovo-cli against the real host verification RPC (`/kovo-rpc` transport)
+// Worker image rootfs contract
 // ---------------------------------------------------------------------------
 
-// The loopback target is a local lab origin (same opt-in as the other VerifyRpcServer loopback suites).
-process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-
-// ---------------------------------------------------------------------------
-// Canonical prove-spec examples contract
-// ---------------------------------------------------------------------------
-
-describe('canonical /opt/kovo-examples contract', () => {
-  test('only prove.<method> JSON specs ship, using neutral identifiers only', () => {
-    const files = readdirSync(EXAMPLES).sort()
-    assert.deepEqual(
-      files,
-      PROVE_EXAMPLES.map(m => `${m}.json`),
-    )
-    for (const method of PROVE_EXAMPLES) {
-      const spec = JSON.parse(readFileSync(join(EXAMPLES, `${method}.json`), 'utf8')) as unknown
-      assert.ok(spec && typeof spec === 'object' && !Array.isArray(spec), method)
-      const leaves: string[] = []
-      const walk = (v: unknown): void => {
-        if (typeof v === 'string') leaves.push(v)
-        else if (v && typeof v === 'object') Object.values(v).forEach(walk)
-      }
-      walk(spec)
-      for (const leaf of leaves)
-        assert.match(leaf, /^(?:\/[A-Za-z0-9_]+)+$|^[A-Za-z0-9_]+$/, `${method} literal`)
-    }
-  })
-
-  test('Dockerfile installs CLIs on the rootfs and examples read-only', () => {
+describe('worker image rootfs', () => {
+  test('Dockerfile ships the shell toolchain and bridge on the immutable rootfs, never /tmp', () => {
     const df = readFileSync(join(ROOT, 'worker', 'Dockerfile'), 'utf8')
     assert.match(df, /ripgrep jq/)
-    assert.match(df, /COPY bin\/kovo-cli\.ts \/opt\/kovo-worker\/bin\/kovo-cli\.ts/)
-    assert.match(df, /for mode in http prove; do ln -sf \/usr\/local\/bin\/kovo-cli/)
-    assert.match(df, /chmod 0444 \/opt\/kovo-examples\/\*\.json/)
     assert.match(df, /COPY bridge\.ts shell-exec\.ts/)
     assert.ok(
       !/\/tmp\/[^\s]*kovo-(?:http|prove|board|cli)/.test(df),
       'CLIs must never be staged into /tmp',
     )
-    assert.ok(existsSync(CLI) && statSync(CLI).isFile())
-    assert.equal(spawnSync(process.execPath, ['--check', CLI]).status, 0)
   })
 })
 
