@@ -24,7 +24,6 @@ import {
 } from '../src/server/boundary/transport/approval-judge.ts'
 import { computeApprovalHeadersDigest } from '../src/server/approval-pattern.ts'
 import {
-  BrokerCircuitOpen,
   BrokerDenied,
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
@@ -640,7 +639,7 @@ test('R2-H-19: hung transport respects withAbort(deadline) and an overlapping ba
 // 5. C-1 & H-14: RequestBroker.executeHttp2Exchange & wireCredentialProvenance
 // ============================================================================
 
-test('C-1: RequestBroker.executeHttp2Exchange enforces slots, audit, UA profile, hop-by-hop stripping, and 429 circuit breaker', async t => {
+test('C-1: RequestBroker.executeHttp2Exchange enforces slots, audit, UA profile, hop-by-hop stripping, and 429 origin pacing', async t => {
   const sessions = new Set<ServerHttp2Session>()
   const seenHeaders: Array<H2IncomingHeaders> = []
   let activeStreams = 0
@@ -729,17 +728,17 @@ test('C-1: RequestBroker.executeHttp2Exchange enforces slots, audit, UA profile,
     assert.ok(auditEvents.some(e => e.outcome === 'observed' && e.status === 200))
     assert.equal(broker.getOriginInFlight(origin), 0)
 
-    // 2. Repeated 429s open the circuit breaker, rejecting subsequent executeHttp2Exchange calls with BrokerCircuitOpen
+    // 2. Repeated 429s arm an origin pacing cooldown (never the hard breaker): the response is still delivered
     force429 = true
     await broker.executeHttp2Exchange({ origin, method: 'GET', pathAndQuery: '/v2/rate-1' }, grant, AbortSignal.timeout(5_000))
-    await assert.rejects(
-      broker.executeHttp2Exchange({ origin, method: 'GET', pathAndQuery: '/v2/rate-2' }, grant, AbortSignal.timeout(5_000)),
-      BrokerCircuitOpen,
+    const paced = await broker.executeHttp2Exchange(
+      { origin, method: 'GET', pathAndQuery: '/v2/rate-2' },
+      grant,
+      AbortSignal.timeout(5_000),
     )
-    await assert.rejects(
-      broker.executeHttp2Exchange({ origin, method: 'GET', pathAndQuery: '/v2/rate-3' }, grant, AbortSignal.timeout(5_000)),
-      BrokerCircuitOpen,
-    )
+    assert.equal(paced.status, 429)
+    assert.equal(broker.isCircuitOpen(origin), false)
+    assert.ok((broker.getCircuitState(origin).retryAfterUntil ?? 0) > Date.now())
     assert.equal(broker.getOriginInFlight(origin), 0)
   })
 })

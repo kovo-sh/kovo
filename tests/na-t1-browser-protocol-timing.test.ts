@@ -256,9 +256,13 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
     // forbidden_header`), so neither twin's tampered-token arms reach the wire; a fix flips this pin.
     const vuln = await prove('jwt_oauth_bypass', undefined, s, 'vuln', args)
     assert.equal(vuln.confirmed, false, 'gap fixed: restore assertConfirmed')
-    assert.equal(vuln.reasonCode, 'transport_error')
+    assert.equal(
+      vuln.reasonCode,
+      'BROKER_DENIED',
+      'the structured refusal code survives, never transport_error',
+    )
     const clean = await prove('protocol_state', 'jwt_oauth_bypass', s, 'clean', args)
-    assertRejected(clean, 'jwt clean', ['transport_error'])
+    assertRejected(clean, 'jwt clean', ['BROKER_DENIED'])
   })
 
   it('csrf_bypass: token-optional cookie write confirms; token-enforcing clean twin rejects', async () => {

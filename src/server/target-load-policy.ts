@@ -175,18 +175,18 @@ export function stepThrottlePacing(input: ThrottlePacingInput): {
 }
 
 /**
- * Admission answer while the origin circuit is open on 429 exhaustion (zero wire bytes leave either way). A first trip —
- * or a re-trip after a healthy response reset the backoff — is rate limiting the target is actively signalling, so
- * admissions defer as typed `BROKER_THROTTLED` (wait `retryAfterMs`, then re-admit). A re-trip after a full half-open
- * backoff with NO recovery in between means the origin stays saturated after pacing: the hard `BROKER_CIRCUIT_OPEN`.
+ * Origin pacing cooldown armed when origin-scope 429s exhaust the circuit window. 429 is the target signalling "slow
+ * down", never an outage, so it paces admissions (`retryAfterUntil`) instead of opening the hard breaker: the doubling
+ * backoff for this consecutive exhaustion, never shorter than the target's own Retry-After.
  */
-export type ThrottleTripAdmission = 'throttled' | 'circuit_open'
-
-export function resolveThrottleTripAdmission(input: {
-  /** Consecutive origin breaker opens without an intervening healthy response (this trip included). */
-  readonly consecutiveOpens: number
-}): ThrottleTripAdmission {
-  return input.consecutiveOpens <= 1 ? 'throttled' : 'circuit_open'
+export function resolveThrottleCooldownMs(input: {
+  /** Doubling circuit backoff for this consecutive exhaustion (reset by a healthy response). */
+  readonly backoffMs: number
+  /** The tripping response's Retry-After, when it sent one. */
+  readonly retryAfterSec: number | undefined
+}): number {
+  const retryAfterMs = input.retryAfterSec !== undefined && input.retryAfterSec > 0 ? input.retryAfterSec * 1000 : 0
+  return Math.max(0, input.backoffMs, retryAfterMs)
 }
 
 export const EXTERNAL_ORIGIN_MAX_IN_FLIGHT =TARGET_LOAD_POLICY_DEFAULTS.externalOriginMaxInFlight

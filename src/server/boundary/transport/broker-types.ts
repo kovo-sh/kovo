@@ -723,6 +723,8 @@ export type OriginHealth = {
   throttlePacedAt?: number | undefined
   /** Requests already in flight at that pace step whose responses are echoes (never re-pace nor charge the breaker). */
   throttleEchoCredit?: number | undefined
+  /** Consecutive origin 429-exhaustion pacing cooldowns (doubles the cooldown); reset by a healthy response. */
+  throttleCooldowns?: number | undefined
 }
 
 /**

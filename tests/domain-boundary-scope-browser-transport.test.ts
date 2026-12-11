@@ -1442,7 +1442,7 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
   // 4. Error-safe circuit breakers
   // ---------------------------------------------------------------------------
 
-  test('v6 transport: bounded plain 500 under error-inducing probe is evidence while 502, transport errors, and 429s trip the breaker', async t => {
+  test('v6 transport: bounded plain 500 under error-inducing probe is evidence while 502 and transport errors trip the breaker and 429s only pace', async t => {
     let clock = 1_000_000
     let mode: 'probe5xx' | 'transport' | '429' | 'ok' = 'probe5xx'
     const broker = new RequestBroker({
@@ -1536,14 +1536,17 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
     assert.equal(state.consecutiveOpens, 0)
     assert.equal(state.backoffMs, 0)
 
-    // 429 pressure still trips (and still trips during an active probe).
+    // 429 pressure (also during an active probe) arms an origin pacing cooldown, never the hard breaker.
     mode = '429'
     await broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/limit1', probeClass: 'sqli_boolean' }, grant, signal)
-    await assert.rejects(
-      broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/limit2', probeClass: 'sqli_boolean' }, grant, signal),
-      (err: unknown) => err instanceof BrokerCircuitOpen,
+    const paced = await broker.executeHttp(
+      { origin, method: 'GET', pathAndQuery: '/limit2', probeClass: 'sqli_boolean' },
+      grant,
+      signal,
     )
-    assert.equal(broker.isCircuitOpen(origin), true)
+    assert.equal(paced.status, 429, 'the exhausting 429 response is still delivered')
+    assert.equal(broker.isCircuitOpen(origin), false)
+    assert.ok((broker.getCircuitState(origin).retryAfterUntil ?? 0) > clock, 'origin admissions are paced')
   })
 
   test('v6 transport: per-origin exponential backoff doubles on consecutive trips and recovers', async t => {

@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   type BrokerLoadEvent,
-  BrokerCircuitOpen,
   BrokerThrottled,
   type Grant,
   RequestBroker,
@@ -118,7 +117,7 @@ test('a single throttled route cools down alone; sibling routes and origin RPS a
   assert.deepEqual(hits, ['/limited', '/other'], 'the cooling route never re-dials the wire')
 })
 
-test('>= 2 distinct throttled templates escalate origin-wide: RPS halves and the 429 origin breaker trips', async () => {
+test('>= 2 distinct throttled templates escalate origin-wide: RPS halves and 429 exhaustion paces the origin', async () => {
   const { broker, events, send } = makeBroker({ '/a': '0', '/b': '0' }, 3)
   assert.equal((await send('/a')).status, 429)
   assert.equal(broker.getCircuitState(ORIGIN).adaptiveRps, null)
@@ -134,12 +133,18 @@ test('>= 2 distinct throttled templates escalate origin-wide: RPS halves and the
     undefined,
     'origin-scoped throttle event carries no route template',
   )
-  await assert.rejects(
-    send('/a'),
-    (err: unknown) => err instanceof BrokerCircuitOpen && !(err instanceof BrokerThrottled),
+  assert.equal(
+    (await send('/a')).status,
+    429,
+    'the exhausting 429 is delivered, never a thrown circuit refusal',
   )
-  assert.equal(broker.isCircuitOpen(ORIGIN), true)
-  assert.ok(events.some(e => e.kind === 'broker.origin_breaker_open' && e.status === 429))
+  assert.equal(broker.isCircuitOpen(ORIGIN), false)
+  assert.ok(
+    (broker.getCircuitState(ORIGIN).retryAfterUntil ?? 0) > Date.now(),
+    'origin cooldown armed',
+  )
+  assert.ok(events.some(e => e.kind === 'broker.target_throttled' && e.backoffMs !== undefined))
+  assert.ok(!events.some(e => e.kind === 'broker.origin_breaker_open'))
 })
 
 test('a repeated 429 on ONE route never escalates origin-wide, it backs off that route only', async () => {
