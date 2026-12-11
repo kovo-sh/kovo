@@ -349,6 +349,58 @@ const HOST_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   race_fresh_state_unbound: F,
 })
 
+/**
+ * C56 M4b: every `ProveSandboxApiMisuseError.reasonCode` the prove host can emit (`errorClass: 'script_error'`). The
+ * host narrows a thrown code onto this union at its single emission seam (`prove-host.ts`), and the forward-totality
+ * scan in tests/reject-lattice-misuse-totality pins every producer literal to it, so a misuse code can never fall
+ * through to `'refuted'` (which would poison the lead escrow for a worker's own script defect).
+ */
+export type ProveSandboxMisuseCode =
+  | 'sandbox_api_misuse'
+  | 'adopt_unusable_response'
+  | 'unknown_persona'
+  | 'browser_origin_denied'
+  | 'browser_persona_denied'
+  | 'match_regex_failed'
+  | 'sentinel_inside_web_root'
+  | 'invalid_base64'
+  | 'invalid_multipart'
+  | 'request_body_too_large'
+  | 'binary_body_requires_byte_transport'
+  | 'browser_unavailable'
+  | 'browser_scratch_unavailable'
+  | 'fs_sentinel_unavailable'
+  | 'fs_sentinel_read_only'
+
+/**
+ * Exhaustive misuse table: `script_error` (the worker's own call shape / scope / input defect: a malformed-input hard
+ * drop, retried with a fixed script, never a refutation) vs `environment` (the host or lab lacks the capability: glue).
+ */
+const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
+  sandbox_api_misuse: 'script_error',
+  adopt_unusable_response: 'script_error',
+  unknown_persona: 'script_error',
+  browser_origin_denied: 'script_error',
+  browser_persona_denied: 'script_error',
+  match_regex_failed: 'script_error',
+  sentinel_inside_web_root: 'script_error',
+  invalid_base64: 'script_error',
+  invalid_multipart: 'script_error',
+  request_body_too_large: 'script_error',
+  binary_body_requires_byte_transport: 'script_error',
+  browser_unavailable: 'environment',
+  browser_scratch_unavailable: 'environment',
+  fs_sentinel_unavailable: 'environment',
+  fs_sentinel_read_only: 'environment',
+} satisfies Record<ProveSandboxMisuseCode, 'script_error' | 'environment'>)
+
+const MISUSE_KIND_CLASS = { script_error: I, environment: G } as const
+
+/** True when `code` is a registered prove-sandbox misuse code (the host's emission-seam narrowing guard). */
+export function isProveSandboxMisuseCode(code: string): code is ProveSandboxMisuseCode {
+  return own(PROVE_SANDBOX_MISUSE_KIND, code)
+}
+
 /** Shared-object reject that is `refuted` unless paired with a same-object host `anon -> 401/403` witness. */
 const VICTIM_ANCHOR_PUBLIC_OR_SHARED = 'victim_anchor_public_or_shared'
 
@@ -397,6 +449,7 @@ export function isClassifiedRejectCode(code: string): boolean {
     own(KERNEL_CODE_CLASS, c) ||
     own(REFUTED_KERNEL_REJECT_CODES, c) ||
     own(HOST_CODE_CLASS, c) ||
+    isProveSandboxMisuseCode(c) ||
     c.startsWith(GUARD_ANCHOR_STAGE_PREFIX) ||
     prefixedKernelLiteral(c) !== null
   )
@@ -415,6 +468,7 @@ export function classifyKernelRejectCode(
   }
   if (own(KERNEL_CODE_CLASS, c)) return KERNEL_CODE_CLASS[c]!
   if (own(HOST_CODE_CLASS, c)) return HOST_CODE_CLASS[c]!
+  if (isProveSandboxMisuseCode(c)) return MISUSE_KIND_CLASS[PROVE_SANDBOX_MISUSE_KIND[c]]
   if (c.startsWith('preflight_')) return 'glue'
   if (c.startsWith(GUARD_ANCHOR_STAGE_PREFIX)) return 'premise_gap'
   const lit = prefixedKernelLiteral(c)

@@ -27,6 +27,7 @@
 import type { ProofScriptGuardAnchor } from '../../core/ports/kovo-scan-runtime.ts'
 import { ADOPT_RESPONSE_SNIPPET_MAX_CHARS } from '../../core/budgets/run-safety-budgets-nonauthz.ts'
 import { isNamedTenant } from '../inline/live-tenancy-baseline-helpers.ts'
+import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -463,7 +464,7 @@ function responseContentType(ex: RecordedProveExchange): string {
 }
 
 /** Reason code of a `kovo.adopt` refusal whose source response is non-2xx or not JSON (status + preview facts). */
-const ADOPT_UNUSABLE_RESPONSE = 'adopt_unusable_response'
+const ADOPT_UNUSABLE_RESPONSE: ProveSandboxMisuseCode = 'adopt_unusable_response'
 
 /**
  * Structured facts of a response `kovo.adopt` cannot read: status, Content-Type, body length and a clipped preview
