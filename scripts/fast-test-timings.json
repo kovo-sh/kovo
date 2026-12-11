@@ -168,7 +168,6 @@
   "tests/check-strict-scope.test.ts": 18600,
   "tests/check-unwired-prod-only.test.ts": 400,
   "tests/check-worker-brief.test.ts": 800,
-  "tests/choreo-seam-shared-primitives.test.ts": 100,
   "tests/ci-auto-heal.test.ts": 900,
   "tests/ci-flake-resilience.test.ts": 1800,
   "tests/ci-gate-parity-and-merge-landing.test.ts": 2700,

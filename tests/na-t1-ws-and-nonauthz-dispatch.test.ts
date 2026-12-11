@@ -1,12 +1,12 @@
 /**
- * Rung-1 (<5s, no network): host adapter wiring of `kovo.ws` `untilFirstNext` and three non-authz custody adapters.
+ * Rung-1 (<5s, no network): host adapter wiring of `kovo.ws` `untilFirstNext` and three non-authz custody shapers.
  *
  *   1. `kovo.ws`: `untilFirstNext: true` reaches the broker plan (`graphqlSubscription.untilFirstNext`); a
  *      non-boolean value or a non-GraphQL / mismatched conversation fails closed.
  *   2. `serial_twin_race`: distinct fresh-state ids + host readbacks settle a genuine race; the clean twin
  *      (`parallelDelta <= serialDelta`), a shared state, and unbracketed readbacks reject (0 FP).
- *   3. `timing_dose`: the requested linear mechanism is forwarded (no hardcoded `mysql_sleep`); unregistered
- *      or non-string mechanisms fail closed in the kernel.
+ *   3. `timing_dose`: host-carried trials settle under any registered linear mechanism; unregistered or empty
+ *      mechanisms fail closed in the kernel.
  *   4. `browser_exec`: host-minted sink nonce + attested binding + clean twin are forwarded; a missing twin or a
  *      reflection-only probe rejects (0 FP).
  */
@@ -25,12 +25,12 @@ import type {
   CustodyBrowserSinkCustody,
   RaceStateCustody,
 } from '../src/server/verify/inline/non-authz-custody-observations.ts'
+import { attestedBrowserExecInput } from '../src/server/verify/inline/non-authz-custody-observations.ts'
 import {
-  browserExecCustodyRequest,
   dispatchNonAuthzCustody,
   serialTwinRaceCustodyRequest,
-  timingDoseCustodyRequest,
 } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { timingDoseTrials } from '../src/server/verify/inline/timing-dose-carriers.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
@@ -351,35 +351,41 @@ describe('timing_dose custody adapter', () => {
       durationMs: 20 + dose * 1000 + jitter[i]!,
     }
   })
-  const run = (family: string, requested?: unknown) => {
-    const req = timingDoseCustodyRequest(t, family, arms, requested)
-    const mechanism = req.family === 'timing_dose' ? req.input.mechanism : null
-    return { mechanism, out: dispatchNonAuthzCustody(req) }
-  }
+  const trials = timingDoseTrials(
+    arms.map(a => {
+      const q = t.get(a.exchangeId)?.request
+      return {
+        seq: t.get(a.exchangeId)?.seq ?? Number.NaN,
+        doseSeconds: a.doseSeconds,
+        latencyMs: a.durationMs,
+        req: q
+          ? { ...q, requestHeaders: q.headers, requestBody: t.requestBody(a.exchangeId) }
+          : null,
+      }
+    }),
+  )
+  const run = (mechanism: string) =>
+    dispatchNonAuthzCustody({ family: 'timing_dose', input: { mechanism, trials } })
 
-  it('honors the requested linear mechanism instead of hardcoding mysql_sleep', () => {
-    for (const [family, requested] of [
-      ['sqli', 'pg_sleep'],
-      ['sqli', 'mssql_waitfor_delay'],
-      ['sqli', 'oracle_dbms_sleep'],
-      ['cmdi', 'shell_sleep'],
-    ] as const) {
-      const { mechanism, out } = run(family, requested)
-      assert.equal(mechanism, requested)
-      assert.equal(out.confirmed, true, `${requested}: ${out.reasonCode}`)
+  it('settles host-carried trials under every registered linear mechanism', () => {
+    for (const mechanism of [
+      'mysql_sleep',
+      'pg_sleep',
+      'mssql_waitfor_delay',
+      'oracle_dbms_sleep',
+      'shell_sleep',
+    ]) {
+      const out = run(mechanism)
+      assert.equal(out.confirmed, true, `${mechanism}: ${out.reasonCode}`)
       assert.equal(out.reasonCode, 'timing_dose_confirmed')
     }
-    // No request: the family's host-minted default delay token mechanism.
-    assert.equal(run('sqli').mechanism, 'mysql_sleep')
-    assert.equal(run('cmdi').mechanism, 'shell_sleep')
   })
 
-  it('fails closed on unregistered, banned or non-string mechanisms', () => {
-    assert.equal(run('sqli', 'mssql_waitfor').out.reasonCode, 'timing_dose_mechanism_unknown')
-    assert.equal(run('sqli', 42).out.reasonCode, 'timing_dose_mechanism_unknown')
-    assert.equal(run('sqli', '').out.reasonCode, 'timing_dose_mechanism_unknown')
-    assert.equal(run('sqli', 'mysql_benchmark').out.reasonCode, 'timing_dose_mechanism_unknown')
-    assert.equal(run('timing').out.confirmed, false)
+  it('fails closed on unregistered, banned or empty mechanisms', () => {
+    assert.equal(run('mssql_waitfor').reasonCode, 'timing_dose_mechanism_unknown')
+    assert.equal(run('').reasonCode, 'timing_dose_mechanism_unknown')
+    assert.equal(run('mysql_benchmark').reasonCode, 'timing_dose_mechanism_unknown')
+    assert.equal(run('timing').confirmed, false)
   })
 })
 
@@ -420,14 +426,14 @@ describe('browser_exec custody adapter', () => {
     reflectedInMarkup: false,
     ...over,
   })
-  const run = (sinkCustody: CustodyBrowserSinkCustody | null) => {
-    const req = browserExecCustodyRequest({
+  const run = (sinkCustody: CustodyBrowserSinkCustody) => {
+    const input = attestedBrowserExecInput({
       runId: RUN_ID,
       vulnClass: 'xss_dom',
       targetOrigin: ORIGIN,
-      pathAndQuery: '/search?q=1',
-      trace: { id: 'trace-1', origin: ORIGIN, sinkCustody },
+      custody: sinkCustody,
     })
+    const req = { family: 'browser_exec', input } as const
     return { req, out: dispatchNonAuthzCustody(req) }
   }
 
@@ -443,7 +449,7 @@ describe('browser_exec custody adapter', () => {
     assert.equal(out.witnessId, 'nav-probe')
   })
 
-  it('rejects a missing clean twin, reflection only, a firing twin and absent custody (0 FP)', () => {
+  it('rejects a missing clean twin, reflection only, a firing twin and a foreign run (0 FP)', () => {
     assert.equal(run(custody({ cleanTwin: null })).out.reasonCode, 'xss_missing_clean_twin')
     const reflectedOnly = custody({
       probe: nav('nav-probe', 5_000, attestation(0)),
@@ -456,6 +462,5 @@ describe('browser_exec custody adapter', () => {
     const firing = custody({ cleanTwin: nav('nav-twin', 6_000, attestation(1)) })
     assert.equal(run(firing).out.reasonCode, 'xss_clean_twin_fired')
     assert.equal(run(custody({ runId: 'other-run' })).out.reasonCode, 'xss_nonce_run_mismatch')
-    assert.equal(run(null).out.confirmed, false)
   })
 })
