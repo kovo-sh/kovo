@@ -90,7 +90,12 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   /** Headless headroom (%) at which a full council pipeline backfills BL audits (`AUTO_BL_AUDIT`). */
   minBlAuditHeadroomPct: 30,
 })
-export const TRAJECTORY_AUDIT_SKILL = '.agents/skills/trajectory-audit/SKILL.md'
+/** Repo-relative trajectory-audit skill path: `.agents/room-skills/` wins when present, else `.agents/skills/`. */
+export function resolveTrajectoryAuditSkill(root = fileURLToPath(new URL('..', import.meta.url))) {
+  const roomSkill = '.agents/room-skills/trajectory-audit/SKILL.md'
+  return existsSync(join(root, roomSkill)) ? roomSkill : '.agents/skills/trajectory-audit/SKILL.md'
+}
+export const TRAJECTORY_AUDIT_SKILL = resolveTrajectoryAuditSkill()
 const TOP_N = 3
 const LOC_WINDOW_COUNCILS = 3
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))

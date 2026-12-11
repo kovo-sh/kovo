@@ -147,7 +147,7 @@ test('R3-04: isConfirmationKernelFile and kernel-manifest.json include all 7 pre
   // out of the pure de Bruijn confirmation kernel — their verdict authority is gated through these live kernel successors.
   const demotedSuccessors: Record<string, string> = {
     'src/server/verify-rpc.ts': 'src/server/verify-claims.ts',
-    'src/server/agent-script-proof.ts': 'src/server/kernel/receipts/composite-script.ts',
+    'src/server/agent-script-proof.ts': 'src/server/composite-receipt.ts',
     'src/server/verify-prove-handlers.ts': 'src/server/verify-claims.ts',
     'src/server/causal-proof-compiler.ts': 'src/server/composite-terminal.ts',
     'src/server/composite-autodag.ts': 'src/server/composite-terminal.ts',
@@ -274,6 +274,10 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
   const DELETED_KERNEL_FILES: ReadonlySet<string> = new Set([
     'src/server/kernel/floor/engine-verdicts.ts',
     'src/server/kernel/floor/recipe-verdicts.ts',
+    // BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR: prod-dead script-receipt verdict cores + unregistered RAR oracle.
+    'src/server/kernel/receipts/script-replay.ts',
+    'src/server/kernel/receipts/composite-script.ts',
+    'src/server/kernel/oracles/rotated-artifact-replay.ts',
   ])
 
   const coveredKernelFiles = new Set<string>()

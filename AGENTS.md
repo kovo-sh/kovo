@@ -5,7 +5,7 @@
 - **Bitter-lesson doctrine:** prefer universal host primitives + LLM reasoning over framework-specific crawlers, regex extractors, payload shapers, or heuristic tables. Gate question: _"Could a strong human researcher with general tools (`read source`, `kovo.get`/`kovo.fetchPageBundles`, `kovo.browser`, `/kovo-scratch`, `kovo-run | jq/rg`, `prove`) solve this across any framework without framework-specific pre-harvesting?"_ If yes, strengthen the universal primitive or prompt; if no, build a framework-agnostic host primitive. Host owns auth custody, wire codecs, `prove-host`, the untouched `0`-FP kernel, and advisory `/surface/`; the LLM owns navigation, ID resolution, payload synthesis, and reasoning. Delete replaced heuristics/dual paths in the same change.
 - **Harness Design Laws:** every change to `src/server/engine/**`, `src/server/runtime/**`, or `src/server/verify/coding-prove/**` follows the six laws in [`.agents/rules/harness-design-laws.md`](.agents/rules/harness-design-laws.md) (checklist: [`.agents/skills/harness-design/SKILL.md`](.agents/skills/harness-design/SKILL.md)). Bug fixes and Law-enforcing cleanups run autonomously; editing the Laws or introducing/expanding/weakening compaction, KV-prefix mutation, static concurrency cages, or turn/phase gating requires explicit human sign-off.
 - **Modular worker rules:** domain rules in [`.agents/rules/`](.agents/rules/) are auto-injected on matching active leases; read any matching rule file before editing those paths.
-- **Compression & flush laws:** climb the 4-rung `<20s/$0` compression ladder before `20m` live runs, flush whole failure classes on repeat/structural hits, challenge dual paths before patching bridges, and keep micro-app/benchmark sweeps off-`local` on cheap tiers first (triggers in [`.agents/skills/room-manager/rules/compression-and-flush.md`](.agents/skills/room-manager/rules/compression-and-flush.md)).
+- **Compression & flush laws:** climb the 4-rung `<20s/$0` compression ladder before `20m` live runs, flush whole failure classes on repeat/structural hits, challenge dual paths before patching bridges, and keep micro-app/benchmark sweeps off-`local` on cheap tiers first (triggers in [`.agents/room-skills/room-manager/rules/compression-and-flush.md`](.agents/room-skills/room-manager/rules/compression-and-flush.md)).
 
 ## Environment, safety & credentials
 
@@ -31,7 +31,7 @@ Classify the **failure class** before fixing any bug, benchmark drop, or audit f
 7. **Broker repeated verification choreography on the host** — build a fail-closed primitive feeding the untouched kernel, verified with vulnerable + clean-twin (`0` FP) loopback tests.
 8. **Make illegal seam states unrepresentable** — never mark port methods or required runtime/control fields optional `?` with silent fallbacks; use required members or discriminated unions with `assertNever` (see [`.agents/rules/seam-port-adts.md`](.agents/rules/seam-port-adts.md)).
 
-**Worker branch hygiene:** stay strictly inside your file lease on `agents/<stream>`, commit WIP roughly every 15 minutes, and never push or touch `main` directly (host orchestration rules live in [`.agents/skills/room-manager/SKILL.md`](.agents/skills/room-manager/SKILL.md)).
+**Worker branch hygiene:** stay strictly inside your file lease on `agents/<stream>`, commit WIP roughly every 15 minutes, and never push or touch `main` directly (host orchestration rules live in [`.agents/room-skills/room-manager/SKILL.md`](.agents/room-skills/room-manager/SKILL.md)).
 
 ## Independent kernel review lane (R3-05)
 

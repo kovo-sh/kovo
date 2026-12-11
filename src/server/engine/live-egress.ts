@@ -79,6 +79,10 @@ import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import type { ProveExchangeStamper } from '../verify/coding-prove/prove-exchange-custody.ts'
+import {
+  originDispatchLedgerOf,
+  type OriginDispatch,
+} from '../verify/coding-prove/prove-origin-dispatch-ledger.ts'
 
 export type V9CsrfMode = 'auto' | 'omit'
 export type V9EngineHttpRequest = EngineHttpRequest & {
@@ -410,7 +414,7 @@ function recordV9WebSocketExchange(
     JSON.stringify(res.frames.filter(f => f.direction === dir).map(f => clean(f.data)))
   const clock = liveExchangeWallClock({ sentAtMs, durationMs: res.durationMs })
   const pRec = actor ? e.grant.personas?.get(actor) : undefined
-  e.factLog.recordExchange({
+  const fact = e.factLog.recordExchange({
     exchangeId: `${e.run.id}:ws:${randomUUID()}`,
     origin: res.origin,
     method: 'GET',
@@ -430,6 +434,7 @@ function recordV9WebSocketExchange(
     startedAt: clock.startedAt,
     endedAt: clock.endedAt,
   })
+  originDispatchLedgerOf(e.factLog).observe(fact)
 }
 
 /**
@@ -560,6 +565,7 @@ function recordV9Exchange(
   res: BrokerExchangeResult,
   raw: RawResponseCapture | null,
   sentAtMs: number,
+  dispatch: OriginDispatch | null,
 ): EngineHttpResponse {
   const { host, run, assignmentId, secrets } = e
   const sentBody = recordedRequestBody(req)
@@ -624,7 +630,7 @@ function recordV9Exchange(
     pathAndQuery: sent.pathAndQuery,
     requestBody: sentBody ?? null,
   })
-  e.factLog?.recordExchange({
+  const fact = e.factLog?.recordExchange({
     ...custody,
     exchangeId: saved.id,
     origin: res.origin,
@@ -647,6 +653,7 @@ function recordV9Exchange(
     startedAt: clock.startedAt,
     endedAt: clock.endedAt,
   })
+  if (fact) dispatch?.recorded(fact)
   e.liveRoleDenialLedger?.recordExchange({
     exchangeId: saved.id,
     origin: res.origin,
@@ -776,8 +783,16 @@ export const createV9BrokerTransport =
       ),
     )
     const sentAtMs = Date.now()
-    const res = await viaHostBreaker(e, req.origin, () =>
-      e.host.broker.executeHttp(brokerReq, e.grant, e.host.signal),
-    )
-    return recordV9Exchange(e, req, usePersona, brokerReq, res, raw, sentAtMs)
+    // Dispatch-order mark at send time: an unanswered or late mutation still bounds every origin-quiesce proof window.
+    const ledger = e.factLog ? originDispatchLedgerOf(e.factLog) : null
+    const slot: { dispatch: OriginDispatch | null } = { dispatch: null }
+    try {
+      const res = await viaHostBreaker(e, req.origin, () => {
+        slot.dispatch = ledger?.dispatch(req.origin, brokerReq.method) ?? null
+        return e.host.broker.executeHttp(brokerReq, e.grant, e.host.signal)
+      })
+      return recordV9Exchange(e, req, usePersona, brokerReq, res, raw, sentAtMs, slot.dispatch)
+    } finally {
+      slot.dispatch?.settle()
+    }
   }

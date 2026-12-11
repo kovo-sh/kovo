@@ -3,8 +3,8 @@
  * policy service) bind admin role premises from STRUCTURE only: a delegating `canActivate` is resolved ONE hop into the in-repo
  * callee body, which `classifyGuardBody` classifies by its own deny exits and role / permission comparisons (never by the
  * callee's or its arguments' names); a multi-line guard decorator keeps its `@Mutation` route; generalized key consumers; and
- * static governance `requiredPermissionFlags` (inline, `Object.freeze`, `OBJ.PROP`). Sibling attestation normalizes qualified /
- * `#gql:` refs, exact multi-word resolver file stems and REST declarative-policy siblings.
+ * static governance `requiredPermissionFlags` (inline, `Object.freeze`, `OBJ.PROP`). Multiplexed sibling premises group on
+ * exact multi-word resolver file stems.
  *
  * 0-FP clean twins: no callee body on disk, vacuous / ambiguous / return-only callees, authn-only callees, opt-out guards,
  * empty / capability-only flags, unread keys, key-name / constant-name shapes (`isAdminOnly`, `requiredRoles`,
@@ -26,10 +26,7 @@ import {
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { hasKeyConsumer } from '../src/server/discovery/audit/policy-nest-permission-flags.ts'
 import type { RepoSourceIndex } from '../src/server/discovery/audit/data-access-obligations.ts'
-import {
-  attestSiblingRolePremise,
-  resolveVerifiedRolePremise,
-} from '../src/server/discovery/audit/sibling-role-attestation.ts'
+import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 
 type Files = Readonly<Record<string, string>>
 const indexOf = (files: Files): RepoSourceIndex => ({
@@ -372,7 +369,7 @@ test('0 FP: empty / capability flags, key- and constant-name shapes, opt-out, un
   )
 })
 
-// ---- sibling attestation & verify_finding host premises ----------------------------------------------------------
+// ---- multiplexed sibling premises & verify_finding host premises ----------------------------------------------------------
 
 const ADMIN_FLAGS = 'AccessPolicyGuard({ requiredPermissionFlags: [PermissionFlagType.WORKSPACE] })'
 const mutation = (name: string, guards = 'WorkspaceAuthGuard'): string => `
@@ -410,56 +407,16 @@ const sibFiles: Files = {
     mutation('sendWorkspaceInvitations', `WorkspaceAuthGuard, ${ADMIN_FLAGS}`),
     mutation('deleteWorkspaceInvitation', `WorkspaceAuthGuard, ${ADMIN_FLAGS}`),
   ]),
-  'packages/server/src/engine/core-modules/approved-access/approved-access.controller.ts': `
-@Controller('rest/approved-access')
-export class ApprovedAccessController {
-  @Post('domains')
-  @UseGuards(WorkspaceAuthGuard)
-  async createApprovedDomain(@Body() body: CreateInput) {
-    return this.svc.createApprovedDomain(body)
-  }
-
-  @Delete('domains/:id')
-  @UseGuards(WorkspaceAuthGuard, ${ADMIN_FLAGS})
-  async deleteApprovedDomain(@Param('id') id: string) {
-    return this.svc.deleteApprovedDomain(id)
-  }
-}
-`,
   'packages/server/src/engine/guards/policy-reader.ts': KEY_READER,
 }
 const sibIndex = indexOf(sibFiles)
 const METADATA = (op: string, kind = 'mutation') => `POST /metadata#gql:${kind}:${op}`
 
-test('attestSiblingRolePremise: qualified refs, #gql: refs, exact multi-word resolver file stem, REST declarative-policy siblings', () => {
+test('resolveVerifiedRolePremise: exact multi-word resolver file stem groups; partial stems and lone siblings bind nothing', () => {
   const model = extractPolicyModel({ index: sibIndex, env: {} })
-  const cases: Array<[string, string, string]> = [
-    [
-      'WorkspaceResolver.updateWorkspace',
-      'WorkspaceResolver.deleteWorkspace',
-      METADATA('updateWorkspace'),
-    ],
-    [
-      'POST /metadata#gql:mutation:updateWorkspace',
-      'POST /metadata#gql:mutation:activateWorkspace',
-      METADATA('updateWorkspace'),
-    ],
-    // Multi-word resolver file: the probed and sibling ops name the exact file stem (`workspaceinvitation`).
-    [
-      'resendWorkspaceInvitation',
-      `${INVITE_FILE}:sendWorkspaceInvitations`,
-      METADATA('resendWorkspaceInvitation'),
-    ],
-  ]
-  for (const [handler, sibling, operationKey] of cases) {
-    const res = attestSiblingRolePremise('/nonexistent', handler, sibling, { model, operationKey })
-    assert.ok(res.attested && res.kernelBindable, `${handler} <- ${sibling}`)
-    assert.equal(res.requiredRole, 'admin')
-  }
-  assert.equal(
-    resolveVerifiedRolePremise(model, METADATA('resendWorkspaceInvitation'))?.requiredRole,
-    'admin',
-  )
+  for (const op of ['updateWorkspace', 'resendWorkspaceInvitation'])
+    assert.equal(resolveVerifiedRolePremise(model, METADATA(op))?.requiredRole, 'admin', op)
+  assert.equal(resolveVerifiedRolePremise(model, METADATA('getWorkspace', 'query')), undefined)
   // Clean twin: ops naming only a word of the multi-word file stem (`invitation`) form no structural sibling group.
   const partialStem = extractPolicyModel({
     index: indexOf({
@@ -473,28 +430,7 @@ test('attestSiblingRolePremise: qualified refs, #gql: refs, exact multi-word res
     env: {},
   })
   assert.equal(resolveVerifiedRolePremise(partialStem, METADATA('resendInvitation')), undefined)
-  const partial = attestSiblingRolePremise(
-    '/nonexistent',
-    'resendInvitation',
-    `${INVITE_FILE}:sendInvitations`,
-    { model: partialStem, operationKey: METADATA('resendInvitation') },
-  )
-  assert.equal(partial.attested, false)
-  // REST: the sibling controller method carries only its declarative policy premise (no role rule).
-  const rest = attestSiblingRolePremise(
-    '/nonexistent',
-    'ApprovedAccessController.createApprovedDomain',
-    'deleteApprovedDomain',
-    { model, operationKey: 'POST /rest/approved-access/domains' },
-  )
-  assert.ok(rest.attested, 'REST declarative-policy sibling attests')
-  assert.equal(rest.premise.kind === 'whitebox_guard' && rest.premise.scope, 'sibling')
-  // Clean twins: a read handler, a single admin sibling, an equally guarded handler.
-  const read = attestSiblingRolePremise('/nonexistent', 'getWorkspace', 'deleteWorkspace', {
-    model,
-    operationKey: METADATA('getWorkspace', 'query'),
-  })
-  assert.equal(read.attested, false)
+  // Clean twin: a single admin sibling mutation is no resource-level policy.
   const lone = extractPolicyModel({
     index: indexOf({
       ...PROVEN_GUARD,
@@ -505,16 +441,7 @@ test('attestSiblingRolePremise: qualified refs, #gql: refs, exact multi-word res
     }),
     env: {},
   })
-  const one = attestSiblingRolePremise(
-    '/nonexistent',
-    'updateWorkspace',
-    'WorkspaceResolver.deleteWorkspace',
-    {
-      model: lone,
-      operationKey: METADATA('updateWorkspace'),
-    },
-  )
-  assert.equal(one.attested, false)
+  assert.equal(resolveVerifiedRolePremise(lone, METADATA('updateWorkspace')), undefined)
   const capOnly = extractPolicyModel({
     index: indexOf({
       ...sibFiles,

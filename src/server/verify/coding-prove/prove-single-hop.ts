@@ -10,12 +10,13 @@
 import type { RuntimeProveInput, RuntimeProveResult } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
-import { roleRank, type ImpactStep } from '../../oracle-invariants.ts'
+import type { ImpactStep } from '../../oracle-invariants.ts'
 import {
   oracleNotRoutableHint,
   resolveKernelVulnClass,
   resolveOracleRoute,
 } from './prove-oracle-routing.ts'
+import type { DeclaredPersonaPrivilege } from './prove-persona-privilege.ts'
 
 export interface SingleHopProofInput {
   /** Kernel vulnClass (route-resolved) the receipt claims. */
@@ -31,6 +32,8 @@ export interface SingleHopProofContext {
   readonly origin: string
   readonly factLog: HostFactLog
   readonly kernel: BoundKernel
+  /** Host-declared privilege of a configured persona (`personaPrivilegeLookup`); arm roles never read role labels. */
+  readonly personaPrivilegeOf: (persona: string) => DeclaredPersonaPrivilege
 }
 
 const AUTHZ_SINGLE_HOP_ORACLES = new Set(['bola', 'idor', 'bfla', 'authorization'])
@@ -48,26 +51,28 @@ function isAuthzSingleHopOracle(oracle: string): boolean {
 const isStatus2xx = (s: number | null): boolean => s !== null && s >= 200 && s < 300
 
 function buildSingleHopProof(
-  factLog: HostFactLog,
-  origin: string,
+  ctx: SingleHopProofContext,
   input: SingleHopProofInput,
 ): {
   readonly receipt: Record<string, unknown>
   readonly armOverrides: Map<string, ImpactStep['arm']>
   readonly attackerPersonas: readonly string[]
 } {
+  const { factLog, origin } = ctx
   const facts = factLog.orderedExchanges(input.evidenceRefs)
+  const privilegeOf = (actor: string | null | undefined): DeclaredPersonaPrivilege =>
+    actor ? ctx.personaPrivilegeOf(actor) : 'anon'
   const last2xx = [...facts].reverse().find(f => isStatus2xx(f.status)) ?? facts[0]
   const armOverrides = new Map<string, ImpactStep['arm']>()
   const okTenants = [
     ...new Set(facts.filter(f => isStatus2xx(f.status) && f.actorTenant).map(f => f.actorTenant!)),
   ]
   const resourceTenant = okTenants[0]
-  const highRank = roleRank('admin') ?? 2
+  // Only a declared privileged persona is a privileged control and only a declared low one a probe; undeclared is neither.
   const hasHighPrivControl = facts.some(
     f =>
       isStatus2xx(f.status) &&
-      (roleRank(f.actorPrivilege) ?? -1) >= highRank &&
+      privilegeOf(f.actor) === 'privileged' &&
       (!resourceTenant || f.actorTenant === resourceTenant),
   )
   const attackerPersonas = new Set<string>()
@@ -79,9 +84,8 @@ function buildSingleHopProof(
     }
     // Cross-tenant actor is ALWAYS the probe arm (even when it received 403/401 on a clean twin); a lower-privilege
     // actor in the same tenant is ALWAYS the probe arm when a privileged control exists.
-    const actorRank = roleRank(f.actorPrivilege)
     const crossTenant = Boolean(resourceTenant && f.actorTenant && f.actorTenant !== resourceTenant)
-    if (crossTenant || (hasHighPrivControl && actorRank !== null && actorRank < highRank)) {
+    if (crossTenant || (hasHighPrivControl && privilegeOf(f.actor) === 'low')) {
       armOverrides.set(f.exchangeId, 'probe')
       attackerPersonas.add(f.actor)
       hasProbe = true
@@ -116,11 +120,7 @@ export function evaluateSingleHopProof(
   ctx: SingleHopProofContext,
   input: SingleHopProofInput,
 ): ReturnType<BoundKernel['evaluateTerminalOracle']> {
-  const { receipt, armOverrides, attackerPersonas } = buildSingleHopProof(
-    ctx.factLog,
-    ctx.origin,
-    input,
-  )
+  const { receipt, armOverrides, attackerPersonas } = buildSingleHopProof(ctx, input)
   return ctx.kernel.evaluateTerminalOracle(
     ctx.factLog,
     { kind: 'single_hop', receipt, armOverrides },

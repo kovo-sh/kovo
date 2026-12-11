@@ -19,7 +19,6 @@ import type {
   StepUpFactorBypassInput,
 } from '../../kernel/oracles/protocol-state.ts'
 import type { RestrictedFieldPremise } from '../../kernel/oracles/protocol-state-mass-premise.ts'
-import { roleRank } from '../../oracle-invariants.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { assertNever } from '../../run-status.ts'
 import { TranscriptStore } from '../../verify-claims.ts'
@@ -32,6 +31,7 @@ import {
 import { decodeFormBody, requestMediaTypeOf } from '../inline/race-twin-request-identity.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -48,7 +48,6 @@ import { resolveBenignReadPath } from './prove-mass-assign-read-path.ts'
 type SubOracle = ProtocolStateOracleRequest['oracle']
 type JsonPath = readonly string[]
 
-const PRIVILEGED_ROLE_FLOOR = roleRank('admin') ?? 2
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
 /** The `protocol_state` route's registry mode contracts, keyed by sub-oracle (= mode name). */
@@ -595,10 +594,7 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
             ? {
                 hostVerified: true,
                 principalId: probe.actorPersona,
-                privilege:
-                  (roleRank(writer.role ?? '') ?? 0) >= PRIVILEGED_ROLE_FLOOR
-                    ? 'elevated'
-                    : 'low_priv',
+                privilege: writerAuthorityPrivilege(writer),
                 tenant: writer.tenant,
               }
             : null,

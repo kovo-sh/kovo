@@ -9,8 +9,13 @@
  * commits are therefore never attributed to the job, and an already-landed branch is bounded by the
  * target's pre-merge head. Unreadable history fails closed.
  *
+ * ONE landing gate: every path that lands a node's branch (merge-train enqueue, `--target-branch` fast-merge,
+ * auto-repair remerge incl. merge-batch.mjs, blocked-red-main re-merge) runs inside `landWithLeaseGate`
+ * (static guard: tests/kovo-dispatch-landing-lease-gate.test.ts).
+ *
  * Auto-maintained ledgers (`DAG_LEASE_LEDGER_FILES`) are allowed outside the lease by default (reported as
- * `ledgers`); pass `allowLedgers: false` for strict mode. Other out-of-lease edits fail, except a main merge-train
+ * `ledgers`); pass `allowLedgers: false` for strict mode. A lease-bound admission never gets the exemption
+ * (`leasePolicy`): its ledger edits must sit inside the explicit lease. Other out-of-lease edits fail, except a main merge-train
  * landing whose PRE_ENQUEUE_CHECK passed and whose overrun is zero-kernel, agent-doc-free and collides with no
  * sibling DAG node (dispatch-lease-overrun.mts): that one logs DAG_LEASE_OVERRUN_AUTO_ENQUEUED and lands. A job
  * admitted by its lease shape (dispatch-agy `leaseBoundAdmission`) never overruns it: DAG_LEASE_OVERRUN_REFUSED
@@ -57,6 +62,15 @@ export function branchTouchedFiles({
 }
 
 /**
+ * The one lease policy of a leased implement job: its globs plus whether auto-maintained ledgers may sit outside
+ * them. A job admitted by its lease shape (`leaseBoundAdmission`) gets no ledger exemption, so a docs-only
+ * Gemini job can never land a loosened ratchet baseline; every other job keeps it unless `allowLedgers: false`.
+ */
+export function leasePolicy(job, lease, allowLedgers) {
+  return { lease, allowLedgers: allowLedgers !== false && !leaseBoundAdmission(job, lease) }
+}
+
+/**
  * Lease verdict for one implement branch: every file its own commits touched must match `lease` (ledgers
  * aside unless `allowLedgers: false`). `{ ok, outOfLease, ledgers?, note }`; unreadable history fails closed.
  */
@@ -85,7 +99,8 @@ export function preLandingLeaseVerdict(planJob, plan, branch, touchedFiles = bra
   if (!planJob?.lease || planJob.mode !== 'implement') return null
   const targetRef = plan?.targetBranch?.ref ?? DAG_LEASE_DEFAULT_TARGET
   const where = { repoRoot: plan.repoRoot, baseSha: plan.baseSha, branch, targetRef }
-  return branchLeaseVerdict(planJob, where, touchedFiles)
+  const policy = leasePolicy(planJob, planJob.lease, planJob.allowLedgers)
+  return branchLeaseVerdict(policy, where, touchedFiles)
 }
 
 /**
@@ -96,9 +111,8 @@ export function auditNodeLease(node, plan, touchedFiles = branchTouchedFiles, le
   if (!node.lease || node.job?.mode !== 'implement') return null
   const branch = plan?.jobs?.[0]?.branch
   const targetRef = plan?.targetBranch?.ref ?? DAG_LEASE_DEFAULT_TARGET
-  const lease = { lease: node.lease, allowLedgers: node.allowLedgers !== false }
   const verdict = branchLeaseVerdict(
-    lease,
+    leasePolicy(node.job, node.lease, node.allowLedgers),
     { repoRoot: plan?.repoRoot, baseSha: plan?.baseSha, branch, targetRef },
     touchedFiles,
   )
@@ -141,12 +155,12 @@ function overrunClass(row, planJob, plan, verdict, overrun) {
 }
 
 /**
- * Landing-site wrapper: null when `row` may land, else the refused row (exit 1, the verdict note as detail)
+ * Gate verdict: null when `row` may land, else the refused row (exit 1, the verdict note as detail)
  * after logging `DAG_LEASE_VIOLATION ... (preserved; not landed)`. The branch and worktree stay untouched.
  * With `overrun` (main merge train, PRE_ENQUEUE_CHECK passed) a zero-kernel, agent-doc-free, non-colliding
  * overrun lands (DAG_LEASE_OVERRUN_AUTO_ENQUEUED); a failed invariant is named as `reason=` on the violation.
  */
-export function refuseOutOfLeaseLanding(
+function refuseOutOfLeaseLanding(
   row,
   planJob,
   plan,
@@ -179,4 +193,19 @@ export function refuseOutOfLeaseLanding(
     `[kovo-dispatch] DAG_LEASE_VIOLATION job=${row.stream} branch=${row.branch} (preserved; not landed)${reason} ${verdict.note}`,
   )
   return { ...row, exit: 1, detail: cls ? `${verdict.note}${reason}` : verdict.note }
+}
+
+/** `overrun` context for a landing gate: a `--dag` run's DAG + ledger, none when PRE_ENQUEUE_CHECK was skipped. */
+export function landingOverrun(opts, ledger) {
+  return opts.noPreEnqueueCheck ? null : { dag: opts.dag, ledger }
+}
+
+/**
+ * THE landing gate (S-P1-01): every path that lands a DAG node's branch on main or `--target-branch` calls its
+ * landing primitive ONLY inside `land`. Resolves the refused row when the branch's own commits leave the job's
+ * lease (`land` never runs), else `land()`'s result. `gate`: `{ say, touchedFiles?, overrun? }`.
+ */
+export async function landWithLeaseGate(row, planJob, plan, gate, land) {
+  const { say, touchedFiles = branchTouchedFiles, overrun = null } = gate
+  return refuseOutOfLeaseLanding(row, planJob, plan, { say, touchedFiles, overrun }) ?? land()
 }

@@ -16,7 +16,6 @@ import {
 } from './boundary/transport/broker.ts'
 import type { CanaryBroker, SecondOrderStore } from './boundary/transport/canary-broker.ts'
 import { defaultMaxBodyBytes } from './boundary/transport/broker-types.ts'
-import { resetRunCustodyBudgets } from './boundary/custody/derived.ts'
 import { getOrCreatePrincipalCustodyStore, mergeRunSecretsWithCustody } from './boundary/custody/principal.ts'
 import { deferRunCleanup, disposeRunScope, type RunScopeDisposeResult } from './run-disposers.ts'
 import { clearRunLivenessState } from './orchestration/execution-liveness.ts'
@@ -448,7 +447,6 @@ export class Execution extends ExecutionWake {
     this.broker.disposeRun(runId)
     this.disposeRunWorkerSessionClones(runId)
     deferRunCleanup(runId, 'scoped-browser:release', () => releaseScopedBrowserForRun(this.browser, runId)) // fx-4: awaited in the LIFO scope drain below (no-op if adopted at actor start); per-run contexts only, the shared pool stays warm
-    resetRunCustodyBudgets(runId)
     clearRunLivenessState(this.livenessEmittedByRun, runId)
     this.wallClock.dispose(runId)
     if (!actor || this.actors.get(runId) === actor) this.actors.delete(runId)

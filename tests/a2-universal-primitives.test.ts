@@ -10,8 +10,7 @@
  *     own-tenant / masked-read rejection, and sequential legitimate wallet deposits rejection.
  *  3. Own-scope access invariants (self-minted session credentials, chain-induced boundary flips).
  *  4. SDK universal helpers and absence of positional hop mis-wiring (`synthOracleInput` removed).
- *  5. Track A1 follow-ups: (a) 5xx exemption scoped to cited exchanges, (b) no default
- *     `fresh_clean_replay` stamp on parse-failed verdicts, (c) `mac_address` is not a signature carrier.
+ *  5. Track A1 follow-ups: (b) no default `fresh_clean_replay` stamp on parse-failed verdicts, (c) `mac_address` is not a signature carrier.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -35,8 +34,6 @@ import {
 import { evaluateSignatureProvenanceGuard, hasSignatureCarrier, isSignatureCarrierKey } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 import { evaluateOwnOrgTerminalGuard, hydrateBalanceMintingOperands } from '../src/server/own-org-terminal-guard.ts'
-import { TranscriptStore } from '../src/server/verify-claims.ts'
-import { findUnhandledServerError5xx } from '../src/server/kernel/receipts/script-replay.ts'
 import * as sdk from '../worker/kovo_verify/kovo_verify.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -336,23 +333,6 @@ test('SDK: explicit primitive helpers name slots by role; synthOracleInput and p
 })
 
 /* ── 5. Track A1 follow-ups ───────────────────────────────────────────────── */
-
-test('A1(a): 5xx exemption is scoped to the exchanges an injection claim cites; uncited 5xx still fails closed', () => {
-  const store = new TranscriptStore()
-  const mk = (path: string, status: number) => store.record({
-    op: 'http', startedAt: Date.now(), durationMs: 5,
-    request: { origin: 'https://api.example.test', method: 'GET', pathAndQuery: path, headers: {}, bodyBytes: 0, bodySha256: '0'.repeat(64), nonce: 'nonce-a2' },
-    response: { status, headers: {}, bodyBytes: 0, bodySha256: '0'.repeat(64), mediaType: 'application/json' },
-  })
-  const probe = mk('/v1/search?q=probe-ref', 500), unrelated = mk('/v1/health', 503)
-  const citingClaim = { kind: 'body_contains', exchangeId: probe.exchangeId, text: 'syntax error', vulnClass: 'sqli' } as never
-  assert.equal(findUnhandledServerError5xx(store, [citingClaim])?.exchangeId, unrelated.exchangeId, 'uncited 5xx must fail closed even with an sql/inject claim')
-  const onlyProbe = new TranscriptStore()
-  const p2 = onlyProbe.record({ op: 'http', startedAt: Date.now(), durationMs: 5, request: { origin: 'https://api.example.test', method: 'GET', pathAndQuery: '/v1/search', headers: {}, bodyBytes: 0, bodySha256: '0'.repeat(64), nonce: 'nonce-a2' }, response: { status: 500, headers: {}, bodyBytes: 0, bodySha256: '0'.repeat(64), mediaType: 'text/plain' } })
-  assert.equal(findUnhandledServerError5xx(onlyProbe, [{ kind: 'impact', impactClass: 'injection', probeExchangeId: p2.exchangeId } as never]), null, 'cited error-based injection 5xx is exempt')
-  assert.equal(findUnhandledServerError5xx(onlyProbe, [{ kind: 'body_contains', exchangeId: 'gx-other', text: 'x', vulnClass: 'sql_injection' } as never])?.exchangeId, p2.exchangeId, 'a claim mentioning sql but citing another exchange exempts nothing')
-  assert.equal(findUnhandledServerError5xx(onlyProbe, [{ kind: 'status', exchangeId: p2.exchangeId, expected: 500 } as never])?.exchangeId, p2.exchangeId, 'non-injection claims never exempt 5xx')
-})
 
 test('A1(c): hardware MAC-address fields are not signature carriers; cryptographic MAC/signature carriers still fail closed on 1-hop terminals', () => {
   for (const benign of ['mac_address', 'macAddress', 'device_mac', 'client_mac', 'hardware_mac', 'eth_mac', 'mac_addr']) assert.equal(isSignatureCarrierKey(benign), false, benign)

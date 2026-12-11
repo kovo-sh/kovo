@@ -252,15 +252,23 @@ test('TerminalOracleRegistry: dispatches single-hop ProofReceipt rules (incl. 1-
   const revLog = HostFactLog.fromTranscript({
     entries: [
       signedEntry({
-        exchangeId: 'rev-ev', seq: 1, timestampMs: 2000, actorPersona: 'alice',
+        exchangeId: 'rev-base', seq: 1, timestampMs: 1900, actorPersona: 'alice', consumedCapabilities: ['cap:hop_1:pat'],
+        step: {
+          id: 'rev-base', arm: 'setup', method: 'GET', route: '/api/v1/profile', pathAndQuery: '/api/v1/profile', status: 200,
+          actor: { handle: 'alice', role: 'member', tenant: 'acme', auth: 'bearer', sameSite: null },
+          json: { email: 'alice@acme.example' }, body: '{"email":"alice@acme.example"}',
+        },
+      }),
+      signedEntry({
+        exchangeId: 'rev-ev', seq: 2, timestampMs: 2000, actorPersona: 'alice',
         step: { id: 'rev-ev', arm: 'setup', method: 'POST', route: '/api/tokens/revoke', pathAndQuery: '/api/tokens/revoke', status: 200, actor: { handle: 'alice', role: 'member', tenant: 'acme', auth: 'bearer', sameSite: null }, body: '{"revoked":true}' },
       }),
       signedEntry({
-        exchangeId: 'rev-pri', seq: 2, timestampMs: 2100, actorPersona: 'alice', consumedCapabilities: ['cap:hop_1:pat'],
+        exchangeId: 'rev-pri', seq: 3, timestampMs: 2100, actorPersona: 'alice', consumedCapabilities: ['cap:hop_1:pat'],
         step: { id: 'rev-pri', arm: 'control', method: 'GET', route: '/api/v1/profile', pathAndQuery: '/api/v1/profile', status: 401, actor: { handle: 'alice', role: 'member', tenant: 'acme', auth: 'bearer', sameSite: null }, body: '{"error":"revoked"}' },
       }),
       signedEntry({
-        exchangeId: 'rev-sec', seq: 3, timestampMs: 2200, actorPersona: 'alice', consumedCapabilities: ['cap:hop_1:pat'],
+        exchangeId: 'rev-sec', seq: 4, timestampMs: 2200, actorPersona: 'alice', consumedCapabilities: ['cap:hop_1:pat'],
         step: { id: 'rev-sec', arm: 'probe', method: 'POST', route: '/graphql', pathAndQuery: '/graphql', status: 200, actor: { handle: 'alice', role: 'member', tenant: 'acme', auth: 'bearer', sameSite: null }, json: { data: { me: { email: 'alice@acme.example', ssnLast4: '4321' } } }, body: '{"data":{"me":{"email":"alice@acme.example","ssnLast4":"4321"}}}' },
       }),
     ],
@@ -276,6 +284,7 @@ test('TerminalOracleRegistry: dispatches single-hop ProofReceipt rules (incl. 1-
         actorId: 'alice',
         primarySurface: 'http',
         secondarySurface: 'graphql',
+        preRevocationBaseline: 'rev-base',
         revocationEvent: 'rev-ev',
         primaryDeniedCheck: 'rev-pri',
         secondarySuccess: 'rev-sec',

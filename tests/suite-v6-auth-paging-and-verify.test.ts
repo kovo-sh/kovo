@@ -163,8 +163,8 @@ describe('v6-auth', () => {
     cookies?: Array<{ name: string; value: string; domain: string; path?: string; httpOnly?: boolean; secure?: boolean; sameSite?: 'Strict' | 'Lax' | 'None'; expires?: number }>
     storage?: { localStorage?: Record<string, string>; sessionStorage?: Record<string, string> }
     otp?: boolean
-    captchaWidget?: boolean
-    captchaAfterSubmit?: boolean
+    /** An interactive challenge swallows the submit: the page stays on the login form (vendor-agnostic). */
+    challengeBlocksSubmit?: boolean
     /** SSO hand-off page: only an SSO link renders until it is clicked, then the IdP credential form appears. */
     ssoButton?: boolean
     /** A page that renders neither a credential input nor an SSO link. */
@@ -210,12 +210,13 @@ describe('v6-auth', () => {
       },
       click: async () => {
         if (selector.includes('data-kovo-sso')) ssoClicked = true
-        if (selector.includes('type="submit"')) {
+        if (selector.includes('type="submit"') && !options.challengeBlocksSubmit) {
           phase = 'submitted'
           currentUrl = options.finalUrl
         }
       },
       press: async () => {
+        if (options.challengeBlocksSubmit) return
         phase = 'submitted'
         currentUrl = options.finalUrl
       },
@@ -229,12 +230,9 @@ describe('v6-auth', () => {
       waitForTimeout: async () => undefined,
       waitForLoadState: async () => undefined,
       url: () => currentUrl,
-      frames: () => (options.captchaAfterSubmit && phase === 'submitted'
-        ? [{ url: () => 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile' }]
-        : [{ url: () => options.finalUrl }]),
+      frames: () => [{ url: () => options.finalUrl }],
       evaluate: async (fn: () => unknown) => {
         const source = fn.toString()
-        if (source.includes('cf-turnstile-response')) return { captcha: options.captchaWidget ?? false, mfa: false }
         if (source.includes('looksJwt') || source.includes('JWT_SHAPE') || source.includes('shape.test')) return []
         if (source.includes('localStorage') || source.includes('sessionStorage')) return options.storage ?? {}
         return null
@@ -496,8 +494,8 @@ describe('v6-auth', () => {
     assert.throws(() => generateTotp('bad seed!'), (err: unknown) => err instanceof PersonaAuthError)
   })
 
-  test('CAPTCHA: a script tag alone never blocks, a rendered widget does, and a post-submit challenge is terminal', async t => {
-    // 1. Script-tag-only page: login succeeds.
+  test('challenges are vendor-agnostic: challenge-named app routes are never aborted; a blocked submit fails closed', async t => {
+    // 1. A login page whose app fetches `/api/turnstile-config` logs in; that in-scope route is never aborted by name.
     {
       const storage = makeStorage(t)
       const loginUrl = `${appOrigin}/login`
@@ -506,44 +504,29 @@ describe('v6-auth', () => {
         finalUrl: `${appOrigin}/dashboard`,
         cookies: [{ name: 'sid', value: 'script-only-cookie-value-123456', domain: 'app.example.com', path: '/' }],
       })
-      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser })
+      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser, resolveHost: async () => ['93.184.216.34'] })
       const result = await manager.authenticatePersona(storage, projectId, persona.id)
       assert.equal(result.headerType, 'cookie')
       assert.ok(mock.filled.some(entry => entry.value === 'bundle@example.com'))
+      for (const path of ['/api/turnstile-config', '/api/recaptcha/settings']) {
+        const decision = await mock.route({ url: `${appOrigin}${path}`, method: 'GET', resourceType: 'fetch' })
+        assert.equal(decision, 'continued', `${path} must not be aborted by vendor name`)
+      }
     }
 
-    // 2. Rendered challenge widget: aborts before any interaction.
+    // 2. Any challenge that swallows the submit (still on the login origin, password field rendered) fails closed.
     {
       const storage = makeStorage(t)
-      const { projectId, persona } = makeLoginPersona(storage, { origins: [appOrigin], loginUrl: `${appOrigin}/login` })
-      const mock = makeInteractiveBrowser({ finalUrl: `${appOrigin}/login`, captchaWidget: true })
-      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser })
+      const loginUrl = `${appOrigin}/login`
+      const { projectId, persona } = makeLoginPersona(storage, { origins: [appOrigin], loginUrl })
+      const mock = makeInteractiveBrowser({ finalUrl: loginUrl, challengeBlocksSubmit: true })
+      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser, resolveHost: async () => ['93.184.216.34'] })
       await assert.rejects(
         manager.authenticatePersona(storage, projectId, persona.id),
-        (err: unknown) => err instanceof PersonaAuthError && err.code === 'CAPTCHA_DETECTED',
+        (err: unknown) =>
+          err instanceof PersonaAuthError && err.code === 'INVALID_CREDENTIALS' && /interactive challenge/.test(err.message),
       )
-      assert.equal(mock.filled.length, 0, 'must never type credentials into a challenge page')
-    }
-
-    // 3. Cross-origin IdP login: credentials submitted, then the challenge blocks the session.
-    {
-      const storage = makeStorage(t)
-      const { projectId, persona } = makeLoginPersona(storage, {
-        origins: [appOrigin, idpOrigin],
-        loginUrl: `${idpOrigin}/oauth2/authorize`,
-        adapter: 'browser_session',
-      })
-      const mock = makeInteractiveBrowser({
-        finalUrl: `${appOrigin}/dashboard`,
-        cookies: [{ name: 'sid', value: 'blocked-cookie-value-123456', domain: 'app.example.com', path: '/' }],
-        captchaAfterSubmit: true,
-      })
-      const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser })
-      await assert.rejects(
-        manager.authenticatePersona(storage, projectId, persona.id),
-        (err: unknown) => err instanceof PersonaAuthError && err.code === 'CAPTCHA_DETECTED',
-      )
-      assert.ok(mock.filled.some(entry => entry.value === 'bundle@example.com'))
+      assert.equal(resolvedPersona(storage, projectId, persona.id).session ?? null, null, 'no session is written')
     }
   })
 

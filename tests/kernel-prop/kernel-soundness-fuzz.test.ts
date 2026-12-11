@@ -399,7 +399,10 @@ describe('Property Family 2: substantive payload & mutation completeness', () =>
   })
 
   it('v8 temporal_revocation family verifier: valid revoked-credential replay is satisfied; every corruption is denied', () => {
-    const corruptions: TemporalCorruption[] = ['prim_not_denied', 'sec_denied', 'prim_before_rev', 'rev_not_ok', 'rev_read_method', 'handle_mismatch', 'same_surface', 'reused_id', 'short_signature', 'unlinked_principal']
+    const corruptions: TemporalCorruption[] = [
+      'prim_not_denied', 'sec_denied', 'prim_before_rev', 'rev_not_ok', 'rev_read_method', 'handle_mismatch', 'same_surface',
+      'reused_id', 'short_signature', 'unlinked_principal', 'baseline_missing', 'baseline_other_resource',
+    ]
     for (let i = 0; i < 150; i++) {
       const r = base.fork(90_000 + i)
       const ok = evaluateV8OracleFamily('temporal_revocation', temporalOracleInput(r, 'none'))

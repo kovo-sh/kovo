@@ -7,6 +7,10 @@
 import { and, eq } from 'drizzle-orm'
 import type { AccessPolicySnapshot } from '../../../access-policy.ts'
 import type {
+  CompositeProofReceipt,
+  CompositeReceiptVerification,
+} from '../../composite-receipt.ts'
+import type {
   BrokerExchangeResult,
   PublicObservation,
   RequestBroker,
@@ -20,6 +24,13 @@ import type { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
 import { recordWireExchange } from '../exchange-recorder.ts'
 import type { WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
+
+/** A host-verified composite receipt plus its verification and per-hop actor attribution. */
+export interface V8CompositeProofBundle {
+  receipt: CompositeProofReceipt
+  verification: CompositeReceiptVerification
+  hopActors: Record<string, string | null>
+}
 
 export interface ExecCoreServices {
   storage: Store

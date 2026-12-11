@@ -13,11 +13,8 @@
  *      headers (`Authorization`, `Cookie`, `Set-Cookie`, `X-Auth-Token`, `X-API-Key`,
  *      `Proxy-Authorization`, CSRF/session headers) identically across HTTP/1, HTTP/2, and Browser
  *      results (fixes H-7/H-8).
- *   3. Worker-facing opaque capability metadata (`toPublicCapabilityMeta`) and anti-oracle guards
- *      (`validateCapabilitySealValue`, `checkSealRateLimit`) so `capability.seal` never exposes
- *      raw-secret SHA-256 digests or acts as a byte-level extraction oracle (fixes C-3/H-10).
  */
-import type { DerivedCapabilityMeta, DerivedCapabilityVault } from '../custody/derived.ts'
+import type { DerivedCapabilityVault } from '../custody/derived.ts'
 import type { KernelEgressChannel } from '../../core/ports/kernel-host-ports.ts'
 import { vaultScrubDescriptors } from '../custody/derived.ts'
 import {
@@ -42,20 +39,10 @@ export type EgressChannel = KernelEgressChannel
 /** Every channel except `llm_tool_args` gets heuristic redaction and therefore yields Plane-2 `RedactedWireBody`. */
 export type EgressWireChannel = Exclude<EgressChannel, 'llm_tool_args'>
 
-export type PublicDerivedCapabilityMeta = Omit<DerivedCapabilityMeta, 'sha256' | 'sha256Prefix'>
-
-export type CapabilitySealSelectorKind = 'jsonPath' | 'header' | 'cookie' | 'regex' | 'value'
-
-export const DEFAULT_MIN_CAPABILITY_SECRET_LENGTH = 6
-export const MIN_STRUCTURED_SEAL_LENGTH = 6
-export const MIN_ORACLE_SELECTOR_SEAL_LENGTH = 8
-export const DEFAULT_MAX_SEALS_PER_EXCHANGE = 12
-export const DEFAULT_MAX_SEALS_PER_SESSION = 128
-
+const DEFAULT_MIN_CAPABILITY_SECRET_LENGTH = 6
 const EPHEMERAL_CAP_PLACEHOLDER_RE = /\[persona:(cap:hop_[A-Za-z0-9._-]+:[A-Za-z0-9._-]+):secret\]/g
 const RAW_COOKIE_FIELD_RE = /^(?:cookie|set-cookie)$/i
 const HEADER_OBJECT_KEYS = new Set(['headers', 'reqHeaders', 'respHeaders', 'requestHeaders', 'responseHeaders', 'upgradeHeaders'])
-const REPEATED_SINGLE_CHAR_RE = /^(.)\1+$/
 
 export interface EgressSanitizerOptions {
   /** Static or dynamically-resolved registered vault/persona/session secrets. */
@@ -143,78 +130,6 @@ export function redactSecrets(
   if (combined.length === 0) return normalizeEphemeralCapPlaceholders(text)
   const matcher = compileSecretMatcher(combined, { minLength: 1, maxSecrets: combined.length })
   return normalizeEphemeralCapPlaceholders(matcher.redact(text))
-}
-
-/**
- * Worker-facing opaque capability metadata (C-3): strips raw-secret `sha256` and `sha256Prefix`
- * digests so `capability.seal` never acts as a hash/byte oracle over hidden response bytes.
- */
-export function toPublicCapabilityMeta(meta: DerivedCapabilityMeta): PublicDerivedCapabilityMeta {
-  const { sha256: _omitDigest, sha256Prefix: _omitPrefix, ...pub } = meta
-  return {
-    ...pub,
-    ...(pub.allowedOrigins ? { allowedOrigins: [...pub.allowedOrigins] } : {}),
-  }
-}
-
-function shannonEntropyBitsPerChar(value: string): number {
-  if (!value.length) return 0
-  const freq = new Map<string, number>()
-  for (const ch of value) freq.set(ch, (freq.get(ch) ?? 0) + 1)
-  let entropy = 0
-  for (const count of freq.values()) {
-    const p = count / value.length
-    entropy -= p * Math.log2(p)
-  }
-  return entropy
-}
-
-/**
- * C-3 / H-8 anti-oracle validation on `capability.seal` extracted values:
- * rejects 1-char / short / trivial repeated-character / low-entropy probes so workers cannot
- * recover hidden response bytes character-by-character via regex or substring membership queries.
- */
-export function validateCapabilitySealValue(rawValue: string, selector: CapabilitySealSelectorKind): void {
-  const trimmed = rawValue.trim()
-  const minLength = (selector === 'regex' || selector === 'value')
-    ? MIN_ORACLE_SELECTOR_SEAL_LENGTH
-    : MIN_STRUCTURED_SEAL_LENGTH
-  if (!trimmed || trimmed.length < minLength) {
-    throw new Error(
-      `capability.seal rejected extracted value: minimum length is ${minLength} characters for "${selector}" selector (prevents byte-oracle probing).`,
-    )
-  }
-  if (REPEATED_SINGLE_CHAR_RE.test(trimmed)) {
-    throw new Error('capability.seal rejected trivial repeated-character value.')
-  }
-  const distinctChars = new Set(trimmed).size
-  if (distinctChars < 3) {
-    throw new Error('capability.seal rejected low-entropy extracted value (fewer than 3 distinct characters).')
-  }
-  const minEntropy = (selector === 'regex' || selector === 'value') ? 1.5 : 1.2
-  if (shannonEntropyBitsPerChar(trimmed) < minEntropy) {
-    throw new Error(`capability.seal rejected low-entropy extracted value for "${selector}" selector.`)
-  }
-}
-
-/** C-3 per-exchange and per-session seal rate-limit guard (counts every attempt, hit or miss). */
-export function checkSealRateLimit(
-  perExchangeCounts: Map<string, number>,
-  exchangeId: string,
-  sessionTotal: number,
-  limits: { maxPerExchange?: number; maxPerSession?: number } = {},
-): number {
-  const maxPerExchange = limits.maxPerExchange ?? DEFAULT_MAX_SEALS_PER_EXCHANGE
-  const maxPerSession = limits.maxPerSession ?? DEFAULT_MAX_SEALS_PER_SESSION
-  if (sessionTotal >= maxPerSession) {
-    throw new Error(`capability.seal session rate limit exceeded (max ${maxPerSession} seals per verification session).`)
-  }
-  const nextCount = (perExchangeCounts.get(exchangeId) ?? 0) + 1
-  if (nextCount > maxPerExchange) {
-    throw new Error(`capability.seal rate limit exceeded for exchange "${exchangeId}" (max ${maxPerExchange} attempts per exchange).`)
-  }
-  perExchangeCounts.set(exchangeId, nextCount)
-  return sessionTotal + 1
 }
 
 function isPlainStringHeaderMap(value: unknown): value is Record<string, string | string[] | undefined> {
@@ -418,15 +333,10 @@ export function createEgressSanitizer(options: EgressSanitizerOptions = {}): Egr
 /** Re-export helper for direct HTTP header redaction callers migrating from `redactHeaders`. */
 export { redactHeaders }
 
-// ---------------------------------------------------------------------------
-// Capability seal & RPC metadata extraction helpers (shared with verify-rpc)
-// ---------------------------------------------------------------------------
-
-const DERIVED_SECRET_KINDS = new Set([
-  'bearer_token', 'api_token', 'cookie', 'signed_url', 'oidc_assertion',
-  'signing_salt', 'hmac_key', 'jwt', 'header_secret', 'generic_secret',
-] as const)
-
+/**
+ * No product caller; kept only as the last active-engine edge into `protocol/entity-slot.ts`. Retires with
+ * `protocol/request-compiler.ts` + `entity-slot.ts` in DEL-LEGACY-W2A3-CASCADE.
+ */
 export function extractRequestEntityIds(
   args: Record<string, unknown>,
   pathAndQuery: string,
@@ -453,50 +363,4 @@ export function extractRequestEntityIds(
       ? { explicitEntityId: args.entityId.trim() }
       : {}),
   })
-}
-
-export function resolveSealJsonPath(
-  root: unknown,
-  rawPath: string,
-  fallback: (root: unknown, path: string) => { found: boolean; value?: unknown },
-): { found: boolean; value?: unknown } {
-  const cleaned = rawPath.trim().replace(/^\$/, '')
-  if (!cleaned) return { found: root !== undefined, value: root }
-  const tokens: Array<string | number> = []
-  const re = /\.?([^.[\]]+)|\[(\d+|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\]/g
-  let m: RegExpExecArray | null, consumed = 0
-  while ((m = re.exec(cleaned)) !== null) {
-    if (m.index !== consumed && cleaned.slice(consumed, m.index).replace(/^\.+/, '') !== '') return fallback(root, rawPath)
-    consumed = re.lastIndex
-    if (m[1] !== undefined) tokens.push(/^\d+$/.test(m[1]) ? Number(m[1]) : m[1])
-    else if (m[2] !== undefined) tokens.push((m[2].startsWith("'") || m[2].startsWith('"')) ? m[2].slice(1, -1).replace(/\\(.)/g, '$1') : Number(m[2]))
-  }
-  if (consumed < cleaned.length) return fallback(root, rawPath)
-  let cur: unknown = root
-  for (const tok of tokens) {
-    if (Array.isArray(cur)) { if (typeof tok !== 'number' || tok < 0 || tok >= cur.length) return { found: false }; cur = cur[tok] }
-    else if (cur && typeof cur === 'object') { const rec = cur as Record<string, unknown>, k = String(tok); if (!Object.prototype.hasOwnProperty.call(rec, k)) return { found: false }; cur = rec[k] }
-    else return { found: false }
-    if (cur === undefined) return { found: false }
-  }
-  return { found: true, value: cur }
-}
-
-export function normalizeDerivedSecretKind(raw: unknown): DerivedCapabilityMeta['kind'] | undefined {
-  if (raw === undefined || raw === null) return undefined
-  if (typeof raw !== 'string') throw new Error(`Unsupported capability kind "${String(raw)}".`)
-  const norm = raw.trim().toLowerCase().replace(/[\s-]+/g, '_')
-  if (!norm) return undefined
-  if (DERIVED_SECRET_KINDS.has(norm as DerivedCapabilityMeta['kind'])) return norm as DerivedCapabilityMeta['kind']
-  if (/(?:^|_)jwt(?:$|_)/.test(norm)) return 'jwt'
-  if (/oidc|assertion/.test(norm)) return 'oidc_assertion'
-  if (/salt/.test(norm)) return 'signing_salt'
-  if (/cookie/.test(norm)) return 'cookie'
-  if (/signed.*url|presigned|url/.test(norm)) return 'signed_url'
-  if (/header/.test(norm)) return 'header_secret'
-  if (/bearer|access_token|session_token|identity_session/.test(norm)) return 'bearer_token'
-  if (/signing|hmac|secret_key|private_key|mac_key|key_material/.test(norm)) return 'hmac_key'
-  if (/api_key|token|pat/.test(norm)) return 'api_token'
-  if (/secret|key/.test(norm)) return 'hmac_key'
-  return 'generic_secret'
 }

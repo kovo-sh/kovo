@@ -7,7 +7,7 @@ velocity primitives, and the 4-Track Cluster Saturation details.
 ## 1. Multi-Node Compute Pool Topology & Workload Routing
 
 Registry: `KOVO_COMPUTE_POOL` (JSON/comma list) → `~/.config/kovo/compute-pool.json` → 4-node default (`local` +
-`kovo-worker-1..3`, `scripts/lib/pool-profiles.mjs`). See [`pool-onboarding/SKILL.md`](../pool-onboarding/SKILL.md)
+`kovo-worker-1..3`, `scripts/lib/pool-profiles.mjs`). See [`pool-onboarding/SKILL.md`](../../skills/pool-onboarding/SKILL.md)
 for onboarding new nodes and credential custody. Remote nodes use Tailscale SSH with `BatchMode=yes`.
 `local` is the interactive desktop; `kovo-worker-1..2` are 96-core `/dev/kvm`/Docker nodes hosting 4+4 warm-farm
 targets (`~/.config/kovo/warm-farm-topology.json`: `appToNode`, `maxStandingContainers`); `kovo-worker-3` hosts

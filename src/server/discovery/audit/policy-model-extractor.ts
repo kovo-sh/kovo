@@ -189,8 +189,13 @@ const POLICY_CLASS_RE = /(?:Policy|Ability|Permission)$|^Is[A-Z]/
 const RES_SUFFIX_RE = /(?:Controller|Handlers?|Resource|ViewSet|APIView|Views?|Resolver|Router|Api|API|Endpoints?|Service|Procedures?|Policy)$/
 const PRIV_VERB_RE = /delete|destroy|remove|purge|revoke|ban|suspend|promote|demote|transfer|invite|grant|archive|impersonat/i
 const PRIV_OBJECT_RE = /role|billing|subscription|setting|permission|member|owner|admin|danger|plan/i
-/** Self-service flows (accept an invite, leave a team, edit own profile) are never privileged sibling candidates. */
-const SELF_SERVICE_RE = /accept|decline|leave|join|self|profile|password|login|logout|register|signup|verify|confirm|^me$|^own/i
+/**
+ * Self-service flows (accept an invite, leave a team, edit own profile) are never privileged sibling candidates. Matched
+ * on whole name words (`ownershipTransfer` is not `own`), and credential words never mark self-service: a privileged
+ * credential reset (`adminResetUserPassword`) carries its own privileged evidence.
+ */
+const SELF_SERVICE_WORD_RE = /^(?:accept|decline|leave|join|self|profile|login|logout|register|signup|verify|confirm|me|own)$/
+const isSelfService = (name: string): boolean => nameWords(name).some(w => SELF_SERVICE_WORD_RE.test(w))
 /**
  * Clearly privileged tenant-level actions (grammar only, no app identifiers): tenant teardown (`deleteOrg`,
  * `destroy_workspace`, `OrganizationsController#destroy`), role / permission change, ownership transfer, and
@@ -241,12 +246,26 @@ const UNIT_HOST: PolicyUnitParseHost = Object.freeze({ detectGuards, normRes, op
  */
 const AUTHN_MARKER_RE = /\bIsAuthenticated\b|\blogin_required\b|\bLoginRequiredMixin\b|\bauthenticate_user!|\brequire_login\b|\brequireAuth\b|\bensureAuthenticated\b|\bisAuthenticated\b|\bprotectedProcedure\b|\bJwtAuthGuard\b|\bAuthGuard\b|\bget_current_user\b|\bcurrent_active_user\b|\bgetServerSession\b|\bwithAuth\b/
 
-const verbOf = (name: string): string => {
-  const n = name.toLowerCase()
-  if (/delete|destroy|remove|purge|revoke/.test(n)) return 'delete'
-  if (/update|edit|patch|set|change|promote|demote|transfer|move|assign/.test(n)) return 'update'
-  if (/create|add|invite|new|store|post/.test(n)) return 'create'
-  return /list|index|show|get|find|read|view|fetch/.test(n) ? 'read' : 'manage'
+/** REST mutation verb route (never a multiplexed `#op` key). */
+const REST_MUTATION_ROUTE_RE = /^(?:POST|PUT|PATCH|DELETE)\s+\/[^\s#]*$/i
+/** Multiplexed mutation transports: GraphQL mutation field, tRPC POST procedure, Next.js Server Action id. */
+const isMultiplexedMutationHint = (hint: string): boolean =>
+  hint.includes('#gql:mutation:') || hint.startsWith('POST /api/trpc/') || hint.includes('#next-action:')
+/**
+ * A unit mutates by STRUCTURE only: an AST role-defining write, a `'use server'` action (POST-only RPC), a multiplexed
+ * mutation key, or a REST mutation method on its route. Handler-name substrings never decide (`getPosts`, `getAssets`).
+ */
+const isMutation = (u: Pick<Unit, 'mutatesRole' | 'isServerAction' | 'routeHint'>): boolean =>
+  u.mutatesRole || u.isServerAction || isMultiplexedMutationHint(u.routeHint ?? '') || REST_MUTATION_ROUTE_RE.test(u.routeHint ?? '')
+/** Structural verb of a unit from its transport (REST method, `#gql:` kind) and role writes; unknown transport => `manage`. */
+const verbOf = (u: Pick<Unit, 'mutatesRole' | 'isServerAction' | 'routeHint'>): string => {
+  const method = /^([A-Za-z]+)\s/.exec(u.routeHint ?? '')?.[1]?.toUpperCase()
+  if (u.mutatesRole) return 'update'
+  if ((u.routeHint ?? '').includes('#gql:query:') || method === 'GET' || method === 'HEAD') return 'read'
+  if (!isMutation(u)) return 'manage'
+  if (method === 'DELETE') return 'delete'
+  if (method === 'PUT' || method === 'PATCH') return 'update'
+  return method === 'POST' && REST_MUTATION_ROUTE_RE.test(u.routeHint ?? '') ? 'create' : 'manage'
 }
 const scopeOf = (text: string, roles: readonly string[]): PolicyScope =>
   roles.includes('superadmin') || /superuser|super_?admin|is_staff|site_?admin|instance_?admin|sysadmin/i.test(text) ? 'global'
@@ -369,7 +388,8 @@ export function extractPolicyModel(input: {
     for (const g of u.guards) {
       for (const role of g.roles.length ? g.roles : [g.kind === 'permission_decorator' || g.kind === 'permission_class' ? 'permission' : 'policy']) {
         if (rules.length >= lim.maxRules) { truncated = true; break }
-        rules.push({ role, action: g.action ?? (u.policyClass ? u.name : verbOf(u.name)), objectType: g.objectType ?? (u.cls ? normRes(u.cls) : u.resource),
+        rules.push({ role, action: g.action ?? (u.policyClass ? u.name : verbOf(u)),
+          objectType: g.objectType ?? (u.cls ? normRes(u.cls) : u.resource),
           scope: scopeOf(`${g.text} ${u.resource}`, g.roles), guardKind: u.policyClass && g.kind === 'role_comparison' ? 'policy_method' : g.kind,
           file: u.file, line: g.line, enclosingSymbol: u.name, language: u.lang, ...(u.routeHint ? { routeHint: u.routeHint } : {}) })
       }
@@ -384,12 +404,10 @@ export function extractPolicyModel(input: {
   }
   const resourcePolicies: ResourcePolicySummary[] = [], rolePremises: ExtractedRolePremise[] = [], missingGuardLeads: MissingRoleGuardLead[] = []
   const urPriv = (u: Unit): string[] => privRoles(rankRoles(u.guards.flatMap(g => g.roles))) // two guards on one line may share a role
-  const isTenantPriv = (u: Unit): boolean => !SELF_SERVICE_RE.test(u.name) && tenantPrivilegedAction(u.name, u.resource)
-  const isPriv = (u: Unit): boolean => u.mutatesRole || isTenantPriv(u)
-    || (!SELF_SERVICE_RE.test(u.name) && (PRIV_VERB_RE.test(u.name) || (PRIV_OBJECT_RE.test(u.name) && !['read', 'manage'].includes(verbOf(u.name)))))
-  const isMutation = (u: Unit): boolean => u.mutatesRole || (verbOf(u.name) !== 'read' && (u.isServerAction || verbOf(u.name) !== 'manage'))
-    || Boolean(u.routeHint && (u.routeHint.includes('#gql:mutation:') || u.routeHint.startsWith('POST /api/trpc/') || u.routeHint.includes('#next-action:')))
-    || /^(?:POST|PUT|PATCH|DELETE)\s+\/[^\s#]*$/i.test(u.routeHint ?? '') // REST mutation verb (never a multiplexed `#op` key)
+  const isTenantPriv = (u: Unit): boolean => !isSelfService(u.name) && tenantPrivilegedAction(u.name, u.resource)
+  // A structural read (GET / HEAD route, `#gql:query:`) is never a privileged action, whatever its handler is named.
+  const isPriv = (u: Unit): boolean => u.mutatesRole || (verbOf(u) !== 'read' && (isTenantPriv(u)
+    || (!isSelfService(u.name) && (PRIV_VERB_RE.test(u.name) || (PRIV_OBJECT_RE.test(u.name) && isMutation(u))))))
   const pushPremise = (raw: ExtractedRolePremise): ExtractedRolePremise => { // C25: canonical OperationKey at extraction time
     const p = { ...raw, operationHint: canonicalRoleOperationKey(raw.operationHint) }
     if (rolePremises.length < lim.maxPremises) rolePremises.push(p); else truncated = true
@@ -427,7 +445,7 @@ export function extractPolicyModel(input: {
       const counts = new Map<string, number>()
       for (const s of sibs) for (const r of urPriv(s)) counts.set(r, (counts.get(r) ?? 0) + 1)
       const requiredRoles = rankRoles([...counts].filter(([, n]) => n * 2 >= sibs.length).map(([r]) => r))
-      const names = sibs.slice(0, 6).map(s => s.name), operationHint = c.routeHint ?? `${verbOf(c.name)} ${c.resource} (${c.name})`
+      const names = sibs.slice(0, 6).map(s => s.name), operationHint = c.routeHint ?? `${verbOf(c)} ${c.resource} (${c.name})`
       const siblingPremise: ExtractedRolePremise = {
         kind: 'sibling_handler_premise', resource: c.resource, operationHint, requiredRoles, file: c.file, line: c.start,
         evidenceSummary: `${sibs.length} sibling handler(s) on ${c.resource} (${names.join(', ')}) enforce ${requiredRoles.join('|')}; `
@@ -455,7 +473,7 @@ export function extractPolicyModel(input: {
   const cohortUnits: SurfaceCohortUnit[] = [], unitAt = new Map<string, Unit>() // cross-file cohort projection (advisory)
   const levelLead = (u: Unit, guardStrengthTier: GuardStrengthTier, sensitivity: GuardLevelLead['sensitivity']): GuardLevelLead => ({
     id: `guard_${fnv(`${u.file}:${u.start}:${u.name}`)}`, language: u.lang, resource: u.resource, file: u.file, line: u.start,
-    enclosingSymbol: u.name, operationHint: u.routeHint ?? `${verbOf(u.name)} ${u.resource} (${u.name})`, verb: verbOf(u.name),
+    enclosingSymbol: u.name, operationHint: u.routeHint ?? `${verbOf(u)} ${u.resource} (${u.name})`, verb: verbOf(u),
     guardStrengthTier, sensitivity, ...(u.routeHint ? { routeHint: u.routeHint } : {}),
     ...(u.nextActionId ? { nextActionId: u.nextActionId } : {}),
     ...(acceptsTargetInput(linesOf(u.file) ?? [], u.start, u.end, cutScan) ? { targetInput: true } : {}) })
@@ -463,15 +481,16 @@ export function extractPolicyModel(input: {
     for (const u of hs) {
       const guardTier = schemaGuarded(u) ? 'role_perm' : guardStrengthTierOf(privRoles, u.guards) // own declarative policy premise
       const tier: GuardStrengthTier = guardTier === 'none' && hasAuthnMarker(AUTHN_MARKER_RE, linesOf(u.file), u) ? 'authn_only' : guardTier
-      const read = !isMutation(u) && (verbOf(u.name) === 'read' || /^GET |#gql:query:/.test(u.routeHint ?? '')) // cohort projection:
+      const read = !isMutation(u) && verbOf(u) === 'read' // cohort projection:
       if (!u.ambiguous) cohortUnits.push({ ...u, line: u.start, read, tier: u.denySignal && tier === 'none' ? 'weak_perm' : tier,
         guardRoles: u.guards.map(g => g.roles).filter(r => r.length > 0) })
       unitAt.set(`${u.file}:${u.start}`, u)
       const hint = cleanlyUnguardedOperation(u, tier, callee, () => namesUnprovenGuard(linesOf(u.file) ?? [], u, guardIndex))
       if (hint) unguardedOps.add(canonicalRoleOperationKey(hint))
       if (tier === 'role_perm' || tier === 'owner_only' || u.ambiguous || u.denySignal || leadIds.has(`${u.file}:${u.start}`)) continue
-      const verb = verbOf(u.name), privileged = isPriv(u)
-      const sensitivity = privileged ? 'privileged_action' as const : verb === 'read' && PRIV_OBJECT_RE.test(`${u.name} ${u.resource}`) && !SELF_SERVICE_RE.test(u.name) ? 'privileged_read' as const : isMutation(u) ? 'mutation' as const : undefined
+      const privRead = verbOf(u) === 'read' && PRIV_OBJECT_RE.test(`${u.name} ${u.resource}`) && !isSelfService(u.name)
+      const sensitivity = isPriv(u) ? 'privileged_action' as const : privRead ? 'privileged_read' as const
+        : isMutation(u) ? 'mutation' as const : undefined
       if (!sensitivity) continue
       rankedLeads[premiseFiles.has(u.file) ? 0 : 1].push(levelLead(u, tier, sensitivity))
     }

@@ -401,7 +401,7 @@ function selectorKind(selector: string): 'identifier' | 'password' | 'otp' | 'su
   return 'other'
 }
 
-test('browser_session login aborts BEFORE interacting when CAPTCHA/Turnstile is present, and succeeds on clean login forms', async t => {
+test('browser_session login succeeds on clean login forms', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-persona-browser-login-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
@@ -430,40 +430,9 @@ test('browser_session login aborts BEFORE interacting when CAPTCHA/Turnstile is 
     canaryMarkers: [],
   })
 
-  // 1. CAPTCHA frame detected BEFORE fill/click -> must abort immediately without touching inputs!
-  let interacted = false
-  const captchaBrowser: PlaywrightFormBrowserLike = {
-    newContext: async () => ({
-      route: async () => undefined,
-      newPage: async () => ({
-        goto: async () => undefined,
-        waitForTimeout: async () => undefined,
-        url: () => `${targetOrigin}/login`,
-        frames: () => [{ url: () => 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile' }],
-        evaluate: async () => ({ captcha: false, mfa: false }) as never,
-        locator: () => ({
-          count: async () => 1,
-          first() { return this },
-          fill: async () => { interacted = true },
-          click: async () => { interacted = true },
-        }),
-        close: async () => undefined,
-      }),
-      cookies: async () => [],
-      close: async () => undefined,
-    }),
-    close: async () => undefined,
-  }
-
   const resolveHost = async () => [publicAddr.address]
-  const blockedManager = new PersonaAuthManager({ launchBrowser: async () => captchaBrowser, resolveHost })
-  await assert.rejects(
-    blockedManager.authenticatePersona(storage, projectId, pForm.id),
-    err => err instanceof PersonaAuthError && err.code === 'CAPTCHA_DETECTED',
-  )
-  assert.equal(interacted, false, 'Must NEVER fill or click inputs when CAPTCHA/Turnstile is detected!')
 
-  // 2. Clean single-page login form (identifier + password rendered together) succeeds & captures allowlisted cookies
+  // Clean single-page login form (identifier + password rendered together) succeeds & captures allowlisted cookies
   const filledValues: string[] = []
   let submitted = false
   const cleanBrowser: PlaywrightFormBrowserLike = {

@@ -20,7 +20,6 @@ import type {
   AdmissionRequestKind,
   AdmissionScopeHopValidator,
   AdmissionTier,
-  BatchAdmissionDecision,
   BrokerAuthMutation,
   GrantApprovalContext,
   GrantApprovalDegradation,
@@ -51,7 +50,6 @@ export type RequestAdmissionFacadeTypes = [
   AdmissionRequestKind,
   AdmissionScopeHopValidator,
   AdmissionTier,
-  BatchAdmissionDecision,
   BrokerAuthMutation,
   GrantApprovalContext,
   GrantApprovalDegradation,
@@ -157,7 +155,7 @@ describe('request-admission facade split', () => {
     const engine = new facade.RequestAdmissionEngine({ env: {} })
     assert.equal(Object.getPrototypeOf(facade.RequestAdmissionEngine.prototype), Object.prototype)
     assert.ok(facade.defaultRequestAdmissionEngine instanceof facade.RequestAdmissionEngine)
-    for (const method of ['admit', 'admitOrigin', 'admitScopeHop', 'admitBatch']) {
+    for (const method of ['admit', 'admitScopeHop']) {
       assert.ok(Object.hasOwn(facade.RequestAdmissionEngine.prototype, method), method)
     }
     assert.deepEqual(Object.keys(engine), ['core'])
@@ -199,19 +197,6 @@ describe('request-admission facade split', () => {
     assert.equal(hop.allowed, false)
     assert.equal(hop.matchedRule, 'scope_policy:out_of_scope')
     assert.equal(hop.reasonCode, 'out_of_scope')
-  })
-
-  test('batch admission carries no unread targets digest', () => {
-    const batch = new facade.RequestAdmissionEngine({ env: {} }).admitBatch(
-      [
-        { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/a' },
-        { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b' },
-      ],
-      grant(),
-    )
-    assert.equal(batch.allowed, true, batch.reason)
-    assert.equal(batch.decisions.length, 2)
-    assert.equal(Object.hasOwn(batch, 'targetsHash'), false)
   })
 
   test('mutation classifier stays bound to the facade strict JSON validator (fails closed)', () => {

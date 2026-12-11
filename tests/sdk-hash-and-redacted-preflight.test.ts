@@ -1,8 +1,7 @@
 /**
  * Stream 3 — host-attested `ctx.hash` (`crypto.hash`) + redacted-sentinel preflight diagnostic (fast, hermetic).
  *
- *   1. `computeAffixedHash` / `hostHashDerive` (pure custody primitive): sha256|sha512|sha1 × hex|base64|base64url,
- *      prefix/suffix, fail-closed on redaction placeholders, unsealed literals, unknown handles, secret-bearing affixes.
+ *   1. `REDACTION_SENTINEL_RE`: host redaction placeholders are recognized, bare words are not.
  *   2. Loopback `VerifyRpcServer`: `crypto.hash` returns `{ handle, digest, alg, encoding, derivedFromCapabilityId,
  *      attestationId }`, the digest (literal or interpolated handle) carries a `derivedFromCapabilityId` attestation into
  *      the next exchange, and `composite.verify` verifies the `derived_crypto_binding` edge with zero kernel changes.
@@ -16,70 +15,24 @@
  *      plus missing-handle diagnostics that list the expected key shape AND the keys actually received (SDK + raw RPC).
  */
 import assert from 'node:assert/strict'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import {
-  DerivedCapabilityVault,
-  DerivedCustodyError,
-  REDACTION_SENTINEL_RE,
-  computeAffixedHash,
-  hostHashDerive,
-  type HostHashAlg,
-  type HostHmacEncoding,
-} from '../src/server/boundary/custody/derived.ts'
+import { REDACTION_SENTINEL_RE } from '../src/server/boundary/custody/derived.ts'
 import { KovoSdkPreflightError, VerifyContext, normalizeCompositeReceipt } from '../worker/kovo_verify/kovo_verify.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-const ALGS: HostHashAlg[] = ['sha256', 'sha512', 'sha1']
-const ENCODINGS: HostHmacEncoding[] = ['hex', 'base64', 'base64url']
-const expectDigest = (value: string, alg: HostHashAlg, enc: HostHmacEncoding, prefix = '', suffix = '') => createHash(alg).update(`${prefix}${value}${suffix}`).digest(enc)
-
 // ---------------------------------------------------------------------------
-// 1. Pure custody primitive
+// 1. Host redaction sentinel
 // ---------------------------------------------------------------------------
-test('computeAffixedHash: every alg × encoding matches node:crypto, with prefix/suffix and sha256/hex defaults', () => {
-  const value = `tok_${randomBytes(12).toString('hex')}`
-  for (const alg of ALGS) for (const enc of ENCODINGS) {
-    assert.equal(computeAffixedHash(value, { alg, encoding: enc }), expectDigest(value, alg, enc))
-    assert.equal(computeAffixedHash(value, { alg, encoding: enc, prefix: 'salt:', suffix: ':v1' }), expectDigest(value, alg, enc, 'salt:', ':v1'))
-  }
-  assert.equal(computeAffixedHash(value), expectDigest(value, 'sha256', 'hex'))
-  assert.throws(() => computeAffixedHash(value, { alg: 'md5' as HostHashAlg }), DerivedCustodyError)
-  assert.throws(() => computeAffixedHash(value, { encoding: 'latin1' as HostHmacEncoding }), DerivedCustodyError)
-})
-
-test('hostHashDerive seals the digest as a derived capability with a derivedFromCapabilityId attestation and fails closed on bad inputs', () => {
-  const vault = new DerivedCapabilityVault({ runId: 'run-hash-pure' })
-  const raw = `inv_${randomBytes(16).toString('hex')}`
-  const src = vault.seal({ hopReceiptId: '1', slot: 'invite', rawValue: raw, kind: 'api_token' }).handle
-  const out = hostHashDerive({ inputHandle: src, alg: 'sha512', encoding: 'base64url', prefix: 'p-', suffix: '-s' }, vault)
-  assert.equal(out.digest, expectDigest(raw, 'sha512', 'base64url', 'p-', '-s'))
-  assert.equal(out.attestation.derivedFromCapabilityId, src)
-  assert.equal(out.attestation.derivedHandle, out.derivedHandle)
-  assert.equal(out.attestation.digestSha256, createHash('sha256').update(out.digest).digest('hex'))
-  assert.equal(vault.getMeta(out.derivedHandle)?.derivedFromCapabilityId, src, 'derived digest is sealed in the vault with lineage')
-  assert.equal(hostHashDerive({ inputHandle: src, slot: 'again' }, vault).digest, expectDigest(raw, 'sha256', 'hex'), 'defaults to sha256/hex')
-
-  const rejects: Array<[string, Record<string, unknown>, RegExp]> = [
-    ['redaction placeholder', { inputHandle: `[redacted:${src}]` }, /redacted response placeholder/],
-    ['bare [redacted]', { inputHandle: '[redacted]' }, /redacted response placeholder/],
-    ['unsealed literal', { inputHandle: raw }, /unsealed literal/],
-    ['unknown handle', { inputHandle: 'cap:hop_9:missing' }, /Unknown or revoked/],
-    ['empty handle', { inputHandle: '  ' }, /requires inputHandle/],
-    ['prefix carries sealed value', { inputHandle: src, prefix: raw }, /non-secret literal/],
-    ['suffix carries handle', { inputHandle: src, suffix: src }, /non-secret literal/],
-    ['suffix carries placeholder', { inputHandle: src, suffix: '[redacted:x]' }, /non-secret literal/],
-  ]
-  for (const [label, opts, re] of rejects) {
-    assert.throws(() => hostHashDerive({ ...opts, inputHandle: String(opts.inputHandle) }, vault), (err: unknown) => err instanceof DerivedCustodyError && re.test(err.message), label)
-  }
+test('REDACTION_SENTINEL_RE matches host redaction placeholders, never bare words', () => {
   assert.equal(REDACTION_SENTINEL_RE.test('[redacted:cap:hop_1:x]'), true)
+  assert.equal(REDACTION_SENTINEL_RE.test('[redacted]'), true)
   assert.equal(REDACTION_SENTINEL_RE.test('[pii:redacted]'), true)
   assert.equal(REDACTION_SENTINEL_RE.test('redacted'), false)
 })

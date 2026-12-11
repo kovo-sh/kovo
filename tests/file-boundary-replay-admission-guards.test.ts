@@ -1,42 +1,19 @@
 /**
  * File-boundary replay + admission diagnostics guards (hermetic, no sockets):
- * 1. A broker admission denial is separated from genuine network failures (`admissionDenialCode`).
+ * 1. A broker denial rejection carries its admission reason code (`toBrokerDenied`).
  * 2. Raw wire paths outside Node's `!-ÿ` request-target range fail closed at admission (`malformed_path`,
  *    never a silently normalized path) and at the gateway binder (never `ERR_UNESCAPED_CHARACTERS` on write).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
 import { bindRawWirePath } from '../src/server/boundary/egress/gateway-http1.ts'
-import { admissionDenialCode } from '../src/server/boundary/transport/admission-denial.ts'
-import {
-  BrokerApprovalRequired,
-  BrokerDenied,
-  toBrokerDenied,
-} from '../src/server/boundary/transport/broker-types.ts'
+import { toBrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 
 const ORIGIN = 'http://127.0.0.1:41873'
 const RAW_PATH = '/static/../../var/secret'
 
-test('admissionDenialCode separates admission/policy denials from network failures', () => {
-  assert.equal(admissionDenialCode(new BrokerDenied('nope', 'malformed_path')), 'malformed_path')
-  assert.equal(admissionDenialCode(new BrokerDenied('nope')), 'broker_denied')
-  assert.equal(admissionDenialCode(new BrokerDenied('nope', 'Bad Code!')), 'broker_denied')
-  assert.equal(
-    admissionDenialCode(new BrokerApprovalRequired(ORIGIN, 'POST', '/x')),
-    'approval_required',
-  )
-  assert.equal(
-    admissionDenialCode(new EgressDeniedError('loopback_blocked', 'x')),
-    'loopback_blocked',
-  )
-  assert.equal(admissionDenialCode(new EgressDeniedError('response_too_large', 'x')), null)
-  assert.equal(
-    admissionDenialCode(Object.assign(new Error('connect'), { code: 'ECONNREFUSED' })),
-    null,
-  )
-  assert.equal(admissionDenialCode('boom'), null)
+test('toBrokerDenied carries the admission reasonCode', () => {
   const rejection = { kind: 'denied' as const, message: 'm', meta: { reasonCode: 'out_of_scope' } }
   assert.equal(toBrokerDenied(rejection).reasonCode, 'out_of_scope')
   assert.equal(toBrokerDenied({ kind: 'denied', message: 'm' }).reasonCode, undefined)

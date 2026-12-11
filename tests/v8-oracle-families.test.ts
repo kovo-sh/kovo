@@ -295,7 +295,7 @@ describe('v8 oracle family 2: temporal_revocation', () => {
       credentialHandle: 'cap:pat_01',
       primarySurface: 'http',
       secondarySurface: 'sse',
-      preRevocationBaseline: rec({ id: 'pre-1', status: 200, timestampMs: T0, capabilityHandle: 'cap:pat_01' }),
+      preRevocationBaseline: rec({ id: 'pre-1', route: '/api/projects', status: 200, timestampMs: T0, capabilityHandle: 'cap:pat_01' }),
       revocationEvent: rec({ id: 'rev-1', method: 'DELETE', status: 204, timestampMs: T0 + 100 }),
       primaryDeniedCheck: rec({ id: 'prim-1', route: '/api/projects', status: 401, timestampMs: T0 + 200, capabilityHandle: 'cap:pat_01' }),
       secondarySuccess: rec({
@@ -319,6 +319,7 @@ describe('v8 oracle family 2: temporal_revocation', () => {
       actorId: 'user_demoted',
       primarySurface: 'http',
       secondarySurface: 'async_job',
+      preRevocationBaseline: rec({ id: 'pre-2', route: '/api/exports', status: 200, timestampMs: T0, actorId: 'user_demoted' }),
       revocationEvent: rec({ id: 'demote-1', method: 'PATCH', status: 200, timestampMs: T0 + 50 }),
       primaryDeniedCheck: rec({ id: 'prim-2', route: '/api/exports', status: 403, timestampMs: T0 + 100, actorId: 'user_demoted' }),
       secondarySuccess: rec({
