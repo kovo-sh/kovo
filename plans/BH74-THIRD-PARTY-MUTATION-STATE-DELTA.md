@@ -16,3 +16,8 @@
 
 - The raw `respTextOf` helper stays for `isMissingParamDenial` (error-envelope text matching), which is not a state
   comparison.
+- R3-05 review: `hasStateDelta` also requires raw-text inequality. The fingerprint kind (`json:` vs `text:`) could
+  otherwise split identical observer bytes when one read carries parsed JSON and the other only its raw body, so the
+  change is now strictly narrowing. Pins: the unit test `identical observer bytes split across json/text fingerprint
+  kinds` and corpus `bh74-review-role-mint-third-party-reordered-nested-volatile-fp` (reordered keys plus a nested
+  volatile `meta.updated_at` across volatile-query observer reads; confirms on main).

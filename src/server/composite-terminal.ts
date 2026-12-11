@@ -1619,11 +1619,14 @@ const observedReadKey = (e: Entry, recId: string): string | null => {
 }
 
 const stateFpOf = (e: Entry): string | null => readbackStateFingerprint(e.step.json, e.step.body)
-/** BH74: substantive (volatile-key-stripped) state differs; an unfingerprintable read never witnesses a delta. */
+/**
+ * BH74: substantive (volatile-key-stripped) state differs; an unfingerprintable read never witnesses a delta.
+ * R3-05: also require raw-text inequality so a json-vs-text fingerprint kind split over identical bytes never mints one.
+ */
 const hasStateDelta = (a: Entry, b: Entry): boolean => {
   const fa = stateFpOf(a),
     fb = stateFpOf(b)
-  return fa !== null && fb !== null && fa !== fb
+  return fa !== null && fb !== null && fa !== fb && respTextOf(a) !== respTextOf(b)
 }
 
 const isThirdPartyMutation = (

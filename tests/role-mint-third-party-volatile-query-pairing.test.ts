@@ -97,3 +97,13 @@ test('@kernel BH74 clean twin: a substantive role change across volatile-query o
   const after = observe('after', '2', 'admin', 'b', 40)
   assert.equal(guard([before, term, after]), null)
 })
+
+test('@kernel BH74 review: identical observer bytes split across json/text fingerprint kinds are not a third-party mutation', () => {
+  const before = observe('before', '1', 'member', 'a', 10)
+  before.step.json = undefined
+  before.step.body = JSON.stringify('admin')
+  const after = observe('after', '2', 'member', 'b', 40)
+  after.step.json = 'admin'
+  after.step.body = JSON.stringify('admin')
+  assert.equal(guard([before, term, after]), ROLE_MUTATION_PROTECTED_EFFECT_HINT)
+})
