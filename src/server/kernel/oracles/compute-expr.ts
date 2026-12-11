@@ -4,6 +4,7 @@
  * C27-W1-K1 `mode: 'stored'`: each challenge is persisted by a store exchange and evaluated on a later render.
  */
 import { nextActionHeadersAgree } from '../../core/http/next-flight.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import {
   bindEvidence,
   evidenceBindingRejectSuffix,
@@ -364,18 +365,41 @@ const routeKey = (ex: ComputeExprExchange): string => {
   return `${ex.method.trim().toUpperCase()} ${q >= 0 ? ex.pathAndQuery.slice(0, q) : ex.pathAndQuery}`
 }
 
+const requestRecord = (ex: ComputeExprExchange, pathAndQuery: string) => ({
+  origin: ex.origin ?? '',
+  method: ex.method,
+  pathAndQuery,
+  requestHeaders: ex.requestHeaders ?? null,
+  requestBody: ex.requestJson !== undefined ? ex.requestJson : (ex.requestBody ?? undefined),
+})
+/**
+ * Stored-mode renders address per-object reads (`GET /items/i1`, `/items/i2`): a REST request's operation is its route
+ * shape, so its digit-bearing path segments collapse as in `routeShape`. Other transports keep the raw path (a tRPC
+ * procedure lives in the path, so collapsing it would erase the operation id).
+ */
+const shapedPathAndQuery = (ex: ComputeExprExchange): string => {
+  const raw = requestRecord(ex, ex.pathAndQuery)
+  const decoded = decodeProtocolRequest({
+    origin: raw.origin || undefined,
+    method: raw.method,
+    path: raw.pathAndQuery,
+    headers: raw.requestHeaders ?? undefined,
+    body: raw.requestBody,
+  })
+  if (decoded.transport !== 'rest') return ex.pathAndQuery
+  const q = ex.pathAndQuery.indexOf('?')
+  return (
+    collapseIdSegments(q >= 0 ? ex.pathAndQuery.slice(0, q) : ex.pathAndQuery) +
+    (q >= 0 ? ex.pathAndQuery.slice(q) : '')
+  )
+}
 /** C-BIND-2D: each exchange shares its control's decoded operation (GraphQL / tRPC / JSON-RPC op id) and origin. */
 const operationBinding = (
   control: ComputeExprExchange,
   exs: readonly ComputeExprExchange[],
+  path: (ex: ComputeExprExchange) => string = ex => ex.pathAndQuery,
 ): EvidenceBinding => {
-  const rec = (ex: ComputeExprExchange) => ({
-    origin: ex.origin ?? '',
-    method: ex.method,
-    pathAndQuery: ex.pathAndQuery,
-    requestHeaders: ex.requestHeaders ?? null,
-    requestBody: ex.requestJson !== undefined ? ex.requestJson : (ex.requestBody ?? undefined),
-  })
+  const rec = (ex: ComputeExprExchange) => requestRecord(ex, path(ex))
   return bindEvidence(exs.map(ex => operationRequirement(rec(control), rec(ex))))
 }
 const operationCode = (b: EvidenceBinding & { bound: false }): ComputeExprReasonCode =>
@@ -564,12 +588,15 @@ function normOrigin(ex: ComputeExprExchange): string | null {
   return ORIGIN_RE.test(o) ? o : null
 }
 
-/** Route shape: method + path segments, digit-bearing (id) segments collapsed so per-object renders match. */
-const routeShape = (ex: ComputeExprExchange): string =>
-  routeKey(ex)
+/** Path with digit-bearing (id) segments collapsed so per-object renders match. */
+function collapseIdSegments(path: string): string {
+  return path
     .split('/')
     .map(seg => ([...seg].some(ch => isDigitCode(ch.charCodeAt(0))) ? ':id' : seg))
     .join('/')
+}
+/** Route shape: method + path segments, digit-bearing (id) segments collapsed so per-object renders match. */
+const routeShape = (ex: ComputeExprExchange): string => collapseIdSegments(routeKey(ex))
 
 const sameRoute = (a: ComputeExprExchange, b: ComputeExprExchange): boolean =>
   routeShape(a) === routeShape(b) && sameAction(a, b)
@@ -615,7 +642,7 @@ function evaluateStoredComputeExpr(input: ComputeExprStoredInput): ComputeExprVe
     [C.storeExchange, stores],
     [base, reads],
   ] as const) {
-    const op = operationBinding(control, cited)
+    const op = operationBinding(control, cited, shapedPathAndQuery)
     if (!op.bound) return no(operationCode(op), ('index' in op ? cited[op.index] : null) ?? control)
   }
   const firstStore = Math.min(A.storeExchange.seq, B.storeExchange.seq)
