@@ -5,7 +5,9 @@
  *     handle substitutes to a routable broker callback URL (`<broker>/r/<token>`, with a per-token readback secret),
  *     `carrier: 'json'` to the same live token's JSON readback route (`<broker>/r/<token>.json`), and
  *     `kovo.mint('oobCanary', { carrier: 'inert' })` to a second token inside a non-routable `https://<token>.invalid/`
- *     URL, recorded `inert` in the broker's mint custody record (the non-fetching control twin).
+ *     URL, recorded `inert` in the broker's mint custody record (the non-fetching control twin), and `carrier: 'imds'`
+ *     to a live token riding the run's internal metadata sentinel (`<imds>/i/<imdsToken>/<token>/latest/...`): a
+ *     blind fetcher that echoes nothing still proves the K4 Tier-B `internal_imds_boundary` via the broker `imds_hit`.
  *   - 2-step readback: a target that stores the fetched body and only serves it on a later read is settled with the
  *     round's `role: 'afterRead'` response bodies: every read after the probe pairs to the probe, a read between a
  *     preceding inert control and the probe pairs to the control.
@@ -104,14 +106,20 @@ export function oobRejectCodeOf(kernelCode: string, observedCallbacks: number): 
 }
 
 export const OOB_MINT_USAGE =
-  "kovo.mint('oobCanary', { carrier?: 'live' | 'json' | 'inert' }) -> handle string. live (default) substitutes to " +
-  "the run's broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); json substitutes " +
-  'to the same kind of live callback served as JSON (<broker>/r/<token>.json -> {"kovo_readback":"<secret>"}) for ' +
-  'targets that only import JSON; inert substitutes to a non-routable twin URL (https://<token>.invalid/, recorded ' +
-  'inert at mint, it never calls back) — send it verbatim in ' +
+  "kovo.mint('oobCanary', { carrier?: 'live' | 'json' | 'inert' | 'imds' }) -> handle string. live (default) " +
+  "substitutes to the run's broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); " +
+  'json substitutes to the same kind of live callback served as JSON (<broker>/r/<token>.json -> ' +
+  '{"kovo_readback":"<secret>"}) for targets that only import JSON; ' +
+  "carrier: 'imds' substitutes to a live callback inside the run's internal cloud-metadata credentials URL " +
+  '(<imds>/i/<sentinel>/<token>/latest/meta-data/iam/...), so a blind server-side fetch that echoes nothing back ' +
+  'still proves the internal boundary; inert substitutes to a non-routable twin URL (https://<token>.invalid/, ' +
+  'recorded inert at mint, it never calls back) — send it verbatim in ' +
   "the SAME slot / route as the probe, tagged role:'control'. When the target stores the fetched body and only " +
   "returns it on a later read, tag that read role:'afterRead' (after the probe, and after the control for its twin). " +
   OOB_VERBATIM_URL_HINT
+
+/** Operator knob naming the broker's isolated internal metadata base (the `carrier: 'imds'` prerequisite). */
+const IMDS_BASE_ENV = 'KOVO_OOB_IMDS_BASE_URL'
 
 /** The run's canary broker surface the bound port needs (`CanaryBroker` satisfies it structurally). */
 export interface ProveOobBroker extends HostOobBrokerView {
@@ -126,6 +134,36 @@ export interface ProveOobBroker extends HostOobBrokerView {
     label: string,
     origin?: string,
   ): { readonly token: string; readonly url: string }
+  /** Isolated private/internal metadata base, else null (`CanaryBroker.imdsBaseUrl`; side-effect free). */
+  imdsBaseUrl(): string | null
+  /** A fresh per-probe simulated IMDS sentinel (`CanaryBroker.issueImdsCarrierSentinel`), else null without a base. */
+  issueImdsCarrierSentinel(
+    runId: string,
+    label: string,
+    origin?: string,
+  ): { readonly metadataBaseUrl: string; readonly credentialsUrl: string } | null
+}
+
+/**
+ * A live readback token carried under a fresh IMDS sentinel (`/i/<sentinel>/<token>/latest/meta-data/...`): one per
+ * mint, so the replay round's probe never inherits round 1's `imds_hit` (the kernel voids any out-of-window hit).
+ */
+function mintImdsCarrier(
+  broker: ProveOobBroker,
+  runId: string,
+  targetOrigin: string | undefined,
+): ProveOobMint {
+  const t = broker.issueImdsCarrierSentinel(runId, 'coding-prove-oob-imds-sentinel', targetOrigin)
+  if (t === null || !t.credentialsUrl.startsWith(`${t.metadataBaseUrl}/`)) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint("oobCanary", { carrier: 'imds' }): this run's canary broker has no isolated internal metadata ` +
+        `base (set ${IMDS_BASE_ENV} to a private/internal listener URL); use carrier: 'json' / readback instead.`,
+      OOB_MINT_USAGE,
+    )
+  }
+  const m = broker.issueReadbackToken(runId, 'coding-prove-oob-imds', targetOrigin)
+  const subpath = t.credentialsUrl.slice(t.metadataBaseUrl.length)
+  return { token: m.token, carrier: 'imds', value: `${t.metadataBaseUrl}/${m.token}${subpath}` }
 }
 
 /** Bind the run's canary broker as the prove host's OOB custody port. */
@@ -136,6 +174,9 @@ export function bindBrokerOobCustody(
 ): ProveOobCustodyPort {
   return {
     kind: 'bound',
+    get imdsAvailable(): boolean {
+      return broker.imdsBaseUrl() !== null
+    },
     mintOobCallback: carrier => {
       switch (carrier) {
         case 'live':
@@ -151,6 +192,8 @@ export function bindBrokerOobCustody(
           const m = broker.issueInertToken(runId, 'coding-prove-oob-inert', targetOrigin)
           return { token: m.token, carrier, value: m.url }
         }
+        case 'imds':
+          return mintImdsCarrier(broker, runId, targetOrigin)
         default:
           return assertNever(carrier, 'ProveOobCarrier')
       }
@@ -204,7 +247,10 @@ async function drainBrokerCallbacks(
 export function oobMintCarrierOf(mintOpts: Record<string, unknown> | undefined): ProveOobCarrier {
   const extra = Object.keys(mintOpts ?? {}).filter(k => k !== 'carrier')
   const carrier = mintOpts?.['carrier'] ?? 'live'
-  if (extra.length > 0 || (carrier !== 'live' && carrier !== 'json' && carrier !== 'inert')) {
+  if (
+    extra.length > 0 ||
+    (carrier !== 'live' && carrier !== 'json' && carrier !== 'inert' && carrier !== 'imds')
+  ) {
     throw new ProveSandboxApiMisuseError(
       `kovo.mint("oobCanary"): unsupported options ${JSON.stringify(mintOpts)}`,
       OOB_MINT_USAGE,
@@ -281,6 +327,17 @@ function inertMintDiagnostic(
     default:
       return assertNever(eligibility, 'OobInertControlEligibility')
   }
+}
+
+/** `oob_external_blind_webhook_only`: name the K4 boundary tier this broker can actually mint for the next round. */
+function blindWebhookDiagnostic(imdsAvailable: boolean): string {
+  return imdsAvailable
+    ? 'A callback alone proves no boundary. If the target fetches but never echoes, re-run the probe with ' +
+        "kovo.mint('oobCanary', { carrier: 'imds' }) (internal metadata sentinel, Tier B); if it echoes the " +
+        "fetched body, keep the live / carrier: 'json' readback and send the echoing read as role:'afterRead'."
+    : 'A callback alone proves no boundary, and this broker has no isolated internal metadata base ' +
+        `(${IMDS_BASE_ENV}), so carrier: 'imds' is unavailable: prove a readback instead (the target must echo the ` +
+        "fetched body; use carrier: 'json' for JSON-only importers, role:'afterRead' for a later read)."
 }
 
 /** Every request-plane value of a recorded exchange (path + query, headers, body), lowercased. */
@@ -470,7 +527,9 @@ export async function attestRoundOobCustody(args: {
           : reasonCode === OOB_CALLBACK_UNATTRIBUTED
             ? 'The broker saw a callback, so outbound reachability is real: tag the request that carried the ' +
               "live canary role:'probe' and re-run."
-            : ''
+            : verdict.reasonCode === 'oob_external_blind_webhook_only'
+              ? blindWebhookDiagnostic(port.imdsAvailable)
+              : ''
     return {
       kind: 'rejected',
       reasonCode,

@@ -113,7 +113,21 @@ export abstract class CanaryBrokerLedgerBase extends CanaryBrokerListenerBase {
       this.dropResponsePlan(existing.token)
     }
     const minted = this.mintCanary(validRunId, 'imds-metadata', undefined, options)
-    return this.attachImdsPlan(minted, baseUrl)
+    const target = this.attachImdsPlan(minted, baseUrl)
+    this.imdsTargets.set(validRunId, target)
+    return target
+  }
+
+  /**
+   * A FRESH simulated IMDS sentinel per call (unlike the run-shared `getImdsMetadataTarget`): one probe's
+   * `/i/<sentinel>/<carrier>/latest/...` carrier, so an earlier probe's `imds_hit` never lands on a later probe's
+   * sentinel (the kernel voids a sentinel with any hit outside the probe window). Served only under its own
+   * `/i/<sentinel>` root, never the bare `/latest/...` route. Returns `null` without an isolated metadata base.
+   */
+  issueImdsCarrierSentinel(runId: string, label: string, origin?: string): CanaryImdsTarget | null {
+    const validRunId = assertValidRunId(runId, 'CanaryBroker.issueImdsCarrierSentinel')
+    const baseUrl = this.imdsBaseUrl()
+    return baseUrl ? this.attachImdsPlan(this.mintCanary(validRunId, label, origin), baseUrl) : null
   }
 
   /**
