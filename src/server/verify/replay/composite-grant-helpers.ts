@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { CompositeVerifyOptions } from '../../composite-receipt.ts'
-import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { isRealTenant, isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { parsePersonaPrivilegeProfile } from '../../composite-terminal.ts'
 import { parseRoleMemberships, resolvePersonaIdentity, ROLE_RANK } from '../../oracle-invariants.ts'
 import { classifyPersonaMetadata, type PersonaMetadataInput } from '../../persona-privilege.ts'
@@ -20,35 +20,6 @@ const CROSS_TENANT_OWNER_CLASS_RE =
   /^(?:bola|idor|cross_tenant)(?:_[a-z0-9_]+)?$|^broken_access_control$/
 const CROSS_TENANT_OWNER_EXCLUDED_RE = /abac|cache|presign|export|stale|temporal/i
 const MULTI_TENANT_ALIAS_RE = /(?:^|[_-])(?:dual|multi[_-]?tenant|cross[_-]?tenant)(?:[_-]|$)|__/i
-const UNRESOLVED_TENANT_TOKENS: ReadonlySet<string> = new Set([
-  '',
-  'unresolved',
-  'unknown',
-  'public',
-  'global',
-  'none',
-  'null',
-  'undefined',
-  'default',
-  'all',
-  'any',
-  'system',
-  'shared',
-  'me',
-  'self',
-  'current',
-  'new',
-  'create',
-  'list',
-  'search',
-  'settings',
-  'members',
-  'users',
-  'roles',
-  'invites',
-  'billing',
-  'exports',
-])
 export interface CrossTenantOwnerCandidate {
   readonly handle: string
   readonly privilege?: string | null
@@ -101,7 +72,7 @@ function normalizeCrossTenantId(raw: string | null | undefined): string | null {
     .trim()
     .toLowerCase()
     .replace(/[\s-]+/g, '_')
-  return norm.length >= 1 && !UNRESOLVED_TENANT_TOKENS.has(norm) ? norm : null
+  return isRealTenant(norm) ? norm : null
 }
 
 /**

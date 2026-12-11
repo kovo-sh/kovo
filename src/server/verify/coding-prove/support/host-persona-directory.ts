@@ -5,6 +5,7 @@
  * so the live seam's `host-tenancy-helpers.ts` keeps one authoritative persona-directory / own-scope builder.
  */
 import type { ResolvedPersona } from '../../../boundary/custody/vault.ts'
+import { isRealTenant } from '../../../core/auth/unauthenticated-persona.ts'
 import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
 import type { RecordedRequestExchange } from '../../../core/ports/recorded-exchange.ts'
 import { classifyPersonaMetadata } from '../../../persona-privilege.ts'
@@ -21,23 +22,9 @@ export interface HostPersonaIdentity {
   readonly email: string
   readonly credentialFingerprint: string
 }
-const PUBLIC_TENANTS: ReadonlySet<string> = new Set([
-  '',
-  'anon',
-  'anonymous',
-  'public',
-  'unresolved',
-  'unknown',
-  'none',
-  'null',
-])
 export const HOST_MARKER_RE = /^(?:kovo_rb_|kovo_tc_)[A-Za-z0-9_-]{16,128}$/
 const norm = (s: string | null | undefined): string =>
   typeof s === 'string' ? s.trim().toLowerCase() : ''
-const isNamedTenant = (t: string | null | undefined): t is string => {
-  const v = norm(t)
-  return v.length > 0 && !PUBLIC_TENANTS.has(v)
-}
 
 export function buildPersonaDirectory(
   personas: ReadonlyMap<string, ResolvedPersona>,
@@ -51,7 +38,7 @@ export function buildPersonaDirectory(
       tenantRef: p.tenantRef ?? null,
     })
     const rawTenant = norm(p.tenantRef) || norm(cls.tenants[0])
-    const tenant = isNamedTenant(rawTenant) ? rawTenant : null
+    const tenant = isRealTenant(rawTenant) ? rawTenant : null
     const { role, roleRank } = resolveHostRole(p)
     const canaryMarkers = (p.canaryMarkers ?? []).map(c => c.trim()).filter(c => c.length > 0)
     const entry: HostPersonaIdentity = {

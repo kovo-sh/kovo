@@ -190,15 +190,11 @@
     "proof-kernel/reflection.ts": {"NO-SEMANTIC-REGEX": 2},
     "proof-receipt.ts": {"NO-SEMANTIC-REGEX": 1, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "protocol/codecs/rest.ts": {"NO-SEMANTIC-REGEX": 1},
-    "qa-anomalies.ts": {"NO-SEMANTIC-REGEX": 2},
     "redact.ts": {"NO-SEMANTIC-REGEX": 2},
     "resource-harvest.ts": {"NO-SEMANTIC-REGEX": 1},
-    "runtime/llm/provider-stream.ts": {"NO-SEMANTIC-REGEX": 1},
     "v8-oracle-families.ts": {"NO-SEMANTIC-REGEX": 4},
     "v8-oracle-hydrate.ts": {"NO-SEMANTIC-REGEX": 12},
     "verify-claims.ts": {"NO-SEMANTIC-REGEX": 1},
-    "verify/inline/role-premise-projection.ts": {"NO-SEMANTIC-REGEX": 5, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
-    "verify/replay/composite-grant-helpers.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
-    "verify/replay/kernel-input-snapshot.ts": {"NO-SEMANTIC-REGEX": 1}
+    "verify/inline/role-premise-projection.ts": {"NO-SEMANTIC-REGEX": 5, "NO-SEMANTIC-WORDLIST-MATCHER": 1}
   }
 }
