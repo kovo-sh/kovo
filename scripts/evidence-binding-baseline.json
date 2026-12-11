@@ -29,13 +29,9 @@
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle": "Dispatches registered handlers; defaultV8FamilyHandler binds every principal arm via bindEvidence (C-BIND-2B).",
     "src/server/v8-oracle-families.ts::evaluateV8OracleFamily": "Family dispatcher; its only caller binds every principal arm via bindEvidence first (C-BIND-2B). Cycle file.",
     "src/server/v8-oracle-families.ts::findPreMutationDeniedControl": "Ablation control bound by route family, entity id and chrono order before the cited read; cycle file, C-BIND-2-LEAF-PRIMITIVE.",
-    "src/server/v8-oracle-hydrate.ts::selectAutoEconomicActions": "Actions selected by exact cited exchange ids, host race-batch id or causal lineage; cycle file, C-BIND-2-LEAF-PRIMITIVE.",
-    "src/server/verify-claims.ts::evaluateCompositeReceiptClaim": "Composite branch reads the host verifyCompositeReceipt record (a bound site); signed-URL branch binds control to probe persona and session in verifySignedUrlMintPair.",
-    "src/server/verify-claims.ts::findUnbackedRaceFailure": "Claim-to-claim backing by exact exchange-id overlap; it can only add failures, never confirm."
+    "src/server/v8-oracle-hydrate.ts::selectAutoEconomicActions": "Actions selected by exact cited exchange ids, host race-batch id or causal lineage; cycle file, C-BIND-2-LEAF-PRIMITIVE."
   },
-  "residualSelections": {
-    "src/server/verify-claims.ts::evaluateClaims": "C-BIND-2G-STUB-RESCUE-DELTA: stub-rescue after read binds by route family only and its before baseline by sequence only."
-  },
+  "residualSelections": {},
   "oracleFilesWithoutBindingImport": [
     "src/server/kernel/oracles/conservation.ts",
     "src/server/kernel/oracles/effect-typing.ts",

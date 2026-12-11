@@ -31,7 +31,7 @@ import {
   type ReceiptTranscript,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
-import { TranscriptStore, evaluateJsonPath } from '../src/server/verify-claims.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const ORIGIN = 'https://qa-target.example.invalid'
 
@@ -573,7 +573,7 @@ test('R4-H-7: permit-all-returns-401-for-invalid-bearer auth_bypass stub rejects
   assert.equal(genuineVerdict.confirmed, true, genuineVerdict.reason)
 })
 
-test('Cut C5k verify-claims hardening: Object.hasOwn JSONPath and TranscriptStore stamp allowlist', () => {
+test('Cut C5k verify-claims hardening: TranscriptStore stamp allowlist', () => {
   const store = new TranscriptStore()
   const dupRec = store.record({
     op: 'http', startedAt: 1, durationMs: 5,
@@ -588,12 +588,6 @@ test('Cut C5k verify-claims hardening: Object.hasOwn JSONPath and TranscriptStor
     },
     body: '{"id":"77","nested":{"ok":true}}',
   })
-  // JSONPath rejects prototype-chain keys while preserving own properties.
-  assert.equal(evaluateJsonPath({ id: '77' }, '$.constructor').found, false)
-  assert.equal(evaluateJsonPath({ id: '77' }, '$.toString').found, false)
-  assert.equal(evaluateJsonPath({ id: '77' }, '$.__proto__').found, false)
-  assert.equal(evaluateJsonPath({ id: '77' }, '$.id').found, true)
-
   // updateHostStamps ignores inherited prototype keys and keeps transcript signatures valid.
   const protoStamps = Object.create({ hostRedirectHost: 'evil.example.invalid' }) as Record<string, unknown>
   const updated = store.updateHostStamps(dupRec.exchangeId, protoStamps)

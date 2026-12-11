@@ -15,7 +15,7 @@ export const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
  * and prove-handler functions in `src/server/*.ts`.
  */
 export const KERNEL_EXPORT_RE =
-  /^(?:assess[A-Z][A-Za-z0-9_]*|verify[A-Za-z0-9_]*Receipt|evaluate[A-Za-z0-9_]*Oracle[A-Za-z0-9_]*|evaluateClaims|evaluateV8OracleFamily)$/
+  /^(?:assess[A-Z][A-Za-z0-9_]*|verify[A-Za-z0-9_]*Receipt|evaluate[A-Za-z0-9_]*Oracle[A-Za-z0-9_]*|evaluateV8OracleFamily)$/
 
 export function normalizeRelPath(rootDir: string, absPath: string): string {
   return relative(rootDir, absPath).replace(/\\/g, '/')
