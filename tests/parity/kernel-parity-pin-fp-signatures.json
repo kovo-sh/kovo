@@ -640,7 +640,8 @@
     "r305-c23-fp-revocation-cross-origin-effect-decoy",
     "r305-c23-fp-revocation-downgrade-control-other-principal",
     "r305-c23-fp-revocation-scoped-403-effect-decoy",
-    "r305-fp02-calculator-json-escaped-whitespace"
+    "r305-fp02-calculator-json-escaped-whitespace",
+    "r305-c23-fp-next-action-nojs-ambiguous-action-id"
   ],
   "proof_receipt/oob:oracle_disagreement": [
     "c10-fp-abuse-oob-cross-run-oob-token",
