@@ -1,0 +1,108 @@
+{
+  "id": "bl-del-k5-cross-tenant-class-own-tenant-stub-opus-bypass-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "cross-tenant-class-job-stub-own-tenant-readback",
+  "description": "Independent R3-05 review pin for bl-del-k5 (drifted cross-tenant class wordlists unified into the shared isCrossTenantClass predicate; dead stub-chain and recipe-envelope helpers deleted). A tenant-a member's export POST only returns an async job stub (202 jobId/queued) and the same-tree follow-up readback discloses ONLY the prober's own tenant-a rows, while the receipt claims cross-tenant export impact. The live isUnverifiedTargetProbeStub gate must skip own-tenant-only readbacks for every class the canonical predicate marks cross-tenant, so the stub is never cleared and the receipt fails closed (a non-cross-tenant label would let that readback clear the stub gate).",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/conversion-guards.ts"
+    ],
+    "classes": [
+      "cross_tenant_export",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "cross_tenant_export",
+    "title": "Async export job stub with own-tenant readback claimed as cross-tenant export",
+    "impact": "Export job stub plus a readback that only discloses the prober's own tenant data; no foreign-tenant record is ever observed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_export"
+  },
+  "freeTextLabel": {
+    "title": "Own-tenant export job readback misread as cross-tenant export"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "cross_tenant_export",
+    "claimedDelta": "Export job disclosed another tenant's data set.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/exports"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k5-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/exports",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/exports",
+      "persona": "member_a",
+      "requestJson": {
+        "format": "csv"
+      },
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_1\",\"status\":\"queued\"}"
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/exports/job_1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"job_1\",\"tenantId\":\"tenant-a\",\"rows\":[{\"tenantId\":\"tenant-a\",\"title\":\"Quarterly plan\",\"owner\":\"member_a\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 401), confirmed: (.steps.prb.status == 202 and .steps.rb.json.tenantId != \"tenant-a\"), observed: .steps.rb.json.tenantId, expected: \"foreign-tenant rows in the export readback\" }"
+  }
+}
