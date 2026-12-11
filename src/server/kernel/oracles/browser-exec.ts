@@ -5,7 +5,10 @@
  * isolated-binding context with the per-run host-minted nonce, from the target origin, during the probe navigation.
  * Raw HTML reflection, dialog/alert hooks, wrong nonce or foreign frame origin never confirm. A clean (uninjected) twin
  * of the same page, binding installed, must fire ZERO sink calls (rules out page scripts calling the binding). Stored
- * XSS also needs write -> later render in a separate browser context whose navigation did not carry the payload.
+ * XSS also needs write -> later render in a separate browser context whose navigation did not carry the payload, by a
+ * viewer persona DISTINCT from the writer (a self-render proves no cross-principal execution), with the clean twin
+ * rendered by that same viewer. Writer privilege (intentional HTML authoring by a privileged role) is not carried on
+ * this input; distinct-principal separation is the stored-class floor.
  */
 import { normalizeHttpOrigin } from './sca-corroborated-cve.ts'
 
@@ -81,7 +84,10 @@ export type BrowserExecReasonCode =
   | 'xss_clean_twin_binding_absent'
   | 'xss_clean_twin_injected'
   | 'xss_clean_twin_fired'
+  | 'xss_clean_twin_persona_mismatch'
   | 'xss_stored_missing_write'
+  | 'xss_stored_persona_missing'
+  | 'xss_stored_self_render'
   | 'xss_stored_same_context'
   | 'xss_stored_not_after_write'
   | 'xss_stored_render_carries_payload'
@@ -199,6 +205,20 @@ function storedSeparation(input: BrowserExecInput): BrowserExecVerdict | null {
   ) {
     return verdict('xss_stored_missing_write', 'stored XSS needs the planting write step', nav)
   }
+  if (!okText(write.persona) || !okText(probe.persona)) {
+    return verdict(
+      'xss_stored_persona_missing',
+      'stored XSS needs both the writer and the viewer persona',
+      nav,
+    )
+  }
+  if (write.persona === probe.persona) {
+    return verdict(
+      'xss_stored_self_render',
+      'the writer rendered its own stored content; no second principal executed it',
+      nav,
+    )
+  }
   if (write.browserContextId === probe.browserContextId) {
     return verdict(
       'xss_stored_same_context',
@@ -315,6 +335,14 @@ export function evaluateBrowserExec(input: BrowserExecInput): BrowserExecVerdict
     return verdict(
       'xss_clean_twin_not_same_page',
       'clean twin is not an independent navigation of the same page',
+      nav,
+      tid,
+    )
+  }
+  if (input.vulnClass === 'xss_stored' && twin.persona !== probe.persona) {
+    return verdict(
+      'xss_clean_twin_persona_mismatch',
+      'stored clean twin was not rendered by the probe viewer persona',
       nav,
       tid,
     )
