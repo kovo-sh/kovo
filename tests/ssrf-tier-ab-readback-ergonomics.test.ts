@@ -278,7 +278,6 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
       fakeBroker,
       runId,
       () => log.orderedExchanges(),
-      new Set(),
       () => t0 + 10_000,
     )
     const assembled = assembleOobCustodyFromTrace(

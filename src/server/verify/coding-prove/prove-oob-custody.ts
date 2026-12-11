@@ -7,11 +7,7 @@
  *     `kovo.mint('oobCanary', { carrier: 'inert' })` to a second token inside a non-routable `https://<token>.invalid/`
  *     URL, recorded `inert` in the broker's mint custody record (the non-fetching control twin), and `carrier: 'imds'`
  *     to a live token riding the run's internal metadata sentinel (`<imds>/i/<imdsToken>/<token>/latest/...`): a
- *     blind fetcher that echoes nothing still proves the K4 Tier-B `internal_imds_boundary` via the broker `imds_hit`;
- *     `carrier: 'internal'` to a live token under a fresh any-method internal sentinel root
- *     (`<internal>/s/<sentinel>/<token>[/*]`) whose `internal_hit` serves a per-sentinel secret: an echo of it is K4
- *     Tier A (`response_secret_readback`, any address class); a blind hit is Tier B `internal_service_boundary` only
- *     when the broker attests a non-private external callback base and a private internal base.
+ *     blind fetcher that echoes nothing still proves the K4 Tier-B `internal_imds_boundary` via the broker `imds_hit`.
  *   - 2-step readback: a target that stores the fetched body and only serves it on a later read is settled with the
  *     round's `role: 'afterRead'` response bodies: every read after the probe pairs to the probe, a read between a
  *     preceding inert control and the probe pairs to the control.
@@ -31,15 +27,14 @@ import { receiptRuleFor } from '../../proof-receipt.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import {
   assembleOobCustodyFromTrace,
-  brokerCarriers,
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
   type OobInertControlEligibility,
   oobProbeReadbackOf,
   type OobReadbackBodies,
 } from './support/oob-custody-assembly.ts'
-import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import type { OobAddressClass } from '../../kernel/oracles/oob-custody.ts'
+import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   evidenceFactLog,
@@ -113,22 +108,21 @@ export function oobRejectCodeOf(kernelCode: string, observedCallbacks: number): 
 }
 
 export const OOB_MINT_USAGE =
-  "kovo.mint('oobCanary', { carrier?: 'live' | 'json' | 'inert' | 'imds' | 'internal' }) -> handle string. live (default) " +
-  "substitutes to the run's broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); " +
+  "kovo.mint('oobCanary', { carrier?: 'live' | 'json' | 'inert' | 'imds' | 'internal' }) -> handle string. " +
+  "live (default) substitutes to the run's broker callback URL (<broker>/r/<token>; a full-read fetch returns a per-token secret); " +
   'json substitutes to the same kind of live callback served as JSON (<broker>/r/<token>.json -> ' +
   '{"kovo_readback":"<secret>"}) for targets that only import JSON; ' +
   "carrier: 'imds' substitutes to a live callback inside the run's internal cloud-metadata credentials URL " +
   '(<imds>/i/<sentinel>/<token>/latest/meta-data/iam/...), so a blind server-side fetch that echoes nothing back ' +
-  "still proves the internal boundary; carrier: 'internal' substitutes to a fresh internal service URL " +
-  '(<internal>/s/<sentinel>/<token>; any method, any appended path) answering a per-probe secret: echoed back it ' +
-  'proves a secret readback, blind it proves the internal boundary only when the broker attests a non-private ' +
-  'callback base and a private internal base; inert substitutes to a non-routable twin URL (https://<token>.invalid/, ' +
-  'recorded inert at mint, it never calls back) — send it verbatim in ' +
+  "still proves the internal boundary; carrier: 'internal' substitutes to a live callback under a fresh internal " +
+  'service sentinel (<internal>/s/<sentinel>/<token>, any method / appended path; it serves a secret the probe ' +
+  'response may echo) for fetchers that POST / append their own path; inert substitutes to a non-routable twin ' +
+  'URL (https://<token>.invalid/, recorded inert at mint, it never calls back) — send it verbatim in ' +
   "the SAME slot / route as the probe, tagged role:'control'. When the target stores the fetched body and only " +
   "returns it on a later read, tag that read role:'afterRead' (after the probe, and after the control for its twin). " +
   OOB_VERBATIM_URL_HINT
 
-/** Operator knob naming the broker's isolated internal base (the `carrier: 'imds'` / `'internal'` prerequisite). */
+/** Operator knob naming the broker's isolated internal metadata base (the `carrier: 'imds'` prerequisite). */
 const IMDS_BASE_ENV = 'KOVO_OOB_IMDS_BASE_URL'
 
 /** The run's canary broker surface the bound port needs (`CanaryBroker` satisfies it structurally). */
@@ -152,12 +146,12 @@ export interface ProveOobBroker extends HostOobBrokerView {
     label: string,
     origin?: string,
   ): { readonly metadataBaseUrl: string; readonly credentialsUrl: string } | null
-  /** A fresh per-probe internal sentinel root (`CanaryBroker.issueInternalSentinel`), else null without a base. */
+  /** A fresh any-method internal service sentinel (`CanaryBroker.issueInternalSentinel`), else null without a base. */
   issueInternalSentinel(
     runId: string,
     label: string,
     origin?: string,
-  ): { readonly token: string; readonly sentinelBaseUrl: string } | null
+  ): { readonly sentinelBaseUrl: string } | null
 }
 
 /**
@@ -183,17 +177,16 @@ function mintImdsCarrier(
 }
 
 /**
- * A live readback token carried under a fresh internal sentinel root (`<internal>/s/<sentinel>/<token>`): the broker
- * serves the sentinel's secret (any method, any appended path) and records its `internal_hit` plus a plain hit on the
- * carrier, so the probe's own callback and the boundary receipt land on distinct tokens (one sentinel per mint).
+ * A live readback token carried under a fresh internal service sentinel (`<internal>/s/<sentinel>/<token>`): the
+ * sentinel's `internal_hit` receipt (any method / appended path) is the kernel's Tier A / Tier B boundary evidence.
  */
 function mintInternalCarrier(
   broker: ProveOobBroker,
   runId: string,
   targetOrigin: string | undefined,
 ): ProveOobMint {
-  const s = broker.issueInternalSentinel(runId, 'coding-prove-oob-internal-sentinel', targetOrigin)
-  if (s === null || !s.sentinelBaseUrl.endsWith(`/s/${s.token}`)) {
+  const t = broker.issueInternalSentinel(runId, 'coding-prove-oob-internal-sentinel', targetOrigin)
+  if (t === null) {
     throw new ProveSandboxApiMisuseError(
       `kovo.mint("oobCanary", { carrier: 'internal' }): this run's canary broker has no isolated internal base ` +
         `(set ${IMDS_BASE_ENV} to a private/internal listener URL); use carrier: 'json' / readback instead.`,
@@ -201,19 +194,7 @@ function mintInternalCarrier(
     )
   }
   const m = broker.issueReadbackToken(runId, 'coding-prove-oob-internal', targetOrigin)
-  return { token: m.token, carrier: 'internal', value: `${s.sentinelBaseUrl}/${m.token}` }
-}
-
-/**
- * The internal sentinel roots the round's `carrier: 'internal'` mints ride on: every broker token of the host-built
- * mint value other than its own carrier (`mintInternalCarrier`), never a worker-supplied value.
- */
-function internalSentinelsOf(mints: readonly ProveOobMint[]): ReadonlySet<string> {
-  return new Set(
-    mints.flatMap(m =>
-      m.carrier === 'internal' ? brokerCarriers(m.value).filter(t => t !== m.token) : [],
-    ),
-  )
+  return { token: m.token, carrier: 'internal', value: `${t.sentinelBaseUrl}/${m.token}` }
 }
 
 /** Bind the run's canary broker as the prove host's OOB custody port. */
@@ -251,8 +232,7 @@ export function bindBrokerOobCustody(
       }
     },
     drainOobEvents: (tokens, bound) => drainBrokerCallbacks(broker, runId, tokens, bound),
-    collector: (sessionExchanges, internalSentinels) =>
-      hostOobCollectorFromBroker(broker, runId, sessionExchanges, internalSentinels),
+    collector: sessionExchanges => hostOobCollectorFromBroker(broker, runId, sessionExchanges),
   }
 }
 
@@ -390,12 +370,12 @@ function inertMintDiagnostic(
 function blindWebhookDiagnostic(imdsAvailable: boolean): string {
   return imdsAvailable
     ? 'A callback alone proves no boundary. If the target fetches but never echoes, re-run the probe with ' +
-        "kovo.mint('oobCanary', { carrier: 'imds' }) (internal metadata sentinel, Tier B) or carrier: 'internal' " +
-        "(internal service sentinel); if it echoes the fetched body, keep the live / carrier: 'json' / " +
-        "carrier: 'internal' readback and send the echoing read as role:'afterRead'."
-    : 'A callback alone proves no boundary, and this broker has no isolated internal base ' +
-        `(${IMDS_BASE_ENV}), so carrier: 'imds' / 'internal' are unavailable: prove a readback instead (the target ` +
-        "must echo the fetched body; use carrier: 'json' for JSON-only importers, role:'afterRead' for a later read)."
+        "kovo.mint('oobCanary', { carrier: 'imds' }) (internal metadata sentinel, Tier B; carrier: 'internal' for " +
+        'a fetcher that POSTs or appends its own path); if it echoes the ' +
+        "fetched body, keep the live / carrier: 'json' readback and send the echoing read as role:'afterRead'."
+    : 'A callback alone proves no boundary, and this broker has no isolated internal metadata base ' +
+        `(${IMDS_BASE_ENV}), so carrier: 'imds' is unavailable: prove a readback instead (the target must echo the ` +
+        "fetched body; use carrier: 'json' for JSON-only importers, role:'afterRead' for a later read)."
 }
 
 /**
@@ -423,7 +403,7 @@ function internalAddressClassDiagnostic(addressClass: OobAddressClass | null | u
  *     callback base; token + path stripped), flagged when host-loopback, plus `loopbackFallback=true` when that loopback
  *     base was handed to a probe whose own target origin is NOT loopback (a containerized / remote target cannot route
  *     to it; a target on host loopback alongside the broker is the legitimate local case and gets no such fact).
- *   - `carrier: 'imds'` / `'internal'` only when this broker can mint them.
+ *   - `carrier: 'imds'` only when this broker can mint it.
  */
 function noHitCallbackBaseDiagnostic(
   live: readonly ProveOobMint[],
@@ -448,12 +428,12 @@ function noHitCallbackBaseDiagnostic(
   const facts = `${probeRejectionFact(live, probe)}${baseFact}`
   if (!imdsAvailable)
     return (
-      `${facts} This broker has no isolated internal base (${IMDS_BASE_ENV}), so carrier: 'imds' / 'internal' ` +
-      'are unavailable: confirm the target fetches at all (e.g. a readback the target echoes) before re-running.'
+      `${facts} This broker has no isolated internal metadata base (${IMDS_BASE_ENV}), so carrier: 'imds' is ` +
+      'unavailable: confirm the target fetches at all (e.g. a readback the target echoes) before re-running.'
     )
-  const internal = live.filter(m => m.carrier === 'imds' || m.carrier === 'internal')
-  return internal.length > 0
-    ? `${facts} The round's carrier: '${internal[0]?.carrier}' canary also drew no callback.`
+  const internal = live.find(m => m.carrier === 'imds' || m.carrier === 'internal')
+  return internal
+    ? `${facts} The round's carrier: '${internal.carrier}' canary also drew no callback.`
     : `${facts} This broker has an isolated internal metadata base: re-run the probe with ` +
         "kovo.mint('oobCanary', { carrier: 'imds' }) (internal metadata sentinel, Tier B)."
 }
@@ -597,12 +577,11 @@ export async function attestRoundOobCustody(args: {
   )
   args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
   const vulnClass = args.mode ?? OOB_CUSTODY_DEFAULT_CLASS
-  const internalSentinels = internalSentinelsOf(args.mints)
   const assemble = (readbackBodies?: OobReadbackBodies) => {
     const { request, inertControl } = assembleOobCustodyFromTrace(
       vulnClass,
       facts,
-      port.collector(() => facts, internalSentinels),
+      port.collector(() => facts),
       args.runId,
       readbackBodies,
     )

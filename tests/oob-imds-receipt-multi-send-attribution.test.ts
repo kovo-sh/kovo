@@ -77,9 +77,9 @@ function scenario(sentinelSends: number) {
   const collector: HostOobCollectorCustody = {
     runId: RUN,
     hmacKey: Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 1),
-    addressClass: { externalIsPrivate: null, internalIsPrivate: null },
     carriersIn: value => TOKENS.filter(t => value.includes(t)),
     custodyOf: token => custody[token] ?? null,
+    addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: null }),
   }
   const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
   if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')

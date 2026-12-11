@@ -2,10 +2,7 @@
  * Mode A (`exchangeIds`) / Mode B (`scriptRunId`) host assembly of the `oob_custody` kernel input for `ssrf` /
  * `xxe` / `blind_oob`, from the run's live host OOB collector (the canary broker). Never fabricates custody: the
  * carrier is a broker-minted, run-bound token read from the cited exchanges' recorded request plane (its slot), its
- * live-vs-inert role comes from the broker's own mint custody record (never the value's text), and callback receipts
- * come only from the broker's own run-scoped records: `readback_served` / `internal_hit` (Tier A secret readback) and
- * `imds_hit` / `internal_hit` on a carried internal sentinel root (Tier B), with the broker's host-verified address
- * class of its external callback / internal sentinel bases. The host
+ * live-vs-inert role comes from the broker's own mint custody record (never the value's text), and callback receipts come only from the broker's own run-scoped records. The host
  * binds each carrying exchange to a kernel-format `kovo-oob1` token under a host-only HMAC key, so the untouched
  * kernel re-verifies the (run, exchange, origin, issued-at) binding itself. A missing carrier or collector still
  * settles through the kernel (fail-closed), with real exchange timing instead of NaN / empty-key placeholders.
@@ -24,8 +21,8 @@ import type { NonAuthzCustodyRequest } from '../../inline/non-authz-dispatch.ts'
 import { scalarLeaves, tryParseJson } from './json-leaves.ts'
 
 /**
- * Mint-time role of a host-minted token: a kernel arm (`live` probe / `inert` control twin) or an `internal` sentinel
- * root (`carrier: 'internal'`), which is never an arm: only its broker receipts count, as boundary evidence.
+ * Mint-time custody role: `live` / `inert` kernel arms, or an `internal` sentinel root (a boundary target whose
+ * `internal_hit` receipts feed Tier A / Tier B, never a probe or control arm).
  */
 export type HostOobCarrierRole = OobCarrierArm['carrierRole'] | 'internal'
 
@@ -40,7 +37,7 @@ export interface HostOobCarrierCustody {
   /** Collector watch over the carrier closed at this time (every receipt up to it is in `hits`). */
   readonly observedUntilMs: number
   readonly hits: readonly { readonly protocol: string; readonly receivedAtMs: number }[]
-  /** Broker boundary receipts on this token (`readback_served` / `internal_hit` / `imds_hit`), each attested. */
+  /** Broker boundary receipts on this token (`readback_served` / `internal_hit` / `imds_hit`) with attested digests. */
   readonly receipts?: readonly HostOobBoundaryReceipt[]
 }
 
@@ -56,14 +53,14 @@ export interface HostOobBoundaryReceipt {
 export interface HostOobCollectorCustody {
   readonly runId: string
   readonly hmacKey: Uint8Array
-  /** Host-verified raw address class of the broker's external callback / internal sentinel bases. */
-  readonly addressClass: OobAddressClass
   readonly graceMs?: number
   readonly consumedTokens?: ReadonlySet<string>
   /** Host-minted carrier tokens appearing in one request-plane value, left to right. */
   readonly carriersIn: (value: string) => readonly string[]
   /** Custody over one carrier, or null when the collector never minted it for this run. */
   readonly custodyOf: (token: string) => HostOobCarrierCustody | null
+  /** Host-verified address class of the external callback / internal sentinel bases (blind `internal_hit` premise). */
+  readonly addressClass: () => OobAddressClass
 }
 
 /** Run-scoped view of the host canary broker (`CanaryBroker.checkCanary`). */
@@ -82,8 +79,8 @@ export interface HostOobBrokerView {
     }[]
   }
   /** Mint-time carrier role of a token `runId` minted (`CanaryBroker.carrierRoleOf`), else null. */
-  carrierRoleOf(token: string, runId: string): OobCarrierArm['carrierRole'] | null
-  /** Host-verified address class of the external callback / internal sentinel bases (`CanaryBroker.addressClass`). */
+  carrierRoleOf(token: string, runId: string): HostOobCarrierRole | null
+  /** Raw address class of the external callback base and the internal-route base (`CanaryBroker.addressClass`). */
   addressClass(): OobAddressClass
 }
 
@@ -95,14 +92,16 @@ interface Carrier {
   readonly custody: HostOobCarrierCustody
 }
 
-/** A carrier that can be a kernel arm (never an `internal` sentinel root). */
+/** A carrier that can be a kernel arm (an `internal` sentinel root never is). */
 type ArmCarrier = Carrier & { readonly role: OobCarrierArm['carrierRole'] }
-const isArm = (c: Carrier): c is ArmCarrier => c.role === 'live' || c.role === 'inert'
+const isArmOf =
+  (role: OobCarrierArm['carrierRole']) =>
+  (c: Carrier): c is ArmCarrier =>
+    c.role === role
 
-/** Tier A receipts: the external readback secret, or the internal sentinel secret, echoed by the probe. */
+/** Broker receipt kinds per kernel boundary tier (the kernel re-checks every kind itself). */
 const READBACK_RECEIPT_KINDS: ReadonlySet<string> = new Set(['readback_served', 'internal_hit'])
-/** Tier B receipts on an internal sentinel root (simulated IMDS or the any-method internal sentinel). */
-const INTERNAL_RECEIPT_KINDS: ReadonlySet<string> = new Set(['imds_hit', 'internal_hit'])
+const INTERNAL_TIER_RECEIPT_KINDS: ReadonlySet<string> = new Set(['imds_hit', 'internal_hit'])
 
 const KERNEL_TOKEN_SCHEME = 'kovo-oob1'
 const HMAC_KEY_BYTES = 32
@@ -238,8 +237,8 @@ function armOf(c: ArmCarrier, collector: HostOobCollectorCustody): OobCarrierArm
 /**
  * Live `ctx.prove.oob` sends the inert control strictly before the probe, and collector custody over it closes at
  * settle time (after the probe), so its watch spans the probe's callback latency. Tier B alone reads that watch as
- * the internal sentinel's attribution window, which then always swallows the probe's own internal receipt. When
- * Tier B is the only tier in play (internal receipts, no readback echo), a control that ended before the probe started
+ * the run-shared IMDS sentinel's attribution window, which then always swallows the probe's own IMDS receipt. When
+ * Tier B is the only tier in play (IMDS receipts, no readback echo), a control that ended before the probe started
  * claims only its pre-probe watch: a sentinel hit before the probe still overlaps (fail closed), the window-length
  * check runs against the shorter watch, and every control callback stays in `oobHits`. A control that overlapped or
  * followed the probe, or any readback case, keeps its full settle window.
@@ -249,8 +248,8 @@ function controlArm(
   probe: OobCarrierArm,
   boundary: OobBoundaryEvidence | undefined,
 ): OobCarrierArm {
-  const internalOnly = !boundary?.readback && (boundary?.imdsReceipts?.length ?? 0) > 0
-  if (!internalOnly || !(ctrl.endedAtMs < probe.startedAtMs)) return ctrl
+  const imdsOnly = !boundary?.readback && (boundary?.imdsReceipts?.length ?? 0) > 0
+  if (!imdsOnly || !(ctrl.endedAtMs < probe.startedAtMs)) return ctrl
   const observedUntilMs = Math.max(
     ctrl.endedAtMs,
     Math.min(ctrl.observedUntilMs, probe.startedAtMs - 1),
@@ -350,16 +349,15 @@ export function oobProbeReadbackOf(
 /**
  * Tier A / Tier B boundary evidence for the kernel from broker receipts on the carriers the probe sent: a
  * `readback_served` / `internal_hit` receipt whose attested secret the probe (or its host-timed 2-step readback)
- * response echoes (Tier A), and every `imds_hit` / `internal_hit` receipt on a carried internal sentinel root
- * (Tier B), all from single-send carriers only, plus the collector's host-verified address class (a blind
- * `internal_hit` confirms only on a non-private external / private internal base). Receipts on an arm's own carrier
- * keep that arm's kernel token so the kernel's own-token vetoes still fire. `undefined` (blind external callback)
- * when none exist.
+ * response echoes, and every `imds_hit` / `internal_hit` receipt on a carried internal sentinel token, plus the
+ * broker's address class, all from single-send carriers only. Receipts on an
+ * arm's own carrier keep that arm's kernel token so the kernel's own-token vetoes still fire. `undefined` (blind
+ * external callback) when none exist.
  */
 function boundaryOf(
   collector: HostOobCollectorCustody,
-  live: Carrier,
-  control: Carrier | undefined,
+  live: ArmCarrier,
+  control: ArmCarrier | undefined,
   readbackBodies?: OobReadbackBodies,
 ): OobBoundaryEvidence | undefined {
   const tokenOf = (c: Carrier): string =>
@@ -401,14 +399,14 @@ function boundaryOf(
   }
   const imdsReceipts = carried.flatMap(c =>
     attributableReceipts(c)
-      .filter(r => INTERNAL_RECEIPT_KINDS.has(r.kind))
+      .filter(r => INTERNAL_TIER_RECEIPT_KINDS.has(r.kind))
       .map(r => receipt(c, r)),
   )
   if (!readback && imdsReceipts.length === 0) return undefined
   return {
     readback,
     imdsReceipts,
-    addressClass: collector.addressClass,
+    addressClass: collector.addressClass(),
     probeRequestText: requestText(live.fact),
     probeResponseBody: probeBody,
     controlRequestText: control ? requestText(control.fact) : '',
@@ -452,7 +450,7 @@ export type OobInertControlEligibility =
   | { readonly kind: 'no_live_carrier' }
 
 function inertEligibility(
-  carriers: readonly ArmCarrier[],
+  carriers: readonly Carrier[],
   live: ArmCarrier,
   control: ArmCarrier | undefined,
 ): OobInertControlEligibility {
@@ -462,7 +460,7 @@ function inertEligibility(
       exchangeId: control.fact.exchangeId,
       structuralTwin: sameShape(control, live),
     }
-  const others = carriers.filter(c => c.token !== live.token)
+  const others = carriers.filter(c => c.token !== live.token && c.role !== 'internal')
   const secondLive = others.find(c => c.role === 'live')
   if (secondLive) return { kind: 'live_minted', slot: secondLive.slot }
   const sameExchange = others.find(c => c.fact.exchangeId === live.fact.exchangeId)
@@ -489,15 +487,12 @@ export function assembleOobCustodyFromTrace(
   readonly facts: readonly Readonly<HostExchangeFact>[]
   readonly inertControl: OobInertControlEligibility
 } {
-  const all = collector ? facts.flatMap(f => carriersOf(f, collector)) : []
-  // Internal sentinel roots are boundary targets, never kernel arms (only their receipts count, in `boundaryOf`).
-  const carriers = all.filter(isArm)
-  // A live-minted IMDS sentinel root is a boundary target too: prefer a live carrier without internal receipts.
-  const lives = carriers.filter(c => c.role === 'live')
+  const carriers = collector ? facts.flatMap(f => carriersOf(f, collector)) : []
+  // An IMDS sentinel is a boundary target, not the OOB collector carrier: prefer a live carrier without imds receipts.
+  const lives = carriers.filter(isArmOf('live'))
   const live =
-    lives
-      .filter(c => !(c.custody.receipts ?? []).some(r => INTERNAL_RECEIPT_KINDS.has(r.kind)))
-      .at(-1) ?? lives.at(-1)
+    lives.filter(c => !(c.custody.receipts ?? []).some(r => r.kind === 'imds_hit')).at(-1) ??
+    lives.at(-1)
   if (!collector || !live) {
     const input = { vulnClass, runId: collector?.runId ?? runId, hmacKey: collector?.hmacKey ?? '' }
     const request = {
@@ -506,9 +501,9 @@ export function assembleOobCustodyFromTrace(
     }
     return { request, facts, inertControl: { kind: 'no_live_carrier' } }
   }
-  const inert = carriers.filter(
-    c => c.role === 'inert' && c.token !== live.token && c.fact.exchangeId !== live.fact.exchangeId,
-  )
+  const inert = carriers
+    .filter(isArmOf('inert'))
+    .filter(c => c.token !== live.token && c.fact.exchangeId !== live.fact.exchangeId)
   const control = inert.find(c => sameShape(c, live)) ?? inert[0]
   const boundary = boundaryOf(collector, live, control, readbackBodies)
   const probe = armOf(live, collector)
@@ -538,7 +533,7 @@ function collectorKey(broker: object): Uint8Array {
 }
 
 /** Every broker-minted carrier in one value (the broker's own non-global token grammar, scanned left to right). */
-export function brokerCarriers(value: string): string[] {
+function brokerCarriers(value: string): string[] {
   const out: string[] = []
   for (let at = 0; at < value.length;) {
     const m = tokenPattern.exec(value.slice(at))
@@ -556,26 +551,22 @@ const carries = (f: Readonly<HostExchangeFact>, token: string): boolean =>
 
 /**
  * Live host OOB collector custody over the run's canary broker: carriers are broker-minted tokens the broker
- * attributes to `runId` (arms by their mint custody role; `internalSentinels`, the internal sentinel roots the host
- * itself minted, as `internal` boundary targets the broker also attributes to `runId`); receipts are its run-scoped
- * callbacks; issued-at / attribution come from the session's host-recorded exchange log; the address class is the
- * broker's host-verified one, read once per collector.
+ * attributes to `runId`; receipts are its run-scoped callbacks; issued-at / attribution come from the session's
+ * host-recorded exchange log.
  */
 export function hostOobCollectorFromBroker(
   broker: HostOobBrokerView,
   runId: string,
   sessionExchanges: () => readonly Readonly<HostExchangeFact>[],
-  internalSentinels: ReadonlySet<string>,
   nowMs: () => number = Date.now,
 ): HostOobCollectorCustody {
   return {
     runId,
     hmacKey: collectorKey(broker),
-    addressClass: broker.addressClass(),
     carriersIn: brokerCarriers,
+    addressClass: () => broker.addressClass(),
     custodyOf: token => {
-      const role =
-        broker.carrierRoleOf(token, runId) ?? (internalSentinels.has(token) ? 'internal' : null)
+      const role = broker.carrierRoleOf(token, runId)
       const check = broker.checkCanary(token, { runId })
       if (role === null || !check.found) return null
       const sent = sessionExchanges()

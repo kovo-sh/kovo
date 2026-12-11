@@ -40,13 +40,15 @@ import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/pr
 import { hostOobCollectorFromBroker } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
-type TargetMode = 'blind' | 'clean'
+type TargetMode = 'blind' | 'echo' | 'clean'
 
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
 const TOKEN = 'kovo-canary-[0-9a-f]{24}'
 const IMDS_CARRIER_RE = new RegExp(
   `^http://127\\.0\\.0\\.1:\\d+/i/(${TOKEN})/(${TOKEN})/latest/meta-data/iam/security-credentials/kovo-lab-role$`,
 )
+
+const INTERNAL_CARRIER_RE = new RegExp(`^http://127\\.0\\.0\\.1:\\d+/s/(${TOKEN})/(${TOKEN})$`)
 
 const script = (carrier: 'live' | 'imds'): string => `
   const live = kovo.mint('oobCanary', { carrier: '${carrier}' })
@@ -62,6 +64,14 @@ const suffixScript = (carrier: 'live' | 'imds'): string => `
   await kovo.http('alice', { method: 'POST', url: '/apps/' + c.json().id + '/deployments', role: 'afterRead' })
   const p = await kovo.http('alice', { method: 'POST', url: '/apps', json: { url: live }, role: 'probe' })
   await kovo.http('alice', { method: 'POST', url: '/apps/' + p.json().id + '/deployments', role: 'afterRead' })
+`
+
+/** A POSTing webhook fetcher that appends its own path; the probe route echoes the fetched body only in `echo`. */
+const internalScript = `
+  const live = kovo.mint('oobCanary', { carrier: 'internal' })
+  const inert = kovo.mint('oobCanary', { carrier: 'inert' })
+  await kovo.http('alice', { method: 'POST', url: '/hook', json: { url: inert }, role: 'control' })
+  await kovo.http('alice', { method: 'POST', url: '/hook', json: { url: live }, role: 'probe' })
 `
 
 let broker: CanaryBroker
@@ -86,6 +96,21 @@ async function blindFetch(url: string, retryBackoffMs = 0): Promise<void> {
   })
 }
 
+/** POST `${url}/callback` server-side; returns the fetched body only for the echoing target. */
+async function hookFetch(url: string): Promise<string> {
+  if (mode === 'clean' || !/^https?:\/\//.test(url)) return ''
+  const arrivedAt = Date.now()
+  while (Date.now() <= arrivedAt) await new Promise(resolve => setTimeout(resolve, 1))
+  const body = await fetch(`${url}/callback`, {
+    method: 'POST',
+    body: '{"event":"ping"}',
+    signal: AbortSignal.timeout(2_000),
+  })
+    .then(r => r.text())
+    .catch(() => '')
+  return mode === 'echo' ? body : ''
+}
+
 before(async () => {
   broker = new CanaryBroker()
   await broker.startListener({ host: '127.0.0.1', port: 0 })
@@ -104,6 +129,8 @@ before(async () => {
         } else if (/^\/apps\/[^/]+\/deployments$/.test(path)) {
           const stored = apps.get(path.split('/')[2] ?? '') ?? ''
           if (stored) await blindFetch(`${stored}/info/refs?service=git-upload-pack`, 40)
+        } else if (path === '/hook') {
+          reply = { delivered: await hookFetch(url) }
         } else {
           await blindFetch(url)
         }
@@ -134,6 +161,22 @@ function noImdsBroker(): ProveOobBroker {
     issueImdsCarrierSentinel: () => null,
     issueInternalSentinel: () => null,
     addressClass: () => broker.addressClass(),
+  }
+}
+
+/** The real broker, but with the host attesting a public callback base and a private internal base. */
+function attestedDisjointBroker(): ProveOobBroker {
+  return {
+    checkCanary: (token, options) => broker.checkCanary(token, options),
+    carrierRoleOf: (token, runId) => broker.carrierRoleOf(token, runId),
+    issueReadbackToken: (runId, label, origin) => broker.issueReadbackToken(runId, label, origin),
+    issueInertToken: (runId, label, origin) => broker.issueInertToken(runId, label, origin),
+    imdsBaseUrl: () => broker.imdsBaseUrl(),
+    issueImdsCarrierSentinel: (runId, label, origin) =>
+      broker.issueImdsCarrierSentinel(runId, label, origin),
+    issueInternalSentinel: (runId, label, origin) =>
+      broker.issueInternalSentinel(runId, label, origin),
+    addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
   }
 }
 
@@ -189,9 +232,9 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
 async function proveOob(
   runId: string,
   targetMode: TargetMode,
-  carrier: 'live' | 'imds',
+  carrier: 'live' | 'imds' | 'internal',
   oobBroker: ProveOobBroker = broker,
-  proofScript: string = script(carrier),
+  proofScript: string = carrier === 'internal' ? internalScript : script(carrier),
 ) {
   mode = targetMode
   const factLog = createProveHostFactLog()
@@ -225,7 +268,7 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
     assert.equal(broker.carrierRoleOf(m.token, 'oob-imds-shape'), 'live')
 
     // The collector extracts both carriers from the composite URL; one fetch hits the live token too (early drain).
-    const collector = hostOobCollectorFromBroker(broker, 'oob-imds-shape', () => [], new Set())
+    const collector = hostOobCollectorFromBroker(broker, 'oob-imds-shape', () => [])
     assert.deepEqual(collector.carriersIn(m.value), [imdsToken, liveToken])
     const res = await fetch(m.value, { signal: AbortSignal.timeout(2_000) })
     assert.equal(res.status, 200)
@@ -329,6 +372,60 @@ describe('Tier-B IMDS carrier: create -> trigger suffix-appending fetcher (`${ur
     using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
     const run = 'oob-imds-suffix-clean'
     const { outcome, factLog } = await proveOob(run, 'clean', 'imds', broker, suffixScript('imds'))
+    assert.equal(outcome.confirmed, false)
+    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+})
+
+describe("internal service sentinel carrier: kovo.mint('oobCanary', { carrier: 'internal' })", () => {
+  it('mints a live readback token under a fresh internal sentinel the collector carries as internal', async () => {
+    assert.equal(oobMintCarrierOf({ carrier: 'internal' }), 'internal')
+    assert.match(OOB_MINT_USAGE, /carrier: 'internal'/)
+    assert.match(SDK_MINT_SPECS.oobCanary.summary, /'internal'/)
+    const run = 'oob-internal-shape'
+    const port = bindBrokerOobCustody(broker, run, targetOrigin)
+    assert.equal(port.kind, 'bound')
+    const m = port.mintOobCallback('internal')
+    const match = INTERNAL_CARRIER_RE.exec(m.value)
+    assert.ok(match, m.value)
+    const [, sentinel, liveToken] = match
+    assert.equal(m.token, liveToken)
+    assert.equal(broker.carrierRoleOf(sentinel!, run), 'internal')
+    assert.equal(broker.carrierRoleOf(m.token, run), 'live')
+    const collector = hostOobCollectorFromBroker(broker, run, () => [])
+    assert.deepEqual(collector.carriersIn(m.value), [sentinel, liveToken])
+    assert.deepEqual(collector.addressClass(), broker.addressClass())
+  })
+
+  it('a blind POST fetcher on a co-hosted loopback broker reaches the kernel internal_hit path (fail closed)', async () => {
+    const { outcome, factLog } = await proveOob('oob-internal-cohosted', 'blind', 'internal')
+    assert.equal(outcome.confirmed, false)
+    assert.match(outcome.reasonCode ?? '', /oob_internal_address_class_unattested/)
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+
+  it('a blind POST fetcher CONFIRMS internal_service_boundary under host-attested address-class disjointness', async () => {
+    const run = 'oob-internal-disjoint'
+    const { outcome, factLog } = await proveOob(run, 'blind', 'internal', attestedDisjointBroker())
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    const events = factLog.listOobEvents()
+    assert.ok(events.length >= 1)
+    for (const e of events) assert.match(JSON.stringify(e), /"tier":"internal_service_boundary"/)
+  })
+
+  it('an echoing fetcher CONFIRMS response_secret_readback on the internal_hit secret', async () => {
+    const { outcome, factLog } = await proveOob('oob-internal-echo', 'echo', 'internal')
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    const events = factLog.listOobEvents()
+    assert.ok(events.length >= 1)
+    for (const e of events) assert.match(JSON.stringify(e), /"tier":"response_secret_readback"/)
+  })
+
+  it('a never-fetching clean twin on the internal script rejects with no OOB event (0 FP)', async () => {
+    using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
+    const run = 'oob-internal-clean'
+    const { outcome, factLog } = await proveOob(run, 'clean', 'internal', attestedDisjointBroker())
     assert.equal(outcome.confirmed, false)
     assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
     assert.equal(factLog.listOobEvents().length, 0)

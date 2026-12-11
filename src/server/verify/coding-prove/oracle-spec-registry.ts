@@ -390,10 +390,8 @@ await kovo.get(a.id, '/fixture-b/render', { query: { q: m.expr }, role: 'probe' 
     note:
       "Required: an independent bare kovo.mint('oobCanary', { carrier: 'inert' }) in its OWN role:'control' exchange " +
       "on the probe's route + slot. Create -> trigger flows run the SAME create -> id -> trigger (role:'afterRead') " +
-      "sequence per arm, control arm first; never resend the canary. Blind fetch, no echo: carrier: 'imds'. " +
-      "carrier: 'internal' (internal service sentinel, any method / appended path): its secret echoed back " +
-      'confirms a readback anywhere; a blind hit confirms internal_service_boundary only when the broker attests a ' +
-      'non-private external callback base and a private internal base.',
+      "sequence per arm, control arm first; never resend the canary. Blind fetch, no echo: carrier: 'imds' " +
+      "(GET metadata path) or 'internal' (any method / path).",
     modes: [
       {
         spec: 'oob_custody ssrf | oobCanary | probe ? afterRead',

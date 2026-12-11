@@ -114,7 +114,7 @@ export function bindRecordedEvidence(
 /** Carrier shape of a host-minted OOB canary: `live` = a fetchable callback URL, `inert` = the bare (non-fetching) token. */
 /** `json` = a live carrier whose broker readback is served as JSON (`<broker>/r/<token>.json`). */
 /** `imds` = a live carrier riding the run's internal metadata sentinel URL (`<imds>/i/<imdsToken>/<token>/latest/...`). */
-/** `internal` = a live carrier under a fresh any-method internal sentinel root (`<internal>/s/<sentinel>/<token>`). */
+/** `internal` = a live carrier riding a fresh any-method internal sentinel URL (`<internal>/s/<sentinel>/<token>`). */
 export type ProveOobCarrier = 'live' | 'json' | 'inert' | 'imds' | 'internal'
 
 /** One run-bound broker canary minted for `kovo.mint('oobCanary')`: `value` is what the script's handle substitutes to. */
@@ -140,20 +140,15 @@ export interface ProveOobCallback {
 export type ProveOobCustodyPort =
   | {
       readonly kind: 'bound'
-      /** True iff the broker has an isolated internal base, so `carrier: 'imds'` / `'internal'` can mint. */
+      /** True iff the broker has an isolated internal metadata base, so `carrier: 'imds'` can mint (Tier B). */
       readonly imdsAvailable: boolean
       readonly mintOobCallback: (carrier: ProveOobCarrier) => ProveOobMint
       readonly drainOobEvents: (
         tokens: readonly string[],
         bound: { readonly deadlineMs: number; readonly signal: AbortSignal },
       ) => Promise<readonly ProveOobCallback[]>
-      /**
-       * Run-scoped collector custody (with the broker's host-verified address class). `internalSentinels`: the
-       * internal sentinel roots this round's `carrier: 'internal'` mints rode on (boundary targets, never arms).
-       */
       readonly collector: (
         sessionExchanges: () => readonly Readonly<HostExchangeFact>[],
-        internalSentinels: ReadonlySet<string>,
       ) => HostOobCollectorCustody
     }
   | { readonly kind: 'unavailable'; readonly reason: string }

@@ -49,7 +49,7 @@ test('internal sentinel serves its readback secret for any method with an intern
   const internalBase = broker.imdsBaseUrl()
   assert.ok(internalBase && internalBase !== base, 'internal and external ports are disjoint')
   assert.equal(sentinel.sentinelBaseUrl, `${internalBase}/s/${sentinel.token}`)
-  assert.equal(broker.carrierRoleOf(sentinel.token, 'run-int-a'), null, 'never a kernel arm')
+  assert.equal(broker.carrierRoleOf(sentinel.token, 'run-int-a'), 'internal', 'never a kernel arm')
   const carrier = broker.issueReadbackToken('run-int-a', 'carrier', ORIGIN)
 
   const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']

@@ -333,8 +333,8 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
     assert.equal(m.token, match[2])
     assert.ok(m.value.startsWith(`${loopback.imdsBaseUrl()}/s/`))
     assert.notEqual(new URL(m.value).port, String(loopback.listenerInfo().port))
-    // The sentinel root is never a kernel arm; the carrier is a live arm.
-    assert.equal(loopback.carrierRoleOf(match[1]!, 'oob-int-shape'), null)
+    // The broker records the sentinel root's `internal` custody role; the carrier is a live arm.
+    assert.equal(loopback.carrierRoleOf(match[1]!, 'oob-int-shape'), 'internal')
     assert.equal(loopback.carrierRoleOf(m.token, 'oob-int-shape'), 'live')
     assert.notEqual(INTERNAL_CARRIER_RE.exec(port.mintOobCallback('internal').value)?.[1], match[1])
   })
