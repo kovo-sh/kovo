@@ -6,7 +6,6 @@ import {
   classifyNextActionResponse,
   decodeNextFlightPayload,
   extractNextActionHeader,
-  NEXT_ACTION_ID_RE,
 } from '../../core/http/next-flight.ts'
 import type {
   ArgSlot,
@@ -28,7 +27,14 @@ import {
 } from './rest.ts'
 
 const MAX_ACTION_ARGS = 32
-const NO_JS_ACTION_FIELD_PREFIX = '$ACTION_ID_'
+/**
+ * Recognition grammar for a *claimed* action id (identity, not egress): broader than the canonical egress
+ * `NEXT_ACTION_ID_RE` on purpose, so a non-canonical claimed id keeps its own `next-action:<id>` key and two distinct
+ * claimed actions on one URL never collapse into one REST operation (the REST key carries no action id).
+ */
+const CLAIMED_ACTION_ID_RE = /^[0-9a-z_-]{1,128}$/i
+const NO_JS_ACTION_ID_RE = /^[0-9a-f]{8,128}$/i
+const NO_JS_ACTION_FIELD_RE = /^\$ACTION_ID_(.*)$/is
 const NESTED_ARG_MAX = 64
 const NESTED_ARG_DEPTH = 8
 const ARG_PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype'])
@@ -48,21 +54,22 @@ function nestedArgSlots(v: unknown, p: string, out: ArgSlot[], d = 0): void {
 
 export function decodeNextActionRequest(req: ProtocolRequestView): CodecRequestMatch | null {
   const fields = parseMultipartFields(req)
+  // Every `$ACTION_ID_` field counts toward ambiguity (the server resolves last-wins); grammar is checked after.
   const formIds = new Set(
-    (fields ?? [])
-      .filter(([k]) => k.startsWith(NO_JS_ACTION_FIELD_PREFIX))
-      .map(([k]) => k.slice(NO_JS_ACTION_FIELD_PREFIX.length))
-      .filter(id => NEXT_ACTION_ID_RE.test(id))
-      .map(id => id.toLowerCase()),
+    (fields ?? []).flatMap(([k]) => {
+      const id = NO_JS_ACTION_FIELD_RE.exec(k)?.[1]
+      return id === undefined ? [] : [id.toLowerCase()]
+    }),
   )
   const header = extractNextActionHeader(req.headers)
   const actionId =
     header ??
     (!Object.keys(req.headers).some(k => k.trim().toLowerCase() === 'next-action') &&
-    formIds.size === 1
+    formIds.size === 1 &&
+    NO_JS_ACTION_ID_RE.test([...formIds][0]!)
       ? [...formIds][0]!
       : null)
-  if (actionId === null || !NEXT_ACTION_ID_RE.test(actionId)) return null
+  if (actionId === null || !CLAIMED_ACTION_ID_RE.test(actionId)) return null
   const args: Record<string, unknown> = {}
   const argSlots: ArgSlot[] = []
   if (Array.isArray(req.bodyJson)) {

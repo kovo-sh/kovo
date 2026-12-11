@@ -546,8 +546,8 @@ describe('Operation IR + Next-Action codec (GQL-01, WD-03, WD-17, NF-11, NF-12, 
       }).transport,
       'next-action',
     )
-    // A non-hex export-like name is not a Server Action id (egress would reject it as malformed).
-    assert.notEqual(
+    // A non-canonical claimed id keeps its own operation (never aliases other actions on the URL as REST).
+    assert.equal(
       decodeProtocolRequest({
         method: 'POST',
         path: '/s',

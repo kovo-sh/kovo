@@ -17,15 +17,21 @@ Four sites hand-maintained four Next.js Server Action id grammars:
 
 - `core/http/next-flight.ts` exports the one canonical `NEXT_ACTION_ID_RE` (`40-hex`, optional `2-hex` build tag),
   next to `extractNextActionHeader`.
-- The codec (header and no-JS `$ACTION_ID_<id>` field), `stripSyntheticOperationFragment`, and `isHexActionId` all
-  use it; the three duplicated regexes are deleted. No new kernel files.
-- Net verdict effect: the codec now decodes a non-canonical id as plain REST instead of minting a
-  `next-action:<id>` key that the wire-target would refuse, so no codec-minted key can be malformed at egress.
+- Egress sites (`stripSyntheticOperationFragment`, `isHexActionId`) use it; their duplicated regexes are deleted.
+  No new kernel files.
+- R3-05 review correction: the codec keeps a broader *recognition* grammar for claimed ids (identity, not egress).
+  Narrowing it to `NEXT_ACTION_ID_RE` decoded non-canonical claimed ids as plain REST, whose operation key carries no
+  action id, so two distinct claimed actions on one URL aliased and three c23 FP pins confirmed
+  (`next-action-anon-control-other-action-id`, two multipart boundary-smuggling variants). Egress ⊆ codec is the
+  invariant: every canonical id decodes to the key the wire-target splits.
+- R3-05 review hardening: every `$ACTION_ID_` multipart field counts toward no-JS ambiguity before grammar is checked
+  (server resolves last-wins), so a malformed second id never lets the form be attributed to the canonical one.
 
 ## Evidence
 
-- `tests/next-action-id-grammar-agreement.test.ts` (`<1s`): 40/41/42/43-hex, upper-case, short-hex, and `abc_def`
-  rows through header codec, no-JS field codec, wire-target splitter, and `isHexActionId` must agree with the
-  canonical regex; it fails on the pre-change tree (41-hex admitted by the old header grammar).
-- Synthetic unit fixtures carrying dummy non-hex ids were moved to canonical 40-hex ids; parity corpus is
-  untouched (`tests/kernel-parity-pin.test.ts` green incl. the FP stage/rejecter signature pin).
+- `tests/next-action-id-grammar-agreement.test.ts` (`<1s`): egress sites agree on 40/41/42/43-hex, upper-case,
+  short-hex, and `abc_def` rows; canonical ids decode at both codec paths to the wire-target key; distinct
+  non-canonical claimed ids never alias; a second `$ACTION_ID_` field keeps a no-JS form ambiguous.
+- `tests/parity/corpus/r305-c23-fp-next-action-nojs-ambiguous-action-id.json`: R3-05 reviewer near-miss pin.
+- Synthetic unit fixtures carrying dummy non-hex ids were moved to canonical 40-hex ids; parity corpus pins
+  stay green (`tests/kernel-parity-pin.test.ts` green incl. the FP stage/rejecter signature pin).
