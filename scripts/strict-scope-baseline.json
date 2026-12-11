@@ -11,7 +11,6 @@
     "src/server/causal-proof-compiler.ts": 1,
     "src/server/compose-parse.ts": 5,
     "src/server/composite-receipt.ts": 28,
-    "src/server/core/budgets/run-safety-budgets-async-poll.ts": 2,
     "src/server/core/compose/compose-parse-normalize.ts": 4,
     "src/server/core/compose/compose-parse-oci.ts": 10,
     "src/server/core/compose/compose-parse-types.ts": 1,

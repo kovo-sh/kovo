@@ -8,7 +8,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { RunAsyncPollBudgetLedgerBase } from '../src/server/core/budgets/run-safety-budgets-async-poll.ts'
 import {
   DEFAULT_MAX_TUNNEL_LIFETIME_MS as boundsTunnelLifetimeMs,
   resolveBoundedBudgetCap as resolveCapPrimitive,
@@ -18,32 +17,23 @@ import * as whiteBoxBudgets from '../src/server/core/budgets/run-safety-budgets-
 import * as workloadBudgets from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import { TARGET_LOAD_ENV_KEYS } from '../src/server/core/config/schema.ts'
 import * as policyGrammarBudgets from '../src/server/core/budgets/run-safety-budgets-policy-grammar.ts'
-import * as nonAuthzBudgets from '../src/server/core/budgets/run-safety-budgets-nonauthz.ts'
-import * as swarmBudgets from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
-import * as witnessBudgets from '../src/server/core/budgets/run-safety-budgets-witness.ts'
 import * as budgets from '../src/server/run-safety-budgets.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const FACADE_RUNTIME_EXPORTS = [
-  'OOB_PERSONA_HINT_BUDGETS',
   'ASSISTANT_TURN_TEXT_MAX_CHARS',
   'ASSISTANT_TURN_THINKING_MAX_CHARS',
   'DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS',
   'DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS',
   'DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS',
   'DISCOVERY_PARSE_CEILINGS',
-  'DEFAULT_MAX_ASYNC_POLL_ATTEMPTS_PER_RUN',
-  'DEFAULT_MAX_ASYNC_POLL_CALLS_PER_RUN',
   'DEFAULT_MAX_SEAL_ATTEMPTS',
   'DEFAULT_MAX_TUNNEL_LIFETIME_MS',
   'DEFAULT_MAX_VAULT_ENTRIES',
-  'HARD_MAX_ASYNC_POLL_ATTEMPTS_PER_RUN',
-  'HARD_MAX_ASYNC_POLL_CALLS_PER_RUN',
   'HARD_MAX_SEAL_ATTEMPTS',
   'HARD_MAX_VAULT_ENTRIES',
   'LLM_TURN_TIMEOUT_BOUNDS',
   'MAX_PLAN_EXCHANGES',
-  'RESPONSE_DIFF_MAX_TOKENS',
   'ORIGIN_DOWN_HTTP_STATUSES',
   'PATCH_RETEST_SLOT_WALK_BUDGETS',
   'PHASE0_ROOT_PROBE_BUDGETS',
@@ -66,7 +56,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'RUN_WORKER_CONCURRENCY_DEFAULTS',
   'RUN_WORKER_CONCURRENCY_ENV_KEYS',
   'RUN_WORKER_CONCURRENCY_HARD_CEILINGS',
-  'RunAsyncPollBudgetLedger',
   'STARTUP_CONCURRENCY_DEFAULTS',
   'STARTUP_CONCURRENCY_ENV_KEYS',
   'STARTUP_CONCURRENCY_HARD_CEILINGS',
@@ -85,9 +74,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'WITNESS_RESPONSE_MAX_JSON_LEAVES',
   'WITNESS_FLIGHT_MAX_STRUCTURAL_NODES',
   'SECONDARY_FK_SCAN_BUDGETS',
-  'RSC_FLIGHT_PROJECTION_BUDGETS',
-  'WITNESS_REPLAY_RECOVERY_BUDGETS',
-  'WITNESS_CAPTURED_READBACK_MAX_CANDIDATES',
   'classifyTargetClass',
   'classifyTargetLoadStatus',
   'isLoopbackOrigin',
@@ -227,35 +213,6 @@ test('moved resolvers default to the live process env when no env is passed', ()
   })
 })
 
-test('RunAsyncPollBudgetLedger binds the facade ceilings and the live env', () => {
-  const ledger = new budgets.RunAsyncPollBudgetLedger({ maxTrackedRuns: 1 })
-  assert.ok(ledger instanceof RunAsyncPollBudgetLedgerBase)
-  assert.equal(ledger.consumeCall('run-a'), 1)
-  assert.throws(
-    () => ledger.consumeCall('run-b'),
-    /tracked-run safety budget capacity reached \(max 1 active runs; denials=1\)/,
-  )
-  assert.throws(() => ledger.consumeCall('  '), /requires an explicit non-empty runId/)
-  assert.deepEqual(ledger.getCapacityStats(), { trackedRuns: 1, capacityDenials: 1 })
-
-  withLiveEnv({ KOVO_MAX_ASYNC_POLL_CALLS_PER_RUN: '2' }, () => {
-    const live = new budgets.RunAsyncPollBudgetLedger()
-    live.consumeCall('run-c')
-    live.consumeCall('run-c')
-    assert.throws(
-      () => live.consumeCall('run-c'),
-      /run call budget exceeded \(max 2 per run; denied=1\)/,
-    )
-  })
-  const injected = new budgets.RunAsyncPollBudgetLedger({ env: {} })
-  for (let i = 0; i < budgets.DEFAULT_MAX_ASYNC_POLL_CALLS_PER_RUN; i += 1)
-    injected.consumeCall('run-d')
-  assert.throws(
-    () => injected.consumeCall('run-d'),
-    new RegExp(`max ${budgets.DEFAULT_MAX_ASYNC_POLL_CALLS_PER_RUN} per run`),
-  )
-})
-
 test('review-lead escrow budget scales with workload, honors explicit/env overrides, and stays finite', () => {
   const d = budgets.REVIEW_LEAD_RUN_BUDGET_DEFAULTS,
     h = budgets.REVIEW_LEAD_RUN_BUDGET_HARD_CEILINGS
@@ -279,34 +236,6 @@ test('review-lead escrow budget scales with workload, honors explicit/env overri
     withLiveEnv({ [key]: '7' }, () => budgets.resolveReviewLeadRunBudget().maxLeads),
     7,
   )
-})
-
-test('captured-readback ceilings ride the facade unchanged', () => {
-  for (const key of ['WITNESS_CAPTURED_READBACK_MAX_CANDIDATES'] as const) {
-    assert.equal(budgets[key], swarmBudgets[key], key)
-    assert.ok(Number.isSafeInteger(budgets[key]) && budgets[key] > 0, key)
-  }
-  assert.equal(budgets.WITNESS_CAPTURED_READBACK_MAX_CANDIDATES, 128)
-})
-
-test('witness replay recovery + RSC Flight projection ceilings live in the witness budgets module and ride the facade', () => {
-  assert.equal(
-    budgets.WITNESS_REPLAY_RECOVERY_BUDGETS,
-    witnessBudgets.WITNESS_REPLAY_RECOVERY_BUDGETS,
-  )
-  assert.equal(budgets.RSC_FLIGHT_PROJECTION_BUDGETS, witnessBudgets.RSC_FLIGHT_PROJECTION_BUDGETS)
-  for (const table of [
-    budgets.WITNESS_REPLAY_RECOVERY_BUDGETS,
-    budgets.RSC_FLIGHT_PROJECTION_BUDGETS,
-  ])
-    for (const v of Object.values(table)) assert.ok(Number.isSafeInteger(v) && v > 0)
-})
-
-test('OOB persona hint ceiling lives in the non-AuthZ budgets module and rides the facade', () => {
-  assert.equal(budgets.OOB_PERSONA_HINT_BUDGETS, nonAuthzBudgets.OOB_PERSONA_HINT_BUDGETS)
-  assert.ok(Object.isFrozen(budgets.OOB_PERSONA_HINT_BUDGETS))
-  const { maxNamedHandles } = budgets.OOB_PERSONA_HINT_BUDGETS
-  assert.ok(Number.isSafeInteger(maxNamedHandles) && maxNamedHandles > 0)
 })
 
 test('policy role-key call-opener lookback lives in the policy-grammar budgets module and rides the facade', () => {

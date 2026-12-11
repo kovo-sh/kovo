@@ -53,6 +53,30 @@
     {
       "identifier": "getPersonaScopeMismatches",
       "reason": "uncalled RequestBroker/CanaryBroker diagnostic or cleanup method retired (bl-del-7, zero production callers); tests observe broker internals via tests/helpers/broker-run-state.ts; do not resurrect"
+    },
+    {
+      "identifier": "RunAsyncPollBudgetLedger",
+      "reason": "zero-caller dead path retired (bl-w3-2): the per-run async-poll ledger had no production constructor; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "RunAsyncPollBudgetLedgerBase",
+      "reason": "zero-caller dead path retired (bl-w3-2): the per-run async-poll ledger had no production constructor; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "buildResponseEvidence",
+      "reason": "zero-caller dead path retired (bl-w3-2): the response-evidence late port had no runtime reader; responseReview is the one response-check projection; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "registerResponseEvidenceBuilder",
+      "reason": "zero-caller dead path retired (bl-w3-2): the response-evidence late port had no runtime reader; responseReview is the one response-check projection; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "DifferentialProbeClass",
+      "reason": "zero-caller dead path retired (bl-w3-2): the probe-class union in core/ports/floor-and-load.ts had no reader; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
+    },
+    {
+      "identifier": "CodeAuditorUsdCeiling",
+      "reason": "zero-caller dead path retired (bl-w3-2): the Code Auditor USD ceiling shape had no producer or reader; tests/budgets-dead-symbols-absent.test.ts pins the runtime half; do not resurrect"
     }
   ],
   "files": {

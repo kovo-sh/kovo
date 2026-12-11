@@ -1,35 +1,13 @@
 /**
- * Core-owned primitives for the deterministic floor (`floor-heuristics.ts`) and the target load policy
- * (`target-load-policy.ts`).
+ * Core-owned host-literal predicates for the target load policy (`target-load-policy.ts`) and the egress / transport
+ * boundary.
  *
- * Both modules sit in the `core` layer, so the types and host predicates they need live here instead of
- * being imported upward from discovery (`probes/context.ts`) or boundary (`boundary/egress/**`). Those
- * higher layers re-export from this file, keeping one canonical definition.
+ * They sit in the `core` layer so `core` callers never import upward from boundary (`boundary/egress/**`); boundary
+ * modules import this file directly, keeping one canonical definition.
  *
  * Zero I/O, zero module-level mutable state.
  */
 import ipaddr from 'ipaddr.js'
-
-/** Benign, non-destructive control-vs-variant differential probe classes (`probe_differential`). */
-export type DifferentialProbeClass =
-  | 'sqli_boolean'
-  | 'sqli_time_diff'
-  | 'ssti_math'
-  | 'ssrf_canary'
-  | 'nosqli_type'
-  | 'path_traversal_benign'
-  | 'graphql_audit'
-  | 'authz_matrix'
-  | 'workflow_invariant'
-  | 'xss_context'
-  | 'auth_protocol_audit'
-  | 'xxe_canary'
-  | 'cache_poison_deception'
-  | 'mass_assignment'
-  | 'command_injection'
-  | 'csrf_state_change'
-  | 'webhook_signature_bypass'
-  | 'open_redirect_differential'
 
 /** Strip IPv6 literal brackets and any `%zone` suffix from a host or address. */
 export function stripBracketsAndZone(address: string): string {

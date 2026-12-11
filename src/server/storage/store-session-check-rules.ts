@@ -227,25 +227,6 @@ const controls: readonly Control[] = [
   },
 ]
 
-export function responseEvidence<O extends ResponseObservation>(
-  observation: O,
-  checks: readonly ResponseCheckId[],
-) {
-  const { origin, finalOrigin, status, mediaType, source } = observation
-  const selected = controls.filter(
-    rule => checks.includes(rule.id) && observation[rule.field] !== undefined,
-  )
-  return {
-    origin,
-    finalOrigin,
-    status,
-    mediaType,
-    source,
-    ...Object.fromEntries(selected.map(rule => [rule.field, observation[rule.field]])),
-    ...(checks.includes('hsts') ? { includeSubDomains: observation.includeSubDomains } : {}),
-  }
-}
-
 function displayValue(value: CheckValue) {
   if (typeof value === 'number') return value + ' seconds'
   if (value === null) return 'No usable max-age recorded'
