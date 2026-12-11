@@ -16,6 +16,7 @@ import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
+import { installProveBinaryRealm, realmBodyCarrierOf, realmGuard } from './prove-sandbox-binary.ts'
 import { binaryCarrierBodyOf, type ProveWireBody } from './prove-wire-body.ts'
 import {
   encodeRequestBody,
@@ -207,7 +208,7 @@ function normalizeBody(
   byteBodies: boolean,
 ): { readonly body?: string; readonly wire?: ProveWireBody } {
   return asMisuse(() =>
-    encodeRequestBody(raw, headers, {
+    encodeRequestBody(realmBodyCarrierOf(raw, headers), headers, {
       binary: r => binaryCarrierBodyOf(r, byteBodies),
       searchParams: hostSearchParamsOf,
       serializeJson: false,
@@ -674,15 +675,7 @@ function poisonedGlobalError(name: string): ProveSandboxApiMisuseError {
 
 /** Host side of the realm shims: every value it returns is a primitive or a realm value. */
 function realmShimBridge(membrane: ReturnType<typeof createRealmMembrane>) {
-  const guard =
-    <A extends unknown[], R>(fn: (...a: A) => R) =>
-    (...a: A): unknown => {
-      try {
-        return membrane.toRealm(fn(...a))
-      } catch (err) {
-        throw membrane.toRealmError(err)
-      }
-    }
+  const guard = realmGuard(membrane)
   const URL_OF_SHIM = new WeakMap<object, URL>()
   const hostUrlOf = (shim: object): URL => {
     const host = URL_OF_SHIM.get(shim)
@@ -746,7 +739,8 @@ function realmShimBridge(membrane: ReturnType<typeof createRealmMembrane>) {
 /**
  * Proof-script sandbox: a contextified global object (created with {@link PROVE_SANDBOX_CONTEXT_OPTIONS}; a later
  * `createContext` on it returns it unchanged) exposing a membrane-wrapped `kovo` and buffered `console`, realm
- * shims for `URL` / `URLSearchParams` / `TextEncoder` / `TextDecoder` / `btoa` / `atob`, and a poisoned `fetch`
+ * shims for `URL` / `URLSearchParams` / `TextEncoder` / `TextDecoder` / `btoa` / `atob`, realm-built binary globals
+ * (`Buffer` / `Blob` / `File` / `FormData`, `installProveBinaryRealm`), and a poisoned `fetch`
  * (`require` stays undefined). Language intrinsics are the realm's own (never host constructors). No timers, no I/O, no `process`.
  */
 export function buildProveSandboxGlobals(
@@ -768,7 +762,8 @@ export function buildProveSandboxGlobals(
   Object.assign(bridge, realmShimBridge(membrane))
   sandbox['kovo'] = membrane.toRealm(kovo)
   sandbox['console'] = membrane.toRealm(consoleApi)
-  for (const [name, value] of Object.entries(tk.globals)) sandbox[name] = value
+  const binary = installProveBinaryRealm(sandbox, membrane)
+  for (const [name, value] of Object.entries({ ...tk.globals, ...binary })) sandbox[name] = value
   return sandbox
 }
 
