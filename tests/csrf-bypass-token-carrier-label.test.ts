@@ -1,0 +1,187 @@
+/**
+ * Rung-1 (<5s, $0) `csrf_bypass` token-state custody through the real `createSeamScanRuntime` -> `CodingProveHost`
+ * -> untouched `protocol_state` kernel, against a 127.0.0.1 cookie-session app with a vulnerable twin (the token is
+ * only checked when presented) and a clean twin (the token is always required). The host labels the probe's token
+ * state ONLY from the token carrier: the control's header / query / body field whose value is a host-attested token
+ * (a value the target issued in an earlier recorded response, or a settlement arg). Every other probe difference is
+ * irrelevant, so a probe that still carries the valid token is never `missing` / `mismatched` (0 FP), while a probe
+ * that drops the carrier confirms on the vulnerable twin.
+ */
+import assert from 'node:assert/strict'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { describe, it, type TestContext } from 'node:test'
+import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+type Variant = 'vuln' | 'clean'
+const VICTIM_SID = 'victim-session-4e81b2c09d7a3f65'
+const CSRF_TOKEN = 'issued-token-7d3f9a2c51e8b064'
+
+const profiles = new Map<Variant, string>()
+/** Tokens the app issued and still accepts (`/csrf-rotate` issues a fresh one per call). */
+const issued = new Set([CSRF_TOKEN])
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(body))
+}
+
+function bodyOf(req: IncomingMessage, raw: string): Record<string, unknown> {
+  if (!raw) return {}
+  const type = String(req.headers['content-type'] ?? '')
+  if (type.startsWith('application/x-www-form-urlencoded'))
+    return Object.fromEntries(new URLSearchParams(raw))
+  return JSON.parse(raw) as Record<string, unknown>
+}
+
+function route(
+  variant: Variant,
+  req: IncomingMessage,
+  path: string,
+  body: Record<string, unknown>,
+  res: ServerResponse,
+): void {
+  const authed = (req.headers.cookie ?? '').includes(`sid=${VICTIM_SID}`)
+  if (path === '/csrf')
+    return sendJson(res, authed ? 200 : 401, authed ? { token: CSRF_TOKEN } : {})
+  if (path === '/csrf-rotate') {
+    const token = `${CSRF_TOKEN}-r${issued.size}`
+    issued.add(token)
+    return sendJson(res, 200, { token })
+  }
+  if (path === '/form') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return void res.end(`<form><input type="hidden" name="_csrf" value="${CSRF_TOKEN}"></form>`)
+  }
+  if (path !== '/profile') return sendJson(res, 404, {})
+  if (!authed) return sendJson(res, 401, { error: 'login_required' })
+  if (req.method === 'GET')
+    return sendJson(res, 200, { profile: { displayName: profiles.get(variant) ?? 'initial' } })
+  const header = req.headers['x-csrf-token']
+  const token = typeof header === 'string' ? header : body['_csrf']
+  if ((variant === 'clean' || token !== undefined) && !issued.has(String(token)))
+    return sendJson(res, 403, { error: 'csrf' })
+  profiles.set(variant, String(body['displayName']))
+  return sendJson(res, 200, { ok: true })
+}
+
+/** Loopback app + seam runtime over it, both torn down by the test's own `t.after`. */
+async function runtimeFor(t: TestContext) {
+  const app = await listenDisposable(t, (req, res) => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://loopback')
+      const variant = url.pathname.split('/')[1]
+      if (variant !== 'vuln' && variant !== 'clean') return sendJson(res, 404, {})
+      route(variant, req, url.pathname.slice(variant.length + 1), bodyOf(req, raw), res)
+    })
+  })
+  const rt = await createSeamScanRuntime({
+    target: app.origin,
+    personas: { victim: { tenant: 't1', role: 'member', cookies: { sid: VICTIM_SID } } },
+  })
+  t.after(() => rt.dispose())
+  return (script: string, variant: Variant, args: Readonly<Record<string, unknown>> = {}) =>
+    rt.kernel.runProofScript({
+      oracle: 'csrf_bypass',
+      script,
+      args: { ...args, base: `/${variant}` },
+    }) as Promise<ProofScriptOutcome>
+}
+
+const brief = (out: ProofScriptOutcome): string =>
+  JSON.stringify({ rc: out.reasonCode, h: out.hint })
+
+/**
+ * The control fetches the issued token and presents it in `X-CSRF-Token` (+ an unrelated `X-Trace` header and
+ * body field); the cross-origin probe sends `probeHeaders` and a different trace value.
+ */
+const headerTokenScript = (probeHeaders: string): string => `
+  const c = kovo.mint('mutationCanary')
+  const url = kovo.args.base + '/profile'
+  const token = (await kovo.get('victim', kovo.args.base + '/csrf')).json().token
+  const ctl = { 'x-csrf-token': token, 'x-trace': 'trace-control-1' }
+  await kovo.post('victim', url, { headers: ctl, json: { displayName: 'ctl-name-1', note: 'a' }, role: 'control' })
+  await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
+  await kovo.get('victim', url, { role: 'beforeRead' })
+  const headers = { origin: 'https://fixture-d.invalid', 'x-trace': 'trace-probe-2', ...(${probeHeaders}) }
+  await kovo.post('victim', url, { headers, json: { displayName: c, note: 'b' }, role: 'probe' })
+  await kovo.get('victim', url, { role: 'afterRead' })`
+
+describe('csrf_bypass token state is derived only from the attested token carrier', () => {
+  it('a probe that still carries the valid token never confirms, whatever else differs (0 FP)', async t => {
+    const prove = await runtimeFor(t)
+    const s = headerTokenScript("{ 'x-csrf-token': token }")
+    for (const variant of ['clean', 'vuln'] as const) {
+      const out = await prove(s, variant)
+      assert.equal(
+        out.confirmed,
+        false,
+        `${variant}: token-carrying probe must not confirm ${brief(out)}`,
+      )
+      assert.match(out.reasonCode ?? '', /probe_token_not_bypassed/, `${variant}: ${brief(out)}`)
+    }
+  })
+
+  it('a probe presenting a token rotated to the victim after the control is valid, not mismatched (0 FP)', async t => {
+    const prove = await runtimeFor(t)
+    const rotated = `(await kovo.get('victim', kovo.args.base + '/csrf-rotate')).json().token`
+    const s = headerTokenScript(`{ 'x-csrf-token': ${rotated} }`)
+    const out = await prove(s, 'clean')
+    assert.equal(out.confirmed, false, `rotated-token probe must not confirm: ${brief(out)}`)
+    assert.match(out.reasonCode ?? '', /probe_token_not_bypassed/, brief(out))
+  })
+
+  it('clean-twin positive: a probe that drops the token carrier confirms on the vulnerable twin only', async t => {
+    const prove = await runtimeFor(t)
+    const s = headerTokenScript('{}')
+    const vuln = await prove(s, 'vuln')
+    assert.equal(vuln.confirmed, true, `vuln: ${brief(vuln)}`)
+    const clean = await prove(s, 'clean')
+    assert.equal(clean.confirmed, false, `clean must never confirm (0 FP): ${brief(clean)}`)
+  })
+
+  it('a token issued in an HTML attribute and submitted as a form field is the carrier', async t => {
+    const prove = await runtimeFor(t)
+    const s = (probeForm: string) => `
+      const c = kovo.mint('mutationCanary')
+      const url = kovo.args.base + '/profile'
+      const html = (await kovo.get('victim', kovo.args.base + '/form')).text
+      const token = /value="([^"]+)"/.exec(html)[1]
+      await kovo.post('victim', url, { form: { displayName: 'ctl-name-1', _csrf: token }, role: 'control' })
+      await kovo.post('anonymous', url, { form: { displayName: 'anon-name-1' }, role: 'unauthControl' })
+      await kovo.get('victim', url, { role: 'beforeRead' })
+      const headers = { origin: 'https://fixture-d.invalid' }
+      await kovo.post('victim', url, { form: { displayName: c, ...(${probeForm}) }, headers, role: 'probe' })
+      await kovo.get('victim', url, { role: 'afterRead' })`
+    const carried = await prove(s('{ _csrf: token }'), 'vuln')
+    assert.equal(carried.confirmed, false, `token-carrying form probe: ${brief(carried)}`)
+    assert.match(carried.reasonCode ?? '', /probe_token_not_bypassed/, brief(carried))
+    const dropped = await prove(s('{}'), 'vuln')
+    assert.equal(dropped.confirmed, true, `token-less form probe: ${brief(dropped)}`)
+  })
+
+  it('a control whose token is not host-attested names the custody gap instead of guessing a carrier', async t => {
+    const prove = await runtimeFor(t)
+    const s = `
+      const c = kovo.mint('mutationCanary')
+      const url = kovo.args.base + '/profile'
+      const ctl = { 'x-csrf-token': '${CSRF_TOKEN}' }
+      await kovo.post('victim', url, { headers: ctl, json: { displayName: 'ctl-name-1' }, role: 'control' })
+      await kovo.post('anonymous', url, { json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
+      await kovo.get('victim', url, { role: 'beforeRead' })
+      const headers = { origin: 'https://fixture-d.invalid' }
+      await kovo.post('victim', url, { headers, json: { displayName: c }, role: 'probe' })
+      await kovo.get('victim', url, { role: 'afterRead' })`
+    const out = await prove(s, 'vuln')
+    assert.equal(out.confirmed, false, brief(out))
+    assert.match(out.reasonCode ?? '', /missing_protocol_state_custody/, brief(out))
+    assert.match(out.hint ?? '', /host-attested/, brief(out))
+    // The same token supplied as a settlement arg is host-attested: the token-less probe then confirms.
+    const viaArgs = s.replace(`'${CSRF_TOKEN}'`, 'kovo.args.token')
+    const attested = await prove(viaArgs, 'vuln', { token: CSRF_TOKEN })
+    assert.equal(attested.confirmed, true, `args-attested token: ${brief(attested)}`)
+  })
+})

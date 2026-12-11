@@ -231,42 +231,95 @@ function protocolArmOf(core: ProveHostCore, ex: RecordedRoundExchange): Protocol
   }
 }
 
+/** Every string leaf of a JSON value (settlement args, a structured response body). */
+function stringLeaves(v: unknown, out: Set<string>): Set<string> {
+  if (typeof v === 'string') {
+    if (v.length > 0) out.add(v)
+  } else if (Array.isArray(v)) for (const x of v) stringLeaves(x, out)
+  else if (isPlainRecord(v)) for (const x of Object.values(v)) stringLeaves(x, out)
+  return out
+}
+
+/** Quoted markup attribute values (`name="v"` / `name='v'`): an issued hidden-input / meta token. */
+const MARKUP_ATTRIBUTE_RE = /\s[^\s"'<>/=]+\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+
 /**
- * CSRF token state of the cross-origin probe, by structural diff against the accepted valid-token control: every
- * non-credential header / query / top-level body carrier the control sent (minus `Origin` / `Referer`, the
- * cross-origin dimension, and any body key carrying the canary) is compared. A carrier the probe drops is `missing`,
- * a differing one `mismatched`; an identical carrier set means the probe presented the control's token (`valid`).
+ * Host-attested token values before request `at`: the round's settlement arg strings, plus every value the target
+ * issued in a response recorded BEFORE `at` (JSON string leaves, `Set-Cookie` cookie values, quoted markup attribute
+ * values: a hidden input / meta tag), to `persona` only when one is named. Generic response header values are not
+ * tokens and are never attested.
+ */
+function attestedTokenValues(
+  state: RoundState,
+  at: RecordedRoundExchange,
+  persona: string | null,
+): Set<string> {
+  const out = stringLeaves(paramsOf(state), new Set())
+  for (const ex of state.exchanges) {
+    if (ex.seq >= at.seq || (persona !== null && ex.actorPersona !== persona)) continue
+    stringLeaves(ex.responseJson, out)
+    for (const [k, v] of Object.entries(ex.responseHeaders)) {
+      if (k.toLowerCase() !== 'set-cookie') continue
+      for (const line of v.split(/\n|,(?=\s*[^;,=\s]+=)/)) {
+        const pair = line.split(';')[0] ?? ''
+        const eq = pair.indexOf('=')
+        if (eq > 0) out.add(pair.slice(eq + 1).trim())
+      }
+    }
+    for (const m of ex.responseBody.matchAll(MARKUP_ATTRIBUTE_RE)) out.add(m[1] ?? m[2] ?? '')
+  }
+  out.delete('')
+  return out
+}
+
+const FRAMING_HEADERS: ReadonlySet<string> = new Set(['origin', 'referer', 'content-type'])
+
+/**
+ * Non-credential header / query / top-level body carriers of a request: `Origin` / `Referer` (the cross-origin
+ * dimension) and `Content-Type` (body framing; the decoded body keys are the carriers) are excluded.
+ */
+function requestCarriers(ex: RecordedRoundExchange): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const [k, v] of Object.entries(ex.requestHeaders)) {
+    const name = k.toLowerCase()
+    if (AUTH_OR_BYPASS_HEADER_RE.test(name) || FRAMING_HEADERS.has(name)) continue
+    out.set(`h:${name}`, v)
+  }
+  for (const [k, v] of Object.entries(ex.query)) out.set(`q:${k}`, v)
+  const json = requestJsonOf(ex)
+  if (isPlainRecord(json))
+    for (const [k, v] of Object.entries(json))
+      out.set(`b:${k}`, typeof v === 'string' ? v : JSON.stringify(v))
+  return out
+}
+
+const CSRF_CARRIER_GAP =
+  "role:'control' must present a host-attested CSRF token: a value the target issued in an earlier recorded " +
+  'response (JSON field, Set-Cookie value, markup attribute) or a settlement arg (kovo.args / kovo.bind params)'
+
+/**
+ * CSRF token state of the cross-origin probe, derived ONLY from the token carrier: the control's header / query /
+ * top-level body field whose value is a host-attested token (`attestedTokenValues`). The probe is `valid` when any
+ * carrier still presents the control's token or another token issued to the probe's persona before it (a rotated
+ * token), `missing` when it drops every carrier, else `mismatched`; any other difference from the control is
+ * irrelevant. `null` = the control presents no host-attested token (custody gap).
  */
 function csrfTokenStateOf(
+  state: RoundState,
   control: RecordedRoundExchange,
   probe: RecordedRoundExchange,
-  canary: string,
-): 'valid' | 'missing' | 'mismatched' {
-  const probeJson = requestJsonOf(probe)
-  const canaryKeys = new Set(
-    isPlainRecord(probeJson)
-      ? Object.entries(probeJson)
-          .filter(([, v]) => canary.length > 0 && JSON.stringify(v).includes(canary))
-          .map(([k]) => k)
-      : [],
-  )
-  const carriers = (ex: RecordedRoundExchange): Map<string, string> => {
-    const out = new Map<string, string>()
-    for (const [k, v] of Object.entries(ex.requestHeaders)) {
-      const name = k.toLowerCase()
-      if (AUTH_OR_BYPASS_HEADER_RE.test(name) || name === 'origin' || name === 'referer') continue
-      out.set(`h:${name}`, v)
-    }
-    for (const [k, v] of Object.entries(ex.query)) out.set(`q:${k}`, v)
-    const json = requestJsonOf(ex)
-    if (isPlainRecord(json))
-      for (const [k, v] of Object.entries(json))
-        if (!canaryKeys.has(k)) out.set(`b:${k}`, JSON.stringify(v))
-    return out
+): 'valid' | 'missing' | 'mismatched' | null {
+  const attested = attestedTokenValues(state, control, null)
+  const token = [...requestCarriers(control)].filter(([, v]) => attested.has(v))
+  if (token.length === 0) return null
+  const got = requestCarriers(probe)
+  const issued = attestedTokenValues(state, probe, probe.actorPersona)
+  const presents = ([k, v]: readonly [string, string]): boolean => {
+    const sent = got.get(k)
+    return sent === v || (sent !== undefined && issued.has(sent))
   }
-  const [want, got] = [carriers(control), carriers(probe)]
-  if ([...want.keys()].some(k => !got.has(k))) return 'missing'
-  return [...want].some(([k, v]) => got.get(k) !== v) ? 'mismatched' : 'valid'
+  if (token.some(presents)) return 'valid'
+  return token.every(([k]) => !got.has(k)) ? 'missing' : 'mismatched'
 }
 
 /** A scratch transcript of the round's host facts (start time + duration from the run fact log) for race custody. */
@@ -356,10 +409,10 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
         first('beforeRead'),
         first('afterRead'),
       ]
-      const probeArm = probe && {
-        ...protocolArmOf(core, probe),
-        csrfToken: control ? csrfTokenStateOf(control, probe, canary) : null,
-      }
+      const tokenState = control && probe ? csrfTokenStateOf(state, control, probe) : undefined
+      if (tokenState === null)
+        return { reasonCode: 'missing_protocol_state_custody', gap: CSRF_CARRIER_GAP }
+      const probeArm = probe && { ...protocolArmOf(core, probe), csrfToken: tokenState ?? null }
       const controlArm = control && { ...protocolArmOf(core, control), csrfToken: 'valid' as const }
       const request = wrap({
         oracle,

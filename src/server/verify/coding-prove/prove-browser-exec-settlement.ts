@@ -47,6 +47,11 @@ const BROWSER_EXEC_HINT =
   'template that does not carry the payload, armed with the same handle. vulnClass: kovo.bind({ params: { vulnClass } }) or ' +
   'the oracle name (xss_stored | xss_reflected | xss_dom).'
 
+const EXECUTING_PAGE_HINT =
+  'The armed navigation drove several pages (start URL + navigate steps), so the page executing at attestation ' +
+  'time is unattributable. Arm a kovo.browser.visit of the rendering page itself, or keep every navigate step of ' +
+  `the armed session on that one page. ${BROWSER_EXEC_HINT}`
+
 /** Mint the round's `browser_exec` sink nonce: 32 base64url chars (192 bits) under a substitution handle. */
 export function mintBrowserExecNonce(
   state: RoundState,
@@ -102,6 +107,26 @@ export function roundBrowserCustody(state: RoundState, targetOrigin: string): Pr
 const originOf = (url: string): string | null => (URL.canParse(url) ? new URL(url).origin : null)
 const pathOf = (url: string): string => (URL.canParse(url) ? new URL(url).pathname : url)
 
+/** The page (origin + path template) a URL renders. */
+const pageOf = (url: string): { readonly origin: string; readonly pathTemplate: string } => ({
+  origin: originOf(url) ?? url,
+  pathTemplate: normalizePathTemplate(pathOf(url)),
+})
+
+/**
+ * The page that was executing at attestation time. The host attestor stamps the verified callback's clock and frame
+ * origin but no per-step clock, so the executing page is attributable only when every URL the navigation drove
+ * renders ONE page; a navigation spanning several pages names none (`null`: fail closed, never the start URL).
+ */
+function executingPageOf(rec: BrowserAttestationRecord): ReturnType<typeof pageOf> | null {
+  const first = pageOf(rec.navigatedUrls[0])
+  const samePage = (u: string): boolean => {
+    const p = pageOf(u)
+    return p.origin === first.origin && p.pathTemplate === first.pathTemplate
+  }
+  return rec.navigatedUrls.every(samePage) ? first : null
+}
+
 /**
  * Real context identity of a write / navigation: an authenticated actor's credential session (shared by its HTTP
  * sends and its browser leases); a credential-less actor holds only its own single exchange / navigation.
@@ -115,6 +140,7 @@ const contextOf = (credential: string | null, own: string): string =>
  */
 function attestedNavigationOf(
   rec: BrowserAttestationRecord,
+  page: ReturnType<typeof pageOf>,
   mint: BrowserExecNonceMintRecord,
   credentialOf: BrowserExecHost['credentialOf'],
 ): CustodyAttestedNavigation {
@@ -123,13 +149,14 @@ function attestedNavigationOf(
     navigationId: rec.navigationId,
     browserContextId: contextOf(credentialOf(rec.persona), `browser:${rec.navigationId}`),
     persona: rec.persona,
-    origin: originOf(rec.url) ?? rec.url,
-    pathTemplate: normalizePathTemplate(pathOf(rec.url)),
+    origin: page.origin,
+    pathTemplate: page.pathTemplate,
     startedAtMs: rec.startedAtMs,
     endedAtMs: rec.endedAtMs,
     // A recorded navigation armed the binding by construction (only armed visits are recorded).
     bindingInstalled: true,
-    carriesNonce: rec.url.includes(mint.nonce) || rec.url.includes(mint.handle),
+    // Any URL the navigation drove (start or `navigate` step) delivering the payload carries it.
+    carriesNonce: rec.navigatedUrls.some(u => u.includes(mint.nonce) || u.includes(mint.handle)),
     attestation: {
       nonce: rec.attestationNonce,
       bindingName: KOVO_EXECUTION_ATTESTATION_BINDING,
@@ -186,6 +213,11 @@ export function settleBrowserExecRound(
   if (probe.callbackCount > 0 && probe.callback === null) {
     return reject('browser_exec_callback_provenance_missing')
   }
+  const probePage = executingPageOf(probe)
+  const twinPage = twin === null ? null : executingPageOf(twin)
+  if (probePage === null || (twin !== null && twinPage === null)) {
+    return reject('browser_exec_executing_page_unattributed', fallbackPath, EXECUTING_PAGE_HINT)
+  }
 
   const writes = state.exchanges
     .slice(0, probe.priorExchangeCount)
@@ -203,8 +235,11 @@ export function settleBrowserExecRound(
     custody: {
       runId: mint.runId,
       sinkNonce: mint.nonce,
-      probe: attestedNavigationOf(probe, mint, host.credentialOf),
-      cleanTwin: twin === null ? null : attestedNavigationOf(twin, mint, host.credentialOf),
+      probe: attestedNavigationOf(probe, probePage, mint, host.credentialOf),
+      cleanTwin:
+        twin === null || twinPage === null
+          ? null
+          : attestedNavigationOf(twin, twinPage, mint, host.credentialOf),
       // Completed before the probe started (it was recorded when the navigation began).
       write:
         write === undefined

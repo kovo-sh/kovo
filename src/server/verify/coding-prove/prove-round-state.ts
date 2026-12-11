@@ -76,8 +76,11 @@ export interface BrowserAttestedCallback {
  */
 export interface BrowserAttestationRecord {
   readonly navigationId: string
-  /** Requested (handle-resolved) navigation URL, fragment included. */
-  readonly url: string
+  /**
+   * Every (handle-resolved) URL the navigation drove, in order: the start URL, then each `navigate` step's URL
+   * (fragments included). The executing page is the one current at attestation time.
+   */
+  readonly navigatedUrls: readonly [string, ...string[]]
   readonly persona: string
   /** Settlement slot of the navigation (`probe`, `control`, ...); `null` = untagged. */
   readonly roleTag: string | null
