@@ -64,6 +64,7 @@ function builtDetail(repoDir: string): Record<string, unknown> {
     assignmentId: 'asg_unwire',
     repoDir,
     runtimeServerActions: [],
+    deadlineMs: Number.POSITIVE_INFINITY,
   })
   const kinds = events.map(e => e.kind)
   assert.equal(kinds.includes('session.advisory_stage.degraded'), false)

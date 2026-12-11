@@ -33,6 +33,7 @@ import { maskDeadCode } from './dead-code-mask.ts'
 import { deniesOnMatch } from './policy-callee-guards.ts'
 import { buildConstRoleMapIndex, type ConstRoleMapIndex } from './policy-const-role-maps.ts'
 import { allowSetRoles } from './policy-role-sets.ts' // every token privileged, else no role
+import { maskBlockComments, replaceQuotedLiterals } from './source-string-mask.ts'
 
 /** Role / deny vocabulary of the extractor (injected so this module carries no word list of its own). */
 export interface CallArgRoleTools {
@@ -102,13 +103,13 @@ const MAX_FORWARD_DEPTH = 2
 /** Same-length masking of string / comment contents so bracket balancing never counts quoted or commented text. */
 function maskSource(text: string): string {
   const blank = (s: string): string => s.replace(/[^\n]/g, ' ')
-  return text
-    .replace(/\/\*[\s\S]*?\*\//g, blank)
+  return maskBlockComments(text)
     .split('\n')
     .map(l =>
-      l
-        .replace(/(["'`])(?:\\.|(?!\1).)*\1/g, s => `${s[0]}${blank(s.slice(1, -1))}${s[0]}`)
-        .replace(/\/\/.*$/, blank),
+      replaceQuotedLiterals(l, s => `${s[0]}${blank(s.slice(1, -1))}${s[0]}`).replace(
+        /\/\/.*$/,
+        blank,
+      ),
     )
     .join('\n')
 }

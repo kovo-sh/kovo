@@ -9,12 +9,18 @@
  *   3. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
  *
  * Every stage is advisory: a degraded stage is one structured `session.advisory_stage.degraded` event and contributes
- * an empty slice. Telemetry is counts only (no routes, files, or source). `reposIndexed` counts the mounted repos the
+ * an empty slice; a stage the run's deadline or abort overtook degrades (`aborted`) before it starts. Telemetry is
+ * counts only (no routes, files, or source). `reposIndexed` counts the mounted repos the
  * session's bounded walks actually reached (route IR, policy walk, or obligation walk), so an OpenAPI-less repo whose
  * source the walkers indexed still counts as indexed.
  */
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
-import { attempt, degradeTo, reportDegradedStages } from '../core/result/stage-result.ts'
+import {
+  attempt as attemptStage,
+  degradeTo,
+  reportDegradedStages,
+  type StageResult,
+} from '../core/result/stage-result.ts'
 import {
   buildRepoSourceIndex,
   collectDataAccessObligations,
@@ -70,6 +76,11 @@ export interface BuildSessionStaticSurfaceInput {
   readonly assignmentId: string
   readonly repoDir: string | null
   readonly runtimeServerActions: readonly RuntimeServerAction[]
+  /**
+   * The run's session deadline (`RunSession.deadlineMs`). The walks are synchronous, so neither a deadline timer nor a
+   * timer-driven abort can preempt them: every stage re-checks it (and `graph.signal`) before starting.
+   */
+  readonly deadlineMs: number
 }
 
 function emptySurface(): SessionStaticSurface {
@@ -90,6 +101,13 @@ export function buildSessionStaticSurface(
   const event = (kind: string, message: string, detail: Record<string, unknown>): void => {
     graph.storage.event(run.id, kind, message, { assignmentId, ...detail })
   }
+  /** `attempt` gated on the live run: a passed deadline / abort degrades the stage (`aborted`) without running it. */
+  const attempt = <T>(stage: string, fn: () => T): StageResult<T> =>
+    attemptStage(stage, () => {
+      if (graph.signal.aborted) throw stageStop(`run aborted before ${stage}`)
+      if (Date.now() >= input.deadlineMs) throw stageStop(`run deadline passed before ${stage}`)
+      return fn()
+    })
   const actions = input.runtimeServerActions
   const actionInput = actions.length > 0 ? { runtimeServerActions: actions } : {}
 
@@ -158,6 +176,13 @@ export function buildSessionStaticSurface(
     ...labProvisioningCounts(run.id),
   })
   return surface
+}
+
+/** `AbortError`-named stop so `attempt` classifies the skipped stage as `aborted` (never a generic exception). */
+function stageStop(message: string): Error {
+  const err = new Error(message)
+  err.name = 'AbortError'
+  return err
 }
 
 /** C27-E14 counts-only lab provisioning provenance (persona topology + FS custody sentinels); `{}` off-lab. */
