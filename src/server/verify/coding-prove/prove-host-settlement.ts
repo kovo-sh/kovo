@@ -62,11 +62,7 @@ import {
 import { resolveOracleRoute, settledKernelClass } from './prove-oracle-routing.ts'
 import { swapHandleMap } from './prove-byte-parity.ts'
 import { resolveQueryDifferentialArms } from './prove-query-diff-arms.ts'
-import {
-  toComputeExprExchange,
-  toQueryDiffExchange,
-  toTenancyExchange,
-} from './prove-exchange-views.ts'
+import { toOutcomeOracleExchange, toTenancyExchange } from './prove-exchange-views.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
 import {
   credentialFingerprintOf,
@@ -451,19 +447,19 @@ async function settleComputeExpr(
       vulnClass,
       benignControl: {
         literal: first.mc.benignLiteral,
-        exchange: toComputeExprExchange(benignEx),
+        exchange: toOutcomeOracleExchange(benignEx),
       },
       challengeA: {
         expr: first.mc.expr,
         factors: first.mc.factors,
         expected: first.mc.expected,
-        exchange: toComputeExprExchange(first.ex),
+        exchange: toOutcomeOracleExchange(first.ex),
       },
       challengeB: {
         expr: secondMc.expr,
         factors: secondMc.factors,
         expected: secondMc.expected,
-        exchange: toComputeExprExchange(secondEx),
+        exchange: toOutcomeOracleExchange(secondEx),
       },
     },
   })
@@ -492,12 +488,6 @@ function replayExchange(
     ...replayProveWireBody(src, t => swapHandleMap(t, swaps)!),
   })
 }
-
-/** Stored custody pins one shared origin across every exchange, so the stored view carries the recorded origin. */
-const storedView = (ex: RecordedRoundExchange) => ({
-  ...toComputeExprExchange(ex),
-  origin: ex.origin,
-})
 
 const STORED_CHOREOGRAPHY_HINT =
   'mode "stored": render the eval route once (role "afterRead") as the baseline, store m.benign then render it ' +
@@ -544,8 +534,8 @@ async function settleStoredComputeExpr(
     expr: mc.expr,
     factors: mc.factors,
     expected: mc.expected,
-    storeExchange: storedView(store),
-    evalExchange: storedView(ev),
+    storeExchange: toOutcomeOracleExchange(store),
+    evalExchange: toOutcomeOracleExchange(ev),
   })
   const secondUsed = stored[1]
   const secondEval = secondUsed ? readbackAfter(secondUsed.store) : undefined
@@ -570,11 +560,11 @@ async function settleStoredComputeExpr(
   const out = dispatchStoredComputeExprCustody({
     mode: 'stored',
     vulnClass,
-    baselineRender: storedView(baseline),
+    baselineRender: toOutcomeOracleExchange(baseline),
     inertControl: {
       literal: first.mc.benignLiteral,
-      storeExchange: storedView(benignStore),
-      evalExchange: storedView(controlEval),
+      storeExchange: toOutcomeOracleExchange(benignStore),
+      evalExchange: toOutcomeOracleExchange(controlEval),
     },
     challengeA: challenge(first.mc, first.store, firstEval),
     challengeB,
@@ -624,9 +614,9 @@ async function settleQueryDifferential(
       ? { trueEx: resolved.pair2TrueEx, falseEx: resolved.pair2FalseEx }
       : await replayFreshSecondPair(replayCtx, resolved.freshOperandReplay)
 
-  const baseline = toQueryDiffExchange(baselineEx)
+  const baseline = toOutcomeOracleExchange(baselineEx)
   const settleArms = (arms: readonly RecordedRoundExchange[]): NonAuthzCustodyOutcome => {
-    const [t1, f1, t2, f2] = arms.map(toQueryDiffExchange)
+    const [t1, f1, t2, f2] = arms.map(toOutcomeOracleExchange)
     const pair = (t: typeof t1, f: typeof f1) => ({ trueStep: t!, falseStep: f! })
     const input = { vulnClass, baseline, pair1: pair(t1, f1), pair2: pair(t2, f2) }
     return dispatchNonAuthzCustody({ family: 'query_differential', input })
