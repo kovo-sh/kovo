@@ -149,7 +149,7 @@ test('R2-16.1: TargetLoadPolicy snapshot, unified HTTP status taxonomy, and IP n
   assert.equal(normalizeIpBucketKey('not-an-ip'), null)
 })
 
-test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps, trips 429 breaker, and emits structured telemetry without toggling env flags', async t => {
+test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps, paces origin on 429 exhaustion, and emits structured telemetry without toggling env flags', async t => {
   const envBefore = process.env.KOVO_ALLOW_LOCAL_LAB
   const fixture = await startPoliteTargetServer()
   t.after(() => fixture.close())
@@ -212,27 +212,27 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   assert.ok(retryElapsedMs >= 850, `expected Retry-After: 1 to pace follow-up >= 850ms, got ${retryElapsedMs}ms`)
   assert.equal(broker.getCircuitState(fixture.origin).adaptiveRps, null, 'origin RPS stayed at the configured cap')
 
-  // 3. A second throttled template escalates origin-wide: the 429 burst trips the origin breaker at
-  //    circuit429Threshold=3 and emits broker.origin_breaker_open
+  // 3. A second throttled template escalates origin-wide: 429 exhaustion at circuit429Threshold=3 arms an origin
+  //    pacing cooldown (broker.target_throttled with backoffMs), never the hard origin breaker
   const third = await broker.executeHttp(
     { origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/always?retryAfter=0', runId: 'run-polite-429' },
     grant,
     signal,
   )
   assert.equal(third.status, 429)
-  await assert.rejects(
-    () => broker.executeHttp(
-      { origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/always?retryAfter=0', runId: 'run-polite-429' },
-      grant,
-      signal,
-    ),
-    (err: unknown) => err instanceof BrokerCircuitOpen,
+  const fourth = await broker.executeHttp(
+    { origin: fixture.origin, method: 'GET', pathAndQuery: '/throttle/always?retryAfter=0', runId: 'run-polite-429' },
+    grant,
+    signal,
   )
-  assert.equal(broker.isCircuitOpen(fixture.origin), true)
-  const openEvent = callbackEvents.find(e => e.kind === 'broker.origin_breaker_open' && e.status === 429)
-  assert.ok(openEvent, '429 breaker trip must emit broker.origin_breaker_open telemetry')
-  assert.equal(openEvent.statusClass, 'throttled')
-  assert.equal(openEvent.targetClass, 'external')
+  assert.equal(fourth.status, 429, 'the exhausting 429 response is still delivered')
+  assert.equal(broker.isCircuitOpen(fixture.origin), false)
+  assert.ok(!callbackEvents.some(e => e.kind === 'broker.origin_breaker_open'), '429s never open the hard breaker')
+  const cooldownEvent = callbackEvents.find(e => e.kind === 'broker.target_throttled' && e.backoffMs !== undefined)
+  assert.ok(cooldownEvent, '429 exhaustion must emit broker.target_throttled with the armed backoffMs')
+  assert.equal(cooldownEvent.backoffMs, 200)
+  assert.equal(cooldownEvent.statusClass, 'throttled')
+  assert.equal(cooldownEvent.targetClass, 'external')
 
   assert.equal(process.env.KOVO_ALLOW_LOCAL_LAB, envBefore, 'process.env.KOVO_ALLOW_LOCAL_LAB must never be mutated')
 })

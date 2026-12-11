@@ -1,7 +1,7 @@
 /**
  * G2 429 / prove breaker isolation (<5s, in-process fake transports, no live targets):
  *   (a) one concurrent explore 429 burst paces the origin ONCE (AIMD echo accounting) instead of tripping the hard
- *       origin circuit, so a following proof hop is still admitted; throttling that persists after pacing still trips;
+ *       origin, so a following proof hop is still admitted; throttling that persists after pacing arms an origin cooldown;
  *   (b) the seam surfaces `BrokerThrottled` as the typed `BROKER_THROTTLED` fact, never as `BROKER_CIRCUIT_OPEN`;
  *   (c) an `EXCLUSIVE_PROVE` round waits out a pre-wire throttle cooldown inside its own deadline instead of dying
  *       with `transport_error`, while a hard circuit-open still fails the round fast.
@@ -87,14 +87,14 @@ test('(a) a concurrent explore 429 burst paces the origin once; proof traffic st
   assert.equal(broker.isCircuitOpen(ORIGIN), false)
   assert.equal((await send('/ok-proof')).status, 200, 'a following proof hop is admitted')
 
-  // Clean twin: throttling that persists after pacing (a request dispatched AFTER the pace step) still trips.
-  await assert.rejects(send('/e'), (err: unknown) => err instanceof BrokerCircuitOpen)
+  // Throttling that persists after pacing (a request dispatched AFTER the pace step) arms an origin cooldown.
+  assert.equal((await send('/e')).status, 429)
   assert.equal(
     broker.isCircuitOpen(ORIGIN),
-    true,
-    'sustained post-pacing 429s still open the circuit',
+    false,
+    'sustained post-pacing 429s pace, never open the circuit',
   )
-  await assert.rejects(send('/ok-later'), (err: unknown) => err instanceof BrokerCircuitOpen)
+  assert.ok((broker.getCircuitState(ORIGIN).retryAfterUntil ?? 0) > Date.now())
 })
 
 function seamState(v9Transport: () => Promise<never>): SeamBridgeState {

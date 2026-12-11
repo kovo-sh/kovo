@@ -18,10 +18,19 @@ export class ProveHttpTransportError extends Error {
   }
 }
 
+/**
+ * Structural reason code of a send failure: the error's own string `code` (`BROKER_THROTTLED`, socket codes), else a
+ * structured broker refusal's code (`{ ok: false, error: 'BROKER_CIRCUIT_OPEN' | ... }`: the seam bridge's
+ * `SeamBrokerRefusal`, the shape `readBrokerRefusalCode` reads), and only then the generic `transport_error`, so a
+ * broker refusal never erases to an untyped transport failure.
+ */
 export function transportReasonCodeOf(err: unknown): string {
-  const code =
-    err !== null && typeof err === 'object' ? (err as { code?: unknown }).code : undefined
-  return typeof code === 'string' && code.length > 0 ? code : 'transport_error'
+  if (err === null || typeof err !== 'object') return 'transport_error'
+  const { code, ok, error } = err as { code?: unknown; ok?: unknown; error?: unknown }
+  if (typeof code === 'string' && code.length > 0) return code
+  // Structured refusal shape read inline: verify/ ranks below engine/, so the engine's closed-enum reader is off-layer.
+  if (ok === false && typeof error === 'string' && error.length > 0) return error
+  return 'transport_error'
 }
 
 export interface SettlementTransportRejection {
