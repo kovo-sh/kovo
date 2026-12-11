@@ -165,7 +165,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --stream <name>        Stream name ([A-Za-z0-9._-], max 64). implement writes branch agents/<name>.
   --prompt-file <path>   UTF-8 brief (max ${MAX_PROMPT_BYTES} bytes).
   --model opus|fable     opus -> claude-opus-5-5 (default); fable -> claude-fable-5-2; ${OPENCODE_TIER}: Tier-5 implement fallback;
-                         ${OPUS_CYBER_MODEL}: Tier-1.5 cyber-verified Opus proxy (~/.config/kovo/anthropic-cyber.env on the node).
+                         ${OPUS_CYBER_MODEL}: Tier-1.5 cyber-verified Opus proxy (the node's anthropic-cyber.env custody file).
   --model sol|sol-fast|sol-6|sol-61|astra  Codex backend (scripts/lib/dispatch-codex.mjs; LOCAL machine only, even --pool auto|remote):
                          sol -> gpt-6.2-sol ultrafast (rush Tier 1); sol-fast -> gpt-6.2-sol fast (Tier 2); sol-6 -> gpt-6-sol
                          fast + daybreak (Tier 3); sol-61 -> gpt-6.1-sol; astra -> gpt-6.2-astra; never --mode review (R3-05 Opus).

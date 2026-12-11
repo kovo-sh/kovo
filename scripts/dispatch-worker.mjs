@@ -81,7 +81,7 @@
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync, writeSync } from 'node:fs'
-import { homedir, tmpdir, totalmem } from 'node:os'
+import { tmpdir, totalmem } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { kovoStateDir } from './sync-priorities.mjs'
@@ -90,6 +90,7 @@ import { HEAVY_WORKER_MEM_MAX, HIGH_RAM_HOST_BYTES, HIGH_RAM_WORKER_MEM_MAX, res
 import { checkpointWorktree, WORKTREE_CHECKPOINT_EXCLUDES } from './lib/kovo-dispatch-timeout-rescue.mjs'
 import { checkpointBeforeOomRetry, planOomEscalation, resolveWorkerHeap, startDeadlineCheckpoint } from './lib/dispatch-safeguards.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
+import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import {
   HANDOFF_EXIT_CODE,
   registerWorkerExit,
@@ -145,8 +146,10 @@ const CYBER_ENV_KEYS = Object.freeze(['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY',
 /** Credentials that would outrank ANTHROPIC_API_KEY in the claude CLI: dropped from a cyber child env. */
 const CYBER_SHADOWING_ENV = Object.freeze(['ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'])
 
+export const CYBER_ENV_FILENAME = 'anthropic-cyber.env'
+/** KOVO_CYBER_ENV_FILE, else the file under the canonical state root (never KOVO_STATE_DIR: a credential, not state). */
 export const cyberEnvFile = (env = process.env) =>
-  env.KOVO_CYBER_ENV_FILE?.trim() || join(env.HOME?.trim() || homedir(), '.config', 'kovo', 'anthropic-cyber.env')
+  env.KOVO_CYBER_ENV_FILE?.trim() || join(resolveKovoStateDir({ HOME: env.HOME }), CYBER_ENV_FILENAME)
 
 /** The cyber env file is provisioned (non-empty). Stat only: escalation decisions never read the credentials. */
 export function cyberEnvPresent(env = process.env, stat = statSync) {
@@ -245,7 +248,7 @@ Options:
   --prompt-file <path>                 Read the task prompt from a UTF-8 file.
   --expected-model <id>                Pinned model id (default: ${DEFAULT_EXPECTED_MODEL}).
   --model <${CLAUDE_MODELS.join('|')}>          claude alias (default: opus). ${OPUS_CYBER_MODEL}: Tier-1.5 cyber proxy; reads
-                                       KOVO_CYBER_ENV_FILE (default ~/.config/kovo/anthropic-cyber.env), its
+                                       KOVO_CYBER_ENV_FILE (default: ${CYBER_ENV_FILENAME} in the state root), its
                                        KOVO_CYBER_OPUS_MODEL pins the model; missing file -> ${CYBER_ENV_MISSING_REASON}.
   --mode <implement|review|research>   implement: --permission-mode bypassPermissions;
                                        review: --safe-mode --tools "${REVIEW_TOOLS}"; research: --safe-mode

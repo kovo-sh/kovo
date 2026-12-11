@@ -41,7 +41,8 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs as parseCliArgs } from 'node:util'
 import { findRemoteNode, remoteLayoutDir } from './lib/kovo-paths.mts'
-import { cyberEnvFile } from './dispatch-worker.mjs'
+import { CYBER_ENV_FILENAME, cyberEnvFile } from './dispatch-worker.mjs'
+import { CANONICAL_LAYOUT } from './lib/pool-registry.mts'
 import {
   PoolConfigError,
   REMOTE_PATH_PREFIX,
@@ -308,7 +309,8 @@ export function buildCredsScript({ repoDir, dataDir, mode }) {
   ].join('\n')
 }
 
-const REMOTE_CYBER_DIR = '"$HOME/.config/kovo"'
+// dispatch-worker reads the canonical state root on every node (never a per-node layout override).
+const REMOTE_CYBER_DIR = remotePathExpr(CANONICAL_LAYOUT.state)
 const CYBER_ENV_LINE_RE = /^CYBER_ENV=(?:missing|([0-9a-f]{64}) ([0-7]{3,4}))$/m
 
 /** Coordinator opus-cyber env file for `--with-creds`; null when not provisioned (a no-op, never an error). */
@@ -331,12 +333,12 @@ export function readLocalCyberEnv(env, readFile = p => readFileSync(p)) {
 export function buildCyberEnvScript(mode) {
   if (mode !== 'check' && mode !== 'apply') throw new PoolSyncError('invalid_cyber_env_mode')
   const probe =
-    `f=${REMOTE_CYBER_DIR}/anthropic-cyber.env; if [ -f "$f" ]; then ` +
+    `f=${REMOTE_CYBER_DIR}/${CYBER_ENV_FILENAME}; if [ -f "$f" ]; then ` +
     `printf 'CYBER_ENV=%s %s\\n' "$(sha256sum <"$f" | cut -d' ' -f1)" "$(stat -c %a "$f")"; else echo CYBER_ENV=missing; fi`
   const write = [
     `d=${REMOTE_CYBER_DIR}; mkdir -p -m 700 "$d" || exit 3`,
-    't=$(mktemp "$d/.anthropic-cyber.env.XXXXXX") || exit 3',
-    'if base64 -d >"$t" && chmod 600 "$t"; then mv -f "$t" "$d/anthropic-cyber.env"; else rm -f "$t"; exit 3; fi',
+    `t=$(mktemp "$d/.${CYBER_ENV_FILENAME}.XXXXXX") || exit 3`,
+    `if base64 -d >"$t" && chmod 600 "$t"; then mv -f "$t" "$d/${CYBER_ENV_FILENAME}"; else rm -f "$t"; exit 3; fi`,
   ]
   return ['umask 077', ...(mode === 'apply' ? write : []), probe].join('\n')
 }
