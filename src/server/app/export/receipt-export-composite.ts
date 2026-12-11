@@ -10,12 +10,7 @@ import type {
 } from '../../composite-receipt.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { terminalImpactExchangeIds } from '../../verify/receipt-exchange-ids.ts'
-import {
-  compositeRecordDigest,
-  scrubBodyPreview,
-  scrubHeaders,
-  scrubText,
-} from './receipt-export-common.ts'
+import { compositeRecordDigest, scrubText, scrubTranscriptSlice } from './receipt-export-common.ts'
 import {
   isKnownCompositeVerdict,
   mapCompositeVerdictToRetestVerdict,
@@ -224,27 +219,9 @@ export function buildPortableCompositeReceiptRecord(
     citedExchangeIds.add(receipt.terminalImpact.modeAFailureExchangeId)
 
   const transcriptSlices: PortableTranscriptSlice[] = []
-  if (exchangesById) {
-    for (const exId of citedExchangeIds) {
-      const ex = exchangesById.get(exId)
-      if (!ex) continue
-      transcriptSlices.push({
-        exchangeId: ex.id,
-        origin: ex.origin,
-        finalOrigin: ex.finalOrigin,
-        method: ex.method,
-        pathAndQuery: scrubText(ex.pathAndQuery, secrets, zdr),
-        personaHandle: ex.personaHandle ? scrubText(ex.personaHandle, secrets, zdr) : null,
-        status: ex.status,
-        mediaType: ex.mediaType,
-        reqHeaders: scrubHeaders(ex.reqHeaders, secrets, zdr),
-        respHeaders: scrubHeaders(ex.respHeaders, secrets, zdr),
-        bodyPreview: scrubBodyPreview(ex.bodyPreview, secrets, zdr),
-        bodySha256: ex.bodySha256,
-        durationMs: ex.durationMs,
-        capturedAt: new Date(ex.createdAt).toISOString(),
-      })
-    }
+  for (const exId of exchangesById ? citedExchangeIds : []) {
+    const ex = exchangesById?.get(exId)
+    if (ex) transcriptSlices.push(scrubTranscriptSlice(ex, secrets, zdr))
   }
 
   const resolvedCompositeVerdict = isKnownCompositeVerdict(input.compositeVerdict)

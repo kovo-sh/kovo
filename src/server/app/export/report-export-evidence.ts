@@ -1,8 +1,8 @@
 import { id as evidenceId } from '../../../domain.ts'
 import type { EvidenceSummary } from '../../../domain.ts'
 import { redactExportJson } from '../../core/redact/redact-export.ts'
-import { redact, redactHeaders } from '../../redact.ts'
 import type { RedactionPolicy } from '../../redact.ts'
+import { scrubTranscriptSlice } from './receipt-export-common.ts'
 import { isReportSource, projectReportEvidence } from '../../report-evidence.ts'
 import type { ReportExportContext } from './report-export-context.ts'
 import { evidenceLabels, linkTo } from './report-export-markdown.ts'
@@ -106,27 +106,14 @@ export function createReportEvidenceRegistry(
     if (!ex || ex.scopeRevision > body.scopeRevision || ex.createdAt > createdAt) return undefined
     const allOrigins = [ex.origin, ex.finalOrigin, ...ex.redirectOrigins]
     if (allOrigins.some(o => !approved.has(o))) return undefined
+    // Shared receipt transcript projection, then structural export redaction under the same policy before hashing.
     const payload = JSON.stringify(
       redactExportJson(
         {
           kind: 'exchange',
-          exchangeId: ex.id,
+          ...scrubTranscriptSlice(ex, secrets, policy.zdr),
           assignmentId: ex.assignmentId,
-          origin: ex.origin,
-          finalOrigin: ex.finalOrigin,
           redirectOrigins: ex.redirectOrigins,
-          method: ex.method,
-          pathAndQuery: redact(ex.pathAndQuery, secrets),
-          personaHandle: ex.personaHandle,
-          status: ex.status,
-          mediaType: ex.mediaType,
-          reqHeaders: redactHeaders(ex.reqHeaders, secrets),
-          respHeaders: redactHeaders(ex.respHeaders, secrets),
-          bodySha256: ex.bodySha256,
-          // kovo-cap: render:redacted-body-preview-in-report-appendix
-          bodyPreview: redact(ex.bodyPreview.slice(0, 2048), secrets),
-          durationMs: ex.durationMs,
-          capturedAt: new Date(ex.createdAt).toISOString(),
         },
         policy,
         null,

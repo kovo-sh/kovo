@@ -10,7 +10,7 @@ import type { NamedSecret } from '../../redact.ts'
 import { latestRunCoverageSummary } from '../../storage/repos/run-coverage-reads.ts'
 import type { ReplayProofReceiptRow, brokerExchanges } from '../../storage/schema.ts'
 import type { StoreDb } from '../../storage/store-session.ts'
-import { scrubBodyPreview, scrubHeaders, scrubText } from './receipt-export-common.ts'
+import { scrubText, scrubTranscriptSlice } from './receipt-export-common.ts'
 import type {
   PortableReceiptRecord,
   PortableReproducerStep,
@@ -126,33 +126,15 @@ export function buildFindingTranscript(
   for (const exId of new Set(rawExchangeIds)) {
     const ex = exchangesById.get(exId)
     if (!ex) continue
-    const safePath = scrubText(ex.pathAndQuery, secrets, zdr)
-    const safeReqHeaders = scrubHeaders(ex.reqHeaders, secrets, zdr)
-    const safeRespHeaders = scrubHeaders(ex.respHeaders, secrets, zdr)
-    const safePreview = scrubBodyPreview(ex.bodyPreview, secrets, zdr)
-    transcriptSlices.push({
-      exchangeId: ex.id,
-      origin: ex.origin,
-      finalOrigin: ex.finalOrigin,
-      method: ex.method,
-      pathAndQuery: safePath,
-      personaHandle: ex.personaHandle,
-      status: ex.status,
-      mediaType: ex.mediaType,
-      reqHeaders: safeReqHeaders,
-      respHeaders: safeRespHeaders,
-      bodyPreview: safePreview,
-      bodySha256: ex.bodySha256,
-      durationMs: ex.durationMs,
-      capturedAt: new Date(ex.createdAt).toISOString(),
-    })
+    const slice = scrubTranscriptSlice(ex, secrets, zdr)
+    transcriptSlices.push(slice)
     reproSteps.push({
-      method: ex.method,
-      origin: ex.origin,
-      pathAndQuery: safePath,
-      personaHandle: ex.personaHandle,
-      headers: safeReqHeaders,
-      observedStatus: ex.status,
+      method: slice.method,
+      origin: slice.origin,
+      pathAndQuery: slice.pathAndQuery,
+      personaHandle: slice.personaHandle,
+      headers: slice.reqHeaders,
+      observedStatus: slice.status,
     })
   }
   return { transcriptSlices, reproSteps }

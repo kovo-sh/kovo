@@ -2,43 +2,58 @@
  * Portable ProofReceipt export — shared hashing, redaction, and record-digest primitives.
  */
 import { createHash } from 'node:crypto'
-import { redact, redactHeaders, redactPii } from '../../redact.ts'
+import { redactExportText, redactHeaders } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { canonicalJson } from '../../core/scope/policy.ts'
+import type { brokerExchanges } from '../../storage/schema.ts'
 import type {
   PortableCompositeReceiptRecord,
   PortableReceiptRecord,
+  PortableTranscriptSlice,
 } from './receipt-export-types.ts'
 
 export function sha256Hex(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
+/** Export-grade scrub: secrets + credential heuristics + signed-URL query params (ZDR adds PII), never truncated. */
 export function scrubText(value: string, secrets: readonly NamedSecret[], zdr: boolean): string {
-  return zdr ? redactPii(value, { secrets }) : redact(value, secrets)
+  return redactExportText(value, { zdr, secrets })
 }
 
-/** Redacted transcript body preview (first 2048 chars of the broker-recorded preview). */
-export function scrubBodyPreview(
-  bodyPreview: string,
-  secrets: readonly NamedSecret[],
-  zdr: boolean,
-): string {
-  return scrubText(bodyPreview.slice(0, 2048), secrets, zdr)
-}
-
-export function scrubHeaders(
+function scrubHeaders(
   headers: Record<string, string>,
   secrets: readonly NamedSecret[],
   zdr: boolean,
 ): Record<string, string> {
-  const base = redactHeaders(headers, secrets)
-  if (!zdr) return base
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(base)) {
-    out[k] = redactPii(v, { secrets })
-  }
+  const out = redactHeaders(headers, secrets)
+  for (const key of Object.keys(out)) out[key] = scrubText(out[key]!, secrets, zdr)
   return out
+}
+
+/** The one redacted projection of a broker-recorded exchange every export surface (receipts, report appendix) ships. */
+export function scrubTranscriptSlice(
+  ex: typeof brokerExchanges.$inferSelect,
+  secrets: readonly NamedSecret[],
+  zdr: boolean,
+): PortableTranscriptSlice {
+  return {
+    exchangeId: ex.id,
+    origin: ex.origin,
+    finalOrigin: ex.finalOrigin,
+    method: ex.method,
+    pathAndQuery: scrubText(ex.pathAndQuery, secrets, zdr),
+    personaHandle: ex.personaHandle ? scrubText(ex.personaHandle, secrets, zdr) : null,
+    status: ex.status,
+    mediaType: ex.mediaType,
+    reqHeaders: scrubHeaders(ex.reqHeaders, secrets, zdr),
+    respHeaders: scrubHeaders(ex.respHeaders, secrets, zdr),
+    // kovo-cap: render:redacted-body-preview-in-transcript-slice
+    bodyPreview: scrubText(ex.bodyPreview.slice(0, 2048), secrets, zdr),
+    bodySha256: ex.bodySha256,
+    durationMs: ex.durationMs,
+    capturedAt: new Date(ex.createdAt).toISOString(),
+  }
 }
 
 export function recordDigest(record: Omit<PortableReceiptRecord, 'recordSha256'>): string {
