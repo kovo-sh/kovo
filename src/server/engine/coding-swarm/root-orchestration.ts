@@ -11,15 +11,19 @@
  *     realized USD per agent-second (`resolveBurnBoundMaxSubWorkers`), so an expensive model funds fewer, deeper lanes.
  *   - `wait_for_workers` / `message_worker`: the Coordinator's wire names; a message is a targeted board note the
  *     recipient reads through `SwarmBoard.readScopedDeltaFor` (O(N) delivery, never a full-board fan-out).
- *   - `finish_scan({ disposition, summary })`: the FIRST call gets ONE non-blocking raw-fact reflection (never a
- *     loop or a cage) whenever budget and time remain, whatever `proves_run` / `confirmed` say (C49 Move 6B: zero
- *     class or budget-share thresholds); any later call with an explicit `TerminalDisposition` is accepted at once.
- *     The reflection inlines raw facts: the `kovo-board lead` hand-offs no worker was spawned on since they were
- *     posted (`board_leads_unclaimed`, board order) ahead of the first `ROOT_REFLECTION_TIER0_LEADS` open tier-0
- *     obligations (the ledger's frontier order) and states that the next explicit-disposition call is accepted, with no nudge
- *     either way (C49 Move 6A). G2: a later call still gets ONE fresh non-terminal `[host facts]` delta whenever the
- *     host state moved since the previous reflection (board head or `active_children`) AND sub-workers are in flight
- *     or new lead hand-offs / worker reports landed; an unchanged snapshot is accepted at once (never a repeat loop).
+ *   - `finish_scan({ disposition, summary })`: once the budget or the window is spent it is accepted at once (the
+ *     host drains any sub-worker). While runway remains it is never applied with sub-workers running or settled
+ *     reports `wait_for_workers` has not delivered (`uncollected_reports`): one raw `[host facts]` line instead. The
+ *     FIRST call then gets ONE non-blocking raw-fact reflection whatever `proves_run` / `confirmed` say (C49 Move 6B:
+ *     zero class or budget-share thresholds), inlining the `kovo-board lead` hand-offs no worker was spawned on since
+ *     they were posted (`board_leads_unclaimed`, board order) ahead of the first `ROOT_REFLECTION_TIER0_LEADS` open
+ *     tier-0 obligations (the ledger's frontier order), with no nudge either way (C49 Move 6A). G2: a later call gets
+ *     ONE fresh non-terminal `[host facts]` delta when new lead hand-offs / worker reports landed since the previous
+ *     reflection. ENGINE-STRESS-AUDIT: on a bounded runway with tier-0 obligations open, the call right after a
+ *     reflection with ZERO work in between (no prove, no spawn, no worker report, no tier-0 obligation closed) is not
+ *     applied: a reflection attempts no obligation, so ONE hold per reflection restates the exact runway, the open
+ *     tier-0 leads and the zero work counts; the call after that hold is accepted (raw facts, never a loop, a turn
+ *     cap or a budget-share cap). Any landed work, `tier0_open=0` or a spent runway lets the call through at once.
  *     `disposition=verified` with `confirmed=0` and unresolved transport-error proves is refused toward `inconclusive`
  *     (a label honesty fact: `inconclusive` is always accepted, so this never holds the scan open).
  *   - `hostFacts()`: the raw per-turn footer facts (remaining runway `left=$<usd> (<pct>%) / <sec>s` read off the
@@ -110,6 +114,8 @@ export interface RootOrchestrationHost {
   isRunning(workerId: string): boolean
   /** Running + queued sub-workers. */
   activeChildren(): number
+  /** Settled sub-worker reports `waitForWorkers` has not delivered to the Root yet. */
+  uncollectedReports(): number
   /** Next worker report / board event or a bounded host heartbeat, rendered as raw JSON facts. */
   waitForWorkers(waitSec: number | undefined): Promise<string>
   /** Kernel prove calls the run has made so far (any worker, any verdict). */
@@ -298,11 +304,24 @@ const isWorkerMode = (v: unknown): v is RootWorkerMode => ROOT_WORKER_MODES.some
 const isDisposition = (v: unknown): v is TerminalDisposition =>
   ROOT_TERMINAL_DISPOSITIONS.some(d => d === v)
 
-/** Board head + in-flight sub-workers a reflection showed the Root. */
+/** Board head + dispatch / prove / frontier counts a reflection showed the Root. */
 interface ReflectionSnapshot {
   readonly cursor: number
-  readonly active: number
+  readonly proves: number
+  readonly spawned: number
+  readonly tier0Open: number
 }
+
+/** Work that landed between two reflections (all zero = a no-op repeat `finish_scan`). */
+interface WorkSince {
+  readonly proves: number
+  readonly spawns: number
+  readonly reports: number
+  readonly tier0Closed: number
+}
+
+const noWork = (w: WorkSince): boolean =>
+  w.proves === 0 && w.spawns === 0 && w.reports === 0 && w.tier0Closed === 0
 
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
 export class RootOrchestrator {
@@ -312,6 +331,8 @@ export class RootOrchestrator {
   private spawned = 0
   /** Host snapshot the previous reflection showed (`null`: none yet); a delta needs a moved snapshot. */
   private reflected: ReflectionSnapshot | null = null
+  /** The one no-work hold for the current reflection was shown (the next zero-work call is accepted). */
+  private noWorkHeld = false
   private finished: TerminalDisposition | null = null
 
   constructor(o: RootOrchestratorOptions) {
@@ -483,8 +504,8 @@ export class RootOrchestrator {
       )
     const refusal = this.verifiedRefusal(args.disposition)
     if (refusal !== null) return output(refusal)
-    const reflection = this.reflection()
-    if (reflection !== null) return output(reflection)
+    const held = this.heldFinish()
+    if (held !== null) return output(held)
     this.finished = args.disposition
     this.o.host.counter(`root.finish.${args.disposition}`)
     return { kind: 'finished', disposition: args.disposition, summary }
@@ -558,60 +579,143 @@ export class RootOrchestrator {
     return splitTotal(host.confirmed()) === 0 ? 'no_confirmed' : 'confirmed'
   }
 
-  /**
-   * The first `finish_scan` while budget and time remain gets ONE raw-fact reflection (no class or budget-share
-   * threshold); a later one gets a fresh `delta` only when the host snapshot moved since; `null` = accept.
-   */
-  private reflection(): string | null {
-    const { o } = this
-    const spend = o.host.spendUsd()
+  /** Why a `finish_scan` is not applied yet (`null` = accept): a spent runway always accepts. */
+  private heldFinish(): string | null {
+    const spend = this.o.host.spendUsd()
     const secondsLeft = this.secondsLeft()
     if (!this.budgetLeft(spend) || secondsLeft === 0) return null
+    return this.childrenInFlight() ?? this.reflection(spend, secondsLeft)
+  }
+
+  /** Sub-workers still running or settled reports not yet delivered: their results never reached the Root. */
+  private childrenInFlight(): string | null {
+    const { host } = this.o
+    const uncollected = host.uncollectedReports()
+    if (host.activeChildren() === 0 && uncollected === 0) return null
+    host.counter('root.finish.refused_children_in_flight')
+    return (
+      `[host facts] finish_scan not applied: sub-worker results not delivered yet ` +
+      `(uncollected_reports=${uncollected}; ${WAIT_FOR_WORKERS_PI_TOOL.name} delivers them): ${this.hostFacts()}`
+    )
+  }
+
+  /**
+   * The first `finish_scan` while budget and time remain gets ONE raw-fact reflection (no class or budget-share
+   * threshold); a later one is weighed against the work landed since (`delta`); `null` = accept.
+   */
+  private reflection(spend: number, secondsLeft: number | null): string | null {
+    const { o } = this
     const { cursor, events } = o.board.readDeltaSince(0)
-    const now: ReflectionSnapshot = { cursor, active: o.host.activeChildren() }
-    if (this.reflected !== null) return this.delta(this.reflected, now, events)
+    const frontier = o.host.openFrontier()
+    const now: ReflectionSnapshot = {
+      cursor,
+      proves: splitTotal(o.host.provesRun()),
+      spawned: this.spawned,
+      tier0Open: frontier.tier0Open.length,
+    }
+    if (this.reflected !== null) return this.delta(this.reflected, now, events, frontier)
     this.reflected = now
+    this.noWorkHeld = false
     o.host.counter('root.finish.reflection')
     o.host.counter(`root.finish.reflection.${this.reflectionLabel()}`)
-    const facts = [
-      `spend=$${spend.toFixed(2)}/$${o.cfg.budgetUsd.toFixed(2)}`,
-      `seconds_to_deadline=${secondsLeft ?? 'none'}`,
-      this.hostFacts(),
-    ]
-    const frontier = o.host.openFrontier()
     const boardLeads = unclaimedBoardLeads(events)
     return [
-      `[host facts] finish_scan not applied yet (one reflection per run): ${facts.join(' ')}`,
+      `[host facts] finish_scan not applied yet (one reflection per run): ${this.runwayFacts(spend, secondsLeft)}`,
       ...(boardLeads.length === 0 ? [] : [this.boardLeadsLine(boardLeads)]),
       this.leadsLine('tier0_open', frontier.tier0Open, ROOT_REFLECTION_TIER0_LEADS),
-      '[host facts] the next finish_scan call with an explicit disposition is accepted.',
+      this.nextFinishLine(
+        now,
+        'the next finish_scan call with an explicit disposition is accepted.',
+      ),
     ].join('\n')
   }
 
   /**
-   * Non-terminal `[host facts]` delta since the previous reflection: only when the snapshot moved (board head or
-   * `active_children`) AND sub-workers are in flight or new leads / worker reports landed, so an unchanged state is
-   * accepted at once. Worker reports are board events past the previous cursor the Root did not post itself.
+   * A later `finish_scan`: the first no-op repeat (zero work since the previous reflection) with tier-0 obligations
+   * open on a bounded runway is held once; otherwise a non-terminal `[host facts]` delta only when new lead hand-offs
+   * or worker reports (board events past the previous cursor the Root did not post itself) landed, else accepted.
    */
   private delta(
     previous: ReflectionSnapshot,
     now: ReflectionSnapshot,
     events: readonly SwarmBoardEvent[],
+    frontier: RootOpenFrontier,
   ): string | null {
     const { o } = this
-    if (now.cursor === previous.cursor && now.active === previous.active) return null
     const newLeads = unclaimedBoardLeads(events).filter(l => l.seq > previous.cursor)
     const reports = events.filter(e => e.seq > previous.cursor && e.workerId !== o.rootId).length
-    if (now.active === 0 && newLeads.length === 0 && reports === 0) return null
+    const work: WorkSince = {
+      proves: now.proves - previous.proves,
+      spawns: now.spawned - previous.spawned,
+      reports,
+      tier0Closed: Math.max(0, previous.tier0Open - now.tier0Open),
+    }
+    if (now.tier0Open > 0 && this.runwayBounded() && noWork(work)) {
+      if (!this.noWorkHeld) return this.noWorkRefusal(now, work, frontier)
+      o.host.counter('root.finish.accepted_after_no_work_hold')
+    }
+    if (newLeads.length === 0 && reports === 0) return null
     this.reflected = now
+    this.noWorkHeld = false
     o.host.counter('root.finish.reflection_delta')
     const since = reports === 0 ? '' : ` (board #${previous.cursor + 1}..#${now.cursor})`
     return [
       `[host facts] finish_scan not applied yet (delta since the previous reflection): ${this.hostFacts()} ` +
         `worker_reports_since=${reports}${since}`,
       ...(newLeads.length === 0 ? [] : [this.boardLeadsLine(newLeads)]),
-      '[host facts] the next finish_scan call with an explicit disposition is accepted unless these facts move.',
+      this.nextFinishLine(
+        now,
+        'the next finish_scan call with an explicit disposition is accepted unless these facts move.',
+      ),
     ].join('\n')
+  }
+
+  /** The one hold of a zero-work repeat `finish_scan` after a reflection: the exact runway and open tier-0 leads. */
+  private noWorkRefusal(
+    now: ReflectionSnapshot,
+    work: WorkSince,
+    frontier: RootOpenFrontier,
+  ): string {
+    const { host } = this.o
+    this.noWorkHeld = true
+    host.counter('root.finish.refused_no_work')
+    const counts =
+      `proves_since=${work.proves} spawns_since=${work.spawns} worker_reports_since=${work.reports} ` +
+      `tier0_closed_since=${work.tier0Closed}`
+    return [
+      `[host facts] finish_scan not applied: no dispatch or prove work since the previous reflection (${counts}): ` +
+        `elapsed_sec=${host.elapsedSec()} ${this.runwayFacts(host.spendUsd(), this.secondsLeft())}`,
+      this.leadsLine('tier0_open', frontier.tier0Open, ROOT_REFLECTION_TIER0_LEADS),
+      `[host facts] a reflection attempts no obligation: tier0_open=${now.tier0Open} stays open until a prove ` +
+        `attempts each one (directly or through a ${SPAWN_WORKER_PI_TOOL.name} verify worker).`,
+      '[host facts] the next finish_scan call with an explicit disposition is accepted.',
+    ].join('\n')
+  }
+
+  /** The reflection's last line: when the next `finish_scan` is applied, given the open tier-0 frontier. */
+  private nextFinishLine(now: ReflectionSnapshot, accepted: string): string {
+    if (now.tier0Open === 0 || !this.runwayBounded()) return `[host facts] ${accepted}`
+    return (
+      `[host facts] tier0_open=${now.tier0Open}: the next finish_scan call is accepted once a prove, a ` +
+      `${SPAWN_WORKER_PI_TOOL.name} or a worker report lands after this reflection; with none, it is held once ` +
+      'with these facts, then accepted.'
+    )
+  }
+
+  /** `spend=$<usd>/$<budget> seconds_to_deadline=<n|none> <host facts>`. */
+  private runwayFacts(spend: number, secondsLeft: number | null): string {
+    const { o } = this
+    return [
+      `spend=$${spend.toFixed(2)}/$${o.cfg.budgetUsd.toFixed(2)}`,
+      `seconds_to_deadline=${secondsLeft ?? 'none'}`,
+      this.hostFacts(),
+    ].join(' ')
+  }
+
+  /** The budget or the window bounds the run (an unbounded run without a deadline is never held for no work). */
+  private runwayBounded(): boolean {
+    const budget = this.o.cfg.budgetUsd
+    return (budget > 0 && Number.isFinite(budget)) || this.o.cfg.deadlineMs !== undefined
   }
 
   /** `[host facts] board_leads_unclaimed=<n>: <lead>; <lead> (+N more)` (worker hand-offs, ahead of the frontier). */

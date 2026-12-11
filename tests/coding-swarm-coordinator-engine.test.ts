@@ -10,7 +10,7 @@
  *   (c) an injected upstream 502 retires ONE child (`coding_swarm.llm.failure.isolated`) while a sibling confirms;
  *   (d) the passive run-facts ledger emits the verified host summary; per-role cost attribution;
  *   (e) F3 advisory-stage degradation + the Root opening's wire-index / repo topology facts;
- *   (f) the one `finish_scan` reflection while a child is active, then the accepted finish (child awaited);
+ *   (f) `finish_scan` is held while a child is active or its report uncollected, then reflects once and is accepted;
  * plus `--no-llm` and registry / alias registration (the arena registry in-process, the real `recall-canary.mjs`).
  */
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
@@ -522,18 +522,25 @@ describe('coding-swarm-coordinator engine', () => {
     assert.equal(routed.counters.get('coding_swarm.opening.repo_topology_bytes'), 0)
   })
 
-  it('(f) finish_scan gets one raw-fact reflection while a child is active, then is accepted', async () => {
+  it('(f) finish_scan is held while a child is active, then reflects once and is accepted', async () => {
     const hold = deferred()
     const { port } = scriptedLlm(async (id, turn, req) => {
       if (isRoot(id)) {
         if (turn === 0) return reply('spawn', [spawn('verify', 'src/items', 'reads')])
         if (turn === 1) return reply('finish?', [finish('early')])
-        assert.match(lastTool(req), /finish_scan not applied yet/)
-        assert.match(
-          lastTool(req),
-          /active_children=1 idle_worker_slots=0 max_children=1 proves_run=0/,
-        )
-        hold.resolve()
+        if (turn === 2) {
+          assert.match(
+            lastTool(req),
+            /finish_scan not applied: sub-worker results not delivered yet/,
+          )
+          assert.match(
+            lastTool(req),
+            /active_children=1 idle_worker_slots=0 max_children=1 proves_run=0/,
+          )
+          hold.resolve()
+        }
+        if (/sub-worker results not delivered yet/.test(lastTool(req)))
+          return reply('collect', [['wait_for_workers', { waitSec: 5 }]])
         return reply('finish', [finish('done')])
       }
       if (turn === 0) {
@@ -544,6 +551,7 @@ describe('coding-swarm-coordinator engine', () => {
     })
     const { rt, counters } = runtime(port)
     await runEngine(rt, 2)
+    assert.ok((counters.get('coding_swarm.root.finish.refused_children_in_flight') ?? 0) >= 1)
     assert.equal(counters.get('coding_swarm.root.finish.reflection'), 1)
     assert.equal(counters.get('coding_swarm.root.finish.reflection.no_proves'), 1)
     assert.equal(counters.get('coding_swarm.root.finish.inconclusive'), 1)

@@ -16,7 +16,8 @@
  *     `confirmed=<n> (authz=<n> non_authz=<n>) tier0_open=<n> source_modules=<inspected>/<total>` from the host
  *     coverage ledger (append-only);
  *   - C49 Move 6B (supersedes `SAAS-EARLY-STOP-REFLECTION (a)`): the first `finish_scan` gets ONE raw-fact
- *     reflection whenever budget and time remain (no class / share threshold); a 2nd call is always honored.
+ *     reflection whenever budget and time remain (no class / share threshold); a 2nd call is honored once work
+ *     (a prove) landed after it or no tier-0 obligation is open, else held once and honored on the 3rd call.
  */
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
@@ -287,8 +288,17 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
         case 3:
           releaseW2()
           return reply('', [['wait_for_workers', { waitSec: 0.05 }]])
-        default:
+        default: {
+          // finish_scan is held while sub-worker results are undelivered: collect them first.
+          const lastTurn = req.messages.slice(
+            req.messages.findLastIndex(m => m.role === 'assistant'),
+          )
+          if (
+            lastTurn.some(m => (m.content ?? '').includes('sub-worker results not delivered yet'))
+          )
+            return reply('', [['wait_for_workers', { waitSec: 0.05 }]])
           return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
+        }
       }
     })
     const { rt, counters, exploreScripts } = runtime(port)
@@ -384,12 +394,14 @@ function orchestrator(f: {
 }) {
   const NOW = 1_000_000
   const counters: string[] = []
+  let landed = 0
   const host: RootOrchestrationHost = {
     launch: () => assert.fail('no launch expected'),
     isRunning: () => false,
     activeChildren: () => 0,
+    uncollectedReports: () => 0,
     waitForWorkers: async () => '{}',
-    provesRun: () => ({ authz: f.provesRun ?? 2, nonAuthz: 0 }),
+    provesRun: () => ({ authz: (f.provesRun ?? 2) + landed, nonAuthz: 0 }),
     confirmed: () => ({ authz: f.confirmed ?? 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     openFrontier: () => ({
@@ -425,12 +437,14 @@ function orchestrator(f: {
         arguments: JSON.stringify({ disposition: 'inconclusive', summary: 's' }),
       },
     })
-  return { root, counters, finish }
+  /** One kernel prove lands (work between two `finish_scan` calls). */
+  const prove = (): void => void (landed += 1)
+  return { root, counters, finish, prove }
 }
 
 describe('C49 6B: one universal reflection on the first finish_scan', () => {
   it('reflects once on confirmed=0 with budget and window left, then accepts', async () => {
-    const { root, counters, finish } = orchestrator({})
+    const { root, counters, finish, prove } = orchestrator({})
     assert.equal(
       root.hostFacts(),
       'left=$1.50 (75%) / 500s active_children=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
@@ -444,12 +458,14 @@ describe('C49 6B: one universal reflection on the first finish_scan', () => {
         'seconds_to_deadline=500 left=$1.50 (75%) / 500s active_children=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
         'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4\n' +
         '[host facts] tier0_open: GET /api/t0 oracle=idor; GET /api/t1 oracle=idor; GET /api/t2 oracle=idor\n' +
-        '[host facts] the next finish_scan call with an explicit disposition is accepted.',
+        '[host facts] tier0_open=3: the next finish_scan call is accepted once a prove, a spawn_worker or a ' +
+        'worker report lands after this reflection; with none, it is held once with these facts, then accepted.',
     )
     assert.deepEqual(
       counters.filter(c => c.startsWith('root.finish.reflection')),
       ['root.finish.reflection', 'root.finish.reflection.no_confirmed'],
     )
+    prove()
     const second = await finish()
     assert.deepEqual(second, { kind: 'finished', disposition: 'inconclusive', summary: 's' })
     assert.equal(root.disposition, 'inconclusive')
@@ -463,8 +479,9 @@ describe('C49 6B: one universal reflection on the first finish_scan', () => {
       'half the window elapsed': { elapsedSec: 500, secondsLeft: 500 },
     }
     for (const [label, facts] of Object.entries(cases)) {
-      const { finish } = orchestrator(facts)
+      const { finish, prove } = orchestrator(facts)
       assert.equal((await finish()).kind, 'output', label)
+      prove()
       assert.equal((await finish()).kind, 'finished', label)
     }
   })

@@ -218,6 +218,11 @@ export class SwarmWorkerPool {
     return this.running.size
   }
 
+  /** Settled sub-worker reports the next `wait()` delivers (the Root's `uncollected_reports`). */
+  get uncollected(): number {
+    return this.unreported.length
+  }
+
   isRunning(workerId: string): boolean {
     const w = this.workers.get(workerId)
     return w !== undefined && this.running.has(w)

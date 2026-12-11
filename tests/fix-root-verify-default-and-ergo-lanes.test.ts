@@ -51,6 +51,7 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     launch: spec => void launched.push(spec),
     isRunning: id => launched.some(s => s.workerId === id),
     activeChildren: () => launched.length,
+    uncollectedReports: () => 0,
     waitForWorkers: async () => '{}',
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),

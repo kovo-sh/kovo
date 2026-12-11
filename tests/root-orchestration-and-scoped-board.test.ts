@@ -35,6 +35,7 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     launch: spec => void launched.push(spec),
     isRunning: id => launched.some(s => s.workerId === id),
     activeChildren: () => launched.length,
+    uncollectedReports: () => 0,
     waitForWorkers: async waitSec =>
       JSON.stringify({ wokeOn: 'heartbeat', waitSec: waitSec ?? null }),
     provesRun: () => ({ authz: provesRun, nonAuthz: 0 }),

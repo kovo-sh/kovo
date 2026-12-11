@@ -1,9 +1,9 @@
 /**
  * Root finish_scan gate (G2-LALABASE-FIXES) (< 5s): delta reflection + transport-error disposition honesty, zero turn/budget minimums.
  *
- *   (a) after the one reflection, a later `finish_scan` gets a fresh non-terminal `[host facts]` delta when sub-workers
- *       are in flight or new lead hand-offs / worker reports landed since the previous reflection; an unchanged
- *       snapshot is accepted at once (never a repeat loop);
+ *   (a) `finish_scan` is never applied while a sub-worker runs or its settled report is uncollected; after the one
+ *       reflection, a later call gets a fresh non-terminal `[host facts]` delta when new lead hand-offs / worker
+ *       reports landed since the previous reflection; an unchanged snapshot is accepted at once (tier-0 closed);
  *   (b) `disposition=verified` with `confirmed=0` and unresolved transport-error proves is refused (`inconclusive`
  *       is accepted); `ProveTransportErrorLedger` resolves a key on any later non-transport verdict;
  *   (c) a clean finish (no children, no unseen leads, no transport errors) is accepted on the second call at turn 0
@@ -27,12 +27,13 @@ const NOW = 1_000_000
 
 interface State {
   active: number
+  uncollected: number
   confirmed: number
   transportErrors: number
 }
 
 function harness(init: Partial<State> = {}) {
-  const state: State = { active: 0, confirmed: 0, transportErrors: 0, ...init }
+  const state: State = { active: 0, uncollected: 0, confirmed: 0, transportErrors: 0, ...init }
   const counters: string[] = []
   const board = new SwarmBoard(() => {})
   const host: RootOrchestrationHost = {
@@ -41,6 +42,7 @@ function harness(init: Partial<State> = {}) {
     },
     isRunning: () => state.active > 0,
     activeChildren: () => state.active,
+    uncollectedReports: () => state.uncollected,
     waitForWorkers: async () => '{}',
     provesRun: () => ({ authz: 1, nonAuthz: 0 }),
     confirmed: () => ({ authz: state.confirmed, nonAuthz: 0 }),
@@ -71,22 +73,32 @@ function harness(init: Partial<State> = {}) {
 const textOf = (r: RootToolOutcome): string => (r.kind === 'output' ? r.text : '')
 
 describe('G2 (a): fresh [host facts] delta after the one reflection', () => {
-  it('emits a delta when a sub-worker is in flight, then accepts once the snapshot stops moving', async () => {
+  it('never applies finish_scan while a sub-worker runs or its report is uncollected', async () => {
     const h = harness()
-    assert.match(textOf(await h.finish('inconclusive')), /one reflection per run/)
     assert.match(
       textOf(await h.call('spawn_worker', { area: 'src/api', brief: 'probe' })),
       /^spawned w1/,
     )
-    const delta = await h.finish('inconclusive')
-    assert.equal(delta.kind, 'output')
-    assert.match(
-      textOf(delta),
-      /^\[host facts\] finish_scan not applied yet \(delta since the previous reflection\)/,
-    )
-    assert.match(textOf(delta), /active_children=1 /)
-    assert.ok(h.counters.includes('root.finish.reflection_delta'))
-    // Same snapshot (nothing moved): accepted at once, never a loop while the child still runs.
+    for (let i = 0; i < 2; i += 1) {
+      const held = await h.finish('inconclusive')
+      assert.equal(held.kind, 'output', 'an unchanged in-flight snapshot is still held')
+      const heldText = textOf(held)
+      assert.ok(
+        heldText.startsWith(
+          '[host facts] finish_scan not applied: sub-worker results not delivered yet ' +
+            '(uncollected_reports=0; wait_for_workers delivers them): ',
+        ),
+        heldText,
+      )
+      assert.match(heldText, / active_children=1 /)
+    }
+    h.state.active = 0
+    h.state.uncollected = 1
+    assert.match(textOf(await h.finish('inconclusive')), /\(uncollected_reports=1; /)
+    assert.equal(h.counters.filter(c => c === 'root.finish.refused_children_in_flight').length, 3)
+    assert.equal(h.root.disposition, null)
+    h.state.uncollected = 0
+    assert.match(textOf(await h.finish('inconclusive')), /one reflection per run/)
     const accepted = await h.finish('inconclusive')
     assert.deepEqual(accepted, { kind: 'finished', disposition: 'inconclusive', summary: 'done' })
     assert.equal(h.root.disposition, 'inconclusive')
