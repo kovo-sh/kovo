@@ -52,6 +52,8 @@
  * Exit:  0 all candidates landed (or already in base), 1 anything left behind, 2 usage error.
  */
 import { spawn, spawnSync } from 'node:child_process'
+import { isTrainSpecialPath } from './lib/kovo-dispatch-kernel-review.mjs'
+import { trainKernelReview } from './lib/merge-train-kernel-review.mts'
 import {
   existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, statSync, unlinkSync,
 } from 'node:fs'
@@ -141,14 +143,20 @@ export function buildTip(repo, baseSha, branches, idEnv = identityEnv(repo)) {
   return { tip: head, included, conflicts }
 }
 
-/** R3-05 default (CLI path): fails closed when the checker is missing, as merge-stream.sh and trainKernelReview do. */
+/**
+ * R3-05 kernel review: the ONE entry point for every merge-batch run (merge train, CLI, --fast-lane, repair
+ * merges). Kernel-lane paths of pre-merge..merge (`isTrainSpecialPath`: manifest-unlisted `src/server/kernel/**`
+ * files and the manifest itself) go to `trainKernelReview`, which re-runs the trusted checker from this checkout
+ * (never the candidate's copy) in a fresh child with a widened manifest. Fails closed when the diff is unreadable
+ * or the checker is missing. A direct run used to call the checker with the plain manifest and so passed a new
+ * unlisted kernel file the train blocked; `tests/merge-batch-kernel-lane-unmanifested-file.test.ts` pins parity.
+ */
 export function defaultKernelReview({ worktree, base }, script = join(SCRIPT_DIR, 'check-kernel-review.ts')) {
   if (!existsSync(script)) return { ok: false, note: `kernel review script missing: ${script}` }
-  // Trusted copy from this checkout (never the candidate branch's own copy) over pre-merge..merge.
-  const argv = [script, '--root', worktree, '--base', base]
-  const r = spawnSync(process.execPath, argv, { env: ensureKovoTmpEnv(), encoding: 'utf8', maxBuffer: 16 << 20 })
-  const tail = `${r.stdout || ''}\n${r.stderr || ''}`.trim().split('\n').filter(Boolean).slice(-1)[0] || ''
-  return { ok: r.status === 0, note: r.status === 0 ? '' : `kernel review rc=${r.status}: ${tail.slice(0, 160)}` }
+  const diff = spawnSync('git', ['-C', worktree, 'diff', '--name-only', '--no-renames', '-z', `${base}..HEAD`], { encoding: 'utf8', maxBuffer: 16 << 20 })
+  if (diff.status !== 0) return { ok: false, note: 'could not read the candidate diff for R3-05' }
+  const special = (diff.stdout || '').split('\0').filter(Boolean).filter(isTrainSpecialPath)
+  return trainKernelReview({ worktree, baseRef: base, special, script })
 }
 
 function runLogged(cmd, args, { cwd, env, logPath }) {
