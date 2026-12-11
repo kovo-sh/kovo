@@ -334,7 +334,7 @@ test('kovo.ws record: host-minted exchange id (target header ignored) and per-fr
     script: `await kovo.ws('alice', { url: '/ws', role: 'probe', subscribeMessage: { op: 'sub' } })`,
   })
   assert.equal(out.confirmed, false)
-  assert.deepEqual(rejections[0]?.exchangeIds, ['vs5b:r1:ws1'])
+  assert.deepEqual(rejections[0]?.exchangeIds, ['vs5b:r1:1:ws1'])
   // Each received frame parses on its own (no newline-joined document): a multi-frame conversation projects to
   // `{ frames: [...] }`, so both frames' leaves are visible under `frames.N`.
   const trace = out.trace?.[0] ?? ''

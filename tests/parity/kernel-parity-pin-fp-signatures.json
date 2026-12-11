@@ -698,6 +698,7 @@
     "v10-tenancy-canary-utf8-zero-width-split-reflection-fp"
   ],
   "tenancy_canary/intervening_mutation": [
+    "bh45-fp-tenancy-sibling-ws-conversation-in-window",
     "c47-fp-tenancy-cross-worker-delete-cascade"
   ],
   "tenancy_canary/intervening_share_or_grant": [

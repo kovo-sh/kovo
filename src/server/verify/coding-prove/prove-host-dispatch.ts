@@ -195,7 +195,7 @@ export async function dispatchExchange(
   const resHeaders: Readonly<Record<string, string>> = res.headers ?? {}
   const resBody = typeof res.body === 'string' ? res.body : ''
   const seq = ++state.seq
-  const exchangeId = resHeaders[EXCHANGE_ID_HEADER] ?? `${core.runId}:r${state.round}:x${seq}`
+  const exchangeId = resHeaders[EXCHANGE_ID_HEADER] ?? hostMintedExchangeId(core, state, `x${seq}`)
   const pInfo = personaInfoOf(core, persona)
   const credFp = credentialFingerprintOf(core, persona)
 
@@ -445,6 +445,15 @@ export async function runProveWebsocket(
 }
 
 /**
+ * A host-minted round exchange id. One prove host and one run fact log serve every proof call of a run, and every
+ * round restarts its `seq` at 0, so the id is scoped by the round's run-unique session (`r1:7`, `explore:3`), never by
+ * the round number alone: two proof calls at the same round never mint the same fact-log id.
+ */
+function hostMintedExchangeId(core: ProveHostCore, state: RoundState, local: string): string {
+  return `${core.runId}:${state.session}:${local}`
+}
+
+/**
  * Record a `kovo.ws` conversation as a round exchange (`method: 'WS'`, upgrade status, frames, role tag) carrying the
  * handles its outbound pieces substituted; a canary it carried is owner-attributed exactly like a `kovo.http` write.
  * Bodies are the joined frame texts; `requestJson` / `responseJson` carry the frame boundaries (`encodeWsFramesJson`).
@@ -465,7 +474,7 @@ function recordWebsocketExchange(
   const seq = ++state.seq
   const pInfo = personaInfoOf(core, persona)
   const url = new URL(req.pathAndQuery, req.origin)
-  const exchangeId = `${core.runId}:r${state.round}:ws${seq}`
+  const exchangeId = hostMintedExchangeId(core, state, `ws${seq}`)
   const status = res.upgradeStatus ?? 0
   // A 101 upgrade is the accepted conversation; a refused upgrade keeps its status (never owner-attributed).
   attributeCanaryMints(state.canaries, usedHandles, {
