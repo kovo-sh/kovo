@@ -1,33 +1,19 @@
 /**
  * C27-E14 generic multi-tenant persona & custody-sentinel provisioner for local-lab targets.
  *
- *   1. `planLabPersonas` mints a target-agnostic plan (tenant x role grid, one 128-bit canary per persona) that the
- *      target's own seed hook receives as `KOVO_LAB_PERSONA_PLAN` JSON (`seedCommandWithPersonaPlan`).
- *   2. After seeding, `provisionLabPersonasAndCustody` joins the seeded personas with the plan and the per-run FS
- *      custody sentinels, records counts-only provenance metadata for the run, and emits
+ *   1. After seeding, `provisionLabPersonasAndCustody` joins the seeded personas with the per-run FS custody
+ *      sentinels, records counts-only provenance metadata for the run, and emits
  *      `lab.oss_onboard.personas_and_custody_seeded`.
- *   3. `SessionStaticSurface` reads that metadata (`readLabProvisioning`) on lab runs.
+ *   2. `SessionStaticSurface` reads that metadata (`readLabProvisioning`) on lab runs.
  *
  * Secret-free: metadata carries counts and sha256 fingerprints only (never persona secrets, canaries, or sentinels).
  * Entries live exactly as long as the lab target: `LabRunner` forgets them on stop and on failed starts.
  */
-import { createHash, randomBytes } from 'node:crypto'
-import type {
-  LabFsSentinelMount,
-  LabPersonaPlan,
-  LabPlannedPersona,
-  SeededPersonaSummary,
-} from './lab-runner-types.ts'
-
-/** Env var carrying the persona plan JSON into the target seed hook. */
-export const LAB_PERSONA_PLAN_ENV = 'KOVO_LAB_PERSONA_PLAN'
-const SAFE_LABEL = /^[a-z0-9][a-z0-9_-]{0,31}$/
+import { createHash } from 'node:crypto'
+import type { LabFsSentinelMount, SeededPersonaSummary } from './lab-runner-types.ts'
 
 export interface LabProvisioningMetadata {
   readonly personas: number
-  readonly plannedPersonas: number
-  /** Planned handles the seed hook actually seeded. */
-  readonly planCoverage: number
   readonly tenants: number
   readonly roles: number
   /** Same-role persona pairs in distinct tenants (horizontal / cross-tenant comparison pairs). */
@@ -59,61 +45,22 @@ class LabProvisioningStore {
 
 const liveLabProvisioning = new LabProvisioningStore()
 
-/** Mint a generic tenant x role persona plan; `roles` are caller-supplied labels (validated, never interpreted). */
-export function planLabPersonas(input: {
-  tenants: number
-  roles: readonly string[]
-  random?: (bytes: number) => Buffer
-}): LabPersonaPlan {
-  const random = input.random ?? randomBytes
-  const tenants = Math.max(1, Math.floor(input.tenants))
-  const roles = [...new Set(input.roles)]
-  for (const role of roles) {
-    if (!SAFE_LABEL.test(role)) throw new Error(`Unsafe persona role label "${role}" rejected.`)
-  }
-  const personas: LabPlannedPersona[] = []
-  for (let t = 1; t <= tenants; t += 1) {
-    for (const roleLabel of roles) {
-      personas.push({
-        handle: `t${t}-${roleLabel}`,
-        tenant: `t${t}`,
-        roleLabel,
-        canaryMarker: random(16).toString('hex'),
-      })
-    }
-  }
-  return { personas }
-}
-
-/** Prefix the seed hook with the exported persona plan (single-quoted JSON; `'` is shell-escaped). */
-export function seedCommandWithPersonaPlan(seedCommand: string, plan: LabPersonaPlan): string {
-  const json = JSON.stringify({ personas: plan.personas }).replaceAll("'", `'\\''`)
-  return `export ${LAB_PERSONA_PLAN_ENV}='${json}'; ${seedCommand.trim()}`
-}
-
 function fingerprint(secret: string): string {
   return createHash('sha256').update(secret).digest('hex').slice(0, 16)
 }
 
-/** Join seeded personas with the plan + FS custody sentinels, record run metadata, and emit the provenance event. */
+/** Join seeded personas with the FS custody sentinels, record run metadata, and emit the provenance event. */
 export function provisionLabPersonasAndCustody(input: {
   runId: string
   seeded: readonly SeededPersonaSummary[]
-  plan?: LabPersonaPlan
   fsSentinel?: LabFsSentinelMount
   emit?: (kind: string, message: string, detail: Record<string, unknown>) => void
 }): LabProvisioningMetadata {
-  const planned = new Map((input.plan?.personas ?? []).map(p => [p.handle, p]))
   const roleSlots = new Map<string, number>()
   const rows = input.seeded.map(p => {
-    const plannedRow = planned.get(p.handle)
     const slot = (roleSlots.get(p.roleLabel) ?? 0) + 1
     roleSlots.set(p.roleLabel, slot)
-    return {
-      roleLabel: p.roleLabel,
-      tenant: plannedRow?.tenant ?? `slot${slot}`,
-      planned: plannedRow !== undefined,
-    }
+    return { roleLabel: p.roleLabel, tenant: `slot${slot}` }
   })
   let crossTenantPairs = 0
   let intraTenantRolePairs = 0
@@ -128,8 +75,6 @@ export function provisionLabPersonasAndCustody(input: {
   const custodyFingerprints = input.fsSentinel ? [fingerprint(input.fsSentinel.readSecret)] : []
   const metadata: LabProvisioningMetadata = {
     personas: rows.length,
-    plannedPersonas: planned.size,
-    planCoverage: rows.filter(r => r.planned).length,
     tenants: new Set(rows.map(r => r.tenant)).size,
     roles: roleSlots.size,
     crossTenantPairs,

@@ -53,7 +53,6 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'WorkerOutputStreamError',
   'astVerifyRequestSchema',
   'astVerifyResultSchema',
-  'buildWarmPoolPolicy',
   'classifyOwnerLiveness',
   'computeDockerVerifyHardwareCap',
   'currentPidNamespace',

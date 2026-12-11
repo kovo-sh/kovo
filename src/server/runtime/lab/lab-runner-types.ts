@@ -11,9 +11,6 @@ export interface SeededPersonaSummary {
   personaId?: string
 }
 
-/** Phase-A image build network: `'default'` admits base-layer / package pulls; `'none'` keeps the build air-gapped. */
-export type LabBuildNetworkMode = 'default' | 'none'
-
 /**
  * Per-run out-of-root filesystem sentinels mounted into the primary container (never under `/app`): a read-only file
  * at `readPath` holding a 256-bit hex `readSecret`, and a writable directory at `writeDir`. `hostDir` is the host
@@ -28,7 +25,6 @@ export interface LabFsSentinelMount {
   readOnly?: boolean
 }
 
-/** Planned persona of the generic multi-tenant persona plan handed to the target seed hook. */
 /** One entry of the out-of-root write sentinel directory (name + sha256 of its content; never the content itself). */
 export interface LabFsSentinelDirEntry {
   readonly name: string
@@ -47,27 +43,6 @@ export interface LabFsSentinelHostView {
   snapshotWriteDir(): readonly LabFsSentinelDirEntry[]
 }
 
-export interface LabPlannedPersona {
-  handle: string
-  tenant: string
-  roleLabel: string
-  /** 128-bit hex canary the seed hook should store as this persona's private data. */
-  canaryMarker: string
-}
-
-export interface LabPersonaPlan {
-  personas: LabPlannedPersona[]
-}
-
-/** Live zero-egress proof of a Phase-B scan runtime (`runtimeInternalOnly: true`). */
-export interface LabAirgapVerification {
-  readonly ok: boolean
-  readonly internal: boolean
-  readonly containersChecked: number
-  /** Container attachments to any network other than the run's `--internal` bridge. */
-  readonly strayNetworks: number
-}
-
 export interface StartLabTargetParams {
   runId: string
   environment: 'public' | 'local-lab'
@@ -76,13 +51,7 @@ export interface StartLabTargetParams {
   signal?: AbortSignal
   storage?: Store
   projectId?: string
-  /** Phase-A build network (defaults to `'none'`); Phase-B scan runtime is ALWAYS the per-run `--internal` bridge. */
-  buildNetworkMode?: LabBuildNetworkMode
-  /** `true` verifies the zero-egress runtime (internal bridge + no stray networks) before health; `false` is rejected. */
-  runtimeInternalOnly?: boolean
   fsSentinelMount?: LabFsSentinelMount
-  /** Generic persona plan exported to the seed hook as `KOVO_LAB_PERSONA_PLAN` (JSON). */
-  personaPlan?: LabPersonaPlan
 }
 
 export interface LabTargetHandle {
@@ -100,8 +69,6 @@ export interface LabTargetHandle {
   healthPath: string
   sanitizedRepoDir: string
   seededPersonas: SeededPersonaSummary[]
-  /** Present when the run asked for `runtimeInternalOnly` verification. */
-  airgap?: LabAirgapVerification
   startedAt: number
   stop: () => Promise<void>
 }

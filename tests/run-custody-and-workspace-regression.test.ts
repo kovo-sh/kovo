@@ -54,7 +54,6 @@ import {
   withRepoOperationLock,
 } from '../src/server/remediation/github-repo-sync.ts'
 import {
-  buildWarmPoolPolicy,
   DEFAULT_MAX_STAGE_BYTES,
   LinuxWorkerBackend,
   prepareReposMount,
@@ -974,7 +973,7 @@ describe('immutable repo snapshots', () => {
     t.after(() => backend.close())
 
     const runId = `run-${randomUUID().slice(0, 8)}`
-    const policy = buildWarmPoolPolicy({ runId, reposDir, mountedRepos: ['/repos/acme/api'], image: 'kovo-worker:v4' })
+    const policy = `${runId}:mounts1`
     backend.setWarmPoolPolicy(policy, { reposDir })
     await waitFor(() => backend.getWarmPoolStats(policy)?.idle === 1, 'warm pool container prewarmed')
 

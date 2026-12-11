@@ -3,8 +3,7 @@
  *  1. Tool-call malformed/truncated JSON preservation (`SseToolCallArgTracker`): stops silent
  *     `'{}'` erasure and returns an explicit repair diagnostic (`TOOL_CALL_JSON_REPAIR_HINT`)
  *     without leaking secrets.
- *  2. Warm-pool keying strictly on container-visible isolation state (`buildWarmPoolPolicy`) AND
- *     concurrent-worker `warmPools` map safety in `LinuxWorkerBackend` during `openSession` / LRU eviction.
+ *  2. Concurrent-worker `warmPools` map safety in `LinuxWorkerBackend` during `openSession` / LRU eviction.
  *  3. Ephemeral `derive_evidence` SQLite write hygiene (`shouldPersistDeriveEvidenceArtifact`
  *     skips ephemeral shell reads while persisting materialized `/work/*` and >12 KiB spilled outputs).
  */
@@ -23,7 +22,6 @@ import {
 } from '../src/server/runtime/llm/provider.ts'
 import {
   LinuxWorkerBackend,
-  buildWarmPoolPolicy,
   type DockerRunner,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
 
@@ -116,29 +114,7 @@ describe('Q1.1: Malformed/truncated tool-call JSON diagnostic preservation', () 
 // 2. Warm-pool isolation keying & concurrent openSession map safety
 // ============================================================================
 
-describe('Q1.2: Warm-pool decoupling from persona generations & concurrent openSession safety', () => {
-  test('buildWarmPoolPolicy keys strictly on container-visible state (runId, reposDir, mountedRepos, image)', t => {
-    const dir = makeTempDir(t, 'kovo-q1-policy-')
-    const repoA = join(dir, 'repo-a')
-    const repoB = join(dir, 'repo-b')
-    mkdirSync(repoA)
-    mkdirSync(repoB)
-
-    const p1 = buildWarmPoolPolicy({ runId: 'run-1', reposDir: repoA, mountedRepos: ['svc-b', 'svc-a'], image: 'kovo-worker:v4' })
-    const p2 = buildWarmPoolPolicy({ runId: 'run-1', reposDir: repoA, mountedRepos: ['svc-a', 'svc-b'], image: 'kovo-worker:v4' })
-    assert.equal(p1, p2, 'order of mountedRepos must not change policy hash')
-    assert.ok(p1.startsWith('run-1:'), 'policy preserves `${runId}:${hash}` prefix for run eviction')
-
-    const pDiffRepo = buildWarmPoolPolicy({ runId: 'run-1', reposDir: repoB, mountedRepos: ['svc-a', 'svc-b'], image: 'kovo-worker:v4' })
-    assert.notEqual(p1, pDiffRepo, 'different reposDir must change policy hash')
-
-    const pDiffImage = buildWarmPoolPolicy({ runId: 'run-1', reposDir: repoA, mountedRepos: ['svc-a', 'svc-b'], image: 'kovo-worker:v5' })
-    assert.notEqual(p1, pDiffImage, 'different image must change policy hash')
-
-    const pDiffRun = buildWarmPoolPolicy({ runId: 'run-2', reposDir: repoA, mountedRepos: ['svc-a', 'svc-b'], image: 'kovo-worker:v4' })
-    assert.notEqual(p1, pDiffRun, 'different runId must produce distinct policy')
-  })
-
+describe('Q1.2: Warm-pool concurrent openSession safety', () => {
   test('LinuxWorkerBackend concurrent workers never evict active warmPools entries mid-openSession and recycle cleanly', async t => {
     const root = makeTempDir(t, 'kovo-q1-concurrent-pool-')
     const repoA = join(root, 'repo-a')
@@ -213,9 +189,9 @@ describe('Q1.2: Warm-pool decoupling from persona generations & concurrent openS
     t.after(() => backend.closeWarmPool())
     backend.setWarmCapacity(2)
 
-    const policyA = buildWarmPoolPolicy({ runId: 'run-a', reposDir: repoA, image: backend.workerImage })
-    const policyB = buildWarmPoolPolicy({ runId: 'run-b', reposDir: repoA, image: backend.workerImage })
-    const policyC = buildWarmPoolPolicy({ runId: 'run-c', reposDir: repoA, image: backend.workerImage })
+    const policyA = 'run-a:mounts1'
+    const policyB = 'run-b:mounts1'
+    const policyC = 'run-c:mounts1'
 
     backend.setWarmPoolPolicy(policyA, { reposDir: repoA })
     await waitFor(() => backend.getWarmPoolStats(policyA)?.idle === 2, 2_000, 'run-a warm capacity 2')

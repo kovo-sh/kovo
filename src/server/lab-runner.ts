@@ -60,11 +60,7 @@ import { closeForwarderBounded, trackForwarderSockets } from './runtime/sandbox/
 import { LabRunnerBase, assertLabRunnerAllowed, assertLocalLabAllowed } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
 import { createLabNetworkOnSubnetSlot } from './runtime/lab/lab-proxy-container-args.ts'
-import {
-  forgetLabProvisioning,
-  provisionLabPersonasAndCustody,
-  seedCommandWithPersonaPlan,
-} from './runtime/lab/lab-persona-provisioner.ts'
+import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
 import {
   LAB_HEALTH_PATH_CANDIDATES,
   LAB_PORT_ENV_DEFAULT,
@@ -73,12 +69,9 @@ import {
   discoverLabHttpEndpoint,
   labFsSentinelHostView,
   readImageExposedTcpPorts,
-  verifyLabAirgap,
 } from './runtime/lab/oss-onboarder.ts'
 import type { LabHttpEndpoint } from './runtime/lab/oss-onboarder.ts'
 import type {
-  LabAirgapVerification,
-  LabBuildNetworkMode,
   LabFsSentinelHostView,
   LabFsSentinelMount,
   LabTargetHandle,
@@ -269,15 +262,13 @@ async function parseLabCompose(
 }
 
 /**
- * Phase-B proof before seeding: (1) when asked, the live zero-egress check (fails closed); (2) image-agnostic endpoint
- * discovery — configured port/path win, otherwise the `PORT` env default + image `EXPOSE` ports x the path set.
+ * Pre-seed image-agnostic endpoint discovery: configured port/path win, otherwise the `PORT` env default + image
+ * `EXPOSE` ports x the path set.
  */
 async function proveLabRuntime(
   docker: DockerRunner,
   params: StartLabTargetParams,
   input: {
-    networkName: string
-    containerNames: string[]
     proxyDir: string
     primary: LaunchedLabService
     origin: string
@@ -286,19 +277,7 @@ async function proveLabRuntime(
     explicitHealthPath: string | undefined
     healthTimeoutMs: number
   },
-): Promise<{ airgap: LabAirgapVerification | undefined; endpoint: LabHttpEndpoint }> {
-  const airgap = params.runtimeInternalOnly
-    ? await verifyLabAirgap(docker, {
-      networkName: input.networkName,
-      containerNames: input.containerNames,
-      signal: params.signal,
-    })
-    : undefined
-  if (airgap && !airgap.ok) {
-    throw new Error(
-      `Lab scan runtime is not air-gapped (internal=${airgap.internal}, strayNetworks=${airgap.strayNetworks}).`,
-    )
-  }
+): Promise<LabHttpEndpoint> {
   const exposed = input.explicitPort === undefined
     ? await readImageExposedTcpPorts(docker, input.primary.imageName, params.signal)
     : { ports: [], inspectFailed: false }
@@ -318,7 +297,7 @@ async function proveLabRuntime(
     healthPathFromConfig: input.explicitHealthPath !== undefined,
     port: endpoint.port,
   })
-  return { airgap, endpoint }
+  return endpoint
 }
 
 // ===========================================================================
@@ -326,8 +305,8 @@ async function proveLabRuntime(
 // ===========================================================================
 
 export class LabRunner extends LabRunnerBase {
-  /** Per-run 2-phase launch profile (Phase-A build network + FS sentinels on every service); reused by patch rebuilds. */
-  private readonly launchProfiles = new Map<string, { buildNetworkMode: LabBuildNetworkMode; fsSentinelMount?: LabFsSentinelMount }>()
+  /** Per-run launch profile (FS sentinels on every service); reused by patch rebuilds. */
+  private readonly launchProfiles = new Map<string, { fsSentinelMount?: LabFsSentinelMount }>()
 
   /** Host view of the run's out-of-root FS sentinels (`ctx.prove.fileBoundary`); undefined when none was minted. */
   fsSentinelFor(runId: string): LabFsSentinelHostView | undefined {
@@ -336,7 +315,7 @@ export class LabRunner extends LabRunnerBase {
   }
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {
-    if (!this.launchProfiles.has(runId)) this.launchProfiles.set(runId, { buildNetworkMode: 'none', fsSentinelMount })
+    if (!this.launchProfiles.has(runId)) this.launchProfiles.set(runId, { fsSentinelMount })
   }
 
   override async stopLabTarget(runId: string): Promise<void> {
@@ -401,10 +380,9 @@ export class LabRunner extends LabRunnerBase {
         AbortSignal.timeout(labConfig.buildTimeoutMs ?? DEFAULT_LAB_BUILD_TIMEOUT_MS),
         ...(signal ? [signal] : []),
       ])
-      // Phase A (build): package / base-layer pulls only when the run opted in; Phase B (run) is always `--internal`.
-      const buildNetwork = profile?.buildNetworkMode ?? 'none'
+      // Builds are air-gapped (`--network none`); the scan runtime is always the per-run `--internal` bridge.
       await this.docker(
-        buildLabImageBuildArgs({ buildNetworkMode: buildNetwork, dockerfile: dockerfileFull, imageName, contextDir: sanitizedRepoDir }),
+        buildLabImageBuildArgs({ dockerfile: dockerfileFull, imageName, contextDir: sanitizedRepoDir }),
         buildSignal,
       )
       builtImage = true
@@ -525,9 +503,6 @@ export class LabRunner extends LabRunnerBase {
     assertLabRunnerAllowed(params.environment)
     validateLabRunId(params.runId)
     params.signal?.throwIfAborted()
-    if (params.runtimeInternalOnly === false) {
-      throw new Error('Lab scan runtime is always zero-egress (--internal); runtimeInternalOnly=false is refused.')
-    }
 
     if (!existsSync(params.repoDir) || !statSync(params.repoDir).isDirectory()) {
       throw new Error(`Lab repository directory does not exist: ${params.repoDir}`)
@@ -582,7 +557,6 @@ export class LabRunner extends LabRunnerBase {
       const socketMode = labProxySocketMode(containerUser)
 
       this.launchProfiles.set(params.runId, {
-        buildNetworkMode: params.buildNetworkMode ?? 'none',
         ...(params.fsSentinelMount ? { fsSentinelMount: params.fsSentinelMount } : {}),
       })
       const subnetSlot = await createLabNetworkOnSubnetSlot({
@@ -671,9 +645,7 @@ export class LabRunner extends LabRunnerBase {
       baseUrls[primaryService.name] = origin
       baseUrls.primary = origin
 
-      const { airgap, endpoint } = await proveLabRuntime(this.docker, params, {
-        networkName,
-        containerNames: [...containerNames, proxyContainerName],
+      const endpoint = await proveLabRuntime(this.docker, params, {
         proxyDir,
         primary: primaryLaunched,
         origin,
@@ -685,11 +657,8 @@ export class LabRunner extends LabRunnerBase {
       internalPort = endpoint.port
       healthPath = endpoint.healthPath
 
-      const seedCommand = labConfig.seedCommand?.trim() && params.personaPlan
-        ? seedCommandWithPersonaPlan(labConfig.seedCommand, params.personaPlan)
-        : labConfig.seedCommand
       const seededPersonas = await this.runSeedCommand({
-        seedCommand,
+        seedCommand: labConfig.seedCommand,
         containerName: primaryLaunched.containerName,
         origin,
         storage: params.storage,
@@ -699,7 +668,6 @@ export class LabRunner extends LabRunnerBase {
       provisionLabPersonasAndCustody({
         runId: params.runId,
         seeded: seededPersonas,
-        ...(params.personaPlan ? { plan: params.personaPlan } : {}),
         ...(params.fsSentinelMount ? { fsSentinel: params.fsSentinelMount } : {}),
         emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
       })
@@ -719,7 +687,6 @@ export class LabRunner extends LabRunnerBase {
         healthPath,
         sanitizedRepoDir,
         seededPersonas,
-        ...(airgap ? { airgap } : {}),
         startedAt: Date.now(),
         stop: () => this.stopLabTarget(params.runId),
       }
