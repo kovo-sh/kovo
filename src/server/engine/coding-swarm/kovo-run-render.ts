@@ -70,7 +70,7 @@ export interface KovoRunArgs {
   readonly args?: Readonly<Record<string, unknown>>
   /** `--dry-run`: the host's static preflight + registry contract checklist only (no round, no request). */
   readonly dryRun: boolean
-  /** `--json` (explore only): the round as one JSON document instead of the `[r<N>]` table. */
+  /** `--json`: an explore round as one JSON document instead of the `[r<N>]` table; a no-op on `--prove` (JSON). */
   readonly json: boolean
 }
 
@@ -123,14 +123,27 @@ function parseArgsJson(text: string): Readonly<Record<string, unknown>> | string
 const usageError = (why: string): string => `kovo-run: ${why}. ${KOVO_RUN_HELP_HINT}`
 const KOVO_RUN_HELP_HINT = 'Run: kovo-run --help'
 
+/** Closed `error` codes of a `--prove` CLI usage error (`empty_proof_script`: no heredoc / stdin script, no `--from`). */
+type KovoRunProveUsageCode = 'usage_error' | 'empty_proof_script'
+
 /**
  * A `--prove` CLI usage error as ONE JSON document shaped like a prove rejection (`confirmed: false`, the oracle, the
- * reason and the help hint), so a prove command line answers in JSON on every path, `| jq` included.
+ * reason and the hint) plus the closed `{ ok: false, error }` code, so a prove command line answers in JSON on every
+ * path (exit 2, never the help text), `| jq` included.
  */
-function proveUsageError(oracle: string | undefined, why: string): string {
-  const view = { confirmed: false, oracle, usageError: why, hint: KOVO_RUN_HELP_HINT }
+function proveUsageError(
+  oracle: string | undefined,
+  why: string,
+  error: KovoRunProveUsageCode = 'usage_error',
+  hint: string = KOVO_RUN_HELP_HINT,
+): string {
+  const view = { confirmed: false, oracle, usageError: why, hint, ok: false, error }
   return JSON.stringify(view, null, 2)
 }
+
+const EMPTY_PROOF_SCRIPT_HINT =
+  "pipe the proof script on stdin (kovo-run --prove <oracle> <<'EOF' ... EOF) or replay one with --from r<N>; " +
+  KOVO_RUN_HELP_HINT
 
 /** The oracle a well-formed `--prove <oracle>` / `--prove=<oracle>` names; `undefined` = not a prove command line. */
 function proveOracleOf(argv: readonly string[]): string | undefined {
@@ -222,8 +235,9 @@ export function proveScriptSourceOf(
 ): { readonly script: string } | { readonly usage: string; readonly counter: string } {
   if (args.from === undefined) {
     if (script !== undefined) return { script }
-    const why = "provide the proof script (<<'EOF' or stdin) or --from r<N>"
-    return { usage: proveUsageError(args.prove, why), counter: 'tool.invalid_args' }
+    const why = "provide the proof script (<<'EOF' or stdin) or --from r<N>: stdin was empty"
+    const usage = proveUsageError(args.prove, why, 'empty_proof_script', EMPTY_PROOF_SCRIPT_HINT)
+    return { usage, counter: 'tool.invalid_args' }
   }
   if (script !== undefined) {
     const why = 'pass either --from r<N> or a script, not both'

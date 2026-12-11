@@ -63,6 +63,7 @@ import {
   type OracleClassSplit,
   type RootOrchestrationHost,
 } from './root-orchestration.ts'
+import { bindOriginLiveness, type OriginLivenessMonitor } from './origin-liveness.ts'
 import { sharedWireIndexFile, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { classifySwarmRunFailure, SwarmRunFailedError } from './run-failure-settlement.ts'
 import { assertNever, type RunTimeHorizon, type TargetMode } from './seam-contracts.ts'
@@ -196,6 +197,8 @@ interface AgenticContext {
   readonly gate: RunStopGate
   readonly failures: unknown[]
   readonly floorSummary: string
+  /** The target origin's broker-fed liveness: relabels unconfirmed proves `infra_unavailable` once lost. */
+  readonly liveness: OriginLivenessMonitor
   readonly counter: Counter
   readonly now: () => number
   /** Every non-dry-run kernel prove of the Root or a sub-worker, split by oracle class (the floor's ran before). */
@@ -351,7 +354,7 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
         if (input.dryRun === true) return srt.kernel.runProofScript(input)
         if (isSwarmNonAuthzOracle(input.oracle)) provesRun.nonAuthz += 1
         else provesRun.authz += 1
-        const outcome = await srt.kernel.runProofScript(input)
+        const outcome = ctx.liveness.classifyProve(await srt.kernel.runProofScript(input))
         transportErrors.settle(input, outcome)
         return outcome
       },
@@ -561,6 +564,15 @@ async function runCodingSwarmCoordinator(
   const ledger = createSwarmRunLedger()
   const gate = new RunStopGate(hostRt, cfg, now)
   const failures: unknown[] = []
+  const liveness = bindOriginLiveness({
+    runId: srt.runId,
+    target: cfg.target,
+    board,
+    hostId: HOST_ID,
+    stop: reason => gate.stop(reason),
+    fail: err => failures.push(err),
+    counter,
+  })
   const upstreamAbort = () => gate.stop('upstream_aborted')
   if (cfg.signal?.aborted) upstreamAbort()
   else cfg.signal?.addEventListener('abort', upstreamAbort, { once: true })
@@ -591,7 +603,8 @@ async function runCodingSwarmCoordinator(
     if (llm === null) counter('no_llm_floor_only')
     else {
       const shared = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
-      accepted = await runAgentic({ ...shared, provesRun, coverageFacts, settlement })
+      const live = { liveness: liveness.monitor }
+      accepted = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
     }
     failures.push(...reconcile(board, ledger))
     bodyCompleted = true
@@ -629,6 +642,7 @@ async function runCodingSwarmCoordinator(
     try {
       await hostRt.transcript.flush()
     } finally {
+      liveness.unbind()
       authNotes.unbind()
       board.dispose()
     }

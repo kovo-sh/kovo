@@ -154,7 +154,8 @@ describe('audit-mode zero-egress kovo-run', () => {
   it('isZeroEgressKovoRun is exactly help or a well-formed prove dry-run', () => {
     assert.equal(isZeroEgressKovoRun(['--prove=bola', '--dry-run', '--mode', 'read']), true)
     assert.equal(isZeroEgressKovoRun(['--prove', 'bola', '--op', 'getUser']), false)
-    assert.equal(isZeroEgressKovoRun(['--prove', 'bola', '--dry-run', '--json']), false)
+    assert.equal(isZeroEgressKovoRun(['--prove', 'bola', '--dry-run', '--json']), true) // --json: prove no-op
+    assert.equal(isZeroEgressKovoRun(['--prove', 'bola', '--dry-run', '--bogus']), false)
   })
 })
 
@@ -163,7 +164,7 @@ describe('--prove CLI usage errors are structured JSON', () => {
 
   it('argv errors on a --prove <oracle> line', () => {
     for (const [argv, why] of [
-      [['--prove', 'bola', '--json'], /only valid for explore runs/],
+      [['--prove', 'bola', '--json', '--json'], /--json given twice/],
       [['--prove=bola', '--bogus'], /unknown flag '--bogus'/],
       [['--mode', '--x', '--prove', 'bola'], /--mode needs a value/],
       [['--prove', 'bola', '--args', '[1]'], /must be one JSON object/],
