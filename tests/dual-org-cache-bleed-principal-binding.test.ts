@@ -127,6 +127,19 @@ test('dual_org_cache_bleed: the actor’s own control with another principal’s
   assert.match(res.reason, /principal_unbound/)
 })
 
+test('dual_org_cache_bleed: another principal’s 403 control with the actor’s own bled read is unbound (R3-05)', () => {
+  const res = evaluate(
+    [
+      denied('cb-ctrl-carol', 'carol', 'member (org-b)'),
+      prime,
+      bled('cb-bled-alice', 'alice', DUAL),
+    ],
+    cacheBleed('cb-ctrl-carol', 'cb-bled-alice'),
+  )
+  assert.equal(res.confirmed, false, res.reason)
+  assert.match(res.reason, /principal_unbound/)
+})
+
 test('dual_org_cache_bleed clean twin: the actor’s own denied control and bled read confirm', () => {
   const res = evaluate(
     [denied('cb-ctrl-alice', 'alice', DUAL), prime, bled('cb-bled-alice', 'alice', DUAL)],
