@@ -659,6 +659,7 @@
     "c13-fp-protocol-bh41-pp-probe-query-canary",
     "c13-fp-protocol-bh76-after-readback-request-echo",
     "c13-fp-protocol-bh76-review-encoded-header-echo",
+    "c13-fp-protocol-bh76-review4-json-escaped-header-echo",
     "c13-fp-protocol-pp-server-defaulted",
     "c23-fp-binary-custody-unflagged-or-forged-after-brand",
     "c23-fp-conservation-burst-conserved-clean-twin",

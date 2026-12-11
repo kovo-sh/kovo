@@ -313,10 +313,16 @@ export function requestCarries(ex: ProbeWrite, v: string): boolean {
   return bodies.some(t => t.toLowerCase().includes(c)) || carriedOutsideBody(ex, v)
 }
 
-/** Raw + percent/`+`-decoded forms, lower-cased after decoding; null on a malformed escape (callers fail closed). */
+/** JSON string escapes folded anywhere in `s` (R3-05: a JSON header / cookie value can hide `v` as `\uXXXX`). */
+const jsonUnescaped = (s: string): string =>
+  s.replace(/\\(u[0-9a-fA-F]{4}|["\\/bfnrt])/g, (_, e: string) =>
+    e.length === 5 ? String.fromCharCode(Number.parseInt(e.slice(1), 16)) : JSON.parse(`"\\${e}"`),
+  )
+/** Raw, percent/`+`-decoded and JSON-unescaped forms, lower-cased after decoding; null on a malformed escape. */
 const foldedForms = (s: string): string[] | null => {
   try {
-    return [s.toLowerCase(), decodeURIComponent(s.split('+').join(' ')).toLowerCase()]
+    const forms = [s, decodeURIComponent(s.split('+').join(' '))]
+    return [...forms, ...forms.map(jsonUnescaped)].map(f => f.toLowerCase())
   } catch {
     return null
   }
@@ -351,8 +357,8 @@ const tokenIs = (tok: string, v: number | boolean): boolean =>
 /**
  * R3-05: the after-readback reflects `v` unless it is the before-readback's own request (the caller binds the route):
  * a different body (any nesting or encoding) vetoes, and a header it adds or changes must not carry `v` (raw or
- * percent-decoded, case-insensitive; typed scalars as a coerced token; a malformed escape vetoes). Headers shared
- * with the before-readback can not be the echo source: that readback passed `value_preexisting`.
+ * percent-decoded or JSON-unescaped, case-insensitive; typed scalars as a coerced token; a malformed escape vetoes).
+ * Headers shared with the before-readback can not be the echo source: that readback passed `value_preexisting`.
  */
 export function readbackEchoes(after: ProbeWrite, before: ProbeWrite, v: Scalar): boolean {
   if (bodyText(after) !== bodyText(before)) return true

@@ -44,3 +44,9 @@
   `tests/protocol-state-prefixed-reject-lattice.test.ts` (real kernel emission + clean-twin `restricted_not_persisted`
   still refutes). Residual: arm-shape codes (`target_mismatch`, `session_custody`, `probe_missing_canary`, ...) stay
   refuted as before for their bare spellings; their prefixed spellings now share that class.
+
+- R3-05 review 4: an added / changed header whose value hides the attacker value as JSON string escapes (`\uXXXX`,
+  raw JSON header or percent-encoded JSON cookie) still confirmed against a clean reader that JSON-parses the header.
+  `foldedForms` now also folds JSON string escapes (on the raw and percent-decoded forms) before matching. Pin:
+  `c13-fp-protocol-bh76-review4-json-escaped-header-echo` (3 FP variants confirm before, reject after; plain and
+  rotated-JSON-cookie clean twins still confirm). Residuals unchanged: base64 / double-percent header carriers.
