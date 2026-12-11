@@ -78,3 +78,14 @@
   Fix candidates: a multi-value `queryKey`, or fail closed on duplicate query keys in strict `targetsExactObject`.
 - Note: any anon control that passes E1 also passes `findDeniedControl`, so a third-tenant-only variant is pinned by
   unit tests, not the corpus.
+
+## R3-05 independent review round 6 (claude-opus-5-5, fresh session): APPROVE
+
+- Conjunct-only for the whole range, including the round-5 content-type conjunct. `deleteParentFk` is pure and its id
+  only widens `targetIds`. The trigger still covers every body position `targetsExactObject` accepts.
+- Checked and already closed: a control raw body that repeats a JSON key (lossy last-wins parse) is unobserved under
+  C-BIND-1 `operationRequirement`, so it never binds. A JSON-string versus raw-text body collision cannot happen,
+  because the oracle graph parses only `{`/`[` bodies.
+- Near-miss pin: `r305-bh58-review6-fp-tenancy-json-batch-superset-anon-control`. The anon control body still carries
+  the probed id plus a second id. It confirms on main and rejects now with `missing_same_object_anon_control`, and the
+  same-body twin confirms. A selector that only asked whether the control carries the id would reopen this case.

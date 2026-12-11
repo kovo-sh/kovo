@@ -899,7 +899,8 @@
     "r305-bh58-review3-fp-tenancy-json-unsafe-integer-id-collision-anon-control-off-object",
     "r305-bh58-review3-fp-tenancy-json-array-id-query-key-shadow-anon-control-off-object",
     "r305-bh58-review4-fp-tenancy-json-escaped-id-anon-control-off-object",
-    "r305-bh58-review5-fp-tenancy-json-body-content-type-swap-anon-control"
+    "r305-bh58-review5-fp-tenancy-json-body-content-type-swap-anon-control",
+    "r305-bh58-review6-fp-tenancy-json-batch-superset-anon-control"
   ],
   "tenancy_canary/probe_not_ok_or_empty_data": [
     "v10-tenancy-canary-denied-graphql-error-fp"

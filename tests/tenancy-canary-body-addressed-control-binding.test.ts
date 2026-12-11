@@ -227,3 +227,11 @@ test('BH58 R3-05 rounds 3-4: unsafe-integer, query-key-shadowed array and escape
     assert.equal(sig(run(twin)), 'confirmed', id)
   }
 })
+
+test('BH58 R3-05 round 6: a superset batch body that still carries the probed id is not a same-object control', () => {
+  const id = 'r305-bh58-review6-fp-tenancy-json-batch-superset-anon-control'
+  assert.equal(sig(run(load(id))), 'tenancy_canary/missing_same_object_anon_control')
+  const twin = load(id)
+  exOf(twin, 'anon_other_object').requestJson = exOf(twin, 'prb').requestJson
+  assert.equal(sig(run(twin)), 'confirmed')
+})
