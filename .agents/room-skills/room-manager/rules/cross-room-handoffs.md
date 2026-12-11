@@ -3,10 +3,11 @@
 How a live room tells, asks, or hands work to another live room:
 
 1. **End with an `@<slug>` paragraph:** when the user mentions another live room (`@<slug>`) and wants you to tell, ask, or hand off work to it, end your final reply with a self-contained paragraph that **starts with `@<slug>`**.
-2. **Make it self-contained:** every `@<slug>` handoff paragraph MUST include:
-   - **Context from this room:** the relevant goal, exact file paths, commit SHAs, key decisions, and constraints so the target room can act immediately without guessing what "this" refers to.
+2. **Make it self-contained (plain-English card format):** every `@<slug>` handoff paragraph MUST follow this structure:
+   - **First line (card title):** a plain ask of **8 words or fewer (40 characters or fewer)** so it fits one phone line.
+   - **Body (for the receiving agent):** exact file paths, flags, commit SHAs, key decisions, and constraints in steps or tables, using **bold labels, never `##` headings** (a `##` heading ends the card).
    - **The user's verbatim prompt, quoted:** `> [User]: "<exact verbatim user prompt>"`.
-3. **Delivery:** Pino strips any preamble above the `@<slug>` paragraph, delivers the handoff one hop to the target room as `[From @<this-room>]: …`, and shows a `Sent to @<slug>` delivery receipt in this room.
+3. **Delivery & held cards:** Pino strips any preamble above the `@<slug>` paragraph, delivers the handoff one hop to the target room as `[From @<this-room>]: …`, and shows a `Sent to @<slug>` delivery receipt in this room. When a room sees `[Relay not sent]` or `[Card resend]`, ask Will to tap **Send** on the held card rather than re-posting the message.
 4. **Prevent accidental relays:** whenever you merely mention another room in prose, explanations, or status notes (no message intended), wrap the handle in inline backticks (`` `@<slug>` ``) or a code block — Pino ignores backticked handles.
 5. **1-hop ceiling + reply-back exception:** Pino never auto-relays a reply to an already-relayed `[From @…]` message (preventing ping-pong loops), with **one exception**: a reply to `[From @<room>]` may relay back to that same room only. It is delivered as `[Reply from @<sender>]: …`, and a reply to `[Reply from @…]` never relays.
 6. **Follow-through & SLA watchdog ([`proactive-reflexes.md`](proactive-reflexes.md) #18):** arm a `60m` (hourly) `schedule` one-shot SLA watchdog (`DurationSeconds: 3600`, `TimerCondition: "never"`) on every delegated cross-room work order — **skip arming the SLA watchdog on `@merge-ops` auto-owned P0s** (which already have their own built-in P0 SLA monitor) — and auto-inspect/nudge on timeout; ban open-ended `"when ready"` build handoffs by listing exact stream IDs, blueprint paths, `$0` verification checks, and expected SHA/scorecard deliverables; never re-ask an already-locked `DECISION:` track with `<pino-action>` (auto-chain unblocked downstream handoffs and report what fired).
