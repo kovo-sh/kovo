@@ -610,6 +610,7 @@
     "c10-fp-abuse-oob-cbind1-review-operation-sentinels",
     "c10-fp-abuse-oob-cbind1-final-review-socketio",
     "c10-fp-abuse-oob-cbind1-r305-graphql-root-disguise",
+    "c10-fp-abuse-oob-cbind1-r305-unobserved-split",
     "c10-fp-abuse-oob-c51-cross-carrier-session-control",
     "c10-fp-abuse-oob-c51-lazy-session-envelope-control",
     "c10-fp-abuse-oob-c51-single-key-envelope-control",

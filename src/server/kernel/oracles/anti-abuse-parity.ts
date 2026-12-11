@@ -5,7 +5,11 @@ import {
 } from '../../core/http/auth-custody-facts.ts'
 import { unicodeTokens } from '../../core/text/unicode-tokens.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
-import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import {
+  bindEvidence,
+  evidenceBindingRejectSuffix,
+  operationRequirement,
+} from '../support/evidence-binding.ts'
 import {
   CONTROL_OR_SPACE_RE,
   HTTP_METHOD_RE,
@@ -649,8 +653,14 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
   const orderedBurst = [...burstRows].sort((a, b) => a.ex.seq - b.ex.seq),
     ctrl = input.validControl
   const opBinding = bindEvidence(orderedBurst.map(b => operationRequirement(ctrl, b.ex))) // C-BIND-1
+  // operation_unbound (decoded contradiction, refuted) vs operation_unobserved (opaque decode, missing evidence).
   if (!opBinding.bound)
-    return rej('operation_unbound', opBinding.missingEvidence, `Op ${opBinding.reason}.`, opBinding)
+    return rej(
+      evidenceBindingRejectSuffix(opBinding),
+      opBinding.missingEvidence,
+      `Op ${opBinding.reason}.`,
+      opBinding,
+    )
   const maxBurstSeq = orderedBurst[orderedBurst.length - 1]!.ex.seq
   if (ctrl.seq <= maxBurstSeq)
     return rej(

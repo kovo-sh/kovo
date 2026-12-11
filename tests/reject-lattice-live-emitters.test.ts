@@ -21,8 +21,11 @@ const LATTICE = join(ROOT, 'src/server/verify/leads/reject-lattice.ts')
 const REFUTED = join(ROOT, 'src/server/verify/leads/refuted-reject-codes.ts')
 const TABLES = new Set(['KERNEL_CODE_CLASS', 'HOST_CODE_CLASS'])
 
-/** Codes emitted only through a runtime prefix (`anti_abuse_` + the oracle's `custody_unbound` literal). */
-const TEMPLATED_CODES = new Set(['anti_abuse_custody_unbound'])
+/**
+ * Codes emitted only through a runtime prefix (`anti_abuse_` + the oracle's `custody_unbound` literal, or + the C-BIND-1
+ * `evidenceBindingRejectSuffix` template `<dimension>_unobserved`).
+ */
+const TEMPLATED_CODES = new Set(['anti_abuse_custody_unbound', 'anti_abuse_operation_unobserved'])
 
 function latticeTableKeys(): string[] {
   const sf = ts.createSourceFile(

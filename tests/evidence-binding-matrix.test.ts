@@ -12,6 +12,7 @@ import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import {
   bindEvidence,
+  evidenceBindingRejectSuffix,
   operationRequirement,
   type EvidenceBinding,
   type EvidenceBindingRequirement,
@@ -345,6 +346,7 @@ describe('bindEvidence dimension matrix (@kernel)', () => {
   it('fails closed on an empty requirement list and reports the first unbound dimension', () => {
     assert.deepEqual(bindEvidence([]), {
       bound: false,
+      kind: 'missing',
       reason: 'no_requirement',
       missingEvidence: 'evidence_binding_requirement',
     })
@@ -355,17 +357,43 @@ describe('bindEvidence dimension matrix (@kernel)', () => {
     ])
     assert.deepEqual(b, {
       bound: false,
+      kind: 'missing',
       reason: 'anonymous_principal',
       dimension: 'principal',
       index: 1,
       missingEvidence: 'bound_principal',
     })
     // An unobserved fact is missing evidence; only a contradicting observation is a mismatch.
+    // The split is typed (`kind`) and mapped to reject-code suffixes by the one shared helper.
     const unobserved = bindEvidence([{ dimension: 'operation', claim: null, citation: null }])
     assert.ok(!unobserved.bound && unobserved.missingEvidence === 'observed_operation_fact')
+    assert.equal(unobserved.kind, 'missing')
+    assert.equal(evidenceBindingRejectSuffix(unobserved), 'operation_unobserved')
     const del = gql('mutation { deleteItem(id: "x") { ok } }')
     const differs = bindEvidence([operationRequirement(read, del)])
     assert.ok(!differs.bound && differs.missingEvidence === 'bound_operation')
+    assert.equal(differs.kind, 'contradicted')
+    assert.equal(evidenceBindingRejectSuffix(differs), 'operation_unbound')
+    assert.equal(evidenceBindingRejectSuffix(b), 'principal_unobserved')
+    // Order-free: an unobserved fact anywhere outranks an earlier contradiction (missing evidence never refutes).
+    const mixed = bindEvidence([
+      operationRequirement(read, del),
+      { dimension: 'operation', claim: null, citation: null },
+    ])
+    assert.ok(!mixed.bound && mixed.kind === 'missing' && 'index' in mixed && mixed.index === 1)
+    const plane = bindEvidence([
+      {
+        dimension: 'requestPlane',
+        claim: fact({ 'x-mode': 'a' }),
+        citation: fact({ 'x-mode': 'b' }),
+      },
+    ])
+    assert.ok(!plane.bound && plane.kind === 'contradicted')
+    // Lower snake_case suffix: the reject lattice lowercases codes before lookup.
+    assert.equal(evidenceBindingRejectSuffix(plane), 'request_plane_unbound')
+    const none = bindEvidence([])
+    assert.ok(!none.bound)
+    assert.equal(evidenceBindingRejectSuffix(none), 'requirement_unobserved')
     const ok = bindEvidence([operationRequirement(read, read), operationRequirement(read, read)])
     assert.deepEqual(ok, { bound: true, dimensions: ['operation'] })
     assert.ok(Object.isFrozen(ok) && Object.isFrozen(b))

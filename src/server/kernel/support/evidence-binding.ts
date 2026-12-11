@@ -75,30 +75,53 @@ export type EvidenceBindingRequirement =
       readonly entriesById: ReadonlyMap<string, HydratableEntry>
     }
 
-export type EvidenceUnboundReason =
+/** Missing evidence: the host never observed a fact the binding needs, so nothing was judged. Never a refutation. */
+export type EvidenceGapReason =
   | 'unobserved_fact'
   | 'object_not_exact'
   | 'anonymous_principal'
-  | 'principal_mismatch'
-  | 'operation_mismatch'
-  | 'request_plane_mismatch'
   | 'readback_unbound'
   | 'absent_baseline_delta'
 
+/** Contradiction: both facts were observed and decoded, and they disagree. The only refuting unbound reasons. */
+export type EvidenceContradictionReason =
+  | 'principal_mismatch'
+  | 'operation_mismatch'
+  | 'request_plane_mismatch'
+
+export type EvidenceUnboundReason = EvidenceGapReason | EvidenceContradictionReason
+
+/** Total reason -> kind table: a new reason cannot compile until it is classified as missing evidence or contradiction. */
+const UNBOUND_REASON_KIND: Readonly<Record<EvidenceUnboundReason, 'missing' | 'contradicted'>> =
+  Object.freeze({
+    unobserved_fact: 'missing',
+    object_not_exact: 'missing',
+    anonymous_principal: 'missing',
+    readback_unbound: 'missing',
+    absent_baseline_delta: 'missing',
+    principal_mismatch: 'contradicted',
+    operation_mismatch: 'contradicted',
+    request_plane_mismatch: 'contradicted',
+  })
+const isContradiction = (r: EvidenceUnboundReason): r is EvidenceContradictionReason =>
+  UNBOUND_REASON_KIND[r] === 'contradicted'
+
 /**
- * Unbound result. `missingEvidence` keeps an unobserved fact (`observed_<dimension>_fact`, missing evidence) distinct
- * from a contradicting observation (`bound_<dimension>`); callers carry the whole result into their reject evidence.
+ * Unbound result, discriminated by `kind`: `missing` (missing evidence, `missingEvidence` names the unobserved fact
+ * `observed_<dimension>_fact` or the unbound `bound_<dimension>`) versus `contradicted` (a decoded contradicting
+ * observation). Callers map it to a reject code only through {@link evidenceBindingRejectSuffix}.
  */
-export type EvidenceBinding =
-  | { readonly bound: true; readonly dimensions: readonly EvidenceBindingDimension[] }
+export type UnboundEvidence =
   | {
       readonly bound: false
+      readonly kind: 'missing'
       readonly reason: 'no_requirement'
       readonly missingEvidence: 'evidence_binding_requirement'
     }
   | {
       readonly bound: false
-      readonly reason: EvidenceUnboundReason
+      readonly kind: 'missing'
+      readonly reason: EvidenceGapReason
       readonly dimension: EvidenceBindingDimension
       /** Index of the first unbound requirement. */
       readonly index: number
@@ -106,6 +129,56 @@ export type EvidenceBinding =
         | `observed_${EvidenceBindingDimension}_fact`
         | `bound_${EvidenceBindingDimension}`
     }
+  | {
+      readonly bound: false
+      readonly kind: 'contradicted'
+      readonly reason: EvidenceContradictionReason
+      readonly dimension: EvidenceBindingDimension
+      /** Index of the first unbound requirement. */
+      readonly index: number
+      readonly missingEvidence: `bound_${EvidenceBindingDimension}`
+    }
+
+export type EvidenceBinding =
+  | { readonly bound: true; readonly dimensions: readonly EvidenceBindingDimension[] }
+  | UnboundEvidence
+
+/**
+ * Reject-code suffix for an unbound result (the oracle adds its own prefix). The one shared mapping every migrated
+ * oracle uses: a contradiction is `<dimension>_unbound` (classified refuted), missing evidence is
+ * `<dimension>_unobserved` / `requirement_unobserved` (classified flash_suppliable, never a refutation, so a retest
+ * can never read missing evidence as `fixed`). Register both spellings in the reject lattice.
+ */
+/** Lower snake_case code token per dimension (the reject lattice lowercases codes before lookup). */
+const DIMENSION_CODE = Object.freeze({
+  object: 'object',
+  principal: 'principal',
+  operation: 'operation',
+  requestPlane: 'request_plane',
+  delta: 'delta',
+} as const satisfies Record<EvidenceBindingDimension, string>)
+type DimensionCode = (typeof DIMENSION_CODE)[EvidenceBindingDimension]
+
+export type EvidenceBindingRejectSuffix =
+  | `${DimensionCode}_unbound`
+  | `${DimensionCode | 'requirement'}_unobserved`
+
+function assertNeverUnbound(b: never): never {
+  throw new TypeError(`unknown unbound evidence kind ${JSON.stringify(b)}`)
+}
+
+export function evidenceBindingRejectSuffix(b: UnboundEvidence): EvidenceBindingRejectSuffix {
+  switch (b.kind) {
+    case 'contradicted':
+      return `${DIMENSION_CODE[b.dimension]}_unbound`
+    case 'missing':
+      return b.reason === 'no_requirement'
+        ? 'requirement_unobserved'
+        : `${DIMENSION_CODE[b.dimension]}_unobserved`
+    default:
+      return assertNeverUnbound(b)
+  }
+}
 
 /** Host-recorded request fields under the fact-graph / oracle exchange naming (absent headers or body = none sent). */
 export interface RecordedRequest {
@@ -226,25 +299,47 @@ function unboundReason(r: EvidenceBindingRequirement): EvidenceUnboundReason | n
 
 /**
  * Bind a citation to its claim along every required dimension. Bound only when at least one requirement is given and
- * every requirement binds; otherwise the first unbound requirement's dimension, index, and typed reason.
+ * every requirement binds; otherwise the first missing-evidence requirement if any (never order-dependent), else the
+ * first contradicting one, with its dimension, index, and typed reason.
  */
 export function bindEvidence(required: readonly EvidenceBindingRequirement[]): EvidenceBinding {
   if (required.length === 0)
     return Object.freeze({
       bound: false,
+      kind: 'missing',
       reason: 'no_requirement',
       missingEvidence: 'evidence_binding_requirement',
     })
+  // Missing evidence wins over a contradiction anywhere in the list (order-free): an unobserved fact never refutes.
+  let contradiction: UnboundEvidence | null = null
   for (const [index, r] of required.entries()) {
     const reason = unboundReason(r)
-    if (reason !== null) {
+    if (reason === null) continue
+    const dimension = r.dimension
+    if (!isContradiction(reason)) {
       const missingEvidence =
         reason === 'unobserved_fact'
-          ? (`observed_${r.dimension}_fact` as const)
-          : (`bound_${r.dimension}` as const)
-      return Object.freeze({ bound: false, reason, dimension: r.dimension, index, missingEvidence })
+          ? (`observed_${dimension}_fact` as const)
+          : (`bound_${dimension}` as const)
+      return Object.freeze({
+        bound: false,
+        kind: 'missing',
+        reason,
+        dimension,
+        index,
+        missingEvidence,
+      })
     }
+    contradiction ??= Object.freeze({
+      bound: false,
+      kind: 'contradicted',
+      reason,
+      dimension,
+      index,
+      missingEvidence: `bound_${dimension}` as const,
+    })
   }
+  if (contradiction) return contradiction
   return Object.freeze({
     bound: true,
     dimensions: Object.freeze([...new Set(required.map(r => r.dimension))]),
