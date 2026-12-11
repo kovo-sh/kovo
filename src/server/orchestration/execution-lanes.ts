@@ -343,7 +343,6 @@ export abstract class ExecutionLanes extends ExecutionGrants {
         wallClockRotationsByRun: this.wallClockRotationsByRun,
         proofObligationByRun: this.proofObligationByRun,
         gapValidationByRun: this.gapValidationByRun,
-        lastAssignmentMetrics: this.lastAssignmentMetrics,
       },
       runId,
       reason,

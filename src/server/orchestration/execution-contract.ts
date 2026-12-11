@@ -48,7 +48,6 @@ export abstract class ExecutionContract {
   protected abstract readonly providerStallWallSavedByRun: Execution['providerStallWallSavedByRun']
   protected abstract readonly wallClockRotationsByRun: Execution['wallClockRotationsByRun']
   protected abstract readonly warmPoolPolicyRotationsByRun: Execution['warmPoolPolicyRotationsByRun']
-  protected abstract readonly lastAssignmentMetrics: Execution['lastAssignmentMetrics']
   protected abstract readonly agenticFloorDispatchedAt: Execution['agenticFloorDispatchedAt']
   protected abstract readonly agenticFloorStartedAt: Execution['agenticFloorStartedAt']
   protected abstract readonly agenticFloorFinishedAt: Execution['agenticFloorFinishedAt']
