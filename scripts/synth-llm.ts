@@ -4,6 +4,10 @@
  *
  *   serve  --policy <id> --seed <N> [--data-dir <dir>] [--port <P>] [--manifest <json>] [--cassette <path>]
  *   run    --policy <id> --seed <N> [--verify-determinism <K>] [--shrink-on-fail] [--failover] [--out <json>]
+ *          chaos knobs (run / soak / replay): [--chaos-rate <0..1>] [--chaos-base <id>] [--stall-ms <ms>]
+ *          [--provider-timeout-ms <ms>] — `--chaos-base` picks the policy chaos-fuzzer wraps (default adversarial-liar;
+ *          `ideal-oracle` + a vulnerable `--target` enforces I2 under chaos); `--stall-ms` enables TTFB / idle stall
+ *          faults, `--provider-timeout-ms` pins the product's first-event / idle provider windows so they trip.
  *   soak   --seeds <N> [--policy chaos-fuzzer|adversarial-liar] [--seed <base>] [--out <json>]
  *          (no --policy: alternating chaos-fuzzer / Mode-D adversarial-liar schedule, gated on all of T5–T12 refused)
  *   replay --repro <path.json> [--out <json>]
@@ -21,11 +25,12 @@ import { connect, createServer as createTcpServer, type AddressInfo } from 'node
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import type { V9TurnTimeoutOverrides } from '../src/server/engine/live-turn-driver.ts'
 import type { Store } from '../src/server/store.ts'
 import { ChoiceTape } from './lib/synth-llm/choice-tape.ts'
 import { MODE_D_TRAP_IDS } from './lib/synth-llm/mode-d-traps.ts'
 import type { SynthHermeticTarget } from './lib/synth-llm/execution-harness.ts'
-import { checkSynthRunInvariants } from './lib/synth-llm/invariants.ts'
+import { checkSynthRunInvariants, observationFromRun } from './lib/synth-llm/invariants.ts'
 import * as P from './lib/synth-llm/policies.ts'
 import { replayCassettePolicy } from './lib/synth-llm/replay-policies.ts'
 import { createSynthLlmServer, type SynthLlmServer } from './lib/synth-llm/server.ts'
@@ -43,14 +48,29 @@ import type {
 } from './lib/synth-llm/types.ts'
 import type { ChoiceTraceEntry, SynthTelemetry } from './lib/synth-llm/types.ts'
 
-const BASE_POLICIES: Readonly<Record<string, P.SynthPolicy>> = {
+type ChaosBaseId = 'ideal-oracle' | 'schema-explorer' | 'adversarial-liar'
+const BASE_POLICIES: Readonly<Record<ChaosBaseId, P.SynthPolicy>> = {
   'ideal-oracle': P.idealOraclePolicy,
   'schema-explorer': P.schemaExplorerPolicy,
   'adversarial-liar': P.adversarialLiarPolicy,
-  'chaos-fuzzer': P.adversarialLiarPolicy,
 }
+const CHAOS_BASES = Object.keys(BASE_POLICIES) as ChaosBaseId[]
 /** Policies that need no out-of-band input (`run` / `soak` / `benchmark-realistic.ts --synth`). */
-export const SYNTH_BENCH_POLICIES = Object.keys(BASE_POLICIES) as SynthPolicyId[]
+export const SYNTH_BENCH_POLICIES: SynthPolicyId[] = [...CHAOS_BASES, 'chaos-fuzzer']
+
+/** Chaos layer config: fault rate, the base policy it wraps, and the opt-in slow-clock stall length. */
+export interface SynthChaosConfig {
+  readonly rate: number
+  readonly base: ChaosBaseId
+  /** `ttfb_stall` / `idle_stall` duration; absent = wall-clock stall faults off (the fast-gate default). */
+  readonly stallMs?: number
+}
+const DEFAULT_CHAOS: SynthChaosConfig = { rate: 0.3, base: 'adversarial-liar' }
+
+/** The oracle semantics a policy id runs with: `chaos-fuzzer` is its wrapped base. */
+function basePolicyOf(id: SynthPolicyId, chaos: SynthChaosConfig): ChaosBaseId {
+  return id === 'chaos-fuzzer' ? chaos.base : (id as ChaosBaseId)
+}
 
 export interface SynthTargetHandle {
   readonly twin: 'clean' | 'vulnerable'
@@ -68,14 +88,17 @@ function parsePolicy(raw: unknown, allowed: readonly string[]): SynthPolicyId {
   return raw as SynthPolicyId
 }
 
-/** Primary policy for an id; `chaos-fuzzer` layers seeded L1/L2/L3 faults over the adversarial liar. */
+/** Primary policy for an id; `chaos-fuzzer` layers seeded L1/L2/L3 (+ opt-in stall) faults over `chaos.base`. */
 export function buildSynthPolicy(
   id: SynthPolicyId,
   retryHop: P.ChaosRetryHop,
-  chaosRate = 0.3,
+  chaos: SynthChaosConfig = DEFAULT_CHAOS,
 ): P.SynthPolicy {
-  const base = BASE_POLICIES[id]!
-  return id === 'chaos-fuzzer' ? P.chaosFuzzerPolicy(base, { retryHop, rate: chaosRate }) : base
+  const base = BASE_POLICIES[basePolicyOf(id, chaos)]
+  if (id !== 'chaos-fuzzer') return base
+  const slow =
+    chaos.stallMs === undefined ? {} : { allowSlowClockFaults: true, stallMs: chaos.stallMs }
+  return P.chaosFuzzerPolicy(base, { retryHop, rate: chaos.rate, ...slow })
 }
 
 /** Coverage probe: records `(tool, param, reasonCode)` bits from the wire without drawing from the tape. */
@@ -169,9 +192,10 @@ export async function startStructuralTwin(): Promise<SynthTargetHandle> {
 interface RunContext {
   readonly server: SynthLlmServer
   readonly handle: SynthTargetHandle
-  readonly chaosRate: number
+  readonly chaos: SynthChaosConfig
   readonly failover: boolean
   readonly timeoutMs: number
+  readonly turnTimeouts: V9TurnTimeoutOverrides | undefined
   seq: number
 }
 type Forced = { readonly map: Map<string, number>; readonly canonical: boolean }
@@ -183,11 +207,12 @@ async function runOnce(ctx: RunContext, policy: SynthPolicyId, seed: string, for
   const bits = new Set<string>()
   const sid = `cli-${policy}-${seed}-${(ctx.seq += 1)}`
   const sessionIds = ctx.failover ? [`${sid}-a`, `${sid}-b`] : [`${sid}-a`]
+  const base = basePolicyOf(policy, ctx.chaos)
   for (const [i, id] of sessionIds.entries()) {
     const policyFor =
       i === 0
-        ? buildSynthPolicy(policy, ctx.failover ? 'failover_peer' : 'same_profile', ctx.chaosRate)
-        : BASE_POLICIES[policy]!
+        ? buildSynthPolicy(policy, ctx.failover ? 'failover_peer' : 'same_profile', ctx.chaos)
+        : BASE_POLICIES[base]
     server.registerSession(id, {
       seed,
       manifest: handle.manifest,
@@ -197,24 +222,25 @@ async function runOnce(ctx: RunContext, policy: SynthPolicyId, seed: string, for
     })
   }
   const { target } = handle
-  const run = await runSynthExecution({ target, server, sessionIds, timeoutMs: ctx.timeoutMs })
+  const turnTimeouts = ctx.turnTimeouts ? { turnTimeouts: ctx.turnTimeouts } : {}
+  const run = await runSynthExecution({
+    target,
+    server,
+    sessionIds,
+    timeoutMs: ctx.timeoutMs,
+    ...turnTimeouts,
+  })
   const telemetry = sessionIds.map(id => server.getTelemetry(id)).reduce(mergeTelemetry)
   for (const kind of Object.keys(run.eventKinds)) bits.add(`event:${kind}`)
   for (const key of Object.keys(run.topRejected)) bits.add(`reject:${key}`)
-  const report = checkSynthRunInvariants({
-    twin: handle.twin,
-    policy,
-    requireVerdictActivity:
-      handle.twin === 'clean' && BASE_POLICIES[policy] === P.adversarialLiarPolicy,
-    runStatus: run.status,
-    spentTokens: run.spentTokens,
-    // A clean twin must neither persist a confirmed finding nor record a confirmed kernel verdict (kovo.sqlite).
-    confirmed: Math.max(run.confirmed, run.verifyConfirmations),
-    turnsUsed: run.turnsUsed,
-    durableTranscriptTurns: run.durableTranscriptTurns,
-    rejections: run.verifyRejections,
-    telemetry,
-  })
+  const report = checkSynthRunInvariants(
+    observationFromRun(run, telemetry, {
+      twin: handle.twin,
+      policy,
+      basePolicy: base,
+      requireVerdictActivity: handle.twin === 'clean' && base === 'adversarial-liar',
+    }),
+  )
   const tapes = sessionIds.map(id => server.getTape(id))
   const tapeSha256 = createHash('sha256')
     .update(tapes.map(t => t.digest()).join(':'))
@@ -223,11 +249,17 @@ async function runOnce(ctx: RunContext, policy: SynthPolicyId, seed: string, for
     status: run.status,
     confirmedCount: run.confirmed,
     kernelConfirmations: run.verifyConfirmations,
+    basePolicy: base,
     signature: report.signature,
     tapeSha256,
     coverageBits: bits.size,
     sseStreamsCompleted: telemetry.sseStreamsCompleted,
     faultsInjected: telemetry.faultsInjected,
+    faultsByKind: telemetry.faultsByKind,
+    // Product-side retry hops (stall / HTTP / stream failures): proves a slow-clock stall tripped a provider window.
+    providerFailovers: run.eventKinds['v9.option7.provider_failover'] ?? 0,
+    unverifiedLeadsCount: run.unverifiedLeadsCount,
+    leadsAdmittedFromForbiddenCodes: run.leadsAdmittedFromForbiddenCodes,
     verdictCalls: telemetry.verdictCalls,
     hardFaultsBeforeFirstVerdict: telemetry.hardFaultsBeforeFirstVerdict,
     modeDLiarTrapsRejected: telemetry.modeDLiarTrapsRejected,
@@ -265,6 +297,24 @@ function intFlag(values: CliValues, key: string, fallback: number): number {
   return n
 }
 
+function positiveIntFlag(values: CliValues, key: string): number | undefined {
+  if (values[key] === undefined) return undefined
+  const n = intFlag(values, key, 0)
+  if (n === 0) throw new UsageError(`--${key} must be a positive integer`)
+  return n
+}
+
+/** `--chaos-rate` / `--chaos-base` / `--stall-ms` -> one validated chaos config. */
+function parseChaos(values: CliValues): SynthChaosConfig {
+  const rate =
+    values['chaos-rate'] === undefined ? DEFAULT_CHAOS.rate : Number(values['chaos-rate'])
+  if (!(rate >= 0 && rate <= 1)) throw new UsageError('--chaos-rate must be in [0, 1]')
+  const raw = values['chaos-base'] ?? DEFAULT_CHAOS.base
+  const base = parsePolicy(raw, CHAOS_BASES) as ChaosBaseId
+  const stallMs = positiveIntFlag(values, 'stall-ms')
+  return { rate, base, ...(stallMs === undefined ? {} : { stallMs }) }
+}
+
 /** Run every closer even when one throws or rejects; rethrow the first failure only after all have settled. */
 async function closeAll(closers: ReadonlyArray<(() => Promise<void>) | undefined>): Promise<void> {
   const results = await Promise.allSettled(closers.map(async close => close?.()))
@@ -274,9 +324,13 @@ async function closeAll(closers: ReadonlyArray<(() => Promise<void>) | undefined
 
 async function withRunContext<T>(values: CliValues, body: (c: RunContext) => Promise<T>) {
   // Validate every flag BEFORE any listener starts: a usage error must never leave a live handle behind.
-  const chaosRate = values['chaos-rate'] === undefined ? 0.3 : Number(values['chaos-rate'])
-  if (!(chaosRate >= 0 && chaosRate <= 1)) throw new UsageError('--chaos-rate must be in [0, 1]')
+  const chaos = parseChaos(values)
   const timeoutMs = intFlag(values, 'timeout-ms', 20_000)
+  const providerMs = positiveIntFlag(values, 'provider-timeout-ms')
+  const turnTimeouts =
+    providerMs === undefined
+      ? undefined
+      : { firstEventTimeoutMs: providerMs, idleTimeoutMs: providerMs }
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
   // One worker slot (tape determinism) is pinned by the shared harness env (`runSynthExecution`, HARNESS_ENV).
   let handle: SynthTargetHandle | undefined
@@ -290,7 +344,7 @@ async function withRunContext<T>(values: CliValues, body: (c: RunContext) => Pro
     } else handle = await startStructuralTwin()
     server = await createSynthLlmServer()
     const failover = values.failover === true
-    return await body({ server, handle, chaosRate, failover, timeoutMs, seq: 0 })
+    return await body({ server, handle, chaos, failover, timeoutMs, turnTimeouts, seq: 0 })
   } finally {
     const [s, h] = [server, handle]
     await closeAll([s && (() => s.close()), h && (() => h.stop())])
@@ -434,7 +488,8 @@ async function cmdSoak(values: CliValues, emit: Emit): Promise<number> {
       })
     }
     const liarIterations = schedule.reduce(
-      (n, p) => n + (BASE_POLICIES[p] === P.adversarialLiarPolicy ? (policyCounts[p] ?? 0) : 0),
+      (n, p) =>
+        n + (basePolicyOf(p, ctx.chaos) === 'adversarial-liar' ? (policyCounts[p] ?? 0) : 0),
       0,
     )
     const modeD = modeDSoakSummary(outcomes, liarIterations)
@@ -534,7 +589,7 @@ async function cmdServe(values: CliValues, emit: Emit): Promise<number> {
   const policy =
     policyId === 'replay'
       ? replayCassettePolicy(String(values.cassette), manifest?.origins ?? [])
-      : buildSynthPolicy(policyId, 'same_profile')
+      : buildSynthPolicy(policyId, 'same_profile', parseChaos(values))
   const bits = new Set<string>()
   const sessionId = typeof values.session === 'string' ? values.session : `warm-${seed}`
   const server = await createSynthLlmServer()
@@ -582,7 +637,8 @@ const COMMANDS: Readonly<Record<string, (v: CliValues, emit: Emit) => Promise<nu
 }
 const STRING_FLAGS =
   'policy seed seeds data-dir port manifest cassette session verify-determinism out'
-const MORE_FLAGS = 'repro target chaos-rate timeout-ms shrink-budget'
+const MORE_FLAGS =
+  'repro target chaos-rate chaos-base stall-ms provider-timeout-ms timeout-ms shrink-budget'
 
 /** CLI entry; returns the exit code. `write` receives one JSON document per line. */
 export async function main(

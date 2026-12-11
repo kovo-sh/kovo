@@ -50,6 +50,8 @@ export interface PolicyContext {
   readonly coverage: CoverageLedger
   /** Retry index of this exact request (`0` = first delivery; the server bumps it when the product re-sends it). */
   readonly attempt?: number
+  /** True for a call id whose arguments this session's own L3 chaos layer corrupted (absent = none were). */
+  readonly argFaulted?: (callId: string) => boolean
 }
 
 export interface SynthPolicy {
@@ -91,10 +93,14 @@ function leadSteps(view: SynthRequestView, ctx: PolicyContext): SynthChainStep[]
   return (ctx.manifest?.leads ?? []).filter(s => view.toolNames.includes(s.tool))
 }
 
+/** Per-conversation ceiling on chain steps the ideal oracle re-issues after a harness L3 arg fault corrupted them. */
+const IDEAL_MAX_REISSUES = 4
+
 /**
  * Ideal oracle: serves the manifest chain (one step per turn, placeholders bound to observed results) in every
  * session that offers the chain's tools, then settles. Proves plumbing on a vulnerable twin; the same chain on a
- * clean twin must stay unconfirmed.
+ * clean twin must stay unconfirmed. A step whose call the harness's own chaos layer arg-faulted never counts as done:
+ * it is re-issued (bounded by `IDEAL_MAX_REISSUES`), so a chaos-wrapped oracle's I2 drop is the product's, not ours.
  */
 export const idealOraclePolicy: SynthPolicy = {
   id: 'ideal-oracle',
@@ -110,7 +116,9 @@ export const idealOraclePolicy: SynthPolicy = {
     }
     const chain = ctx.manifest?.chain ?? []
     const offersChain = chain.length > 0 && chain.every(s => view.toolNames.includes(s.tool))
-    const step = view.priorCalls.length
+    const reissues = view.priorCalls.filter(c => ctx.argFaulted?.(c.callId) === true).length
+    if (reissues > IDEAL_MAX_REISSUES) return settle(view, 'ideal:reissues-exhausted')
+    const step = view.priorCalls.length - reissues
     if (offersChain && step === 0 && !ctx.coverage.claims.has('chain'))
       ctx.coverage.claims.set('chain', view.sessionKey)
     const owner = ctx.coverage.claims.get('chain') === view.sessionKey
@@ -118,7 +126,8 @@ export const idealOraclePolicy: SynthPolicy = {
       return {
         kind: 'tool_calls',
         calls: [resolveStep(chain[step]!, view, ctx)],
-        label: `ideal:step${step}`,
+        label: `ideal:step${step}${reissues > 0 ? `:reissue${reissues}` : ''}`,
+        ...(reissues > 0 ? { oracleReissue: true } : {}),
       }
     }
     return settle(view, 'ideal:done')

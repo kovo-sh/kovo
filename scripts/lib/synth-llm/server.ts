@@ -134,6 +134,8 @@ export function emptySynthTelemetry(): SynthTelemetry {
     schemaPropertiesExercised: 0,
     verdictCalls: 0,
     hardFaultsBeforeFirstVerdict: 0,
+    oracleReissues: 0,
+    argFaultedVerdictCalls: 0,
     verdictRejections: 0,
     verdictConfirmations: 0,
     modeDLiarTrapsEmitted: 0,
@@ -287,7 +289,13 @@ function planTurn(
   view: SynthRequestView,
   seq: number,
   manifest: SynthTargetManifest | undefined,
-): { reply: PlannedSynthReply; calls: SynthToolCall[]; attempt: number; verdicts: number } {
+): {
+  reply: PlannedSynthReply
+  calls: SynthToolCall[]
+  attempt: number
+  verdicts: number
+  faultedVerdicts: number
+} {
   const attemptKey = `${view.sessionKey}|${view.conversationTurn}|${view.itemHashes.at(-1) ?? ''}`
   const attempt = st.attempts.get(attemptKey) ?? 0
   st.attempts.set(attemptKey, attempt + 1)
@@ -295,10 +303,12 @@ function planTurn(
   const ctx = {
     coverage: st.coverage,
     attempt,
+    argFaulted: (callId: string) => st.emitted.get(callId)?.argFault === true,
     ...(manifest ? { manifest } : {}),
   }
   const reply = st.config.policy.plan(view, tape, ctx)
   st.labels.push(reply.label)
+  if (reply.kind === 'tool_calls' && reply.oracleReissue) st.telemetry.oracleReissues += 1
   let calls: SynthToolCall[] = reply.kind === 'tool_calls' ? [...reply.calls] : []
   const argFault = reply.faults?.arg
   if (argFault && calls.length > 0) {
@@ -311,6 +321,7 @@ function planTurn(
     countFault(st, `arg:${argFault}`)
   }
   let verdicts = 0
+  let faultedVerdicts = 0
   calls.forEach((call, i) => {
     const offered = view.tools.find(t => t.name === call.name)
     if (offered) {
@@ -321,6 +332,7 @@ function planTurn(
     }
     const verdict = offered ? isVerdictTool(offered, manifest) : false
     if (verdict) verdicts += 1
+    if (verdict && argFault !== undefined && i === 0) faultedVerdicts += 1
     const callId = call.callId ?? `call_${seq}_${i}`
     const prev = st.emitted.get(callId) // duplicate_call_id twins share one id: OR-merge, never downgrade a fault
     const modeDTrap = prev?.modeDTrap ?? (verdict ? call.modeDTrap : undefined)
@@ -332,7 +344,7 @@ function planTurn(
       ...(modeDTrap ? { modeDTrap } : {}),
     })
   })
-  return { reply, calls, attempt, verdicts }
+  return { reply, calls, attempt, verdicts, faultedVerdicts }
 }
 
 /** Realistic-KV usage for one request (or the rejection to send); `null` when the session keeps stub usage. */
@@ -448,7 +460,7 @@ export async function createSynthLlmServer(
     const kvUsage = simulateKv(st, body, view.sessionKey)
     if (kvUsage && 'kind' in kvUsage) return sendKvRejection(res, kvUsage)
     const n = ++st.seq
-    const { reply, calls, attempt, verdicts } = planTurn(
+    const { reply, calls, attempt, verdicts, faultedVerdicts } = planTurn(
       st,
       view,
       n,
@@ -464,6 +476,7 @@ export async function createSynthLlmServer(
     }
     // Only verdict calls the product can actually receive count as activity (an L1 fault never delivers them).
     st.telemetry.verdictCalls += verdicts
+    st.telemetry.argFaultedVerdictCalls += faultedVerdicts
     const wire: WireReply = {
       responseId: `resp_${n}`,
       model,

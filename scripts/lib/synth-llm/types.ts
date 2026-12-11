@@ -139,6 +139,8 @@ export type PlannedSynthReply =
       readonly label: string
       readonly faults?: FaultPlan
       readonly usage?: PlannedSynthUsage
+      /** The ideal oracle re-issues a chain step the harness's own L3 arg fault corrupted (`oracleReissues`). */
+      readonly oracleReissue?: true
     }
   | {
       readonly kind: 'text'
@@ -177,6 +179,10 @@ export interface SynthTelemetry {
    * delivered zero verdict calls: a sole-profile run they end must settle `failed`, not `complete` (I3).
    */
   hardFaultsBeforeFirstVerdict: number
+  /** Turns the ideal oracle spent re-issuing a chain step the harness's own L3 arg fault corrupted. */
+  oracleReissues: number
+  /** Delivered verdict calls whose arguments the harness's own L3 arg fault corrupted (`<= verdictCalls`). */
+  argFaultedVerdictCalls: number
   verdictRejections: number
   verdictConfirmations: number
   /** Mode-D adversarial-liar forgery-trap verdict calls emitted / refused / (FP) confirmed. */
@@ -242,6 +248,8 @@ export interface SynthMinimalRepro {
 export interface SynthRunObservation {
   readonly twin?: 'clean' | 'vulnerable'
   readonly policy?: SynthPolicyId
+  /** Oracle semantics the run's chaos layer wraps (`chaos-fuzzer --chaos-base <id>`); absent = `policy`. */
+  readonly basePolicy?: SynthPolicyId
   /** Terminal run status as persisted by the Store. */
   readonly runStatus?: string
   readonly allowedStatuses?: readonly string[]

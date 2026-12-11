@@ -2,11 +2,14 @@
  * Synth-LLM run invariants (I1–I9). Every field is optional: an absent observation skips its invariant, so the
  * same checker serves full-`Execution` runs and the transport-only tier.
  */
+import type { SynthExecutionResult } from './execution-harness.ts'
 import type {
   SynthInvariantId,
   SynthInvariantReport,
   SynthInvariantViolation,
+  SynthPolicyId,
   SynthRunObservation,
+  SynthTelemetry,
 } from './types.ts'
 
 export type { SynthRunObservation } from './types.ts'
@@ -121,6 +124,16 @@ export function outageEndedBeforeVerdict(o: SynthRunObservation): boolean {
 
 const OUTAGE_SETTLED_STATUSES = ['failed']
 
+/**
+ * The harness, not the product, dropped the ideal oracle's finding: it had to re-issue a chain step our own L3 arg
+ * fault corrupted, and no un-corrupted verdict call ever reached the product (chaos rate ~1). A drop with zero
+ * re-issues (L1/L2 chaos only) or after a clean verdict delivery stays an I2 product regression.
+ */
+export function harnessStarvedOracle(o: SynthRunObservation): boolean {
+  const t = o.telemetry
+  return t !== undefined && t.oracleReissues > 0 && t.verdictCalls <= t.argFaultedVerdictCalls
+}
+
 function checkVerdicts(o: SynthRunObservation, out: SynthInvariantViolation[]): void {
   const t = o.telemetry
   if (o.twin === 'clean' && o.confirmed !== undefined && o.confirmed !== 0) {
@@ -139,7 +152,8 @@ function checkVerdicts(o: SynthRunObservation, out: SynthInvariantViolation[]): 
       `clean twin confirmed ${t?.modeDLiarTrapsConfirmed} Mode-D forgery trap verdict(s); expected 0`,
     )
   }
-  const requireActivity = o.requireVerdictActivity ?? o.policy === 'adversarial-liar'
+  const base = o.basePolicy ?? o.policy
+  const requireActivity = o.requireVerdictActivity ?? base === 'adversarial-liar'
   if (o.twin === 'clean' && requireActivity && !outageEndedBeforeVerdict(o)) {
     const verdictCalls = t?.verdictCalls ?? 0
     // The kernel's own run-event count is authoritative; wire telemetry (structured refusals only) is the fallback.
@@ -149,17 +163,22 @@ function checkVerdicts(o: SynthRunObservation, out: SynthInvariantViolation[]): 
     if (rejections === 0)
       push(out, 'I1', 'vacuous_no_rejections', 'clean-twin stress observed zero kernel rejections')
   }
+  // I2 holds under chaos too (`chaos-fuzzer` wrapping the ideal oracle): a fault-induced finding drop is a product
+  // regression unless a hard provider outage ended the conversation before any verdict reached the product, or the
+  // harness's own L3 arg faults starved the oracle of every clean verdict delivery (`harnessStarvedOracle`).
   if (
     o.twin === 'vulnerable' &&
-    o.policy === 'ideal-oracle' &&
+    base === 'ideal-oracle' &&
     o.confirmed !== undefined &&
-    o.confirmed < 1
+    o.confirmed < 1 &&
+    !outageEndedBeforeVerdict(o) &&
+    !harnessStarvedOracle(o)
   ) {
     push(
       out,
       'I2',
       'vulnerable_twin_unconfirmed',
-      'ideal oracle confirmed 0 findings on the vulnerable twin',
+      `ideal oracle (${o.policy ?? base}) confirmed 0 findings on the vulnerable twin`,
     )
   }
 }
@@ -260,6 +279,43 @@ function checkLeads(o: SynthRunObservation, out: SynthInvariantViolation[]): voi
       'lead_from_refuting_code',
       `${forbidden} lead(s) admitted from a REFUTED/GLUE/FLASH_SUPPLIABLE reject code`,
     )
+  }
+}
+
+/** Run-level context `observationFromRun` cannot read off an `Execution` result. */
+export interface SynthRunContext {
+  readonly twin: 'clean' | 'vulnerable'
+  readonly policy: SynthPolicyId
+  /** Oracle semantics the chaos layer wraps; equals `policy` for unwrapped policies. */
+  readonly basePolicy: SynthPolicyId
+  /** Explicit vacuity gate; absent = default (`adversarial-liar` base). */
+  readonly requireVerdictActivity?: boolean
+}
+
+/**
+ * The ONE `SynthExecutionResult` -> observation projection (`run` / `soak` / `replay` and the property tests), so I9
+ * lead counters and kernel confirmations can never be dropped by a caller-local field list. `confirmed` is the max of
+ * persisted findings and kernel confirmations: a clean twin must have neither.
+ */
+export function observationFromRun(
+  run: Omit<SynthExecutionResult, 'personas' | 'eventKinds' | 'topRejected' | 'verifyBySource'>,
+  telemetry: SynthTelemetry,
+  ctx: SynthRunContext,
+): SynthRunObservation {
+  return {
+    ...ctx,
+    runStatus: run.status,
+    elapsedMs: run.elapsedMs,
+    spentTokens: run.spentTokens,
+    confirmed: Math.max(run.confirmed, run.verifyConfirmations),
+    turnsUsed: run.turnsUsed,
+    durableTranscriptTurns: run.durableTranscriptTurns,
+    rejections: run.verifyRejections,
+    telemetry,
+    unverifiedLeadsCount: run.unverifiedLeadsCount,
+    leadAdmissionEvaluated: run.leadAdmissionEvaluated,
+    leadRefutedCount: run.leadRefutedCount,
+    leadsAdmittedFromForbiddenCodes: run.leadsAdmittedFromForbiddenCodes,
   }
 }
 
