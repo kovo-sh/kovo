@@ -70,6 +70,12 @@ export interface EngineHttpResponse {
   readonly bodyText?: string
   /** True when the broker cut the body at its response-size cap (live broker transport). */
   readonly bodyTruncated?: boolean
+  /** M1: broker-scrubbed canonical base64 of exact non-UTF-8 response bytes (absent on UTF-8 / fail-closed bodies). */
+  readonly rawResponseBodyBase64?: string
+  /** M3: raw `Location` header lines on the wire, before parser dedupe (absent when no reader attested them). */
+  readonly locationCount?: number
+  /** True when a response header value exceeded the broker header ceiling (`headers` carries it clipped). */
+  readonly headerTruncated?: boolean
   readonly stateMutated?: boolean
   readonly crossTenantData?: boolean
   readonly durationMs?: number
