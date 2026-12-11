@@ -1,7 +1,7 @@
 /**
  * Forgiving, self-documenting `kovo.*` sandbox API helpers for `CodingProveHost` (`layer: verify`).
  *
- * Normalizes every accepted `kovo.http` call shape into one request and owns opaque mint-handle substitution.
+ * Normalizes every accepted `kovo.http` call shape into one request (mint handles: `prove-handle-subst.ts`, re-exported).
  * Misuse raises `ProveSandboxApiMisuseError` carrying the exact usage signature so the host classifies it as `sandbox_api_misuse` instead of an opaque `script_error`.
  */
 
@@ -16,6 +16,7 @@ import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { installProveBinaryRealm, realmBodyCarrierOf, realmGuard } from './prove-sandbox-binary.ts'
 import { openProveRealm, type ProveRoundClock } from './prove-realm-microtasks.ts'
 import { binaryCarrierBodyOf, type ProveWireBody } from './prove-wire-body.ts'
+import { tryParseJson } from './prove-handle-subst.ts'
 import {
   encodeRequestBody,
   headerKeyOf,
@@ -24,7 +25,7 @@ import {
   withQueryParams,
 } from '../../protocol/request-body-encoder.ts'
 
-const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
+export * from './prove-handle-subst.ts'
 
 const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
@@ -323,19 +324,6 @@ function normalizeHttpArgs(args: unknown[], byteBodies: boolean): NormalizedProv
   }
 }
 
-export function tryParseJson(text: string | undefined): unknown {
-  if (typeof text !== 'string') return undefined
-  const trimmed = text.trim()
-  if (trimmed.length === 0) return undefined
-  const first = trimmed[0]
-  if (first !== '{' && first !== '[' && first !== '"') return undefined
-  try {
-    return JSON.parse(trimmed) as unknown
-  } catch {
-    return undefined
-  }
-}
-
 /**
  * JSON, else an XML-typed document (shared wire codec), else a `text/x-component` RSC Flight data row. The media type
  * is the only Flight signal: a row-framed `text/plain` / `application/octet-stream` body is never sniffed as Flight.
@@ -347,85 +335,6 @@ export function parseStructuredProveResponse(
   const json = tryParseJson(body)
   if (json !== undefined || typeof body !== 'string') return json
   return decodeXmlWireBody(headers, body) ?? extractNextActionFlightData(headers, body)
-}
-
-type MintLookup = ReadonlyMap<string, { readonly plaintext: string }>
-
-/**
- * Formatted mints (`kovo.mint('victimCanary', { format })`) are self-substituting: handle === plaintext. A
- * form-urlencoded carrier percent-encodes an email's `@`, so the encoded spelling counts as the same send.
- */
-const slugHandlesIn = (text: string, mints: MintLookup): string[] =>
-  [...mints].flatMap(([handle, m]) =>
-    handle === m.plaintext && (text.includes(handle) || text.includes(encodeURIComponent(handle)))
-      ? [handle]
-      : [],
-  )
-
-export interface MintHandleSpan {
-  readonly handle: string
-  readonly start: number
-  readonly end: number
-}
-
-/** Exact `[start, end)` character spans of opaque minted handles inside `text` (optionally filtered to `targetHandles`). */
-export function findHandleSpans(
-  text: string | undefined,
-  targetHandles?: ReadonlySet<string>,
-): readonly MintHandleSpan[] {
-  if (typeof text !== 'string' || text.length === 0) return []
-  const spans: MintHandleSpan[] = []
-  MINT_HANDLE_RE.lastIndex = 0
-  for (let m = MINT_HANDLE_RE.exec(text); m !== null; m = MINT_HANDLE_RE.exec(text)) {
-    const handle = m[0]
-    if (!targetHandles || targetHandles.has(handle)) {
-      spans.push({ handle, start: m.index, end: m.index + handle.length })
-    }
-  }
-  return spans
-}
-
-export function extractHandles(text: string | undefined, mints?: MintLookup): string[] {
-  if (typeof text !== 'string' || text.length === 0) return []
-  const matches = text.match(MINT_HANDLE_RE) ?? []
-  return [...new Set([...matches, ...(mints ? slugHandlesIn(text, mints) : [])])]
-}
-
-export function replaceHandlesRaw(text: string, mints: MintLookup): string {
-  return text.replace(MINT_HANDLE_RE, token => mints.get(token)?.plaintext ?? token)
-}
-
-export function substituteUrlHandles(
-  rawUrl: string,
-  targetOrigin: string,
-  mints: MintLookup,
-): string {
-  const parsed = new URL(rawUrl, targetOrigin)
-  parsed.pathname = replaceHandlesRaw(parsed.pathname, mints)
-  // Raw swap of URL-safe handles only: `?flag`, `+`, `%2e`, key order stay byte-exact (no URLSearchParams re-serialize).
-  if (parsed.search.search(MINT_HANDLE_RE) !== -1) {
-    parsed.search = parsed.search.replace(MINT_HANDLE_RE, token => {
-      const plaintext = mints.get(token)?.plaintext
-      return plaintext === undefined ? token : encodeURIComponent(plaintext)
-    })
-  }
-  return parsed.href
-}
-
-export function substituteBodyHandles(
-  rawBody: string | undefined,
-  mints: MintLookup,
-): string | undefined {
-  if (rawBody === undefined) return undefined
-  // No handle => the script's exact bytes go on the wire (in-memory byte bodies are never re-serialized).
-  if (rawBody.search(MINT_HANDLE_RE) === -1) return rawBody
-  // Valid JSON: a handle can only sit inside a string literal, so a raw-text swap of the JSON-escaped plaintext keeps
-  // every other byte (2^53+ integers, signed/HMAC whitespace, key order) exactly as the script wrote it.
-  if (tryParseJson(rawBody) === undefined) return replaceHandlesRaw(rawBody, mints)
-  return rawBody.replace(MINT_HANDLE_RE, token => {
-    const plaintext = mints.get(token)?.plaintext
-    return plaintext === undefined ? token : JSON.stringify(plaintext).slice(1, -1)
-  })
 }
 
 /** Host `URLSearchParams` behind each sandbox-realm `URLSearchParams` shim (read by the `kovo.http` normalizer). */
