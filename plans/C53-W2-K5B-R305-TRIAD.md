@@ -16,11 +16,11 @@ The totality extractor reads literal arguments of reject helpers and string-valu
 compose the emitted `rejectedBy` at runtime, so the code that reaches `classifyKernelRejectCode` /
 `isKernelRefutation` is never the literal the test checks:
 
-| Site | Emitted shape | Emitted codes | Classified |
-| --- | --- | --- | --- |
-| `kernel/oracles/anti-abuse-parity.ts` `rej` | `anti_abuse_<suffix>` | 30 | 1 (`anti_abuse_custody_unbound`, hand-patched in 664e6b517) |
-| `kernel/oracles/protocol-state-helpers.ts` `rejectVerdict` | `<oracleId>_<code>` over 6 `*_REJECTS` tables | 100 | 0 |
-| `verify/adjudicator/v11-claim-adjudicator.ts` | `anti_abuse_exchange_unrecorded` (outside `kernel/oracles`) | 1 | 0 |
+| Site                                                       | Emitted shape                                               | Emitted codes | Classified                                                  |
+| ---------------------------------------------------------- | ----------------------------------------------------------- | ------------- | ----------------------------------------------------------- |
+| `kernel/oracles/anti-abuse-parity.ts` `rej`                | `anti_abuse_<suffix>`                                       | 30            | 1 (`anti_abuse_custody_unbound`, hand-patched in 664e6b517) |
+| `kernel/oracles/protocol-state-helpers.ts` `rejectVerdict` | `<oracleId>_<code>` over 6 `*_REJECTS` tables               | 100           | 0                                                           |
+| `verify/adjudicator/v11-claim-adjudicator.ts`              | `anti_abuse_exchange_unrecorded` (outside `kernel/oracles`) | 1             | 0                                                           |
 
 `*_REJECTS` values are `[need, reason]` tuples, so 17 protocol-state codes are unclassified even as bare suffixes
 (mass-premise writer/restricted premise codes, race overlap/timing codes, mass class/path codes, `rotation_not_fresh`,
