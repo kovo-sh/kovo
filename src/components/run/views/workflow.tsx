@@ -3,7 +3,7 @@
 // lineage highlight, camera, minimap, phase nav, replay. List mode, failure-first:
 // a pinned "Needs attention" lane (failed workers grouped by signature, approvals,
 // stalled workers), "Active now" capped at 6 rows, then grouped worker rows (each
-// worker listed once). Inspectors: worker, stack, queued steps, step, graph digest.
+// worker listed once). Inspectors: worker, stack, queued steps, step.
 import { useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
@@ -27,7 +27,7 @@ import { fmtTurns } from '../turn-format.ts'
 import { loadGraph, loadInspectors, ssrChunks } from './workflow-chunks.ts'
 import { isLive, QUEUE_ID, setExpanded, useWorkflowLayout } from './workflow-layout.ts'
 
-// The graph canvas (~45 KB) and inspectors (worker trace + timeline rail, stack, steps, digest) are
+// The graph canvas (~45 KB) and inspectors (worker trace + timeline rail, stack, steps) are
 // split chunks loaded on demand so the run route chunk stays inside its budget (see workflow-chunks.ts).
 // Start fetching inspectors on the client as soon as the workflow view is evaluated, so hydrating a
 // server-rendered inspector (deep link with `sel=worker:…`) never waits on a cold chunk.
@@ -39,7 +39,7 @@ function WorkflowGraph(props: ComponentProps<typeof LazyGraph>) {
   const Graph = (import.meta.env.SSR && ssrChunks.graph?.WorkflowGraph) || LazyGraph
   return <Graph {...props} />
 }
-type InspectorName = 'WorkerInspector' | 'StackInspector' | 'StepsInspector' | 'StepInspector' | 'DigestInspector'
+type InspectorName = 'WorkerInspector' | 'StackInspector' | 'StepsInspector' | 'StepInspector'
 type InspectorComponent = (props: InspectorProps) => ReactNode
 function lazyInspector(name: InspectorName) {
   const Lazy = lazy(() => loadInspectors().then(m => ({ default: m[name] as InspectorComponent })))
@@ -150,13 +150,6 @@ export function WorkflowView() {
     : sel.kind === 'worker' ? (L.byId.has(sel.id) ? sel.id : L.stacks.of.get(sel.id) ?? null)
       : sel.kind === 'stack' ? (L.byId.has(sel.id) ? sel.id : null)
         : sel.kind === 'steps' || sel.kind === 'step' ? (L.byId.has(QUEUE_ID) ? QUEUE_ID : null) : null
-  const focusSet = useMemo(() => {
-    if (sel?.kind !== 'digest') return null
-    const dg = detail.digests.find(d => d.id === sel.id)
-    if (!dg) return null
-    const rep = (id: string) => (L.byId.has(id) ? id : L.stacks.of.get(id) ?? id)
-    return new Set(dg.coveredAssignmentIds.map(rep).filter(id => L.byId.has(id)))
-  }, [sel, detail.digests, L])
 
   const select = useCallback((id: string | null) => {
     if (!id) return nav.select(null)
@@ -218,7 +211,6 @@ export function WorkflowView() {
       className="flex-none @max-[760px]/wftb:w-24"
     />
     {mode === 'list' && <GroupMenu />}
-    {detail.digests.length > 0 && <DigestMenu />}
     <button
       type="button"
       className={runBtn({ variant: replay ? 'ghostOn' : 'ghost' })}
@@ -252,7 +244,7 @@ export function WorkflowView() {
     {toolbar}
     {mode === 'graph'
       ? <Suspense fallback={<div className="relative min-h-0 flex-1 bg-canvas" aria-busy="true" aria-label="Loading workflow graph" />}>
-        <WorkflowGraph L={L} selId={selId} focusSet={focusSet} nomatch={nomatch} onSelect={select} onExpand={expand}
+        <WorkflowGraph L={L} selId={selId} nomatch={nomatch} onSelect={select} onExpand={expand}
           onReport={() => nav.setView('report')} replay={replay} onReplayClose={() => setReplay(false)} skipEntrance={viaKeyboard} />
       </Suspense>
       : <WorkerList matches={matches} terminal={terminal} />}
@@ -289,32 +281,6 @@ function GroupMenu() {
     label={<><span className="text-fg-subtle @max-[760px]/wftb:hidden">Group</span><span>{GROUPS.find(g => g[0] === group)?.[1]}</span></>}>
     <div className={RW.ddSec}>Grouping<KbdGroup keys={['⇧', 'G']} className="ml-auto" /></div>
     <Seg<Group> value={group} onChange={setGroup} fullWidth options={GROUPS.map(([value, label]) => ({ value, label }))} />
-  </Dropdown>
-}
-
-/** Memory summaries (saved workspace snapshots of older facts). */
-function DigestMenu() {
-  const { detail } = useRun()
-  const nav = useNav()
-  const ds = detail.digests
-  const active = ds.filter(d => d.active).length
-  return <Dropdown icon="archive" title="Memory summaries" menuClassName="w-[320px] p-1.5"
-    btnClassName={runBtn({ variant: nav.sel?.kind === 'digest' ? 'ghostOn' : 'ghost' })}
-    label={<><span className="text-fg-subtle @max-[760px]/wftb:hidden">Summaries</span><span className="tabular-nums">{active || ds.length}</span></>}>
-    {close => <>
-      <div className={cn(RW.ddSec, 'px-2 py-1.5')}>Memory summaries<span className="ml-auto font-normal tabular-nums">{active} active · {ds.length} total</span></div>
-      {ds.map(d => <button
-        key={d.id}
-        type="button"
-        role="menuitem"
-        className={cn(runDdItem({ active: nav.sel?.kind === 'digest' && nav.sel.id === d.id }), 'h-auto min-h-8 py-[5px]')}
-        onClick={() => { close(); nav.select({ kind: 'digest', id: d.id }) }}
-      >
-        <span className="min-w-0 truncate">Round {d.roundNo} · {d.level}{!d.active && <span className="text-fg-subtle"> · superseded</span>}</span>
-        <span className="ml-auto flex-none text-fg-subtle tabular-nums">{plural(d.coveredFactIds.length, 'fact')} · {d.coveredAssignmentIds.length} w</span>
-      </button>)}
-      <p className="mx-2 mb-0.5 mt-1.5 text-[11.5px] text-fg-subtle">Highlights covered workers.</p>
-    </>}
   </Dropdown>
 }
 
@@ -543,7 +509,6 @@ export const workflowInspectors: InspectorMap = {
   stack: lazyInspector('StackInspector'),
   steps: lazyInspector('StepsInspector'),
   step: lazyInspector('StepInspector'),
-  digest: lazyInspector('DigestInspector'),
 }
 
 // ---------------------------------------------------------------- worker activity (list rows + graph cards)

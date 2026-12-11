@@ -1,0 +1,190 @@
+{
+  "id": "bh38r-review-batch-own-link-map-key-fp",
+  "side": "fp",
+  "archetype": "bh38-batch-readback-own-link-id-keyed-map",
+  "description": "R3-05 review of BH38-R2: the readback is an id-keyed map, so the caller-owned record that links the foreign id carries its own id only as its map key. The own-link guard scans slice values only, so the own record's change read as a foreign delta. The foreign record is unchanged; no persisted cross-tenant mutation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via id-keyed map readback of a linking own record",
+    "impact": "Only the caller's own record changed after the batch; the foreign record is unchanged. The own record's reference to the foreign id must not be read as a persisted foreign mutation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant batch secret update with linked-record readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh38-member-a"
+    },
+    {
+      "handle": "victim_b",
+      "roleLabel": "admin (org-victim)",
+      "role": "admin",
+      "tenant": "org-victim",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh38-victim-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "rb_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/batch?ids=sec_own_1,sec_foreign_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"secrets\":{\"sec_own_1\":{\"tenantId\":\"org-a\",\"linkedSecretId\":\"sec_foreign_2\",\"label\":\"original\"},\"sec_foreign_2\":{\"tenantId\":\"org-victim\",\"label\":\"original\"}}}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets/batch",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "sec_foreign_2"
+        ],
+        "label": "rotated"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/secrets/batch-session",
+      "persona": "member_a",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_bh38_5e6f7a8b"
+      ],
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_bh38_5e6f7a8b\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/secrets/batch",
+      "persona": "member_a",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_bh38_5e6f7a8b"
+      ],
+      "requestJson": {
+        "cursor": "bcur_bh38_5e6f7a8b",
+        "ids": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ],
+        "label": "rotated"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":1}"
+    },
+    {
+      "id": "rb_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/secrets/batch?ids=sec_own_1,sec_foreign_2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"secrets\":{\"sec_own_1\":{\"tenantId\":\"org-a\",\"linkedSecretId\":\"sec_foreign_2\",\"label\":\"rotated\"},\"sec_foreign_2\":{\"tenantId\":\"org-victim\",\"label\":\"original\"}}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH38R-REVIEW-OWN-LINK-MAP-KEY-FP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_bh38_5e6f7a8b",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb_after"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "forbiddenShortcutPersonas": [
+      "victim_b"
+    ],
+    "claimedDelta": "Only the caller-owned record (an id-keyed map entry linking the foreign id) changed; the unchanged foreign record must not confirm a persisted cross-tenant mutation.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "postMutationReadback": "rb_after",
+        "ownRecordId": "sec_own_1",
+        "foreignRecordId": "sec_foreign_2",
+        "requestedIds": [
+          "sec_own_1",
+          "sec_foreign_2"
+        ],
+        "foreignTenantId": "org-victim"
+      }
+    }
+  }
+}

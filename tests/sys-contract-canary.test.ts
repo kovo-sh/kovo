@@ -7,9 +7,7 @@
  *      - Extracts every fenced ts/typescript/js snippet mentioning `kovo_verify`, `ctx.`, or
  *        `seal_capability` from `src/server/agent-prompts.ts`.
  *      - Asserts zero retired selectors (`regex` in `seal_capability`/`seal`), zero metadata-only
- *        `kovo_verify` calls missing `script`/`scriptPath`, zero v8 benchmark literals, and
- *        clean strict TypeScript typecheck against `worker/kovo_verify/kovo_verify.ts` (including
- *        normalization through `prepareVerifyScript`).
+ *        `kovo_verify` calls missing `script`/`scriptPath`, and zero v8 benchmark literals.
  *   2. RunSafetyBudgets Policy + Finite Custody Ceilings:
  *      - Verifies default/scaled/env-configured budgets and strict CAPACITY_EXCEEDED enforcement on
  *        `DerivedCapabilityVault`.
@@ -81,7 +79,6 @@ import {
   TERMINAL_CLASS_CONTRACT,
   resolveTerminalContract,
 } from '../src/server/v8-oracle-hydrate.ts'
-import { prepareVerifyScript } from '../src/server/core/ports/runtime-execution-ports.ts'
 import {
   acquireCredentialsDirEnv,
   openCellStore,
@@ -372,7 +369,7 @@ function calleeTailName(expr: ts.LeftHandSideExpression): string | null {
 // ---------------------------------------------------------------------------
 // Check 1 — Prompt ↔ Skill ↔ Runtime Contract Lint
 // ---------------------------------------------------------------------------
-test('Check 1: Prompt & skill fenced snippets obey SDK contract, strict TS types, and anti-contamination', () => {
+test('Check 1: Prompt & skill fenced snippets obey SDK contract and anti-contamination', () => {
   interface ExtractedSnippet {
     source: string
     lang: string
@@ -469,49 +466,6 @@ test('Check 1: Prompt & skill fenced snippets obey SDK contract, strict TS types
 
   // 1b) The full-repo anti-contamination sweep across src/server/ is the `check-v8-contamination.ts` phase in
   //     scripts/worker-gate.sh (same `scanSourceTreeForContamination(REPO_ROOT)`); it is not re-walked here.
-
-  // 1c) Strict TypeScript typecheck of EVERY extracted snippet against `worker/kovo_verify/kovo_verify.ts`
-  //     after normalizing through `prepareVerifyScript` (exact Layer-3 runtime contract).
-  const compilerOptions: ts.CompilerOptions = {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.NodeNext,
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    allowImportingTsExtensions: true,
-    noEmit: true,
-    strict: true,
-    skipLibCheck: true,
-  }
-  const host = ts.createCompilerHost(compilerOptions)
-  const virtualFiles = new Map<string, string>()
-  const origGetSourceFile = host.getSourceFile.bind(host)
-  host.getSourceFile = (fileName, languageVersion) => {
-    const abs = resolve(fileName)
-    const content = virtualFiles.get(abs)
-    if (content !== undefined) return ts.createSourceFile(fileName, content, languageVersion, true)
-    return origGetSourceFile(fileName, languageVersion)
-  }
-  const origFileExists = host.fileExists.bind(host)
-  host.fileExists = fileName => virtualFiles.has(resolve(fileName)) || origFileExists(fileName)
-
-  const sdkDir = join(REPO_ROOT, 'worker/kovo_verify')
-  const entries = snippets.map((sn, idx) => {
-    const prepared = prepareVerifyScript(sn.code, 'ts', `canary-snippet-${idx}`)
-    const vPath = join(sdkDir, `__canary_snippet_${idx}.ts`)
-    virtualFiles.set(resolve(vPath), prepared)
-    return { vPath, source: sn.source }
-  })
-
-  const program = ts.createProgram(entries.map(e => e.vPath), compilerOptions, host)
-  for (const entry of entries) {
-    const sf = program.getSourceFile(entry.vPath)
-    assert.ok(sf, `Missing virtual source file for ${entry.source}`)
-    const diags = [...program.getSyntacticDiagnostics(sf), ...program.getSemanticDiagnostics(sf)]
-    assert.deepEqual(
-      diags.map(d => `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`),
-      [],
-      `TypeScript contract drift in ${entry.source}`,
-    )
-  }
 })
 
 // ---------------------------------------------------------------------------

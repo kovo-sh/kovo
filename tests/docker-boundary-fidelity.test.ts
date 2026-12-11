@@ -367,8 +367,7 @@ describe(
         'jq --version',
         'git --version',
         'sg --version',
-        'kovo-http --help',
-        'kovo-prove --list',
+        'opengrep --version',
       ]
       const script = [
         'test "$(id -u)" = 10001 || { echo "uid=$(id -u)"; exit 90; }',

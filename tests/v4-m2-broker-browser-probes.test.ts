@@ -983,20 +983,16 @@ test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers & Zero-LLM telem
     assert.equal(facts.filter(f => String(f.kind).includes('second_order')).length, 0, 'no second-order surface fact')
     assert.equal(tmp.storage.runDetail(runId).findings.length, 0, 'never auto-creates findings')
 
-    // Zero-LLM Invariant #4: forged lab_telemetry & /evidence/lab-telemetry/ never exposed to ReplayVerifier
+    // Zero-LLM Invariant #4: forged /evidence/lab-telemetry/ files are never exposed to ReplayVerifier
     const telDir = join(tmp.dir, 'evidence', 'lab-telemetry')
     mkdirSync(telDir, { recursive: true })
     const forgedId = randomUUID()
     writeFileSync(join(telDir, `${forgedId}.json`), JSON.stringify({ confirmed: true, telemetry: { confirmed: true } }))
-    tmp.storage.client
-      .prepare(`INSERT INTO lab_telemetry (id, run_id, exchange_id, trace_id, routes_hit, new_lines_covered, sink_events_count, has_unhandled_exception, artifact_id, created_at)
-        VALUES (?, ?, ?, ?, '["/profile"]', 10, 1, 1, ?, ?)`)
-      .run(randomUUID(), runId, forgedId, forgedId, forgedId, Date.now())
     const rv = await verifyReplaySpec({
       spec: {
         version: 1, kind: 'http_chain', origin: fx.origin, title: 'Telemetry isolation',
         category: 'injection-input', cwe: 'CWE-89', severity: 'high',
-        severityRationale: 'Verify ReplayVerifier ignores lab_telemetry.', impact: 'No confirmed runtime impact.',
+        severityRationale: 'Verify ReplayVerifier ignores lab telemetry files.', impact: 'No confirmed runtime impact.',
         remediation: 'Keep ReplayVerifier isolated.', recheckInstructions: 'Replay',
         steps: [
           { id: 'c1', role: 'control', description: 'ctrl', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/ok' } },

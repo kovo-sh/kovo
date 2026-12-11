@@ -36,9 +36,7 @@
  *       floor-confirmed concrete-ID route match.)
  */
 import assert from 'node:assert/strict'
-import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import {
   normalizeConfirmedRouteTemplate,
 } from '../src/server/orchestration/planner/exec-recon-planner.ts'
@@ -54,7 +52,6 @@ import {
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-const SDK_DIR = join(dirname(fileURLToPath(import.meta.url)), '../worker/kovo_verify')
 const ORIGIN = 'https://app.example.invalid'
 
 // ============================================================================

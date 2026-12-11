@@ -1794,7 +1794,7 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       `)
       seed.close()
       const raw = new DatabaseSync(join(dir, 'kovo.sqlite'))
-      for (const tbl of ['benchmark_runs', 'lab_telemetry', 'second_order_canaries', 'api_dependencies', 'endpoint_params', 'endpoints']) {
+      for (const tbl of ['benchmark_runs', 'second_order_canaries', 'api_dependencies', 'endpoint_params', 'endpoints']) {
         raw.exec(`DROP TABLE IF EXISTS ${tbl};`)
       }
       raw.exec(`
@@ -1825,9 +1825,9 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     assert.ok(hasTable(migrated, 'api_dependencies'))
   })
 
-  test('T1-28c: all 6 new v4 SQLite tables and indexes are created', async (t) => {
+  test('T1-28c: all live v4 SQLite tables and indexes are created', async (t) => {
     const { storage } = makeStore(t)
-    for (const tbl of ['endpoints', 'endpoint_params', 'api_dependencies', 'second_order_canaries', 'lab_telemetry', 'benchmark_runs']) {
+    for (const tbl of ['endpoints', 'endpoint_params', 'api_dependencies', 'second_order_canaries', 'benchmark_runs']) {
       assert.ok(hasTable(storage, tbl), `Missing v4 SQLite table: ${tbl}`)
     }
     assert.ok(tableIndexes(storage, 'endpoints').length >= 1, 'Expected unique/lookup index on endpoints')
@@ -4311,7 +4311,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
       `)
       seed.close()
       const raw = new DatabaseSync(join(dir, 'kovo.sqlite'))
-      for (const tbl of ['benchmark_runs', 'lab_telemetry', 'second_order_canaries', 'api_dependencies', 'endpoint_params', 'endpoints']) {
+      for (const tbl of ['benchmark_runs', 'second_order_canaries', 'api_dependencies', 'endpoint_params', 'endpoints']) {
         raw.exec(`DROP TABLE IF EXISTS ${tbl};`)
       }
       raw.exec(`

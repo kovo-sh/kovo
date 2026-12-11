@@ -47,7 +47,6 @@ describe('v8-composite-fix', async () => {
    */
 
   const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-  const SDK_DIR = join(REPO_ROOT, 'worker', 'kovo_verify')
   const SIGNING_KEY = 'unit-test-composite-fix-key'
 
   function makeSignedEntry(
@@ -1745,14 +1744,10 @@ describe('v8-wire-l1', async () => {
    *   4. Unified `proof-receipt.ts` re-exports (`verifyReceipt`, `singleReceiptToComposite`,
    *      `verifyCompositeReceipt`, `verifyReceiptUnified`) with 1-hop backward compatibility.
    *   5. Unified `oracle-invariants.ts` re-exports of `evaluateV8OracleFamily` across all 6 families.
-   *   6. TypeScript (`kovo_verify.ts`) SDK helpers
-   *      (`seal_capability`, `hmac_sign`, `jwt_sign`, `await_async`, `prove_composite`,
-   *      `http_send`/`request` with `capability=`) end-to-end against a live `VerifyRpcServer`.
    */
 
   const execFileAsync = promisify(execFile)
   const REPO_ROOT = resolve(new URL('..', import.meta.url).pathname)
-  const SDK_DIR = join(REPO_ROOT, 'worker', 'kovo_verify')
 
   test('proof-receipt.ts unified re-exports preserve 1-hop backward compatibility & zero TDZ', () => {
     const origin = 'http://127.0.0.1:4100'

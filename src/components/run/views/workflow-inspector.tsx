@@ -1,11 +1,11 @@
 // Workflow inspectors (Agent W): worker (summary · transcript · evidence),
-// stack, queued steps, single chain step, and memory summary digest. The transcript
+// stack, queued steps, and single chain step. The transcript
 // pairs a turn timeline rail (proportional duration bars, tool outcome segments,
 // All · Errors · Findings · Slow >10s filters, click-to-jump) with the trace, where
 // successful tool calls collapse to one line and errors/findings open by default.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { readGraphDigest, readWorkerSessionAction } from '../../../actions.ts'
+import { readWorkerSessionAction } from '../../../actions.ts'
 import type { WorkerSessionData } from '../../../shared/worker-session.ts'
 import { useRun, useRunModel } from '../data.tsx'
 import { Disclosure, EmptyState, FindingTitle, HostLabel, InlineError, LinkRow, Props, Section, Tag } from '../display.tsx'
@@ -1051,60 +1051,5 @@ export function StepInspector({ sel }: InspectorProps) {
       {factDeps.length > 0 && <Section title="Depends on facts" right={factDeps.length}><div className={WF_CTX}>{factDeps.map(f => <FactItem key={f.id} f={f} />)}</div></Section>}
     </div></PaneBody>
     <CancelFooter step={s} />
-  </>
-}
-
-// ---------------------------------------------------------------- memory summary digest
-
-type DigestLoad = Awaited<ReturnType<typeof readGraphDigest>>
-export function DigestInspector({ sel }: InspectorProps) {
-  const { detail } = useRun()
-  const model = useRunModel()
-  const nav = useNav()
-  const d = detail.digests.find(x => x.id === sel.id)
-  const [load, setLoad] = useState<{ state: 'idle' | 'loading' | 'error' } | { state: 'done'; data: DigestLoad }>({ state: 'idle' })
-  useEffect(() => { setLoad({ state: 'idle' }) }, [sel.id])
-  if (!d) return <><PaneHeader title="Digest" /><PaneBody><EmptyState icon="archive" title="Digest not found" /></PaneBody></>
-  const workers = d.coveredAssignmentIds.map(id => model.workerById.get(id)).filter((a): a is Assignment => !!a)
-  const fetchFacts = () => {
-    setLoad({ state: 'loading' })
-    readGraphDigest({ data: { runId: detail.run.id, digestId: d.id } })
-      .then(data => setLoad({ state: 'done', data }), () => setLoad({ state: 'error' }))
-  }
-  return <>
-    <PaneHeader title="Memory summary" sub={<span title={`Saved workspace snapshot digest ${d.id}`}>Round {d.roundNo}</span>} />
-    <PaneBody><div className={RW.detail}>
-      <div className={WF_META}>
-        <Tag title="Storage history level">{d.level === 'major' ? 'Major' : 'Minor'} compaction</Tag>
-        <Tag tone={d.active ? undefined : 'warn'}>{d.active ? 'Active' : 'Superseded'}</Tag>
-      </div>
-      <h2 className={WF_H2} title="Saved workspace snapshot digest: compacted summary of older facts">Memory summary · round {d.roundNo}</h2>
-      <Props rows={[
-        ['Facts', fmtN(d.coveredFactIds.length)],
-        ['Workers', fmtN(d.coveredAssignmentIds.length)],
-        ['Compacted', <><LocalTime ms={d.createdAt} format={fmtDate} /> <span className="font-mono text-[12px] text-fg-subtle">{fmtRel(d.createdAt, model.base)}</span></>],
-        ['Signature', <span className="font-mono text-[12px]">{d.signatureHash.slice(0, 16)}</span>],
-      ]} />
-      <Section title="Summary"><p className="text-fg!">{d.summary}</p></Section>
-      <Section title="Covered facts" right={d.coveredFactIds.length}>
-        {load.state === 'idle' && <button type="button" className={runBtn()} onClick={fetchFacts}><Icon name="download" />Load covered facts</button>}
-        {load.state === 'loading' && <div className={WF_LOAD}><span className={WF_SPIN} />Loading facts…</div>}
-        {load.state === 'error' && <p>Could not load the digest’s facts. <button type="button" className={runBtn({ variant: 'link', size: 'none' })} onClick={fetchFacts}>Retry</button></p>}
-        {load.state === 'done' && (load.data.facts.length
-          ? <div className={WF_CTX}>{load.data.facts.map(f => <div key={f.id} className={WF_CTX_ITEM}>
-            <span className="pt-0.5 text-fg-subtle"><Icon name="fact" /></span>
-            <div className="min-w-0">
-              <div className="text-[11.5px] text-fg-subtle"><b className="font-medium text-fg-muted">{f.kind}</b> · <span className="font-mono text-[11.5px]">{host(f.origin)}</span></div>
-              <div className="line-clamp-3 text-fg-muted">{f.summary}</div>
-            </div>
-          </div>)}</div>
-          : <p className={WF_NONE}>No untainted facts remain under this digest.</p>)}
-      </Section>
-      {workers.length > 0 && <Section title="Covered workers" right={workers.length}>
-        {workers.slice(0, 30).map(a => <LinkRow key={a.id} glyph={<LiveGlyph status={a.status} />} right={PHASE_LABEL[a.phase] ?? a.phase} trailing={null}
-          onClick={() => nav.select({ kind: 'worker', id: a.id }, { push: true })}>{a.title}</LinkRow>)}
-        {workers.length > 30 && <p className={WF_MORE}>+{workers.length - 30} more</p>}
-      </Section>}
-    </div></PaneBody>
   </>
 }

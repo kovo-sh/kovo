@@ -120,28 +120,14 @@ COPY bridge.ts shell-exec.ts ./
 RUN chmod 0644 /opt/kovo-worker/bridge.ts /opt/kovo-worker/shell-exec.ts /opt/kovo-worker/package.json /opt/kovo-worker/package-lock.json \
   && chmod -R a+rX /opt/kovo-worker
 
-# Native-shell CLIs + canonical oracle examples live on the immutable rootfs (`/tmp` is tmpfs `noexec`).
-# `kovo-cli` passes its invoked name so the `kovo-{http,prove}` symlinks select the mode. They speak the
-# per-session verify RPC mounted read-only at `/kovo-rpc` (same channel as the kovo_verify SDK).
-COPY bin/kovo-cli.ts /opt/kovo-worker/bin/kovo-cli.ts
-COPY examples/ /opt/kovo-examples/
-RUN chmod 0755 /opt/kovo-worker/bin \
-  && chmod 0644 /opt/kovo-worker/bin/kovo-cli.ts \
-  && printf '#!/bin/sh\nexec node --max-old-space-size=256 /opt/kovo-worker/bin/kovo-cli.ts "$(basename "$0")" "$@"\n' > /usr/local/bin/kovo-cli \
-  && chmod 0755 /usr/local/bin/kovo-cli \
-  && for mode in http prove; do ln -sf /usr/local/bin/kovo-cli "/usr/local/bin/kovo-${mode}"; done \
-  && chmod 0755 /opt/kovo-examples \
-  && chmod 0444 /opt/kovo-examples/*.json \
-  && test "$(KOVO_EXAMPLES=/opt/kovo-examples kovo-prove --list | wc -l)" -eq "$(ls /opt/kovo-examples/*.json | wc -l)" \
-  && rg --version >/dev/null && jq --version >/dev/null && python3 --version >/dev/null \
+# Shell toolchain sanity checks (the immutable rootfs ships these; `/tmp` is tmpfs `noexec`).
+RUN rg --version >/dev/null && jq --version >/dev/null && python3 --version >/dev/null \
   && sg --version >/dev/null && opengrep --version >/dev/null \
   && test "$(printf '{"a":1}' | jq -r .a)" = 1 \
   && test "$(printf 'x\n' | rg --no-config -F -- x)" = x
 
 ARG KOVO_WORKER_SOURCE_HASH=unknown
-ARG KOVO_WORKER_SDK_VERSION=kovo_verify/v8
-LABEL kovo.worker.source_hash="${KOVO_WORKER_SOURCE_HASH}" \
-      kovo.worker.sdk_version="${KOVO_WORKER_SDK_VERSION}"
+LABEL kovo.worker.source_hash="${KOVO_WORKER_SOURCE_HASH}"
 
 ENV PATH="/opt/kovo-venv/bin:/opt/kovo-worker/node_modules/.bin:/usr/local/bin:/usr/bin:/bin" \
     HOME="/tmp" \
@@ -152,7 +138,6 @@ ENV PATH="/opt/kovo-venv/bin:/opt/kovo-worker/node_modules/.bin:/usr/local/bin:/
     SEMGREP_SEND_METRICS="off" \
     OPENGREP_SEND_METRICS="off" \
     PYTHONDONTWRITEBYTECODE="1" \
-    KOVO_EXAMPLES="/opt/kovo-examples" \
     KOVO_SCRATCH="/tmp/kovo-scratch"
 
 USER 10001:10001

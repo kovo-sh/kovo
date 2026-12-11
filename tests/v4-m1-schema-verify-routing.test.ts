@@ -245,7 +245,7 @@ test('M1.1 Lossless v3->v4 (and v2->v4) SQLite auto-migration, idempotency, inde
   preStore.close()
 
   const preDb = new DatabaseSync(join(v3Dir, 'kovo.sqlite'))
-  for (const tbl of ['benchmark_runs', 'lab_telemetry', 'second_order_canaries', 'api_dependencies', 'endpoint_params', 'endpoints']) {
+  for (const tbl of ['benchmark_runs', 'second_order_canaries', 'api_dependencies', 'endpoint_params', 'endpoints']) {
     preDb.exec(`DROP TABLE IF EXISTS ${tbl};`)
   }
   preDb.exec(`
@@ -300,11 +300,11 @@ test('M1.1 Lossless v3->v4 (and v2->v4) SQLite auto-migration, idempotency, inde
   assert.equal(migratedSpec.attemptCount, 1)
   assert.equal(migratedSpec.verifiedInline, false)
 
-  // Check all 6 new tables & unique index exist
+  // Check the 5 live v4 tables & unique index exist (lab_telemetry dropped in v14)
   const tablesSet = new Set(
     (storage.client.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all() as Array<{ name: string }>).map(r => r.name),
   )
-  for (const tbl of ['endpoints', 'endpoint_params', 'api_dependencies', 'second_order_canaries', 'lab_telemetry', 'benchmark_runs']) {
+  for (const tbl of ['endpoints', 'endpoint_params', 'api_dependencies', 'second_order_canaries', 'benchmark_runs']) {
     assert.ok(tablesSet.has(tbl), `missing v4 table ${tbl}`)
   }
   const indexSet = new Set(

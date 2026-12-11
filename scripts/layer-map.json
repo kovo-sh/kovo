@@ -417,13 +417,12 @@
       "files": [
         "src/server/kernel/primitives/*.ts",
         "src/server/kernel/oracles/*.ts",
-        "worker/kovo_verify/*.gen.ts",
         "tests/parity/corpus/*.json",
         "tests/verify-primitive-*.test.ts"
       ],
       "registry": "src/server/kernel/primitives/index.ts",
       "maxRegistryLines": 4,
-      "description": "New verification primitive/oracle + generated worker SDK + parity corpus (kernel review lane still applies)."
+      "description": "New verification primitive/oracle + parity corpus (kernel review lane still applies)."
     },
     "sandbox": {
       "files": [

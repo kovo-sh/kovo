@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
 # Compute deterministic worker/ source hash and build kovo-worker Docker image with
-# KOVO_WORKER_SOURCE_HASH and KOVO_WORKER_SDK_VERSION build args (R3-02 Step 4).
+# the KOVO_WORKER_SOURCE_HASH build arg (R3-02 Step 4).
 #
 # Usage:
 #   bash scripts/worker-source-hash.sh --print-hash
 #   bash scripts/worker-source-hash.sh [--tag kovo-worker:v4 --tag kovo-worker:local] [-- <extra docker args>]
-#   (SDK version build arg: $KOVO_WORKER_SDK_VERSION, default kovo_verify/v8)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 PRINT_HASH=0
-SDK_VERSION="${KOVO_WORKER_SDK_VERSION:-kovo_verify/v8}"
 TAGS=()
 EXTRA_ARGS=()
 
@@ -21,7 +19,7 @@ while [[ $# -gt 0 ]]; do
     --print-hash) PRINT_HASH=1; shift ;;
     --tag) TAGS+=("${2:?--tag requires a value}"); shift 2 ;;
     --) shift; EXTRA_ARGS+=("$@"); break ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "worker-source-hash: unknown argument: $1 (pass docker args after --)" >&2; exit 2 ;;
   esac
 done
@@ -90,7 +88,6 @@ DOCKER_CMD=(
   docker build
   -f worker/Dockerfile
   --build-arg "KOVO_WORKER_SOURCE_HASH=${WORKER_SOURCE_HASH}"
-  --build-arg "KOVO_WORKER_SDK_VERSION=${SDK_VERSION}"
 )
 for tag in "${TAGS[@]}"; do
   DOCKER_CMD+=(-t "$tag")
@@ -100,5 +97,5 @@ if (( ${#EXTRA_ARGS[@]} > 0 )); then
 fi
 DOCKER_CMD+=(worker)
 
-echo "[worker:build] KOVO_WORKER_SOURCE_HASH=${WORKER_SOURCE_HASH} KOVO_WORKER_SDK_VERSION=${SDK_VERSION}"
+echo "[worker:build] KOVO_WORKER_SOURCE_HASH=${WORKER_SOURCE_HASH}"
 exec "${DOCKER_CMD[@]}"

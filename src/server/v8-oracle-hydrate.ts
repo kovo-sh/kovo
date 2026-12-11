@@ -8,7 +8,9 @@ import {
 } from './kernel/fact-graph/predicates.ts'
 import {
   hasBracketingBaselineDelta,
+  batchRecordSliceFp,
   hasSignatureCarrier,
+  isBoundReadbackDelta,
   isReadbackBoundToTarget,
   isReadbackOfNewlyCreatedEntity,
   selectHostBoundCryptoTargetTenant,
@@ -1797,7 +1799,6 @@ function hydrateDualTenant(h: HCtx): void {
             typeof x === 'string' && x.trim().length >= MIN_TOKEN_LEN && x.length <= 128,
         )
         .map(x => x.trim())
-        .slice(0, 32)
         .filter(id => entryReferencesToken(bE, id))
     }
     const fid0 = typeof out.foreignRecordId === 'string' ? out.foreignRecordId : ''
@@ -1815,23 +1816,22 @@ function hydrateDualTenant(h: HCtx): void {
         : null
     out.returnedForeignIds = matched ? [fid] : []
     out.foreignDataObserved = Boolean(matched)
-    if (mutRb) {
-      const isJson =
-        mutRb.json !== undefined ||
-        (typeof mutRb.body === 'string' && /^[\[{]/.test(mutRb.body.trim()))
+    const rbE = entryOf(h, 'postMutationReadback')
+    // BH38: delta on the foreign record slice itself, bound to a mutating batch; presence alone never persists.
+    const sliceFp = batchRecordSliceFp(fid, out.ownRecordId, bE)
+    if (mutRb)
       out.foreignMutationPersisted = Boolean(
-        is2xx(mutRb.status) &&
-        !isHydratedStub(mutRb) &&
+        rbE &&
+        bE &&
         fid &&
-        (isJson
-          ? findNonErrorBatchRecord(mutRb.json, mutRb.body, fid) !== null
-          : recordContainsToken(mutRb, fid)),
+        !stepReadsState(bE.step) &&
+        !isHydratedStub(mutRb) &&
+        isBoundReadbackDelta(rbE, bE, idx.entriesById, sliceFp),
       )
-    }
     const rFor = new Set<string>([
       ...(matched ? extractTenantMarkers(matched, undefined, true) : []),
       ...markersOf(bE),
-      ...markersOf(entryOf(h, 'postMutationReadback')),
+      ...markersOf(rbE),
     ])
     if (own) rFor.delete(own)
     const rawFor = normLow(pickStr(raw, 'foreignTenantId', 128))
@@ -2004,13 +2004,7 @@ function hydrateParserCache(h: HCtx): void {
   const rbE = entryOf(h, 'postMutationReadback')
   if (ik === 'mutation' && recOf(h, 'postMutationReadback'))
     out.mutationPersisted = Boolean(
-      rbE &&
-      p &&
-      is2xx(rbE.step.status) &&
-      !isEntryStub(rbE) &&
-      isChronoBeforeEntry(p, rbE) &&
-      isReadbackBoundToTarget(rbE, p) &&
-      hasBracketingBaselineDelta(rbE, p, h.idx.entriesById),
+      rbE && !isEntryStub(rbE) && isBoundReadbackDelta(rbE, p, h.idx.entriesById),
     )
 }
 function hydrateEconomic(h: HCtx): void {

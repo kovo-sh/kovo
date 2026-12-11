@@ -306,10 +306,6 @@ export const searchRunExchanges = createServerFn({ method: 'GET' })
   }))
   .handler(({ data }) => runsRpc.searchRunExchanges(actionContext(), data))
 
-export const readGraphDigest = createServerFn({ method: 'GET' })
-  .validator(z.object({ runId: id, digestId: id }))
-  .handler(({ data }) => runsRpc.readGraphDigest(actionContext(), data))
-
 export const downloadReportMarkdown = createServerFn({ method: 'GET' })
   .validator(z.object({ runId: id, reportId: id }))
   .handler(({ data }) => reportsRpc.downloadReportMarkdown(actionContext(), data))

@@ -81,18 +81,6 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
     createdAt: now,
   }).run()
 
-  store.db.insert(tables.graphDigests).values({
-    id: randomUUID(),
-    runId: run.id,
-    roundNo: 1,
-    level: 'minor',
-    signatureHash: `sig-${randomUUID()}`,
-    summary: 'Round 1 digest',
-    coveredFactIds: [factId],
-    coveredAssignmentIds: [assignmentId],
-    createdAt: now,
-  }).run()
-
   store.db.insert(tables.threatModels).values({
     id: randomUUID(),
     runId: run.id,
@@ -291,25 +279,6 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
     createdAt: now,
   }).run()
 
-  store.db.insert(tables.sastRuns).values({
-    id: randomUUID(),
-    runId: run.id,
-    assignmentId,
-    repo: 'acme/web',
-    engine: 'semgrep',
-    createdAt: now,
-  }).run()
-
-  store.db.insert(tables.surfaceProbes).values({
-    id: randomUUID(),
-    runId: run.id,
-    assignmentId,
-    scopeRevision: 1,
-    origin,
-    probeKind: 'cors',
-    createdAt: now,
-  }).run()
-
   store.db.insert(tables.patchProposals).values({
     id: randomUUID(),
     runId: run.id,
@@ -373,15 +342,6 @@ function seedFullRunGraph(store: Store, dir: string, projectId: string, origin: 
     injectedOrigin: origin,
     injectedEndpoint: '/api/items',
     injectedParam: 'name',
-    createdAt: now,
-  }).run()
-
-  store.db.insert(tables.labTelemetry).values({
-    id: randomUUID(),
-    runId: run.id,
-    exchangeId,
-    traceId: `tr-${randomUUID()}`,
-    artifactId: `tel-${randomUUID()}`,
     createdAt: now,
   }).run()
 
@@ -530,12 +490,12 @@ test('deleteRun cascades every SQLite run table, cleans disk files, and preserve
 
   // Every run-scoped table must have 0 rows for target.runId
   const runTables = [
-    'runs', 'assignments', 'facts', 'graph_edges', 'graph_digests', 'threat_models',
+    'runs', 'assignments', 'facts', 'graph_edges', 'threat_models',
     'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'approval_requests',
     'approval_leases', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
-    'evidence', 'findings', 'sast_runs', 'surface_probes', 'patch_proposals', 'reports',
+    'evidence', 'findings', 'patch_proposals', 'reports',
     'messages', 'events', 'endpoints', 'endpoint_params', 'api_dependencies',
-    'second_order_canaries', 'lab_telemetry', 'board_members', 'board_messages',
+    'second_order_canaries', 'board_members', 'board_messages',
     'resource_samples', 'lab_containers', 'capability_causal_edges',
     'capability_negative_edges', 'capability_nodes',
   ]

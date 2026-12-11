@@ -185,7 +185,7 @@ test('the bash schema advertises the container analysis tools and live HTTP rout
 test('every advertised container tool is executed by the worker image final-stage smoke check', () => {
   const dockerfile = readFileSync(new URL('../worker/Dockerfile', import.meta.url), 'utf8')
   const finalStage = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '))
-  const smoke = finalStage.split(/\n(?=RUN )/).find(run => run.includes('kovo-prove --list'))
+  const smoke = finalStage.split(/\n(?=RUN )/).find(run => run.includes('opengrep --version'))
   assert.ok(smoke, 'final-stage smoke RUN not found')
   const bash = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function.description
   const listed = /Available container tools: ([^.]+)\./.exec(bash)?.[1]

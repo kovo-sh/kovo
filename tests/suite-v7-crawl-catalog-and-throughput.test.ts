@@ -102,7 +102,7 @@ describe('v7-agent-script-proofs', () => {
     t.after(() => migrated.close())
     const version = (migrated.client.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
     assert.equal(version, STORE_SCHEMA_VERSION)
-    assert.equal(STORE_SCHEMA_VERSION, 13)
+    assert.equal(STORE_SCHEMA_VERSION, 14)
     const v9Cols = new Set((migrated.client.prepare('PRAGMA table_info(replay_specs)').all() as Array<{ name: string }>).map(r => r.name))
     for (const col of ['proof_kind', 'proof_verdict', 'proof_runtime', 'proof_script_sha256', 'proof_artifact_id', 'proof_receipt']) {
       assert.equal(v9Cols.has(col), true, `migrated replay_specs must have ${col}`)

@@ -26,6 +26,7 @@ import type { HydratableEntry } from '../../v8-oracle-hydrate.ts'
 import {
   entryRefsEntity,
   findEntityCreationExchange,
+  findNonErrorBatchRecord,
   isOk,
   normalizeGuardPath,
   originsAgree,
@@ -313,6 +314,160 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
   return pairs.length > 0 ? `${cleanP}?${pairs.map(([k, v]) => `${k}=${v}`).join('&')}` : cleanP
 }
 
+/** State-slice fingerprint for baseline bracketing (default: whole readback body). */
+type ReadbackStateFp = (e: HydratableEntry) => string | null
+const wholeStateFp: ReadbackStateFp = e => readbackStateFingerprint(e.step.json, e.step.body)
+const idOf = (x: unknown): string | null =>
+  typeof x === 'string' || typeof x === 'number' ? String(x).trim().toLowerCase() : null
+/** Hits of `ids` among scalar values and object keys: whole tree, iterative, uncapped, cycle-safe. */
+function idHits(root: unknown, ids: ReadonlySet<string>): number {
+  const stack: unknown[] = [root],
+    seen = new Set<object>()
+  let hits = 0
+  while (stack.length > 0) {
+    const n = stack.pop(),
+      s = idOf(n)
+    if (s !== null) hits += ids.has(s) ? 1 : 0
+    else if (n !== null && typeof n === 'object' && !seen.has(n)) {
+      seen.add(n)
+      for (const [k, v] of Object.entries(n)) {
+        hits += !Array.isArray(n) && ids.has(idOf(k) ?? '') ? 1 : 0
+        stack.push(v)
+      }
+    }
+  }
+  return hits
+}
+const rec = (x: unknown): Record<string, unknown> =>
+  x !== null && typeof x === 'object' ? (x as Record<string, unknown>) : {}
+const parseBody = (b: string | undefined): unknown => {
+  try {
+    return b === undefined ? undefined : JSON.parse(b)
+  } catch {
+    return undefined
+  }
+}
+/**
+ * BH38-R2: the batch's id set from its own wire request, never agent-supplied ids: the union of every list carrying
+ * `f` (scalar array, records sharing `f`'s key, id-keyed map, query multi-value). Null (fail closed) when `f` is in no
+ * list, a member is no scalar id, or `own` is unlisted. No entry cap and no length floor (whole-scalar matching).
+ */
+function wireBatchIds(
+  batch: HydratableEntry | undefined,
+  f: string,
+  own: string,
+): Set<string> | null {
+  const ids = new Set<string>(),
+    stack: unknown[] = [batch?.step.requestJson],
+    seen = new Set<object>(),
+    q = new Map<string, string[]>()
+  let bad = false
+  const take = (xs: unknown[]): void => {
+    for (const x of xs) {
+      const s = idOf(x)
+      if (s) ids.add(s)
+      else bad = true
+    }
+  }
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (n === null || typeof n !== 'object' || seen.has(n)) continue
+    seen.add(n)
+    const vs = Object.values(n)
+    if (Array.isArray(n)) {
+      const k = n.some(x => idOf(x) === f)
+        ? null
+        : n.flatMap(x => Object.keys(rec(x)).filter(k => idOf(rec(x)[k]) === f))[0]
+      if (k !== undefined) take(k === null ? n : n.map(x => rec(x)[k]))
+    } else if (Object.keys(n).some(k => idOf(k) === f)) take(Object.keys(n))
+    for (const v of vs) stack.push(v)
+  }
+  for (const [k, v] of new URLSearchParams(batch?.step.pathAndQuery?.split('?')[1] ?? '')) {
+    const g = k.replace(/\[[^\]]*\]$/, '')
+    q.set(g, [...(q.get(g) ?? []), ...v.split(',')])
+  }
+  for (const vs of q.values()) if (vs.some(v => idOf(v) === f)) take(vs)
+  return !bad && ids.has(f) && own !== '' && ids.has(own) ? ids : null
+}
+/** `key\0value` pairs the batch wire request writes: JSON object members at any depth plus query params (uncapped). */
+function wirePairs(batch: HydratableEntry | undefined): Set<string> {
+  const out = new Set<string>(),
+    stack: unknown[] = [batch?.step.requestJson],
+    seen = new Set<object>()
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (n === null || typeof n !== 'object' || seen.has(n)) continue
+    seen.add(n)
+    for (const [k, v] of Object.entries(n)) {
+      const s = idOf(v)
+      if (s !== null && !Array.isArray(n)) out.add(`${k}\0${s}`)
+      else stack.push(v)
+    }
+  }
+  for (const [k, v] of new URLSearchParams(batch?.step.pathAndQuery?.split('?')[1] ?? ''))
+    out.add(`${k}\0${idOf(v)}`)
+  return out
+}
+const routePath = (e: HydratableEntry | undefined): string =>
+  (e?.step.pathAndQuery ?? '').split('?')[0]!.toLowerCase().replace(/\/+$/, '')
+/**
+ * BH38-R3: positive identity, never by exclusion alone (a body cannot tell an identity key from a link key without a
+ * key-name wordlist): `rb` addresses `f` itself as the final path segment directly under the batch's collection (the
+ * batch path or its parent). List, map and sub-resource readbacks are not identified (fail closed).
+ */
+function addressesBatchRecord(
+  rb: HydratableEntry,
+  batch: HydratableEntry | undefined,
+  f: string,
+): boolean {
+  const p = routePath(rb),
+    b = routePath(batch),
+    i = p.lastIndexOf('/')
+  return (
+    b !== '' &&
+    idOf(p.slice(i + 1)) === f &&
+    [b, b.slice(0, b.lastIndexOf('/'))].includes(p.slice(0, i))
+  )
+}
+/**
+ * BH38-R: `fid`'s record slice of a readback. Null (no delta, fail closed) when the batch id set is not derivable from
+ * `batch`'s wire request (or `batch` is absent), the readback does not address `fid` itself, the slice is not that
+ * readback's root record (or its sole wrapped member), the slice names another batch id, or `fid` occurs more than
+ * once in the readback (e.g. an embedded back-reference): a legitimate own-record write (an own record linking `fid`)
+ * never masquerades as a foreign delta. The state is write reflection only: the record's top-level members whose key
+ * and value the batch wire request wrote. A derived field (e.g. a count of linking records) or an embedded sub-record
+ * changing as a side effect of an own-record write is no foreign delta.
+ */
+export function batchRecordSliceFp(
+  fid: string,
+  own: unknown,
+  batch: HydratableEntry | undefined,
+): ReadbackStateFp {
+  const f = idOf(fid) ?? '',
+    o = idOf(own) ?? '',
+    one = new Set([f]),
+    ids = wireBatchIds(batch, f, o),
+    written = wirePairs(batch)
+  ids?.delete(f)
+  return e => {
+    const root = e.step.json !== undefined ? e.step.json : parseBody(e.step.body),
+      r = ids && findNonErrorBatchRecord(root, undefined, fid),
+      top = Object.values(rec(root))
+    return r &&
+      (r === root || (top.length === 1 && top[0] === r)) &&
+      addressesBatchRecord(e, batch, f) &&
+      !idHits(r, ids) &&
+      idHits(root, one) === 1
+      ? readbackStateFingerprint(
+          Object.fromEntries(
+            Object.entries(r).filter(
+              ([k, v]) => idOf(v) !== null && written.has(`${k}\0${idOf(v)}`),
+            ),
+          ),
+        )
+      : null
+  }
+}
 /**
  * R3-05 N1 / C1 (sole implementation, re-exported by state-witness): `rb`'s state fingerprint plus those of every
  * earlier (pre-`target`, else pre-`rb`) same-origin/route/method/actor 2xx baseline read; null when `rb` has no
@@ -322,8 +477,9 @@ export function preProbeBaselineFingerprints(
   rb: HydratableEntry,
   target: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
-): { rbFp: string; baselines: Array<string | null> } | null {
-  const rbFp = readbackStateFingerprint(rb.step.json, rb.step.body)
+  fp: ReadbackStateFp = wholeStateFp,
+): { rbFp: string; baselines: Array<string | null>; lastTs: number } | null {
+  const rbFp = fp(rb)
   const rbRoute = canonicalReadbackRouteKey(rb)
   if (!rbFp || !rbRoute) return null
   const rbMeth = rb.step.method.toUpperCase(),
@@ -335,6 +491,7 @@ export function preProbeBaselineFingerprints(
       ? rb.timestampMs
       : null
   const baselines: Array<string | null> = []
+  let lastTs = -Infinity
   for (const pre of entriesById.values()) {
     if (pre.exchangeId === rb.exchangeId || pre.exchangeId === target?.exchangeId) continue
     if (
@@ -349,10 +506,14 @@ export function preProbeBaselineFingerprints(
       canonicalReadbackRouteKey(pre) === rbRoute &&
       normKey(guardActorOf(pre)) === rbActor
     ) {
-      baselines.push(readbackStateFingerprint(pre.step.json, pre.step.body))
+      const preFp = fp(pre)
+      baselines.push(preFp)
+      // Only a fingerprinted baseline witnesses state: a null one must not narrow the sole-writer window.
+      if (preFp !== null)
+        lastTs = Math.max(lastTs, isFiniteTs(pre.timestampMs) ? pre.timestampMs : Infinity)
     }
   }
-  return { rbFp, baselines }
+  return { rbFp, baselines, lastTs }
 }
 /**
  * C1: `rb` brackets the probe with a host-observed persisted delta — a pre-probe same-route/method/actor baseline
@@ -362,9 +523,50 @@ export function hasBracketingBaselineDelta(
   rb: HydratableEntry,
   target: HydratableEntry | undefined,
   entriesById: ReadonlyMap<string, HydratableEntry>,
+  fp?: ReadbackStateFp,
 ): boolean {
-  const b = preProbeBaselineFingerprints(rb, target, entriesById)
+  const b = preProbeBaselineFingerprints(rb, target, entriesById, fp)
   return Boolean(b && b.baselines.some(fp => fp !== null) && !b.baselines.includes(b.rbFp))
+}
+/**
+ * BH38 (sole readback-persistence predicate): `rb` proves `target` persisted only as a strictly later 2xx read bound
+ * to `target` that brackets a pre-probe baseline delta (of `fp`'s state slice). Presence alone or an absent baseline
+ * is no delta (fail closed). BH38-R9: `target` must be the sole 2xx write bound to `rb` from the last baseline through
+ * `rb` (an unordered one counts); another actor's legitimate write in that window owns the delta. BH38-R10: binding is
+ * route-shaped, so an alias-route write (GraphQL, other version, body-addressed) of another (or unknown) actor counts,
+ * at any status (BH38-R11: a 303 post/redirect/get or 5xx write may persist).
+ */
+export function isBoundReadbackDelta(
+  rb: HydratableEntry,
+  target: HydratableEntry | undefined,
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+  fp?: ReadbackStateFp,
+): boolean {
+  if (!target || rb.exchangeId === target.exchangeId || !isOk(rb.step.status)) return false
+  const rTs = rb.timestampMs,
+    tTs = target.timestampMs
+  if (
+    !isFiniteTs(rTs) ||
+    !isFiniteTs(tTs) ||
+    !(
+      rTs > tTs ||
+      (rTs === tTs && isFiniteTs(target.seq) && isFiniteTs(rb.seq) && target.seq < rb.seq)
+    ) ||
+    !isReadbackBoundToTarget(rb, target) ||
+    !hasBracketingBaselineDelta(rb, target, entriesById, fp)
+  )
+    return false
+  const from = preProbeBaselineFingerprints(rb, target, entriesById, fp)?.lastTs ?? -Infinity,
+    tActor = normKey(guardActorOf(target))
+  for (const w of entriesById.values()) {
+    if (w.exchangeId === rb.exchangeId || w.exchangeId === target.exchangeId) continue
+    if (stepReadsState(w.step)) continue
+    if (isFiniteTs(w.timestampMs) && (w.timestampMs < from || w.timestampMs > rTs)) continue
+    // BH38-R11: another actor's write owns the delta whatever its status (a 3xx/5xx write may persist).
+    if (!tActor || normKey(guardActorOf(w)) !== tActor) return false
+    if (isOk(w.step.status) && isReadbackBoundToTarget(rb, w)) return false
+  }
+  return true
 }
 
 /**

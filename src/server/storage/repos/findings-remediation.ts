@@ -25,7 +25,7 @@ import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { normalizeFindingSeverityOverride } from '../../../findings-view.ts'
 import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
 import * as tables from '../schema.ts'
-import type { PatchProposal, RetestRun, Run, SastRun, SurfaceProbe } from '../store-session.ts'
+import type { PatchProposal, RetestRun, Run } from '../store-session.ts'
 import { FindingsUpsertRepository } from './findings-upsert.ts'
 
 export interface TriageFindingInput {
@@ -85,25 +85,7 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
     return row
   }
 
-  // --- v3 SAST Runs, Surface Probes, Patch Proposals, Open Proof Gaps ---
-
-  listSastRuns(runId: string): SastRun[] {
-    return this.session.db
-      .select()
-      .from(tables.sastRuns)
-      .where(eq(tables.sastRuns.runId, runId))
-      .orderBy(desc(tables.sastRuns.createdAt))
-      .all()
-  }
-
-  listSurfaceProbes(runId: string): SurfaceProbe[] {
-    return this.session.db
-      .select()
-      .from(tables.surfaceProbes)
-      .where(eq(tables.surfaceProbes.runId, runId))
-      .orderBy(desc(tables.surfaceProbes.createdAt))
-      .all()
-  }
+  // --- v3 Patch Proposals, Open Proof Gaps ---
 
   savePatchProposal(input: {
     id?: string

@@ -60,11 +60,9 @@ export type {
   FactKind,
   FindingProvenanceOptions,
   FtsMode,
-  GraphDigest,
   GraphEdge,
   JsonValue,
   LabContainerRow,
-  LabTelemetryRow,
   MessageRow,
   PaginationOptions,
   PatchProposal,
@@ -87,14 +85,12 @@ export type {
   RunEventPayload,
   RunShellIndexEntry,
   RunShellSummary,
-  SastRun,
   SecondOrderCanaryRow,
   SerializableFact,
   SerializableReplaySpecRow,
   StoreDb,
   StoreFootprint,
   StoreSessionConfig,
-  SurfaceProbe,
   TenantAuditLogEntry,
   TenantAuditOutcome,
   ThreatModel,
@@ -135,7 +131,7 @@ export {
 } from './store-session-files.ts'
 
 /** Local SQLite schema stamp (`PRAGMA user_version`), independent of Drizzle migrations. */
-export const STORE_SCHEMA_VERSION = 13
+export const STORE_SCHEMA_VERSION = 14
 
 /**
  * Thrown when opening a SQLite database whose `PRAGMA user_version` is newer than the highest
@@ -600,15 +596,12 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         'broker_exchanges',
         'approval_requests',
         'evidence',
-        'sast_runs',
-        'surface_probes',
         'endpoint_params',
         'api_dependencies',
         'capability_causal_edges',
         'capability_negative_edges',
         'capability_nodes',
         'lab_containers',
-        'lab_telemetry',
         'board_messages',
         'board_members',
         'resource_samples',
@@ -619,7 +612,6 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         'coverage_entries',
         'canaries',
         'graph_edges',
-        'graph_digests',
         'threat_models',
         'chain_steps',
         'reports',
