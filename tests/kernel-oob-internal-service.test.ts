@@ -214,6 +214,28 @@ describe('oob_custody lookalike readback kind review pins (@kernel)', () => {
   })
 })
 
+describe('oob_custody readback shape gate near-miss review pins (@kernel)', () => {
+  const sg = load('r3-05-oob-custody-readback-shape-gate-near-miss-fp.json')
+  it('is a rejecting FP case on the oob oracle file with exact-kind clean twins', () => {
+    assert.equal(sg.side, 'fp')
+    assert.equal(sg.expected.confirmed, false)
+    assert.deepEqual(sg.covers.files, [OOB_FILE])
+    assert.equal(sg.oobBoundaryPins.filter(p => p.side === 'tp').length, 2)
+    assert.equal(sg.oobBoundaryPins.filter(p => p.side === 'fp').length, 8)
+  })
+
+  for (const p of sg.oobBoundaryPins) {
+    it(`${p.side.toUpperCase()} ${p.id}`, () => {
+      const v = evaluateOobCustody(p.input)
+      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, v.reason)
+      // The blind tier alone confirms each FP: the shape gate, not missing Tier B evidence, rejects it.
+      const { readback: _rb, ...rest } = structuredClone(p.input).boundary!
+      const blind = evaluateOobCustody({ ...p.input, boundary: rest })
+      assert.equal(blind.boundaryTier, 'internal_service_boundary', p.id)
+    })
+  }
+})
+
 type TargetMode = 'echo' | 'blind' | 'clean'
 
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
