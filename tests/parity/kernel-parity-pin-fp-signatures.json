@@ -516,7 +516,10 @@
     "r305-bh42-rbac-marker-substring-sibling-fp",
     "r305-bh42-rbac-marker-unrelated-field-fp",
     "r305-k4-redeem-absolute-login-bounce-fp",
-    "c13-fp-protocol-bh41-mass-assign-readback-query-unbound"
+    "c13-fp-protocol-bh41-mass-assign-readback-query-unbound",
+    "r305-k4-redeem-relative-login-bounce-fp",
+    "r305-k4-redeem-dot-segment-login-bounce-fp",
+    "r305-k4-redeem-backslash-dot-segment-login-bounce-fp"
   ],
   "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven": [
     "r305-bl-del-rar-full-shape-self-read-bola-fp",

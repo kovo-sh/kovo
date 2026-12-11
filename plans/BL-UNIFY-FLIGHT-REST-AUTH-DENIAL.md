@@ -75,3 +75,16 @@
 - **Open follow-up (not blocking; paired controls still required):** a relative deep `/admin/login`-style bounce still
   folds `redirect:other`, so it reads as a success to `isActionSuccess` / PRG. The tri-state redirect fold in
   `typed-outcome.ts` closes this.
+
+## Post-merge fix-forward pmr-db2b383de466 (R6, 2026-12-10)
+
+- **Defect:** an RFC 9110 relative-reference `Location` such as `login`, `./login`, `../login` or `#/login` failed open.
+  `URL.parse` had no base, so `isAuthRedirectTarget` returned false. The REST, JSON-RPC-WS and Socket.IO 3xx folds then
+  read the login bounce as `ok`. Path-absolute dot segments (`/x/../login`, `/%2e%2e/login`) also escaped, and
+  `/login/../home` was forged as auth.
+- **Fix:** `isAuthRedirectTarget` resolves every non-`//` reference with a single WHATWG
+  `URL.parse(target, <requestOrigin | RELATIVE_REF_ORIGIN>/)`. A reference must stay same-origin to that base. Relative
+  references are read from the root, because the request path is unknown. The OAuth/SAML grammar check uses the same
+  base. REST `isAuthRedirect` reads backslash network-path hops on their own origin, as it already did for `//`.
+- **Pins:** `r305-k4-redeem-relative-login-bounce-fp` and `r305-k4-redeem-dot-segment-login-bounce-fp` (both reject
+  with `redeem_not_successful` and confirmed before this fix), plus `tests/codec-structural-denial-kind.test.ts` (<1s).

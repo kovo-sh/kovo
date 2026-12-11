@@ -107,6 +107,8 @@ export const AUTH_DENIAL_CODE_KINDS: Readonly<Record<string, AuthDenialKind>> = 
 })
 /** Path-segment file extension (`login.php`), stripped before the positional auth-page check. */
 const SEGMENT_FILE_EXT_RE = /\.[a-z0-9]{1,5}$/
+/** Placeholder same origin for resolving origin-less relative `Location` / redirect references (never dereferenced). */
+export const RELATIVE_REF_ORIGIN = 'http://relative-reference.invalid'
 
 function inspectNextActionHeader(
   headers: Readonly<Record<string, string>> | null | undefined,
@@ -186,13 +188,9 @@ function isAuthDenialCode(raw: unknown): boolean {
 }
 
 /** OAuth 2.0 authorization request / SAML 2.0 message by protocol grammar alone (any origin, e.g. an external IdP). */
-function isAuthProtocolRedirect(target: string, origin: string | null): boolean {
-  const url = URL.canParse(target)
-    ? target
-    : origin && URL.canParse(target, origin)
-      ? new URL(target, origin).href
-      : null
-  if (url === null) return false
+function isAuthProtocolRedirect(target: string, base: string): boolean {
+  const url = URL.parse(target, base)?.href
+  if (url === undefined) return false
   const kind = matchAuthWireSink({ method: 'GET', url, body: null })?.kind
   return kind === 'oauth2_authorization_request' || kind === 'saml2_message'
 }
@@ -224,7 +222,8 @@ function isAuthPagePath(pathname: string): boolean {
 /**
  * Canonical auth-redirect target (Next `x-action-redirect` / `Location`, REST / WS 3xx `Location`): an OAuth 2.0
  * authorization request or SAML message by grammar (any origin), else a same-origin positional auth page (path or SPA
- * `#/login` fragment). Absolute URLs need `requestOrigin`; without it only path-only locations are read. Fail-closed.
+ * `#/login` fragment). Absolute URLs need `requestOrigin`; without it only path-absolute and relative references are
+ * read (resolved from the root). Fail-closed.
  */
 export function isAuthRedirectTarget(
   rawTarget: string | null | undefined,
@@ -234,19 +233,17 @@ export function isAuthRedirectTarget(
   const stripped = rawTarget.trim().replace(ACTION_REDIRECT_MODE_SUFFIX_RE, '').trim()
   if (!stripped || CONTROL_CHAR_RE.test(stripped)) return false
   const expectedOrigin = normalizeOriginStrict(requestOrigin)
-  if (isAuthProtocolRedirect(stripped, expectedOrigin)) return true
+  if (isAuthProtocolRedirect(stripped, `${expectedOrigin ?? RELATIVE_REF_ORIGIN}/`)) return true
   if (stripped.startsWith('//')) return false
-  let pathAndHash = stripped
-  if (!stripped.startsWith('/')) {
-    const parsed = expectedOrigin && /^https?:\/\//i.test(stripped) ? URL.parse(stripped) : null
-    if (!parsed || parsed.origin.toLowerCase() !== expectedOrigin) return false
-    pathAndHash = parsed.pathname + parsed.hash
-  }
-  const hashAt = pathAndHash.indexOf('#')
-  const main = hashAt >= 0 ? pathAndHash.slice(0, hashAt) : pathAndHash
-  const frag = hashAt >= 0 ? pathAndHash.slice(hashAt + 1).replace(/^!/, '') : ''
+  // One WHATWG resolution for every path-absolute / RFC 9110 relative reference (`login`, `../login`, `/x/%2e%2e/login`,
+  // `#/login`): same-origin by construction, read from the root (the request path is unknown) so dot segments, `\`
+  // and tabs can neither hide a login hop nor forge one (`/login/../home`). Absolute URLs stay on `requestOrigin`.
+  const baseOrigin = expectedOrigin ?? RELATIVE_REF_ORIGIN
+  const parsed = URL.parse(stripped, `${baseOrigin}/`)
+  if (!parsed || parsed.origin.toLowerCase() !== baseOrigin) return false
+  const frag = parsed.hash.slice(1).replace(/^!/, '')
   return (
-    isAuthPagePath(main.split('?', 1)[0] ?? '') ||
+    isAuthPagePath(parsed.pathname) ||
     (frag.startsWith('/') && isAuthPagePath(frag.split('?', 1)[0] ?? ''))
   )
 }

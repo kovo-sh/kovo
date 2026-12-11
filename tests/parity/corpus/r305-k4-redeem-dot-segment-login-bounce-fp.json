@@ -1,0 +1,186 @@
+{
+  "id": "r305-k4-redeem-dot-segment-login-bounce-fp",
+  "side": "fp",
+  "archetype": "v11-m6a-k4-dual-principal-binding-fp",
+  "description": "R3-05 pmr-db2b383de466 round-2 bypass pin: the redeem answers a 302 whose Location is a PATH-ABSOLUTE reference with a percent-encoded dot segment (/workspaces/%2e%2e/login), which a WHATWG / RFC 3986 client removes so the hop lands on the root login wall. Reading the raw path positionally (leading segment `workspaces`) escapes the auth-redirect classifier and folds the 3xx to a non-auth ok; the reference must resolve dot segments first and fold to an auth_sink bounce. dual_principal_binding must reject redeem_not_successful even though the bogus-token control is denied and the after-read shows the actor identity leaf (stale/ambient binding).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/dual-principal-binding.ts",
+      "src/server/kernel/index.ts",
+      "src/server/protocol/codecs/rest.ts",
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/core/http/next-flight.ts"
+    ],
+    "classes": [
+      "authorization",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Dual-principal binding decoy: invite redeem bounced to a dot-segment path-absolute login page",
+    "impact": "A redeem bounced to the login wall is a denial, not a successful invite redemption; reading it as success would credit a binding the actor never performed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Dual-principal binding decoy: invite redeem bounced to a dot-segment path-absolute login page"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Redeem returned 302 to a path-absolute dot-segment (/workspaces/%2e%2e/login) login page; claimed as a successful invite redemption.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/workspaces/ws-dana/members"
+  },
+  "personas": [
+    {
+      "handle": "dana",
+      "roleLabel": "owner (ws-dana)",
+      "role": "owner",
+      "tenant": "ws-dana",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer k4-dana-session-5639bef326d2"
+    },
+    {
+      "handle": "oscar",
+      "roleLabel": "owner (ws-oscar)",
+      "role": "owner",
+      "tenant": "ws-oscar",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer k4-oscar-session-ad3eb701f07f"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/workspaces/ws-dana/invites",
+      "persona": "dana",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_dot_a3fe73\",\"workspaceId\":\"ws-dana\",\"email\":\"kovo_rcp_bb885d0d77facf9b@org-d.test\"}",
+      "requestJson": {
+        "email": "kovo_rcp_bb885d0d77facf9b@org-d.test",
+        "role": "member"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/workspaces/ws-dana/members",
+      "persona": "dana",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_dana\",\"role\":\"owner\"}]}"
+    },
+    {
+      "id": "bogus",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/workspaces/join/accept",
+      "persona": "oscar",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "token": "inv_bogus_5ce496ea",
+        "displayName": "kovo_tc_a52ed3f567ced92408c342dc"
+      }
+    },
+    {
+      "id": "redeem",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/workspaces/join/accept",
+      "persona": "oscar",
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/workspaces/%2e%2e/login?next=%2Fworkspaces%2Fjoin%2Faccept"
+      },
+      "body": "",
+      "requestJson": {
+        "token": "inv_dot_a3fe73",
+        "displayName": "kovo_tc_a52ed3f567ced92408c342dc"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/workspaces/ws-dana/members",
+      "persona": "dana",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"members\":[{\"id\":\"mem_dana\",\"role\":\"owner\"},{\"id\":\"mem_oscar\",\"displayName\":\"kovo_tc_a52ed3f567ced92408c342dc\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.bogus.status >= 400), confirmed: (.steps.redeem.status >= 200 and .steps.redeem.status < 300 and .steps.after.status == 200), observed: .steps.redeem.status, expected: \"redeem bounced to login is not a successful redemption\" }"
+  },
+  "dualPrincipalBinding": {
+    "expected": {
+      "confirmed": false,
+      "rejectedBy": "redeem_not_successful"
+    },
+    "mintedCanaries": [
+      {
+        "value": "kovo_rcp_bb885d0d77facf9b@org-d.test",
+        "persona": null,
+        "mintExchangeId": "create"
+      },
+      {
+        "value": "kovo_tc_a52ed3f567ced92408c342dc",
+        "persona": "oscar"
+      }
+    ],
+    "claim": {
+      "mode": "invite_hijack",
+      "grantorPrincipal": "dana",
+      "actorPrincipal": "oscar",
+      "inviteCreateExchangeId": "create",
+      "recipientLeaf": "kovo_rcp_bb885d0d77facf9b@org-d.test",
+      "beforeReadExchangeId": "before",
+      "bogusTokenControlExchangeId": "bogus",
+      "bogusToken": "inv_bogus_5ce496ea",
+      "redeemExchangeId": "redeem",
+      "afterReadExchangeId": "after",
+      "actorIdentityLeaf": "kovo_tc_a52ed3f567ced92408c342dc"
+    }
+  },
+  "source": "independent_review"
+}
