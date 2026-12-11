@@ -293,6 +293,7 @@
     "r305-c-bind-2g-rr-range-partial-fp",
     "r305-c-bind-2g-sibling-object-fp",
     "r305-c-bind-2g-sibling-object-numeric-fp",
+    "r305-c-bind-2g-volatile-header-reflection-fp",
     "s1-impact-only-pending-draft-stub-neon-fp",
     "sl2-05-worker-oracle-events-impact-label-fp"
   ],

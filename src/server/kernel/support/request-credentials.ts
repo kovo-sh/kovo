@@ -81,10 +81,10 @@ export function exchangeAuthHeaderPredicate(
   }
 }
 
-/** Sorted `[name, trimmedValue]` pairs of the exchange's non-empty principal-credential request headers. */
 /** The request-header plane of an exchange: all that credential and header-parity checks read. */
 export type HeaderPlane = Pick<FactExchange, 'requestHeaders' | 'attestedAuthHeaders'>
 
+/** Sorted `[name, trimmedValue]` pairs of the exchange's non-empty principal-credential request headers. */
 export function credentialHeaderEntries(ex: HeaderPlane): Array<[string, string]> {
   const isAuth = exchangeAuthHeaderPredicate(ex)
   return Object.entries(ex.requestHeaders)

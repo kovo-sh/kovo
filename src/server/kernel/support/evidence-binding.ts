@@ -38,6 +38,7 @@ import type { TenancyCanaryExchange } from '../oracles/tenancy-canary.ts'
 import { targetsExactObject } from '../oracles/tenancy-secondary-fk.ts'
 import {
   credentialHeaderEntries,
+  isVolatileTransportHeader,
   nonCredHeadersMatch,
   type HeaderPlane,
 } from './request-credentials.ts'
@@ -325,8 +326,9 @@ export interface HeaderedTranscriptRecord {
 /**
  * A present/absent body differential: the absent arm is an EARLIER, distinct record of the present arm's exact request
  * (same decoded operation, `pathAndQuery`, request-body digest and non-credential header plane) by the same
- * host-attested actor. An anonymous or missing request is
- * unobserved and never binds.
+ * host-attested actor. The header plane drops volatile transport headers, so those must also repeat verbatim (a
+ * reflected correlation id is otherwise the whole differential); only the broker-stamped trace id may differ. An
+ * anonymous or missing request is unobserved and never binds.
  */
 export function recordsBindDifferential(
   present: HeaderedTranscriptRecord | undefined,
@@ -335,6 +337,14 @@ export function recordsBindDifferential(
   const [a, b] = [present?.request, absent?.request]
   if (!a || !b || !(absent!.seq < present!.seq) || a.pathAndQuery !== b.pathAndQuery) return false
   if (!a.bodySha256 || a.bodySha256 !== b.bodySha256) return false
+  const volatile = (r: typeof a): string =>
+    JSON.stringify(
+      Object.entries(r.headers ?? {})
+        .map(([k, v]) => [k.trim().toLowerCase(), v.trim()])
+        .filter(([k]) => isVolatileTransportHeader(k!) && k !== 'x-kovo-trace-id')
+        .sort(([x], [y]) => (x! < y! ? -1 : x! > y! ? 1 : 0)),
+    )
+  if (volatile(a) !== volatile(b)) return false
   const req = (r: typeof a): RecordedRequest => ({ ...r, requestHeaders: r.headers ?? null })
   const plane = (r: typeof a): HeaderPlane => ({
     requestHeaders: r.headers ?? {},
