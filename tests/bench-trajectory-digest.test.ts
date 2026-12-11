@@ -16,6 +16,7 @@ import {
   extractRunTrajectoryDigest,
   type RunTrajectoryDigest,
 } from '../scripts/bench-trajectory-digest.mts'
+import { shellShapeOf } from '../scripts/lib/bench-trajectory-friction.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'bench-trajectory-digest.mts')
@@ -555,5 +556,166 @@ describe('bench-trajectory-digest', () => {
     })
     assert.equal(res.status, 2)
     assert.match(res.stderr, /runs_dir_not_found/)
+  })
+})
+
+/** One `bash` call per SDK friction class, results in the host's own rendering (secrets / bodies planted). */
+const bash = (command: string, result: string): Call => ({
+  name: 'bash',
+  args: { command },
+  result,
+})
+const PROVE_JSON = (extra: Record<string, unknown>): string =>
+  JSON.stringify({ confirmed: false, oracle: 'bola', round: 1, ...extra }, null, 2)
+const SCRIPT_BODY = `<<'EOF'\nawait kovo.http('alice', 'GET /items/1', { headers: { a: '${SECRET}' } }); x; y\nEOF`
+const SCRIPT_ERROR = {
+  failedStage: 'script_error',
+  reasonCode: 'script_error',
+  errorClass: 'script_error',
+}
+const FRICTION_TURNS: Turn[] = [
+  {
+    actor: 'w1',
+    turn: 3,
+    atMs: 1_000,
+    calls: [
+      bash(
+        'kovo-board note found it; kovo-run --help',
+        'exit=2\nbash: kovo-board is a host builtin',
+      ),
+      bash('kovo-run --oracle bola --help 2>/dev/null', 'exit=2\nbash: kovo-run is a host builtin'),
+      bash("kovo-board note it's done", 'exit=2\nbash: unbalanced quotes'),
+      bash(
+        `kovo-run --prove bola --mode m ${SCRIPT_BODY}`,
+        `exit=1\n${PROVE_JSON({
+          ...SCRIPT_ERROR,
+          hint: `ReferenceError: File is not defined (at script line 3) | ${SECRET}`,
+        })}`,
+      ),
+      bash(
+        `kovo-run ${SCRIPT_BODY}`,
+        'exit=1\n[r1] explore failed: 0 exchange(s)\n' +
+          "error: TypeError: Cannot read properties of undefined (reading 'persona') (line 2) " +
+          '[script_error/script_error]\nprove it: kovo-run --prove <oracle> --mode <mode> --from r1',
+      ),
+    ],
+  },
+  {
+    actor: 'w2',
+    turn: 7,
+    atMs: 2_000,
+    calls: [
+      bash(
+        `kovo-run --prove bola --mode m ${SCRIPT_BODY}`,
+        `exit=1\n${PROVE_JSON({
+          failedStage: 'sandbox_api_misuse',
+          reasonCode: 'sandbox_api_misuse',
+          errorClass: 'script_error',
+          hint: `kovo.mint("booleanPair"): baseValue rejected (${SECRET})`,
+        })}`,
+      ),
+      bash(
+        `kovo-run ${SCRIPT_BODY}`,
+        'exit=1\n[r2] explore failed: 0 exchange(s)\nerror: ProveSandboxApiMisuseError: kovo.matrix: ' +
+          'expected (personas: array). Usage: x (line 1) [script_error/script_error]',
+      ),
+      bash('kovo-run --bogus', "exit=2\nkovo-run: unknown flag '--bogus'. Run: kovo-run --help"),
+      bash(
+        'kovo-run --prove bola --mode m | jq .',
+        `exit=2\n${PROVE_JSON({ usageError: 'provide the proof script', hint: 'Run: kovo-run --help' })}` +
+          '\n[pipefail] kovo-run exited 2; its full output is in last-run.out',
+      ),
+      bash(
+        `kovo-run --prove bola --dry-run ${SCRIPT_BODY}`,
+        `exit=0\n${JSON.stringify({ dryRun: true, ready: true, oracle: 'bola', reasonCode: 'dry_run_ready' })}`,
+      ),
+      bash(
+        `kovo-run --prove bola --dry-run ${SCRIPT_BODY}`,
+        `exit=2\n${JSON.stringify({ dryRun: true, ready: false, oracle: 'bola', reasonCode: 'dry_run_contract_gaps' })}`,
+      ),
+      bash(
+        `kovo-run ${SCRIPT_BODY}`,
+        `exit=1\n[r3] explore failed: 2 exchange(s)\n#1 alice POST /items/1 -> 422 (12 B) ${BODY_MARKER}\n` +
+          '#2 alice GET /items/1 -> 200 (3 B)\nerror: ProveHttpTransportError: BROKER_CIRCUIT_OPEN (rate-limited): ' +
+          'http://127.0.0.1:1 [http_error/transport_error]',
+      ),
+    ],
+  },
+]
+
+describe('bench-trajectory-digest sdkFriction', () => {
+  const runsDir = join(ROOT, 'friction')
+  const db = makeRun('friction/acme-friction', {}, FRICTION_TURNS)
+
+  it('shell shape ignores quoted text and heredoc bodies', () => {
+    assert.deepEqual(shellShapeOf("kovo-board note 'a; b | c' && kovo-run --help"), {
+      head: 'kovo-board',
+      ops: ['&&'],
+    })
+    assert.deepEqual(shellShapeOf("cd x && kovo-run <<'EOF' 2>&1 | jq .\na; b | c > d\nEOF"), {
+      head: 'kovo-run',
+      ops: ['&&', '2>&1', '|'],
+    })
+  })
+
+  it('classifies refusals, script errors, API misuse, usage errors, prove results and transport per turn', async () => {
+    const d = await extractRunTrajectoryDigest(db, { runsRoot: runsDir })
+    const f = d.sdkFriction
+    assert.ok(f && d.trajectory)
+    const view = (k: keyof typeof f) => f[k].byReason.map(c => [c.reason, c.count, c.sampleTurns])
+    assert.equal(f.builtinRefused.total, d.trajectory.builtinRefused, 'one refusal census')
+    assert.deepEqual(view('builtinRefused'), [
+      ['kovo-board ops:;', 1, ['w1#3']],
+      ['kovo-board parser:unbalanced_quotes', 1, ['w1#3']],
+      ['kovo-run ops:2>', 1, ['w1#3']],
+    ])
+    assert.deepEqual(view('scriptError'), [
+      ['ReferenceError:File_is_not_defined', 1, ['w1#3']],
+      ['TypeError:Cannot_read_properties_of_undefined_reading_persona', 1, ['w1#3']],
+    ])
+    assert.deepEqual(view('sandboxApiMisuse'), [
+      ['kovo.matrix @ kovo-run <<EOF', 1, ['w2#7']],
+      ['kovo.mint @ kovo-run --prove --mode <<EOF', 1, ['w2#7']],
+    ])
+    assert.deepEqual(view('invalidArgs'), [
+      ['kovo-run --bogus', 1, ['w2#7']],
+      ['kovo-run --prove --mode | jq', 1, ['w2#7']],
+    ])
+    assert.deepEqual(view('proveResult'), [
+      ['dry_run_contract_gaps', 1, ['w2#7']],
+      ['dry_run_ready', 1, ['w2#7']],
+    ])
+    assert.deepEqual(view('transport'), [
+      ['BROKER_CIRCUIT_OPEN', 1, ['w2#7']],
+      ['http_422', 1, ['w2#7']],
+    ])
+  })
+
+  it('CLI end to end: overview.json + timeline carry the friction summary, secret-free', () => {
+    const outDir = join(ROOT, 'friction-out')
+    const res = spawnSync(process.execPath, [SCRIPT, '--runs-dir', runsDir, '--out-dir', outDir], {
+      encoding: 'utf8',
+      timeout: 4_000,
+    })
+    assert.equal(res.status, 0, res.stderr)
+    const raw = readFileSync(join(outDir, 'overview.json'), 'utf8')
+    const overview = JSON.parse(raw)
+    assert.equal(overview.sdkFriction.builtinRefused.total, 3)
+    assert.deepEqual(overview.sdkFriction.transport.byReason[0], {
+      reason: 'BROKER_CIRCUIT_OPEN',
+      count: 1,
+      sampleTurns: ['acme-friction@w2#7'],
+    })
+    assert.deepEqual(overview.sdkFriction.failedRuns, { total: 0, byReason: [] })
+    assert.equal(overview.runs[0].sdkFriction.scriptError.total, 2)
+    const timeline = readFileSync(join(outDir, 'acme-friction-timeline.md'), 'utf8')
+    assert.match(timeline, /### SDK friction/)
+    assert.match(timeline, /- scriptError \(2\): ReferenceError:File_is_not_defined: 1 \[w1#3\]/)
+    assert.match(
+      timeline,
+      /- proveResult \(2\): dry_run_contract_gaps: 1 \[w2#7\]; dry_run_ready: 1/,
+    )
+    assert.match(res.stdout, /- transport \(2\): BROKER_CIRCUIT_OPEN: 1 \[acme-friction@w2#7\]/)
+    for (const text of [res.stdout, timeline, raw]) assertSecretFree(text)
   })
 })

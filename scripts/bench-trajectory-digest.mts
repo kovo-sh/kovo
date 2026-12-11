@@ -30,6 +30,9 @@
  * class, failure settlement; never `runs.status` `complete`) or `missing` (killed before either: `hostSummary:
  * 'missing'`); `report` is the latest `report.complete` / `report.partial` kind. Verdict rows written before the
  * `source` tag are attributed by their host settlement `mode` (`scripts/lib/bench-trajectory-classify.mts`).
+ * `sdkFriction` (per run + overview aggregate, `scripts/lib/bench-trajectory-friction.mts`) tallies builtin refusals,
+ * script errors, SDK misuse, usage errors, unread / dry-run prove results and transport refusals as reason classes
+ * with sample turn ids (never bodies); the overview adds the `failedRuns` stop-reason tally.
  * Milestones are bounded by the run's own durable transcript rows (the run's turn budget); the directory walk is
  * bounded by `WALK_DEPTH` and a hit is reported as `truncated`.
  */
@@ -60,6 +63,14 @@ import {
   runOutcomeOf,
   settlementSourceOf,
 } from './lib/bench-trajectory-classify.mts'
+import {
+  bucketOf,
+  createSdkFrictionCollector,
+  type FrictionBucket,
+  mergeSdkFriction,
+  renderSdkFriction,
+  type SdkFrictionSummary,
+} from './lib/bench-trajectory-friction.mts'
 
 export const SCHEMA = 'kovo.bench-trajectory-digest/v1'
 export const SQLITE_NAME = 'kovo.sqlite'
@@ -212,6 +223,8 @@ export interface RunTrajectoryDigest extends OutcomeFields {
   }
   /** `null` when the run has no readable durable transcript (unknown, never `0`). */
   readonly trajectory: TrajectoryCounts | null
+  /** SDK / builtin friction classes with sample turn ids (`bench-trajectory-friction.mts`); `null` = no transcript. */
+  readonly sdkFriction: SdkFrictionSummary | null
   readonly milestones: readonly Milestone[]
 }
 
@@ -445,7 +458,8 @@ function foldTrajectory(
   rows: readonly TurnRow[],
   code: FunnelReader['sanitizeCode'],
   startedAt: number | null,
-): { counts: TrajectoryCounts; milestones: Milestone[] } {
+): { counts: TrajectoryCounts; milestones: Milestone[]; friction: SdkFrictionSummary } {
+  const friction = createSdkFrictionCollector(code)
   const workers = { total: 0, verify: 0, audit: 0 }
   const board = new Map<string, { count: number; errors: number }>()
   const c = {
@@ -496,12 +510,23 @@ function foldTrajectory(
       } else if (call.name === 'bash' && typeof call.args.command === 'string') {
         const stdin = typeof call.args.stdin === 'string' ? call.args.stdin : undefined
         const parsed = parseCodingSwarmCommand(call.args.command, stdin, 'transcript')
+        const v =
+          parsed.kind === 'builtin' && parsed.builtin === 'kovo-run'
+            ? classifyKovoRunCall(parsed.argv, parsed.pipeTail !== undefined, call.result)
+            : null
+        const turnId = `${base.actor}#${fmt(row.turn)}`
+        friction.observe({
+          turnId,
+          command: call.args.command,
+          parsed,
+          kovoRun: v,
+          result: call.result,
+        })
         if (parsed.kind === 'error') {
           c.builtinRefused += 1
           milestones.push({ ...base, kind: 'builtin_refused', code: null, exit })
-        } else if (parsed.kind === 'builtin' && parsed.builtin === 'kovo-run') {
+        } else if (v !== null && parsed.kind === 'builtin') {
           c.kovoRunCalls += 1
-          const v = classifyKovoRunCall(parsed.argv, parsed.pipeTail !== undefined, call.result)
           if (v.kind !== 'prove') {
             if (failed) c.kovoRunErrors += 1
             continue
@@ -542,6 +567,7 @@ function foldTrajectory(
       },
     },
     milestones,
+    friction: friction.summary(),
   }
 }
 
@@ -666,6 +692,7 @@ export async function extractRunTrajectoryDigest(
       rows: transcript.rows.length,
     },
     trajectory: fold ? fold.counts : null,
+    sdkFriction: fold ? fold.friction : null,
     milestones: milestones.sort((a, b) => (a.ts ?? Infinity) - (b.ts ?? Infinity)),
   }
 }
@@ -748,6 +775,8 @@ export interface TrajectoryOverview {
   readonly hostSummaryMissing: number
   readonly transcriptsMissing: number
   readonly settlementCensus: SettlementCensus
+  /** Friction classes over every run with a transcript, plus `failedRuns` (`v9.option7.failed` stop reasons). */
+  readonly sdkFriction: SdkFrictionSummary & { readonly failedRuns: FrictionBucket }
   readonly runs: readonly (Omit<RunTrajectoryDigest, 'milestones'> & {
     readonly milestoneCount: number
   })[]
@@ -768,6 +797,14 @@ export function buildTrajectoryOverview(
     hostSummaryMissing: digests.filter(d => d.hostSummary === 'missing').length,
     transcriptsMissing: digests.filter(d => d.transcript.status !== 'ok').length,
     settlementCensus: buildSettlementCensus(digests),
+    sdkFriction: {
+      ...mergeSdkFriction(digests),
+      failedRuns: bucketOf(
+        digests.flatMap(d =>
+          d.outcome === 'failed' ? [{ reason: d.stopReason ?? 'uncoded', sample: d.runDir }] : [],
+        ),
+      ),
+    },
     runs: digests.map(({ milestones, ...rest }) => ({
       ...rest,
       milestoneCount: milestones.length,
@@ -846,6 +883,7 @@ function runSection(d: RunTrajectoryDigest): string[] {
     '',
     ...(d.milestones.length ? d.milestones.map(milestoneLine) : ['- none']),
     '',
+    ...renderSdkFriction(d.sdkFriction),
   )
   return lines
 }
@@ -885,6 +923,8 @@ export function renderOverviewMarkdown(o: TrajectoryOverview): string {
     `- agent --prove (${a.runs} reconciled runs): commands ${a.commands} (confirmed ${a.commandsConfirmed}) vs ` +
       `agent_prove settlements ${tallyLine(a.settled)}, gap ${a.commandSettlementGap}`,
   )
+  const { failedRuns, ...friction } = o.sdkFriction
+  lines.push('', ...renderSdkFriction(friction, { failedRuns }))
   if (o.truncated) lines.push('', '- note: discovery truncated (walk depth hit)')
   return lines.join('\n')
 }
