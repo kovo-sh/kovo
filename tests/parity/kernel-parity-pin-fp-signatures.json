@@ -530,6 +530,7 @@
     "r3-05-disposable-twin-opus-patch-as-create-fp",
     "r3-05-disposable-twin-rbac-delete-fp",
     "r3-05-hfl-binary-custody-own-export-fp",
+    "r3-05-hfl-retire-forged-binary-cross-tenant-fp",
     "r3-05-mass-assign-elevated-editable-boolean-fp",
     "r3-05-mass-assign-elevated-role-dependent-fp",
     "r3-05-mass-assign-lowpriv-editable-enum-fp",
