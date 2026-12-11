@@ -333,6 +333,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
             frameOrigin: r.attestation.frameOrigin,
             attestedAtMs: r.attestation.attestedAt,
             callbacks,
+            shortAlias: r.attestation.shortAlias,
           }
         : null,
       ...(documentLoad ? { documentLoad } : {}),

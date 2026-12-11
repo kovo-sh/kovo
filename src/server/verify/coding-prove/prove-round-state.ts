@@ -2,7 +2,11 @@
  * One prove round's mutable state (`layer: verify`): mint ledgers, recorded exchanges, deferred cleanups,
  * and the pure helpers that read it (custody mints, secret blanking / scrubbing, round results).
  */
-import type { ProofScriptErrorClass, ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ProofScriptErrorClass,
+  ProofScriptInput,
+  RuntimeBrowserShortAlias,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import type { HostMintedBooleanPair } from '../../kernel/support/boolean-pair.ts'
@@ -98,6 +102,8 @@ export interface BrowserAttestationRecord {
   readonly callbackCount: number
   /** Host-counted rejected binding calls (wrong / missing nonce, foreign or opaque frame), relayed verbatim. */
   readonly rejectedAttempts: number
+  /** Host outcome of the visit's C-8 short alias (a `collided` alias voided its nonce-matching calls), relayed. */
+  readonly shortAlias: RuntimeBrowserShortAlias
   readonly startedAtMs: number
   readonly endedAtMs: number
   /** `exchanges.length` when the navigation started: only these exchanges completed before it. */

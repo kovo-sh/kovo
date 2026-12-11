@@ -1554,7 +1554,7 @@ test('Check 21: the browser_exec recipe and the xss_no_sink_witness hint name th
     recordBrowserAttestation(state, {
       navigatedUrls: [`${origin}/search?q=${q}`], entry: 'visit', renderedMarkupCarriesNonce: false, persona: 'b',
       roleTag, attestationNonce: mint.nonce, callback: null, callbackCount: 0, rejectedAttempts: 0, startedAtMs,
-      endedAtMs: startedAtMs + 1, priorExchangeCount: 0,
+      endedAtMs: startedAtMs + 1, priorExchangeCount: 0, shortAlias: { status: 'unattached' },
     })
   }
   const out = settleBrowserExecRound(

@@ -21,8 +21,10 @@ import type {
   PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
+import type { RuntimeBrowserShortAlias } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   mintBrowserExecNonce,
+  recordBrowserAttestation,
   settleBrowserExecRound,
 } from '../src/server/verify/coding-prove/prove-browser-exec-settlement.ts'
 import { ProveConsoleBuffer } from '../src/server/verify/coding-prove/prove-console.ts'
@@ -75,7 +77,8 @@ describe('host-minted short alias name', () => {
     assert.equal(await attestor.attachToPage(page), true)
     assert.deepEqual([...bindings.keys()], [KOVO_EXECUTION_ATTESTATION_BINDING])
     assert.equal(attestor.shortBindingName, null)
-    assert.equal(await attestor.settleShortBinding(page), 'unattached')
+    await attestor.settleShortBinding(page)
+    assert.deepEqual(attestor.snapshot().shortAlias, { status: 'unattached' })
   })
 
   it('rejects malformed alias names (underscore head, 3 chars, the long name)', async () => {
@@ -101,8 +104,10 @@ describe('alias feeds the same nonce-gated attestor', () => {
     assert.equal(attestor.snapshot().verified, false, 'pending alias calls never count')
     await new Promise(resolve => setTimeout(resolve, 5))
 
-    assert.equal(await attestor.settleShortBinding(page), 'intact')
+    assert.deepEqual(attestor.snapshot().shortAlias, { status: 'pending' })
+    await attestor.settleShortBinding(page)
     const snap = attestor.snapshot()
+    assert.deepEqual(snap.shortAlias, { status: 'intact' })
     assert.equal(snap.verified, true)
     assert.equal(snap.callbackCount, 1)
     assert.equal(snap.frameOrigin, APP)
@@ -125,7 +130,8 @@ describe('alias feeds the same nonce-gated attestor', () => {
     const attestor = createHostExecutionAttestor({ expectedOrigin: APP, shortBindingName: ALIAS })
     const { page, call } = fakePage(async () => true)
     await attestor.attachToPage(page)
-    assert.equal(await attestor.settleShortBinding(page), 'intact')
+    await attestor.settleShortBinding(page)
+    assert.deepEqual(attestor.snapshot().shortAlias, { status: 'intact' })
     assert.deepEqual(await call(ALIAS, attestor.nonce), { attested: false })
     assert.deepEqual(await call(ALIAS, [attestor.nonce, ''], 'x'), { attested: false })
     assert.deepEqual(await call(ALIAS, []), { attested: false })
@@ -156,12 +162,15 @@ describe('post-navigation window collision check (fail closed)', () => {
     await attestor.attachToPage(page)
     await call(ALIAS, [attestor.nonce])
     await call(ALIAS, [attestor.nonce])
-    assert.equal(await attestor.settleShortBinding(page), 'collided')
+    await call(ALIAS, ['kovo_att_forged_forged_forged_00'])
+    await attestor.settleShortBinding(page)
     assert.deepEqual(await call(ALIAS, [attestor.nonce]), { attested: false })
     const snap = attestor.snapshot()
     assert.equal(snap.verified, false)
     assert.equal(snap.callbackCount, 0)
-    assert.equal(snap.rejectedAttempts, 3)
+    assert.equal(snap.rejectedAttempts, 4)
+    // pmr-0a2a4acbbc4b: the collision verdict reaches the snapshot, counting only the nonce-matching calls it voided.
+    assert.deepEqual(snap.shortAlias, { status: 'collided', voidedCalls: 3 })
   })
 
   it('an unreadable check (detached page) fails closed as collided', async () => {
@@ -171,8 +180,9 @@ describe('post-navigation window collision check (fail closed)', () => {
     })
     await attestor.attachToPage(page)
     await call(ALIAS, [attestor.nonce])
-    assert.equal(await attestor.settleShortBinding(page), 'collided')
+    await attestor.settleShortBinding(page)
     assert.equal(attestor.snapshot().verified, false)
+    assert.deepEqual(attestor.snapshot().shortAlias, { status: 'collided', voidedCalls: 1 })
   })
 
   describe('the serialized in-page check', () => {
@@ -190,7 +200,8 @@ describe('post-navigation window collision check (fail closed)', () => {
       const attestor = createHostExecutionAttestor({ expectedOrigin: APP, shortBindingName: ALIAS })
       const { page } = fakePage(async (fn, arg) => (fn as (a: unknown) => unknown)(arg))
       await attestor.attachToPage(page)
-      return attestor.settleShortBinding(page)
+      await attestor.settleShortBinding(page)
+      return attestor.snapshot().shortAlias.status
     }
 
     it('reads intact when the alias is still the host wrapper', async () => {
@@ -217,29 +228,66 @@ describe('post-navigation window collision check (fail closed)', () => {
   })
 })
 
+function newState(): RoundState {
+  return {
+    round: 1,
+    explore: false,
+    oracle: new HostMintedOracle(),
+    mints: new Map(),
+    canaries: [],
+    mathChallenges: [],
+    booleanPairs: [],
+    booleanOperands: [],
+    exchanges: [],
+    deferred: [],
+    oobMints: [],
+    seq: 0,
+    signal: new AbortController().signal,
+    clock: new ProveRoundClock(),
+    notes: new Map(),
+    console: new ProveConsoleBuffer(t => t),
+    session: 'r1:1',
+    bindings: newProveRoundBindings({}),
+    ...newRoundExecLedgers(),
+  }
+}
+
+/** An armed navigation with no verified callback, carrying the host-recorded alias outcome. */
+function unattestedVisit(
+  state: RoundState,
+  roleTag: string,
+  nonce: string,
+  shortAlias: RuntimeBrowserShortAlias,
+): void {
+  const startedAtMs = Date.now()
+  const voided = shortAlias.status === 'collided' ? shortAlias.voidedCalls : 0
+  recordBrowserAttestation(state, {
+    navigatedUrls: [`${APP}/inbox`],
+    entry: 'visit',
+    renderedMarkupCarriesNonce: false,
+    persona: 'bob',
+    roleTag,
+    attestationNonce: nonce,
+    callback: null,
+    callbackCount: 0,
+    rejectedAttempts: voided,
+    shortAlias,
+    startedAtMs,
+    endedAtMs: startedAtMs + 1,
+    priorExchangeCount: 0,
+  })
+}
+
+const settleReflected = (state: RoundState) =>
+  settleBrowserExecRound(
+    state,
+    { oracle: 'xss_reflected', script: '' },
+    { runId: 'run-short-binding', targetOrigin: APP, credentialOf: p => `fp-${p}` },
+  )
+
 describe('prove settlement surfaces the alias', () => {
   it('names the alias tagged-template call in its custody hint', () => {
-    const state: RoundState = {
-      round: 1,
-      explore: false,
-      oracle: new HostMintedOracle(),
-      mints: new Map(),
-      canaries: [],
-      mathChallenges: [],
-      booleanPairs: [],
-      booleanOperands: [],
-      exchanges: [],
-      deferred: [],
-      oobMints: [],
-      seq: 0,
-      signal: new AbortController().signal,
-      clock: new ProveRoundClock(),
-      notes: new Map(),
-      console: new ProveConsoleBuffer(t => t),
-      session: 'r1:1',
-      bindings: newProveRoundBindings({}),
-      ...newRoundExecLedgers(),
-    }
+    const state = newState()
     mintBrowserExecNonce(state, 'run-short-binding', Date.now())
     const out = settleBrowserExecRound(
       state,
@@ -252,5 +300,43 @@ describe('prove settlement surfaces the alias', () => {
       out.hint?.includes(`${KOVO_EXECUTION_ATTESTATION_BINDING}(<handle>)`),
       String(out.hint),
     )
+  })
+
+  // pmr-0a2a4acbbc4b: a shadowed alias voided executed calls; "never called ... plant it" would be false guidance.
+  it('a collided probe alias replaces the never-called hint with the voided-alias fallback', () => {
+    const state = newState()
+    const mint = mintBrowserExecNonce(state, 'run-short-binding', Date.now())
+    unattestedVisit(state, 'probe', mint.nonce, { status: 'collided', voidedCalls: 2 })
+    unattestedVisit(state, 'control', mint.nonce, { status: 'intact' })
+    const out = settleReflected(state)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'xss_no_sink_witness', JSON.stringify(out))
+    const hint = String(out.hint)
+    assert.doesNotMatch(hint, /never called/)
+    assert.ok(
+      hint.includes(`DID call the alias ${ALIAS}\`<handle>\` with the armed handle (2 call(s))`),
+      hint,
+    )
+    assert.ok(hint.includes(`defines its own global named ${ALIAS}`), hint)
+    assert.ok(
+      hint.includes(`Re-plant the payload with ${KOVO_EXECUTION_ATTESTATION_BINDING}(<handle>)`),
+      hint,
+    )
+  })
+
+  it('a collided alias with no voided call still steers off the alias; an intact one keeps the plain hint', () => {
+    const shadowed = newState()
+    const m1 = mintBrowserExecNonce(shadowed, 'run-short-binding', Date.now())
+    unattestedVisit(shadowed, 'probe', m1.nonce, { status: 'collided', voidedCalls: 0 })
+    const a = String(settleReflected(shadowed).hint)
+    assert.ok(a.includes(`defines its own global named ${ALIAS}`), a)
+    assert.doesNotMatch(a, /DID call/)
+
+    const intact = newState()
+    const m2 = mintBrowserExecNonce(intact, 'run-short-binding', Date.now())
+    unattestedVisit(intact, 'probe', m2.nonce, { status: 'intact' })
+    const b = String(settleReflected(intact).hint)
+    assert.ok(b.includes(`never called ${KOVO_EXECUTION_ATTESTATION_BINDING}(<handle>)`), b)
+    assert.doesNotMatch(b, /defines its own global/)
   })
 })
