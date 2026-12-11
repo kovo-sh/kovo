@@ -364,7 +364,6 @@
     "src/server/target-load-policy.ts": "core",
     "src/server/terminal-oracle-registry.ts": "kernel",
     "src/server/tier3-approval.ts": "boundary",
-    "src/server/trace-proof-compiler.ts": "verify",
     "src/server/unified-diff.ts": "core",
     "src/server/v8-oracle-families.ts": "kernel",
     "src/server/v8-oracle-hydrate.ts": "kernel",
