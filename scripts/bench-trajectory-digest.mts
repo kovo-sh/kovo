@@ -20,7 +20,8 @@
  * Sources (one authoritative reader each, never re-derived):
  *   - findings provenance + verify-stage rejection histogram: `readFunnel` (`sqlite-funnel-reader.mjs`); a missing or
  *     unknown `findings` schema is `findingsStatus: 'unavailable'`, never a silent `0`;
- *   - `bash` builtin parsing: the host's own `parseCodingSwarmCommand` (transcript mode);
+ *   - `bash` builtin parsing + typed `dispatch` outcomes: the host's own `parseCodingSwarmCommand` (transcript mode)
+ *     and the relay's execution-time `workspace.relay.dispatch.*` counters (`scripts/lib/bench-trajectory-dispatch.mts`);
  *   - Root identity: the coordinator conversation id (`SWARM_COORDINATOR_CONVERSATION_ID`) in `data.branchId`;
  *   - worker spawns: the host's `spawned <id> mode=<mode>` acknowledgement (refusals never count as workers);
  *   - pair role: `classifyPairMember` (`scripts/lib/arena-pair-eligibility.mts`) over the run label plus the explicit
@@ -41,7 +42,6 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import {
   ROOT_WORKER_MODES,
   type RootWorkerMode,
@@ -49,7 +49,6 @@ import {
 import { SWARM_COORDINATOR_CONVERSATION_ID } from '../src/server/engine/coding-swarm/types.ts'
 import { classifyPairMember, PAIR_ROLES, type PairRole } from './lib/arena-pair-eligibility.mts'
 import {
-  classifyKovoRunCall,
   type HostEventRef,
   type OutcomeFields,
   outcomeFields,
@@ -59,6 +58,7 @@ import {
   runOutcomeOf,
   settlementSourceOf,
 } from './lib/bench-trajectory-classify.mts'
+import * as dispatch from './lib/bench-trajectory-dispatch.mts'
 import {
   bucketOf,
   createSdkFrictionCollector,
@@ -90,8 +90,6 @@ const DATA_DIR_NAMES: ReadonlySet<string> = new Set(['data', 'kovo-data'])
 /** Warm-farm run-stamp segment / suffix (`20261204T080347Z`, `<app>-20261204T080347Z`). */
 const RUN_STAMP_RE = /^\d{8}T\d{6}Z$/
 const RUN_STAMP_SUFFIX_RE = /-\d{8}T\d{6}Z$/
-/** Host tool-result framing: first line `exit=<code>`. */
-const EXIT_LINE_RE = /^exit=(-?\d+)(?:\n|$)/
 /** Host `spawn_worker` acknowledgement (`root-orchestration.ts`). */
 const SPAWNED_RE = /^spawned (\S+) mode=(\S+)/
 
@@ -213,6 +211,8 @@ export interface RunTrajectoryDigest extends OutcomeFields {
   readonly trajectory: TrajectoryCounts | null
   /** SDK / builtin friction classes with sample turn ids (`bench-trajectory-friction.mts`); `null` = no transcript. */
   readonly sdkFriction: SdkFrictionSummary | null
+  /** Typed builtin dispatch outcomes (`bench-trajectory-dispatch.mts`). */
+  readonly dispatch: dispatch.DispatchSummary
   readonly milestones: readonly Milestone[]
 }
 
@@ -266,6 +266,7 @@ interface HostRun {
   readonly failed: HostEventRef | null
   readonly report: ReportKind | null
   readonly settlements: HostSettlements | null
+  readonly relayDispatch: dispatch.DispatchTally | null
 }
 
 function readHostRun(db: DatabaseSync): HostRun {
@@ -330,6 +331,9 @@ function readHostRun(db: DatabaseSync): HostRun {
     failed: lastOf('v9.option7.failed'),
     report: reportKindOf(lastOf(...REPORT_EVENT_KINDS)?.kind),
     settlements,
+    relayDispatch: dispatch.relayDispatchOf(
+      lastOf(...dispatch.COUNTER_SNAPSHOT_EVENT_KINDS)?.detail.engineCounters,
+    ),
   }
 }
 
@@ -343,12 +347,7 @@ interface TurnRow {
   readonly turn: number | null
   readonly ts: number | null
   readonly order: number
-  readonly calls: readonly { name: string; args: Row; result: ToolResult | null }[]
-}
-interface ToolResult {
-  readonly exit: number | null
-  readonly isError: boolean
-  readonly body: string
+  readonly calls: readonly { name: string; args: Row; result: dispatch.ToolResult | null }[]
 }
 
 /** Branch actor: the conversation id after the run-scoped prefix (`<runId>:coordinator`, `<runId>:w3`). */
@@ -358,28 +357,14 @@ function branchActor(branchId: unknown): { actor: string; root: boolean } {
   return { actor, root: actor === SWARM_COORDINATOR_CONVERSATION_ID }
 }
 
-function resultOf(msg: Row): ToolResult {
-  const content = Array.isArray(msg.content) ? (msg.content as Row[]) : []
-  const text = content
-    .filter(c => c?.type === 'text' && typeof c.text === 'string')
-    .map(c => String(c.text))
-    .join('\n')
-  const m = EXIT_LINE_RE.exec(text)
-  return {
-    exit: m ? Number(m[1]) : null,
-    isError: msg.isError === true,
-    body: m ? text.slice(m[0].length) : text,
-  }
-}
-
 function turnRowOf(record: Row, order: number): TurnRow | null {
   const model = record.model
   const data = (record.data && typeof record.data === 'object' ? record.data : {}) as Row
   if (!Array.isArray(model)) return null
-  const results = new Map<string, ToolResult>()
+  const results = new Map<string, dispatch.ToolResult>()
   for (const msg of model as Row[])
     if (msg?.role === 'toolResult' && typeof msg.toolCallId === 'string')
-      results.set(msg.toolCallId, resultOf(msg))
+      results.set(msg.toolCallId, dispatch.toolResultOf(msg))
   const calls: TurnRow['calls'][number][] = []
   let ts: number | null = null
   for (const msg of model as Row[]) {
@@ -446,8 +431,14 @@ function foldTrajectory(
   rows: readonly TurnRow[],
   code: FunnelReader['sanitizeCode'],
   startedAt: number | null,
-): { counts: TrajectoryCounts; milestones: Milestone[]; friction: SdkFrictionSummary } {
+): {
+  counts: TrajectoryCounts
+  milestones: Milestone[]
+  friction: SdkFrictionSummary
+  calls: dispatch.DispatchTally
+} {
   const friction = createSdkFrictionCollector(code)
+  const calls = dispatch.createDispatchCollector()
   const workers = { total: 0, verify: 0, audit: 0 }
   const board = new Map<string, { count: number; errors: number }>()
   const c = {
@@ -497,16 +488,9 @@ function foldTrajectory(
         c.finishScanCalls += 1
         milestones.push({ ...base, kind: 'finish_scan', code: code(call.args.disposition), exit })
       } else if (call.name === 'bash' && typeof call.args.command === 'string') {
-        const stdin = typeof call.args.stdin === 'string' ? call.args.stdin : undefined
-        const parsed = parseCodingSwarmCommand(call.args.command, stdin, 'transcript')
-        const v =
-          parsed.kind === 'builtin' && parsed.builtin === 'kovo-run'
-            ? classifyKovoRunCall(
-                parsed.argv,
-                parsed.pipeTail === undefined ? null : parsed.pipeArgv,
-                call.result,
-              )
-            : null
+        const routed = dispatch.classifyBashCall(call.args.command, call.args.stdin, call.result)
+        const { parsed, kovoRun: v } = routed
+        calls.observe(routed.outcome)
         const turnId = `${base.actor}#${fmt(row.turn)}`
         friction.observe({
           turnId,
@@ -562,6 +546,7 @@ function foldTrajectory(
     },
     milestones,
     friction: friction.summary(),
+    calls: calls.tally(),
   }
 }
 
@@ -687,6 +672,7 @@ export async function extractRunTrajectoryDigest(
     },
     trajectory: fold ? fold.counts : null,
     sdkFriction: fold ? fold.friction : null,
+    dispatch: { calls: fold ? fold.calls : null, relay: host?.relayDispatch ?? null },
     milestones: milestones.sort((a, b) => (a.ts ?? Infinity) - (b.ts ?? Infinity)),
   }
 }
@@ -822,6 +808,7 @@ function runSection(d: RunTrajectoryDigest): string[] {
           .join(' ') || '-'),
     )
   lines.push(
+    dispatch.renderDispatchLine(d.dispatch),
     `- topRejectReasons: ${d.topRejectReasons.map(r => `${r.reasonCode}:${r.count}`).join(' ') || '-'}`,
     '',
     '### Milestones',
