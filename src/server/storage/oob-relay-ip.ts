@@ -110,14 +110,11 @@ export function normalizeIp(raw: string | undefined): string {
 
 /**
  * Exact IP, IPv4/IPv6 CIDR, or `*` wildcard. Fail closed: an empty allowlist admits nothing — allow-all requires an
- * explicit operator `*` entry; malformed entries and cross-family CIDRs never match. The host-attested
- * `AF_UNIX_RELAY_SOURCE` class is admitted: a stored callback carries it only through attested ingest
- * (`resolveIngestSource`), which rejects every unattested claim before this gate.
+ * explicit operator `*` entry; malformed entries and cross-family CIDRs never match.
  */
 export function ipInAllowlist(rawIp: string | undefined, allowlist: readonly string[]): boolean {
   const ip = normalizeIp(rawIp)
   if (!ip) return false
-  if (ip === AF_UNIX_RELAY_SOURCE) return true
   const addr = parseIp(ip)
   for (const entryRaw of allowlist) {
     const entry = entryRaw.trim().toLowerCase()
@@ -140,69 +137,4 @@ export function ipInAllowlist(rawIp: string | undefined, allowlist: readonly str
     if (bits <= (base.kind() === 'ipv4' ? 32 : 128) && addr.match(base, bits)) return true
   }
   return false
-}
-
-/**
- * Reserved source class of a callback that arrived over a host-bound AF_UNIX relay listener. It is never an IP, so no
- * TCP `getpeername` / UDP `recvfrom` peer can carry it; ingest admits it only alongside a host-minted attestation.
- */
-export const AF_UNIX_RELAY_SOURCE = 'af_unix-relay'
-
-/** Host attestation that a listener accepting callbacks is bound to an AF_UNIX path (minted only here). */
-export interface OobAfUnixRelayAttestation {
-  readonly kind: 'af_unix_relay'
-  readonly sourceClass: typeof AF_UNIX_RELAY_SOURCE
-  readonly socketPath: string
-}
-
-/** Identity registry of minted attestations: a structurally identical object built elsewhere never verifies. */
-const mintedRelayAttestations = new WeakSet<object>()
-
-/**
- * Attest a listening server bound to an AF_UNIX path (`server.address()` is the kernel-reported socket path, never an
- * object as for TCP). `null` for TCP listeners or servers not listening yet: an IP listener can never be attested.
- */
-export function attestAfUnixRelayListener(server: {
-  readonly listening: boolean
-  address(): unknown
-}): OobAfUnixRelayAttestation | null {
-  const address = server.listening ? server.address() : null
-  if (typeof address !== 'string' || address === '') return null
-  const attestation: OobAfUnixRelayAttestation = Object.freeze({
-    kind: 'af_unix_relay',
-    sourceClass: AF_UNIX_RELAY_SOURCE,
-    socketPath: address,
-  })
-  mintedRelayAttestations.add(attestation)
-  return attestation
-}
-
-/** The callback's ingest source class: the single authoritative input to the source allowlist gate. */
-export type OobIngestSource =
-  | { readonly kind: 'network'; readonly sourceIp: string }
-  | {
-      readonly kind: 'af_unix_relay'
-      readonly sourceIp: typeof AF_UNIX_RELAY_SOURCE
-      readonly socketPath: string
-    }
-  /** The reserved relay class claimed without a minted attestation (forged object or bare label): deny. */
-  | { readonly kind: 'unattested_relay_claim'; readonly sourceIp: string }
-
-export function resolveIngestSource(
-  rawIp: string | undefined,
-  relayAttestation: OobAfUnixRelayAttestation | undefined,
-): OobIngestSource {
-  const sourceIp = normalizeIp(rawIp)
-  if (relayAttestation !== undefined) {
-    return mintedRelayAttestations.has(relayAttestation)
-      ? {
-          kind: 'af_unix_relay',
-          sourceIp: AF_UNIX_RELAY_SOURCE,
-          socketPath: relayAttestation.socketPath,
-        }
-      : { kind: 'unattested_relay_claim', sourceIp }
-  }
-  return sourceIp === AF_UNIX_RELAY_SOURCE
-    ? { kind: 'unattested_relay_claim', sourceIp }
-    : { kind: 'network', sourceIp }
 }
