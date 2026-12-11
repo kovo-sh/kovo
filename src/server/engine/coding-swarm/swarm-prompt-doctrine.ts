@@ -54,7 +54,11 @@ Worker tools (the Root and every sub-worker have them in their own workspace):
 /** Research workflow for sessions with live verification tools. */
 export const WORKER_WORKFLOW_LINE =
   'Research workflow: probe live with kovo-run at the first concrete boundary before reading transitive helpers; ' +
-  'submit a promising differential through the verdict channel.'
+  'submit a promising differential through the verdict channel. ' +
+  'A suspect authorization or ownership check is a hypothesis to falsify on the wire, never to dismiss from ' +
+  "reading code alone: send a cheap control-vs-variant differential (same request, another persona's object " +
+  'identifier) before ruling it out. Test object boundaries between personas inside the same tenant, not only ' +
+  'across tenants.'
 
 /**
  * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types origins / personas optional for
