@@ -25,6 +25,11 @@ import {
   type GraphqlSlotSelection,
 } from './codecs/graphql.ts'
 import {
+  decodeGraphqlWsFrame,
+  decodeGraphqlWsResponse,
+  type GraphqlWsOperation,
+} from './codecs/graphql-ws.ts'
+import {
   decodeJsonRpcRequest,
   decodeJsonRpcResponse,
   decodeWsRequest,
@@ -41,20 +46,22 @@ import {
 import {
   decodeRestRequest,
   decodeRestResponse,
+  denialKindOfReason,
   isRecord,
   isSubstantive,
   parseJsonLoose,
 } from './codecs/rest.ts'
 import { decodeTrpcRequest, decodeTrpcResponse, isTrpcResponseEnvelope } from './codecs/trpc.ts'
 import { lowerHeaders, toRequestView, TRPC_QUERY_ALLOWED } from './operation-args.ts'
-export type { GraphqlSlotInfo, GraphqlSlotSelection }
+export type { GraphqlSlotInfo, GraphqlSlotSelection, GraphqlWsOperation }
 /** Codecs stay internal to `./codecs/*`: the multipart envelope + WS frame primitives are reached only through here. */
 export {
   decodeMultipartEnvelope,
+  MAX_JSON_PARSE_CHARS,
   type MultipartEnvelope,
   type MultipartPart,
 } from './codecs/rest.ts'
-export { encodeWsFramesJson } from './codecs/jsonrpc-ws.ts'
+export { encodeWsFramesJson, joinWsFrameTexts } from './codecs/jsonrpc-ws.ts'
 export {
   canonicalArgShape,
   decodeRequestArgsMeta,
@@ -98,6 +105,8 @@ export interface DecodedRequest {
   readonly subOperations?: string[]
   /** JSON-RPC per-call id keys in request order (`''` = notification) for id-based batch response correlation. */
   readonly rpcIds?: readonly string[]
+  /** GraphQL-over-WS subprotocol + opened operation ids: the response classifies by that subprotocol's grammar. */
+  readonly graphqlWs?: GraphqlWsOperation
   readonly args: Record<string, unknown>
   readonly argSlots: ArgSlot[]
 }
@@ -155,6 +164,7 @@ export interface CodecRequestMatch {
   readonly isBatch?: boolean
   readonly subOperations?: string[]
   readonly rpcIds?: readonly string[]
+  readonly graphqlWs?: GraphqlWsOperation
   readonly args: Record<string, unknown>
   readonly argSlots: ArgSlot[]
   readonly method?: string
@@ -193,7 +203,11 @@ function matchTransport(view: ProtocolRequestView): {
   if (nextAction) return { transport: 'next-action', match: nextAction }
   const socketio = decodeSocketIoRequest(view)
   if (socketio) return { transport: 'socketio', match: socketio }
-  if (isWebSocketRequest(view)) return { transport: 'ws', match: decodeWsRequest(view) }
+  if (isWebSocketRequest(view)) {
+    const graphqlWs = decodeGraphqlWsFrame(view)
+    const match = decodeWsRequest(view)
+    return { transport: 'ws', match: graphqlWs ? { ...match, graphqlWs } : match }
+  }
   if (view.oversizedBody)
     return {
       transport: 'rest',
@@ -228,6 +242,7 @@ export function decodeProtocolRequest(req: ProtocolRequestInput): DecodedRequest
     ...(match.isBatch ? { isBatch: true } : {}),
     ...(match.subOperations ? { subOperations: [...match.subOperations] } : {}),
     ...(match.rpcIds ? { rpcIds: [...match.rpcIds] } : {}),
+    ...(match.graphqlWs ? { graphqlWs: match.graphqlWs } : {}),
     args: match.args,
     argSlots: match.argSlots,
   }
@@ -274,7 +289,9 @@ export function decodeProtocolResponse(
       body = decodeJsonRpcResponse(view, decoded)
       break
     case 'ws':
-      body = decodeWsResponse(view)
+      body = decoded.graphqlWs
+        ? decodeGraphqlWsResponse(view, decoded.graphqlWs)
+        : decodeWsResponse(view)
       break
     case 'socketio':
       body = decodeSocketIoResponse(view, decoded)
@@ -489,40 +506,7 @@ function socketIoOperationsOverlap(anonReq: DecodedRequest, probeReq: DecodedReq
   return (probeReq.subOperations ?? [probeReq.opId]).some(op => anonOps.has(op))
 }
 
-/**
- * Structured denial-reason tokens that mean "the caller is not authenticated" (vs. authenticated-but-forbidden).
- * Reasons are codec-produced codes (`UNAUTHENTICATED`, `http_401`, `status_401`, `auth_redirect`, ...); matching is
- * exact over `[A-Z0-9]` tokens — a unigram, an adjacent bigram, or a trailing `401` status token — never prose.
- */
-const UNAUTH_TOKENS: ReadonlySet<string> = new Set([
-  'UNAUTHENTICATED',
-  'UNAUTHORIZED',
-  'UNAUTHORISED',
-  'LOGIN',
-])
-const UNAUTH_BIGRAMS: ReadonlySet<string> = new Set([
-  'AUTH REQUIRED',
-  'AUTH REDIRECT',
-  'NOT AUTHENTICATED',
-  'AUTHENTICATION REQUIRED',
-  'SESSION EXPIRED',
-])
-const UNAUTH_STATUS_TOKEN = '401'
-const REASON_TOKEN_SPLIT_RE = /[^A-Z0-9]+/
-const MAX_REASON_CHARS = 256
-/** True when a codec denial reason names an unauthenticated (rather than forbidden) denial. */
+/** True when a codec denial reason names an unauthenticated (rather than forbidden) denial (structural, no prose scan). */
 export function isUnauthenticatedDenialReason(reason: string | null | undefined): boolean {
-  if (typeof reason !== 'string' || reason.length === 0) return false
-  const tokens = reason
-    .slice(0, MAX_REASON_CHARS)
-    .toUpperCase()
-    .split(REASON_TOKEN_SPLIT_RE)
-    .filter(t => t.length > 0)
-  for (let i = 0; i < tokens.length; i += 1) {
-    const t = tokens[i]!
-    if (UNAUTH_TOKENS.has(t)) return true
-    if (i > 0 && (t === UNAUTH_STATUS_TOKEN || UNAUTH_BIGRAMS.has(`${tokens[i - 1]} ${t}`)))
-      return true
-  }
-  return false
+  return denialKindOfReason(reason) === 'unauthenticated'
 }

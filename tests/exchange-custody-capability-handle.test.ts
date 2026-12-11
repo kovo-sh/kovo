@@ -7,7 +7,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { buildRecordedExchangesFromFactLog } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
+import { parseJsonSafe } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import { buildRecordedExchangesFromFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4010'
 
@@ -86,4 +87,20 @@ test('fact-log replay keeps host-recorded actors and never attributes an unattri
   )
   assert.equal(byId.get('ex_cap')?.persona, undefined)
   assert.deepEqual(byId.get('ex_cap')?.consumedCapabilities, ['cap:api_key_b'])
+})
+
+test('fact-log replay body decoding: RSC Flight NDJSON decodes its first data row; malformed input stays undefined', () => {
+  assert.deepEqual(parseJsonSafe('0:{"a":"$@1"}\n1:{"id":"doc_1","title":"t"}\n'), {
+    id: 'doc_1',
+    title: 't',
+  })
+  assert.deepEqual(parseJsonSafe('0:["$@1",["dev"]]\r\n1:{"ok":true}'), { ok: true })
+  assert.equal(
+    parseJsonSafe('0:{"a":"$@1"}\n1:E{"digest":"NEXT_HTTP_ERROR_FALLBACK;403"}\n'),
+    undefined,
+    'auth-denial frame fails closed',
+  )
+  assert.equal(parseJsonSafe('hello world'), undefined)
+  assert.equal(parseJsonSafe('{"broken":'), undefined)
+  assert.deepEqual(parseJsonSafe(' {"a":1} '), { a: 1 })
 })

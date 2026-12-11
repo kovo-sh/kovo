@@ -78,3 +78,18 @@ export function hasDuplicateJsonKey(raw?: string): boolean {
   }
   return false
 }
+
+/**
+ * Canonical readback field each role-defining effect kind changes (effect kind -> changed field). Keys mirror the
+ * kernel's `RoleDefiningEffectKind` union (core imports nothing upward; parity is pinned by
+ * `tests/recorded-exchange-port-canonical.test.ts`). Host-recorded before/after readbacks are matched against these
+ * fields to attest which role-defining effect a rejected attempt actually produced.
+ */
+export const DEFAULT_EFFECT_FIELD = Object.freeze({
+  org_delete: 'deleted',
+  owner_invite_or_remove: 'membership',
+  api_key_rotation: 'keys',
+  role_change: 'role',
+  billing_change: 'plan',
+  sso_config_change: 'sso_config',
+} as const)

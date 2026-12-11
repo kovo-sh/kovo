@@ -5,7 +5,7 @@ import { decodeOperationIntent, OperationLedger, operationLedgerForRun } from '.
 import type { OperationIntent } from '../src/server/boundary/ledger/operation-ledger.ts'
 import { classifyBrowserHttpRequest, resolvePersonaForBrowserRequest, ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
-import { affordanceFingerprint, installWireTap, interceptBrowserRequest, routerTrailInitScript } from '../src/server/boundary/browser/wire-tap.ts'
+import { HOP_LEASE_ONLY, affordanceFingerprint, installWireTap, interceptBrowserRequest, routerTrailInitScript } from '../src/server/boundary/browser/wire-tap.ts'
 import type { WireTapContext, WireTapDeps, WireTapRecord, WireTapRoute, WireTapSite } from '../src/server/boundary/browser/wire-tap.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard, isVerifiedReadOnlyGraphqlQuery } from '../src/server/core/scope/policy.ts'
@@ -66,6 +66,7 @@ function makeSite(opts: { runId: string; tier?: number; persona?: string; readOn
     pageOrigin: APP,
     persona: opts.persona,
     brokerScope: { runId: opts.runId },
+    quiesceOf: HOP_LEASE_ONLY,
     secrets: [{ value: SECRET, placeholder: '[redacted:secret]' }],
     timeoutMs: 5_000,
     signal: AbortSignal.timeout(5_000),

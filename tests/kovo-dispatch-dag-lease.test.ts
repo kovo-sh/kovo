@@ -1,9 +1,10 @@
-// DAG post-run lease audit: only the job's OWN commits count, even after a rebase onto a newer main.
+// DAG lease audit: only the job's OWN commits count, even after a rebase onto a newer main; the gate
+// runs before any landing (S-P1-01) and again after the node.
 
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -174,5 +175,140 @@ describe('DAG lease audit vs a moved / rebased base', () => {
       null,
     )
     assert.equal(dag.auditNodeLease(node, planOf(dir, base)).ok, false)
+  })
+})
+
+// S-P1-01: the lease gate runs BEFORE landing (merge-train enqueue / --target-branch fast-merge), not after.
+const SCRIPT = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
+const kd = (await import(pathToFileURL(SCRIPT).href)) as Rec
+const leaseLib = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-dag-lease.mjs')).href
+)) as Rec
+const cliEnv = { ...process.env, KOVO_POOL_OFF: '1', CI: '' }
+
+/** Temp repo + an existing `agents/fx` branch + a one-node leased DAG manifest. */
+function dagFixture() {
+  const r = repo()
+  r.git('branch', 'agents/fx')
+  const brief = join(r.dir, '..', `${r.dir.split('/').pop()}-brief.md`)
+  dirs.push(brief)
+  writeFileSync(brief, 'Wire the option through the parser and cover it with a test.\n')
+  const manifest = join(r.dir, '..', `${r.dir.split('/').pop()}-dag.json`)
+  dirs.push(manifest)
+  writeFileSync(
+    manifest,
+    JSON.stringify([{ stream: 'fx', promptFile: brief, lease: ['src/mine/**'] }]),
+  )
+  return { ...r, manifest }
+}
+
+/** Drive runKovoDispatch: stub run-batch writes a green job-done result; `enqueue` / git touches are recorded. */
+async function dispatchLeased(argv: string[], touched: string[]) {
+  const f = dagFixture()
+  const enqueued: string[] = []
+  let ctx: Rec = {}
+  const mergeTrain = {
+    async enqueue(branch: string) {
+      enqueued.push(branch)
+      return { exit: 0, status: 'LANDED', line: `merge-train: LANDED ${branch}` }
+    },
+    resume: () => null,
+  }
+  const runBatch = async (opts: { onJobDone: string; jobs: Array<{ name: string }> }) => {
+    const ctxFile = /--ctx '([^']+)'/.exec(opts.onJobDone)![1]!
+    ctx = JSON.parse(readFileSync(ctxFile, 'utf8'))
+    for (const j of opts.jobs) {
+      const result = {
+        schema: 'kovo.job-done/v1',
+        stream: j.name,
+        node: 'local',
+        exit: 0,
+        detail: null,
+      }
+      const pending = ctx.jobs[j.name].deferMerge ? { mergePending: true } : {}
+      const fields = { out: null, merge: null, worktree: null, handoffPath: null, ...pending }
+      writeFileSync(
+        join(ctx.resultsDir, `${j.name}.json`),
+        JSON.stringify({ ...result, ...fields }),
+      )
+    }
+    return {
+      jobs: opts.jobs.map(j => ({ name: j.name, exit: 0, logPath: join(f.dir, 'job.log') })),
+    }
+  }
+  const leaseCalls: Rec[] = []
+  let err = ''
+  const state = join(f.dir, '.state')
+  const code = await kd.runKovoDispatch(['--dag', f.manifest, ...argv], {
+    env: { ...cliEnv, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state },
+    cwd: f.dir,
+    runBatch,
+    mergeTrain,
+    leaseTouchedFiles: (q: Rec) => (leaseCalls.push(q), touched),
+    stdout: { write: () => true },
+    stderr: { write: (c: string) => ((err += c), true) },
+  })
+  return { code, err, enqueued, leaseCalls, ctx, f }
+}
+
+describe('DAG lease gate runs before landing (S-P1-01)', () => {
+  it('out-of-lease branch without a PRE_ENQUEUE_CHECK: never enqueued, the node fails', async () => {
+    const h = await dispatchLeased(['--no-pre-enqueue-check'], ['src/mine/a.ts', 'src/outside.ts'])
+    assert.deepEqual(h.enqueued, [], 'never enqueued onto main')
+    assert.notEqual(h.code, 0)
+    assert.match(
+      h.err,
+      /DAG_LEASE_VIOLATION job=fx branch=agents\/fx \(preserved; not landed\) lease-violation \(1 file\(s\) outside lease\): src\/outside\.ts/,
+    )
+    assert.equal(h.leaseCalls[0]!.branch, 'agents/fx')
+    assert.equal(h.leaseCalls[0]!.targetRef, 'main')
+  })
+
+  it('in-lease branch: enqueued exactly once and the node is green', async () => {
+    const h = await dispatchLeased([], ['src/mine/a.ts', 'scripts/clone-baseline.json'])
+    assert.equal(h.code, 0, h.err)
+    assert.deepEqual(h.enqueued, ['agents/fx'])
+    assert.doesNotMatch(h.err, /DAG_LEASE_VIOLATION/)
+  })
+
+  it('--target-branch: an out-of-lease branch is never fast-merged onto the integration ref', async () => {
+    const h = await dispatchLeased(['--target-branch', 'agents/int'], ['src/outside.ts'])
+    assert.notEqual(h.code, 0)
+    assert.deepEqual(h.enqueued, [], '--target-branch never uses the main merge train')
+    assert.match(h.err, /DAG_LEASE_VIOLATION job=fx branch=agents\/fx \(preserved; not landed\)/)
+    assert.doesNotMatch(h.err, /INT_MERGE_DONE/)
+    assert.equal(h.leaseCalls[0]!.targetRef, 'agents/int')
+    assert.equal(h.ctx.jobs.fx.landsOnTarget, true, 'B-05: job-done sees the integration landing')
+  })
+
+  it('the planned job carries lease + allowLedgers; no lease or non-implement -> no verdict', () => {
+    const plan = { repoRoot: '/r', baseSha: 'b'.repeat(40), targetBranch: null }
+    const job = { stream: 's', mode: 'implement', lease: ['src/mine/*'], allowLedgers: false }
+    const stub = () => ['scripts/clone-baseline.json']
+    const strict = leaseLib.preLandingLeaseVerdict(job, plan, 'agents/s', stub)
+    assert.deepEqual(strict.outOfLease, ['scripts/clone-baseline.json'])
+    const unread = leaseLib.preLandingLeaseVerdict(job, plan, 'agents/s', () => null)
+    assert.equal(unread.ok, false, 'unreadable history fails closed')
+    assert.equal(
+      leaseLib.preLandingLeaseVerdict({ mode: 'implement' }, plan, 'agents/s', stub),
+      null,
+    )
+    assert.equal(
+      leaseLib.preLandingLeaseVerdict({ ...job, mode: 'research' }, plan, 'b', stub),
+      null,
+    )
+  })
+
+  it('real process: --dag --dry-run --json plans the lease onto the job', () => {
+    const f = dagFixture()
+    const r = spawnSync(process.execPath, [SCRIPT, '--dag', f.manifest, '--dry-run', '--json'], {
+      cwd: f.dir,
+      encoding: 'utf8',
+      env: cliEnv,
+    })
+    assert.equal(r.status, 0, r.stderr)
+    const [job] = JSON.parse(r.stdout).jobs
+    assert.deepEqual(job.lease, ['src/mine/**'])
+    assert.equal(job.allowLedgers, true)
   })
 })

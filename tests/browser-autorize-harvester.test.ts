@@ -12,7 +12,7 @@ import {
   isSessionDestructiveText,
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
-import { interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
+import { HOP_LEASE_ONLY, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   WireTapCapturedFrame,
   WireTapContext,
@@ -225,6 +225,7 @@ function makeTapSite(opts: { harvest?: boolean; responseMedia?: string; response
     pageOrigin: APP,
     persona: 'owner',
     brokerScope: {},
+    quiesceOf: HOP_LEASE_ONLY,
     secrets: [],
     timeoutMs: 5_000,
     signal: AbortSignal.timeout(5_000),

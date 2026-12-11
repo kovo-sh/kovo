@@ -2,15 +2,10 @@
 import {
   createProjectPersona,
   deleteProjectPersona,
-  listProjectPersonas,
   updateProjectPersona,
 } from '../../boundary/custody/vault.ts'
 import { testPersonaAuth } from '../../worker-session-reader.ts'
 import type { ActionContext } from '../action-context.ts'
-
-function listPersonas({ store }: ActionContext, data: { projectId: string }) {
-  return listProjectPersonas(store(), data.projectId)
-}
 
 function registerPersona({ store }: ActionContext, data: Parameters<typeof createProjectPersona>[1]) {
   return createProjectPersona(store(), data)
@@ -30,7 +25,6 @@ function checkPersonaAuth({ store, execution }: ActionContext, data: Parameters<
 
 /** Handler table backing the server functions; each entry is `(ctx: ActionContext, data)` (or a subset). */
 export const personasRpc = Object.freeze({
-  listPersonas,
   registerPersona,
   updatePersona,
   removePersona,

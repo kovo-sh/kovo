@@ -17,8 +17,10 @@ import {
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { IntraTenantRolePremise } from '../../kernel/oracles/intra-tenant-rbac.ts'
 import { resolveReviewLeadRunBudget } from '../../run-safety-budgets.ts'
-import type { RecordedRequestExchange } from '../compiler/trace-proof-compiler-types.ts'
-import { DEFAULT_EFFECT_FIELD } from '../inline/live-tenancy-verifier.ts'
+import {
+  DEFAULT_EFFECT_FIELD,
+  type RecordedRequestExchange,
+} from '../../core/ports/recorded-exchange.ts'
 import {
   parseKernelInputSnapshot,
   type KernelInputSnapshotV1,

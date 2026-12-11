@@ -13,7 +13,6 @@
  *     authenticated attacker-arm hops; forbidden personas / credentialed-unattributed roots still reject).
  *  4. Terminal-control identity parity for DAG-minted credentials (mirrors edge ablation).
  *  5. Contract-accurate missing-control remediation hint (mutation vs read/export terminals).
- *  6. Shared-root-cause / host-alias composite dedup preferring the deeper composite.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -27,13 +26,7 @@ import {
   type CompositeVerifyOptions,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { selectDeepestConfirmedComposite, type V8CompositeProofBundle } from '../src/server/verify/script/agent-script-proof.ts'
-import {
-  compositeOriginsHostAliasEquivalent,
-  matchSharedRootCauseCompositeDedup,
-  resolveCompositeSupersessionMatch,
-  type UpstreamSupersessionEndpointLike,
-} from '../src/server/core/dedup/composite-chain-dedup.ts'
+import { selectDeepestConfirmedComposite, type V8CompositeProofBundle } from '../src/server/kernel/receipts/composite-script.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
 
@@ -296,45 +289,6 @@ test('K1-5: missing terminal control hint is tailored to the terminal contract (
   assert.equal(read.confirmed, false)
   assert.ok(read.missingEvidence?.includes('clean_denied_control_401_403_404'), JSON.stringify(read.missingEvidence))
   assert.ok(read.reason.includes('job/export handle'), `read/export terminal keeps the handle-fetch hint: ${read.reason}`)
-})
-
-// ---------------------------------------------------------------------------------------------
-// 6. Shared-root-cause / host-alias composite dedup
-// ---------------------------------------------------------------------------------------------
-
-type RawReceipt = Parameters<typeof matchSharedRootCauseCompositeDedup>[0]['incomingReceipt']
-function rawChain(origin: string, hops: Array<[string, string, boolean]>, cls: string): RawReceipt {
-  return {
-    chainId: `raw-${origin}-${hops.length}`, terminalVulnClass: cls, replayMode: 'fresh_clean_replay',
-    hops: hops.map(([method, path, mints], i) => ({ hopId: `hop_${i + 1}`, target: { origin, method, pathAndQuery: path }, exchangeIds: [`e${i}`], producedCapabilities: mints ? [`cap:hop_${i + 1}:export_tok`] : [] })),
-    causalEdges: hops.slice(1).map((_, i) => ({ kind: 'value_binding', fromHopId: `hop_${i + 1}`, toHopId: `hop_${i + 2}`, capabilityHandle: `cap:hop_${i + 1}:export_tok` })),
-    terminalImpact: { terminalHopId: `hop_${hops.length}` },
-  } as unknown as RawReceipt
-}
-const exactMatch = (a: UpstreamSupersessionEndpointLike, b: UpstreamSupersessionEndpointLike) => a.origin === b.origin && a.method === b.method && a.normalizedEndpoint === b.normalizedEndpoint
-
-test('K1-6: duplicates sharing terminal path family + upstream mint lineage collapse across host aliases and class labels, deeper wins', () => {
-  const deep = rawChain('http://app:4800', [['GET', '/api/v1/profile', false], ['POST', '/api/v1/exports/request', true], ['GET', '/api/v1/exports/1001/download', false]], 'cross_tenant_export')
-  const shallow = rawChain('http://127.0.0.1:4800', [['POST', '/api/v1/exports/request', true], ['GET', '/api/v1/exports/2002/download', false]], 'bola')
-  assert.equal(compositeOriginsHostAliasEquivalent('http://app:4800', 'http://127.0.0.1:4800'), true)
-  assert.equal(compositeOriginsHostAliasEquivalent('http://127.0.0.1:4800', 'http://127.0.0.1:4801'), false, 'distinct ports never alias')
-  assert.equal(compositeOriginsHostAliasEquivalent('https://a.example.com', 'https://b.example.com'), false, 'distinct public hosts never alias')
-
-  const fwd = resolveCompositeSupersessionMatch({
-    incomingReceipt: deep, incomingOrigin: 'http://app:4800', incomingUpstreamNonGeneric: [],
-    earlierCompReceipt: shallow, earlierOrigin: 'http://127.0.0.1:4800', earlierEndpoints: [], endpointsMatchExact: exactMatch,
-  })
-  assert.equal(fwd.direction, 'incoming_supersedes_earlier')
-  assert.equal(fwd.sameTerminal, true)
-  const rev = matchSharedRootCauseCompositeDedup({ incomingReceipt: shallow, incomingOrigin: 'http://127.0.0.1:4800', earlierCompReceipt: deep, earlierOrigin: 'http://app:4800' })
-  assert.equal(rev.direction, 'earlier_supersedes_incoming', 'a shallower incoming duplicate is superseded by the deeper earlier one')
-
-  const otherPort = rawChain('http://127.0.0.1:4801', [['POST', '/api/v1/exports/request', true], ['GET', '/api/v1/exports/2002/download', false]], 'bola')
-  assert.equal(matchSharedRootCauseCompositeDedup({ incomingReceipt: deep, incomingOrigin: 'http://app:4800', earlierCompReceipt: otherPort, earlierOrigin: 'http://127.0.0.1:4801' }).direction, 'none')
-  const otherMint = rawChain('http://127.0.0.1:4800', [['POST', '/api/v1/reports/schedule', true], ['GET', '/api/v1/exports/2002/download', false]], 'bola')
-  assert.equal(matchSharedRootCauseCompositeDedup({ incomingReceipt: deep, incomingOrigin: 'http://app:4800', earlierCompReceipt: otherMint, earlierOrigin: 'http://127.0.0.1:4800' }).direction, 'none', 'no shared mint lineage -> distinct root cause')
-  const otherTerm = rawChain('http://127.0.0.1:4800', [['POST', '/api/v1/exports/request', true], ['DELETE', '/api/v1/exports/2002', false]], 'bola')
-  assert.equal(matchSharedRootCauseCompositeDedup({ incomingReceipt: deep, incomingOrigin: 'http://app:4800', earlierCompReceipt: otherTerm, earlierOrigin: 'http://127.0.0.1:4800' }).direction, 'none', 'distinct terminal path family -> distinct finding')
 })
 
 // ---------------------------------------------------------------------------------------------

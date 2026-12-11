@@ -21,6 +21,7 @@ import type {
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeBrowserExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
+import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -192,6 +193,7 @@ function harness(maxConcurrent = 2, signal?: AbortSignal) {
     onCapturedExchange: (persona, exchange) => captured.push({ persona, exchange }),
     allowedOrigins: [origin],
     personas: ['alice'],
+    custody: testBrowserCustody(),
     ...(signal ? { signal } : {}),
   })
   return { api, runtime, stats, counters, captured }
@@ -297,7 +299,9 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
         personas: [{ id: 'alice', tenant: 't-a', role: 'admin', authenticated: true }],
         send: async () => ({ status: 200, headers: {}, body: '{}' }),
         onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-        ...(browserPort ? { browserPort: { kind: 'bound', port: browserPort } as const } : {}),
+        ...(browserPort
+          ? { browserPort: { kind: 'bound', forRound: () => browserPort } as const }
+          : {}),
       })
     const wired = host(runtime)
     const explore = await wired.runExploreScript({

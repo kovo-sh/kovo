@@ -31,7 +31,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import { buildCapOriginIndex, extractHostTargetMarkers, resolveHostTargetTenant } from '../src/server/v8-oracle-hydrate.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import '../src/server/terminal-oracle-registry.ts'
 
 const ORIGIN = 'https://api.example.test'

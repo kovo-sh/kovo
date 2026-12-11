@@ -46,8 +46,11 @@ export type UntrustedRegexResult =
   | { ok: false; matched: false; match: null; reason: string }
 
 /**
- * Compact ASCII character-class bitset (128 bits as four 32-bit ints + nonAscii flag)
- * for O(1) overlap detection between adjacent/chained quantified regex atoms.
+ * Compact character-class bitset for O(1) overlap detection between adjacent/chained quantified
+ * regex atoms: 128 ASCII bits as four 32-bit ints plus over-approximating non-ASCII buckets.
+ * `nonAscii` = may match a non-ASCII non-whitespace code point; `uniSpace` = may match a non-ASCII
+ * `\s` code point; `allUniSpace` = matches EVERY non-ASCII `\s` code point (only `\s` itself or a
+ * class containing it). The whitespace split keeps `\s` / `\S` provably disjoint.
  */
 interface CharSet {
   w0: number
@@ -55,24 +58,27 @@ interface CharSet {
   w2: number
   w3: number
   nonAscii: boolean
+  uniSpace: boolean
+  allUniSpace: boolean
 }
 
 function emptySet(): CharSet {
-  return { w0: 0, w1: 0, w2: 0, w3: 0, nonAscii: false }
+  return { w0: 0, w1: 0, w2: 0, w3: 0, nonAscii: false, uniSpace: false, allUniSpace: false }
 }
 
 function fullSet(): CharSet {
-  return { w0: -1, w1: -1, w2: -1, w3: -1, nonAscii: true }
+  return { w0: -1, w1: -1, w2: -1, w3: -1, nonAscii: true, uniSpace: true, allUniSpace: true }
 }
 
 function cloneSet(set: CharSet): CharSet {
-  return { w0: set.w0, w1: set.w1, w2: set.w2, w3: set.w3, nonAscii: set.nonAscii }
+  return { ...set }
 }
 
 function addCode(set: CharSet, code: number): void {
   if (code < 0) return
   if (code >= 128) {
-    set.nonAscii = true
+    if (/\s/.test(String.fromCharCode(code))) set.uniSpace = true
+    else set.nonAscii = true
     return
   }
   const bit = 1 << (code & 31)
@@ -92,16 +98,26 @@ function addRange(set: CharSet, start: number, end: number): void {
   const lo = Math.max(0, start)
   const hi = Math.min(127, end)
   for (let c = lo; c <= hi; c += 1) addCode(set, c)
-  if (end >= 128) set.nonAscii = true
+  if (end >= 128) {
+    set.nonAscii = true
+    set.uniSpace = true
+  }
 }
 
+/**
+ * Over-approximating complement: no class tracks full non-ASCII non-whitespace coverage, so the
+ * complement always may match non-ASCII (`\S`, `[^\u00e9]`); only `allUniSpace` (from `\s`) lets
+ * the complement exclude non-ASCII whitespace.
+ */
 function invertSet(set: CharSet): CharSet {
   return {
     w0: ~set.w0,
     w1: ~set.w1,
     w2: ~set.w2,
     w3: ~set.w3,
-    nonAscii: !set.nonAscii,
+    nonAscii: true,
+    uniSpace: !set.allUniSpace,
+    allUniSpace: !set.uniSpace,
   }
 }
 
@@ -110,17 +126,15 @@ function unionInto(target: CharSet, other: CharSet): void {
   target.w1 |= other.w1
   target.w2 |= other.w2
   target.w3 |= other.w3
-  target.nonAscii = target.nonAscii || other.nonAscii
+  target.nonAscii ||= other.nonAscii
+  target.uniSpace ||= other.uniSpace
+  target.allUniSpace ||= other.allUniSpace
 }
 
 function unionSets(a: CharSet, b: CharSet): CharSet {
-  return {
-    w0: a.w0 | b.w0,
-    w1: a.w1 | b.w1,
-    w2: a.w2 | b.w2,
-    w3: a.w3 | b.w3,
-    nonAscii: a.nonAscii || b.nonAscii,
-  }
+  const out = cloneSet(a)
+  unionInto(out, b)
+  return out
 }
 
 function unionNullableSets(a: CharSet | null, b: CharSet | null): CharSet | null {
@@ -135,11 +149,14 @@ function setsOverlap(a: CharSet, b: CharSet): boolean {
     (a.w1 & b.w1) !== 0 ||
     (a.w2 & b.w2) !== 0 ||
     (a.w3 & b.w3) !== 0 ||
-    (a.nonAscii && b.nonAscii)
+    (a.nonAscii && b.nonAscii) ||
+    (a.uniSpace && b.uniSpace)
   )
 }
 
-function escapeCharSet(codeChar: string): CharSet {
+type ShorthandClass = 'd' | 'D' | 'w' | 'W' | 's' | 'S'
+
+function escapeCharSet(codeChar: ShorthandClass): CharSet {
   const s = emptySet()
   switch (codeChar) {
     case 'd':
@@ -156,34 +173,12 @@ function escapeCharSet(codeChar: string): CharSet {
     case 'W':
       return invertSet(escapeCharSet('w'))
     case 's':
-      addCode(s, 9)
-      addCode(s, 10)
-      addCode(s, 11)
-      addCode(s, 12)
-      addCode(s, 13)
-      addCode(s, 32)
-      s.nonAscii = true
+      for (const code of [9, 10, 11, 12, 13, 32]) addCode(s, code)
+      s.uniSpace = true
+      s.allUniSpace = true
       return s
     case 'S':
       return invertSet(escapeCharSet('s'))
-    case 't':
-      addCode(s, 9)
-      return s
-    case 'n':
-      addCode(s, 10)
-      return s
-    case 'r':
-      addCode(s, 13)
-      return s
-    case 'f':
-      addCode(s, 12)
-      return s
-    case 'v':
-      addCode(s, 11)
-      return s
-    default:
-      addCode(s, codeChar.charCodeAt(0))
-      return s
   }
 }
 

@@ -11,6 +11,7 @@ import {
   newProveRoundBindings,
 } from './prove-explicit-bindings.ts'
 import { createRoundCallGate } from './prove-round-lifecycle.ts'
+import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
 import {
@@ -32,7 +33,7 @@ import {
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { frameProveHttpResponse } from './prove-response-helpers.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
+import { sandboxPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import {
   closeRoundSockets,
   newRoundExecLedgers,
@@ -40,7 +41,9 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { dispatchExchange, runProveWebsocket } from './prove-host-dispatch.ts'
-import { roundMintApi } from './prove-host-mints.ts'
+import { mintMathChallenge, roundMintApi } from './prove-host-mints.ts'
+import { activeStoredComputePhase, kovoStoredComputeApi } from './prove-stored-compute.ts'
+import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 
 const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({})
 
@@ -94,13 +97,11 @@ export function openRoundSandbox(
   const http = (...args: unknown[]) =>
     callGate(async () => {
       const call = normalize(...args)
-      const recorded = await dispatchExchange(
-        core,
-        state,
-        call.persona,
-        call.req,
-        call.followRedirects,
-      )
+      // Inside a `kovo.storedCompute` phase: the phase's role tag wins and the exchange is recorded on the phase.
+      const phase = activeStoredComputePhase()
+      const req = phase?.role ? { ...call.req, role: phase.role } : call.req
+      const recorded = await dispatchExchange(core, state, call.persona, req, call.followRedirects)
+      phase?.recorded.push(recorded)
       // The scrubbed frozen frame, viewed through the polyglot response helpers (`ok`, `header()`, `cookies`, ...).
       const scrub = (t: unknown) => scrubMintedSecretsFromBody(t, state)
       return frameProveHttpResponse(recorded, scrub(recorded.responseBody), scrub)
@@ -108,7 +109,7 @@ export function openRoundSandbox(
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
-    ...sandboxScopeMetadataOf(core.targetOrigin, core.allowedOrigins, core.personaMap.values()),
+    ...sandboxScopeMetadataOf(core.targetOrigin, core.allowedOrigins, sandboxPersonasOf(core)),
     http,
     ...kovoHttpVerbs(http, io.bundleArchive ?? null),
     mint: roundMintApi(core, state, usedPlaintexts, input.mode),
@@ -135,8 +136,16 @@ export function openRoundSandbox(
       personas: [...core.personaMap.keys()],
       signal: state.signal,
       emitCounter: (name, delta) => core.onCounter?.(name, delta),
+      custody: roundBrowserCustody(state, core.targetOrigin),
+      quiesceOf: roundBrowserQuiesceOf(core, state),
     }),
     matrix: kovoMatrixApi(op => callGate(op), core.onCounter),
+    storedCompute: kovoStoredComputeApi({
+      gate: op => callGate(op),
+      mintMath: opts =>
+        mintMathChallenge(core, state, usedPlaintexts, { ...opts, mode: opts.mode ?? input.mode }),
+      onCounter: core.onCounter,
+    }),
     ...roundStateApi(round, io, {
       snapshot: input.stateSnapshot ?? EMPTY_STATE_SNAPSHOT,
       // The realm exists before any script (and so any `kovo.state` call) runs.

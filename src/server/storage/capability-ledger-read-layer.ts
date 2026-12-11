@@ -1,54 +1,16 @@
 /**
- * Read-side layer of `CapabilityLedger`: node / edge / negative-edge lookups. The facade subclass
+ * Read-side layer of `CapabilityLedger`: negative-edge lookups. The facade subclass
  * owns the connection and writes.
  */
 import type { DatabaseSync } from 'node:sqlite'
-import { rowToEdge, rowToNegativeEdge, rowToNode } from './capability-ledger-rows.ts'
+import { rowToNegativeEdge } from './capability-ledger-rows.ts'
 import type { DbRow } from './capability-ledger-rows.ts'
 import { canonicalPreconditionKey } from './capability-ledger-types.ts'
-import type {
-  CapabilityNode,
-  CausalEdge,
-  CausalEdgeBindingKind,
-  NegativeEdge,
-} from './capability-ledger-types.ts'
+import type { NegativeEdge } from './capability-ledger-types.ts'
 
 export abstract class CapabilityLedgerReadLayer {
   abstract readonly db: DatabaseSync
   abstract readonly runId: string
-
-  getCapability(capId: string): CapabilityNode | null {
-    const row = this.db
-      .prepare('SELECT * FROM capability_nodes WHERE run_id = ? AND cap_id = ?')
-      .get(this.runId, capId) as DbRow | undefined
-    return row ? rowToNode(row) : null
-  }
-
-  getCausalEdge(edgeId: string): CausalEdge | null {
-    const row = this.db
-      .prepare('SELECT * FROM capability_causal_edges WHERE run_id = ? AND edge_id = ?')
-      .get(this.runId, edgeId) as DbRow | undefined
-    return row ? rowToEdge(row) : null
-  }
-
-  listCausalEdges(
-    filter: { edgeBindingKind?: CausalEdgeBindingKind; terminalOnly?: boolean } = {},
-  ): CausalEdge[] {
-    const clauses = ['run_id = ?']
-    const params: Array<string | number> = [this.runId]
-    if (filter.edgeBindingKind) {
-      clauses.push('edge_binding_kind = ?')
-      params.push(filter.edgeBindingKind)
-    }
-    if (filter.terminalOnly) clauses.push('terminal_impact IS NOT NULL')
-    return (
-      this.db
-        .prepare(
-          `SELECT * FROM capability_causal_edges WHERE ${clauses.join(' AND ')} ORDER BY source_timestamp_ms ASC, target_timestamp_ms ASC, edge_id ASC`,
-        )
-        .all(...params) as DbRow[]
-    ).map(rowToEdge)
-  }
 
   getNegativeEdge(
     preconditionCapIds: readonly string[],

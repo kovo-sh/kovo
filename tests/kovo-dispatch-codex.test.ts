@@ -824,39 +824,6 @@ describe('codex local-only placement (CODEX-LOCAL-ONLY) + codex capability probe
     }
   })
 
-  it('splitLocalOnlyPlan: a mixed --pool remote plan runs codex jobs as a sibling local batch', () => {
-    const job = (stream: string, backend?: string) => ({
-      stream,
-      ...(backend ? { backend } : {}),
-      placement: { pool: backend ? 'local' : 'remote' },
-      runBatchJob: { name: stream },
-    })
-    const mixed = { pool: 'remote', jobs: [job('o1'), job('c1', 'codex'), job('o2')] }
-    const [local, remote] = codex.splitLocalOnlyPlan(mixed)
-    assert.equal(local.pool, 'local')
-    assert.deepEqual(
-      local.jobs.map((j: any) => j.stream),
-      ['c1'],
-    )
-    assert.equal(remote.pool, 'remote')
-    assert.deepEqual(
-      remote.jobs.map((j: any) => j.stream),
-      ['o1', 'o2'],
-    )
-    assert.equal(
-      kd.buildRunBatchOptions(remote, {}).pool,
-      'remote',
-      'Opus jobs keep remote placement',
-    )
-    assert.equal(kd.buildRunBatchOptions(local, {}).pool, 'local')
-    for (const p of [
-      { ...mixed, pool: 'auto' },
-      { pool: 'remote', jobs: [job('o1')] },
-      { pool: 'remote', jobs: [job('c1', 'codex')] },
-    ])
-      assert.deepEqual(codex.splitLocalOnlyPlan(p), [p])
-  })
-
   it('--mode ops stays local under --pool remote and --mode review stays rejected for codex models', () => {
     const { repo, brief } = makeRepo()
     const base = ['--stream', 'rp-ops', '--prompt-file', brief, '--model', 'sol-fast', '--dry-run']

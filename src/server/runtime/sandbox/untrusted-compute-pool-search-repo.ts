@@ -19,6 +19,8 @@ export type SearchRepoTruncationReason =
   | 'max_files'
   | 'max_bytes'
   | 'deadline_exceeded'
+  /** The walk finished but oversize/unreadable files or directories were skipped (`skippedFiles`). */
+  | 'skipped_files'
 
 export interface SearchRepoWorkerRequest {
   /** Canonical jailed target file or directory path resolved by the host. */
@@ -64,6 +66,8 @@ export interface SearchRepoWorkerResult {
   maxBytes: number
   maxFiles: number
   bytesScanned: number
+  /** Files over the per-file byte ceiling, and files/directories the worker could not read: never silently dropped. */
+  skippedFiles: { oversize: number; unreadable: number }
   elapsedMs: number
   matches: Array<{ path: string; line: number; text: string }>
 }
@@ -74,6 +78,17 @@ const WORKER_REPO_DEPENDENCY_DIR = 'node_modules'
 const DEFAULT_WORKER_SEARCH_FILE_BYTES = 512 * 1024
 // kovo-cap: physical:SEARCH_REPO_SCAN_OOM_GUARD — default per-match line excerpt width.
 const DEFAULT_WORKER_SEARCH_LINE_CHARS = 240
+
+// kovo-cap: physical:SEARCH_REPO_WORKER_LIVENESS_GUARD — worker spawn + result transfer slack past the scan deadline.
+const SEARCH_REPO_WORKER_GRACE_MS = 5_000
+
+/**
+ * Hard wall-clock kill for a resolved `search_repo` task: always past the worker's cooperative `deadlineMs`, so an
+ * overrun returns partial `deadline_exceeded` matches instead of an `UntrustedComputeTimeoutError`.
+ */
+export function searchRepoHardTimeoutMs(request: ResolvedSearchRepoWorkerRequest): number {
+  return request.deadlineMs + SEARCH_REPO_WORKER_GRACE_MS
+}
 
 const finiteOverride = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined
@@ -187,6 +202,7 @@ export function executeSearchRepoScan(request: SearchRepoWorkerRequest): SearchR
   let truncated = false
   let truncationReason: SearchRepoTruncationReason | undefined
   let timedOut = false
+  const skippedFiles = { oversize: 0, unreadable: 0 }
 
   const checkDeadline = (): boolean => {
     if (performance.now() - startedAt >= deadlineMs) {
@@ -229,7 +245,12 @@ export function executeSearchRepoScan(request: SearchRepoWorkerRequest): SearchR
         return true
       },
     })
-    if (!read.ok) return
+    if (!read.ok) {
+      if (read.reason === 'too_large') skippedFiles.oversize += 1
+      else if (read.reason === 'io_error' || read.reason === 'not_regular')
+        skippedFiles.unreadable += 1
+      return
+    }
     const buf = read.bytes
     if (isWorkerBinaryBuffer(buf)) return
     filesScanned += 1
@@ -276,6 +297,7 @@ export function executeSearchRepoScan(request: SearchRepoWorkerRequest): SearchR
           a.name.localeCompare(b.name),
         )
       } catch {
+        skippedFiles.unreadable += 1
         continue
       }
       const subdirs: Array<{ absDir: string; relPrefix: string }> = []
@@ -293,22 +315,6 @@ export function executeSearchRepoScan(request: SearchRepoWorkerRequest): SearchR
           subdirs.push({ absDir: childAbs, relPrefix: childRel })
         } else {
           scanFile(childAbs, childRel)
-          if (truncated) break
-          if (matches.length >= maxMatches) {
-            truncated = true
-            truncationReason = 'max_matches'
-            break
-          }
-          if (filesScanned >= maxFiles) {
-            truncated = true
-            truncationReason = 'max_files'
-            break
-          }
-          if (totalBytesScanned >= maxBytes) {
-            truncated = true
-            truncationReason = 'max_bytes'
-            break
-          }
         }
       }
       for (let i = subdirs.length - 1; i >= 0; i -= 1) {
@@ -317,6 +323,10 @@ export function executeSearchRepoScan(request: SearchRepoWorkerRequest): SearchR
     }
   }
 
+  if (!truncated && skippedFiles.oversize + skippedFiles.unreadable > 0) {
+    truncated = true
+    truncationReason = 'skipped_files'
+  }
   return {
     query,
     mode: useRegex ? 'regex' : 'literal',
@@ -330,6 +340,7 @@ export function executeSearchRepoScan(request: SearchRepoWorkerRequest): SearchR
     maxBytes,
     maxFiles,
     bytesScanned: totalBytesScanned,
+    skippedFiles,
     elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
     matches,
   }

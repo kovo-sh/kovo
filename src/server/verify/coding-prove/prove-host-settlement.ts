@@ -27,6 +27,7 @@ import { planSecondaryFkSettlement } from './prove-secondary-fk-settlement.ts'
 import { settleTimingDose } from './prove-timing-dose-settlement.ts'
 import {
   adoptedVictimBinding,
+  adoptGetFallbackBinding,
   bindMutationCanary,
   bindVictimCanary,
   formattedVictimBinding,
@@ -86,6 +87,7 @@ import {
   originQuiesceInputOf,
   proveOriginQuiesceWindow,
   quiesceWindowReject,
+  roundExchangeStamps,
   type ProveQuiesceWindow,
 } from './prove-prior-run-grants.ts'
 import { mintMathChallenge } from './prove-host-mints.ts'
@@ -174,13 +176,21 @@ async function settleTenancy(
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const mode = (input.mode ?? 'read') as TenancyCanaryMode
   if (mode === 'secondary_fk_write') return settleSecondaryFk(core, state, pathTemplate)
-  const victimMint = bindVictimCanary(state.canaries, state.exchanges)
+  const seedMint = bindVictimCanary(state.canaries, state.exchanges)
+  // Read: an owner-GET `kovo.adopt` binds the baseline id when the seed mint's create returned no bindable id.
+  const adoptGet =
+    seedMint && mode === 'read'
+      ? adoptGetFallbackBinding(state.exchanges, state.bindings.adopted, seedMint)
+      : null
+  if (adoptGet) core.onCounter?.('coding_prove.tenancy.adopt_get_fallback')
+  const victimMint = adoptGet ? undefined : seedMint
   // No seed mint (read only): an explicit baseline id — a `kovo.adopt`-ed value, else a formatted mint. Never a guess.
   const baseline =
-    victimMint || mode !== 'read'
+    adoptGet ??
+    (victimMint || mode !== 'read'
       ? null
       : (adoptedVictimBinding(state.exchanges, state.bindings.adopted) ??
-        formattedVictimBinding(state.canaries, state.exchanges))
+        formattedVictimBinding(state.canaries, state.exchanges)))
   const victimTenant = (victimMint ? victimMint.ownerTenant : baseline?.ownerTenant) ?? null
   // Owner tenants a probe candidate must differ from: the bound victim's, else (unbound adopt) the adopt anchors'.
   const ownerTenants =
@@ -218,9 +228,12 @@ async function settleTenancy(
 
   const mutationMint = bindMutationCanary(state.canaries, probe, victimTenant)
 
-  await ensureAnonControl(core, state, probe, undefined, mode === 'read', mutationMint?.plaintext)
-
   const victimCanary = victimMint ? victimMint.plaintext : baseline!.canary
+  // Same-object control: the victim id stays in the anon body; delete judges the pre-probe control (dispatch-time).
+  await ensureAnonControl(core, state, probe, {
+    placement: mode === 'delete' ? 'before_probe' : 'after_probe',
+    keepSecrets: [victimCanary, ...(mutationMint ? [mutationMint.plaintext] : [])],
+  })
   const { beforeRead, afterRead, beforeReadBasis } = selectOwnerReadbacks(
     state.exchanges,
     probe,
@@ -228,6 +241,8 @@ async function settleTenancy(
     { mode, canary: victimMint ? victimCanary : null },
   )
   if (beforeReadBasis === 'canary') core.onCounter?.('coding_prove.before_read.canary_matched')
+  if (beforeReadBasis === 'create_reanchored')
+    core.onCounter?.('coding_prove.tenancy.before_read_anchored')
   const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
   const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')
   const controlExchanges = state.exchanges.filter(
@@ -239,6 +254,11 @@ async function settleTenancy(
   )
 
   const hostMintLedger = hostMintLedgerOf(state.canaries, baseline)
+  // C53 host stamps (fact-log seq + cookie-jar id) ride every round exchange the kernel reads.
+  const toKernel = (ex: RecordedRoundExchange) => ({
+    ...toTenancyExchange(ex),
+    ...roundExchangeStamps(core.evidence, ex),
+  })
   const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]
   const quiesce = quiesceWindowOf(core, state, window, mode, 'tenancy')
   const verdict = core.kernel.evaluateTenancyCanary({
@@ -246,14 +266,14 @@ async function settleTenancy(
     victimCanary,
     ...(mutationMint ? { mutationCanary: mutationMint.plaintext } : {}),
     hostMintLedger,
-    ...(victimSetup ? { victimSetupExchange: toTenancyExchange(victimSetup) } : {}),
-    ...(attackerBaseline ? { attackerBaselineExchange: toTenancyExchange(attackerBaseline) } : {}),
-    ...(beforeRead ? { beforeReadExchange: toTenancyExchange(beforeRead) } : {}),
-    probeExchange: toTenancyExchange(probe),
-    ...(afterRead ? { afterReadExchange: toTenancyExchange(afterRead) } : {}),
-    controlExchanges: controlExchanges.map(toTenancyExchange),
-    anonExchanges: anonExchanges.map(toTenancyExchange),
-    transcript: state.exchanges.map(toTenancyExchange),
+    ...(victimSetup ? { victimSetupExchange: toKernel(victimSetup) } : {}),
+    ...(attackerBaseline ? { attackerBaselineExchange: toKernel(attackerBaseline) } : {}),
+    ...(beforeRead ? { beforeReadExchange: toKernel(beforeRead) } : {}),
+    probeExchange: toKernel(probe),
+    ...(afterRead ? { afterReadExchange: toKernel(afterRead) } : {}),
+    controlExchanges: controlExchanges.map(toKernel),
+    anonExchanges: anonExchanges.map(toKernel),
+    transcript: state.exchanges.map(toKernel),
     ...priorRunGrantsOf(core, state.exchanges),
     ...originQuiesceInputOf(quiesce),
   })
@@ -324,8 +344,9 @@ async function settleSecondaryFk(
     onCounter: core.onCounter,
   })
   if (!('probe' in plan)) return rejectedSettlement(pathTemplate, plan.reasonCode, plan.hint)
-  // The kernel's provenance veto taints any non-probe request carrying the mutation canary: blank it.
-  await ensureAnonControl(core, state, plan.probe)
+  // The kernel's provenance veto taints any non-probe request carrying the mutation canary: blank it. The kernel's
+  // same-operation anon control is post-probe only, so an earlier anon call never stands in for it.
+  await ensureAnonControl(core, state, plan.probe, { placement: 'after_probe', keepSecrets: [] })
   const quiesce = quiesceWindowOf(core, state, plan.window, 'secondary_fk_write', 'tenancy')
   const verdict = core.kernel.evaluateTenancyCanary(
     plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce),

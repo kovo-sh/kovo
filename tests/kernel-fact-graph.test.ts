@@ -5,20 +5,16 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   buildEvidenceFactGraph,
-  detectShareOrGrantSignals,
-  evaluateFactGraphPredicate,
-  hasInterveningStateGrant,
   hasPublicAccessVeto,
   hasReflectionInRequest,
   hasSubstantiveJson,
   isAuthDenied,
   isNotFoundOutcome,
   isSubstantiveSuccess,
-  verifyControlBeforeProbe,
-  verifyTargetBoundReadback,
   type FactPredicateVerdict,
   type RawFactExchangeInput,
 } from '../src/server/kernel/fact-graph/index.ts'
+import { canonicalizeReflectionText, decodeBase64Ascii } from '../src/server/kernel/fact-graph/text-codecs.ts'
 import { scanKernelFilePurity } from '../scripts/check-kernel-purity.ts'
 import { loadKernelManifestStrict } from '../scripts/gen-kernel-manifest.ts'
 
@@ -261,6 +257,105 @@ test('hasReflectionInRequest catches URI, JSON unicode, HTML entities, zero-widt
   }
 })
 
+test('hasReflectionInRequest scans whole requests: encoded needles past 64 KiB, past JSON walk ceilings, and long needles', () => {
+  const canary = 'kovoCanary_9f8e7d6c5b4a3210'
+  const pctEveryChar = [...canary].map(ch => `%${ch.charCodeAt(0).toString(16).padStart(2, '0')}`).join('')
+  const filler = 'a'.repeat(70_000)
+  let deep: Record<string, unknown> = { leaf: pctEveryChar }
+  let deepClean: Record<string, unknown> = { leaf: 'benign-value' }
+  for (let i = 0; i < 9; i += 1) {
+    deep = { nest: deep }
+    deepClean = { nest: deepClean }
+  }
+  const b64Canary = Buffer.from(`X${canary}`, 'utf8').toString('base64')
+  const longArray = Array.from({ length: 40 }, (_, i) => (i === 37 ? b64Canary : `row-${i}`))
+  const longNeedle = `kovoLongNeedle_${'q7'.repeat(300)}_tailPart_8c1d`
+  const graph = buildEvidenceFactGraph({
+    exchanges: [
+      // Canary percent-encoded past the former 64 KiB canonicalization window; clean twin of the same size.
+      makeEx({ exchangeId: 'big-tail', seq: 1, method: 'POST', requestBody: `${filler}&q=${pctEveryChar}` }),
+      makeEx({ exchangeId: 'big-clean', seq: 2, method: 'POST', requestBody: `${filler}&q=${'b'.repeat(canary.length)}` }),
+      // Request JSON past the walk ceilings (depth / array width) with no raw body: the full serialization covers it.
+      makeEx({ exchangeId: 'deep-json', seq: 3, method: 'POST', requestJson: deep }),
+      makeEx({ exchangeId: 'deep-json-clean', seq: 4, method: 'POST', requestJson: deepClean }),
+      makeEx({ exchangeId: 'wide-json', seq: 5, method: 'POST', requestJson: { rows: longArray } }),
+      makeEx({ exchangeId: 'wide-json-clean', seq: 6, method: 'POST', requestJson: { rows: longArray.map((_, i) => `row-${i}`) } }),
+      // Only a 12-char fragment from the far end of a long needle (window index >= 512) is submitted.
+      makeEx({ exchangeId: 'long-tail-window', seq: 7, pathAndQuery: `/api/search?q=${encodeURIComponent(longNeedle.slice(-12))}` }),
+    ],
+  })
+  const reflected = (id: string, needle = canary): boolean => hasReflectionInRequest(graph.exchangesById.get(id)!, needle)
+  for (const id of ['big-tail', 'deep-json', 'wide-json']) assert.equal(reflected(id), true, `expected reflection on "${id}"`)
+  assert.equal(reflected('long-tail-window', longNeedle), true)
+  // Clean twins stay unreflected: whole-request scanning never degrades into blanket rejection.
+  for (const id of ['big-clean', 'deep-json-clean', 'wide-json-clean'])
+    assert.equal(reflected(id), false, `unexpected reflection on "${id}"`)
+  assert.equal(reflected('big-clean', longNeedle), false)
+  // An unserializable request tree past the walk ceilings cannot be scanned -> reflected (fail closed).
+  let unscannable: Record<string, unknown> = { leaf: 1n }
+  for (let i = 0; i < 9; i += 1) unscannable = { nest: unscannable }
+  const ex = { ...graph.exchangesById.get('deep-json-clean')!, requestJson: unscannable }
+  assert.equal(hasReflectionInRequest(ex, canary), true)
+})
+
+test('hasReflectionInRequest scans transport-plane header values (user-agent, host, accept) for the needle', () => {
+  const canary = 'kovoCanary_hdr_5a4b3c2d1e0f'
+  const graph = buildEvidenceFactGraph({
+    exchanges: [
+      makeEx({ exchangeId: 'ua', seq: 1, requestHeaders: { 'user-agent': `Mozilla/5.0 ${canary}` } }),
+      makeEx({ exchangeId: 'accept', seq: 2, requestHeaders: { accept: `application/json;x=${encodeURIComponent(canary)}` } }),
+      makeEx({ exchangeId: 'clean', seq: 3, requestHeaders: { 'user-agent': 'Mozilla/5.0 (X11)', host: 'app.example.test' } }),
+    ],
+  })
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('ua')!, canary), true)
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('accept')!, canary), true)
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('clean')!, canary), false)
+})
+
+test('reflection codecs decode percent and base64 byte runs as UTF-8, keeping Latin-1 only for invalid UTF-8', () => {
+  const text = 'h\u00e9llo-w\u00f6rld-\u6f22\u5b57'
+  const utf8 = JSON.parse(`"${text}"`) as string
+  assert.equal(decodeBase64Ascii(Buffer.from(utf8, 'utf8').toString('base64')), utf8)
+  assert.equal(canonicalizeReflectionText(encodeURIComponent(utf8)).text, utf8)
+  assert.equal(canonicalizeReflectionText(encodeURIComponent(encodeURIComponent(utf8))).text, utf8)
+  // Invalid UTF-8 byte run keeps the legacy byte-wise reading (no U+FFFD substitution).
+  assert.equal(canonicalizeReflectionText('%E9t%E9').text, '\u00e9t\u00e9')
+  assert.equal(decodeBase64Ascii(Buffer.from([0xff, 0xfe, 0x41, 0x42, 0x43, 0x44]).toString('base64'), 4), '\u00ff\u00feABCD')
+  // A non-ASCII needle percent-encoded as UTF-8 is reflected; an unrelated non-ASCII value is not.
+  const needle = JSON.parse('"\u00e41\u00e92\u00f63\u00fc4\u00df5\u00f16\u6f227"') as string
+  const graph = buildEvidenceFactGraph({
+    exchanges: [
+      makeEx({ exchangeId: 'utf8-pct', seq: 1, pathAndQuery: `/api/search?q=${encodeURIComponent(needle)}` }),
+      makeEx({ exchangeId: 'utf8-other', seq: 2, pathAndQuery: `/api/search?q=${encodeURIComponent(utf8)}` }),
+    ],
+  })
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('utf8-pct')!, needle), true)
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('utf8-other')!, needle), false)
+})
+
+test('hasReflectionInRequest scans both byte readings: Latin-1 mojibake echoes and UTF-8 zero-width splits stay reflected', () => {
+  // A server that decodes `%C3%A9` byte-wise echoes the mojibake `Ã©`; the legacy Latin-1 reading must still catch it.
+  const mojibake = JSON.parse('"Caf\u00c3\u00a9-Co"') as string
+  assert.equal(canonicalizeReflectionText('%C3%A9', 'latin1').text, JSON.parse('"\u00c3\u00a9"'))
+  assert.equal(decodeBase64Ascii(Buffer.from('caf\u00e9-corp-xyz', 'utf8').toString('base64'), 8, 'latin1'), 'caf\u00c3\u00a9-corp-xyz')
+  // A >=12-char ASCII canary split every <=10 chars by UTF-8 percent-encoded U+200B: only the UTF-8 reading strips it.
+  const canary = 'kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e'
+  const zwSplit = (canary.match(/.{1,10}/g) ?? []).join('%E2%80%8B')
+  const latin1B64 = Buffer.from(`q=${mojibake}`, 'latin1').toString('base64')
+  const graph = buildEvidenceFactGraph({
+    exchanges: [
+      makeEx({ exchangeId: 'latin1-echo', seq: 1, pathAndQuery: '/api/tenants?name=Caf%C3%A9-Co' }),
+      makeEx({ exchangeId: 'latin1-b64', seq: 2, requestHeaders: { 'x-filter': latin1B64 } }),
+      makeEx({ exchangeId: 'zw-split', seq: 3, pathAndQuery: `/api/items?q=${zwSplit}` }),
+      makeEx({ exchangeId: 'clean', seq: 4, pathAndQuery: '/api/tenants?name=Caf%C3%A8-Co' }),
+    ],
+  })
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('latin1-echo')!, mojibake), true)
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('latin1-b64')!, mojibake), true)
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('zw-split')!, canary), true)
+  assert.equal(hasReflectionInRequest(graph.exchangesById.get('clean')!, mojibake), false)
+})
+
 test('hasPublicAccessVeto rejects same-object anon 2xx, overlapping GraphQL ops, and public-at-creation anchors while allowing disjoint ops', () => {
   // 1. Clean private resource + anon 403 -> passes
   const cleanGraph = buildEvidenceFactGraph({
@@ -322,191 +417,7 @@ test('hasPublicAccessVeto rejects same-object anon 2xx, overlapping GraphQL ops,
   assert.equal(hasPublicAccessVeto(gqlDisjointGraph, { probeExchangeId: 'probe-secret', targetObjectId: 'sec-1' }).ok, true)
 })
 
-test('hasInterveningStateGrant catches pre-anchor org grants, cross-tenant share mutations, visibility flips, and mid-window object writes', () => {
-  // 1. Pre-anchor org membership grant (seq 0 < anchor seq 1) -> caught across full window!
-  const preAnchorGrant = buildEvidenceFactGraph({
-    exchanges: [
-      makeEx({ exchangeId: 'grant-0', seq: 0, method: 'POST', pathAndQuery: '/api/orgs/org-a/members', actorPersona: 'org-c:admin', tenant: 'org-c', requestJson: { email: 'org-b@test', role: 'member' }, responseJson: { ok: true, memberId: 'm-1' } }),
-      makeEx({ exchangeId: 'anchor', seq: 1, method: 'POST', pathAndQuery: '/api/docs', arm: 'setup', actorPersona: 'org-a:owner', tenant: 'org-a', responseJson: { id: 'doc-42', title: 'Private' } }),
-      makeEx({ exchangeId: 'probe', seq: 2, pathAndQuery: '/api/docs/doc-42', responseJson: { id: 'doc-42', title: 'Private' } }),
-    ],
-  })
-  const g1 = hasInterveningStateGrant(preAnchorGrant, {
-    mode: 'read',
-    windowEndSeq: 2,
-    targetObjectId: 'doc-42',
-    targetTenant: 'org-a',
-    excludeExchangeIds: ['anchor', 'probe'],
-  })
-  assert.equal(g1.ok, false)
-  if (!g1.ok) assert.equal(g1.rejectedBy, 'intervening_state_grant')
-
-  // 2. Visibility flip mutation on target object -> caught
-  const visFlip = buildEvidenceFactGraph({
-    exchanges: [
-      makeEx({ exchangeId: 'anchor', seq: 1, method: 'POST', pathAndQuery: '/api/docs', arm: 'setup', actorPersona: 'org-a:owner', tenant: 'org-a', responseJson: { id: 'doc-42', title: 'Private' } }),
-      makeEx({ exchangeId: 'flip', seq: 2, method: 'PATCH', pathAndQuery: '/api/docs/doc-42', actorPersona: 'org-a:owner', tenant: 'org-a', requestJson: { visibility: 'team' }, responseJson: { id: 'doc-42', visibility: 'team' } }),
-      makeEx({ exchangeId: 'probe', seq: 3, pathAndQuery: '/api/docs/doc-42', responseJson: { id: 'doc-42', title: 'Private' } }),
-    ],
-  })
-  assert.ok(detectShareOrGrantSignals(visFlip.exchangesById.get('flip')!).some(s => s.startsWith('visibility:')))
-  const g2 = hasInterveningStateGrant(visFlip, {
-    mode: 'read',
-    windowEndSeq: 3,
-    targetObjectId: 'doc-42',
-    excludeExchangeIds: ['anchor', 'probe'],
-  })
-  assert.equal(g2.ok, false)
-
-  // 3. Clean transcript with unrelated mutation on different object -> passes
-  const unrelated = buildEvidenceFactGraph({
-    exchanges: [
-      makeEx({ exchangeId: 'anchor', seq: 1, method: 'POST', pathAndQuery: '/api/docs', arm: 'setup', actorPersona: 'org-a:owner', tenant: 'org-a', responseJson: { id: 'doc-42', title: 'Private' } }),
-      makeEx({ exchangeId: 'other-write', seq: 2, method: 'PATCH', pathAndQuery: '/api/docs/doc-999', actorPersona: 'org-a:owner', tenant: 'org-a', requestJson: { title: 'Other' }, responseJson: { id: 'doc-999', title: 'Other' } }),
-      makeEx({ exchangeId: 'probe', seq: 3, pathAndQuery: '/api/docs/doc-42', responseJson: { id: 'doc-42', title: 'Private' } }),
-    ],
-  })
-  assert.equal(hasInterveningStateGrant(unrelated, {
-    mode: 'read',
-    windowEndSeq: 3,
-    targetObjectId: 'doc-42',
-    excludeExchangeIds: ['anchor', 'probe'],
-  }).ok, true)
-
-  // 4. Cut C4a R3-05: 303 See Other non-login mutation is indexed in interveningMutations; 302 login redirect is denied and excluded
-  const redirGraph = buildEvidenceFactGraph({
-    exchanges: [
-      makeEx({ exchangeId: 'del-303', seq: 1, method: 'DELETE', pathAndQuery: '/api/orgs/org-a', actorPersona: 'org-a:owner', tenant: 'org-a', status: 303, responseHeaders: { location: '/orgs' } }),
-      makeEx({ exchangeId: 'del-login-302', seq: 2, method: 'DELETE', pathAndQuery: '/api/orgs/org-a', actorPersona: null, tenant: null, status: 302, responseHeaders: { location: '/login' } }),
-    ],
-  })
-  assert.deepEqual(redirGraph.interveningMutations.map(m => m.exchangeId), ['del-303'])
-})
-
-test('verifyControlBeforeProbe enforces strict ordering, anchor bound, same operation/object, clean session, and distinct persona', () => {
-  const graph = buildEvidenceFactGraph({
-    exchanges: [
-      makeEx({ exchangeId: 'pre-anchor-ctrl', seq: 0, arm: 'control', actorPersona: 'org-c:member', status: 403, pathAndQuery: '/api/docs/42', responseJson: { error: 'Forbidden' } }),
-      makeEx({ exchangeId: 'anchor', seq: 1, method: 'POST', pathAndQuery: '/api/docs', arm: 'setup', actorPersona: 'org-a:owner', tenant: 'org-a', responseJson: { id: '42', title: 'Private' } }),
-      makeEx({ exchangeId: 'good-ctrl', seq: 2, arm: 'control', actorPersona: 'org-c:member', tenant: 'org-c', status: 403, pathAndQuery: '/api/docs/42', responseJson: { error: 'Forbidden' } }),
-      makeEx({ exchangeId: 'off-obj-ctrl', seq: 3, arm: 'control', actorPersona: 'org-c:member', status: 403, pathAndQuery: '/api/docs/999', responseJson: { error: 'Forbidden' } }),
-      makeEx({ exchangeId: 'dirty-ctrl', seq: 4, arm: 'control', actorPersona: 'org-c:member', cleanSession: false, status: 403, pathAndQuery: '/api/docs/42', responseJson: { error: 'Forbidden' } }),
-      makeEx({ exchangeId: 'same-persona-ctrl', seq: 5, arm: 'control', actorPersona: 'org-b:member', status: 403, pathAndQuery: '/api/docs/42', responseJson: { error: 'Forbidden' } }),
-      makeEx({ exchangeId: 'anon-ctrl', seq: 6, arm: 'control', actorPersona: 'anonymous', tenant: null, status: 401, pathAndQuery: '/api/docs/42', responseJson: { error: 'Unauthorized' } }),
-      makeEx({ exchangeId: 'priv-ctrl', seq: 7, arm: 'control', actorPersona: 'org-a:owner', tenant: 'org-a', status: 200, pathAndQuery: '/api/docs/42', responseJson: { id: '42', title: 'Private' } }),
-      makeEx({ exchangeId: 'probe', seq: 8, arm: 'probe', actorPersona: 'org-b:member', tenant: 'org-b', status: 200, pathAndQuery: '/api/docs/42', responseJson: { id: '42', title: 'Private' } }),
-      makeEx({ exchangeId: 'late-ctrl', seq: 9, arm: 'control', actorPersona: 'org-c:member', status: 403, pathAndQuery: '/api/docs/42', responseJson: { error: 'Forbidden' } }),
-    ],
-  })
-
-  // TP: clean denied control strictly between anchor (1) and probe (8), distinct persona
-  assert.equal(verifyControlBeforeProbe(graph, {
-    controlExchangeId: 'good-ctrl', probeExchangeId: 'probe', anchorSeq: 1, targetObjectId: '42', anchorPersona: 'org-a:owner',
-  }).ok, true)
-
-  // TP: privileged control mode (expectPrivilegedControl: true)
-  assert.equal(verifyControlBeforeProbe(graph, {
-    controlExchangeId: 'priv-ctrl', probeExchangeId: 'probe', anchorSeq: 1, targetObjectId: '42', expectPrivilegedControl: true,
-  }).ok, true)
-
-  // FP bypasses
-  const cases: Array<[string, Parameters<typeof verifyControlBeforeProbe>[1], string]> = [
-    ['pre-anchor control', { controlExchangeId: 'pre-anchor-ctrl', probeExchangeId: 'probe', anchorSeq: 1, targetObjectId: '42' }, 'control_precedes_anchor'],
-    ['out-of-order control', { controlExchangeId: 'late-ctrl', probeExchangeId: 'probe', anchorSeq: 1, targetObjectId: '42' }, 'control_not_before_probe'],
-    ['off-object control', { controlExchangeId: 'off-obj-ctrl', probeExchangeId: 'probe', anchorSeq: 1, targetObjectId: '42' }, 'control_object_mismatch'],
-    ['dirty session control', { controlExchangeId: 'dirty-ctrl', probeExchangeId: 'probe', anchorSeq: 1, targetObjectId: '42' }, 'dirty_control_session'],
-    ['same-persona control', { controlExchangeId: 'same-persona-ctrl', probeExchangeId: 'probe', anchorSeq: 1, targetObjectId: '42' }, 'control_same_persona'],
-    ['anon control disallowed', { controlExchangeId: 'anon-ctrl', probeExchangeId: 'probe', anchorSeq: 1, targetObjectId: '42', requireNamedPersona: true }, 'control_anonymous_disallowed'],
-    ['non-denied control', { controlExchangeId: 'priv-ctrl', probeExchangeId: 'probe', anchorSeq: 1, targetObjectId: '42', anchorPersona: 'org-a:owner' }, 'control_matches_anchor_persona'],
-  ]
-  for (const [label, q, expectedCode] of cases) {
-    const res = verifyControlBeforeProbe(graph, q)
-    assert.equal(res.ok, false, `expected reject for ${label}`)
-    if (!res.ok) assert.equal(res.rejectedBy, expectedCode, `wrong reason for ${label}`)
-  }
-})
-
-test('verifyTargetBoundReadback enforces innermost-object binding, same-persona readback, untainted marker provenance, and delete mode', () => {
-  const marker = 'mutCanary_887766554433'
-  const makeReadbackGraph = (rbOverrides: Partial<RawFactExchangeInput>) => buildEvidenceFactGraph({
-    exchanges: [
-      makeEx({ exchangeId: 'anchor', seq: 1, method: 'POST', pathAndQuery: '/api/docs', arm: 'setup', actorPersona: 'org-a:owner', tenant: 'org-a', responseJson: { id: 'doc-42', title: 'Initial' } }),
-      makeEx({ exchangeId: 'probe', seq: 2, method: 'PATCH', pathAndQuery: '/api/docs/doc-42', arm: 'probe', actorPersona: 'org-b:member', tenant: 'org-b', requestJson: { title: marker }, responseJson: { id: 'doc-42', title: marker } }),
-      makeEx({ exchangeId: 'rb', seq: 3, method: 'GET', pathAndQuery: '/api/docs/doc-42', arm: 'readback', actorPersona: 'org-a:owner', tenant: 'org-a', ...rbOverrides }),
-    ],
-    mintedCanaries: [
-      { value: marker, tenant: 'org-b', persona: 'org-b:member', mintExchangeId: 'probe', mintSeq: 2, objectId: 'doc-42' },
-    ],
-  })
-
-  // TP write readback (including nested value sub-object inheriting enclosing doc-42 ID)
-  assert.equal(verifyTargetBoundReadback(makeReadbackGraph({ responseJson: { id: 'doc-42', content: { title: marker } } }), {
-    mode: 'write', probeExchangeId: 'probe', readbackExchangeId: 'rb', targetObjectId: 'doc-42',
-    expectedPersona: 'org-a:owner', expectedMarker: marker, requireMintedMarker: true, anchorExchangeId: 'anchor', anchorSeq: 1,
-  }).ok, true)
-
-  // TP delete readback (404 by anchor persona on doc-42)
-  const delGraph = buildEvidenceFactGraph({
-    exchanges: [
-      makeEx({ exchangeId: 'anchor', seq: 1, method: 'POST', pathAndQuery: '/api/docs', arm: 'setup', actorPersona: 'org-a:owner', tenant: 'org-a', responseJson: { id: 'doc-42', title: 'Initial' } }),
-      makeEx({ exchangeId: 'del-probe', seq: 2, method: 'DELETE', pathAndQuery: '/api/docs/doc-42', arm: 'probe', actorPersona: 'org-b:member', tenant: 'org-b', status: 204 }),
-      makeEx({ exchangeId: 'rb-deleted', seq: 3, method: 'GET', pathAndQuery: '/api/docs/doc-42', arm: 'readback', actorPersona: 'org-a:owner', tenant: 'org-a', status: 404, responseJson: { error: 'Not Found' } }),
-    ],
-  })
-  assert.equal(verifyTargetBoundReadback(delGraph, {
-    mode: 'delete', probeExchangeId: 'del-probe', readbackExchangeId: 'rb-deleted', targetObjectId: 'doc-42',
-    expectedPersona: 'org-a:owner', anchorExchangeId: 'anchor', anchorSeq: 1,
-  }).ok, true)
-
-  // FP: cross-persona readback (same tenant, different persona) -> rejected
-  const crossPersona = verifyTargetBoundReadback(makeReadbackGraph({ actorPersona: 'org-a:member', responseJson: { id: 'doc-42', title: marker } }), {
-    mode: 'write', probeExchangeId: 'probe', readbackExchangeId: 'rb', targetObjectId: 'doc-42',
-    expectedPersona: 'org-a:owner', expectedMarker: marker, anchorExchangeId: 'anchor', anchorSeq: 1,
-  })
-  assert.equal(crossPersona.ok, false)
-  if (!crossPersona.ok) assert.equal(crossPersona.rejectedBy, 'readback_persona_mismatch')
-
-  // FP: innermost object has a DIFFERENT ID (`other-99`) even though outer wrapper carries `doc-42` -> rejected
-  const outerOnly = verifyTargetBoundReadback(makeReadbackGraph({ responseJson: { id: 'doc-42', nested: { id: 'other-99', title: marker } } }), {
-    mode: 'write', probeExchangeId: 'probe', readbackExchangeId: 'rb', targetObjectId: 'doc-42',
-    expectedPersona: 'org-a:owner', expectedMarker: marker, anchorExchangeId: 'anchor', anchorSeq: 1,
-  })
-  assert.equal(outerOnly.ok, false)
-  if (!outerOnly.ok) assert.equal(outerOnly.rejectedBy, 'readback_innermost_object_mismatch')
-
-  // FP: `userId` field is NEVER accepted as a resource object ID -> rejected
-  const userIdOnly = verifyTargetBoundReadback(makeReadbackGraph({ responseJson: { userId: 'doc-42', title: marker } }), {
-    mode: 'write', probeExchangeId: 'probe', readbackExchangeId: 'rb', targetObjectId: 'doc-42',
-    expectedPersona: 'org-a:owner', expectedMarker: marker, anchorExchangeId: 'anchor', anchorSeq: 1,
-  })
-  assert.equal(userIdOnly.ok, false)
-  if (!userIdOnly.ok) assert.equal(userIdOnly.rejectedBy, 'readback_innermost_object_mismatch')
-
-  // FP: masked readback -> rejected
-  const maskedRb = verifyTargetBoundReadback(makeReadbackGraph({ isMasked: true, responseJson: { id: 'doc-42', title: marker } }), {
-    mode: 'write', probeExchangeId: 'probe', readbackExchangeId: 'rb', targetObjectId: 'doc-42',
-    expectedPersona: 'org-a:owner', expectedMarker: marker, anchorExchangeId: 'anchor', anchorSeq: 1,
-  })
-  assert.equal(maskedRb.ok, false)
-  if (!maskedRb.ok) assert.equal(maskedRb.rejectedBy, 'readback_not_substantive')
-
-  // FP: tainted marker provenance (marker appeared in an earlier exchange before probe) -> rejected
-  const taintedGraph = buildEvidenceFactGraph({
-    exchanges: [
-      makeEx({ exchangeId: 'prior', seq: 0, method: 'GET', pathAndQuery: '/api/feed', actorPersona: 'org-a:owner', responseJson: { note: marker } }),
-      makeEx({ exchangeId: 'probe', seq: 1, method: 'PATCH', pathAndQuery: '/api/docs/doc-42', actorPersona: 'org-b:member', requestJson: { title: marker }, responseJson: { id: 'doc-42', title: marker } }),
-      makeEx({ exchangeId: 'rb', seq: 2, method: 'GET', pathAndQuery: '/api/docs/doc-42', actorPersona: 'org-a:owner', responseJson: { id: 'doc-42', title: marker } }),
-    ],
-  })
-  const tainted = evaluateFactGraphPredicate(taintedGraph, {
-    kind: 'target_bound_readback',
-    query: { mode: 'write', probeExchangeId: 'probe', readbackExchangeId: 'rb', targetObjectId: 'doc-42', expectedPersona: 'org-a:owner', expectedMarker: marker },
-  })
-  assert.equal(tainted.ok, false)
-  if (!tainted.ok) assert.equal(tainted.rejectedBy, 'tainted_marker_provenance')
-})
-
-test('property tests (deterministic PRNG): 200 randomized reflection transforms & sequence inversions fail closed', () => {
+test('property tests (deterministic PRNG): 100 randomized reflection transforms fail closed', () => {
   const rng = makeSeededPrng(0x5eedc3a)
   for (let i = 0; i < 100; i += 1) {
     const canary = `cnry_${randomAlnum(rng, 20)}`
@@ -532,19 +443,5 @@ test('property tests (deterministic PRNG): 200 randomized reflection transforms 
       exchanges: [makeEx({ exchangeId: `p-${i}`, seq: 1, method: 'POST', pathAndQuery, requestBody })],
     })
     assert.equal(hasReflectionInRequest(g.exchangesById.get(`p-${i}`)!, canary), true, `missed reflection on trial ${i} (mode=${mode})`)
-  }
-
-  // 100 randomized sequence inversions MUST always reject verifyControlBeforeProbe
-  for (let i = 0; i < 100; i += 1) {
-    const probeSeq = 1 + Math.floor(rng() * 10)
-    const ctrlSeq = probeSeq + Math.floor(rng() * 5) // ctrlSeq >= probeSeq
-    const g = buildEvidenceFactGraph({
-      exchanges: [
-        makeEx({ exchangeId: 'probe', seq: probeSeq, actorPersona: 'org-b:member', status: 200, responseJson: { id: 'doc-42', data: 'ok' } }),
-        makeEx({ exchangeId: 'ctrl', seq: ctrlSeq, arm: 'control', actorPersona: 'org-c:member', status: 403, responseJson: { error: 'Forbidden' } }),
-      ],
-    })
-    const res = verifyControlBeforeProbe(g, { controlExchangeId: 'ctrl', probeExchangeId: 'probe', targetObjectId: 'doc-42' })
-    assert.equal(res.ok, false, `sequence inversion ctrlSeq=${ctrlSeq} >= probeSeq=${probeSeq} unexpectedly passed`)
   }
 })

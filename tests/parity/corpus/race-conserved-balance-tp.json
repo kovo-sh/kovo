@@ -188,19 +188,14 @@
         "burst_2"
       ],
       "expectAllSuccess": true,
-      "minDistinctOutcomes": 2
-    },
-    {
-      "kind": "impact",
-      "impactClass": "business_logic",
-      "probeExchangeId": "burst_2",
-      "beforeExchangeId": "baseline_bal",
-      "afterExchangeId": "post_bal",
-      "controlExchangeIds": [
-        "burst_1",
+      "baselineExchangeId": "baseline_bal",
+      "postExchangeId": "post_bal",
+      "serialExchangeIds": [
         "serial_1",
         "serial_2"
-      ]
+      ],
+      "balanceField": "balance",
+      "unitDebit": 100
     }
   ]
 }

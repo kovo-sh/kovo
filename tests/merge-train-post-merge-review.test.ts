@@ -3,24 +3,41 @@
  *   (i)   a batch whose review yields a P0 still lands; the ledger keeps the full finding (proof, edge, blame);
  *   (ii)  a crashed / degraded review is a `review_error` ledger record, a spawn failure too (never silent);
  *   (iii) scripts/check-post-merge-review.mts --fail-on-open exits 1 on an open P0 and 0 after --close (real process);
+ *   (ii') a partial-shard BLOCK and a terminated review child stay replayable review_error ranges;
+ *   (iii') --fail-on-open also fails while any range is errored or pending (blind review);
  *   (iv)  a kernel branch without a passing R3-05 review is still BLOCKED_KERNEL_REVIEW pre-merge.
  * Hermetic: temp git repos + temp state dirs, injected gate / kernel review / reviewer.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
 import * as pmr from '../scripts/lib/post-merge-review.mts'
+import { collectSilentFailures } from '../scripts/lib/merge-queue-silent-failures.mts'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 // P0 fix-forward dispatch has its own suite (merge-train-post-merge-review-p0-dispatch.test.ts).
 process.env.KOVO_POST_MERGE_P0_AUTODISPATCH = '0'
 const CHECK = join(ROOT, 'scripts', 'check-post-merge-review.mts')
-const mb = await import(pathToFileURL(join(ROOT, 'scripts', 'merge-batch.mjs')).href)
+const MERGE_BATCH = join(ROOT, 'scripts', 'merge-batch.mjs')
+const mb = await import(pathToFileURL(MERGE_BATCH).href)
+const queue = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
+)
 
 const GIT_ENV = {
   ...process.env,
@@ -238,6 +255,32 @@ describe('post-merge review: failures are review_error records', () => {
     )
   })
 
+  test('a partial-shard BLOCK ledgers its findings AND a replayable partial review_error', async t => {
+    const env = setup(t, { 'agents/x': { 'src/x.ts': 'export {}\n' } })
+    const reason = 'shard 2/2 (src/y.ts): reviewer exited 4'
+    const { records } = await pmr.runPostMergeReview(range(env), {
+      review: async () => ({ verdict: 'BLOCK', reason, findings: [{ ...P0, file: 'src/x.ts' }] }),
+      say: () => {},
+    })
+    assert.deepEqual(
+      records.map(r => r.kind),
+      ['finding', 'review_done', 'review_error'],
+    )
+    const all = ledger.readLedger(ledger.ledgerPath(env.stateDir)).records
+    const { errored } = ledger.reviewBlindness(all)
+    assert.deepEqual(
+      errored.map(r => [r.reviewId, r.errorClass, r.reason]),
+      [
+        [
+          ledger.reviewIdFor(range(env).baseSha, range(env).headSha),
+          'review_failed',
+          `partial: ${reason}`,
+        ],
+      ],
+    )
+    assert.equal(readFolded(env.stateDir).findings[0]!.status, 'open', 'the found P0 still counts')
+  })
+
   test('a spawn failure records review_started + review_error; a test-only range is skipped', async t => {
     const env = setup(t, { 'agents/x': { 'src/x.ts': 'export {}\n' } })
     const out = pmr.startPostMergeReview(range(env), {
@@ -252,6 +295,94 @@ describe('post-merge review: failures are review_error records', () => {
     )
     const docs = setup(t, { 'agents/x': { 'docs/x.md': '# x\n' } })
     assert.equal(pmr.startPostMergeReview(range(docs)).skipped, 'no_prod_files')
+    const [skip] = ledger.readLedger(ledger.ledgerPath(docs.stateDir)).records
+    assert.deepEqual(skip?.kind === 'review_skipped' && [skip.reason, skip.landed], [
+      'no_prod_files',
+      ['agents/x'],
+    ])
+    assert.deepEqual(readFolded(docs.stateDir).reviews, [])
+  })
+})
+
+/** Every intentional skip is ledgered `review_skipped`, so `--status` never reports it as a silent gap. */
+describe('post-merge review: intentional skips are ledgered, not silent gaps', () => {
+  const skips = (stateDir: string) =>
+    ledger
+      .readLedger(ledger.ledgerPath(stateDir))
+      .records.flatMap(r => (r.kind === 'review_skipped' ? [[r.reason, r.landed]] : []))
+  const gapsFor = (stateDir: string, branches: string[]) =>
+    collectSilentFailures({
+      stateDir,
+      repo: '/nonexistent',
+      base: 'main',
+      entries: branches.map(branch => ({
+        branch,
+        sha: 'a'.repeat(40),
+        state: 'landed',
+        status: 'MERGED',
+        reason: '',
+        updatedAt: new Date().toISOString(),
+      })),
+      queueLock: { held: false, ownerPid: null },
+      nowMs: Date.now(),
+      git: args => ({ ok: true, out: args[0] === 'rev-list' ? '0' : '', err: '' }),
+      consumerTable: () => [],
+      dispatchTable: () => [],
+      claimHeld: () => false,
+    }).postMergeReviewGaps.map(g => g.branch)
+
+  test('premerge-notes landing: review_skipped written, no review started, no gap', async t => {
+    const env = setup(t, { 'agents/feat': { 'src/feature.ts': 'export const f = 1\n' } })
+    const sha = env.git('rev-parse', 'agents/feat')
+    const note = queue.formatPremergeReviewNote({
+      verdict: 'PASS',
+      tree: env.git('rev-parse', 'agents/feat^{tree}'),
+      base: env.git('rev-parse', 'main'),
+      reviewer: 'claude-opus-5-5',
+    })
+    env.git('notes', `--ref=${queue.PREMERGE_NOTES_REF}`, 'add', '-f', '-m', note, sha)
+    const { s, starts } = await batch(env, ['agents/feat'], async () => ({ verdict: 'PASS' }))
+    assert.deepEqual(
+      [s.merged, starts, s.postMergeReview?.skipped],
+      [['agents/feat'], 0, 'premerge_notes'],
+    )
+    assert.deepEqual(skips(env.stateDir), [['premerge_notes', ['agents/feat']]])
+    assert.deepEqual(gapsFor(env.stateDir, ['agents/feat', 'agents/unrecorded']), [
+      'agents/unrecorded',
+    ])
+  })
+
+  test('opus disabled (real merge-batch process): review_skipped opus_disabled, no gap', t => {
+    const env = setup(t, { 'agents/feat': { 'src/feature.ts': 'export const f = 1\n' } })
+    const r = spawnSync(
+      process.execPath,
+      [MERGE_BATCH, 'agents/feat', '--remote-gate', 'off', '--json'],
+      {
+        cwd: env.repo,
+        encoding: 'utf8',
+        timeout: 15_000, // hang ceiling only; typical run ~2.5s
+        env: {
+          ...GIT_ENV,
+          KOVO_TMPDIR: env.stateDir,
+          KOVO_GATE_STATE_DIR: env.stateDir,
+          KOVO_STATE_DIR: env.stateDir,
+          KOVO_GATE_CACHE_BYPASS: '1',
+          KOVO_MERGE_BATCH_GATE_CMD: 'true',
+          KOVO_NO_OPUS_REVIEW: '1',
+          KOVO_MERGE_AUTO_PUSH: '0',
+          KOVO_MERGE_AUTO_SYNC_FARM: '0',
+        },
+      },
+    )
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(env.git('rev-parse', 'main'), env.git('rev-parse', 'agents/feat'))
+    assert.deepEqual(skips(env.stateDir), [['opus_disabled', ['agents/feat']]])
+    assert.deepEqual(gapsFor(env.stateDir, ['agents/feat']), [])
+  })
+
+  test('a landing with no ledger record at all stays a gap', t => {
+    const env = setup(t, {})
+    assert.deepEqual(gapsFor(env.stateDir, ['agents/feat']), ['agents/feat'])
   })
 })
 
@@ -299,6 +430,93 @@ describe('check-post-merge-review backstop (real process)', () => {
     assert.equal(JSON.parse(after.stdout).closedCount, 1)
   })
 
+  test('an errored or still-pending review range fails --fail-on-open (a blind review never passes)', t => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'kovo-pmr-blind-'))
+    t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+    const file = ledger.ledgerPath(stateDir)
+    const ctx = {
+      reviewId: 'rv-blind',
+      base: 'a'.repeat(40),
+      head: 'b'.repeat(40),
+      landed: ['agents/x'],
+    }
+    const started = {
+      kind: 'review_started' as const,
+      ...ctx,
+      backstopSec: pmr.REVIEW_BACKSTOP_SEC,
+    }
+    ledger.appendLedger(file, [{ ...started, ts: new Date().toISOString() }])
+    const pending = cli(stateDir, ['--fail-on-open', '--json'])
+    assert.equal(pending.status, 1, pending.stderr)
+    assert.deepEqual(
+      [JSON.parse(pending.stdout).ok, JSON.parse(pending.stdout).pending.length],
+      [false, 1],
+    )
+    ledger.appendLedger(file, [
+      {
+        kind: 'review_error',
+        ...ctx,
+        ts: new Date().toISOString(),
+        reason: 'auth-missing: Not logged in',
+        errorClass: 'auth_missing',
+      },
+    ])
+    const errored = cli(stateDir, ['--fail-on-open', '--json'])
+    assert.equal(errored.status, 1, errored.stderr)
+    const scan = JSON.parse(errored.stdout)
+    assert.deepEqual(
+      [scan.ok, scan.openP0Count, scan.reviewErrors.map((r: { reviewId: string }) => r.reviewId)],
+      [false, 0, ['rv-blind']],
+    )
+    ledger.appendLedger(file, [
+      {
+        kind: 'review_done',
+        ...ctx,
+        ts: new Date().toISOString(),
+        verdict: 'PASS',
+        findings: 0,
+        openP0: 0,
+      },
+    ])
+    const replayed = cli(stateDir, ['--fail-on-open', '--json'])
+    assert.equal(replayed.status, 0, replayed.stderr)
+    assert.equal(JSON.parse(replayed.stdout).ok, true)
+  })
+
+  test('--dispatch-open --json reports ok:false whenever it exits 1 (a P0 left unowned)', async t => {
+    const env = setup(t, { 'agents/x': { 'src/x.ts': 'export {}\n' } })
+    await pmr.runPostMergeReview(
+      {
+        repo: env.repo,
+        baseSha: env.git('rev-parse', 'main'),
+        headSha: env.git('rev-parse', 'agents/x'),
+        branches: [{ name: 'agents/x', sha: env.git('rev-parse', 'agents/x') }],
+        stateDir: env.stateDir,
+        queueFile: join(env.stateDir, 'q.json'),
+      },
+      {
+        review: async () => ({ verdict: 'BLOCK', findings: [{ ...P0, file: 'src/x.ts' }] }),
+        say: () => {},
+      },
+    )
+    // The temp repo has no dispatcher inputs (scripts/kernel-manifest.json), so the dispatch errors.
+    const r = spawnSync(
+      process.execPath,
+      [CHECK, '--dispatch-open', '--json', '--state-dir', env.stateDir, '--root', env.repo],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, KOVO_POST_MERGE_P0_AUTODISPATCH: '1' },
+        timeout: 4000,
+      },
+    )
+    assert.equal(r.status, 1, r.stderr)
+    const out = JSON.parse(r.stdout)
+    assert.deepEqual(
+      [out.ok, out.outcomes.map((o: { status: string }) => o.status)],
+      [false, ['error']],
+    )
+  })
+
   test('an unparsable ledger line fails closed; usage errors exit 2', t => {
     const stateDir = mkdtempSync(join(tmpdir(), 'kovo-pmr-bad-'))
     t.after(() => rmSync(stateDir, { recursive: true, force: true }))
@@ -308,6 +526,50 @@ describe('check-post-merge-review backstop (real process)', () => {
     assert.ok(r.stderr.includes('unparsable ledger line'), r.stderr)
     assert.equal(cli(stateDir, ['--close', 'x']).status, 2)
     assert.equal(cli(stateDir, ['--bogus']).status, 2)
+  })
+})
+
+describe('post-merge review child termination (real process)', () => {
+  test('SIGTERM kills the review driver + reviewer groups, removes the worktree, ledgers review_error, exits 143', async t => {
+    const env = setup(t, { 'agents/x': { 'src/x.ts': 'export const x = 1\n' } })
+    const marker = join(env.stateDir, 'reviewer-started')
+    const head = env.git('rev-parse', 'agents/x')
+    const args = [
+      join(ROOT, 'scripts', 'lib', 'post-merge-review.mts'),
+      'run',
+      ...['--repo', env.repo, '--base', env.git('rev-parse', 'main'), '--head', head],
+      ...['--state-dir', env.stateDir, '--queue-file', join(env.stateDir, 'q.json')],
+      ...['--branch', `agents/x=${head}`],
+    ]
+    const { child } = spawnDisposable(t, process.execPath, args, {
+      cwd: env.repo,
+      stdio: 'ignore',
+      env: {
+        ...GIT_ENV,
+        KOVO_POOL_OFF: '1',
+        KOVO_OPUS_REVIEW_CMD: `echo $$ > ${JSON.stringify(marker)}; exec sleep 30`,
+      },
+    })
+    const exited = new Promise<number | null>(done => child.on('close', code => done(code)))
+    const deadline = Date.now() + 15_000
+    while (!existsSync(marker) || !readFileSync(marker, 'utf8').trim()) {
+      assert.ok(Date.now() < deadline, 'reviewer stub never started')
+      await delay(50)
+    }
+    const reviewerPid = Number(readFileSync(marker, 'utf8').trim())
+    child.kill('SIGTERM')
+    assert.equal(await exited, 143)
+    const [rv] = readFolded(env.stateDir).reviews
+    assert.deepEqual([rv!.state, rv!.reason], ['error', 'review child terminated by SIGTERM'])
+    assert.deepEqual(
+      env
+        .git('worktree', 'list', '--porcelain')
+        .split('\n')
+        .filter(l => l.startsWith('worktree ')),
+      [`worktree ${realpathSync(env.repo)}`],
+      'the review worktree is removed',
+    )
+    assert.throws(() => process.kill(reviewerPid, 0), /ESRCH/, 'the reviewer process is gone')
   })
 })
 

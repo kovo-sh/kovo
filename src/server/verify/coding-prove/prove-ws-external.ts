@@ -20,22 +20,15 @@ import {
   type GraphqlWsDialect,
   type GraphqlWsSubscriptionPlan,
 } from '../../boundary/transport/ws-broker.ts'
+import type { ProveHopQuiesce } from './prove-round-quiesce.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-
-/**
- * Origin quiesce admission of one `kovo.ws` conversation (`kovo.http` parity): a proof hop rides its round's held
- * `EXCLUSIVE_PROVE` lease (`round_lease`, re-entered on the broker, so the round never waits on itself); an explore hop,
- * or a proof round whose quiesce port is unbound (counted by the prove host), enters on the broker's own per-hop lease.
- */
-export type ProveWsQuiesce =
-  | { readonly kind: 'hop_lease' }
-  | { readonly kind: 'round_lease'; readonly leaseToken: string }
 
 /** Brokered WebSocket port (`RequestBroker.probeWebsocket` bound to the run grant + signal). */
 export type CodingProveWsSend = (
   persona: string | null,
   req: BrokerWebsocketRequest,
-  quiesce: ProveWsQuiesce,
+  /** The conversation's round admission (`roundHopQuiesceOf`, shared with `kovo.http` / `kovo.browser`). */
+  quiesce: ProveHopQuiesce,
 ) => Promise<BrokerWebsocketResult>
 
 /** Script / RPC facing WebSocket request (`kovo.ws(...)`, RPC `ws`). */

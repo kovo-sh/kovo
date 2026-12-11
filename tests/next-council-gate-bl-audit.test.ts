@@ -6,17 +6,13 @@
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const SCRIPT = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  '..',
-  'scripts',
-  'next-council-gate.mjs',
-)
+const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'scripts')
+const SCRIPT = join(SCRIPTS_DIR, 'next-council-gate.mjs')
 const NOW = '2026-12-09T12:00:00.000Z'
 const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
 const roots: string[] = []
@@ -79,18 +75,18 @@ const evaluateArgs = (poolPath: string) => [
 ]
 
 describe('next-council-gate AUTO_BL_AUDIT feeder', () => {
-  it('routes the top unaudited hotspot to its Research room; recording an audit drops it', () => {
+  it('routes the top unaudited hotspot to the coordinator; recording an audit drops it', () => {
     const fx = fixtureRepo()
     const args = evaluateArgs(fx.pool(0.5))
     const first = gate(fx, args)
     assert.equal(first.action, 'AUTO_BL_AUDIT')
     assert.equal(first.reason, 'council_pipeline_full')
     assert.equal(first.recommendedCluster, 'discovery')
-    assert.equal(first.researchRoom, '@research-saas-recall-agent-sdk')
+    assert.equal(first.researchRoom, '@coordinator')
     const ranked = first.blAuditCandidates.map((c: any) => [c.subdir, c.researchRoom, c.reason])
     assert.deepEqual(ranked, [
-      ['discovery', '@research-saas-recall-agent-sdk', 'never_audited'],
-      ['kernel', '@research-kernel-soundness', 'never_audited'],
+      ['discovery', '@coordinator', 'never_audited'],
+      ['kernel', '@coordinator', 'never_audited'],
     ])
     assert.deepEqual(first.signals.blAuditCandidates, first.blAuditCandidates)
     assert.equal(first.blAuditCandidates[0].regexHits, 260)
@@ -106,7 +102,7 @@ describe('next-council-gate AUTO_BL_AUDIT feeder', () => {
     const second = gate(fx, args)
     assert.equal(second.action, 'AUTO_BL_AUDIT')
     assert.equal(second.recommendedCluster, 'kernel')
-    assert.equal(second.researchRoom, '@research-kernel-soundness')
+    assert.equal(second.researchRoom, '@coordinator')
     assert.deepEqual(
       second.blAuditCandidates.map((c: any) => c.subdir),
       ['kernel'],
@@ -138,5 +134,19 @@ describe('next-council-gate AUTO_BL_AUDIT feeder', () => {
     assert.equal(r.recommendedCluster, 'discovery')
     assert.equal(r.blAuditCandidates[0].reason, 'audit_sha_unreachable')
     assert.ok(r.probeErrors.includes('bl_audit_sha_unreachable:discovery'))
+  })
+
+  it('no retired persistent @research-* room handle remains under scripts/', () => {
+    const offenders: string[] = []
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (e.name === 'node_modules') continue
+        const p = join(dir, e.name)
+        if (e.isDirectory()) walk(p)
+        else if (e.isFile() && /@research-[a-z]/.test(readFileSync(p, 'utf8'))) offenders.push(p)
+      }
+    }
+    walk(SCRIPTS_DIR)
+    assert.deepEqual(offenders, [])
   })
 })

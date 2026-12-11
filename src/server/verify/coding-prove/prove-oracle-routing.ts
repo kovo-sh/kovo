@@ -10,6 +10,8 @@
  * list, alias lookup) is derived from it, and a catalog dialect naming an unroutable oracle fails closed at load.
  */
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { isOobLabel } from '../../oracle-spec.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   type ProveSettlementKind,
   ROUTE_ORACLE_SPECS,
@@ -209,4 +211,36 @@ export function oracleNotRoutableHint(name: unknown): string {
       ? `No routable name is close to "${shown}"; kovo-run --help lists every oracle and alias.`
       : `Closest match for "${shown}": ${routeContractLine(closest.name, closest.route)}.`)
   )
+}
+
+/**
+ * Whether a route settles a non-AuthZ class: the custody settlements (injection, expression, timing, browser
+ * execution, protocol state, file / header boundary) are non-AuthZ; tenancy, intra-tenant RBAC and the
+ * authentication / signed-URL settlements are AuthZ. `terminal` hosts both the OOB custody route and the AuthZ
+ * auth-bypass route, so it splits on the route's kernel class through the canonical taxonomy (`isOobLabel`).
+ */
+export function routeSettlesNonAuthz(
+  route: Pick<ProveOracleRoute, 'settlement' | 'kernelVulnClass'>,
+): boolean {
+  const kind = route.settlement
+  switch (kind) {
+    case 'query_differential':
+    case 'compute_expr':
+    case 'timing_dose':
+    case 'browser_exec':
+    case 'protocol_state':
+    case 'file_boundary':
+    case 'header_contract':
+      return true
+    case 'tenancy':
+    case 'intra_tenant_rbac':
+    case 'auth_state_machine':
+    case 'missing_authentication':
+    case 'signed_url_upload_policy':
+      return false
+    case 'terminal':
+      return isOobLabel(route.kernelVulnClass)
+    default:
+      return assertNever(kind, 'ProveSettlementKind')
+  }
 }

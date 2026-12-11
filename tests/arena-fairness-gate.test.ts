@@ -67,13 +67,21 @@ const probes = (...seq: boolean[]) => {
 }
 
 describe('ARENA-FAIRNESS-GATE: stop-reason attestation', () => {
-  it('reads the engine-level stop from runtime counters (worker stops ignored, budget wins)', () => {
-    assert.equal(stopReasonFromCounters({ 'exp.stop.usd_budget': 1, 'llm.calls': 4 }), 'usd_budget')
-    assert.equal(stopReasonFromCounters({ 'exp.worker.stop.aborted': 2 }), 'unreported')
-    assert.equal(stopReasonFromCounters({ 'exp.stop.run_end': 1 }), 'run_end')
+  it('reads the authoritative coding_swarm.stop.<reason> counter (subordinate stops ignored)', () => {
     assert.equal(
-      stopReasonFromCounters({ 'exp.stop.run_end': 1, 'llm.budget_exhausted': 1 }),
+      stopReasonFromCounters({ 'coding_swarm.stop.usd_budget': 1, 'llm.calls': 4 }),
+      'usd_budget',
+    )
+    assert.equal(stopReasonFromCounters({ 'coding_swarm.worker.stop.aborted': 2 }), 'unreported')
+    assert.equal(stopReasonFromCounters({ 'root.stop.deadline': 1 }), 'unreported')
+    assert.equal(stopReasonFromCounters({ 'coding_swarm.stop.run_end': 1 }), 'run_end')
+    assert.equal(
+      stopReasonFromCounters({ 'root.stop.run_end': 1, 'llm.budget_exhausted': 1 }),
       'budget_exhausted',
+    )
+    assert.equal(
+      stopReasonFromCounters({ 'coding_swarm.stop.run_end': 1, 'llm.budget_exhausted': 1 }),
+      'run_end',
     )
     assert.equal(isBudgetOrClockStop('turn_budget'), true)
     assert.equal(isBudgetOrClockStop('run_end'), false)

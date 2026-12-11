@@ -13,6 +13,12 @@
  *      It runs on a pool node (`post-job-placement.mts`: remote-exec + pull-back onto the branch), on the
  *      dispatcher host only when no remote is eligible; step 3 always runs here on the pulled head.
  *   3. `check-kernel-review.ts --base main` (range) AND `--fail-on-pending` (backlog) must both pass.
+ *   4. Train parity (BEFORE `KERNEL_REVIEW_PASS` and before the caller's pre-enqueue-check): this module's own
+ *      `train-parity` child CLI runs the merge train's `trainKernelReview()` (merge-train-kernel-review.mts)
+ *      on the exact train `special` list. A gap logs `KERNEL_REVIEW_COVERAGE_GAP job=<id> missing=<files>`,
+ *      runs ONE focused follow-up review naming those files, re-runs the gates + parity, then fails closed.
+ *   The kernel lane is every changed `scripts/kernel-manifest.json` entry ∪ `src/server/kernel/**` ∪ the
+ *   manifest itself; the reviewer prompt numbers every one of them (no truncation).
  *   Memoization (`scripts/lib/kernel-review-memo.mts`): a PASS records the kernel-diff fingerprint; a re-run
  *   whose fingerprint (current head vs CURRENT main merge-base) matches a memo record for the same branch
  *   re-runs both step-3 gates and, only when they pass, logs `KERNEL_REVIEW_MEMO_HIT` without re-spawning
@@ -21,9 +27,11 @@
  */
 
 import { spawnSync as nodeSpawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { lookupKernelReviewMemo, recordKernelReviewPass } from './kernel-review-memo.mts'
+import { trainKernelReview } from './merge-train-kernel-review.mts'
 import { runPostJobSession } from './post-job-placement.mts'
 import { join } from 'node:path'
 
@@ -31,7 +39,10 @@ export const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
 export const KERNEL_REVIEW_MODEL = 'claude-opus-5-5'
 export const KERNEL_REVIEW_BASE = 'main'
 export const KERNEL_REVIEW_FAILED = 'kernel-review-failed'
-const MAX_PROMPT_FILES = 40
+export const KERNEL_REVIEW_COVERAGE_GAP = 'KERNEL_REVIEW_COVERAGE_GAP'
+export const KERNEL_DIR_PREFIX = 'src/server/kernel/'
+const TRAIN_PARITY_CMD = 'train-parity'
+const SELF = fileURLToPath(import.meta.url)
 const OUT_TAIL_LINES = 12
 
 /** Kernel file set from a manifest JSON text; throws (fail closed) when missing/corrupt/empty. */
@@ -50,6 +61,18 @@ export function loadKernelManifest(root, readFile = p => readFileSync(p, 'utf8')
 /** Sorted changed paths that are confirmation-kernel files. */
 export function kernelFilesTouched(changed, kernel) {
   return [...new Set(changed.map(p => p.trim()).filter(p => p && kernel.has(p)))].sort()
+}
+
+/**
+ * The merge train's `special` predicate (merge-train-queue.mjs `isKernelPath`): kernel-lane paths the R3-05
+ * checker may not list itself. Must stay identical to the train's rule.
+ */
+export const isTrainSpecialPath = p => p === KERNEL_MANIFEST_REL || p.startsWith(KERNEL_DIR_PREFIX)
+
+/** Sorted kernel-lane paths: manifest-listed files ∪ `src/server/kernel/**` ∪ the manifest itself. */
+export function kernelLaneFilesTouched(changed, kernel) {
+  const lane = p => kernel.has(p) || isTrainSpecialPath(p)
+  return [...new Set(changed.map(p => p.trim()).filter(p => p && lane(p)))].sort()
 }
 
 /** Paths changed on `branch` since its merge-base with `base` (null when git fails). */
@@ -74,10 +97,10 @@ export function buildKernelReviewPrompt({
   branch,
   kernelFiles,
   base = KERNEL_REVIEW_BASE,
+  coverageGap = null,
 }) {
   if (!kernelFiles?.length) throw new Error('buildKernelReviewPrompt: no kernel files touched')
-  const shown = kernelFiles.slice(0, MAX_PROMPT_FILES)
-  const more = kernelFiles.length - shown.length
+  const n = kernelFiles.length
   return [
     `# Independent R3-05 kernel review: \`${branch}\` (stream ${stream})`,
     '',
@@ -87,14 +110,17 @@ export function buildKernelReviewPrompt({
     '',
     '## Scope',
     `- Raw diff: \`git diff ${base}...HEAD\` (read it in full; you are on \`${branch}\`).`,
-    `- Confirmation-kernel files touched (${kernelFiles.length}, per \`${KERNEL_MANIFEST_REL}\`):`,
-    ...shown.map(f => `  - \`${f}\``),
-    ...(more > 0 ? [`  - …and ${more} more (see the diff)`] : []),
+    `- Kernel-lane files touched (${n}: \`${KERNEL_MANIFEST_REL}\` entries ∪ \`${KERNEL_DIR_PREFIX}**\`).`,
+    `  You MUST audit EVERY one of these ${n} files; none may be skipped:`,
+    ...kernelFiles.map((f, i) => `  ${i + 1}. \`${f}\``),
     '- Binding oracle spec: `src/server/oracle-spec.ts` plus the oracle/invariant module(s) above.',
     '',
+    ...coverageGapSection(coverageGap),
     '## Required',
-    '1. Audit every behavioral kernel change against the oracle spec: weakened predicates, new accept',
-    '   paths, dropped controls/readbacks, widened matching, or any clean-twin false-positive bypass.',
+    `1. Audit ALL ${n} numbered files above against the oracle spec, implementation AND interface/type-only`,
+    '   seam edits (AGENTS.md systemic fix #8, `.agents/rules/seam-port-adts.md`: no optional port members or',
+    '   silent fallbacks): weakened predicates, new accept paths, dropped controls/readbacks, widened',
+    '   matching, or any clean-twin false-positive bypass.',
     '2. Author >= 1 rejecting bypass-variant case `tests/parity/corpus/<case-id>.json` with',
     '   `"side": "fp"` and `"expected": { "confirmed": false }` that pins the strongest FP bypass you found',
     '   (or the closest near-miss the new code must keep rejecting). Describe probes by class only.',
@@ -104,11 +130,25 @@ export function buildKernelReviewPrompt({
     `5. Commit on \`${branch}\` (never push / merge / touch main) with BOTH trailers:`,
     `   \`Reviewed-by: ${KERNEL_REVIEW_MODEL} <case-id>\``,
     `   \`Author-model: ${KERNEL_REVIEW_MODEL}\``,
+    `   The review commit + trailers must cover ALL ${n} listed files: the merge train re-runs the R3-05`,
+    '   checker on exactly this kernel-lane list and bounces any path left outside the review.',
     '',
     'If the diff is unsafe and cannot be fixed minimally, exit non-zero WITHOUT the Reviewed-by trailer:',
     'the dispatcher then fails the job closed and never merges it.',
     '',
   ].join('\n')
+}
+
+function coverageGapSection(gap) {
+  if (!gap) return []
+  return [
+    '## Coverage gap (focused follow-up pass)',
+    'The merge-train parity check (`trainKernelReview`, the exact function the merge train runs) found',
+    `kernel-lane paths outside the R3-05 review: ${gap.note}`,
+    'Review these files specifically and make the review commit cover them:',
+    ...gap.missing.map((f, i) => `  ${i + 1}. \`${f}\``),
+    '',
+  ]
 }
 
 /** dispatch-worker argv for the reviewer: pinned Opus, implement mode (it commits the pin), no fallback. */
@@ -211,6 +251,83 @@ function branchHeadSha(repoRoot, branch, spawnSync) {
   return r.status === 0 && sha ? sha : null
 }
 
+/** argv (after `node`) of this module's `train-parity` child: the merge train's verdict on `special`. */
+export function buildTrainParityArgv({ worktree, special, base = KERNEL_REVIEW_BASE }) {
+  return [
+    SELF,
+    TRAIN_PARITY_CMD,
+    '--root',
+    worktree,
+    '--base',
+    base,
+    '--special',
+    special.join(','),
+  ]
+}
+
+/** `{ note }` from the child's JSON verdict line, else null (the caller then reports the raw tail). */
+function parityVerdictNote(stdout) {
+  const line =
+    String(stdout ?? '')
+      .trim()
+      .split('\n')
+      .pop() ?? ''
+  if (!line.startsWith('{')) return null
+  const note = JSON.parse(line)?.note
+  return typeof note === 'string' && note ? note : null
+}
+
+/**
+ * Merge-train parity for the reviewed head: null when `trainKernelReview()` passes on the exact train `special`
+ * list, else `{ missing, note }` (`missing` = lane paths the verdict names; every lane path when it names none).
+ */
+function trainParityGap(job, kernelFiles, { spawnSync, opts }) {
+  const special = kernelFiles.filter(isTrainSpecialPath)
+  const argv = buildTrainParityArgv({ worktree: job.localWorktree, special })
+  const r = spawnSync(process.execPath, argv, opts)
+  if (r.status === 0) return null
+  let note
+  try {
+    note = parityVerdictNote(r.stdout)
+  } catch (err) {
+    note = `unparseable verdict (${err?.message ?? err})`
+  }
+  note ??= `${TRAIN_PARITY_CMD} exit=${r.status ?? 'signal'}: ${tail(r)}`
+  const named = kernelFiles.filter(f => note.includes(f))
+  return { missing: named.length ? named : kernelFiles, note }
+}
+
+/**
+ * One reviewer session + both post-review gates; returns the failure detail, or null when all pass.
+ * `headMoved()` (the chain's reviewer-commit attestation) runs between the session and the gates.
+ */
+function runReviewPass(job, prompt, { repoRoot, env, say, spawnSync, opts }, headMoved) {
+  const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-kernel-review-'))
+  try {
+    const promptFile = join(tmp, 'review.md')
+    writeFileSync(promptFile, prompt, { mode: 0o600 })
+    // Placed like a coding worker (POST-JOB-PLACEMENT): a remote reviewer's commits are pulled back onto the
+    // branch before the gates below run on the pulled head; local only when no remote is eligible.
+    const session = {
+      prompt,
+      argv: buildReviewerArgv,
+      runLocal: () =>
+        spawnSync(
+          process.execPath,
+          buildReviewerArgv({ worktree: job.localWorktree, promptFile }),
+          opts,
+        ),
+    }
+    const rev = runPostJobSession(job, session, { repoRoot, env: opts.env, say, spawnSync })
+    if (rev.status !== 0) return `reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`
+    const moved = headMoved()
+    if (moved) return `branch moved during the review: ${moved}`
+    return kernelGatesFailure(job, { spawnSync, opts })
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
 /**
  * Reviewer-session attestation: null when `to` is `from` or descends from it through commits that ALL carry the
  * reviewer's `Author-model: <KERNEL_REVIEW_MODEL>` trailer (the brief's commit protocol); otherwise the reason the
@@ -259,7 +376,7 @@ export function runKernelReviewChain(job, deps) {
   }
   const changed = branchChangedFiles(repoRoot, job.branch, { spawnSync })
   if (!changed) return fail(`cannot diff ${KERNEL_REVIEW_BASE}...${job.branch}`)
-  const kernelFiles = kernelFilesTouched(changed, kernel)
+  const kernelFiles = kernelLaneFilesTouched(changed, kernel)
   if (kernelFiles.length === 0) {
     say(
       `[kovo-dispatch] KERNEL_REVIEW_SKIP job=${job.stream} (no confirmation-kernel files touched)`,
@@ -269,6 +386,7 @@ export function runKernelReviewChain(job, deps) {
   if (!ensureWorktree(job, { repoRoot, env, spawnSync, exists }))
     return fail('worktree re-attach failed')
   const opts = { cwd: repoRoot, env: ensureKovoTmpEnv(env), encoding: 'utf8', maxBuffer: 64 << 20 }
+  // Format-equivalent lane: the checker's own fail-closed predicate (the one the train counts as covered).
   if (allKernelFilesFormatEquivalent(job, kernelFiles, { spawnSync, opts })) {
     say(
       `[kovo-dispatch] KERNEL_REVIEW_SKIP job=${job.stream} (${kernelFiles.length} kernel file(s) format-equivalent to pinned oxfmt)`,
@@ -276,45 +394,86 @@ export function runKernelReviewChain(job, deps) {
     return { ok: true, skipped: true, kernelFiles }
   }
   const memoCtx = { repoRoot, branch: job.branch, base: KERNEL_REVIEW_BASE, env, spawnSync, kernel }
-  if (kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts })) return { ok: true, kernelFiles }
-  const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-kernel-review-'))
-  try {
-    const promptFile = join(tmp, 'review.md')
-    const prompt = buildKernelReviewPrompt({ stream: job.stream, branch: job.branch, kernelFiles })
-    writeFileSync(promptFile, prompt, { mode: 0o600 })
-    say(
-      `[kovo-dispatch] KERNEL_REVIEW_START job=${job.stream} files=${kernelFiles.length} model=${KERNEL_REVIEW_MODEL}`,
-    )
-    // Placed like a coding worker (POST-JOB-PLACEMENT): a remote reviewer's commits are pulled back onto the
-    // branch before the gates below run on the pulled head; local only when no remote is eligible.
-    const session = {
-      prompt,
-      argv: buildReviewerArgv,
-      runLocal: () =>
-        spawnSync(
-          process.execPath,
-          buildReviewerArgv({ worktree: job.localWorktree, promptFile }),
-          opts,
-        ),
-    }
-    const from =
-      job.autoMerge && job.kernelLane ? branchHeadSha(repoRoot, job.branch, spawnSync) : null
-    const rev = runPostJobSession(job, session, { repoRoot, env: opts.env, say, spawnSync })
-    if (rev.status !== 0) return fail(`reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`)
-    const head = from ? branchHeadSha(repoRoot, job.branch, spawnSync) : null
-    const moved = from && head ? reviewerHeadMoveProblem(repoRoot, from, head, spawnSync) : null
-    if (moved) return fail(`branch moved during the review: ${moved}`)
-    const gateFailure = kernelGatesFailure(job, { spawnSync, opts })
-    if (gateFailure) return fail(gateFailure)
-    say(`[kovo-dispatch] KERNEL_REVIEW_PASS job=${job.stream} files=${kernelFiles.length}`)
-    const memo = recordKernelReviewPass(memoCtx)
-    say(
-      memo.kind === 'recorded'
-        ? `[kovo-dispatch] KERNEL_REVIEW_MEMO_RECORDED job=${job.stream} fingerprint=${memo.record.fingerprint}`
-        : `[kovo-dispatch] KERNEL_REVIEW_MEMO_SKIPPED job=${job.stream} (${memo.reason})`,
-    )
-    return { ok: true, kernelFiles, head }
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
+  const passDeps = { repoRoot, env, say, spawnSync, opts }
+  // Overlap binding (auto-merge kernel lane): every reviewer pass may only advance the head by its own commits.
+  const from =
+    job.autoMerge && job.kernelLane ? branchHeadSha(repoRoot, job.branch, spawnSync) : null
+  let head = null
+  const headMoved = () => {
+    head = from ? branchHeadSha(repoRoot, job.branch, spawnSync) : null
+    return from && head ? reviewerHeadMoveProblem(repoRoot, from, head, spawnSync) : null
   }
+  const review = (coverageGap = null) => {
+    const { stream, branch } = job
+    const prompt = buildKernelReviewPrompt({ stream, branch, kernelFiles, coverageGap })
+    const pass = coverageGap ? 'coverage-follow-up' : 'full'
+    say(
+      `[kovo-dispatch] KERNEL_REVIEW_START job=${stream} files=${kernelFiles.length} model=${KERNEL_REVIEW_MODEL} pass=${pass}`,
+    )
+    return runReviewPass(job, prompt, passDeps, headMoved)
+  }
+  const memoHit = kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts })
+  if (!memoHit) {
+    const failure = review()
+    if (failure) return fail(failure)
+  }
+  // Train parity BEFORE KERNEL_REVIEW_PASS (and so before the caller's pre-enqueue-check).
+  const gap = trainParityGap(job, kernelFiles, { spawnSync, opts })
+  if (gap) {
+    const missing = gap.missing.join(',')
+    say(`[kovo-dispatch] ${KERNEL_REVIEW_COVERAGE_GAP} job=${job.stream} missing=${missing}`)
+    const failure = review(gap)
+    if (failure) return fail(`${KERNEL_REVIEW_COVERAGE_GAP} follow-up review: ${failure}`)
+    const still = trainParityGap(job, kernelFiles, { spawnSync, opts })
+    if (still)
+      return fail(
+        `${KERNEL_REVIEW_COVERAGE_GAP} missing=${still.missing.join(',')} after the follow-up review: ${still.note}`,
+      )
+  } else if (memoHit) return { ok: true, kernelFiles }
+  say(`[kovo-dispatch] KERNEL_REVIEW_PASS job=${job.stream} files=${kernelFiles.length}`)
+  const memo = recordKernelReviewPass(memoCtx)
+  say(
+    memo.kind === 'recorded'
+      ? `[kovo-dispatch] KERNEL_REVIEW_MEMO_RECORDED job=${job.stream} fingerprint=${memo.record.fingerprint}`
+      : `[kovo-dispatch] KERNEL_REVIEW_MEMO_SKIPPED job=${job.stream} (${memo.reason})`,
+  )
+  return { ok: true, kernelFiles, head }
+}
+
+/**
+ * `train-parity` child CLI: `node scripts/lib/kovo-dispatch-kernel-review.mjs train-parity --root <worktree>
+ * --base <ref> --special <path>[,<path>...] [--script <check-kernel-review>]`. Prints the merge train's
+ * `trainKernelReview()` verdict as one JSON line; exit 0 = covered, 1 = gap / violation, 2 = usage.
+ */
+export function trainParityMain(
+  argv,
+  io = { out: s => process.stdout.write(s), err: s => process.stderr.write(s) },
+) {
+  const flag = name => {
+    const i = argv.indexOf(name)
+    return i >= 0 ? argv[i + 1] : undefined
+  }
+  const [worktree, baseRef, special, script] = ['--root', '--base', '--special', '--script'].map(
+    flag,
+  )
+  if (argv[0] !== TRAIN_PARITY_CMD || !worktree || !baseRef || special === undefined) {
+    io.err(
+      `usage: ${TRAIN_PARITY_CMD} --root <worktree> --base <ref> --special <p,...> [--script <f>]\n`,
+    )
+    return 2
+  }
+  const list = special.split(',').filter(Boolean)
+  const verdict = trainKernelReview({
+    worktree,
+    baseRef,
+    special: list,
+    ...(script ? { script } : {}),
+  })
+  io.out(`${JSON.stringify({ ok: verdict.ok, note: verdict.note, special: list })}\n`)
+  return verdict.ok ? 0 : 1
+}
+
+const invokedPath = process.argv[1]
+if (invokedPath && existsSync(invokedPath) && realpathSync(invokedPath) === realpathSync(SELF)) {
+  process.exitCode = trainParityMain(process.argv.slice(2))
 }

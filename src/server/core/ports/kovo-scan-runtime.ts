@@ -232,6 +232,33 @@ export interface RuntimeSharedPlaneBinding {
   readonly containerDir: string
 }
 
+/** One body to archive: what it is, where it came from (url + persona NAME) and whether the response was clipped. */
+export interface PageBundleSaveInput {
+  readonly kind: 'html' | 'js'
+  readonly body: string
+  readonly url: string
+  readonly persona: string
+  /** The fetched response body was already clipped upstream (before the archive's own ceiling). */
+  readonly upstreamTruncated: boolean
+}
+
+/** One archived body: its container-visible path, on-disk bytes, and whether it is clipped (transport or archive). */
+export interface PageBundleFile {
+  readonly path: string
+  readonly bytes: number
+  readonly bodyTruncated: boolean
+}
+
+/**
+ * Run-shared, content-addressed bundle archive (`<shared>/bundles/<sha12>.{html,js}`, cited under
+ * `/kovo-shared/bundles/`): persists one exact-scrubbed body and appends its `{url, persona, path, bytes,
+ * bodyTruncated}` line to `bundles/index.jsonl`. One instance per explore round feeds both `kovo.fetchPageBundles`
+ * and every script chunk a `kovo.browser` visit loads, so identical bodies share one file.
+ */
+export interface PageBundleArchive {
+  save(input: PageBundleSaveInput): PageBundleFile
+}
+
 export interface ExploreScriptExchange {
   readonly exchangeId: string
   readonly persona: string
@@ -416,6 +443,8 @@ export interface RuntimeBrowserScratch {
   readonly containerDir: string
   /** Run-shared plane every captured frame's request template is appended to (`<shared>/wire-index.jsonl`). */
   readonly shared: RuntimeSharedPlaneBinding
+  /** The round's run-shared bundle archive: every in-scope script chunk the visit loads is persisted into it. */
+  readonly bundles: PageBundleArchive
   readonly onCounter?: ((name: string, delta?: number) => void) | undefined
 }
 
@@ -468,6 +497,17 @@ export interface RuntimeBrowserStepOutcome {
   readonly path?: string
 }
 
+/** Host C-8 attestor snapshot of one armed visit (`BrowserExecutionAttestation` minus the nonce + sink tags). */
+export interface RuntimeBrowserAttestation {
+  readonly verified: boolean
+  readonly callbackCount: number
+  readonly rejectedAttempts: number
+  /** Origin of the frame that presented the nonce; `null` when none did. */
+  readonly frameOrigin: string | null
+  /** Host clock of the first verified callback; `null` when none arrived. */
+  readonly attestedAtMs: number | null
+}
+
 /** Rendered (post-JS) page state from a real broker-proxied browser visit; zero credential material. */
 export interface RuntimeBrowserVisitResult {
   readonly status: number | null
@@ -485,6 +525,11 @@ export interface RuntimeBrowserVisitResult {
   readonly steps: readonly RuntimeBrowserStepOutcome[]
   /** True ONLY when the host attestation binding received the visit's exact host-minted nonce. */
   readonly c8Attested: boolean
+  /**
+   * Host attestor counters of an attestation-armed visit (relayed verbatim from the binding, never synthesised from
+   * `c8Attested`); `null` when the visit armed no attestation.
+   */
+  readonly c8Attestation: RuntimeBrowserAttestation | null
   /**
    * Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound, plus the
    * run-shared append-only wire index (`/kovo-shared/wire-index.jsonl`) every frame's request template joined.
@@ -511,6 +556,22 @@ export interface RuntimeRepoSearchResult {
   readonly truncated: boolean
 }
 
+/**
+ * One coding-swarm source lead (a worker's `kovo-board lead` post or a child's final text reply) handed to the host's
+ * durable run board at emission time, so it outlives the in-memory `SwarmBoard` / worker pool teardown.
+ */
+export interface RuntimeSourceLead {
+  readonly workerId: string
+  /** The emitting session's role mode (`audit` / `verify` child, or `root`). */
+  readonly mode: string
+  /** The emitting worker's leased area. */
+  readonly area: string
+  /** The `kovo-board lead` hand-off area; `null` for a final reply. */
+  readonly targetArea: string | null
+  readonly text: string
+  readonly source: 'board_lead' | 'final_reply'
+}
+
 export interface KovoScanRuntime {
   /** Host-owned earned-completion ledger (C39); every host tracks coverage obligations. */
   readonly coverage: RuntimeCoveragePort
@@ -530,6 +591,8 @@ export interface KovoScanRuntime {
     runProofScript(input: ProofScriptInput): Promise<ProofScriptOutcome>
     /** One zero-custody explore round (`kovo.round === 0`): never settles, never mints verifiable custody. */
     runExploreScript(input: ExploreScriptInput): Promise<ExploreScriptOutcome>
+    /** Persist one worker source lead to the run's durable board (never a confirmation; never alters a verdict). */
+    postSourceLead(lead: RuntimeSourceLead): void
   }
   readonly vault: {
     listTemplates(limit?: number): readonly RuntimeWireTemplate[]

@@ -105,7 +105,7 @@ describe('SwarmBoard scoped delivery of leads and system alerts (L07 F1)', () =>
     const w2 = b.readScopedDeltaFor('w2', 0).events.map(renderSwarmBoardEvent)
     assert.deepEqual(
       w2,
-      ['#3 note (w1) lead -> billing: check refunds'],
+      ['#3 lead (w1) -> billing: check refunds'],
       'a lead outside w2s lease still reaches it',
     )
     const w1 = b.readScopedDeltaFor('w1', 0).events.map(renderSwarmBoardEvent)

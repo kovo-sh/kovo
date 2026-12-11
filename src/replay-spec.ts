@@ -20,16 +20,13 @@ const safeHeaders = z.record(z.string().min(1).max(64), z.string().max(1024)).re
 /**
  * Exact synthetic invalid-Bearer sentinel predicate (CA-W2 D4). This mirrors
  * `isSyntheticSentinelAuthorizationHeader` in `server/core/auth/replay-sentinel-header.ts`: this module is in the
- * `shared` layer and cannot import `core`. `tests/v9-ca-w2-corrob-retest.test.ts` drift-guards the two copies. This
- * fixed low-entropy, non-credential value is the ONLY literal Authorization a spec may carry, and only on an anonymous
- * probe step (it is the variant arm of a header-presence-only auth-guard differential; the broker admits it only when
+ * `shared` layer and cannot import `core`. This fixed low-entropy, non-credential value is the ONLY literal
+ * Authorization a spec may carry, and only on an anonymous probe step (it is the variant arm of a header-presence-only auth-guard differential; the broker admits it only when
  * no persona handle is attached).
  */
 const syntheticSentinelAuthorizationValue = /^Bearer[ \t]+kovo-invalid-probe$/i
-/** Canonical sentinel value written into a persisted anonymous probe step. */
-export const REPLAY_SPEC_SYNTHETIC_SENTINEL_AUTHORIZATION = 'Bearer kovo-invalid-probe'
 
-export function isReplaySpecSentinelAuthorization(name: string, value: unknown): boolean {
+function isReplaySpecSentinelAuthorization(name: string, value: unknown): boolean {
   return /^authorization$/i.test(name) && typeof value === 'string' && syntheticSentinelAuthorizationValue.test(value)
 }
 
@@ -231,36 +228,6 @@ export const replayStepSchema = z.object({
   step => step.role === 'probe' || !carriesReplaySpecSentinel(step.request.headers),
   'The synthetic invalid-Bearer sentinel is only allowed on a probe step.',
 )
-
-/**
- * Restore the exact synthetic sentinel on anonymous probe steps whose host-recorded request carried it (D4).
- * Declarative emitters strip every credential header, so without this a retest would replay the anonymous probe
- * as the bare control request. `sentHeadersByStepId` maps a step id to the headers the host recorded for that hop.
- * A step gets the sentinel only when it is a `probe`, is anonymous (no persona/session/authMutation), and its
- * recorded credential headers are EXACTLY the sentinel. Real tokens are never copied: the canonical value is written.
- */
-export function preserveAnonSentinelOnProbeSteps<T extends { steps: ReadonlyArray<ReplayStepLike> }>(
-  spec: T,
-  sentHeadersByStepId: ReadonlyMap<string, Readonly<Record<string, string>>>,
-): T {
-  let changed = false
-  const steps = spec.steps.map(step => {
-    const sent = sentHeadersByStepId.get(step.id)
-    if (!sent || step.role !== 'probe' || !isAnonPersonaLabel(step.request.persona) || step.request.session || step.request.authMutation) return step
-    const creds = Object.entries(sent).filter(([name]) => forbiddenHeaderNames.test(name))
-    if (creds.length === 0 || !creds.every(([name, value]) => isReplaySpecSentinelAuthorization(name, value))) return step
-    const kept = Object.fromEntries(Object.entries(step.request.headers ?? {}).filter(([name]) => !forbiddenHeaderNames.test(name)))
-    changed = true
-    return { ...step, request: { ...step.request, headers: { ...kept, authorization: REPLAY_SPEC_SYNTHETIC_SENTINEL_AUTHORIZATION } } }
-  })
-  return changed ? { ...spec, steps } : spec
-}
-
-interface ReplayStepLike {
-  readonly id: string
-  readonly role: string
-  readonly request: { readonly persona?: string; readonly session?: string; readonly authMutation?: unknown; readonly headers?: Readonly<Record<string, string>> }
-}
 
 /**
  * Persisted floor-recipe envelope (Cut 3 retest receipts).
@@ -926,8 +893,6 @@ export const declarativeReplaySpecSchema = z.discriminatedUnion('kind', [
   sqlTimeDiffReplaySpecSchema,
 ])
 
-export const replaySpecSchema = declarativeReplaySpecSchema
-
 export type ReplayStep = z.output<typeof replayStepSchema>
 export type BrowserChainStep = z.output<typeof browserChainStepSchema>
 export type BrowserChainReplaySpec = z.output<typeof browserChainReplaySpecSchema>
@@ -995,85 +960,31 @@ export function replaySpecOrigins(spec: DeclarativeReplaySpec): string[] {
   return [...origins]
 }
 
-export type VerifiedReplaySpecCurrency = 'floor_recipe' | 'agent_script' | 'typed_runner' | 'kernel_oracle' | 'legacy'
-export type VerifiedReplaySpecTier = 'runtime' | 'static' | 'unverified'
-
-export interface VerifiedReplaySpecSummary {
-  currency: VerifiedReplaySpecCurrency
-  verificationTier: VerifiedReplaySpecTier
-  specKind: string | null
-  recipeId?: (typeof floorRecipeIds)[number]
-  proofKind?: string
-  proofRuntime?: string
-  scriptSha256?: string
-}
-
 /**
- * Canonical allowlist mapping declarative spec kinds to the floor recipes permitted to confirm them.
- * Mirrors the kernel's `KERNEL_ALLOWED_RECIPES_BY_SPEC_KIND` (`kernel/support/conversion-guards.ts`):
- * the retired `race_burst` floor recipe (PR-K1) is NOT an active runtime-verified recipe, so old
- * persisted `race_burst` envelopes summarize as `legacy`. The `race_burst` spec kind stays valid and
- * is confirmed by `conserved_balance`.
+ * Portable-export projection of a persisted replay spec. No declarative kind, floor recipe, typed runner, or
+ * agent-script envelope executes on retest any more (`server/verify/replay/replay-verifier.ts`), so the ONLY
+ * runtime-verified currency is a kernel-oracle corroboration whose `receiptSha256` equals the row's host-bound
+ * `proofScriptSha256`. Every other row (including schema-valid recipe or agentScript envelopes of any verdict) is
+ * `legacy` / `unverified`.
  */
-export const ALLOWED_RECIPES_BY_SPEC_KIND: Readonly<Record<string, ReadonlySet<string>>> = {
-  browser_chain: new Set(['browser_sink']),
-  sql_boolean_diff: new Set(['boolean_or_timing']),
-  sql_time_diff: new Set(['boolean_or_timing']),
-  race_burst: new Set(['conserved_balance']),
-  http_chain: new Set([
-    'access_boundary', 'persisted_mutation', 'boolean_or_timing', 'oob_callback',
-    'disclosure', 'redirect', 'injection_fingerprint', 'conserved_balance',
-  ]),
-}
+export type VerifiedReplaySpecSummary =
+  | {
+      currency: 'kernel_oracle'
+      verificationTier: 'runtime'
+      specKind: string | null
+      proofKind: string
+      scriptSha256: string
+    }
+  | { currency: 'legacy'; verificationTier: 'unverified'; specKind: string | null; proofKind?: string }
 
-export function isRecipeAllowedForSpecKind(specKind: string, recipeId: string): boolean {
-  const allowed = ALLOWED_RECIPES_BY_SPEC_KIND[specKind]
-  return Boolean(allowed && allowed.has(recipeId))
-}
-
-const ZERO_JQ_TYPED_RUNNER_KINDS: ReadonlySet<string> = new Set([
-  'static_ast_proof',
-  'rce_proof',
-  'cache_differential',
-  'auth_protocol_proof',
-])
-
-/**
- * Project any persisted replay spec (floor recipe, agent script, or zero-jq typed runner) onto
- * the unified `Verified Replay Spec` currency shared across floor and agentic exports.
- *
- * Fail-closed: only schema-valid specs (or parsed `agentScript` envelopes) with allowlisted
- * recipe pairings are promoted out of `legacy`.
- */
 export function summarizeVerifiedReplaySpec(
   spec: unknown,
-  meta?: { proofKind?: string | null; proofRuntime?: string | null; proofScriptSha256?: string | null },
+  meta?: { proofKind?: string | null; proofScriptSha256?: string | null },
 ): VerifiedReplaySpecSummary {
-  const rec = spec && typeof spec === 'object' && !Array.isArray(spec) ? spec as Record<string, unknown> : null
+  const rec = spec && typeof spec === 'object' && !Array.isArray(spec) ? (spec as Record<string, unknown>) : null
   const rawSpecKind = typeof rec?.kind === 'string' && rec.kind.trim() ? rec.kind.trim() : null
   const parsedSpec = declarativeReplaySpecSchema.safeParse(spec)
   const specKind = parsedSpec.success ? parsedSpec.data.kind : rawSpecKind
-  const parsedRecipe = rec?.recipe ? floorRecipeEnvelopeSchema.safeParse(rec.recipe) : null
-  if (parsedSpec.success && parsedRecipe?.success && isRecipeAllowedForSpecKind(parsedSpec.data.kind, parsedRecipe.data.recipeId)) {
-    return {
-      currency: 'floor_recipe',
-      verificationTier: 'runtime',
-      specKind: parsedSpec.data.kind,
-      recipeId: parsedRecipe.data.recipeId,
-      proofKind: meta?.proofKind ?? 'floor_recipe',
-    }
-  }
-  const parsedScript = rec?.agentScript ? agentScriptProofEnvelopeSchema.safeParse(rec.agentScript) : null
-  if (parsedScript?.success) {
-    return {
-      currency: 'agent_script',
-      verificationTier: 'runtime',
-      specKind,
-      proofKind: 'agent_script',
-      proofRuntime: parsedScript.data.runtime,
-      scriptSha256: parsedScript.data.scriptSha256,
-    }
-  }
   const corroboration = parsedSpec.success ? parsedSpec.data.kernelCorroboration : undefined
   const boundSha = typeof meta?.proofScriptSha256 === 'string' ? meta.proofScriptSha256.trim().toLowerCase() : ''
   if (corroboration && boundSha && corroboration.receiptSha256 === boundSha) {
@@ -1083,14 +994,6 @@ export function summarizeVerifiedReplaySpec(
       specKind,
       proofKind: corroboration.kind,
       scriptSha256: corroboration.receiptSha256,
-    }
-  }
-  if (parsedSpec.success && ZERO_JQ_TYPED_RUNNER_KINDS.has(parsedSpec.data.kind)) {
-    return {
-      currency: 'typed_runner',
-      verificationTier: parsedSpec.data.kind === 'static_ast_proof' ? 'static' : 'runtime',
-      specKind: parsedSpec.data.kind,
-      ...(meta?.proofKind ? { proofKind: meta.proofKind } : {}),
     }
   }
   return {

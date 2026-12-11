@@ -31,6 +31,7 @@ import {
   CANONICAL_PROVE_ORACLES,
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 
 type Variant = 'vuln' | 'clean'
 type Handler = (
@@ -44,6 +45,12 @@ const MACHINE_CODE = /^[a-z0-9_.:-]+$/
 const JSON_HEADERS = { 'content-type': 'application/json' }
 const oobHits: string[] = []
 let oobOrigin = ''
+/**
+ * Test-only 3s OOB drain window: the blind-webhook / clean OOB twins wait the drain out, and loopback callbacks land in
+ * milliseconds (production keeps the 15s `PROVE_OOB_DRAIN_MS`; `tests/seam-oob-custody-and-arena-listener.test.ts`
+ * stays the full-window control).
+ */
+const oobDrainWindow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(3_000)
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, JSON_HEADERS)
@@ -164,7 +171,13 @@ const ROUTES: Readonly<Record<string, Handler>> = {
 }
 
 let origin = ''
-let rt: Awaited<ReturnType<typeof createSeamScanRuntime>>
+type Runtime = Awaited<ReturnType<typeof createSeamScanRuntime>>
+let rt: Runtime
+/**
+ * A second seam runtime for the overlapped clean OOB twin: a proof round holds its run broker's per-origin
+ * `EXCLUSIVE_PROVE` lease for the whole drain, so a silent twin sharing `rt` would serialize every later cell behind it.
+ */
+let drainRt: Runtime
 const closers: Array<() => Promise<void>> = []
 
 async function listen(
@@ -196,7 +209,7 @@ before(async () => {
       return sendJson(res, 404, { error: 'nf' })
     await handler(variant, req, url, res)
   })
-  rt = await createSeamScanRuntime({
+  const runtimeOpts = {
     target: origin,
     personas: {
       member: {
@@ -205,11 +218,16 @@ before(async () => {
         headers: { authorization: `Bearer ${jwt('HS256')}` },
       },
     },
-  })
+  }
+  ;[rt, drainRt] = await Promise.all([
+    createSeamScanRuntime(runtimeOpts),
+    createSeamScanRuntime(runtimeOpts),
+  ])
 })
 
 after(async () => {
-  await rt?.dispose()
+  oobDrainWindow[Symbol.dispose]()
+  await Promise.all([rt?.dispose(), drainRt?.dispose()])
   for (const close of closers.reverse()) await close()
   rmSync(WEB_ROOT, { recursive: true, force: true })
 })
@@ -220,6 +238,11 @@ interface CellBase {
   readonly mode?: string
   readonly script: string
   readonly args?: Readonly<Record<string, unknown>>
+  /**
+   * The clean twin only waits out the OOB drain window: it starts on `drainRt` once the cell's collector-touching
+   * target truth / vuln steps finish and overlaps the later (collector-silent) cells; its assertions run at suite end.
+   */
+  readonly overlapCleanDrain?: true
 }
 type MatrixCell =
   | (CellBase & {
@@ -236,8 +259,12 @@ type MatrixCell =
       readonly targetTruth: () => Promise<void>
     })
 
-function run(cell: MatrixCell, variant: Variant): Promise<ProofScriptOutcome> {
-  return rt.kernel.runProofScript({
+function run(
+  cell: MatrixCell,
+  variant: Variant,
+  runtime: Runtime = rt,
+): Promise<ProofScriptOutcome> {
+  return runtime.kernel.runProofScript({
     oracle: cell.oracle,
     ...(cell.mode !== undefined ? { mode: cell.mode } : {}),
     script: cell.script,
@@ -340,6 +367,7 @@ const CELLS: readonly MatrixCell[] = [
     // Gap: the seam's real `CanaryBroker` records the vulnerable twin's server-side callback, but this fetcher is
     // blind (it echoes only the upstream status, never the readback body), so the kernel refuses to confirm a bare
     // webhook hit; the echoing twin confirms in `tests/seam-oob-custody-and-arena-listener.test.ts`.
+    overlapCleanDrain: true,
     kind: 'pinned_gap',
     gapReason: 'oob_external_blind_webhook_only',
     cleanReasons: ['oob_no_hit'],
@@ -426,14 +454,58 @@ const DEDICATED_NON_AUTHZ_COVERAGE: Readonly<Record<string, string>> = {
 }
 const AUTHZ_SETTLEMENTS: ReadonlySet<string> = new Set(['tenancy', 'intra_tenant_rbac', 'terminal'])
 
+interface CleanTwinRun {
+  readonly out: ProofScriptOutcome
+  readonly hitsBefore: number
+  readonly hitsAfter: number
+}
+
+async function runCleanTwin(cell: MatrixCell, runtime: Runtime = rt): Promise<CleanTwinRun> {
+  const hitsBefore = oobHits.length
+  const out = await run(cell, 'clean', runtime)
+  return { out, hitsBefore, hitsAfter: oobHits.length }
+}
+
+function assertCleanTwin(cell: MatrixCell, { out, hitsBefore, hitsAfter }: CleanTwinRun): void {
+  assertRejected(out)
+  assert.ok(
+    cell.cleanReasons.includes(out.reasonCode ?? ''),
+    `clean reason ${String(out.reasonCode)}`,
+  )
+  assert.equal(hitsAfter, hitsBefore, 'clean twin never reaches the collector')
+}
+
+/** Overlapped clean twins, keyed by cell id; settled (never rejecting) so a late await cannot leak an unhandled error. */
+const overlappedCleanTwins = new Map<string, Promise<PromiseSettledResult<CleanTwinRun>>>()
+
+function overlappedCleanTwin(cell: MatrixCell): Promise<PromiseSettledResult<CleanTwinRun>> {
+  const pending =
+    overlappedCleanTwins.get(cell.id) ??
+    runCleanTwin(cell, drainRt).then(
+      (value): PromiseSettledResult<CleanTwinRun> => ({ status: 'fulfilled', value }),
+      (reason: unknown): PromiseSettledResult<CleanTwinRun> => ({ status: 'rejected', reason }),
+    )
+  overlappedCleanTwins.set(cell.id, pending)
+  return pending
+}
+
+function cleanTwinTitle(cell: MatrixCell): string {
+  return `${cell.id}: clean_twin_negative_control -> rejected`
+}
+
 describe('CodingProveHost non-AuthZ matrix: vulnerable confirms, clean twin rejects (0 FP)', () => {
   for (const cell of CELLS) {
     if (cell.kind === 'pinned_gap') {
       it(`${cell.id}: target truth (vulnerable exploitable, clean twin safe)`, cell.targetTruth)
       it(`${cell.id}: variant_vulnerable -> pinned host gap ${cell.gapReason}`, async () => {
-        const out = await run(cell, 'vuln')
-        assert.equal(out.confirmed, false, 'gap fixed: promote this cell to kind "wired"')
-        assert.equal(out.reasonCode, cell.gapReason, 'gap reason drifted: re-triage the cell')
+        try {
+          const out = await run(cell, 'vuln')
+          assert.equal(out.confirmed, false, 'gap fixed: promote this cell to kind "wired"')
+          assert.equal(out.reasonCode, cell.gapReason, 'gap reason drifted: re-triage the cell')
+        } finally {
+          // Target truth and the vuln twin were the cell's last collector-touching steps.
+          if (cell.overlapCleanDrain) void overlappedCleanTwin(cell)
+        }
       })
     } else {
       it(`${cell.id}: variant_vulnerable -> confirmed`, async () => {
@@ -441,15 +513,20 @@ describe('CodingProveHost non-AuthZ matrix: vulnerable confirms, clean twin reje
       })
     }
 
-    it(`${cell.id}: clean_twin_negative_control -> rejected`, async () => {
-      const hitsBefore = oobHits.length
-      const out = await run(cell, 'clean')
-      assertRejected(out)
-      assert.ok(
-        cell.cleanReasons.includes(out.reasonCode ?? ''),
-        `clean reason ${String(out.reasonCode)}`,
-      )
-      assert.equal(oobHits.length, hitsBefore, 'clean twin never reaches the collector')
+    if (!cell.overlapCleanDrain) {
+      it(cleanTwinTitle(cell), async () => {
+        assertCleanTwin(cell, await runCleanTwin(cell))
+      })
+    }
+  }
+
+  for (const cell of CELLS) {
+    if (!cell.overlapCleanDrain) continue
+    it(`${cleanTwinTitle(cell)} (drain overlapped)`, async () => {
+      // Started right after the vuln twin; a name-filtered run that skipped it starts the twin here instead.
+      const settled = await overlappedCleanTwin(cell)
+      if (settled.status === 'rejected') throw settled.reason
+      assertCleanTwin(cell, settled.value)
     })
   }
 

@@ -1,5 +1,5 @@
 /** Project repo-workspace API: mount listing, bounded disk/file measurement, unlink, orphan cleanup (split from `github-repo-sync.ts`). */
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -10,6 +10,7 @@ import {
   rmSync,
 } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
+import { promisify } from 'node:util'
 import {
   DEFAULT_MAX_PROJECT_FILES,
   DEFAULT_MAX_REPO_DEPTH,
@@ -31,6 +32,7 @@ import {
   withRepoOperationLock,
 } from './github-repo-sync-helpers.ts'
 import { listMountedRepos } from '../static-workspace-snapshot.ts'
+import { githubRepoSyncHost } from './github-repo-sync-host.ts'
 
 export { listMountedRepos }
 
@@ -288,94 +290,6 @@ export async function measureDirectoryUsage(
   return { bytes, fileCount, inodeCount, maxDepth: observedMaxDepth }
 }
 
-/**
- * Fail-closed synchronous directory byte counter reserved for legacy synchronous metadata
- * listing (`listProjectMountedRepos`). Enforces the exact same over-depth and file/inode caps.
- */
-function measureDirectoryBytesSyncFailClosed(
-  dirPath: string,
-  options: Omit<MeasureDirectoryOptions, 'concurrency' | 'signal'> = {},
-): number {
-  const { maxDepth, maxFiles, maxInodes, maxBytes, scope, targetLabel } = resolveMeasureOptions(
-    dirPath,
-    options,
-  )
-  let rootStat
-  try {
-    rootStat = lstatSync(dirPath)
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | undefined)?.code
-    if (code === 'ENOENT' || code === 'ENOTDIR') return 0
-    throw err
-  }
-  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-    return rootStat.isFile() ? rootStat.size : 0
-  }
-
-  let bytes = 0
-  let fileCount = 0
-  let inodeCount = 0
-  const stack: Array<{ path: string; depth: number }> = [{ path: dirPath, depth: 0 }]
-
-  while (stack.length > 0) {
-    const current = stack.pop()!
-    if (current.depth > maxDepth) {
-      throw new RepoDepthLimitExceededError(targetLabel, current.depth, maxDepth, current.path)
-    }
-    let entries
-    try {
-      entries = readdirSync(current.path, { withFileTypes: true })
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException | undefined)?.code
-      if (code === 'ENOENT') continue
-      throw err
-    }
-    for (const entry of entries) {
-      const fullPath = join(current.path, entry.name)
-      let st
-      try {
-        st = lstatSync(fullPath)
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException | undefined)?.code
-        if (code === 'ENOENT') continue
-        throw err
-      }
-      if (st.isSymbolicLink()) {
-        inodeCount += 1
-        if (inodeCount > maxInodes) {
-          throw new RepoFileLimitExceededError(scope, targetLabel, inodeCount, maxInodes)
-        }
-        continue
-      }
-      if (st.isFile()) {
-        fileCount += 1
-        inodeCount += 1
-        bytes += st.size
-        if (fileCount > maxFiles) {
-          throw new RepoFileLimitExceededError(scope, targetLabel, fileCount, maxFiles)
-        }
-        if (inodeCount > maxInodes) {
-          throw new RepoFileLimitExceededError(scope, targetLabel, inodeCount, maxInodes)
-        }
-        if (maxBytes !== undefined && bytes > maxBytes) {
-          throw new RepoDiskQuotaExceededError(scope, targetLabel, bytes, maxBytes)
-        }
-      } else if (st.isDirectory()) {
-        inodeCount += 1
-        if (inodeCount > maxInodes) {
-          throw new RepoFileLimitExceededError(scope, targetLabel, inodeCount, maxInodes)
-        }
-        const nextDepth = current.depth + 1
-        if (nextDepth > maxDepth) {
-          throw new RepoDepthLimitExceededError(targetLabel, nextDepth, maxDepth, fullPath)
-        }
-        stack.push({ path: fullPath, depth: nextDepth })
-      }
-    }
-  }
-  return bytes
-}
-
 export async function measureProjectDiskBytes(
   reposDir: string,
   options: {
@@ -425,9 +339,72 @@ export async function measureProjectDiskBytes(
   return totalBytes
 }
 
-function readRepoGitHeadInfo(repoDir: string): { branch: string | null; commitSha: string | null } {
+/**
+ * Operator file/depth caps for a single mounted repo: the `KOVO_MAX_REPO_FILES` / `KOVO_MAX_REPO_DEPTH`
+ * overrides (same host-port env reads + floors as clone admission) over the registered defaults.
+ */
+export function resolveRepoTreeCaps(): { maxRepoFiles: number; maxRepoDepth: number } {
+  const { parsePositiveEnvBytes } = githubRepoSyncHost()
+  return {
+    maxRepoFiles: Math.max(
+      1,
+      Math.floor(parsePositiveEnvBytes('KOVO_MAX_REPO_FILES') ?? DEFAULT_MAX_REPO_FILES),
+    ),
+    maxRepoDepth: Math.max(
+      0,
+      Math.floor(parsePositiveEnvBytes('KOVO_MAX_REPO_DEPTH') ?? DEFAULT_MAX_REPO_DEPTH),
+    ),
+  }
+}
+
+/** Clone admission's retained-`.git` allowance (`github-repo-sync-clone.ts` pre-/post-checkout measures). */
+const GIT_DIR_FILE_ALLOWANCE = 1000
+const GIT_DIR_MIN_DEPTH = 16
+
+/**
+ * Measure a mounted checkout under the exact caps clone admission accepted it with: the `.git` store
+ * first (its own allowance), then the whole tree at `maxRepoFiles + min(gitFiles, allowance)`.
+ */
+async function measureMountedRepoBytes(
+  repoDir: string,
+  fullName: string,
+  caps: { maxRepoFiles: number; maxRepoDepth: number },
+): Promise<number> {
+  const gitUsage = await measureDirectoryUsage(join(repoDir, '.git'), {
+    maxDepth: Math.max(caps.maxRepoDepth, GIT_DIR_MIN_DEPTH),
+    maxFiles: Math.max(caps.maxRepoFiles, GIT_DIR_FILE_ALLOWANCE),
+    targetLabel: fullName,
+  })
+  const usage = await measureDirectoryUsage(repoDir, {
+    maxDepth: caps.maxRepoDepth,
+    maxFiles: caps.maxRepoFiles + Math.min(gitUsage.fileCount, GIT_DIR_FILE_ALLOWANCE),
+    targetLabel: fullName,
+  })
+  return usage.bytes
+}
+
+const execFileAsync = promisify(execFile)
+
+/** Best-effort `git rev-parse` read: an unborn/corrupt HEAD renders as `null` metadata in the listing. */
+async function readGitRevParse(
+  baseArgs: readonly string[],
+  args: readonly string[],
+): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync('git', [...baseArgs, 'rev-parse', ...args], {
+      encoding: 'utf8',
+      timeout: 3_000,
+    })
+    return stdout.trim() || null
+  } catch {
+    return null
+  }
+}
+
+async function readRepoGitHeadInfo(
+  repoDir: string,
+): Promise<{ branch: string | null; commitSha: string | null }> {
   const gitPath = join(repoDir, '.git')
-  if (!existsSync(gitPath)) return { branch: null, commitSha: null }
   try {
     if (lstatSync(gitPath).isSymbolicLink()) return { branch: null, commitSha: null }
   } catch {
@@ -449,56 +426,41 @@ function readRepoGitHeadInfo(repoDir: string): { branch: string | null; commitSh
     '-c',
     'protocol.ext.allow=never',
   ]
-  let branch: string | null = null
-  let commitSha: string | null = null
-  try {
-    const rawBranch = execFileSync('git', [...baseArgs, 'rev-parse', '--abbrev-ref', 'HEAD'], {
-      encoding: 'utf8',
-      timeout: 3_000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim()
-    if (rawBranch && rawBranch !== 'HEAD') branch = rawBranch
-  } catch {
-    // Best-effort git branch read.
-  }
-  try {
-    const rawSha = execFileSync('git', [...baseArgs, 'rev-parse', '--short', 'HEAD'], {
-      encoding: 'utf8',
-      timeout: 3_000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim()
-    if (rawSha) commitSha = rawSha
-  } catch {
-    // Best-effort git SHA read.
-  }
-  return { branch, commitSha }
+  const [rawBranch, commitSha] = await Promise.all([
+    readGitRevParse(baseArgs, ['--abbrev-ref', 'HEAD']),
+    readGitRevParse(baseArgs, ['--short', 'HEAD']),
+  ])
+  return { branch: rawBranch === 'HEAD' ? null : rawBranch, commitSha }
 }
 
-/** List mounted repositories for a project with git metadata, byte size, and mtime. */
-export function listProjectMountedRepos(dataDir: string, projectId: string): ProjectMountedRepo[] {
+/**
+ * List mounted repositories for a project with git metadata, byte size, and mtime. Sizes are measured
+ * under the same operator caps + `.git` allowance clone admission used, so a synced repo never fails listing.
+ */
+export async function listProjectMountedRepos(
+  dataDir: string,
+  projectId: string,
+): Promise<ProjectMountedRepo[]> {
   const reposDir = projectReposDir(dataDir, projectId)
-  const mounted = listMountedRepos(reposDir)
+  const caps = resolveRepoTreeCaps()
   const out: ProjectMountedRepo[] = []
-  for (const mountPath of mounted) {
+  for (const mountPath of listMountedRepos(reposDir)) {
     const fullName = mountPath.slice('/repos/'.length)
     const { owner, repo } = parseRepoFullName(fullName)
     const repoDir = join(reposDir, owner, repo)
-    let updatedAt = 0
+    let updatedAt: number
     try {
-      updatedAt = Math.round(lstatSync(repoDir).mtimeMs)
-    } catch {
-      continue
+      updatedAt = Math.round((await fsp.lstat(repoDir)).mtimeMs)
+    } catch (err) {
+      // Concurrently unlinked between enumeration and stat: drop it; any other failure surfaces.
+      if ((err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') continue
+      throw err
     }
-    const { branch, commitSha } = readRepoGitHeadInfo(repoDir)
-    const sizeBytes = measureDirectoryBytesSyncFailClosed(repoDir, { targetLabel: fullName })
-    out.push({
-      fullName,
-      mountPath,
-      branch,
-      commitSha,
-      sizeBytes,
-      updatedAt,
-    })
+    const [{ branch, commitSha }, sizeBytes] = await Promise.all([
+      readRepoGitHeadInfo(repoDir),
+      measureMountedRepoBytes(repoDir, fullName, caps),
+    ])
+    out.push({ fullName, mountPath, branch, commitSha, sizeBytes, updatedAt })
   }
   return out
 }

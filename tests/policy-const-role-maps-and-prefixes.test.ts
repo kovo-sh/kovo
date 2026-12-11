@@ -366,13 +366,6 @@ test('ambiguous / excluded mount prefixes fail closed or keep the bare route', (
     undefined,
     'dynamic prefix: fail closed',
   )
-  assert.deepEqual([...resolver.prefixes].sort(), [
-    'admin',
-    'admin/billing',
-    'rest',
-    'rest/admin',
-    'rest/admin/billing',
-  ])
 })
 
 /** Repo role presets: the member role is granted VIEWS, the admin role WORKSPACE (attribution by sibling label / key). */

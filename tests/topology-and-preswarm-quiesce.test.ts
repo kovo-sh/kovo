@@ -7,8 +7,6 @@
  *   carrying the round's `leaseToken` forwards `workerId` + token through `seam-runtime-assembly` -> `live-egress` ->
  *   `RequestBroker`, a foreign mutation waits out the hold, explore hops hold nothing, the port's `release` closes the
  *   window and the real `endSession` releases the round's broker session jar.
- * - `pre_swarm`: the pre-swarm session view's broker hops enter the barrier as worker `pre_swarm` (gated by a foreign
- *   exclusive hold like any other worker).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -28,11 +26,7 @@ import {
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { toBrokerRequest, type V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  PRE_SWARM_QUIESCE_WORKER,
-  preSwarmQuiesceSession,
-  sessionSeamRunFields,
-} from '../src/server/orchestration/run-session-turn-sources.ts'
+import { sessionSeamRunFields } from '../src/server/orchestration/run-session-turn-sources.ts'
 import type { RunSession } from '../src/server/orchestration/run-session.ts'
 import type { Run } from '../src/server/store.ts'
 import type { ProveExchangeStamper } from '../src/server/verify/coding-prove/prove-exchange-custody.ts'
@@ -116,6 +110,7 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
     allowedOrigins: [ORIGIN],
     browser: null,
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       factLog: new HostFactLog(),
     },
     transcript: { directory: dir, sessionId: 'session-1' },
@@ -202,50 +197,4 @@ test('a seam without the round broker port is counted, never a silent hold', () 
   assert.equal(rounds.originQuiesce.kind, 'unavailable')
   assert.equal(st.counters.get('kernel.round_custody_unbound'), 1)
   assert.equal(st.counters.get('kernel.round_session_unreleased'), 1)
-})
-
-test('pre_swarm hops enter the barrier as their own worker and wait out a foreign exclusive hold', async t => {
-  const wire: string[] = []
-  const broker = wireBroker(wire)
-  t.after(() => (broker.disposeRun(RUN), broker.closeTransport()))
-  const run = cast<Run>({ id: RUN })
-  const session = cast<RunSession>({ run, graph: { broker }, assignment: { id: ASSIGNMENT } })
-  const view = preSwarmQuiesceSession(session)
-  assert.equal(view.run, run, 'the view delegates to the live session')
-  assert.notEqual(view.graph.broker, broker)
-  assert.equal(
-    view.graph.broker.getRunStateCounts(RUN).sessionJars,
-    0,
-    'other members pass through',
-  )
-
-  const leaseToken = await broker.acquireQuiesceLease(
-    { runId: RUN, assignmentId: 'seam-prove', origin: ORIGIN },
-    null,
-  )
-  const gated = view.graph.broker.executeHttp(
-    foreignPatch(ASSIGNMENT),
-    grant,
-    AbortSignal.timeout(4_000),
-  )
-  await tick()
-  await tick()
-  assert.equal(wire.length, 0, 'pre_swarm mutation waits out the exclusive prove hold')
-  broker.releaseQuiesceLease(RUN, leaseToken)
-  const res = await gated
-  assert.equal(res.status, 200)
-  assert.equal(wire.length, 1)
-
-  // The barrier rejects a token presented under another worker: the hop's identity IS `pre_swarm`.
-  const preSwarmLease = await broker.acquireQuiesceLease(
-    { runId: RUN, assignmentId: PRE_SWARM_QUIESCE_WORKER, origin: ORIGIN },
-    null,
-  )
-  const reentered = await view.graph.broker.executeHttp(
-    { ...foreignPatch(ASSIGNMENT), leaseToken: preSwarmLease },
-    grant,
-    AbortSignal.timeout(4_000),
-  )
-  assert.equal(reentered.originQuiesce?.leaseMode, 'exclusive')
-  broker.releaseQuiesceLease(RUN, preSwarmLease)
 })

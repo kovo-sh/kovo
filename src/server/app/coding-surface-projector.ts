@@ -9,18 +9,19 @@
  *   ghsa-variant-leads.json (leads file configured) validated, secret-free copy of pre-computed advisory variant leads;
  *   repo-files.txt /    (any mode + repo) `$0` universal repo topology digest (`discovery/repo-topology.ts`): every
  *   repo-tree.md        non-binary text file (code + executable templates / schemas / specs) and a byte-budgeted
- *                       directory x extension histogram; the SAME writer the live execution seam mounts;
- *   route-ir.json       (accelerated + repo) Layer 1: declared-spec (OpenAPI) route IR;
- *   sink-hypotheses.json (accelerated + repo) Layer 1: route-bound sink hypotheses over that IR (locations only, never
- *                       code slices);
+ *                       directory x extension histogram; the SAME walk + writer the live execution seam mounts
+ *                       (`buildSurfaceTopology` / `writeSurfaceTopologyDocs`);
+ *   openapi-routes.jsonl (any mode + repo) advisory declared-spec (OpenAPI / Swagger) routes read from that ONE walk's
+ *                       file list — leads for the agent, never coverage obligations;
  *   source-modules.json (accelerated + repo) Layer 2: `$0` framework-independent ranked source-module frontier, so a
- *                       custom router / unsupported framework (zero IR routes) never yields an empty white-box surface.
+ *                       custom router / unsupported framework (zero declared routes) never yields an empty white-box
+ *                       surface.
  *
  * The projector owns no transport and no role classifier: role-denial pairs come from the host ledger. Projection is
  * advisory (never a verdict); any I/O failure throws. Every path string is query-stripped and redacted against persona
  * secret values.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import {
   operationProtocolOpId,
@@ -37,13 +38,13 @@ import {
   buildRepoSourceIndex,
   repoWalkPriority,
 } from '../discovery/audit/data-access-obligations.ts'
-import { compileSinkHypotheses } from '../discovery/audit/sink-hypothesis-compiler.ts'
+import type { RepoTopologyTelemetry } from '../discovery/repo-topology.ts'
 import {
-  REPO_TOPOLOGY_DOCS,
-  writeRepoTopologyDigest,
-  type RepoTopologyTelemetry,
-} from '../discovery/repo-topology.ts'
-import { extractDeclaredRouteIR } from '../discovery/route-ir/declared-spec-routes.ts'
+  buildSurfaceTopology,
+  SURFACE_TOPOLOGY_DOCS,
+  writeSurfaceTopologyDocs,
+  type SurfaceTopology,
+} from '../engine/coding-swarm/seam-surface.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../redact.ts'
 import { resolveDataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
 
@@ -75,16 +76,17 @@ export interface ProjectCodingSurfaceInput {
   readonly variantLeadsPath?: string
 }
 
-/** Layer 1 projection outcome: route-guard IR + route-bound sink hypotheses (`null` unless accelerated + repo). */
+/** Advisory `openapi-routes.jsonl` outcome (`null` for black-box scans). */
 export interface RouteIrProjection {
   readonly records: number
+  /** Spec-marked documents read from the topology walk. */
   readonly filesScanned: number
   /** Distinct repo-relative files declaring >= 1 route. */
   readonly routeFiles: number
-  /** Route-IR budget ceilings hit (records / files / bytes / depth). */
+  /** Declared-spec ceilings hit (records / file bytes / total bytes / unreadable). */
   readonly truncations: number
-  readonly sinkHypotheses: number
-  readonly sinkTruncated: boolean
+  /** Spec-marked documents that did not parse (never a silent drop). */
+  readonly parseFailures: number
 }
 
 /** Layer 2 projection outcome: framework-independent source-module frontier (`null` unless accelerated + repo). */
@@ -184,13 +186,16 @@ export async function projectCodingSurface(
   const writeRedacted = (name: string, doc: unknown): void =>
     write(name, redactJsonValue(doc, secrets))
 
-  const staticLayers =
+  // ONE repo walk (unreadable root throws): topology docs + advisory declared-spec routes from its file list.
+  const topology = input.repoDir === null ? null : buildSurfaceTopology(input.repoDir)
+  if (topology) {
+    writeSurfaceTopologyDocs(topology, input.outDir, row => redactJsonValue(row, secrets))
+    filesWritten.push(...SURFACE_TOPOLOGY_DOCS)
+  }
+  const sourceModules =
     input.mode === 'accelerated' && input.repoDir !== null
-      ? projectStaticLayers(input.repoDir, writeRedacted)
+      ? projectSourceModules(input.repoDir, writeRedacted)
       : null
-  const repoTopology =
-    input.repoDir === null ? null : writeRepoTopologyDigest(input.repoDir, input.outDir)
-  if (repoTopology) filesWritten.push(...REPO_TOPOLOGY_DOCS)
   const variantLeads = projectVariantLeads(
     input.variantLeadsPath ?? defaultRuntimeEnv().env.KOVO_VARIANT_LEADS_PATH ?? '',
     writeRedacted,
@@ -242,100 +247,37 @@ export async function projectCodingSurface(
     mode: input.mode,
     blackbox,
     variantLeads,
-    routeIr: staticLayers?.routeIr ?? null,
-    sourceModules: staticLayers?.sourceModules ?? null,
-    repoTopology,
+    routeIr: topology === null ? null : routeIrProjection(topology),
+    sourceModules,
+    repoTopology: topology?.digest.telemetry ?? null,
   }
 }
 
-// ---- white-box static layers (route-guard IR + sink hypotheses, framework-independent source modules) ------------
+// ---- white-box layers (advisory declared-spec routes, framework-independent source modules) ----------------------
 
-interface StaticLayers {
-  readonly routeIr: RouteIrProjection
-  readonly sourceModules: SourceModulesProjection
+function routeIrProjection(t: SurfaceTopology): RouteIrProjection {
+  const ir = t.openapiRoutes
+  return {
+    records: ir.records.length,
+    filesScanned: ir.filesScanned,
+    routeFiles: new Set(ir.records.map(r => r.sourceFile)).size,
+    truncations: ir.truncated.length,
+    parseFailures: ir.diagnostics.parseFailures,
+  }
 }
 
-/**
- * Layer 1 (`route-ir.json`, `sink-hypotheses.json`) + Layer 2 (`source-modules.json`). Both walks are the shared
- * bounded repo walkers; every ceiling hit is carried in the doc and the projection outcome (never silent). Sink
- * hypotheses are advisory leads: locations, operation keys, and unbound parameter names only (no code slices).
- */
-function projectStaticLayers(
+/** Layer 2 (`source-modules.json`): the shared bounded source walker; every ceiling hit is carried in the doc. */
+function projectSourceModules(
   repoDir: string,
   write: (name: string, doc: unknown) => void,
-): StaticLayers {
-  // The bounded walkers below skip unreadable subtrees; an unreadable root must fail fast, never project empty layers.
-  try {
-    readdirSync(repoDir)
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code ?? 'error'
-    throw new Error(`coding surface: repository root is not readable (${code})`, { cause: err })
-  }
-  const ir = extractDeclaredRouteIR({
-    source: { kind: 'root', root: repoDir },
-    signal: null,
-  })
-  const routeFiles = new Set(ir.records.map(r => r.sourceFile)).size
-  write('route-ir.json', {
-    schema: SURFACE_SCHEMA,
-    advisory: true,
-    filesScanned: ir.filesScanned,
-    truncated: ir.truncated,
-    // spec-marked documents that did not parse (incl. over the parser byte ceiling): never a silent drop
-    diagnostics: { parseFailures: ir.diagnostics.parseFailures },
-    records: ir.records.map(r => ({
-      opKey: r.opKey,
-      protocol: r.protocol,
-      framework: r.framework,
-      method: r.method,
-      pathTemplate: r.pathTemplate,
-      sourceFile: r.sourceFile,
-      line: r.line,
-      guardChain: r.guardChain,
-      provenance: r.provenance,
-    })),
-  })
-  const sinks = compileSinkHypotheses({ repoDir, routeIr: ir.records })
-  write('sink-hypotheses.json', {
-    schema: SURFACE_SCHEMA,
-    advisory: true,
-    entrypoints: sinks.entrypoints,
-    unresolvedEntrypoints: sinks.unresolvedEntrypoints,
-    byKind: sinks.byKind,
-    truncated: sinks.truncated,
-    // Raw template facts (file + unresolved include directives): the agent reads the documents via `read source`.
-    templateDocuments: sinks.templateDocuments,
-    hypotheses: sinks.hypotheses.map(h => ({
-      id: h.id,
-      family: h.family,
-      kind: h.kind,
-      file: h.file,
-      line: h.line,
-      entrypointFile: h.entrypointFile,
-      entrypointLine: h.entrypointLine,
-      operationKey: h.operationKey,
-      hops: h.hops,
-      unboundParams: h.unboundParams,
-      suggestedOracle: h.suggestedOracle,
-    })),
-  })
+): SourceModulesProjection {
   const index = indexSourceModules(repoDir, buildRepoSourceIndex, repoWalkPriority)
   write('source-modules.json', { schema: SURFACE_SCHEMA, advisory: true, ...index })
   return {
-    routeIr: {
-      records: ir.records.length,
-      filesScanned: ir.filesScanned,
-      routeFiles,
-      truncations: ir.truncated.length,
-      sinkHypotheses: sinks.hypotheses.length,
-      sinkTruncated: sinks.truncated,
-    },
-    sourceModules: {
-      modules: index.modules.length,
-      languages: index.languages,
-      truncated: index.truncated,
-      oversizeSkipped: index.oversizeSkipped,
-    },
+    modules: index.modules.length,
+    languages: index.languages,
+    truncated: index.truncated,
+    oversizeSkipped: index.oversizeSkipped,
   }
 }
 

@@ -16,7 +16,6 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { type NamedSecret, redact } from '../redact.ts'
 import {
   DEFAULT_CLONE_DEPTH,
-  type GitTreeBlobEntry,
   RepoDepthLimitExceededError,
   RepoDiskQuotaExceededError,
 } from './github-repo-sync-types.ts'
@@ -205,7 +204,6 @@ function stripGitSymlinks(dirPath: string): void {
 
 const NEUTRALIZED_GIT_ATTRIBUTES_CONTENT =
   '* -text -crlf -ident -working-tree-encoding -filter -eol\n'
-const MAX_GITATTRIBUTES_BLOB_BYTES = 256 * 1024
 
 /**
  * Write `.git/info/attributes` neutralizing every built-in and custom checkout transform
@@ -478,6 +476,27 @@ export function stripStagingRepoSymlinks(stagingDir: string, warnings: string[])
   )
 }
 
+/** Fail-closed preflight failure: unreadable repo size metadata never falls through to `git clone`. */
+function repoSizePreflightError(
+  fullName: string,
+  detail: string,
+  status: number,
+  cause?: unknown,
+): Error & { code: string; status: number } {
+  const err = new Error(
+    `Repository size preflight failed for "${fullName}": ${detail}; refusing to clone without a verified size.`,
+    cause === undefined ? undefined : { cause },
+  ) as Error & { code: string; status: number }
+  err.code = 'REPO_SIZE_PREFLIGHT_FAILED'
+  err.status = status
+  return err
+}
+
+/**
+ * GitHub REST size preflight before any `git clone`. Fails closed on transport errors, timeouts,
+ * non-2xx responses (status preserved for `401/403/429` classification), and unparseable or
+ * missing `size` metadata; only a verified size at or under `maxRepoDiskBytes` lets the clone run.
+ */
 export async function checkGithubPreflightRepoSize(input: {
   fullName: string
   pat: string
@@ -486,10 +505,10 @@ export async function checkGithubPreflightRepoSize(input: {
   maxRepoDiskBytes: number
   signal?: AbortSignal
 }): Promise<void> {
-  const reqSignal = input.signal
-    ? AbortSignal.any([input.signal, AbortSignal.timeout(10_000)])
-    : AbortSignal.timeout(10_000)
+  const timeout = AbortSignal.timeout(10_000)
+  const reqSignal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout
   let res: Response
+  let body: string
   try {
     res = await input.fetchFn(`${input.apiBase}/repos/${input.fullName}`, {
       method: 'GET',
@@ -501,27 +520,42 @@ export async function checkGithubPreflightRepoSize(input: {
       },
       signal: reqSignal,
     })
+    body = await res.text()
   } catch (err) {
     if (input.signal?.aborted) throw err
-    return
+    const timedOut = timeout.aborted
+    throw repoSizePreflightError(
+      input.fullName,
+      timedOut ? 'metadata request timed out' : 'metadata request failed',
+      timedOut ? 504 : 502,
+      err,
+    )
   }
-  if (!res.ok) return
-  let meta: { size?: unknown }
+  if (!res.ok) {
+    throw repoSizePreflightError(
+      input.fullName,
+      `metadata request returned HTTP ${res.status}`,
+      res.status,
+    )
+  }
+  let meta: unknown
   try {
-    meta = (await res.json()) as { size?: unknown }
-  } catch {
-    return
+    meta = JSON.parse(body)
+  } catch (err) {
+    throw repoSizePreflightError(input.fullName, 'metadata response is not valid JSON', 502, err)
   }
-  if (typeof meta.size === 'number' && Number.isFinite(meta.size) && meta.size > 0) {
-    const estimatedBytes = Math.round(meta.size * 1024)
-    if (estimatedBytes > input.maxRepoDiskBytes) {
-      throw new RepoDiskQuotaExceededError(
-        'repo',
-        input.fullName,
-        estimatedBytes,
-        input.maxRepoDiskBytes,
-      )
-    }
+  const size = meta && typeof meta === 'object' ? (meta as { size?: unknown }).size : undefined
+  if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) {
+    throw repoSizePreflightError(input.fullName, 'metadata response has no numeric size', 502)
+  }
+  const estimatedBytes = Math.round(size * 1024)
+  if (estimatedBytes > input.maxRepoDiskBytes) {
+    throw new RepoDiskQuotaExceededError(
+      'repo',
+      input.fullName,
+      estimatedBytes,
+      input.maxRepoDiskBytes,
+    )
   }
 }
 
@@ -558,84 +592,4 @@ export function buildHardenedGitCheckoutPrefix(stagingDir: string): string[] {
     '-c',
     'submodule.recurse=false',
   ]
-}
-
-function findAmplifyingGitAttributeToken(content: string): string | null {
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith('#')) continue
-    let idx = 0
-    if (line.startsWith('"')) {
-      idx = 1
-      while (idx < line.length) {
-        if (line[idx] === '\\' && idx + 1 < line.length) {
-          idx += 2
-          continue
-        }
-        if (line[idx] === '"') {
-          idx += 1
-          break
-        }
-        idx += 1
-      }
-    } else {
-      while (idx < line.length) {
-        if (line[idx] === '\\' && idx + 1 < line.length) {
-          idx += 2
-          continue
-        }
-        if (/\s/.test(line[idx]!)) break
-        idx += 1
-      }
-    }
-    const attrPart = line.slice(idx).trim()
-    if (!attrPart) continue
-    for (const token of attrPart.split(/\s+/)) {
-      if (!token || token.startsWith('-') || token.startsWith('!')) continue
-      if (/^(?:ident|working-tree-encoding(?:=.*)?)$/i.test(token)) {
-        return token
-      }
-    }
-  }
-  return null
-}
-
-export async function inspectGitAttributesBeforeCheckout(input: {
-  stagingDir: string
-  fullName: string
-  gitEnv: NodeJS.ProcessEnv
-  secrets: readonly NamedSecret[]
-  gitattributesBlobs: readonly GitTreeBlobEntry[]
-  signal?: AbortSignal
-  timeoutMs: number
-}): Promise<void> {
-  if (input.gitattributesBlobs.length === 0) return
-  const prefix = buildHardenedGitCheckoutPrefix(input.stagingDir)
-  for (const entry of input.gitattributesBlobs) {
-    input.signal?.throwIfAborted()
-    if (entry.size > MAX_GITATTRIBUTES_BLOB_BYTES) {
-      const err = new Error(
-        `Rejected repository "${input.fullName}": .gitattributes file "${entry.relPath}" exceeds ${MAX_GITATTRIBUTES_BLOB_BYTES} bytes.`,
-      ) as Error & { code: string; status: number }
-      err.code = 'REPO_UNSAFE_GITATTRIBUTES'
-      err.status = 400
-      throw err
-    }
-    const res = await runGit(
-      [...prefix, 'cat-file', 'blob', entry.oid],
-      input.gitEnv,
-      input.secrets,
-      input.signal,
-      Math.min(input.timeoutMs, 15_000),
-    )
-    const unsafeToken = findAmplifyingGitAttributeToken(res.stdout)
-    if (unsafeToken) {
-      const err = new Error(
-        `Rejected repository "${input.fullName}": "${entry.relPath}" requests amplifying checkout attribute "${unsafeToken}".`,
-      ) as Error & { code: string; status: number }
-      err.code = 'REPO_UNSAFE_GITATTRIBUTES'
-      err.status = 400
-      throw err
-    }
-  }
 }

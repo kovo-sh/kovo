@@ -4,11 +4,15 @@
  *   $HOME/.cache/kovo/oss-mirrors/<slug>/<sha>      read-only checkout of exactly <sha> (`chmod -R a-w`)
  *   $HOME/.cache/kovo/oss-mirrors/<slug>/<sha>.ok   completion marker (written after the atomic rename)
  *   $HOME/.cache/kovo/oss-mirrors/<slug>/.lock      flock: one hydrator per repo; readers of a complete sha never wait
+ *   $HOME/.cache/kovo/oss-mirrors/<slug>/.tmp-<pid> in-flight checkout; any found while holding the lock is an
+ *                                                    orphan of a killed hydrator and is swept before hydrating
  *
  * ONE POSIX sh hydrate script (`buildMirrorHydrateScript`) is the only hydration path: pool-exec runs it inside the
  * remote job script (`--oss-mirror <url>@<sha>`, exported to the command as `KOVO_OSS_MIRROR_DIR`) and `ensureMirror`
  * runs the same script locally. Hydration fetches only `<sha>` (depth 1) into a temp dir, verifies HEAD == <sha>,
  * makes it read-only, then renames it into place, so a crash never leaves a half-written mirror behind a marker.
+ * A local hydrate past MIRROR_HYDRATE_TIMEOUT_MS is killed as a whole process group (bash AND its git children, which
+ * would otherwise keep fd 9 and so the repo lock held).
  * Only `https://` URLs and full 40-hex shas are accepted (content addressing needs the full object id).
  *
  * `resolveTargetMirror` validates a local mirror dir for `kovo-dispatch.mjs --target-mirror` (read-only audits).
@@ -90,12 +94,16 @@ export function buildMirrorHydrateScript({ url, sha, slug }) {
     '(',
     'umask 022',
     `R="$HOME"/${q(`${MIRROR_ROOT_REL}/${slug}`)}; D="$R"/${q(sha)}`,
+    // Fast path: a complete mirror is immutable (only removed when its marker is absent), so readers skip the lock.
+    `if [ -f "$D.ok" ]; then echo "${MIRROR_MARKER}$D"; exit 0; fi`,
     'mkdir -p "$R" || exit 1',
     'exec 9>"$R/.lock" || exit 1',
     `flock -w ${MIRROR_LOCK_WAIT_SEC} 9 || exit ${MIRROR_LOCK_EXIT_CODE}`,
     'if [ ! -f "$D.ok" ]; then',
     '  if [ -d "$D" ]; then chmod -R u+w "$D" && rm -rf "$D" || exit 1; fi',
-    '  T="$R/.tmp-$$"; rm -rf "$T"',
+    // Holding the lock, every .tmp-* belongs to a dead hydrator (killed past its timeout): sweep the orphans.
+    '  for O in "$R"/.tmp-*; do [ -e "$O" ] || continue; chmod -R u+w "$O"; rm -rf "$O" || exit 1; done',
+    '  T="$R/.tmp-$$"',
     `  trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT`,
     '  git init -q "$T" || exit 1',
     `  git -C "$T" fetch -q --depth 1 --no-tags ${q(url)} ${q(sha)} || exit 1`,
@@ -120,31 +128,49 @@ function runBash(script, { env, timeoutMs }) {
   return new Promise(done => {
     let stdout = ''
     let stderr = ''
-    const child = spawn('bash', ['-c', script], { env, stdio: ['ignore', 'pipe', 'pipe'] })
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs)
+    let timedOut = false
+    // Own process group: the timeout kills bash AND its git children (an orphan git would keep the repo lock).
+    const child = spawn('bash', ['-c', script], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    })
+    const timer = setTimeout(() => {
+      timedOut = true
+      try {
+        process.kill(-child.pid, 'SIGKILL')
+      } catch (err) {
+        if (err?.code !== 'ESRCH') throw err // group already gone
+      }
+    }, timeoutMs)
     timer.unref?.()
     child.stdout.on('data', c => (stdout += c))
     child.stderr.on('data', c => {
       if (stderr.length < 4096) stderr += c
     })
-    child.on('error', err =>
-      done({ code: null, stdout, stderr: String(err?.code ?? 'spawn_failed') }),
-    )
+    child.on('error', err => {
+      clearTimeout(timer)
+      done({ code: null, stdout, stderr: String(err?.code ?? 'spawn_failed') })
+    })
     child.on('close', code => {
       clearTimeout(timer)
-      done({ code, stdout, stderr })
+      done(
+        timedOut
+          ? { code: null, stdout, stderr: `hydrate_timeout_${timeoutMs}ms` }
+          : { code, stdout, stderr },
+      )
     })
   })
 }
 
-/** Hydrate (or reuse) a mirror on THIS node -> { ok, dir, cached, error? }. deps: { env, run }. */
+/** Hydrate (or reuse) a mirror on THIS node -> { ok, dir, cached, error? }. deps: { env, run, timeoutMs }. */
 export async function ensureMirror(spec, deps = {}) {
   const env = deps.env ?? process.env
   const marker = join(mirrorRoot(env), spec.slug, `${spec.sha}.ok`)
   const cached = existsSync(marker)
   const res = await (deps.run ?? runBash)(buildMirrorHydrateScript(spec), {
     env,
-    timeoutMs: MIRROR_HYDRATE_TIMEOUT_MS,
+    timeoutMs: deps.timeoutMs ?? MIRROR_HYDRATE_TIMEOUT_MS,
   })
   const dir = res.code === 0 ? parseMirrorOutput(res.stdout) : null
   if (!dir)

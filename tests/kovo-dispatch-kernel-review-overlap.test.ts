@@ -52,6 +52,8 @@ const TSC_FAIL: Pre = {
   ok: false,
   reason: 'tsc',
   detail: 'a.ts(1,1): error TS2322: nope',
+  failedFiles: ['a.ts'],
+  firstError: 'a.ts(1,1): error TS2322: nope',
 }
 
 function tmp(t: TestContext, prefix: string) {
@@ -94,7 +96,7 @@ type Repo = ReturnType<typeof setup>
 
 /**
  * Real job-done hook for one auto-merge review job. `review(n)` / `pre(n)` script the n-th call; events
- * record `<kind>:start:<n>` / `<kind>:end:<n>` plus `merge` (the merge-stream spawn = the enqueue).
+ * record `<kind>:start:<n>` / `<kind>:end:<n>` plus `merge` (the deferred merge-train enqueue, `mergePending`).
  */
 async function jobDone(
   t: TestContext,
@@ -118,7 +120,8 @@ async function jobDone(
     localWorktree: opts.remote?.localWorktree ?? s.repo,
     out: null,
     autoMerge: true,
-    deferMerge: false,
+    postJobPool: 'local',
+    deferMerge: true,
     kernelReview: true,
     kernelLane: true,
     allowKernel: true,
@@ -168,6 +171,7 @@ async function jobDone(
   assert.equal(code, 0)
   const resultFile = join(resultsDir, 'feat.json')
   const result = existsSync(resultFile) ? JSON.parse(readFileSync(resultFile, 'utf8')) : null
+  if (result?.mergePending === true) events.push('merge')
   const merges = events.filter(e => e === 'merge').length
   return { result, events, merges, log: err.join(''), preHeads, reviews: () => reviews }
 }
@@ -477,6 +481,37 @@ describe('kovo-dispatch R3-05: kernel review overlaps the pre-enqueue check', ()
     assert.match(h.result.merge.summary, /cold-bug/)
     assert.equal(h.merges, 0, h.log)
     assert.equal(h.result.detail, 'merge-failed')
+  })
+
+  test('the shared pre-enqueue check tests the pinned SHA after the branch advances', t => {
+    const s = realFixture(t, "test('pinned', () => { throw new Error('pinned-head-bug') })")
+    const before = s.git('rev-parse', 'HEAD')
+    let after: string | undefined
+    const run = ov.preEnqueueWithHeads(
+      { stream: 'feat', branch: BRANCH, localWorktree: s.repo, postJobPool: 'local' },
+      {
+        repoRoot: s.repo,
+        env: GIT_ENV,
+        say: () => {},
+        git: (cwd: string, args: string[], timeout?: number) => {
+          const result = rs.defaultGit(cwd, args, timeout)
+          if (!after && args.at(-1) === `refs/heads/${BRANCH}^{commit}`) {
+            writeFileSync(
+              join(s.repo, 'tests/fixture.test.ts'),
+              "import { test } from 'node:test'\ntest('fixed', () => {})\n",
+            )
+            s.git('add', 'tests/fixture.test.ts')
+            after = s.commit('fix fixture after pin')
+          }
+          return result
+        },
+      },
+    )
+    assert.notEqual(after, before)
+    assert.equal(run.headStart, before)
+    assert.equal(run.headEnd, after)
+    assert.equal(run.pre.ok, false)
+    if (!run.pre.ok) assert.match(run.pre.detail, /pinned-head-bug/)
   })
 
   test('a bound pre-enqueue result without a touched-test verdict fails closed, never enqueues', async t => {

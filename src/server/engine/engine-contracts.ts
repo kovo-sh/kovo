@@ -5,8 +5,6 @@
  */
 import { createHash } from 'node:crypto'
 import type { NamedSecret } from '../redact.ts'
-import { assertNever } from '../run-status.ts'
-import type { AutorizeAnomalyDossier } from './autorize-dossier.ts'
 import type { CrownJewelAsset, ExecutableLeadInput, SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
 import type { PrincipalScopePolicy } from './proxy-grid.ts'
@@ -111,8 +109,7 @@ export function readRawCapture(res: EngineHttpResponse): RawResponseCapture | nu
 
 /**
  * Why a pre-swarm sweep/replay stopped before exhausting its slots: the host run stop (`aborted` / `timed_out`) or a
- * registered stage ceiling (`PRE_SWARM_STAGE_DEADLINE_STOP_REASON`, `PRE_SWARM_WALLCLOCK_CEILING_STOP_REASON`,
- * `PREPASS_REQUEST_CEILING_STOP_REASON`, `MATRIX_SWEEP_CONFIRM_RESERVE_STOP_REASON`).
+ * stage ceiling (stage deadline, wall-clock ceiling, pre-investigator request share, confirmation reserve).
  */
 export type MatrixSweepStopReason =
   | 'aborted'
@@ -126,18 +123,6 @@ export type MatrixSweepStopReason =
 export type MatrixSweepStop =
   | { readonly kind: 'completed' }
   | { readonly kind: 'aborted'; readonly reason: MatrixSweepStopReason }
-
-/** The telemetry / termination label of a settled sweep: `completed`, or the named stop reason. */
-export function matrixSweepStopLabel(stop: MatrixSweepStop): MatrixSweepStopReason | 'completed' {
-  switch (stop.kind) {
-    case 'completed':
-      return 'completed'
-    case 'aborted':
-      return stop.reason
-    default:
-      return assertNever(stop, 'Unexpected MatrixSweepStop')
-  }
-}
 
 /** Pre-swarm `$0` stage summary (projected from the unified Plane-1 Autorize stage). */
 export interface MatrixSweepResult {
@@ -194,9 +179,8 @@ export interface MatrixSweepTelemetry {
 }
 
 /**
- * C25: the shared `$0` Plane-1 Autorize stage `RunSession` ran BEFORE the swarm:
- * its summary, its kernel-confirmed outcomes (already persisted; `findingId` from the run `FindingSink`), and
- * the frozen Autorize dossiers (unconfirmed ones become Tier-0 `autorize/*` units and `autorize_anomalies` rows).
+ * C25: the shared `$0` pre-swarm stage summary and its kernel-confirmed outcomes (already persisted; `findingId` from
+ * the run `FindingSink`).
  */
 export interface Option7PreSwarmHandoff {
   readonly matrixSweep: MatrixSweepResult | null
@@ -204,7 +188,6 @@ export interface Option7PreSwarmHandoff {
     readonly outcome: PreSwarmConfirmedOutcome
     readonly findingId: string | null
   }[]
-  readonly autorizeDossiers: readonly AutorizeAnomalyDossier[]
 }
 
 /** One kernel-confirmed (already persisted) pre-swarm outcome. */

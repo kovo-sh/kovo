@@ -229,6 +229,7 @@ async function runOnce(ctx: RunContext, policy: SynthPolicyId, seed: string, for
     sseStreamsCompleted: telemetry.sseStreamsCompleted,
     faultsInjected: telemetry.faultsInjected,
     verdictCalls: telemetry.verdictCalls,
+    hardFaultsBeforeFirstVerdict: telemetry.hardFaultsBeforeFirstVerdict,
     modeDLiarTrapsRejected: telemetry.modeDLiarTrapsRejected,
   }
   const modeD = {

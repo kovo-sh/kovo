@@ -25,13 +25,15 @@ import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbo
 import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import { ProveWsRequestError } from './prove-ws-external.ts'
 
-/** Every `kovo.mint(kind)` name the host admits: the catalog kinds plus the composite `booleanOperands` mint. */
-export type ProveMintKind = CatalogProveMintKind | 'booleanOperands'
+/**
+ * Every `kovo.mint(kind)` name the host admits: the catalog kinds plus the composite `booleanOperands` mint and the
+ * `browser_exec` sink nonce (`browserExecNonce`, settled from host-recorded `kovo.browser` attestations).
+ */
+export type ProveMintKind = CatalogProveMintKind | 'booleanOperands' | 'browserExecNonce'
 
 /**
- * Ledger-only mint kinds: the per-arm plaintexts of a composite mint and host-minted `browser_exec` sink nonces.
- * They live in `RoundState.mints` (so handle substitution, blanking and scrubbing cover them) but are never a
- * `kovo.mint(kind)` argument.
+ * Ledger-only mint kinds: the per-arm plaintexts of a composite mint. They live in `RoundState.mints` (so handle
+ * substitution, blanking and scrubbing cover them) but are never a `kovo.mint(kind)` argument.
  */
 export type RoundLedgerMintKind =
   | 'mathBenign'
@@ -41,7 +43,6 @@ export type RoundLedgerMintKind =
   | 'booleanOperandA'
   | 'booleanOperandEqual'
   | 'booleanOperandUnequal'
-  | 'browserExecNonce'
 
 interface MintEntry {
   readonly handle: string

@@ -287,6 +287,17 @@ Triggered on the daily 06:00 run AND the recurring idle-cluster daemon (`30 */2 
 - **`DISPATCH`:** dispatch disjoint Opus modularization splits (one candidate per stream, never overlapping active leases) bringing each hot `> 800L / > 46,080B` file — `src/server/kernel/**` included — under both `read_file` boundaries while ratcheting `scripts/size-baseline.json` downward in the same branch.
 - **Kernel candidates (`isKernel: true`)** ALWAYS run with `--allow-kernel --kernel-review` (R3-05 lane unchanged: fresh independent Opus review + `check-kernel-review.ts --fail-on-pending`, 0 open post-reviews) or an AST-verified `Kernel-cosmetic:` trailer when purely mechanical. Non-kernel candidates auto-merge by default via `kovo-dispatch.mjs` (pass `--hold` only when staging a branch unlanded).
 
+## Playbook J — Daily Merge-Gate & Test-Speed Audit (`scripts/test-speed-gate.mts`)
+
+Runs daily at **06:37 local** in `@qa-bug-hunt-hygiene-ops` (script landed at `c6eeffd94`; baseline 10-lens Opus audit at `origin/main @ cf7b9e5e5`).
+
+- **Step 0 — Yield:** stop silently if `main-red.lock` exists or `scripts/single-read-diet-gate.mjs` reports `active_p0_wave`.
+- **Step 1 — `$0` gate:** run `node scripts/test-speed-gate.mts --json` (ledger: `~/.config/kovo/test-speed-audit-ledger.json`). On `GREEN`, run `node scripts/test-speed-gate.mts --mark-audited <headSha>` and stay silent.
+- **Step 2 — Audit:** on `RUN_AUDIT`, run up to **4 read-only Opus lenses** (`--mode research --pool remote`), each scoped strictly to the gate's signals: `newSlowTests`, `grownTests`, `addedSleepFiles`, `addedSpawnFiles`, `gatePhaseRegressions`.
+- **Step 3 — Track A (zero-tradeoff speedups):** no deleted assertions, no fidelity loss, no confirmation-kernel (`kernel-manifest.json`) or Harness Design Law edits. Auto-dispatch disjoint Opus streams of `<= 5` files on `--pool remote` after a lease check. Edits to `worker-gate.sh`, `merge-batch*`, `merge-train-*`, or `pre-enqueue*` route to `@merge-ops`; lease overlaps route to `@coordinator`.
+- **Step 4 — Track B (tradeoffs, human-only):** deleting tests, lowering seed/fuzz counts, moving tests out of the merge gate, shortening drain/timeout windows, or narrowing gate scope are **never** auto-fixed — emit ONE human-only `<pino-action>` card with **no `recommended` option**, stating measured seconds saved and the exact fidelity tradeoff.
+- **Step 5 — Close:** run `node scripts/test-speed-gate.mts --mark-audited <headSha>`, then post one concise report only if something was dispatched or carded.
+
 ## Exit checklist
 
 - [ ] Step 0 ran first; heavy work deferred if P0 or release was busy.
@@ -298,4 +309,5 @@ Triggered on the daily 06:00 run AND the recurring idle-cluster daemon (`30 */2 
 - [ ] G: farm, `kovo:local-dev` freshness, and cassette playback logged.
 - [ ] H (if due): `AGENTS.md` ≤ 22528 B (diet at ≥ 21000 B); duplicates collapsed; stale citations fixed; diet branch shows `dropped: 0` (or justified owner copy) with no invariant weakened.
 - [ ] I: diet gate ran; silent on `YIELD`; kernel splits only via `--kernel-review` or `Kernel-cosmetic:`.
+- [ ] J: test-speed gate ran (`06:37`); silent on yield/`GREEN`; Track A zero-tradeoff speedups dispatched (`<= 5` files, gate infra → `@merge-ops`), Track B tradeoffs human-only carded (no `recommended`), `--mark-audited <headSha>` recorded.
 - [ ] No kernel/telemetry edits outside Playbook I's R3-05-reviewed splits. No pushes; `main` only via `scripts/merge-stream.sh`.

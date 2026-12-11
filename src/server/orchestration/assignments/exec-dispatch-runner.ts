@@ -5,7 +5,6 @@
 import type { Grant } from '../../boundary/transport/broker.ts'
 import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
 import type { ExecCoordinatorTask } from '../exec-exchange.ts'
-import type { LabTargetHandle } from '../../lab-runner.ts'
 import type { Fact } from '../../store.ts'
 import type { ReinvestigationGuard } from './exec-dispatch.ts'
 import type { FrontierWaveController } from './exec-dispatch-plan.ts'
@@ -77,12 +76,10 @@ export interface RunOrchestrationState {
   quarantinedOrigins?: Map<string, QuarantinedOriginRecord>
   stepIds?: Set<string>
   runLifecycleUnsub?: () => void
-  // Auth / lab / floor / vault / trace
+  // Auth / floor / vault / trace (lab targets are owned by LabRunner, keyed by run id)
   recordedPersonaResources?: Set<string>
   runAuthStarted?: string
   runAuthInFlight?: AbortController
-  startedLabRun: boolean
-  startedLabHandle?: LabTargetHandle
   agenticLaneJob?: RunAgenticLaneJob
   agenticLaneStopping: boolean
   verificationDraining: boolean
@@ -131,7 +128,6 @@ export function createRunOrchestrationState(runId: string): RunOrchestrationStat
   return {
     runId,
     plannerDirty: false,
-    startedLabRun: false,
     agenticLaneStopping: false,
     verificationDraining: false,
     prePhase0SeededSteps: new Map(),

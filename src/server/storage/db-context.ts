@@ -48,6 +48,8 @@ export interface DbContextOptions {
   beforeOuterBegin?: () => void
   /** Sink for isolated `afterCommit` hook failures and failed rollbacks (default: `console.warn`). */
   reportError?: (phase: DbContextErrorPhase, error: unknown) => void
+  /** Default outermost BEGIN/COMMIT busy-retry deadline for `write` (default {@link SQLITE_BUSY_RETRY_DEADLINE_MS}). */
+  busyDeadlineMs?: number | undefined
 }
 
 const busyRetrySleepBuffer = new Int32Array(new SharedArrayBuffer(4))
@@ -89,6 +91,7 @@ export class DbContext implements DbTx {
   readonly client: DatabaseSync
   private readonly beforeOuterBegin: (() => void) | undefined
   private readonly reportError: (phase: DbContextErrorPhase, error: unknown) => void
+  private readonly busyDeadlineMs: number
   /** One post-commit hook frame per open transaction / savepoint (innermost last). */
   private readonly frames: Array<Array<() => void>> = []
 
@@ -96,6 +99,7 @@ export class DbContext implements DbTx {
     this.client = client
     this.beforeOuterBegin = options.beforeOuterBegin
     this.reportError = options.reportError ?? defaultReportError
+    this.busyDeadlineMs = options.busyDeadlineMs ?? SQLITE_BUSY_RETRY_DEADLINE_MS
   }
 
   /** Current nesting depth (0 = no open transaction). */
@@ -108,13 +112,13 @@ export class DbContext implements DbTx {
   }
 
   /**
-   * `busyDeadlineMs` bounds the outermost BEGIN and COMMIT busy retries (default {@link SQLITE_BUSY_RETRY_DEADLINE_MS};
+   * `busyDeadlineMs` bounds the outermost BEGIN and COMMIT busy retries (default: the context's `busyDeadlineMs`;
    * `0` = one attempt for callers that requeue on BUSY themselves). Ignored for nested savepoints.
    */
   write<T>(fn: (tx: DbTx) => T, options: { behavior?: DbWriteBehavior; busyDeadlineMs?: number } = {}): T {
     if (this.frames.length === 0) this.beforeOuterBegin?.()
     if (this.frames.length > 0) return this.writeSavepoint(fn)
-    const busy = { deadlineMs: options.busyDeadlineMs }
+    const busy = { deadlineMs: options.busyDeadlineMs ?? this.busyDeadlineMs }
     withBusyRetry(() => this.begin(options.behavior ?? 'immediate'), busy)
     const frame: Array<() => void> = []
     this.frames.push(frame)

@@ -71,7 +71,8 @@ describe('heredoc extraction', () => {
 describe('unsafe builtin pipes and chaining are refused (exit 2)', () => {
   const cases = [
     'kovo-run --prove tenancy | jq . | rg foo',
-    'cd /repos && kovo-run',
+    'cd $(id) && kovo-run',
+    'cd /repos && ls && kovo-run',
     'kovo-run || true',
     'kovo-board fact x; ls',
     'kovo-run &',

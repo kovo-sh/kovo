@@ -6,9 +6,8 @@
  * mutation, a probed mutation off the resolver's resource stem, and a premise-only model (no weak-guard leads) attest nothing.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import {
   extractPolicyModel,
@@ -19,7 +18,6 @@ import {
   attestSiblingRolePremise,
   resolveVerifiedRolePremise,
 } from '../src/server/discovery/audit/sibling-role-attestation.ts'
-import { autoResolvedRolePremises } from '../src/server/engine/tools/verify-finding-premises.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
@@ -253,16 +251,6 @@ const tmpRepos: string[] = []
 test.after(() => {
   for (const dir of tmpRepos) rmSync(dir, { recursive: true, force: true })
 })
-/** Materialize a source index as an on-disk repo (the verify_finding auto-resolution walks `repoRoot`). */
-const repoOf = (index: RepoSourceIndex): string => {
-  const root = mkdtempSync(join(tmpdir(), 'gql-resolver-sibling-'))
-  tmpRepos.push(root)
-  for (const f of index.files) {
-    mkdirSync(dirname(join(root, f.rel)), { recursive: true })
-    writeFileSync(join(root, f.rel), f.text)
-  }
-  return root
-}
 
 const admin = { actorPersona: 'org-a:admin', actorTenant: 'org-a', actorRole: 'admin' } as const
 const member = { actorPersona: 'org-a:member', actorTenant: 'org-a', actorRole: 'member' } as const
@@ -348,76 +336,6 @@ const verdict = (
   premise: IntraTenantRolePremise | null,
   over: Partial<IntraTenantRbacInput> = {},
 ) => evaluateIntraTenantRbac({ ...updateWorkspaceBfla, premise, ...over })
-
-test('verify_finding auto-resolution binds a target guard the untouched RBAC kernel confirms on /metadata', () => {
-  const auto = autoResolvedRolePremises(repoOf(workspaceIndex), METADATA_KEY)
-  assert.equal(auto.kind, 'sibling_handler_premise')
-  const guard = auto.premises.find(p => p.kind === 'whitebox_guard' && p.scope === 'target')
-  assert.ok(guard, 'resolver sibling group binds a target-scoped white-box guard')
-  assert.equal(guard.operationKey, METADATA_KEY)
-  const v = verdict(guard)
-  assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
-  assert.equal(v.evidence.requiredRole, 'admin')
-  assert.equal(v.evidence.premiseKind, 'whitebox_guard')
-  // The cited-ref attestation premise confirms identically.
-  const cited = attestSiblingRolePremise(
-    '/nonexistent',
-    'updateWorkspace',
-    'deleteCurrentWorkspace',
-    {
-      index: workspaceIndex,
-      operationKey: METADATA_KEY,
-    },
-  )
-  assert.ok(cited.attested && cited.kernelBindable)
-  assert.equal(verdict(cited.premise as IntraTenantRolePremise).confirmed, true)
-  // Without the host premise the same transcript stays rejected (the pre-fix live failure).
-  assert.equal(verdict(null).rejectedBy, 'missing_role_restriction_premise')
-})
-
-test('0 FP: queries and < 2 admin sibling resolvers bind no kernel premise and the kernel rejects', () => {
-  const root = repoOf(workspaceIndex)
-  assert.deepEqual(
-    autoResolvedRolePremises(root, 'POST /metadata#gql:query:getWorkspace').premises,
-    [],
-  )
-  // The mutation's target guard never transfers onto a read of the same resolver.
-  const guard = autoResolvedRolePremises(root, METADATA_KEY).premises[0]!
-  const readProbe = ex({
-    exchangeId: 'member_read',
-    seq: 4,
-    ...member,
-    ...bearer('member'),
-    requestBody: readWorkspace,
-    responseJson: workspaceState('member'),
-  })
-  const onRead = verdict(guard, { probeExchange: readProbe })
-  assert.equal(onRead.confirmed, false)
-  assert.equal(onRead.rejectedBy, 'premise_operation_mismatch')
-
-  const lone = indexOf({
-    [RESOLVER_FILE]: resolverClass('WorkspaceResolver', [
-      mutation('updateWorkspace'),
-      mutation('deleteCurrentWorkspace', ADMIN),
-      query('getWorkspace'),
-    ]),
-  })
-  const loneAuto = autoResolvedRolePremises(repoOf(lone), METADATA_KEY)
-  assert.deepEqual(loneAuto.premises, [])
-  const loneVerdict = verdict(loneAuto.premises[0] ?? null)
-  assert.equal(loneVerdict.confirmed, false)
-  assert.equal(loneVerdict.rejectedBy, 'missing_role_restriction_premise')
-  const loneCited = attestSiblingRolePremise(
-    '/nonexistent',
-    'updateWorkspace',
-    'deleteCurrentWorkspace',
-    {
-      index: lone,
-      operationKey: METADATA_KEY,
-    },
-  )
-  assert.equal(loneCited.attested, false)
-})
 
 // ---- Live Twenty shape: the NestJS resolver weak-guard lead carries NO route hint. ----
 

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import ts from 'typescript'
+import { labConfigSchema } from '../src/domain.ts'
+import { LAB_ENV_VALUE_MASK, toClientProject } from '../src/server/storage/store-projects-core.ts'
 import { Store } from '../src/server/store.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -24,9 +26,7 @@ function evalExportedFunction<T>(relPath: string, fnName: string): T {
   const js = ts.transpileModule(snippet, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
   }).outputText
-  // Provide LAB_ENV_KEY_RE if referenced by parseLabEnv
-  const keyRe = 'const LAB_ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;'
-  return new Function(`${keyRe}\n${js}\nreturn ${fnName};`)() as T
+  return new Function(`${js}\nreturn ${fnName};`)() as T
 }
 
 function withTempStore(fn: (ctx: { dir: string; store: Store }) => Promise<void> | void) {
@@ -236,7 +236,11 @@ test('Guardrails parseLabEnv/formatLabEnv and UI CRUD stream 1 wiring', () => {
     API_URL: 'http://localhost:3000/v1=a',
   })
   assert.deepEqual(parseLabEnv('{"NODE_ENV":"test"}'), { NODE_ENV: 'test' })
-  assert.throws(() => parseLabEnv('bad_key=1'), /Invalid environment variable key/)
+  assert.throws(() => parseLabEnv('NO_EQUALS'), /Expected KEY=VALUE/)
+  // Key/value rules come from labConfigSchema, not a hand-copied client regex.
+  const badKey = labConfigSchema.safeParse({ env: parseLabEnv('bad_key=1') })
+  assert.equal(badKey.success, false)
+  assert.deepEqual(badKey.error?.issues[0]?.path, ['env', 'bad_key'])
 
   const actionsSrc = readSrc('src/actions.ts')
   const projectRouteSrc = readSrc('src/routes/projects.$projectId.tsx')
@@ -276,4 +280,86 @@ test('Guardrails parseLabEnv/formatLabEnv and UI CRUD stream 1 wiring', () => {
   assert.match(inventorySrc, /clearProjectAssetAccessPolicyAction/)
   assert.match(inventorySrc, /Clear policy/)
   assert.match(inventorySrc, /Edit host/)
+})
+
+test('lab settings save keeps hidden opt-outs, masks env in the client projection, and keeps rule source', async t => {
+  const prevLab = process.env.KOVO_ALLOW_LOCAL_LAB
+  process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+  t.after(() => {
+    if (prevLab === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
+    else process.env.KOVO_ALLOW_LOCAL_LAB = prevLab
+  })
+
+  await withTempStore(({ store }) => {
+    const created = store.createProject({
+      requestId: randomUUID(),
+      name: 'Lab Opt-out Project',
+      seeds: ['http://localhost:3000'],
+      environment: 'local-lab',
+      labConfig: labConfigSchema.parse({
+        enabled: true,
+        buildTimeoutMs: 120_000,
+        allowPublicRegistryDeps: false,
+        env: { DATABASE_URL: 'postgres://app:canary-secret@db/app', NODE_ENV: 'test' },
+      }),
+      sandboxWriteAllowlist: [
+        { origin: 'http://localhost:3000', method: 'POST', pathPattern: '/api/admin/**', source: 'operator_explicit' },
+      ],
+    })
+
+    // The client projection never ships stored env values to the browser.
+    const detail = { project: toClientProject(store.projectDetail(created.id).project) }
+    assert.deepEqual(detail.project.labConfig?.env, { DATABASE_URL: LAB_ENV_VALUE_MASK, NODE_ENV: LAB_ENV_VALUE_MASK })
+    assert.doesNotMatch(JSON.stringify(detail), /canary-secret/)
+
+    // The Guardrails form spreads the stored config beneath its own fields before schema validation.
+    const guardrailsSrc = readSrc('src/components/project/ProjectGuardrailsTab.tsx')
+    assert.match(guardrailsSrc, /candidate = \{[^}]*\.\.\.project\.labConfig,\s*enabled: labEnabled,/)
+    assert.match(guardrailsSrc, /labConfigSchema\.safeParse\(candidate\)/)
+
+    // Emulate that save: unrelated edit + untouched (masked) env text.
+    const parseLabEnv = evalExportedFunction<(raw: string) => Record<string, unknown> | undefined>(
+      'src/components/project/ProjectGuardrailsTab.tsx',
+      'parseLabEnv',
+    )
+    const formatLabEnv = evalExportedFunction<(env: Record<string, string> | undefined) => string>(
+      'src/components/project/ProjectGuardrailsTab.tsx',
+      'formatLabEnv',
+    )
+    const saved = labConfigSchema.parse({
+      ...detail.project.labConfig,
+      enabled: true,
+      repo: 'acme/web',
+      env: parseLabEnv(`${formatLabEnv(detail.project.labConfig?.env)}\nEXTRA=1`),
+    })
+    store.updateProjectLabConfig({ requestId: randomUUID(), projectId: created.id, labConfig: saved })
+    const stored = store.project(created.id).labConfig
+    assert.equal(stored?.allowPublicRegistryDeps, false)
+    assert.equal(stored?.buildTimeoutMs, 120_000)
+    assert.equal(stored?.repo, 'acme/web')
+    assert.deepEqual(stored?.env, {
+      DATABASE_URL: 'postgres://app:canary-secret@db/app',
+      NODE_ENV: 'test',
+      EXTRA: '1',
+    })
+
+    // A masked value for a key with nothing stored fails closed instead of persisting the mask.
+    assert.throws(() => store.updateProjectLabConfig({
+      requestId: randomUUID(),
+      projectId: created.id,
+      labConfig: labConfigSchema.parse({ env: { RENAMED_URL: LAB_ENV_VALUE_MASK } }),
+    }), /RENAMED_URL" has no stored value/)
+    assert.equal(store.project(created.id).labConfig?.env?.DATABASE_URL, 'postgres://app:canary-secret@db/app')
+
+    // Re-sending the rule list (as add/edit/remove does) keeps each rule's source.
+    const rules = store.project(created.id).sandboxWriteAllowlist
+    const updated = store.updateProjectSandboxWriteAllowlist({
+      requestId: randomUUID(),
+      projectId: created.id,
+      sandboxWriteAllowlist: [...rules, { origin: 'http://localhost:3000', method: 'PUT', pathPattern: '/api/items' }],
+    })
+    assert.equal(updated.sandboxWriteAllowlist[0]?.source, 'operator_explicit')
+    assert.equal(updated.sandboxWriteAllowlist[1]?.source, undefined)
+    assert.equal(store.project(created.id).sandboxWriteAllowlist[0]?.source, 'operator_explicit')
+  })()
 })

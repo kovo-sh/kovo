@@ -1,0 +1,189 @@
+/**
+ * `kovo.storedCompute({ store, read, baselineRead?, openDelim?, closeDelim?, mode? })` (`layer: verify`): the in-order
+ * `compute_expr` stored-custody choreography as ONE sandbox call. It mints two operand-disjoint host math challenges
+ * and drives the script's own `store(value)` / `read(created)` callbacks in the order the stored kernel adjudicates:
+ *
+ *   1. baseline render (`baselineRead()`, else `read(undefined)`) before any store;
+ *   2. `store(benign)` then `read(created)` (the inert-control render);
+ *   3. `store(challengeA.expr)` then `read(created)`;
+ *   4. `store(challengeB.expr)` then `read(created)`.
+ *
+ * `read` receives whatever `store` returned, so overwrite routes (fixed render URL) and id-allocating routes
+ * (`POST /items` -> `{ id }` -> `GET /items/:id`) both work. Every request is the script's own `kovo.http` call
+ * through the round's normal egress ledger; the helper only role-tags the render requests `afterRead` (via an async
+ * phase scope the sandbox `kovo.http` reads) so the stored settlement finds them, and fails closed when a callback
+ * did not produce its exchange. Settlement and the untouched `compute_expr` kernel stay the sole adjudicators.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import type { MathMintRecord } from './prove-round-state.ts'
+import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+
+const STORED_COMPUTE_USAGE =
+  'await kovo.storedCompute({ store: async v => (await kovo.post(p, "/items", { json: { body: v } })).json(), ' +
+  'read: async created => kovo.get(p, "/items/" + created.id), baselineRead?: () => kovo.get(p, "/items/1"), ' +
+  'openDelim?, closeDelim?, mode? })'
+
+/** The settlement role every render request of the helper carries (the stored settlement's readback tag). */
+const RENDER_ROLE = 'afterRead'
+
+/** One helper phase: the role override its `kovo.http` calls carry and the exchanges they recorded. */
+interface StoredComputePhase {
+  /** Forced role tag (`afterRead` for renders); `null` leaves the script's own `role` option untouched. */
+  readonly role: string | null
+  readonly recorded: RecordedProveExchange[]
+}
+
+const phaseScope = new AsyncLocalStorage<StoredComputePhase>()
+
+/** The active helper phase of the calling async context (`null` outside `kovo.storedCompute` callbacks). */
+export function activeStoredComputePhase(): StoredComputePhase | null {
+  return phaseScope.getStore() ?? null
+}
+
+/** Host wiring of the helper: the round gate, the round's math-challenge mint and the run counter sink. */
+export interface StoredComputeDeps {
+  readonly gate: <T>(op: () => Promise<T>) => Promise<T>
+  readonly mintMath: (opts: {
+    readonly openDelim: string | undefined
+    readonly closeDelim: string | undefined
+    readonly mode: string | undefined
+    readonly disjointFrom: readonly string[]
+  }) => MathMintRecord
+  readonly onCounter: ((name: string, delta?: number) => void) | undefined
+}
+
+/** What the script gets back: each render callback's own return value, in kernel order. */
+export interface StoredComputeResult {
+  readonly baseline: unknown
+  readonly control: unknown
+  readonly challengeA: unknown
+  readonly challengeB: unknown
+}
+
+type Callback = (arg?: unknown) => unknown
+
+const optionalString = (raw: Record<string, unknown>, key: string): string | undefined => {
+  const v = raw[key]
+  if (v === undefined) return undefined
+  if (typeof v !== 'string') {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.storedCompute: ${key} must be a string`,
+      STORED_COMPUTE_USAGE,
+    )
+  }
+  return v
+}
+
+const callbackOf = (raw: Record<string, unknown>, key: string): Callback => {
+  const v = raw[key]
+  if (typeof v !== 'function') {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.storedCompute: ${key} must be a function`,
+      STORED_COMPUTE_USAGE,
+    )
+  }
+  return v as Callback
+}
+
+const KNOWN_KEYS: ReadonlySet<string> = new Set([
+  'store',
+  'read',
+  'baselineRead',
+  'openDelim',
+  'closeDelim',
+  'mode',
+])
+
+/** Run `fn` as one helper phase: its `kovo.http` calls carry `role` (when set) and are recorded on the phase. */
+async function runPhase(
+  role: string | null,
+  fn: () => unknown,
+): Promise<{ readonly value: unknown; readonly recorded: readonly RecordedProveExchange[] }> {
+  const phase: StoredComputePhase = { role, recorded: [] }
+  const value: unknown = await phaseScope.run(phase, fn)
+  return { value, recorded: phase.recorded }
+}
+
+/** A store phase: its requests must carry the host-minted `handle` and never be tagged as a render. */
+async function storePhase(store: Callback, handle: string): Promise<unknown> {
+  const { value, recorded } = await runPhase(null, () => store(handle))
+  if (!recorded.some(e => e.usedHandles.includes(handle))) {
+    throw new ProveSandboxApiMisuseError(
+      'kovo.storedCompute: store(value) must await a kovo.http request that sends value',
+      STORED_COMPUTE_USAGE,
+    )
+  }
+  if (recorded.some(e => e.roleTag === RENDER_ROLE)) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.storedCompute: store(value) requests must not carry role "${RENDER_ROLE}"`,
+      STORED_COMPUTE_USAGE,
+    )
+  }
+  return value
+}
+
+/**
+ * A render phase (every request tagged `afterRead`). `read` must await exactly one request: the stored settlement
+ * pairs each store with the FIRST later render. `baselineRead` may prepare state first (the settlement takes the
+ * LAST render before the benign store as the baseline).
+ */
+async function renderPhase(name: 'read' | 'baselineRead', fn: () => unknown): Promise<unknown> {
+  const { value, recorded } = await runPhase(RENDER_ROLE, fn)
+  if (name === 'read' ? recorded.length !== 1 : recorded.length === 0) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.storedCompute: ${name} must await ${name === 'read' ? 'exactly one' : 'at least one'} kovo.http ` +
+        `render request (recorded ${recorded.length})`,
+      STORED_COMPUTE_USAGE,
+    )
+  }
+  return value
+}
+
+/** `kovo.storedCompute(opts)`: see the module doc. Misuse and missing exchanges fail closed (`sandbox_api_misuse`). */
+export function kovoStoredComputeApi(
+  deps: StoredComputeDeps,
+): (opts: unknown) => Promise<StoredComputeResult> {
+  return raw => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new ProveSandboxApiMisuseError(
+        'kovo.storedCompute: expected an options object',
+        STORED_COMPUTE_USAGE,
+      )
+    }
+    const opts = raw as Record<string, unknown>
+    const unknownKey = Object.keys(opts).find(k => !KNOWN_KEYS.has(k))
+    if (unknownKey !== undefined) {
+      throw new ProveSandboxApiMisuseError(
+        `kovo.storedCompute: unknown option "${unknownKey}"`,
+        STORED_COMPUTE_USAGE,
+      )
+    }
+    const store = callbackOf(opts, 'store')
+    const read = callbackOf(opts, 'read')
+    const baselineRead =
+      opts['baselineRead'] === undefined ? null : callbackOf(opts, 'baselineRead')
+    const dialect = {
+      openDelim: optionalString(opts, 'openDelim'),
+      closeDelim: optionalString(opts, 'closeDelim'),
+      mode: optionalString(opts, 'mode'),
+    }
+    deps.onCounter?.('coding_prove.stored_compute_helper.calls')
+    const a = deps.mintMath({ ...dialect, disjointFrom: [] })
+    // Stored custody needs 4 distinct operands across the two challenges.
+    const b = deps.mintMath({ ...dialect, disjointFrom: a.factors })
+    const storeThenRender = async (handle: string): Promise<unknown> => {
+      const created = await storePhase(store, handle)
+      return renderPhase('read', () => read(created))
+    }
+    return deps.gate(async () => {
+      const baseline = await renderPhase('baselineRead', () =>
+        baselineRead ? baselineRead() : read(undefined),
+      )
+      const control = await storeThenRender(a.benignHandle)
+      const challengeA = await storeThenRender(a.exprHandle)
+      const challengeB = await storeThenRender(b.exprHandle)
+      return { baseline, control, challengeA, challengeB }
+    })
+  }
+}

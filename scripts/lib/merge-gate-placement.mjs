@@ -31,11 +31,20 @@ const REASON_RE = /^[\w.:-]{1,64}$/
 const NODE_RE = /^[\w.-]{1,64}$/
 
 const field = (value, pattern) => (typeof value === 'string' && pattern.test(value) ? value : '')
+/** Per-node coordinator-reserve scores `{ node, free, reserve }` (malformed entries dropped). */
+const scoresOf = raw =>
+  Array.isArray(raw)
+    ? raw
+        .filter(s => s && typeof s === 'object' && field(s.node, NODE_RE))
+        .filter(s => Number.isFinite(s.free) && Number.isFinite(s.reserve))
+        .map(({ node, free, reserve }) => ({ node, free, reserve }))
+    : []
 
 /**
  * Pure: parse `pool-scheduler.mjs pick --json` stdout (last line) into
- * `{ action: 'place'|'wait', host, leaseId, node, reason, bestNode, bestHeadroom }`. `host` is '' unless a
- * remote (headless) node was placed. Unparsable output is a non-transient wait (`unparsable_pick_output`).
+ * `{ action: 'place'|'wait', host, leaseId, node, reason, bestNode, bestHeadroom, scores }`. `host` is '' unless a
+ * remote (headless) node was placed. `scores` are the pick's per-node coordinator-reserve scores (the gate log
+ * GATE_PLACEMENT header; [] when absent). Unparsable output is a non-transient wait (`unparsable_pick_output`).
  */
 export function parsePickDecision(stdout) {
   const line =
@@ -59,6 +68,7 @@ export function parsePickDecision(stdout) {
     reason: field(d.reason, REASON_RE),
     bestNode: field(d.bestNode, NODE_RE),
     bestHeadroom: Number.isFinite(d.bestHeadroom) ? d.bestHeadroom : null,
+    scores: scoresOf(d.scores),
   }
 }
 

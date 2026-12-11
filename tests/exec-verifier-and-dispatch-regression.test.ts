@@ -23,15 +23,13 @@ import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
-import type { CompositeProofReceipt, HostSignedTranscript } from '../src/server/composite-receipt.ts'
+import type { CompositeProofReceipt } from '../src/server/composite-receipt.ts'
 import {
   classifyRootViolationQuotientPair,
   extractCompositeChainDedupSignature,
   isSameTerminalCompositeClassCompatible,
   matchesSameTerminalCrossClassCompositeRow,
-  resolveCompositeSupersessionMatch,
 } from '../src/server/core/dedup/composite-chain-dedup.ts'
-import type { UpstreamSupersessionEndpointLike } from '../src/server/core/dedup/composite-chain-dedup.ts'
 import {
   extractRootViolationEdge,
   isAnchoredRootEdge,
@@ -52,10 +50,7 @@ import { retestCompositeChainPatch } from '../src/server/remediation/patch-workf
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { defaultExplicitProviderTimeouts, provider, providerPool } from '../src/server/runtime/llm/provider.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  buildCompositeVerifyOptionsFromGrant,
-  extractHopActors,
-} from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 // Consolidated from tests/fix-p2-unauth-cwe.test.ts.
@@ -113,47 +108,6 @@ describe('unauthenticated hop actors and CWE mapping', () => {
   const denied = (route: string) => [{ principal: UNAUTHENTICATED_HOP_ACTOR, method: 'GET', route }]
   const subj = (rec: unknown, extra: Partial<RootMintSubject> = {}): RootMintSubject =>
     ({ origin: ORIGIN, compositeReceipt: rec, hopActors: UNAUTH_ACTORS, vulnClass: (rec as { terminalVulnClass: string }).terminalVulnClass, ...extra })
-
-  // ---------------------------------------------------------------------------------------------
-  // Fix 1a — extractHopActors: 'unauthenticated' vs null (unknown)
-  // ---------------------------------------------------------------------------------------------
-
-  function hostEntry(exchangeId: string, over: { handle?: string | null; actorPersona?: string | null; headers?: Record<string, string> | null; op?: string; consumed?: string; tenant?: string } = {}) {
-    return {
-      exchangeId, op: over.op ?? 'http', ...(over.actorPersona !== undefined ? { actorPersona: over.actorPersona } : {}),
-      ...(over.consumed ? { consumedCapabilityId: over.consumed } : {}), ...(over.tenant ? { actorTenant: over.tenant } : {}),
-      step: {
-        id: exchangeId, arm: 'probe', method: 'POST', route: '/v1/workspaces', pathAndQuery: '/v1/workspaces', status: 200,
-        actor: { handle: over.handle ?? null, role: null, tenant: null, auth: 'unknown', sameSite: null },
-        requestHeaders: over.headers === undefined ? { 'content-type': 'application/json' } : over.headers,
-      },
-    }
-  }
-
-  test('1a: extractHopActors emits unauthenticated for observed credentialless hops and null for unknown hops', () => {
-    const rec = receipt('c-actors', [
-      { hopId: 'h1', method: 'POST', path: '/v1/workspaces' }, { hopId: 'h2', method: 'GET', path: '/v1/a' }, { hopId: 'h3', method: 'GET', path: '/v1/b' },
-      { hopId: 'h4', method: 'GET', path: '/v1/c' }, { hopId: 'h5', method: 'GET', path: '/v1/d' }, { hopId: 'h6', method: 'GET', path: '/v1/e' },
-      { hopId: 'h7', method: 'GET', path: '/v1/f' }, { hopId: 'h8', method: 'GET', path: '/v1/g' },
-    ], []) as unknown as CompositeProofReceipt
-    rec.hops[7]!.exchangeIds = []
-    const transcript = { entries: [
-      hostEntry('c-actors-h1'), // credentialless
-      hostEntry('c-actors-h2', { actorPersona: 'alice' }), // real persona
-      hostEntry('c-actors-h3', { actorPersona: 'cap:hop_h1:owner', consumed: 'cap:hop_h1:owner' }), // capability-injected
-      hostEntry('c-actors-h4', { headers: { Authorization: '[redacted]' } }), // ad-hoc credential header, no persona
-      hostEntry('c-actors-h5', { headers: null }), // header map never observed
-      hostEntry('c-actors-h6', { op: 'crypto' }), // host-local op, not a network exchange
-      hostEntry('c-actors-h7', { tenant: 'org_a' }), // host-bound identity
-    ] } as unknown as HostSignedTranscript
-    assert.deepEqual(extractHopActors(rec, transcript), {
-      h1: 'unauthenticated', h2: 'alice', h3: 'cap:hop_h1:owner', h4: null, h5: null, h6: null, h7: null, h8: null,
-    })
-    // A hop whose cited exchanges are missing from the host transcript stays unknown.
-    assert.equal(extractHopActors(rec, { entries: [] } as unknown as HostSignedTranscript).h1, null)
-    // The step actor handle still wins when `actorPersona` is absent.
-    assert.equal(extractHopActors(rec, { entries: [hostEntry('c-actors-h1', { handle: 'bob' })] } as unknown as HostSignedTranscript).h1, 'bob')
-  })
 
   test('1a: shared credentialless predicate and persona helper', () => {
     assert.equal(isCredentiallessExchange([null, '', []], ['content-type', 'accept']), true)
@@ -292,38 +246,6 @@ describe('unauthenticated hop actors and CWE mapping', () => {
     assert.equal(classifyRootViolationQuotientPair(findingLike('f1', '/v1/billing/export'), findingLike('f2', '/v1/audit/logs')), 'lateral')
     const plain = { hopCount: 2 }
     assert.equal(withCallerDenials(plain, { transcriptRecords: [] }), plain, 'nothing observed: same reference')
-  })
-
-  // ---------------------------------------------------------------------------------------------
-  // Fix 1d — rootMintSpec ranks real capability mints above derived_crypto_binding-only lookups
-  // ---------------------------------------------------------------------------------------------
-
-  test('1d: a derived_crypto_binding-only key lookup never outranks a real capability mint as the composite root', () => {
-    // h0 looks up signing material (derived crypto binding only), h1 mints the session; two terminals share the session root.
-    const chain = (chainId: string, lookup: string, terminalMethod: string, terminal: string) => receipt(chainId, [
-      { hopId: 'h0', method: 'GET', path: lookup },
-      { hopId: 'h1', method: 'POST', path: '/v1/invites/redeem', caps: ['cap:hop_h1:member'], entityId: 'inv-1' },
-      { hopId: 'h2', method: terminalMethod, path: terminal },
-    ], [['h0', 'h1', 'cap:hop_h0:key', 'derived_crypto_binding'], ['h1', 'h2', 'cap:hop_h1:member']], 'bola')
-    const exact = (a: UpstreamSupersessionEndpointLike, b: UpstreamSupersessionEndpointLike) => a.origin === b.origin && a.method === b.method && a.normalizedEndpoint === b.normalizedEndpoint
-    const res = resolveCompositeSupersessionMatch<UpstreamSupersessionEndpointLike>({
-      incomingReceipt: chain('c-mut', '/v1/keys/signing', 'PUT', '/v1/projects/7/owner') as never, incomingOrigin: ORIGIN, incomingUpstreamNonGeneric: [], incomingVulnClass: 'bola',
-      earlierCompReceipt: chain('c-read', '/v1/keys/verification', 'GET', '/v1/projects/7/settings') as never, earlierOrigin: ORIGIN, earlierEndpoints: [], earlierVulnClass: 'bola',
-      endpointsMatchExact: exact,
-    })
-    assert.equal(res.sharedMintRoot, true, 'distinct lookups no longer mask the shared session mint root')
-    assert.equal(res.direction, 'incoming_supersedes_earlier')
-    // Different real mints stay apart.
-    const other = receipt('c-other', [
-      { hopId: 'h0', method: 'GET', path: '/v1/keys/verification' },
-      { hopId: 'h1', method: 'POST', path: '/v1/shares/accept', caps: ['cap:hop_h1:member'], entityId: 'inv-1' },
-      { hopId: 'h2', method: 'GET', path: '/v1/projects/7/settings' },
-    ], [['h0', 'h1', 'cap:hop_h0:key', 'derived_crypto_binding'], ['h1', 'h2', 'cap:hop_h1:member']], 'bola')
-    const apart = resolveCompositeSupersessionMatch<UpstreamSupersessionEndpointLike>({
-      incomingReceipt: chain('c-mut2', '/v1/keys/signing', 'PUT', '/v1/projects/7/owner') as never, incomingOrigin: ORIGIN, incomingUpstreamNonGeneric: [], incomingVulnClass: 'bola',
-      earlierCompReceipt: other as never, earlierOrigin: ORIGIN, earlierEndpoints: [], earlierVulnClass: 'bola', endpointsMatchExact: exact,
-    })
-    assert.notEqual(apart.sharedMintRoot, true)
   })
 
   // ---------------------------------------------------------------------------------------------
@@ -588,7 +510,7 @@ describe('OpenAPI spec intake path-key preservation', () => {
   /**
    * Fast hermetic regression tests for Stream D (`agents/fix-gb-unblind-and-escalation`):
    *   Fix 1: `upsertProjectSpecRaw` JSON value-only redaction & YAML path-key preservation.
-   *   Fix 2: `isPromotableCodeAuditFact` & `convertCodeAuditSuspectsToChainSteps` closure/refutation + `!sourceMounted` guards.
+   *   Fix 2: (retired) code-audit suspect promotion closure/refutation + `!sourceMounted` guards.
    *   Fix 3: Unconditional `revokedStale` detection + stopping read-only `viewer` from hijacking multi-hop Hop 1.
    *   Fix 4: Uncovered Operation × Persona-Tier Coverage Matrix.
    */

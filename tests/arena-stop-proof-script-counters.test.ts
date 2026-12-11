@@ -14,7 +14,7 @@ import type {
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
+import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
 
 const target = 'http://127.0.0.1:1'
@@ -43,7 +43,7 @@ async function settleScript(
 
 function neverFinishes() {
   const { promise, reject } = Promise.withResolvers<KovoEngineResult>()
-  // Tests settle this after the stop so the abandoned-run tracker and listener can be disposed.
+  // Settled only by the cell stop (the engine's unwind), never on its own.
   return { promise, finish: () => reject(new Error('fixture ended')) }
 }
 
@@ -87,6 +87,7 @@ test('signal stop counts final seam verdicts once, including a separate direct p
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
+          persistSwarmLead: () => {}, // no durable run board in this harness
           factLog,
           persistHostConfirmedReceipt: bindHostReceiptPersistence({
             sink: {
@@ -137,7 +138,8 @@ test('signal stop counts final seam verdicts once, including a separate direct p
   const cell = race.cell(runtime, { target, engineId: 'minimal' })
   t.after(() => cell.dispose())
   const pending = neverFinishes()
-  t.after(pending.finish)
+  // The engine unwinds on the cell stop (inside the registered flush grace), like the production engine.
+  cell.engineStop.signal.addEventListener('abort', pending.finish)
   const stopped = cell.run(pending.promise)
 
   await Promise.all([

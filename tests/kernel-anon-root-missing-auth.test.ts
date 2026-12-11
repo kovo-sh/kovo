@@ -27,7 +27,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 import { isCredentiallessEntry, originHasAllowlistedAttacker } from '../src/server/kernel/invariants/credential-provenance.ts'
 import { sha256Hex } from '../src/server/kernel/invariants/crypto-forgery.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
 

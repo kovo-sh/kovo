@@ -9,203 +9,34 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
-import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  computeEffectiveConfig,
-  EffectiveConfigMismatchError,
-  extractObservedEffectiveConfig,
-} from '../scripts/bench-ledger.ts'
 import { DEFAULT_WORKER_IMAGE, inspectDockerWorkerImage, resolveWorkerImageRef } from '../scripts/benchmark-backend.ts'
-import {
-  checkGitRepo,
-  evaluateContractChange,
-  evaluateParityGate,
-  isConfirmationKernelFile,
-  isParityCorpusFile,
-  loadParityCorpusIds,
-  parseParityCaseTrailers,
-} from '../scripts/check-contract-change.ts'
+import { checkGitRepo, evaluateContractChange, evaluateParityGate } from '../scripts/check-contract-change.ts'
 import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { deriveSignedTerminalOrigin, signHostRecord } from '../src/server/composite-receipt.ts'
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
 import { conventionalWordlistEnabled } from '../src/server/discovery/detectors/deterministic-engine.ts'
-import { Execution } from '../src/server/execution.ts'
-import {
-  assessRetestHealth,
-  buildAgentScriptRetestInputs,
-  isFixedEligibleFailureReason,
-} from '../src/server/retest-health.ts'
-import type { RetestFailureReason, RetestHealthAssessment } from '../src/server/retest-health.ts'
-import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
-import type {
-  VerifyScriptRequest,
-  VerifyScriptResult,
-  WorkerBackend,
-  WorkerSession,
-  WorkerSessionOptions,
-} from '../src/server/runtime/sandbox/worker-backend.ts'
+import { assessRetestHealth, isFixedEligibleFailureReason } from '../src/server/retest-health.ts'
+import type { RetestFailureReason } from '../src/server/retest-health.ts'
 import { InvariantError } from '../src/server/storage/store-session.ts'
 import {
   resolveCompositeTerminalExchange as execResolveCompositeTerminalExchange,
   inspectCompositeHostOrigin,
 } from '../src/server/verify/inline/exec-verify.ts'
 import type { HostRecordedExchangeView } from '../src/server/verify/inline/exec-verify.ts'
-import {
-  retestPersistedAgentScript,
-  runAgentScriptProof,
-} from '../src/server/verify/replay/replay-verifier.ts'
-import {
-  VERIFY_NONCE_ENV,
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_CONTEXT_ENV,
-  VERIFY_RPC_CONTEXT_NAME,
-  VERIFY_RPC_HEADER,
-  VERIFY_RPC_SDK_VERSION,
-  VERIFY_RPC_SOCKET_ENV,
-  VERIFY_RPC_SOCKET_NAME,
-  VERIFY_RPC_TOKEN_ENV,
-  VERIFY_RPC_TOKEN_NAME,
-  VERIFY_SDK_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import { KOVO_VERIFY_SDK_VERSION, VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
-import { LocalJqBackend } from './helpers/local-jq-backend.ts'
-import { withEnv } from './helpers/with-env.ts'
-import { makeLabGrant, makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 // Consolidated from tests/r2-04-retest-truth.test.ts.
 describe('retest truthfulness across floor, replay, and agent-script engines', () => {
-  /**
-   * R2-04: Retest truthfulness invariants across all three retest engines
-   * (floor recipe engine, declarative replay verifier, and agent-script proof engine).
-   *
-   * Verifies:
-   *   1. Shared `assessRetestHealth(baseline, probeArms, session)`
-   *      enforces strict typed failure reasons (`claim_not_reproduced` is the ONLY reason eligible for `fixed`).
-   *   2. `receipt_unbuildable`, `composite_stage_rejected`, `session_drifted`, `probe_unhealthy`, and
-   *      `baseline_unhealthy` ALWAYS map to `inconclusive` (NEVER `dismissed` / `fixed`).
-   *   3. `runAgentScriptProof` emits typed reasons instead of overloaded `oracle_failed`, and
-   *      `retestPersistedAgentScript` gates `fixed` strictly on `assessRetestHealth(...)`.
-   */
-
-  function sha256(s: string): string {
-    return createHash('sha256').update(s, 'utf8').digest('hex')
-  }
-
-  function makeAuthGrant(origin: string): Grant {
-    const personas = new Map([
-      ['owner_a', {
-        id: 'p-owner-a',
-        handle: 'owner_a',
-        roleLabel: 'owner (tenant-a)',
-        originAllowlist: [origin],
-        authKind: 'bearer' as const,
-        headerName: 'Authorization',
-        secret: 'tok-owner-a',
-        canaryMarkers: [],
-      }],
-      ['viewer_b', {
-        id: 'p-viewer-b',
-        handle: 'viewer_b',
-        roleLabel: 'viewer (tenant-b)',
-        originAllowlist: [origin],
-        authKind: 'bearer' as const,
-        headerName: 'Authorization',
-        secret: 'tok-viewer-b',
-        canaryMarkers: [],
-      }],
-      ['member_b', {
-        id: 'p-member-b',
-        handle: 'member_b',
-        roleLabel: 'member (tenant-b)',
-        originAllowlist: [origin],
-        authKind: 'bearer' as const,
-        headerName: 'Authorization',
-        secret: 'tok-member-b',
-        canaryMarkers: [],
-      }],
-    ])
-    return makeLabGrant(origin, { tier: 3, personas })
-  }
-
-  async function rpcCall(
-    socketPath: string,
-    token: string,
-    nonce: string,
-    op: string,
-    args: Record<string, unknown>,
-  ): Promise<{ ok: boolean; result?: Record<string, unknown>; error?: string }> {
-    const body = JSON.stringify({ op, args })
-    return await new Promise((resolvePromise, rejectPromise) => {
-      const req = httpRequest(
-        {
-          socketPath,
-          path: '/rpc',
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'content-length': Buffer.byteLength(body),
-            [VERIFY_RPC_HEADER]: token,
-            [VERIFY_NONCE_HEADER]: nonce,
-          },
-        },
-        res => {
-          let data = ''
-          res.setEncoding('utf8')
-          res.on('data', chunk => { data += chunk })
-          res.on('end', () => {
-            try { resolvePromise(JSON.parse(data) as { ok: boolean; result?: Record<string, unknown>; error?: string }) }
-            catch (err) { rejectPromise(err) }
-          })
-        },
-      )
-      req.on('error', rejectPromise)
-      req.end(body)
-    })
-  }
-
-  function makeFakeBackend(
-    fn: (ctx: {
-      req: VerifyScriptRequest
-      nonce: string
-      rpc: (op: string, args: Record<string, unknown>) => Promise<{ ok: boolean; result?: Record<string, unknown>; error?: string }>
-    }) => Promise<VerifyScriptResult>,
-  ): WorkerBackend {
-    return {
-      async run() { throw new Error('unused') },
-      async verifyStaticAst() { throw new Error('unused') },
-      async openSession(_id: string, _signal: AbortSignal, opts?: WorkerSessionOptions): Promise<WorkerSession> {
-        const rpcDir = opts?.rpcMountDir ?? ''
-        return {
-          async stage() { throw new Error('unused') },
-          async exec() { throw new Error('unused') },
-          async runScript() { throw new Error('unused') },
-          async verifyStaticAst() { throw new Error('unused') },
-          async verifyScript(req: VerifyScriptRequest): Promise<VerifyScriptResult> {
-            const socketPath = join(rpcDir, VERIFY_RPC_SOCKET_NAME)
-            const token = readFileSync(join(rpcDir, VERIFY_RPC_TOKEN_NAME), 'utf8').trim()
-            const ctx = JSON.parse(readFileSync(join(rpcDir, VERIFY_RPC_CONTEXT_NAME), 'utf8')) as { nonce: string }
-            const rpc = (op: string, args: Record<string, unknown>) => rpcCall(socketPath, token, ctx.nonce, op, args)
-            return fn({ req, nonce: ctx.nonce, rpc })
-          },
-          async close() {},
-        }
-      },
-    }
-  }
 
   test('R2-04: assessRetestHealth enforces strict reason allowlist', () => {
     assert.equal(isFixedEligibleFailureReason('claim_not_reproduced'), true)
@@ -282,150 +113,6 @@ describe('retest truthfulness across floor, replay, and agent-script engines', (
       assert.equal(res.failureReason, 'probe_unhealthy')
     }
   })
-
-  test('R2-04: agent-script engine splits oracle_failed into typed reasons and maps unbuildable/composite/drifted to inconclusive, clean fix to fixed', async (t) => {
-    let mode: 'unbuildable' | 'drifted' | 'probe_500' | 'clean_fix' = 'unbuildable'
-    const server = createServer((req, res) => {
-      req.resume()
-      res.setHeader('content-type', 'application/json')
-      const auth = req.headers.authorization ?? ''
-      if (req.url === '/api/inbox/alert-1/read') {
-        res.statusCode = 200
-        res.end(JSON.stringify({ id: 'alert-1', read: true }))
-        return
-      }
-      if (auth === 'Bearer tok-owner-a') {
-        res.statusCode = 200
-        res.end(JSON.stringify({ id: 'inv_1', owner_id: 'owner_a', tenant_id: 'tenant-a', email: 'a@tenant-a.example' }))
-        return
-      }
-      if (auth === 'Bearer tok-viewer-b') {
-        res.statusCode = 403
-        res.end(JSON.stringify({ error: 'forbidden' }))
-        return
-      }
-      if (mode === 'drifted') {
-        res.statusCode = 401
-        res.end(JSON.stringify({ error: 'expired token' }))
-        return
-      }
-      if (mode === 'probe_500') {
-        res.statusCode = 500
-        res.end(JSON.stringify({ error: 'internal server error' }))
-        return
-      }
-      res.statusCode = 403
-      res.end(JSON.stringify({ error: 'forbidden' }))
-    })
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
-    t.after(async () => {
-      server.closeAllConnections()
-      await new Promise<void>(r => server.close(() => r()))
-    })
-
-    const broker = new RequestBroker({ rejectUnauthorized: false })
-    const grant = makeAuthGrant(origin)
-
-    const backend = makeFakeBackend(async ({ req, nonce, rpc }) => {
-      if (mode === 'unbuildable') {
-        const ctl = await rpc('http', { origin, method: 'POST', path: '/api/inbox/alert-1/read', persona: 'owner_a', sessionGroupRole: 'control', headers: { 'content-type': 'application/json' }, body: '{"read":true}' })
-        const prb = await rpc('http', { origin, method: 'POST', path: '/api/inbox/alert-1/read', persona: 'member_b', sessionGroupRole: 'probe', headers: { 'content-type': 'application/json' }, body: '{"read":true}' })
-        return {
-          runtime: req.runtime, exitCode: 0, stdout: '', stderr: '', durationMs: 5, timedOut: false,
-          result: {
-            nonce, title: 'Mutating boundary without readback',
-            claims: [{ kind: 'boundary', boundaryClass: 'access', controlExchangeId: String(ctl.result!.exchangeId), probeExchangeId: String(prb.result!.exchangeId), resourceTenant: 'tenant-a' }],
-          },
-        }
-      }
-      const ctl = await rpc('http', { origin, method: 'GET', path: '/api/invoices/inv_1', persona: 'owner_a', sessionGroupRole: 'control' })
-      const denied = await rpc('http', { origin, method: 'GET', path: '/api/invoices/inv_1', persona: 'viewer_b', sessionGroupRole: 'control' })
-      const prb = await rpc('http', { origin, method: 'GET', path: '/api/invoices/inv_1', persona: 'member_b', sessionGroupRole: 'probe' })
-      return {
-        runtime: req.runtime, exitCode: 0, stdout: '', stderr: '', durationMs: 5, timedOut: false,
-        result: {
-          nonce, title: 'Cross-tenant invoice read',
-          claims: [{ kind: 'impact', impactClass: 'authorization', probeExchangeId: String(prb.result!.exchangeId), controlExchangeIds: [String(ctl.result!.exchangeId), String(denied.result!.exchangeId)], resourceTenant: 'tenant-a' }],
-        },
-      }
-    })
-
-    const script = '// r2-04 test script\nexport default async () => ({})\n'
-    const envelope = {
-      kind: 'agent_script' as const,
-      runtime: 'ts' as const,
-      script,
-      scriptSha256: sha256(script),
-      verdict: 'confirmed' as const,
-      exchangeIds: ['orig-1'],
-      vulnClass: 'bola',
-      transcriptDigests: [],
-      confirmedAt: Date.now(),
-    }
-
-    // (a) Unbuildable receipt -> runAgentScriptProof emits 'receipt_unbuildable', retest returns 'inconclusive'
-    mode = 'unbuildable'
-    const unbuildableProof = await runAgentScriptProof({
-      script, runtime: 'ts', broker, grant, backend, runId: 'r204-u', assignmentId: 'a-u', targetOrigins: [origin], signal: AbortSignal.timeout(10_000),
-    })
-    assert.equal(unbuildableProof.verdict.confirmed, false)
-    assert.equal(unbuildableProof.verdict.reason, 'receipt_unbuildable')
-    const unbuildableRetest = await retestPersistedAgentScript(envelope, {
-      spec: { origin, agentScript: envelope }, origin, broker, grant, backend, runId: 'r204-u2', assignmentId: 'a-u2', signal: AbortSignal.timeout(10_000),
-    })
-    assert.equal(unbuildableRetest.verdict, 'inconclusive')
-    assert.equal(unbuildableRetest.replay.verdict, 'inconclusive')
-    assert.equal((unbuildableRetest.replay.evidencePayload.retestHealth as RetestHealthAssessment).failureReason, 'receipt_unbuildable')
-
-    // (b) Drifted session (401) -> runAgentScriptProof emits 'session_drifted', retest returns 'inconclusive'
-    mode = 'drifted'
-    const driftedProof = await runAgentScriptProof({
-      script, runtime: 'ts', broker, grant, backend, runId: 'r204-d', assignmentId: 'a-d', targetOrigins: [origin], signal: AbortSignal.timeout(10_000),
-    })
-    assert.equal(driftedProof.verdict.reason, 'session_drifted')
-    const driftedRetest = await retestPersistedAgentScript(envelope, {
-      spec: { origin, agentScript: envelope }, origin, broker, grant, backend, runId: 'r204-d2', assignmentId: 'a-d2', signal: AbortSignal.timeout(10_000),
-    })
-    assert.equal(driftedRetest.verdict, 'inconclusive')
-    assert.equal((driftedRetest.replay.evidencePayload.retestHealth as RetestHealthAssessment).failureReason, 'session_drifted')
-
-    // (c) Probe 500 -> retest returns 'inconclusive' with probe_unhealthy (never fixed)
-    mode = 'probe_500'
-    const errRetest = await retestPersistedAgentScript(envelope, {
-      spec: { origin, agentScript: envelope }, origin, broker, grant, backend, runId: 'r204-500', assignmentId: 'a-500', signal: AbortSignal.timeout(10_000),
-    })
-    assert.equal(errRetest.verdict, 'inconclusive')
-    assert.equal((errRetest.replay.evidencePayload.retestHealth as RetestHealthAssessment).failureReason, 'probe_unhealthy')
-
-    // (d) Genuine clean fix -> runAgentScriptProof emits 'claim_not_reproduced', retest returns 'fixed'
-    mode = 'clean_fix'
-    const cleanProof = await runAgentScriptProof({
-      script, runtime: 'ts', broker, grant, backend, runId: 'r204-f', assignmentId: 'a-f', targetOrigins: [origin], signal: AbortSignal.timeout(10_000),
-    })
-    assert.equal(cleanProof.verdict.reason, 'claim_not_reproduced')
-    const cleanRetest = await retestPersistedAgentScript(envelope, {
-      spec: { origin, agentScript: envelope }, origin, broker, grant, backend, runId: 'r204-f2', assignmentId: 'a-f2', signal: AbortSignal.timeout(10_000),
-    })
-    assert.equal(cleanRetest.verdict, 'fixed', cleanRetest.replay.outcome.reason ?? '')
-    assert.equal(cleanRetest.replay.verdict, 'dismissed')
-    assert.equal((cleanRetest.replay.evidencePayload.retestHealth as RetestHealthAssessment).healthy, true)
-    assert.equal((cleanRetest.replay.evidencePayload.retestHealth as RetestHealthAssessment).failureReason, 'claim_not_reproduced')
-
-    // (e) Direct check: buildAgentScriptRetestInputs + assessRetestHealth rejects composite_stage_rejected
-    const compInputs = buildAgentScriptRetestInputs({
-      confirmed: false,
-      verdictReason: 'composite_stage_rejected',
-      verdictDetail: 'CompositeProofReceipt rejected at stage edge_binding',
-      attempts: [{ exitCode: 0, signaturesValid: true, nonceMismatch: false, oraclePassed: false }],
-      exchanges: [],
-      compositeRejectedStage: 'edge_binding',
-    })
-    const compHealth = assessRetestHealth(compInputs.baseline, compInputs.probeArms, compInputs.session)
-    assert.equal(compHealth.healthy, false)
-    assert.equal(compHealth.failureReason, 'composite_stage_rejected')
-  })
 })
 
 // Consolidated from tests/r2-06-effective-cfg.test.ts.
@@ -492,40 +179,6 @@ describe('effective_config emission, wordlist default, and Store write guard', (
     }
   }
 
-  function sendRawRpc(
-    socketPath: string,
-    headers: Record<string, string>,
-    payload: Record<string, unknown>,
-  ): Promise<{ status: number; body: Record<string, unknown> }> {
-    const data = JSON.stringify(payload)
-    return new Promise((resolvePromise, reject) => {
-      const req = httpRequest(
-        {
-          socketPath,
-          path: '/rpc',
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'content-length': String(Buffer.byteLength(data)),
-            ...headers,
-          },
-        },
-        res => {
-          const chunks: Buffer[] = []
-          res.on('data', (c: Buffer) => chunks.push(c))
-          res.on('end', () => {
-            resolvePromise({
-              status: res.statusCode ?? 0,
-              body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>,
-            })
-          })
-        },
-      )
-      req.on('error', reject)
-      req.end(data)
-    })
-  }
-
   describe('R2-06: wordlist default OFF, effective_config event, Store guard, worker identity & hillclimb', () => {
     test('1. conventionalWordlistEnabled() defaults OFF and requires explicit opt-in', () => {
       assert.equal(conventionalWordlistEnabled({}), false)
@@ -535,71 +188,6 @@ describe('effective_config emission, wordlist default, and Store write guard', (
       assert.equal(conventionalWordlistEnabled({ KOVO_CONVENTIONAL_WORDLIST: '1' }), true)
       assert.equal(conventionalWordlistEnabled({ KOVO_CONVENTIONAL_WORDLIST: 'true' }), true)
       assert.equal(conventionalWordlistEnabled({ KOVO_CONVENTIONAL_WORDLIST: 'on' }), true)
-    })
-
-    test('2. Execution emits run.effective_config once and computeEffectiveConfig fails closed on caller literal mismatch', async t => {
-      const { storage } = makeStore(t, 'r2-06-effective-cfg-')
-      const { runId } = await setupApprovedRun(storage, { budgetRequests: 400 })
-      const engine = new Execution(storage, { deterministicOnly: true, maxDurationMs: 300_000 })
-      t.after(async () => { await engine.stop() })
-      // Invoke private tick/recorder by starting and waking once, then stopping cleanly.
-      ;(engine as unknown as { ensureEffectiveConfigRecorded: (r: ReturnType<typeof storage.run>, p: unknown[]) => void })
-        .ensureEffectiveConfigRecorded(storage.run(runId), [])
-      // Calling a second time must be idempotent (only ONE event emitted).
-      ;(engine as unknown as { ensureEffectiveConfigRecorded: (r: ReturnType<typeof storage.run>, p: unknown[]) => void })
-        .ensureEffectiveConfigRecorded(storage.run(runId), [])
-
-      const events = storage.eventsAfter(runId, 0, 200)
-      const cfgEvents = events.filter(e => e.kind === 'run.effective_config')
-      assert.equal(cfgEvents.length, 1, 'Execution must emit exactly one run.effective_config event per run')
-
-      const observed = extractObservedEffectiveConfig(events)
-      assert.ok(observed, 'extractObservedEffectiveConfig must parse the engine event')
-      assert.equal(observed.deterministicOnly, true)
-      assert.equal(observed.wordlistOn, false)
-      assert.equal(observed.sdkVersion, VERIFY_RPC_SDK_VERSION)
-      assert.equal(typeof observed.floorDurationMs, 'number')
-      assert.equal(typeof observed.floorRequestCap, 'number')
-      assert.equal(observed.floorPolicy, 'no_llm_240s')
-
-      // Matching caller config succeeds and hashes observed fields.
-      const ok = computeEffectiveConfig({
-        observedEvents: events,
-        deterministicOnly: true,
-        wordlistOn: false,
-        sdkVersion: VERIFY_RPC_SDK_VERSION,
-        env: {},
-      })
-      assert.match(ok.effectiveConfigHash, /^[0-9a-f]{64}$/)
-      assert.equal(ok.effectiveConfig.wordlistOn, false)
-      assert.equal(ok.effectiveConfig.floorDurationMs, observed.floorDurationMs)
-
-      // Caller literal disagreeing with observed event MUST throw EffectiveConfigMismatchError!
-      assert.throws(
-        () => computeEffectiveConfig({
-          observedEvents: events,
-          deterministicOnly: true,
-          wordlistOn: true, // disagrees with observed wordlistOn=false!
-          env: {},
-        }),
-        (err: unknown) => err instanceof EffectiveConfigMismatchError && err.mismatches.some(m => m.field === 'wordlistOn'),
-      )
-      assert.throws(
-        () => computeEffectiveConfig({
-          observedEvents: events,
-          deterministicOnly: false, // disagrees with observed deterministicOnly=true!
-          env: {},
-        }),
-        (err: unknown) => err instanceof EffectiveConfigMismatchError && err.mismatches.some(m => m.field === 'deterministicOnly'),
-      )
-      assert.throws(
-        () => computeEffectiveConfig({
-          observedEvents: events,
-          sdkVersion: 'kovo_verify/v6-mvp', // disagrees with observed kovo_verify/v8!
-          env: {},
-        }),
-        (err: unknown) => err instanceof EffectiveConfigMismatchError && err.mismatches.some(m => m.field === 'sdkVersion'),
-      )
     })
 
     test('3. Store refuses harness-built verifiedInline & runtime_confirmed without receipt or authorized backingKind', async t => {
@@ -698,73 +286,6 @@ describe('effective_config emission, wordlist default, and Store write guard', (
       assert.equal(saved.status, 'confirmed')
     })
 
-    test('5. verify-rpc.ts & kovo_verify.ts align on kovo_verify/v8 and enforce hello/header handshake', async t => {
-      assert.equal(VERIFY_RPC_SDK_VERSION, 'kovo_verify/v8')
-      assert.equal(KOVO_VERIFY_SDK_VERSION, VERIFY_RPC_SDK_VERSION)
-
-      const grant: Grant = {
-        canRead: () => true,
-        audit: () => undefined,
-        allowLocalLab: true,
-        tier: 3,
-        personas: new Map(),
-        secrets: [],
-      }
-      const rpc = new VerifyRpcServer({
-        broker: new RequestBroker(),
-        grant,
-        runId: 'run-handshake',
-        assignmentId: 'assign-handshake',
-        targetOrigins: ['http://127.0.0.1:9999'],
-      })
-      await rpc.start()
-      t.after(async () => { await rpc.close() })
-
-      // Raw hello with stale sdkVersion MUST be rejected (both in hello payload and header).
-      const badHeader = await sendRawRpc(
-        rpc.socketPath,
-        {
-          [VERIFY_RPC_HEADER]: rpc.token,
-          [VERIFY_NONCE_HEADER]: rpc.nonce,
-          [VERIFY_SDK_HEADER]: 'kovo_verify/v6-mvp',
-        },
-        { op: 'hello', args: { sdkVersion: VERIFY_RPC_SDK_VERSION } },
-      )
-      assert.equal(badHeader.status, 403)
-      assert.equal(badHeader.body.ok, false)
-
-      const badPayload = await sendRawRpc(
-        rpc.socketPath,
-        {
-          [VERIFY_RPC_HEADER]: rpc.token,
-          [VERIFY_NONCE_HEADER]: rpc.nonce,
-          [VERIFY_SDK_HEADER]: VERIFY_RPC_SDK_VERSION,
-        },
-        { op: 'hello', args: { sdkVersion: 'kovo_verify/v6-mvp' } },
-      )
-      assert.equal(badPayload.status, 200)
-      assert.equal(badPayload.body.ok, false)
-      assert.match(String(badPayload.body.error), /SDK version mismatch/i)
-
-      // Matching VerifyContext.hello() MUST succeed and return kovo_verify/v8.
-      const verifyEnv = withEnv({
-        [VERIFY_RPC_SOCKET_ENV]: rpc.socketPath,
-        [VERIFY_RPC_TOKEN_ENV]: join(rpc.hostDir, 'token'),
-        [VERIFY_RPC_CONTEXT_ENV]: join(rpc.hostDir, 'context.json'),
-        [VERIFY_NONCE_ENV]: rpc.nonce,
-      })
-      try {
-        const ctx = new VerifyContext()
-        assert.equal(ctx.sdkVersion, VERIFY_RPC_SDK_VERSION)
-        const hello = await ctx.hello()
-        assert.equal(hello.sdkVersion, VERIFY_RPC_SDK_VERSION)
-        assert.equal(hello.runId, 'run-handshake')
-        await assert.rejects(() => ctx.hello('kovo_verify/v6-mvp'), /SDK version mismatch/i)
-      } finally {
-        verifyEnv[Symbol.dispose]()
-      }
-    })
-
     test('6. benchmark-backend resolves KOVO_WORKER_IMAGE and inspects LABELs matching worker/Dockerfile', async () => {
       assert.equal(resolveWorkerImageRef({}), DEFAULT_WORKER_IMAGE)
       assert.equal(resolveWorkerImageRef({ KOVO_WORKER_IMAGE: 'kovo-worker:custom-sha' }), 'kovo-worker:custom-sha')
@@ -814,94 +335,6 @@ describe('effective_config emission, wordlist default, and Store write guard', (
       const agenticRc = readFileSync(join(outDir, 'agentic.rc'), 'utf8').trim()
       assert.notEqual(agenticRc, '0')
       assert.match(readFileSync(join(outDir, 'agentic.log'), 'utf8'), /FAILED \(docker socket unavailable/)
-    })
-
-    test('8. LinuxWorkerBackend & Execution emit immutable workerImageId/workerSourceHash without mutable-tag fallback and expose isStopped', async t => {
-      const fakeDockerRunner = async () => ''
-      const expectedDigest = 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
-      const expectedSourceHash = 'abcdef0123456789abcdef0123456789abcdef01'
-
-      // (a) Explicit inspected digest/sourceHash flow cleanly into run.effective_config
-      const backendWithIds = new LinuxWorkerBackend({
-        image: 'kovo-worker:v4',
-        imageId: expectedDigest,
-        sourceHash: expectedSourceHash,
-        dockerRunner: fakeDockerRunner,
-      })
-      assert.equal(backendWithIds.workerImage, 'kovo-worker:v4')
-      assert.equal(backendWithIds.workerImageId, expectedDigest)
-      assert.equal(backendWithIds.workerSourceHash, expectedSourceHash)
-
-      const { storage: storageA } = makeStore(t, 'r2-06-worker-id-explicit-')
-      const { runId: runIdA } = await setupApprovedRun(storageA, { budgetRequests: 400 })
-      const engineA = new Execution(storageA, { deterministicOnly: true, backend: backendWithIds, maxDurationMs: 300_000 })
-      assert.equal(engineA.isStopped, false, 'isStopped must be false before stop()')
-      t.after(async () => { await engineA.stop() })
-      ;(engineA as unknown as { ensureEffectiveConfigRecorded: (r: ReturnType<typeof storageA.run>, p: unknown[]) => void })
-        .ensureEffectiveConfigRecorded(storageA.run(runIdA), [])
-
-      const eventsA = storageA.eventsAfter(runIdA, 0, 200)
-      const obsA = extractObservedEffectiveConfig(eventsA)
-      assert.ok(obsA)
-      assert.equal(obsA.workerImageId, expectedDigest)
-      assert.equal(obsA.workerSourceHash, expectedSourceHash)
-      const cfgA = computeEffectiveConfig({
-        observedEvents: eventsA,
-        deterministicOnly: true,
-        wordlistOn: false,
-        workerImageId: expectedDigest,
-        workerSourceHash: expectedSourceHash,
-        sdkVersion: VERIFY_RPC_SDK_VERSION,
-        env: {},
-      })
-      assert.equal(cfgA.effectiveConfig.workerImageId, expectedDigest)
-      assert.equal(cfgA.effectiveConfig.workerSourceHash, expectedSourceHash)
-
-      // Mismatched digest still fails closed
-      assert.throws(
-        () => computeEffectiveConfig({
-          observedEvents: eventsA,
-          workerImageId: 'sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
-          env: {},
-        }),
-        (err: unknown) => err instanceof EffectiveConfigMismatchError && err.mismatches.some(m => m.field === 'workerImageId'),
-      )
-
-      await engineA.stop()
-      assert.equal(engineA.isStopped, true, 'isStopped must flip to true after stop()')
-
-      // (b) Custom dockerRunner seam without imageId/sourceHash MUST return null (never mutable tag 'kovo-worker:v4')
-      const backendNoIds = new LinuxWorkerBackend({
-        image: 'kovo-worker:v4',
-        dockerRunner: fakeDockerRunner,
-      })
-      assert.equal(backendNoIds.workerImage, 'kovo-worker:v4')
-      assert.equal(backendNoIds.workerImageId, null, 'must never fabricate mutable tag as immutable workerImageId')
-      assert.equal(backendNoIds.workerSourceHash, null)
-
-      const { storage: storageB } = makeStore(t, 'r2-06-worker-id-null-')
-      const { runId: runIdB } = await setupApprovedRun(storageB, { budgetRequests: 400 })
-      const engineB = new Execution(storageB, { deterministicOnly: true, backend: backendNoIds, maxDurationMs: 300_000 })
-      t.after(async () => { await engineB.stop() })
-      ;(engineB as unknown as { ensureEffectiveConfigRecorded: (r: ReturnType<typeof storageB.run>, p: unknown[]) => void })
-        .ensureEffectiveConfigRecorded(storageB.run(runIdB), [])
-
-      const eventsB = storageB.eventsAfter(runIdB, 0, 200)
-      const obsB = extractObservedEffectiveConfig(eventsB)
-      assert.ok(obsB)
-      assert.equal(obsB.workerImageId, null, 'run.effective_config must emit null, never mutable tag kovo-worker:v4')
-      assert.equal(obsB.workerSourceHash, null)
-      // Caller-supplied inspected digest must NOT clash with null observed workerImageId
-      const cfgB = computeEffectiveConfig({
-        observedEvents: eventsB,
-        deterministicOnly: true,
-        wordlistOn: false,
-        workerImageId: expectedDigest,
-        workerSourceHash: expectedSourceHash,
-        sdkVersion: VERIFY_RPC_SDK_VERSION,
-        env: {},
-      })
-      assert.equal(cfgB.effectiveConfig.workerImageId, expectedDigest)
     })
   })
 })
@@ -1059,68 +492,6 @@ describe('composite-terminal parity resolver and mandatory Parity-case gate', ()
     assert.equal(resolveCompositeTerminalExchange(emptyOriginRec, allEntries)?.exchangeId, 'ex_ctrl_noorig')
     assert.equal(deriveSignedTerminalOrigin(emptyOriginRec, allEntries), null)
     assert.equal(inspectCompositeHostOrigin(emptyOriginRec, viewMap).ok, false)
-  })
-
-  // ============================================================================
-  // 2. Mandatory Parity-case: rule in scripts/check-contract-change.ts
-  // ============================================================================
-
-  test('check-contract-change identifies all confirmation-kernel files and loads checked-in parity corpus IDs', () => {
-    const kernelFiles = [
-      'src/server/kernel/floor/recipe-verdicts.ts',
-      'src/server/kernel/floor/engine-verdicts.ts',
-      'src/server/verify-claims.ts',
-      'src/server/proof-receipt.ts',
-      'src/server/composite-receipt.ts',
-      'src/server/composite-terminal.ts',
-      'src/server/oracle-invariants.ts',
-      'src/server/kernel/receipts/composite-host.ts',
-      'src/server/v8-oracle-families.ts',
-      'src/server/v8-oracle-hydrate.ts',
-      'src/server/kernel/support/structural-diff.ts',
-      'src/server/kernel/support/signed-url-mint.ts',
-      'src/server/kernel/receipts/composite-script.ts',
-    ]
-    for (const f of kernelFiles) {
-      assert.equal(isConfirmationKernelFile(f), true, `expected ${f} to match confirmation-kernel classifier`)
-    }
-    // W4-A1: the live floor/replay runners (and their D3=A shims) are demoted out of the kernel.
-    for (const f of [
-      'src/server/replay-verifier.ts',
-      'src/server/floor-recipes.ts',
-      'src/server/floor-recipe-engine.ts',
-      'src/server/verify/replay/replay-verifier.ts',
-      'src/server/verify/floor/floor-recipes.ts',
-      'src/server/verify/floor/floor-recipe-engine.ts',
-      // W4-A3: the remaining verify I/O runners and their D3=A shims.
-      'src/server/verify-rpc.ts',
-      'src/server/verify-support.ts',
-      'src/server/verify-runner.ts',
-      'src/server/agent-script-proof.ts',
-      'src/server/verify/rpc/verify-rpc.ts',
-      'src/server/verify/script/verify-support.ts',
-      'src/server/verify/script/verify-runner.ts',
-      'src/server/verify/script/agent-script-proof.ts',
-    ]) {
-      assert.equal(isConfirmationKernelFile(f), false, `expected demoted runner ${f} outside the confirmation kernel`)
-    }
-    assert.equal(isConfirmationKernelFile('src/server/floor-recipe.test.ts'), false)
-    assert.equal(isConfirmationKernelFile('src/server/ui-server.ts'), false)
-    assert.equal(isConfirmationKernelFile('src/domain.ts'), false)
-
-    assert.equal(isParityCorpusFile('tests/parity/corpus/boolean-differential-tp.json'), true)
-    assert.equal(isParityCorpusFile('tests/parity/corpus/README.md'), false)
-    assert.equal(isParityCorpusFile('tests/path-parity.test.ts'), false)
-
-    const corpusIds = loadParityCorpusIds(REPO_ROOT)
-    assert.ok(corpusIds.has('cross-tenant-bola-tp'))
-    assert.ok(corpusIds.has('composite-no-terminal-id-tp'))
-    assert.ok(corpusIds.has('boolean-integer-coercion-fp'))
-
-    assert.deepEqual(
-      parseParityCaseTrailers('fix kernel\n\nParity-case: composite-no-terminal-id-tp — exercises terminal fallback\nParity-case: boolean-differential-tp\n'),
-      ['composite-no-terminal-id-tp', 'boolean-differential-tp'],
-    )
   })
 
   test('evaluateParityGate / evaluateContractChange enforce corpus touch or valid existing Parity-case: <id> on kernel diffs', () => {

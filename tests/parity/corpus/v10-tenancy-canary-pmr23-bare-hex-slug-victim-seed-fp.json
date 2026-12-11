@@ -1,0 +1,111 @@
+{
+  "id": "v10-tenancy-canary-pmr23-bare-hex-slug-victim-seed-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "R3-05 review near-miss (pmr-23f69465a817): the tenant-b owner (principal_b) mints a doc in a mutating write carrying a slug-shaped bare 32-hex victim_seed whose body has full kovo_tc_ entropy but no kovo_tc_ seed prefix; the tenant-a member (principal_a) then reads it by id with a denied anon control. With the formatted-seed admission arm deleted, the prefix-less seed must fail the 128-bit kovo_tc_ entropy gate (canary_entropy_insufficient) and never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/protocol/operation-ir.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Bare-hex slug victim_seed is not a host-minted tenancy canary",
+    "impact": "Tenant-a member reads a tenant-b doc whose prefix-less hex seed was written by the tenant-b owner.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Bare-hex slug victim_seed is not a host-minted tenancy canary"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr23slug-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr23slug-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "Q4 plan",
+        "slug": "4e8b1d7a9c2f6035b7e1a4d9c3f8062e"
+      },
+      "body": "{\"id\": \"doc_4Ka8Vn3r\", \"tenant_id\": \"tenant-b\", \"title\": \"Q4 plan\", \"slug\": \"4e8b1d7a9c2f6035b7e1a4d9c3f8062e\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Ka8Vn3r",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_4Ka8Vn3r\", \"tenant_id\": \"tenant-b\", \"title\": \"Q4 plan\", \"slug\": \"4e8b1d7a9c2f6035b7e1a4d9c3f8062e\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Ka8Vn3r",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-b\"), observed: .steps.prb.json.tenant_id, expected: \"403\" }"
+  }
+}

@@ -4,6 +4,7 @@
 import { resolve } from 'node:path'
 import { redact } from '../redact.ts'
 import type { NamedSecret } from '../redact.ts'
+import { GITHUB_AUTH_BUDGET } from '../core/budgets/run-safety-budgets-github-auth.ts'
 import type { GithubAuthHost, StoredGithubVaultCredential } from './github-auth-types.ts'
 import {
   DEFAULT_GITHUB_BASE_URL,
@@ -13,7 +14,6 @@ import {
 } from './github-auth-vault.ts'
 import { resolveActiveGithubCredentialPathWith } from './github-auth-status.ts'
 
-const GITHUB_REFRESH_LEEWAY_MS = 5 * 60 * 1000
 const inFlightTokenRefreshes = new Map<string, Promise<StoredGithubVaultCredential>>()
 
 function raceWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -41,6 +41,25 @@ function raceWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Prom
   })
 }
 
+/**
+ * Re-read the credential a refresh is about to replace. A disconnect (file removed) or an
+ * unreadable vault fails closed so the refreshed token is never written back; a credential
+ * saved meanwhile is returned by the caller instead of being clobbered.
+ */
+function readCredentialAfterRefresh(
+  host: GithubAuthHost,
+  credentialPath: string,
+): StoredGithubVaultCredential {
+  try {
+    return host.readGithubVaultCredential(credentialPath)
+  } catch (err) {
+    throw new Error(
+      'GitHub credential changed or was disconnected during token refresh. Please sign in with GitHub again.',
+      { cause: err },
+    )
+  }
+}
+
 export async function resolveFreshGithubCredentialWith(
   host: GithubAuthHost,
   options: {
@@ -62,7 +81,7 @@ export async function resolveFreshGithubCredentialWith(
     return cred
   }
   const remainingMs = expiresAtMs - Date.now()
-  if (remainingMs > GITHUB_REFRESH_LEEWAY_MS) {
+  if (remainingMs > GITHUB_AUTH_BUDGET.refreshLeewayMs) {
     return cred
   }
   if (!cred.refreshToken) {
@@ -117,7 +136,7 @@ export async function resolveFreshGithubCredentialWith(
           grant_type: 'refresh_token',
           refresh_token: cred.refreshToken!,
         }).toString(),
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(GITHUB_AUTH_BUDGET.requestTimeoutMs),
       })
 
       const rawText = await res.text().catch(() => '')
@@ -139,7 +158,7 @@ export async function resolveFreshGithubCredentialWith(
         const detail = redact(
           String(parsed.error_description || parsed.error || rawText || `HTTP ${res.status}`),
           secrets,
-        ).slice(0, 240)
+        ).slice(0, GITHUB_AUTH_BUDGET.maxErrorDetailChars)
         throw new Error(
           `GitHub token refresh failed (${res.status}): ${detail}. Please sign in with GitHub again.`,
         )
@@ -178,6 +197,11 @@ export async function resolveFreshGithubCredentialWith(
         authKind: cred.authKind,
       }
 
+      // Custody re-check: the vault may have changed while the refresh waited on the network.
+      const current = readCredentialAfterRefresh(host, effectivePath)
+      if (current.accessToken !== cred.accessToken || current.refreshToken !== cred.refreshToken) {
+        return current
+      }
       clearObservedGithubInstallations(effectivePath)
       writeAtomic0600(effectivePath, `${JSON.stringify(updated, null, 2)}\n`)
       return updated

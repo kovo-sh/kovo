@@ -20,8 +20,8 @@ import { useToast } from '../toast.tsx'
 import { cn, httpCodeClass, runBtn, RW } from '../tw.ts'
 import { CLIPBOARD_ERROR, CLIPBOARD_ERROR_SUB, statusClass, writeClipboard } from './finding-proof-cards.tsx'
 import {
-  differentialExchangePair, hopStatus, humanActor, isSensitiveHeader, NON_DIFFERENTIAL_ORACLES, parseLooseJson, receiptOracleId, REDACTED, redactHeaders,
-  redactSecretText, statusText,
+  differentialExchangePair, hopStatus, humanActor, isSensitiveHeader, NON_DIFFERENTIAL_ORACLES, parseLooseJson, pickControlVariantSteps,
+  receiptOracleId, REDACTED, redactHeaders, redactSecretText, statusText,
 } from './finding-proof-model.ts'
 import { CompositeProofDagCard, EDGE_KIND_LABEL, extractCompositeProofSummary } from './findings-inspector.tsx'
 import type { CompositeDagEdgeSummary, CompositeDagSummary } from './findings-inspector.tsx'
@@ -30,11 +30,17 @@ import type { CompositeDagEdgeSummary, CompositeDagSummary } from './findings-in
 
 // Shared primitives live in the zero-JSX model so plain `node --test` suites and the fix-prompt
 // builder use the exact same sensitive-header table (one authoritative redaction path).
-export { isSensitiveHeader, REDACTED, redactHeaders, redactSecretText, SENSITIVE_HEADER_NAMES } from './finding-proof-model.ts'
+export { isSensitiveHeader, REDACTED, redactHeaders, redactSecretText } from './finding-proof-model.ts'
+
+const CLIPBOARD_MAX_ITEMS = 500
+
+/** Visible marker appended wherever a bounded view drops content (never truncate silently). */
+const moreMarker = (n: number, unit: string) => `[… ${fmtN(n)} more ${unit}]`
 
 /**
- * Deep copy safe for clipboard export or display: sensitive keys become `[redacted]`, secret-shaped
- * strings are masked, cycles and depth are bounded. Accepts any shape (null, primitives, arrays).
+ * Deep copy safe for clipboard export or display: any value under a sensitive key (scalar, array or
+ * object) becomes `[redacted]`, secret-shaped strings are masked, cycles and depth are bounded and
+ * long arrays end with a `[… N more items]` marker. Accepts any shape (null, primitives, arrays).
  */
 export function redactForClipboard(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
   if (value == null || typeof value === 'number' || typeof value === 'boolean') return value
@@ -42,10 +48,13 @@ export function redactForClipboard(value: unknown, depth = 0, seen: WeakSet<obje
   if (typeof value !== 'object') return String(value)
   if (seen.has(value) || depth > 12) return '[…]'
   seen.add(value)
-  if (Array.isArray(value)) return value.slice(0, 500).map(v => redactForClipboard(v, depth + 1, seen))
+  if (Array.isArray(value)) {
+    const items = value.slice(0, CLIPBOARD_MAX_ITEMS).map(v => redactForClipboard(v, depth + 1, seen))
+    return value.length > CLIPBOARD_MAX_ITEMS ? [...items, moreMarker(value.length - CLIPBOARD_MAX_ITEMS, 'items')] : items
+  }
   const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = isSensitiveHeader(k) && v != null && typeof v !== 'object' ? REDACTED : redactForClipboard(v, depth + 1, seen)
+    out[k] = isSensitiveHeader(k) && v != null ? REDACTED : redactForClipboard(v, depth + 1, seen)
   }
   return out
 }
@@ -91,8 +100,6 @@ export interface ReceiptExchangeLike {
 }
 
 const KEY_HEADERS = ['content-length', 'location', 'cache-control', 'set-cookie', 'www-authenticate', 'access-control-allow-origin', 'x-frame-options']
-const CONTROL_ROLE_RE = /control|baseline|benign|negative|clean/i
-const VARIANT_ROLE_RE = /variant|attack|trigger|exploit|probe|positive|mutat|test/i
 const EMPTY_SIDE: ReceiptSide = { status: null, bytes: null, digest: null, timingMs: null, mediaType: null, headers: {} }
 
 const rec = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null)
@@ -130,12 +137,6 @@ function mergeSide(primary: Partial<ReceiptSide>, secondary: Partial<ReceiptSide
   }
 }
 
-/** Receipt exchange ids from a proof receipt envelope (`{ receipt: { exchangeIds } }`), if any. */
-export function receiptExchangeIds(proofReceipt: unknown): string[] {
-  const ids = rec(rec(proofReceipt)?.receipt)?.exchangeIds
-  return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string' && x.length > 0) : []
-}
-
 const fmtStatus = (s: number | null) => (s == null ? '—' : String(s))
 const fmtBytes = (b: number | null) => (b == null ? '—' : fmtN(b) + ' B')
 const fmtMs = (ms: number | null) => (ms == null ? '—' : fmtN(Math.round(ms)) + ' ms')
@@ -147,7 +148,8 @@ export function receiptCellText(side: ReceiptSide): string {
 
 /**
  * Defensive control-vs-variant extraction from arbitrary `lastVerificationDiff` / replay receipt
- * shapes. Step roles decide the pair; receipt exchanges (first = control, second = variant) fill in
+ * shapes. Step roles decide the pair (`pickControlVariantSteps`, the same picker as the inspector's
+ * show-cells gate); receipt exchanges (first = control, second = variant) fill in
  * digest, timing and key headers. Unexpected shapes degrade to an unpaired, placeholder comparison.
  */
 export function normalizeReceiptComparison(input: {
@@ -156,12 +158,9 @@ export function normalizeReceiptComparison(input: {
   control?: ReceiptExchangeLike | null
   variant?: ReceiptExchangeLike | null
 }): ReceiptComparison {
-  const diff = rec(input.diff)
-  const steps = Array.isArray(diff?.stepStatuses) ? diff!.stepStatuses.map(rec).filter((s): s is Record<string, unknown> => Boolean(s)) : []
-  const role = (s: Record<string, unknown>) => (typeof s.role === 'string' ? s.role : '')
-  const controlStep = steps.find(s => CONTROL_ROLE_RE.test(role(s))) ?? null
-  const variantStep = [...steps].reverse().find(s => s !== controlStep && VARIANT_ROLE_RE.test(role(s)))
-    ?? [...steps].reverse().find(s => s !== controlStep) ?? null
+  const stepPair = pickControlVariantSteps(input.diff)
+  const controlStep = stepPair?.control ?? null
+  const variantStep = stepPair?.variant ?? null
   // A genuine differential needs a control/variant step pair, or two exchanges of which at least one
   // resolved with a real status. Policy-inspection / multi-phase oracles never render as a pair.
   const exchangePair = Boolean(input.control && input.variant && (num(input.control.status) !== null || num(input.variant.status) !== null))
@@ -213,14 +212,18 @@ export interface ExchangeDiff {
 
 const BODY_DIFF_LINES = 40
 
-/** Side-by-side control vs variant diff of two exchanges (headers redacted unless `reveal`). */
+/** Request line / path with signed-URL and token query secrets masked unless `reveal` (stored exchanges keep them verbatim). */
+const requestText = (s: string, reveal: boolean) => (reveal ? s : redactSecretText(s))
+
+/** Side-by-side control vs variant diff of two exchanges (request, headers and body redacted unless `reveal`). */
 export function diffExchanges(a: ExchangeDiffInput | null | undefined, b: ExchangeDiffInput | null | undefined, reveal = false): ExchangeDiff {
   const row = (key: string, label: string, x: string, y: string, mono = true): ReceiptComparisonRow =>
     ({ key, label, control: x, variant: y, differs: x !== y, mono })
   const body = (x: ExchangeDiffInput | null | undefined) => (typeof x?.body === 'string' ? x.body : typeof x?.bodyPreview === 'string' ? x.bodyPreview : '')
   const ba = body(a), bb = body(b)
   const rows: ReceiptComparisonRow[] = [
-    row('request', 'Request', [a?.method, a?.pathAndQuery].filter(Boolean).join(' ') || '—', [b?.method, b?.pathAndQuery].filter(Boolean).join(' ') || '—'),
+    row('request', 'Request', requestText([a?.method, a?.pathAndQuery].filter(Boolean).join(' '), reveal) || '—',
+      requestText([b?.method, b?.pathAndQuery].filter(Boolean).join(' '), reveal) || '—'),
     row('status', 'Status', fmtStatus(num(a?.status)), fmtStatus(num(b?.status))),
     row('bytes', 'Body chars', fmtN(ba.length), fmtN(bb.length)),
     row('timing', 'Timing', fmtMs(num(a?.durationMs)), fmtMs(num(b?.durationMs))),
@@ -229,8 +232,11 @@ export function diffExchanges(a: ExchangeDiffInput | null | undefined, b: Exchan
   ]
   const ha = lowerKeys(redactHeaders(a?.respHeaders, reveal)), hb = lowerKeys(redactHeaders(b?.respHeaders, reveal))
   for (const k of [...new Set([...Object.keys(ha), ...Object.keys(hb)])].sort()) rows.push(row('h:' + k, k, ha[k] ?? '—', hb[k] ?? '—'))
-  const la = (reveal ? ba : redactSecretText(ba)).split('\n').slice(0, BODY_DIFF_LINES)
-  const lb = (reveal ? bb : redactSecretText(bb)).split('\n').slice(0, BODY_DIFF_LINES)
+  const bounded = (text: string) => {
+    const all = (reveal ? text : redactSecretText(text)).split('\n')
+    return all.length > BODY_DIFF_LINES ? [...all.slice(0, BODY_DIFF_LINES), moreMarker(all.length - BODY_DIFF_LINES, 'lines')] : all
+  }
+  const la = bounded(ba), lb = bounded(bb)
   const n = Math.max(la.length, lb.length)
   const lines = Array.from({ length: n }, (_, i) => ({ a: la[i] ?? '', b: lb[i] ?? '', same: (la[i] ?? '') === (lb[i] ?? '') }))
   return { rows, body: lines }
@@ -599,13 +605,18 @@ function TimingPanel({ x, base }: { x: { durationMs?: number | null; createdAt?:
   </div>
 }
 
+/** `text` bounded to `max` chars with a visible `[… N more chars]` marker when cut. */
+const capText = (text: string, max: number) =>
+  (text.length > max ? text.slice(0, max) + '\n' + moreMarker(text.length - max, 'chars') : text)
+
 function rawText(x: FullExchange | Exchange, reveal: boolean): string {
   const full = x as Partial<FullExchange>
   const req = redactHeaders(full.reqHeaders, reveal)
   const resp = redactHeaders(full.respHeaders, reveal)
   const body = typeof full.body === 'string' ? full.body : x.bodyPreview ?? ''
   return [
-    `${x.method} ${x.pathAndQuery} HTTP/1.1`, `Host: ${host(x.origin)}`, ...Object.entries(req).map(([k, v]) => `${k}: ${v}`), '',
+    requestText(`${x.method} ${x.pathAndQuery} HTTP/1.1`, reveal), `Host: ${host(x.origin)}`,
+    ...Object.entries(req).map(([k, v]) => `${k}: ${v}`), '',
     `HTTP/1.1 ${x.status}`, ...Object.entries(resp).map(([k, v]) => `${k}: ${v}`), '', reveal ? body : redactSecretText(body),
   ].join('\n')
 }
@@ -621,7 +632,8 @@ function CompareWith({ self, candidates }: { self: FullExchange | Exchange; cand
     <SubHead right={d ? <RevealToggle reveal={reveal} onToggle={() => setReveal(r => !r)} count={sensitiveCount((b as Partial<FullExchange>)?.respHeaders) + sensitiveCount((self as Partial<FullExchange>).respHeaders)} /> : undefined}>Compare with…</SubHead>
     <select aria-label="Compare with exchange" className={cn(RW.fieldInput, 'mb-2 w-full')} value={other} onChange={e => setOther(e.target.value)}>
       <option value="">Pick a second exchange (variant)…</option>
-      {candidates.map(c => <option key={c.id} value={c.id}>{c.method} {c.status} · {middleTruncate(c.pathAndQuery, 52)}</option>)}
+      {candidates.map(c =>
+        <option key={c.id} value={c.id}>{c.method} {c.status} · {middleTruncate(requestText(c.pathAndQuery, reveal), 52)}</option>)}
     </select>
     {d && <>
       <ComparisonTable rows={d.rows} slot="exchange-diff" labels={['This exchange', 'Compared']} />
@@ -671,7 +683,7 @@ export function ExchangeDetailTabs({ x, full, flagged, candidates }: {
       {tab === 'timing' && <TimingPanel x={x} base={model.base} />}
       {tab === 'raw' && <>
         <SubHead right={toggle}>Raw exchange</SubHead>
-        <pre data-slot="exchange-raw" className={cn(RW.pre, 'max-h-[420px]')}>{rawText(full ?? x, reveal).slice(0, BODY_CAP)}</pre>
+        <pre data-slot="exchange-raw" className={cn(RW.pre, 'max-h-[420px]')}>{capText(rawText(full ?? x, reveal), BODY_CAP)}</pre>
       </>}
     </div>
     <CompareWith self={full ?? x} candidates={candidates} />
@@ -694,6 +706,8 @@ export interface FindingExportInput {
   exchangeIds?: readonly string[] | null
 }
 
+const EXPORT_MAX_EXCHANGE_IDS = 50
+
 /** Redacted Markdown for one finding (Export finding): labels are pre-rendered by the caller. */
 export function formatFindingMarkdown(f: FindingExportInput, labels: { status: string; severity: string; fix?: string | null; link?: string | null }): string {
   const t = (v: unknown) => (typeof v === 'string' && v.trim() ? redactSecretText(v.trim()) : '')
@@ -708,7 +722,9 @@ export function formatFindingMarkdown(f: FindingExportInput, labels: { status: s
     ...(labels.link ? [`- Link: ${labels.link}`] : []),
     ...section('What happened', f.reason), ...section('Why it matters', f.impact), ...section('Verification', f.verification),
     ...section('Remediation', f.remediation), ...section('Check the fix', f.recheck),
-    ...(f.exchangeIds?.length ? ['', '## Evidence exchanges', '', ...f.exchangeIds.slice(0, 50).map(id => `- ${id}`)] : []),
+    ...(f.exchangeIds?.length ? ['', '## Evidence exchanges', '', ...f.exchangeIds.slice(0, EXPORT_MAX_EXCHANGE_IDS).map(id => `- ${id}`),
+      ...(f.exchangeIds.length > EXPORT_MAX_EXCHANGE_IDS
+        ? [`- ${moreMarker(f.exchangeIds.length - EXPORT_MAX_EXCHANGE_IDS, 'exchanges')}`] : [])] : []),
     '', '_Exported from Kovo with sensitive headers and credential-shaped values redacted._', '',
   ].join('\n')
 }

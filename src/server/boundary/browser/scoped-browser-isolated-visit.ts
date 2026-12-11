@@ -11,7 +11,7 @@ import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { seedStorageInitScript } from './session-seed.ts'
-import { installWireTap, isXhrRecord } from './wire-tap.ts'
+import { HOP_LEASE_ONLY, installWireTap, isXhrRecord } from './wire-tap.ts'
 import {
   buildDomSinkHookScript,
   installScopedBrowserEgressGuards,
@@ -303,6 +303,7 @@ export async function runIsolatedVisit(
         assignmentId: req.assignmentId,
         traceId: req.traceId,
       },
+      quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY,
       secrets,
       timeoutMs: Math.max(2_000, timeoutMs - (Date.now() - started)),
       signal: deadline,
@@ -311,6 +312,8 @@ export async function runIsolatedVisit(
         tier <= 1 && req.readOnlyMode !== false ? { primaryHref: targetUrl.href } : null,
       // Structural frame capture (e.g. per-visit scratch HAR): one shared per-visit body budget.
       ...(req.onCapturedFrame ? { onCapturedFrame: req.onCapturedFrame, frameBudget } : {}),
+      // In-scope script chunks (lazy / dynamically imported ones included) for the run-shared bundle archive.
+      ...(req.onJsChunk ? { onJsChunk: req.onJsChunk } : {}),
       onDenied: origin => {
         blockedOrigins.add(origin)
       },

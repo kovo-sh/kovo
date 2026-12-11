@@ -10,7 +10,6 @@ import { join } from 'node:path'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { resolveAppAsset } from '../app-paths.ts'
 import { assertNever } from '../../run-status.ts'
-import { ptcExecRequestSchema, ptcExecResultSchema, type PtcExecRequest, type PtcExecResult } from '../tools/ptc-rpc.ts'
 import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../../core/ports/runtime-and-boundary.ts'
 import { prepareVerifyScript } from '../../core/ports/runtime-execution-ports.ts'
 import * as sandboxDocker from './worker-backend-docker.ts'
@@ -60,7 +59,6 @@ export { DOCKER_VERIFY_MAX_CEILING, DOCKER_VERIFY_RAM_GB_PER_SLOT, DockerVerifyS
 export { DEFAULT_MAX_STAGE_BYTES, DEFAULT_MAX_STAGE_DEPTH, DEFAULT_MAX_STAGE_FILES, RepoStagingQuotaExceededError } from './worker-backend-helpers.ts'
 export { MAX_WARM_POOL_CAPACITY }
 export { MAX_ACTIVE_WARM_POOLS } from './worker-backend-exec.ts'
-export { ptcExecRequestSchema, ptcExecResultSchema, type PtcExecRequest, type PtcExecResult }
 export { classifyOwnerLiveness, currentPidNamespace, isOwnerPidAlive, readProcStartTicks } from './worker-backend-owner.ts'
 import type * as WorkerProtocol from '../../../../worker/protocol.ts' // compile-time host <-> worker wire parity only (erased at runtime)
 type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<[
@@ -70,8 +68,6 @@ type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<[
   WorkerProtocol.ProtocolParity<OfflineScriptResult, WorkerProtocol.OfflineScriptResult>,
   WorkerProtocol.ProtocolParity<VerifyScriptRequest, WorkerProtocol.HostVerifyScriptRequest>,
   WorkerProtocol.ProtocolParity<VerifyScriptResult, WorkerProtocol.VerifyScriptResult>,
-  WorkerProtocol.ProtocolParity<PtcExecRequest, WorkerProtocol.HostPtcExecRequest>,
-  WorkerProtocol.ProtocolParity<PtcExecResult, WorkerProtocol.PtcExecResult>,
   WorkerProtocol.ProtocolParity<AstVerifyRequest, WorkerProtocol.AstVerifyRequest>,
   WorkerProtocol.ProtocolParity<AstVerifyResult, WorkerProtocol.AstVerifyResult>,
 ]>
@@ -105,11 +101,6 @@ function removeLiveContainers(budgetMs = 4_000) {
   }
   removeLiveStagedRepoDirs()
 }
-/** Explicit shutdown-coordinator hook to reap tracked worker containers & staged repo dirs. */
-export function cleanupLiveWorkerResources(budgetMs = 2_000): void {
-  removeLiveContainers(budgetMs)
-}
-
 /**
  * Install bounded container/tempdir cleanup hooks on `exit`, `SIGTERM`, and `SIGINT`.
  *
@@ -198,7 +189,6 @@ export interface WorkerSession extends Partial<AsyncDisposable> {
   runScript(req: OfflineScriptRequest, signal: AbortSignal): Promise<OfflineScriptResult>
   /** Layer-3 `kovo_verify` script; claims are oracle-checked host-side. */
   verifyScript?(req: VerifyScriptRequest, signal: AbortSignal): Promise<VerifyScriptResult>
-  ptcExec?(req: PtcExecRequest, signal: AbortSignal): Promise<PtcExecResult>
   verifyStaticAst(req: AstVerifyRequest, signal: AbortSignal): Promise<AstVerifyResult>
   close(): Promise<void> // `[Symbol.asyncDispose]` (when present) = idempotent `close()` for `RunScope.use` reaping.
 }

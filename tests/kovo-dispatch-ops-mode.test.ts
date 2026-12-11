@@ -7,6 +7,7 @@ import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -22,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const KOVO_DISPATCH = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
 const DISPATCH_WORKER = join(REPO_ROOT, 'scripts', 'dispatch-worker.mjs')
+const HOOKS = join(REPO_ROOT, 'scripts', 'lib', 'claude-hooks.mts')
 const OPS_TOOLS = 'Bash,Read,Grep,Glob'
 
 const dw = (await import(pathToFileURL(DISPATCH_WORKER).href)) as Record<string, any>
@@ -262,6 +264,73 @@ describe('dispatch-worker --mode ops', () => {
     assert.equal(existsSync(hoDir), false)
     assert.equal(worktreeCount(repo), 1)
     assert.equal(git(repo, 'status', '--porcelain'), '')
+  })
+})
+
+/** Mock `claude`: runs the tracked PreToolUse hook (as Claude Code would) with its inherited env, then succeeds. */
+const GUARD_PROBE_CLAUDE = `#!/usr/bin/env node
+import { spawnSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+const codes = {}
+for (const command of ['git push origin main', 'git stash', 'git checkout main', 'git status']) {
+  const input = JSON.stringify({ cwd: process.cwd(), tool_name: 'Bash', tool_input: { command } })
+  codes[command] = spawnSync(process.execPath, [process.env.MOCK_HOOK, 'PreToolUse'], { input }).status
+}
+writeFileSync(process.env.MOCK_OUT, JSON.stringify({ guard: process.env.KOVO_WORKER_GUARD ?? null, codes }))
+const model = 'claude-opus-5-5'
+const usage = { input_tokens: 1, output_tokens: 1, fallback_credit: null }
+for (const f of [
+  { type: 'system', subtype: 'init', model, session_id: 's' },
+  { type: 'assistant', message: { model, role: 'assistant', content: [{ type: 'text', text: 'ok' }] } },
+  { type: 'result', subtype: 'success', is_error: false, safety_stops: 0, result: 'ok', usage,
+    modelUsage: { [model]: { inputTokens: 1, outputTokens: 1 } } },
+]) process.stdout.write(JSON.stringify(f) + '\\n')
+`
+
+describe('dispatch-worker --mode ops arms the PreToolUse worker guard in the main checkout', () => {
+  it('end-to-end: claude inherits KOVO_WORKER_GUARD=1, so git push / stash / checkout main exit 2', () => {
+    const { root, repo } = makeRepo()
+    const claudeBin = join(root, 'mock-claude.mjs')
+    writeFileSync(claudeBin, GUARD_PROBE_CLAUDE)
+    chmodSync(claudeBin, 0o755)
+    const out = join(root, 'probe.json')
+    const env: Record<string, string> = {}
+    for (const [k, v] of Object.entries(process.env))
+      if (v !== undefined && k !== 'KOVO_WORKER_GUARD' && !k.startsWith('CLAUDE_CODE_')) env[k] = v
+    const r = spawnSync(
+      process.execPath,
+      [DISPATCH_WORKER, '--mode', 'ops', '--worktree', repo, '--prompt', 'Report uptime.'],
+      {
+        encoding: 'utf8',
+        timeout: 20_000,
+        env: {
+          ...env,
+          KOVO_DISPATCH_CLAUDE_BIN: claudeBin,
+          KOVO_DISPATCH_RESEARCH_HANDOFF_DIR: join(root, 'handoffs'),
+          KOVO_DISPATCH_LOG_DIR: join(root, 'logs'),
+          KOVO_STATE_DIR: join(root, 'state'),
+          KOVO_WORKER_REGISTRY: '0',
+          KOVO_WORKER_MEM_CAP: '0',
+          MOCK_HOOK: HOOKS,
+          MOCK_OUT: out,
+        },
+      },
+    )
+    assert.ok(existsSync(out), `mock claude never ran: ${r.stderr}`)
+    const probe = JSON.parse(readFileSync(out, 'utf8'))
+    assert.equal(probe.guard, '1')
+    assert.deepEqual(probe.codes, {
+      'git push origin main': 2,
+      'git stash': 2,
+      'git checkout main': 2,
+      'git status': 0,
+    })
+    assert.equal(worktreeCount(repo), 1, 'ops still runs in the main checkout (no linked worktree)')
+    assert.equal(
+      dw.buildClaudeInvocation({ mode: 'ops', worktree: repo, prompt: 'p', baseEnv: {} }).env
+        .KOVO_WORKER_GUARD,
+      '1',
+    )
   })
 })
 

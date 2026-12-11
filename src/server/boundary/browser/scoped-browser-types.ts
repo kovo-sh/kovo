@@ -3,7 +3,7 @@ import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { SecondOrderStore } from '../transport/canary-broker.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
-import type { WireTapCapturedFrame, WireTapJsChunk } from './wire-tap.ts'
+import type { BrowserQuiesceOf, WireTapCapturedFrame, WireTapJsChunk } from './wire-tap.ts'
 
 /** Structural wire frame forwarded by the WireTap capture sink (redacted, bounded). */
 export type BrowserCapturedFrame = WireTapCapturedFrame
@@ -89,6 +89,8 @@ export interface BrowserVisitRequest {
   runId?: string
   assignmentId?: string
   traceId?: string
+  /** Origin quiesce admission of every subrequest (a proof round's held leases); absent = the visit runs for no round. */
+  quiesceOf?: BrowserQuiesceOf
   checkKind?: 'dom_xss' | 'postmessage' | 'client_storage' | 'xhr_leak'
   canaryToken?: string
   /** Optional host-minted per-probe nonce for isolated `exposeBinding` execution attestation (C-8). */

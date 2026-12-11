@@ -7,7 +7,6 @@
  *   4. `projectCodingSurface` copies a validated `ghsa-variant-leads.json` summary (white-box and black-box).
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -29,6 +28,8 @@ import { registerExperimentEngine } from '../src/server/experiments/registry.ts'
 import { parseArenaArgs, runExperimentStep } from '../scripts/arena-race.ts'
 import { parseSmokeArgs, runLiveSmoke } from '../scripts/experiment-smoke.ts'
 import type { ArenaPersonaWire } from '../scripts/lib/arena-cell-runtime.ts'
+import { RunScope } from '../src/server/core/fx/run-scope.ts'
+import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { createV9DurableTranscriptWriter } from '../src/server/engine/live-transcript-writer.ts'
 import { Store } from '../src/server/store.ts'
 import { readWorkerSession } from '../src/server/worker-session-reader.ts'
@@ -158,6 +159,7 @@ describe('projectCodingSurface base documents', () => {
     assert.equal(res.mode, 'minimal')
     assert.equal(res.blackbox, false)
     assert.deepEqual(res.filesWritten.sort(), [
+      'openapi-routes.jsonl',
       'personas.json',
       'repo-files.txt',
       'repo-tree.md',
@@ -291,14 +293,47 @@ describe('readWorkerSession repo_bash rendering', () => {
 // ---- experiment-smoke CLI --------------------------------------------------------------------------------------
 
 describe('experiment-smoke surface flags', () => {
-  const smoke = (args: string[]) =>
-    spawnSync(process.execPath, ['scripts/experiment-smoke.ts', ...args], {
-      cwd: ROOT,
-      encoding: 'utf8',
+  type SmokeResult = { status: number | null; stdout: string; stderr: string }
+  // The three CLI processes are independent, so launch them concurrently once and let each case await
+  // its own result (serial spawnSync paid ~3x node+tsx boot on the merge-batch critical path).
+  // Each process group is reaped by the suite scope even if a case fails before awaiting its result.
+  const scope = new RunScope()
+  const smoke = (args: string[]): Promise<SmokeResult> =>
+    new Promise(resolve => {
+      const { child } = spawnDisposable(
+        scope,
+        process.execPath,
+        ['scripts/experiment-smoke.ts', ...args],
+        {
+          cwd: ROOT,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      )
+      let stdout = ''
+      let stderr = ''
+      child.stdout!.setEncoding('utf8').on('data', (c: string) => (stdout += c))
+      child.stderr!.setEncoding('utf8').on('data', (c: string) => (stderr += c))
+      child.on('error', err => resolve({ status: null, stdout, stderr: `${stderr}${String(err)}` }))
+      child.on('close', status => resolve({ status, stdout, stderr }))
     })
 
-  it('--engine coding-swarm-coordinator --surface-mode accelerated --dry-run --json exits 0 with the surface plan', () => {
-    const res = smoke([
+  let accelerated: Promise<SmokeResult>
+  let projected: Promise<SmokeResult>
+  let unknownMode: Promise<SmokeResult>
+  let repo = ''
+  let dir = ''
+  let surfaceDir = ''
+
+  before(() => {
+    repo = writeRepo({ 'spec/x_spec.rb': RAILS_SPEC })
+    dir = tmp('kovo-c38-smoke-')
+    const personasJson = join(dir, 'personas.json')
+    writeFileSync(
+      personasJson,
+      JSON.stringify({ alpha: { headers: { authorization: OWNER_TOKEN }, role: 'admin' } }),
+    )
+    surfaceDir = join(dir, 'surface')
+    accelerated = smoke([
       '--engine',
       'coding-swarm-coordinator',
       '--surface-mode',
@@ -306,26 +341,7 @@ describe('experiment-smoke surface flags', () => {
       '--dry-run',
       '--json',
     ])
-    assert.equal(res.status, 0, res.stderr)
-    const plan = JSON.parse(res.stdout) as {
-      surface: { mode: string; blackbox: boolean }
-      surfaceProjection: unknown
-    }
-    assert.equal(plan.surface.mode, 'accelerated')
-    assert.equal(plan.surface.blackbox, true)
-    assert.equal(plan.surfaceProjection, null)
-  })
-
-  it('--surface-dir projects the surface on dry-run (no replay) with --repo-dir/--data-dir/--personas-json', () => {
-    const repo = writeRepo({ 'spec/x_spec.rb': RAILS_SPEC })
-    const dir = tmp('kovo-c38-smoke-')
-    const personasJson = join(dir, 'personas.json')
-    writeFileSync(
-      personasJson,
-      JSON.stringify({ alpha: { headers: { authorization: OWNER_TOKEN }, role: 'admin' } }),
-    )
-    const surfaceDir = join(dir, 'surface')
-    const res = smoke([
+    projected = smoke([
       ...[
         '--engine',
         'coding-swarm-coordinator',
@@ -346,6 +362,30 @@ describe('experiment-smoke surface flags', () => {
       ],
       ...['--dry-run', '--json'],
     ])
+    unknownMode = smoke([
+      '--engine',
+      'coding-swarm-coordinator',
+      '--surface-mode',
+      'turbo',
+      '--dry-run',
+    ])
+  })
+  after(() => scope[Symbol.asyncDispose]())
+
+  it('--engine coding-swarm-coordinator --surface-mode accelerated --dry-run --json exits 0 with the surface plan', async () => {
+    const res = await accelerated
+    assert.equal(res.status, 0, res.stderr)
+    const plan = JSON.parse(res.stdout) as {
+      surface: { mode: string; blackbox: boolean }
+      surfaceProjection: unknown
+    }
+    assert.equal(plan.surface.mode, 'accelerated')
+    assert.equal(plan.surface.blackbox, true)
+    assert.equal(plan.surfaceProjection, null)
+  })
+
+  it('--surface-dir projects the surface on dry-run (no replay) with --repo-dir/--data-dir/--personas-json', async () => {
+    const res = await projected
     assert.equal(res.status, 0, res.stderr)
     const plan = JSON.parse(res.stdout) as {
       dataDir: string
@@ -358,14 +398,8 @@ describe('experiment-smoke surface flags', () => {
     assertSecretFree(readSurface(surfaceDir).bytes)
   })
 
-  it('rejects an unknown --surface-mode as a usage error', () => {
-    const res = smoke([
-      '--engine',
-      'coding-swarm-coordinator',
-      '--surface-mode',
-      'turbo',
-      '--dry-run',
-    ])
+  it('rejects an unknown --surface-mode as a usage error', async () => {
+    const res = await unknownMode
     assert.equal(res.status, 2)
     assert.match(res.stderr, /--surface-mode must be one of minimal, accelerated/)
   })

@@ -1,5 +1,6 @@
 /** Host-transcript hydration for v8 extended oracle families and logical-key matching for `state_transition_binding`. */
-import { parseBodyFromCarrierText, type WireCredentialProvenance } from './host-fact-log.ts'
+import type { WireCredentialProvenance } from './core/ports/kernel-host-ports.ts'
+import { decodeRequestFields as reqFields, parseBodyFromCarrierText } from './host-fact-log.ts'
 import {
   isHttp2xx as is2xx,
   isHttpAuthDenied,
@@ -1977,8 +1978,7 @@ function hydrateParserCache(h: HCtx): void {
   if (dk) out.differentialKind = dk
   if (df) out.differentialFeature = df
   if (ik) out.impactKind = ik
-  const ctrl = recOf(h, 'cleanControl'),
-    c = entryOf(h, 'cleanControl'),
+  const c = entryOf(h, 'cleanControl'),
     p = entryOf(h, 'differentialProbe')
   const wire = (e: HEntry): string | null =>
     dk === 'path_normalization'
@@ -2001,18 +2001,19 @@ function hydrateParserCache(h: HCtx): void {
             : cv
           : pv
   } else {
-    out.canonicalValue = ''
-    out.variantValue = ''
+    out.canonicalValue = out.variantValue = ''
   }
-  const rb = recOf(h, 'postMutationReadback')
-  if (ik === 'mutation' && rb) {
+  const rbE = entryOf(h, 'postMutationReadback')
+  if (ik === 'mutation' && recOf(h, 'postMutationReadback'))
     out.mutationPersisted = Boolean(
-      is2xx(rb.status) &&
-      !isHydratedStub(rb) &&
-      hasBody(rb) &&
-      (!ctrl?.artifactDigest || rb.artifactDigest !== ctrl.artifactDigest),
+      rbE &&
+      p &&
+      is2xx(rbE.step.status) &&
+      !isEntryStub(rbE) &&
+      isChronoBeforeEntry(p, rbE) &&
+      isReadbackBoundToTarget(rbE, p) &&
+      hasBracketingBaselineDelta(rbE, p, h.idx.entriesById),
     )
-  }
 }
 function hydrateEconomic(h: HCtx): void {
   const { out, raw, idx, fallbackSig, econCtx } = h
@@ -2088,6 +2089,8 @@ function hydrateEconomic(h: HCtx): void {
   if (eq) out.equation = eq
   hydrateEconomicOperands(out, raw, eq, { baseRec, finRec, actRecs, idx, fallbackSig, econCtx })
 }
+
+const SCOPED_CTL = wordSet('dual_tenant_abac temporal_revocation cryptographic_scope_replay')
 export function hydrateV8OracleInput(
   family: V8OracleFamily,
   rawInput: StrRec,
@@ -2097,14 +2100,12 @@ export function hydrateV8OracleInput(
 ): StrRec {
   const out: StrRec = {}
   if (findConflictingOracleInputKeys(rawInput).length > 0) return out
-  const h: HCtx = {
-    out,
-    raw: normalizeV8OracleInputKeys(rawInput),
-    idx,
-    fallbackSig,
-    econCtx,
-    explicit: new Set<string>(),
-  }
+  const raw = normalizeV8OracleInputKeys(rawInput),
+    explicit = new Set<string>()
+  const h: HCtx = { out, raw, idx, fallbackSig, econCtx, explicit }
+  // SE-53-09: host-declared control scope read by `extractV8KernelStageContext` (pre-chain + cited
+  // control arms); only these families route scoped controls through `assertLegitimateControl`.
+  if (SCOPED_CTL.has(family)) out.controlScope = { econCtx, exchangeIds: rawInput.exchangeIds }
   if (family === 'dual_tenant_abac') hydrateDualTenant(h)
   else if (family === 'temporal_revocation') hydrateTemporal(h)
   else if (family === 'cryptographic_scope_replay') hydrateCryptoScope(h)
@@ -2487,6 +2488,11 @@ export function isControlDeniedAction(
 const CREDIT_KEYS = keyVars(
   'credited deposited deposit_amount deposit credit amount amount_cents delta',
 )
+function requestCredit(req: unknown, seen = new Set<number>()): number | undefined {
+  if (req != null && typeof req !== 'object') return NaN
+  findBfsField(req, CREDIT_KEYS, v => void seen.add(typeof v === 'number' ? v : NaN), true)
+  return seen.size === 1 ? [...seen][0] : seen.size > 0 ? NaN : undefined // BH35: unread / ambiguous: NaN
+}
 const NEG_AMOUNT_KEYS: ReadonlySet<string> = keyVarSet(
   'amount amount_cents delta credit credited debit deposit deposited deposit_amount withdraw withdrawal ' +
     'withdraw_amount transfer_amount quantity qty price total',
@@ -2499,10 +2505,7 @@ function hasNegativeRequestAmount(node: unknown, depth = 0): boolean {
     return node.slice(0, 32).some(x => hasNegativeRequestAmount(x, depth + 1))
   return Object.entries(node as StrRec).some(
     ([k, v]) =>
-      (NEG_AMOUNT_KEYS.has(k.toLowerCase()) &&
-        typeof v === 'number' &&
-        Number.isFinite(v) &&
-        v < 0) ||
+      (NEG_AMOUNT_KEYS.has(k.toLowerCase()) && Number.isFinite(v) && (v as number) < 0) ||
       hasNegativeRequestAmount(v, depth + 1),
   )
 }
@@ -2562,20 +2565,15 @@ function authorizedCreditTotal(
   }
   const buckets = new Map<string, CreditItem[]>()
   for (const e of entries) {
-    if (
-      !isOkMutation(e) ||
-      isInternalTransferRequest(e.step.requestJson) ||
-      isControlDeniedAction(e, preCtrl, all)
-    )
-      continue
-    const echoedAmt = findNumericField(e.step.json, CREDIT_KEYS),
-      amt = echoedAmt ?? findNumericField(e.step.requestJson, CREDIT_KEYS)
+    if (!isOkMutation(e) || isControlDeniedAction(e, preCtrl, all)) continue
+    if (isInternalTransferRequest(e.step.requestJson)) continue
+    const req = reqFields(e.step), // pair only in decoded form: internal transfer or external top-up, unattested
+      echoedAmt = findNumericField(e.step.json, CREDIT_KEYS),
+      amt = isInternalTransferRequest(req) ? NaN : (echoedAmt ?? requestCredit(req))
     if (amt === undefined || amt <= 0) continue
-    const key = keyOf(e) ?? `ex:${e.exchangeId}`
-    buckets.set(key, [
-      ...(buckets.get(key) ?? []),
-      { entry: e, amt, echoed: echoedAmt !== undefined },
-    ])
+    const key = keyOf(e) ?? `ex:${e.exchangeId}`,
+      items = buckets.get(key) ?? []
+    buckets.set(key, [...items, { entry: e, amt, echoed: echoedAmt !== undefined }])
   }
   let total = 0
   for (const items of buckets.values()) {
@@ -2629,6 +2627,7 @@ export function deriveBalanceConservationOperands(params: {
   const probeMut = actions.filter(e => e.step.arm === 'probe' && isRealMut(e)),
     probeOk = probeMut.filter(e => is2xx(e.step.status)).sort(compareChronoAsc)
   const done = (reason: string, ok = true) => ({ ok, authorizedDeposits: authDep, reason })
+  if (Number.isNaN(authDep)) return done('unexplained_credit_amount', false) // BH35: unreadable credit (NaN)
   if (probeOk.length === 0) return done('no_mutating_probe_actions', false)
   const rg = new Map<string, { total: number; ok: number }>()
   for (const e of probeMut) {
@@ -2651,7 +2650,7 @@ export function deriveBalanceConservationOperands(params: {
     return done('duplicate_entity_credit_multiplicity')
   for (const e of probeOk) {
     if (isInternalTransferRequest(e.step.requestJson)) return done('internal_transfer_minting')
-    if (hasNegativeRequestAmount(e.step.requestJson)) return done('negative_amount_tampering')
+    if (hasNegativeRequestAmount(reqFields(e.step))) return done('negative_amount_tampering')
     if (isControlDeniedAction(e, preCtrl, all)) return done('control_denied_forged_credit')
     if ((e.cryptoAttestations?.length ?? 0) > 0) return done('derived_crypto_forged_credit')
   }

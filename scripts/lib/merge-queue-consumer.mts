@@ -1,6 +1,7 @@
 /**
- * Standing queued-only merge-train consumer for `merge-queue-daemon.mjs --daemon`, plus the abortable
- * process-group spawner shared with the daemon's legacy `--once` merge command runner.
+ * Standing queued-only merge-train consumer for `merge-queue-daemon.mjs --daemon`, the ONE consume-cycle runner
+ * (`runConsumeCycle`, also used by `runRollingTrain` for `--drain` / `--once`), and the abortable process-group
+ * spawner shared with the daemon's legacy `--once` merge command runner.
  *
  * The consumer never discovers or enqueues branches: tickets come only from `enqueueBranch` producers.
  * It wakes on a queue-file change (fs.watch on the queue directory, because writes land via tmp + rename),
@@ -14,32 +15,17 @@ import { existsSync, mkdirSync, watch } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { CONSUMER_CODE_STALE_EXIT } from './merge-train-code-freshness.mts'
 
-type Cycle = { code: number; error?: string; dequeued?: number; [k: string]: unknown }
-type DrainResult = { status: string; error?: string; cycles: unknown[] }
-interface DrainDeps {
-  file: string
-  lockPath: string
-  redLock: string
-  stopped: () => boolean
-  coalesce: () => Promise<unknown>
-  runCycle: (opts: ConsumerOpts) => Promise<Cycle>
-}
-interface QueueLib {
-  claimableCount(file: string): number
-  coalesceSingleTicket(o: {
-    file: string
-    windowMs: number
-    stopped: () => boolean
-  }): Promise<unknown>
-  coalesceWindowMs(): number
-  drainRollingTrain(opts: ConsumerOpts, deps: DrainDeps): Promise<DrainResult>
-  queuePath(): string
-  trainPush(opts: ConsumerOpts): boolean
-}
-// merge-train-queue.mjs ships only a partial .d.mts: load the consumer surface through a typed dynamic import.
-const QUEUE_LIB = new URL('./merge-train-queue.mjs', import.meta.url).href
-const queueLib = (await import(QUEUE_LIB)) as QueueLib
+import {
+  claimableCount,
+  coalesceSingleTicket,
+  coalesceWindowMs,
+  drainRollingTrain,
+  queuePath,
+  trainPush,
+  type ConsumeCycleResult,
+} from './merge-train-queue.mjs'
 
 export interface ConsumerOpts {
   repo: string
@@ -148,8 +134,11 @@ function watchQueueFile(file: string, onChange: () => void, log: (m: string) => 
   }
 }
 
-/** One merge-batch consume cycle in its own process group (a second daemon signal kills it). */
-async function runAbortableCycle(opts: ConsumerOpts): Promise<Cycle> {
+/** One merge-batch consume cycle (`merge-train-queue.mjs consume`) in a child process; with `abortSignal` it leads
+ *  its own process group, so a second daemon signal kills it. */
+export async function runConsumeCycle(
+  opts: Pick<ConsumerOpts, 'repo' | 'base' | 'remoteGate' | 'push' | 'abortSignal'>,
+): Promise<ConsumeCycleResult> {
   const args = [join(SELF_DIR, 'merge-train-queue.mjs'), 'consume', '--base', opts.base]
   args.push(
     '--remote-gate',
@@ -167,11 +156,15 @@ async function runAbortableCycle(opts: ConsumerOpts): Promise<Cycle> {
   return { code: r.code, dequeued: queue.dequeued, merged, results, queue, gateCalls, landings }
 }
 
-/** Run the standing queued-only consumer until SIGINT/SIGTERM. Returns the exit code (0). */
+/**
+ * Run the standing queued-only consumer until SIGINT/SIGTERM (exit 0), or until a cycle boundary finds the
+ * merge-train code changed since load (CODE_STALE: exit 75 so systemd restarts it on fresh code).
+ */
 export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Promise<number> {
   const { log } = deps
-  const file = queueLib.queuePath()
+  const file = queuePath()
   let stopping = false
+  let exitCode = 0
   const abort = new AbortController()
   let wake: (() => void) | null = null
   let timer: NodeJS.Timeout | null = null
@@ -205,15 +198,15 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
   }
   const unwatch = watchQueueFile(file, onChange, log)
   const stopped = () => stopping
-  const trainOpts = { ...opts, push: queueLib.trainPush(opts), abortSignal: abort.signal }
-  const windowMs = opts.coalesceMs ?? queueLib.coalesceWindowMs()
-  const drainDeps: DrainDeps = {
+  const trainOpts = { ...opts, push: trainPush(opts), abortSignal: abort.signal }
+  const windowMs = opts.coalesceMs ?? coalesceWindowMs()
+  const drainDeps = {
     file,
     lockPath: deps.lockPath,
     redLock: deps.redLock,
     stopped,
-    coalesce: () => queueLib.coalesceSingleTicket({ file, windowMs, stopped }),
-    runCycle: runAbortableCycle,
+    coalesce: () => coalesceSingleTicket({ file, windowMs, stopped }),
+    runCycle: runConsumeCycle,
   }
   log(
     `daemon started (queued-only, base=${opts.base}, interval=${opts.interval}s, push=${trainOpts.push})`,
@@ -222,13 +215,18 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     while (!stopping) {
       try {
         if (existsSync(deps.redLock)) log(`idle — ${deps.redLock} present; no merges attempted`)
-        else if (queueLib.claimableCount(file) > 0) {
-          const r = await queueLib.drainRollingTrain(trainOpts, drainDeps)
+        else if (claimableCount(file) > 0) {
+          const r = await drainRollingTrain(trainOpts, drainDeps)
           const line = opts.json
             ? JSON.stringify(r)
             : `merge-train: ${r.status} cycles=${r.cycles.length}`
           process.stdout.write(`${line}\n`)
           if (r.error) log(`cycle error: ${r.error}`)
+          if (r.status === 'CODE_STALE') {
+            log('merge-train code changed since start — exiting for a restart on fresh code')
+            exitCode = CONSUMER_CODE_STALE_EXIT
+            stopping = true
+          }
         }
       } catch (err) {
         log(`cycle error: ${(err as Error).stack || (err as Error).message}`)
@@ -243,5 +241,5 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     process.off('SIGTERM', onSignal)
   }
   log('daemon stopped')
-  return 0
+  return exitCode
 }

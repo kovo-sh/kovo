@@ -225,12 +225,11 @@ describe('repairMergeFailedRow: auto-repair placement', () => {
     assert.deepEqual(await poolFor({ ok: false, conflict: true, note: 'conflicts' }), ['auto'])
   })
 
-  it("falls back to 'local' under KOVO_POOL_OFF=1, --pool local, or a dirty/failed rebase", async () => {
+  it("falls back to 'local' under KOVO_POOL_OFF=1 or --pool local; a failed rebase dispatches nothing", async () => {
     assert.deepEqual(await poolFor({ ok: true }, { env: { KOVO_POOL_OFF: '1' } }), ['local'])
     assert.deepEqual(await poolFor({ ok: true }, { pool: 'local' }), ['local'])
-    assert.deepEqual(await poolFor({ ok: false, conflict: false, note: 'dirty worktree?' }), [
-      'local',
-    ])
+    // A non-conflict rebase failure stops the repair: never re-dispatch on the pre-rebase tree.
+    assert.deepEqual(await poolFor({ ok: false, conflict: false, note: 'dirty worktree?' }), [])
     assert.equal(dag.repairPoolFor({ rebase: null, pool: 'auto' }), 'local')
   })
 })

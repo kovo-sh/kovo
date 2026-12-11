@@ -1,9 +1,7 @@
 // @kernel @fixes R3-05
 /**
- * Stream M2 — shared-mint-root dedup + capability/grant mint stub readback guard + same-route temporal
- * revocation differential. Pure behavioral assertions over exported kernel entry points (no source-text checks):
- *  1. `matchSharedMintRootDownstreamRead` / `resolveCompositeSupersessionMatch`: a downstream read-only composite
- *     collapses into a state-mutating composite of the same root mint only when all 7 guards hold.
+ * Stream M2 — capability/grant mint stub readback guard + same-route temporal revocation differential.
+ * Pure behavioral assertions over exported kernel entry points (no source-text checks):
  *  2. A role/scope/grant/policy-handle mint plus a readback (or listing) of that same handle never clears
  *     `terminal_impact_unproven` (composite receipt + proof receipt paths); a DIFFERENT downstream exchange that
  *     consumes the grant and discloses substantive foreign-tenant data still confirms.
@@ -20,11 +18,6 @@ import {
   type CompositeVerifyOptions,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import {
-  matchSharedMintRootDownstreamRead,
-  resolveCompositeSupersessionMatch,
-  type UpstreamSupersessionEndpointLike,
-} from '../src/server/core/dedup/composite-chain-dedup.ts'
 import { isPureJobOrHandleStubChain, verifyReceipt, type ProofReceipt, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import {
   evaluateTemporalRevocation,
@@ -36,124 +29,6 @@ import {
 } from '../src/server/v8-oracle-families.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
-
-// ---------------------------------------------------------------------------------------------
-// 1. Shared-mint-root read-vs-mutation dedup (7 guards)
-// ---------------------------------------------------------------------------------------------
-
-type RawReceipt = Parameters<typeof matchSharedMintRootDownstreamRead>[0]['incomingReceipt']
-interface HopDef { method: string; path: string; mints?: boolean; entityId?: string }
-interface ChainOpts { handle?: string; digest?: string }
-const ROOT_DIGEST = 'a'.repeat(64)
-
-/** >=2-hop raw composite: every minting hop sources a value_binding edge (root-hop handle/digest) into the next hop. */
-function chain(origin: string, hops: HopDef[], cls: string, opts: ChainOpts = {}): RawReceipt {
-  return {
-    chainId: `m2-${cls}-${hops.map(h => h.method).join('-')}`, terminalVulnClass: cls, replayMode: 'fresh_clean_replay',
-    hops: hops.map((h, i) => ({
-      hopId: `hop_${i + 1}`, target: { origin, method: h.method, pathAndQuery: h.path }, exchangeIds: [`ex_${i + 1}`],
-      producedCapabilities: h.mints ? [`cap:hop_${i + 1}:grant`] : [], ...(h.entityId ? { entityId: h.entityId } : {}),
-    })),
-    causalEdges: hops.slice(0, -1).flatMap((h, i) => h.mints
-      ? [{ kind: 'value_binding', fromHopId: `hop_${i + 1}`, toHopId: `hop_${i + 2}`, capabilityHandle: opts.handle ?? `cap:hop_${i + 1}:grant`, ...(opts.digest ? { valueDigest: opts.digest } : {}) }]
-      : []),
-    terminalImpact: { terminalHopId: `hop_${hops.length}` },
-  } as unknown as RawReceipt
-}
-const exactMatch = (a: UpstreamSupersessionEndpointLike, b: UpstreamSupersessionEndpointLike) => a.origin === b.origin && a.method === b.method && a.normalizedEndpoint === b.normalizedEndpoint
-const ALIAS_A = 'http://app:4800', ALIAS_B = 'http://127.0.0.1:4800'
-const MINT: HopDef = { method: 'POST', path: '/api/v1/access/grants', mints: true, entityId: 'grant-41' }
-const readChain = (o: ChainOpts = {}, cls = 'bola', root: HopDef = MINT, origin = ALIAS_B) =>
-  chain(origin, [root, { method: 'GET', path: '/api/v1/profile' }, { method: 'GET', path: '/api/v1/records/rec-9/history' }], cls, o)
-const mutChain = (o: ChainOpts = {}, cls = 'privilege_escalation', root: HopDef = MINT, origin = ALIAS_A) =>
-  chain(origin, [root, { method: 'PATCH', path: '/api/v1/members/mem-4/role' }], cls, o)
-
-function dedup(incoming: RawReceipt, incomingOrigin: string, earlier: RawReceipt, earlierOrigin: string, extra: { incomingOracleFamily?: string; earlierCwe?: string } = {}) {
-  return matchSharedMintRootDownstreamRead({ incomingReceipt: incoming, incomingOrigin, earlierCompReceipt: earlier, earlierOrigin, ...extra })
-}
-function resolve(incoming: RawReceipt, incomingOrigin: string, earlier: RawReceipt, earlierOrigin: string) {
-  return resolveCompositeSupersessionMatch({ incomingReceipt: incoming, incomingOrigin, incomingUpstreamNonGeneric: [], earlierCompReceipt: earlier, earlierOrigin, earlierEndpoints: [], endpointsMatchExact: exactMatch })
-}
-
-test('M2-1a: a deeper read-only composite collapses into a shallower mutating composite sharing the exact root mint (mutating always wins)', () => {
-  const read = readChain(), mut = mutChain()
-  const fwd = resolve(mut, ALIAS_A, read, ALIAS_B)
-  assert.equal(fwd.direction, 'incoming_supersedes_earlier', 'incoming mutating composite supersedes the earlier read')
-  assert.equal(fwd.sameTerminal, false)
-  assert.equal(fwd.sharedMintRoot, true)
-  assert.equal(fwd.matched.length, 1)
-  assert.equal(fwd.matched[0]!.method, 'GET', 'the superseded side is the read terminal')
-
-  const rev = resolve(read, ALIAS_B, mut, ALIAS_A)
-  assert.equal(rev.direction, 'earlier_supersedes_incoming', 'a later read never supersedes the earlier mutating composite, regardless of hop depth')
-  assert.equal(rev.sharedMintRoot, true)
-  assert.equal(rev.sameTerminal, false)
-
-  for (const evidence of [{ digest: ROOT_DIGEST }, { handle: 'cap:hop_1:shared_grant' }] as ChainOpts[]) {
-    const noEntity: HopDef = { ...MINT, entityId: undefined }
-    assert.equal(dedup(mutChain(evidence, 'bfla', noEntity), ALIAS_A, readChain(evidence, 'cross_tenant_read', noEntity), ALIAS_B).direction, 'incoming_supersedes_earlier', `shared root evidence ${Object.keys(evidence)[0]} qualifies`)
-  }
-})
-
-test('M2-1b guard 1: fewer than 2 hops on either side or non-equivalent terminal origins never collapse', () => {
-  const single = chain(ALIAS_B, [{ method: 'GET', path: '/api/v1/records/rec-9/history' }], 'bola')
-  assert.equal(dedup(mutChain(), ALIAS_A, single, ALIAS_B).direction, 'none')
-  assert.equal(dedup(single, ALIAS_B, mutChain(), ALIAS_A).direction, 'none')
-  const otherPort = readChain({}, 'bola', MINT, 'http://127.0.0.1:4801')
-  assert.equal(dedup(mutChain(), ALIAS_A, otherPort, 'http://127.0.0.1:4801').direction, 'none', 'distinct ports never alias')
-  const otherHost = readChain({}, 'bola', MINT, 'https://b.example.com')
-  assert.equal(dedup(mutChain({}, 'bola', MINT, 'https://a.example.com'), 'https://a.example.com', otherHost, 'https://b.example.com').direction, 'none', 'distinct public hosts never alias')
-  assert.equal(resolve(mutChain(), ALIAS_A, otherPort, 'http://127.0.0.1:4801').sharedMintRoot, undefined)
-})
-
-test('M2-1c guard 2: both reads or both mutating never collapse through the shared-mint-root matcher', () => {
-  const readB = chain(ALIAS_A, [MINT, { method: 'HEAD', path: '/api/v1/records/rec-9/export' }], 'bola')
-  assert.equal(dedup(readB, ALIAS_A, readChain(), ALIAS_B).direction, 'none', 'read vs read')
-  const mutB = chain(ALIAS_B, [MINT, { method: 'DELETE', path: '/api/v1/records/rec-9' }], 'bola')
-  assert.equal(dedup(mutChain(), ALIAS_A, mutB, ALIAS_B).direction, 'none', 'mutate vs mutate')
-  assert.equal(resolve(mutChain(), ALIAS_A, mutB, ALIAS_B).sharedMintRoot, undefined)
-})
-
-test('M2-1d guard 3: sharing only an intermediate/later mint hop is a distinct root cause', () => {
-  const otherRoot: HopDef = { method: 'POST', path: '/api/v1/workspaces', mints: true, entityId: 'ws-2' }
-  const readWithEarlierRoot = chain(ALIAS_B, [otherRoot, MINT, { method: 'GET', path: '/api/v1/records/rec-9/history' }], 'bola')
-  assert.equal(dedup(mutChain(), ALIAS_A, readWithEarlierRoot, ALIAS_B).direction, 'none', 'shared intermediate grant mint only')
-  const sameMethodOtherTemplate: HopDef = { method: 'POST', path: '/api/v1/access/policies', mints: true, entityId: 'grant-41' }
-  assert.equal(dedup(mutChain({}, 'bola', sameMethodOtherTemplate), ALIAS_A, readChain(), ALIAS_B).direction, 'none', 'different root template')
-  const putRoot: HopDef = { ...MINT, method: 'PUT' }
-  assert.equal(dedup(mutChain({}, 'bola', putRoot), ALIAS_A, readChain(), ALIAS_B).direction, 'none', 'different root method')
-})
-
-test('M2-1e guard 4: missing or conflicting shared root evidence never collapses', () => {
-  const g1: HopDef = { method: 'POST', path: '/api/v1/access/grants/grant-1/clone', mints: true, entityId: 'grant-1' }
-  const g2: HopDef = { method: 'POST', path: '/api/v1/access/grants/grant-2/clone', mints: true, entityId: 'grant-2' }
-  assert.equal(dedup(mutChain({ handle: 'cap:hop_1:grant' }, 'bola', g1), ALIAS_A, readChain({ handle: 'cap:hop_1:grant' }, 'bola', g2), ALIAS_B).direction, 'none', 'distinct root entityIds')
-  const noEnt1: HopDef = { ...g1, entityId: undefined }, noEnt2: HopDef = { ...g2, entityId: undefined }
-  assert.equal(dedup(mutChain({}, 'bola', noEnt1), ALIAS_A, readChain({}, 'bola', noEnt2), ALIAS_B).direction, 'none', 'a shared handle LABEL on distinct concrete root targets is not shared root evidence')
-  assert.equal(dedup(mutChain({ digest: ROOT_DIGEST }, 'bola', noEnt1), ALIAS_A, readChain({ digest: 'b'.repeat(64) }, 'bola', noEnt2), ALIAS_B).direction, 'none', 'different root digests')
-  const bare: HopDef = { method: 'POST', path: '/api/v1/access/grants', mints: true }
-  const noEdgeRead = chain(ALIAS_B, [bare, { method: 'GET', path: '/api/v1/records/rec-9/history' }], 'bola')
-  ;(noEdgeRead as { causalEdges: unknown[] }).causalEdges = []
-  assert.equal(dedup(mutChain({}, 'bola', bare), ALIAS_A, noEdgeRead, ALIAS_B).direction, 'none', 'no root entityId and no root-sourced binding')
-})
-
-test('M2-1f guard 5: a generic shared login/auth/utility root never makes two findings one root cause', () => {
-  const login: HopDef = { method: 'POST', path: '/api/v1/auth/login', mints: true, entityId: 'sess-1' }
-  const read = chain(ALIAS_B, [login, { method: 'GET', path: '/api/v1/records/rec-9' }], 'bola')
-  const mut = chain(ALIAS_A, [login, { method: 'DELETE', path: '/api/v1/records/rec-9' }], 'bola')
-  assert.equal(dedup(mut, ALIAS_A, read, ALIAS_B).direction, 'none')
-  assert.equal(resolve(mut, ALIAS_A, read, ALIAS_B).sharedMintRoot, undefined)
-})
-
-test('M2-1g guard 6: injection / XSS / SSRF / economic divergence on either terminal never collapses', () => {
-  for (const cls of ['sqli', 'xss', 'ssrf', 'economic_conservation']) {
-    assert.equal(dedup(mutChain({}, cls), ALIAS_A, readChain(), ALIAS_B).direction, 'none', `incoming ${cls}`)
-    assert.equal(dedup(mutChain(), ALIAS_A, readChain({}, cls), ALIAS_B).direction, 'none', `earlier ${cls}`)
-  }
-  assert.equal(dedup(mutChain(), ALIAS_A, readChain(), ALIAS_B, { incomingOracleFamily: 'economic_conservation' }).direction, 'none', 'economic oracle family')
-  assert.equal(dedup(mutChain(), ALIAS_A, readChain(), ALIAS_B, { earlierCwe: 'CWE-89' }).direction, 'none', 'concrete injection CWE on the earlier finding')
-  assert.equal(dedup(mutChain(), ALIAS_A, readChain(), ALIAS_B, { earlierCwe: 'CWE-639' }).direction, 'incoming_supersedes_earlier', 'authz CWE stays compatible')
-})
 
 // ---------------------------------------------------------------------------------------------
 // 2. Capability / role-grant mint stub readback guard
@@ -483,11 +358,6 @@ test('M2-4b: temporal revocation same-route split rejects baseline ID reuse, mis
     secondarySuccess: rec({ id: 'sec', timestampMs: T0 + 300, actorId: 'user_7', requestHeaders: { authorization: 'Bearer same-wire-token' }, artifactDigest: 'sha256:records-page', json: PAGE }),
   }))
   assert.equal(mixedHeaderHandle.satisfied, false, 'same wire auth header disguised with capabilityHandle on one side must not confirm')
-})
-
-test('M2-4c: shared-mint-root dedup never lets a generic auth/utility mutating terminal supersede a non-generic resource read', () => {
-  const genericMut = chain(ALIAS_A, [MINT, { method: 'POST', path: '/api/v1/auth/login' }], 'privilege_escalation')
-  assert.equal(dedup(genericMut, ALIAS_A, readChain(), ALIAS_B).direction, 'none', 'generic auth mutating terminal must not supersede a real read')
 })
 
 // ---------------------------------------------------------------------------------------------

@@ -182,20 +182,31 @@ function replayStream(
 }
 
 /**
+ * Outcome of `peekGroupedToolReplay`. `interleaved: true` = the grouped block was rejected in-stream and the request
+ * was rewritten: the caller must re-send `retryBody` (the rejected stream is already cancelled, so no `response` is
+ * carried). `interleaved: false` = the request was NOT modified: stream `response` (peeked bytes replayed unchanged).
+ * `retryBody` stays the null-discriminant callers branch on, so both arms are statically exclusive.
+ */
+type GroupedToolReplayPeek =
+  | { readonly interleaved: true; readonly retryBody: string }
+  | { readonly interleaved: false; readonly retryBody: null; readonly response: Response }
+
+/**
  * Peek the lifecycle head of a 2xx `text/event-stream` answer to a grouped-replay body. On a structured in-stream
  * request rejection before any output, note the pair and return the interleaved `retryBody` (the rejected stream is
- * cancelled); otherwise return `retryBody: null` and a `response` that replays the peeked bytes unchanged. The head is
- * bounded by the stream response limit the caller already enforces (`maxHeadBytes`), past which it streams through.
+ * cancelled); otherwise return a `response` that replays the peeked bytes unchanged (see `GroupedToolReplayPeek`). The
+ * head is bounded by the stream response limit the caller already enforces (`maxHeadBytes`), past which it streams
+ * through. Pre-egress interleaving (`withGroupedToolReplayCapability`) signals a rewrite by returning a new string.
  */
 export async function peekGroupedToolReplay(
   settings: CapabilitySettings,
   rawBody: string,
   response: Response,
   maxHeadBytes: number,
-): Promise<{ retryBody: string | null; response: Response }> {
+): Promise<GroupedToolReplayPeek> {
   const contentType = response.headers.get('content-type') ?? ''
   if (!response.body || !contentType.toLowerCase().includes('text/event-stream'))
-    return { retryBody: null, response }
+    return { interleaved: false, retryBody: null, response }
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   const head: Uint8Array[] = []
@@ -214,10 +225,11 @@ export async function peekGroupedToolReplay(
   if (retryBody !== null) {
     noteGroupedReplayRejected(settings)
     await reader.cancel()
-    return { retryBody, response }
+    return { interleaved: true, retryBody }
   }
   const { status, statusText, headers } = response
   return {
+    interleaved: false,
     retryBody: null,
     response: new Response(replayStream(head, reader), { status, statusText, headers }),
   }

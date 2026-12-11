@@ -1,5 +1,4 @@
-// Hermetic: pure-timeout CI flake classification + rerun-without-red-lock, and the local slow-test
-// timing-budget guard. No real gh / git / network.
+// Hermetic: pure-timeout CI flake classification + rerun-without-red-lock. No real gh / git / network.
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -11,9 +10,6 @@ type Fn = (...a: any[]) => any
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const heal = (await import(
   pathToFileURL(join(REPO_ROOT, 'scripts', 'ci-auto-heal.mjs')).href
-)) as Record<string, any>
-const budget = (await import(
-  pathToFileURL(join(REPO_ROOT, 'scripts', 'run-fast-tests.mjs')).href
 )) as Record<string, any>
 
 const HEAD = 'a'.repeat(40)
@@ -226,139 +222,5 @@ describe('ci-auto-heal pure timeout rerun ladder', () => {
     assert.equal(r.json.status, 'COORDINATOR_ESCALATE')
     assert.equal(r.json.reason, 'rerun_failed')
     assert.equal(existsSync(sb.lockFile), true)
-  })
-})
-
-const TAP = [
-  'TAP version 13',
-  '# Subtest: widget suite',
-  '    # Subtest: renders fast',
-  '    ok 1 - renders fast',
-  '      ---',
-  '      duration_ms: 12.5',
-  "      type: 'test'",
-  '      ...',
-  '    # Subtest: crawls slowly',
-  '    ok 2 - crawls slowly',
-  '      ---',
-  '      duration_ms: 19500.25',
-  "      type: 'test'",
-  '      ...',
-  '    1..2',
-  'ok 1 - widget suite',
-  '  ---',
-  '  duration_ms: 19600',
-  "  type: 'suite'",
-  '  ...',
-  '1..1',
-].join('\n')
-
-describe('slow-test timing budget', () => {
-  it('parses leaf case durations from node TAP and skips suite rollups', () => {
-    assert.deepEqual(budget.parseTapCaseDurations(TAP), [
-      { name: 'widget suite > renders fast', ms: 13 },
-      { name: 'widget suite > crawls slowly', ms: 19500 },
-    ])
-  })
-
-  it('formats a concise top-5 SLOW_TEST_BUDGET_WARN summary over 12000ms', () => {
-    const results = [
-      {
-        file: 'tests/a.test.ts',
-        ms: 30000,
-        cases: [
-          { name: 'big case', ms: 26000 },
-          { name: 'small', ms: 50 },
-        ],
-      },
-      { file: 'tests/b.test.ts', ms: 15000 },
-      { file: 'tests/c.test.ts', ms: 900 },
-      ...Array.from({ length: 6 }, (_, i) => ({ file: `tests/m${i}.test.ts`, ms: 13000 + i })),
-    ]
-    const entries = budget.collectSlowEntries(results)
-    assert.equal(entries.length, 8)
-    const lines: string[] = budget.formatSlowTestBudgetSummary(entries)
-    assert.equal(lines.length, 6)
-    assert.match(
-      lines[0],
-      /^SLOW_TEST_BUDGET_WARN: 8 file\(s\)\/case\(s\) > 12000ms locally .*top 5:$/,
-    )
-    assert.match(lines[1], /26000ms {2}tests\/a\.test\.ts :: big case$/)
-    assert.match(lines[2], /15000ms {2}tests\/b\.test\.ts \(whole file\)$/)
-    assert.ok(!lines.some(l => l.includes('tests/c.test.ts')))
-    assert.deepEqual(budget.formatSlowTestBudgetSummary([]), [])
-  })
-
-  it('flags a changed test case over 18000ms unless the file opts out; strict mode fails closed', () => {
-    const results = [
-      { file: 'tests/new.test.ts', ms: 20000, cases: [{ name: 'slow case', ms: 19000 }] },
-      { file: 'tests/old.test.ts', ms: 20000, cases: [{ name: 'legacy', ms: 19000 }] },
-    ]
-    const changedTests = new Set(['tests/new.test.ts'])
-    const sources: Record<string, string> = {
-      'tests/new.test.ts': "import x from 'y'\n",
-      'tests/old.test.ts': '',
-    }
-    const warn = budget.evaluateSlowTestBudget({
-      results,
-      changedTests,
-      readFile: (f: string) => sources[f],
-    })
-    assert.equal(warn.exitCode, 0)
-    assert.deepEqual(
-      warn.violations.map((v: any) => v.file),
-      ['tests/new.test.ts'],
-    )
-    assert.ok(
-      warn.lines.some((l: string) =>
-        l.startsWith(
-          'SLOW_TEST_BUDGET_WARN: changed test tests/new.test.ts :: slow case took 19000ms',
-        ),
-      ),
-    )
-    const strict = budget.evaluateSlowTestBudget({
-      results,
-      changedTests,
-      readFile: (f: string) => sources[f],
-      strict: true,
-    })
-    assert.equal(strict.exitCode, 1)
-    assert.ok(strict.lines.some((l: string) => l.startsWith('SLOW_TEST_BUDGET_FAIL:')))
-    sources['tests/new.test.ts'] = '// @slow-budget-ok: golden multi-hop e2e\n'
-    const optedOut = budget.evaluateSlowTestBudget({
-      results,
-      changedTests,
-      readFile: (f: string) => sources[f],
-      strict: true,
-    })
-    assert.equal(optedOut.exitCode, 0)
-    assert.equal(optedOut.violations.length, 0)
-  })
-
-  it('resolves changed tests from KOVO_CHANGED_TESTS before BASE_SHA', () => {
-    const env = {
-      KOVO_CHANGED_TESTS: 'tests/a.test.ts, ./tests/b.test.ts\nsrc/x.ts',
-      BASE_SHA: 'abc',
-    }
-    const r = budget.resolveChangedTests({
-      env,
-      exec: () => {
-        throw new Error('git must not run')
-      },
-    })
-    assert.deepEqual([...r.files], ['tests/a.test.ts', 'tests/b.test.ts'])
-    const viaGit = budget.resolveChangedTests({
-      env: { BASE_SHA: 'abc123' },
-      exec: (_c: string, args: string[]) => {
-        assert.deepEqual(args.slice(-4), ['--diff-filter=AMR', 'abc123', '--', 'tests'])
-        return { status: 0, stdout: 'tests/c.test.ts\ntests/fixtures/x.json\n' }
-      },
-    })
-    assert.equal(viaGit.source, 'BASE_SHA')
-    assert.deepEqual([...viaGit.files], ['tests/c.test.ts'])
-    assert.equal(
-      budget.resolveChangedTests({ env: { BASE_SHA: '--evil' } }).source,
-      'invalid_base_sha',
-    )
   })
 })

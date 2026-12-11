@@ -17,6 +17,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'kernel-redblue-loop.mjs')
 const FAKE_BIN = '/fake/bin/dispatch-worker.mjs'
 const BYPASS = 'k9-redblue-dup-key-collapse-fp'
+const REVIEW_ID = 'k9-dup-key-guard-r2'
 
 interface RunResult { code: number; output: string }
 interface RunOpts { cwd?: string; env?: Record<string, string | undefined>; logPath?: string }
@@ -50,6 +51,8 @@ interface Scenario {
   checkKernelReview?: number[]
   preflight?: number[]
   dirty?: boolean
+  /** `--list-pending --json` verdict for REVIEW_ID (default: closed iff the reviewer commit has the closing trailer). */
+  listPending?: 'closed' | 'open' | 'garbage'
 }
 interface Call { kind: string; role?: string; round?: string; prompt?: string }
 
@@ -68,6 +71,17 @@ function makeFake(scn: Scenario) {
       return { code: 0, output: '' }
     }
     if (args[0] === '--test') { calls.push({ kind: 'fuzz' }); const code = fuzz.shift() ?? 0; return { code, output: code ? '✖ kernel adversarial property fuzz\n  AssertionError [ERR_ASSERTION]: adversarial FP shapes confirmed\n  3x rest_canary_read/attacker_echo_query noise=- -> confirmed' : '✔ ok' } }
+    if (args[0] === 'scripts/check-kernel-review.ts' && args.includes('--list-pending')) {
+      calls.push({ kind: 'list-pending' })
+      const state = scn.listPending ?? (pending?.body.includes(`\nCloses-post-review: ${REVIEW_ID}`) ? 'closed' : 'open')
+      if (state === 'garbage') return { code: 0, output: 'not json' }
+      const entry = { reviewId: REVIEW_ID, commit: 'p'.repeat(40), closeFailures: ['abc: no "Reviewed-by" trailer in the closing commit'] }
+      const scan = {
+        ok: state === 'closed', window: 'last 500 commits of HEAD',
+        open: state === 'open' ? [entry] : [], closed: state === 'closed' ? [entry] : [],
+      }
+      return { code: 0, output: `(node:1) Warning: noise\n${JSON.stringify(scan, null, 2)}\n` }
+    }
     if (args[0] === 'scripts/check-kernel-review.ts') { calls.push({ kind: 'check-kernel-review' }); return { code: ckr.shift() ?? 0, output: '' } }
     if (command === 'bash') { calls.push({ kind: 'preflight' }); return { code: pre.shift() ?? 0, output: '' } }
     if (args[0] === FAKE_BIN) {
@@ -95,11 +109,15 @@ function setup() {
   const root = mkdtempSync(join(tmpdir(), 'kovo-redblue-unit-'))
   const worktree = join(root, 'wt')
   mkdirSync(join(worktree, 'tests'), { recursive: true })
-  writeFileSync(join(worktree, 'tests', 'kernel-adversarial-fuzz.test.ts'), '// stub\n')
+  writeFileSync(join(worktree, 'tests', 'kernel-property-fn-fp-fuzzer.test.ts'), '// stub\n')
   return { root, worktree, logDir: join(root, 'logs'), cleanup: () => rmSync(root, { recursive: true, force: true }) }
 }
 const CORPUS_OK = JSON.stringify({ id: BYPASS, side: 'fp', expected: { confirmed: false } })
 const corpusReader = (doc = CORPUS_OK) => (p: string) => p.endsWith(`tests/parity/corpus/${BYPASS}.json`) ? doc : readFileSync(p, 'utf8')
+const CLOSE_COMMIT = {
+  files: [`tests/parity/corpus/${BYPASS}.json`],
+  body: `test(parity): bypass case\n\nReviewed-by: claude-opus-5-5 ${BYPASS}\nCloses-post-review: ${REVIEW_ID}\n`,
+}
 const APPROVE_COMMIT = { files: [`tests/parity/corpus/${BYPASS}.json`], body: `test(parity): bypass case\n\nReviewed-by: claude-opus-5-5 ${BYPASS}\n` }
 const REJECTED = {
   verdict: 'REJECTED',
@@ -125,9 +143,11 @@ describe('kernel-redblue-loop: arg parsing + pure helpers', () => {
   it('parses required flags and defaults; rejects unsafe/missing values', () => {
     const o = mod.parseArgs(['--worktree', '/w', '--base', 'main', '--bypass-id', BYPASS])
     assert.equal(o.maxRounds, 5)
-    assert.equal(o.fuzzTest, 'tests/kernel-adversarial-fuzz.test.ts')
+    assert.equal(o.fuzzTest, 'tests/kernel-property-fn-fp-fuzzer.test.ts')
     assert.equal(o.reviewerModel, 'claude-opus-5-5')
     assert.equal(mod.parseArgs(['--worktree=/w', '--base=main', `--bypass-id=${BYPASS}`, '--max-rounds=2']).maxRounds, 2)
+    assert.equal(o.reviewId, undefined)
+    assert.equal(mod.parseArgs(['--worktree', '/w', '--base', 'main', '--bypass-id', BYPASS, '--review-id', REVIEW_ID]).reviewId, REVIEW_ID)
     for (const bad of [
       ['--base', 'main', '--bypass-id', BYPASS],
       ['--worktree', '/w', '--base', 'main', '--bypass-id', '../../etc/x'],
@@ -137,6 +157,8 @@ describe('kernel-redblue-loop: arg parsing + pure helpers', () => {
       ['--worktree', '/w', '--base', '--oops', '--bypass-id', BYPASS],
       ['--worktree', '/w', '--base', 'main', '--bypass-id', BYPASS, '--fuzz-test', '../x.test.ts'],
       ['--worktree', '/w', '--base', 'main', '--bypass-id', BYPASS, '--frobnicate'],
+      ['--worktree', '/w', '--base', 'main', '--bypass-id', BYPASS, '--review-id', 'tbd'],
+      ['--worktree', '/w', '--base', 'main', '--bypass-id', BYPASS, '--review-id', '<review-id>'],
     ]) assert.throws(() => mod.parseArgs(bad), { name: 'RedBlueUsageError' }, bad.join(' '))
   })
 
@@ -166,6 +188,8 @@ describe('kernel-redblue-loop: arg parsing + pure helpers', () => {
     assert.equal(mod.checkCorpusCase('/w', BYPASS, () => CORPUS_OK).ok, true)
     assert.equal(mod.checkCorpusCase('/w', BYPASS, () => JSON.stringify({ side: 'fp', expected: { confirmed: true } })).ok, false)
     assert.equal(mod.checkCorpusCase('/w', BYPASS, () => JSON.stringify({ side: 'tp', expected: { confirmed: false } })).ok, false)
+    // Same predicate as the gate's merge-time + post-review closure checks: a missing side never passes.
+    assert.equal(mod.checkCorpusCase('/w', BYPASS, () => JSON.stringify({ expected: { confirmed: false } })).ok, false)
     assert.equal(mod.checkCorpusCase('/w', BYPASS, () => { throw Object.assign(new Error('x'), { code: 'ENOENT' }) }).ok, false)
     assert.ok(mod.REVIEWER_WRITABLE_RE.test('tests/parity/corpus/a.json') && mod.REVIEWER_WRITABLE_RE.test('tests/path-parity.test.ts'))
     assert.ok(!mod.REVIEWER_WRITABLE_RE.test('src/server/kernel/oracles/tenancy-canary.ts') && !mod.REVIEWER_WRITABLE_RE.test('tests/parity-other.test.ts'))
@@ -174,7 +198,13 @@ describe('kernel-redblue-loop: arg parsing + pure helpers', () => {
   it('prompts carry the contract: reviewer gets diff/base/trailer/verdict file; author never gets Reviewed-by authority', () => {
     const r = mod.buildReviewerPrompt({ base: 'main', bypassId: BYPASS, round: 2, maxRounds: 5, verdictFile: '/logs/v.json', reviewerModel: 'claude-opus-5-5' })
     for (const s of ['git diff main..HEAD', `tests/parity/corpus/${BYPASS}.json`, `Reviewed-by: claude-opus-5-5 ${BYPASS}`, 'check-kernel-review.ts --base main', 'VERDICT_FILE: /logs/v.json', 'round 2/5']) assert.ok(r.includes(s), s)
-    const a = mod.buildAuthorPrompt({ base: 'main', round: 1, findings: [mod.sanitizeFinding(REJECTED.findings[0])], fuzzTest: 'tests/kernel-adversarial-fuzz.test.ts' })
+    assert.ok(!r.includes('Closes-post-review'), 'no closure trailer without --review-id')
+    const closing = mod.buildReviewerPrompt({
+      base: 'main', bypassId: BYPASS, round: 1, maxRounds: 5, verdictFile: '/v.json', reviewerModel: 'claude-opus-5-5', reviewId: REVIEW_ID,
+    })
+    assert.ok(closing.includes(`Closes-post-review: ${REVIEW_ID}`) && closing.includes('same commit') && closing.includes('--list-pending'))
+    const fuzzTest = 'tests/kernel-property-fn-fp-fuzzer.test.ts'
+    const a = mod.buildAuthorPrompt({ base: 'main', round: 1, findings: [mod.sanitizeFinding(REJECTED.findings[0])], fuzzTest })
     assert.ok(a.includes('NEVER add a `Reviewed-by:` trailer'))
     assert.ok(a.includes('live-tenancy-verifier.ts:196') && a.includes('probe class hpp_dup_key'))
     assert.ok(!a.includes('<payload-ish>') && !a.includes('quoted probe'), 'raw probe strings never reach the author')
@@ -265,6 +295,41 @@ describe('kernel-redblue-loop: runRedBlueLoop orchestration (scripted fake runne
     assert.ok(tpCase.stdout.includes('expected.confirmed=false'))
   })
 
+  it('--review-id: APPROVED needs Closes-post-review on the reviewer commit AND a CLOSED backlog scan', async () => {
+    const approve = (commit: { files: string[]; body: string }, listPending?: Scenario['listPending']) =>
+      loop({ fuzz: [0], reviewer: [{ verdict: { verdict: 'APPROVED' }, commit }], listPending }, { reviewId: REVIEW_ID, maxRounds: 1 })
+    const ok = await approve(CLOSE_COMMIT)
+    assert.equal(ok.res.status, 'approved', ok.stdout)
+    assert.deepEqual(ok.calls.filter(c => c.kind !== 'git-log' && c.kind !== 'dispatch' && c.kind !== 'fuzz').map(c => c.kind),
+      ['check-kernel-review', 'list-pending', 'preflight'])
+    assert.ok(ok.calls.find(c => c.role === 'reviewer')!.prompt!.includes(`Closes-post-review: ${REVIEW_ID}`))
+
+    // Reviewed-by alone (the pre-fix loop's only check) leaves the review OPEN -> never approved.
+    const noClose = await approve(APPROVE_COMMIT)
+    assert.equal(noClose.res.status, 'exhausted')
+    assert.equal(noClose.res.exitCode, 1)
+    assert.ok(noClose.stdout.includes(`Closes-post-review: ${REVIEW_ID}`) && noClose.stdout.includes('still OPEN'), noClose.stdout)
+
+    // Trailers present but the gate's scan still reports it open (e.g. rejected closure) or is unparseable -> fail closed.
+    for (const listPending of ['open', 'garbage'] as const) {
+      const r = await approve(CLOSE_COMMIT, listPending)
+      assert.equal(r.res.status, 'exhausted', listPending)
+    }
+
+    // Closing trailer on a DIFFERENT commit than Reviewed-by does not pair (both must sit on one commit).
+    const split = { files: CLOSE_COMMIT.files, body: `${APPROVE_COMMIT.body}\0chore: close\n\nCloses-post-review: ${REVIEW_ID}\n` }
+    const splitRes = await approve(split, 'closed')
+    assert.equal(splitRes.res.status, 'exhausted')
+    assert.ok(splitRes.stdout.includes('both must be on one commit'), splitRes.stdout)
+  })
+
+  it('an indented / body-prose Reviewed-by mention is not a trailer and never approves', async () => {
+    const prose = { files: APPROVE_COMMIT.files, body: `test(parity): bypass case\n\nNotes:\n  Reviewed-by: claude-opus-5-5 ${BYPASS}\n` }
+    const r = await loop({ fuzz: [0], reviewer: [{ verdict: { verdict: 'APPROVED' }, commit: prose }] }, { maxRounds: 1 })
+    assert.equal(r.res.status, 'exhausted')
+    assert.ok(r.stdout.includes('git trailer Reviewed-by'), r.stdout)
+  })
+
   it('preflight-only failure after APPROVED routes to the Author, then a fresh reviewer re-audits', async () => {
     const { res, calls } = await loop({
       fuzz: [0, 0], reviewer: [{ verdict: { verdict: 'APPROVED' }, commit: APPROVE_COMMIT }, { verdict: { verdict: 'APPROVED' }, commit: APPROVE_COMMIT }],
@@ -316,14 +381,20 @@ describe('kernel-redblue-loop: CLI', () => {
   it('--dry-run prints the JSON plan and writes nothing; --help exits 0; missing flags exit 2', () => {
     const s = setup()
     try {
-      const r = cli(['--worktree', s.worktree, '--base', 'main', '--bypass-id', BYPASS, '--max-rounds', '3', '--dry-run'], { KOVO_REDBLUE_LOG_DIR: s.logDir })
+      const base = ['--worktree', s.worktree, '--base', 'main', '--bypass-id', BYPASS]
+      const r = cli([...base, '--max-rounds', '3', '--review-id', REVIEW_ID, '--dry-run'],
+        { KOVO_REDBLUE_LOG_DIR: s.logDir })
       assert.equal(r.status, 0, r.stderr)
       const plan = JSON.parse(r.stdout) as Record<string, unknown> & { fuzzGate: { args: string[] }; reviewer: { args: string[] }; approvalGates: string[] }
       assert.equal(plan.maxRounds, 3)
       assert.equal(plan.fuzzTestExists, true)
-      assert.deepEqual(plan.fuzzGate.args, ['--test', 'tests/kernel-adversarial-fuzz.test.ts'])
+      assert.deepEqual(plan.fuzzGate.args, ['--test', 'tests/kernel-property-fn-fp-fuzzer.test.ts'])
       assert.ok(plan.reviewer.args.includes('--tier') && plan.reviewer.args.includes('standard') && plan.reviewer.args.includes('implement'))
       assert.ok(plan.approvalGates.some(g => g.includes('check-kernel-review.ts --base main')))
+      assert.equal(plan.reviewId, REVIEW_ID)
+      assert.ok(plan.approvalGates.some(g => g.includes(`Closes-post-review: ${REVIEW_ID}`)))
+      assert.ok(plan.approvalGates.some(g => g.includes('--list-pending')))
+      assert.equal(cli([...base, '--review-id', 'tbd', '--dry-run'], {}).status, 2)
       assert.equal(existsSync(s.logDir), false, 'dry-run writes nothing')
       assert.equal(cli(['--help'], {}).status, 0)
       const bad = cli(['--worktree', s.worktree], {})
@@ -350,7 +421,8 @@ describe('kernel-redblue-loop: CLI', () => {
         '  process.exitCode = 42',
         '}',
       ].join('\n'))
-      const r = cli(['--worktree', s.worktree, '--base', 'HEAD', '--bypass-id', BYPASS, '--fuzz-test', 'tests/fuzz.test.ts'],
+      const r = cli(['--worktree', s.worktree, '--base', 'HEAD', '--bypass-id', BYPASS, '--fuzz-test', 'tests/fuzz.test.ts',
+        '--review-id', REVIEW_ID],
         { KOVO_REDBLUE_DISPATCH_BIN: bin, KOVO_REDBLUE_LOG_DIR: s.logDir })
       assert.equal(r.status, 42, `${r.stdout}\n${r.stderr}`)
       const lines = r.stdout.trim().split('\n')
@@ -359,6 +431,8 @@ describe('kernel-redblue-loop: CLI', () => {
       assert.deepEqual(readFileSync(join(s.root, 'roles.log'), 'utf8').trim().split('\n'), ['author', 'reviewer'], 'fuzz fix precedes round 1 review')
       const runDir = join(s.logDir, readdirSync(s.logDir)[0]!)
       assert.ok(existsSync(join(runDir, 'review-r1.prompt.md')) && existsSync(join(runDir, 'author-r1-fuzzfix0.prompt.md')))
+      const reviewPrompt = readFileSync(join(runDir, 'review-r1.prompt.md'), 'utf8')
+      assert.ok(reviewPrompt.includes(`Closes-post-review: ${REVIEW_ID}`), '--review-id reaches the reviewer')
     } finally { s.cleanup() }
   })
 })

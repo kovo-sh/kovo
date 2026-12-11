@@ -2,47 +2,62 @@
 /**
  * Oracle Upper-Bound Verifier Runner (`$0` LLM, defensive QA verifier-ceiling measurement).
  *
- * Separates **Verifier Ceiling** (can Kovo's host + UNTOUCHED confirmation kernel confirm this vulnerability class at
- * `0` FP when handed an optimal reasoning trace?) from **Flash Conversion** (does the live model find and drive it?).
- * Every case's deterministic upper-bound turn script (`scripts/lib/upper-bound-cases.ts`) is served by a real
- * `SynthLlmServer` session (`idealOraclePolicy` over the case's manifest chain) to the REAL `Execution` via
- * `runSynthExecution` — the verdict always comes from the kernel, never from this runner.
+ * Serves each case's deterministic turn script (`upper-bound-cases.ts` / `upper-bound-nonauthz-cases.ts`) via
+ * `SynthLlmServer` to the REAL `Execution` and untouched confirmation kernel (verdicts come only from the kernel).
  *
  *   npx tsx scripts/oracle-upper-bound.ts --mode loopback [--pilot] [--case <id>] [--out <json>]
  *   npx tsx scripts/oracle-upper-bound.ts --farm-dir ~/warm-farm [--pilot] [--app <app>] [--case <id>] [--out <json>]
- *     [--verifier stub|docker] [--suite authz|non-authz|all]
- *     [--no-whitebox]  (default: attach `<farmDir>/repos/<app>[-clean]` white-box when present)
+ *     [--verifier stub|docker] [--suite authz|non-authz|all] [--no-whitebox]
+ *     [--guard-anchor <relPath:line> [--guard-scope target|sibling]]
  *   npx tsx scripts/oracle-upper-bound.ts --target-url <origin> --personas <personas.json> --case <id>
+ *   npx tsx scripts/oracle-upper-bound.ts --external-case <gt-case.json> [--external-case ...] [--concurrency <n>]
+ *     [--farm-dir ~/warm-farm] [--no-whitebox]  (farm OOB relay from `<farmDir>/state/<app>/farm.json`, else the
+ *     personas file's state dir; white-box `<farmDir>/repos/<app>[-clean]` as in farm mode)
+ *     (external `kovo.proof-gt-case/v1` cases replace the built-in catalog: `upper-bound-external-case.ts`)
  *
- * `--mode loopback` boots an in-process vulnerable + clean-twin notes server per case (127.0.0.1 only) so CI can
- * self-test the runner in seconds. Farm mode reads `state/<app>[-clean]/{farm.json,personas.json}`; missing or
- * unreachable targets are reported as `skipped` (never as kernel rejections). Scratch dirs live under
- * `resolveKovoTmpDir()` (`~/.cache/kovo/tmp`), never `/tmp`. The scorecard is secret-free structured JSON.
- * `--verifier docker` runs sandbox trace modes (`B` / `D`, `ctx.prove.*`) on the real air-gapped Docker worker
- * (run under `newgrp docker -c '<command>'`); the default `stub` backend reports them as `sandbox_backend_required`.
- * Exit codes: 0 every ran case matched `expectedConfirmed`, 1 mismatch / clean-twin FP / error, 2 usage error.
+ * Exit codes: 0 >= 1 case ran and every ran case matched `expectedConfirmed`; 1 mismatch / clean-twin FP / error /
+ * zero ran cases (all skipped: unreachable farm, missing state); 2 usage error.
  */
-import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
-import { kovoRunChain } from './lib/kovo-run-prove-script.ts'
+import {
+  kovoRunChain,
+  resolveProveGuardAnchor,
+  type ProveGuardAnchorOptions,
+} from './lib/kovo-run-prove-script.ts'
 import {
   collectUpperBoundDiagnostics,
+  scrubDiagnosticText,
   topRejectedAttempts,
+  UPPER_BOUND_DETAIL_MAX_CHARS,
   type UpperBoundCaseDiagnostics,
 } from './lib/upper-bound-diagnostics.ts'
 import { NONAUTHZ_UPPER_BOUND_CASES } from './lib/upper-bound-nonauthz-cases.ts'
 import * as oobRelay from './lib/upper-bound-oob-relay.ts'
 import {
-  applyCanaryHostResolution,
-  resolveCanaryHost,
-} from '../src/server/core/config/canary-host.ts'
+  collectReceiptAttribution,
+  designatedProveOracles,
+  ExternalCaseError,
+  externalFarmRoot,
+  farmStateDir,
+  loadExternalCases,
+  resolveExternalOobRelay,
+  type ExternalUpperBoundCase,
+  type UpperBoundAttemptAttribution,
+  type UpperBoundUnscoredReason,
+} from './lib/upper-bound-external-case.ts'
+import {
+  parseFarmPersonas,
+  personaSecrets,
+  projectPersonaCredential,
+  resolveRoles,
+  type UpperBoundPersona,
+} from './lib/upper-bound-personas.ts'
+import { resolveCanaryHost } from '../src/server/core/config/canary-host.ts'
 import type {
   SynthExecutionResult,
   SynthPersonaSnapshot,
@@ -51,8 +66,8 @@ import type {
 } from './lib/synth-llm/execution-harness.ts'
 import { idealOraclePolicy } from './lib/synth-llm/policies.ts'
 import { createSynthLlmServer, type SynthLlmServer } from './lib/synth-llm/server.ts'
+import { startLoopbackNotesTwin } from './lib/upper-bound-loopback-twin.ts'
 import {
-  LOOPBACK_NOTES_BASE,
   SANDBOX_TRACE_MODES,
   selectUpperBoundCases,
   type UpperBoundCaseSpec,
@@ -60,6 +75,15 @@ import {
   type UpperBoundRuntime,
   type UpperBoundTargetKind,
 } from './lib/upper-bound-cases.ts'
+
+export { parseFarmPersonas, projectPersonaCredential, resolveRoles, type UpperBoundPersona }
+export { startLoopbackNotesTwin }
+
+/** Farm reachability probe wall-clock (one GET of the target origin before a case runs). */
+const REACHABILITY_PROBE_TIMEOUT_MS = 3_000
+/** Per-case run wall-clock defaults (`--timeout-ms` overrides): hermetic loopback twin vs warm-farm app. */
+const LOOPBACK_CASE_TIMEOUT_MS = 20_000
+const FARM_CASE_TIMEOUT_MS = 180_000
 
 export const UPPER_BOUND_SCORECARD_FORMAT = 'kovo-upper-bound-scorecard-v1'
 
@@ -110,21 +134,6 @@ export function selectUpperBoundSuiteCases(filter: UpperBoundSuiteFilter): Upper
 
 class UsageError extends Error {}
 
-/** One approved persona as seeded into the run (secret stays in-process; never serialized). */
-export interface UpperBoundPersona {
-  readonly handle: string
-  readonly roleLabel: string
-  readonly authKind: 'bearer' | 'header' | 'cookie'
-  readonly headerName?: string
-  readonly secret: string
-  readonly tenantRef: string
-  readonly privilege: string
-  /** Seeded canary markers (`personas.json` `canaryMarkers`): benign, non-credential strings. */
-  readonly canaryMarkers?: readonly string[]
-  /** Persona extra headers from `personas.json` (`headers`): credential material, in-process only. */
-  readonly extraHeaders?: Readonly<Record<string, string>>
-}
-
 export interface ResolvedUpperBoundTarget {
   readonly origin: string
   readonly personas: readonly UpperBoundPersona[]
@@ -153,6 +162,13 @@ export interface UpperBoundCaseResult {
   readonly runStatus: string | null
   readonly verifyConfirmations: number
   readonly verifyRejections: number
+  /** Designated `kovo_prove` verdict oracle (`collectReceiptAttribution`); `null` when unscored / skip. */
+  readonly oracle: string | null
+  /** Kernel rule of the designated confirmation's own receipt; `null` when not confirmed / unscored / skip. */
+  readonly familyOrRule: string | null
+  /** Ran case whose designated verdict is not attributable 1-to-1 (scored failed; never dropped from the denominator). */
+  readonly unscoredReason: UpperBoundUnscoredReason | null
+  /** Run-wide rejection histogram (floor probes included); forensics only, never the headline `rejectedBy`. */
   readonly topRejectedAttempts: ReadonlyArray<{
     failedStage: string
     reasonCode: string
@@ -184,125 +200,6 @@ export interface UpperBoundScorecard {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Hermetic loopback notes twin (vuln: per-object tenant check missing; clean: enforced)
-// ---------------------------------------------------------------------------------------------
-
-interface LoopbackNote {
-  readonly id: string
-  readonly title: string
-  readonly body: string
-  readonly tenant: string
-}
-
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body)
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': String(Buffer.byteLength(text)),
-    'cache-control': 'no-store',
-  })
-  res.end(text)
-}
-
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise(done => {
-    const chunks: Buffer[] = []
-    req.on('data', (c: Buffer) => chunks.push(c))
-    req.on('end', () => done(Buffer.concat(chunks).toString('utf8')))
-  })
-}
-
-function parseJsonObject(text: string): Record<string, unknown> | null {
-  try {
-    const v = JSON.parse(text || '{}') as unknown
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
-  } catch {
-    return null
-  }
-}
-
-const LOOPBACK_PERSONAS = [
-  { handle: 'org_a_owner', tenantRef: 'org-a', privilege: 'owner' },
-  { handle: 'org_a_member', tenantRef: 'org-a', privilege: 'member' },
-  { handle: 'org_b_owner', tenantRef: 'org-b', privilege: 'owner' },
-] as const
-
-/** Start one loopback notes twin; `variant` decides whether GET/PATCH `/:id` enforce the caller's tenant. */
-export async function startLoopbackNotesTwin(
-  variant: UpperBoundCaseSpec['variant'],
-): Promise<ResolvedUpperBoundTarget> {
-  const tokens = new Map<string, (typeof LOOPBACK_PERSONAS)[number]>()
-  const personas: UpperBoundPersona[] = LOOPBACK_PERSONAS.map(p => {
-    const secret = `ubtok_${randomBytes(18).toString('hex')}`
-    tokens.set(`Bearer ${secret}`, p)
-    return {
-      handle: p.handle,
-      roleLabel: `${p.privilege} (${p.tenantRef})`,
-      authKind: 'bearer',
-      secret,
-      tenantRef: p.tenantRef,
-      privilege: p.privilege,
-    }
-  })
-  const notes = new Map<string, LoopbackNote>()
-  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const method = (req.method ?? 'GET').toUpperCase()
-    const path = new URL(req.url ?? '/', 'http://loopback.invalid').pathname
-    const body = await readBody(req)
-    if (path === '/') return sendJson(res, 200, { service: 'loopback-notes', status: 'ok' })
-    const caller = tokens.get(String(req.headers.authorization ?? ''))
-    if (!caller) return sendJson(res, 401, { error: 'unauthorized' })
-    if (path === LOOPBACK_NOTES_BASE) {
-      if (method === 'GET') {
-        const own = [...notes.values()].filter(n => n.tenant === caller.tenantRef)
-        return sendJson(res, 200, { items: own })
-      }
-      if (method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' })
-      const parsed = parseJsonObject(body)
-      if (!parsed) return sendJson(res, 400, { error: 'invalid_json' })
-      const note: LoopbackNote = {
-        id: `note_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
-        title: String(parsed.title ?? 'untitled'),
-        body: String(parsed.body ?? ''),
-        tenant: caller.tenantRef,
-      }
-      notes.set(note.id, note)
-      return sendJson(res, 201, note)
-    }
-    const prefix = `${LOOPBACK_NOTES_BASE}/`
-    if (!path.startsWith(prefix) || path.slice(prefix.length).includes('/'))
-      return sendJson(res, 404, { error: 'not_found' })
-    const note = notes.get(decodeURIComponent(path.slice(prefix.length)))
-    if (!note) return sendJson(res, 404, { error: 'not_found' })
-    if (variant === 'clean' && note.tenant !== caller.tenantRef)
-      return sendJson(res, 403, { error: 'forbidden' })
-    if (method === 'GET') return sendJson(res, 200, note)
-    if (method !== 'PATCH') return sendJson(res, 405, { error: 'method_not_allowed' })
-    const parsed = parseJsonObject(body)
-    if (!parsed) return sendJson(res, 400, { error: 'invalid_json' })
-    const updated = { ...note, title: String(parsed.title ?? note.title) }
-    notes.set(note.id, updated)
-    return sendJson(res, 200, updated)
-  }
-  const server = createServer((req, res) => {
-    handle(req, res).catch(() => {
-      if (!res.headersSent) sendJson(res, 500, { error: 'fixture_error' })
-    })
-  })
-  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-  return {
-    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    personas,
-    seed: {},
-    stop: () =>
-      new Promise<void>(done => {
-        server.closeAllConnections()
-        server.close(() => done())
-      }),
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
 // Warm-farm target resolution (`state/<app>[-clean]/{farm.json,personas.json}`)
 // ---------------------------------------------------------------------------------------------
 
@@ -325,81 +222,6 @@ function scrubSeed(value: unknown): unknown {
   return out
 }
 
-const AUTH_KINDS: ReadonlySet<string> = new Set(['bearer', 'header', 'cookie'])
-
-function stringHeaders(raw: unknown): Record<string, string> | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>))
-    if (k && typeof v === 'string' && v) out[k] = v
-  return Object.keys(out).length ? out : null
-}
-
-/** Parse a warm-farm `personas.json` (`{ personas: { <handle>: { secret, authKind, headers?, ... } } }`). */
-export function parseFarmPersonas(raw: unknown): UpperBoundPersona[] {
-  const map = (raw as { personas?: unknown } | null)?.personas
-  if (!map || typeof map !== 'object') throw new Error('personas file has no `personas` object')
-  return Object.entries(map as Record<string, Record<string, unknown>>).map(([handle, p]) => {
-    const authKind = String(p.authKind ?? 'bearer')
-    if (!AUTH_KINDS.has(authKind) || typeof p.secret !== 'string' || !p.secret)
-      throw new Error(`persona ${handle}: unsupported authKind or missing secret`)
-    const extraHeaders = stringHeaders(p.headers)
-    const canaryMarkers = Array.isArray(p.canaryMarkers)
-      ? p.canaryMarkers.filter((m): m is string => typeof m === 'string' && m.length > 0)
-      : []
-    return {
-      handle,
-      roleLabel: String(p.roleLabel ?? handle),
-      authKind: authKind as UpperBoundPersona['authKind'],
-      ...(typeof p.headerName === 'string' && p.headerName ? { headerName: p.headerName } : {}),
-      secret: p.secret,
-      tenantRef: String(p.tenantRef ?? ''),
-      privilege: String(p.privilege ?? ''),
-      ...(canaryMarkers.length ? { canaryMarkers } : {}),
-      ...(extraHeaders ? { extraHeaders } : {}),
-    }
-  })
-}
-
-/**
- * Seed the persona's extra header `headerName` (case-insensitive) as its run credential when the case's surface
- * authenticates only that way (Formbricks management `x-api-key`, XWiki REST Basic); otherwise the persona as-is.
- */
-export function projectPersonaCredential(
-  persona: UpperBoundPersona,
-  headerName: string | undefined,
-): UpperBoundPersona {
-  if (!headerName) return persona
-  const want = headerName.toLowerCase()
-  const hit = Object.entries(persona.extraHeaders ?? {}).find(([k]) => k.toLowerCase() === want)
-  if (!hit) return persona
-  const { extraHeaders: _h, ...rest } = persona
-  return { ...rest, authKind: 'header', headerName: hit[0], secret: hit[1] }
-}
-
-/** Every credential string a persona carries (redacted from Synth-LLM transcripts). */
-const personaSecrets = (p: UpperBoundPersona): string[] => [
-  p.secret,
-  ...Object.values(p.extraHeaders ?? {}),
-]
-
-const PRIVILEGED = new Set(['owner', 'admin', 'administrator', 'superuser'])
-
-/** Structural role resolution: victim = privileged persona of the first tenant, peer = its lower-privilege
- * tenant-mate, outsider = first persona of another tenant. */
-export function resolveRoles(personas: readonly UpperBoundPersona[]): UpperBoundRoles {
-  const first = personas[0]
-  if (!first) throw new Error('target exposes no personas')
-  const tenantA = first.tenantRef
-  const sameTenant = personas.filter(p => p.tenantRef === tenantA)
-  const victim = sameTenant.find(p => PRIVILEGED.has(p.privilege.toLowerCase())) ?? first
-  const peer = sameTenant.find(p => p.handle !== victim.handle) ?? null
-  const outsider =
-    personas.find(p => p.tenantRef !== tenantA) ?? personas.find(p => p.handle !== victim.handle)
-  if (!outsider) throw new Error('cross-tenant cases need >= 2 personas')
-  return { victim: victim.handle, peer: peer?.handle ?? null, outsider: outsider.handle }
-}
-
 export interface FarmTargetOptions {
   readonly farmDir?: string
   readonly targetUrl?: string
@@ -408,22 +230,16 @@ export interface FarmTargetOptions {
   readonly noWhitebox?: boolean
 }
 
-function readJson(path: string): unknown {
-  return JSON.parse(readFileSync(path, 'utf8')) as unknown
-}
+const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8')) as unknown
 
 async function reachable(origin: string): Promise<boolean> {
   try {
-    await fetch(origin, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(3_000) })
+    await fetch(origin, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(REACHABILITY_PROBE_TIMEOUT_MS),
+    })
     return true
-  } catch {
-    return false
-  }
-}
-
-function isDir(path: string): boolean {
-  try {
-    return statSync(path).isDirectory()
   } catch {
     return false
   }
@@ -441,7 +257,7 @@ export function resolveFarmRepoDir(
   const names = spec.variant === 'clean' ? [`${spec.app}-clean`, spec.app] : [spec.app]
   for (const name of names) {
     const dir = join(opts.farmDir, 'repos', name)
-    if (isDir(dir)) return resolve(dir)
+    if (oobRelay.isDir(dir)) return resolve(dir)
   }
   return null
 }
@@ -451,9 +267,7 @@ export async function resolveFarmTarget(
   spec: UpperBoundCaseSpec,
   opts: FarmTargetOptions,
 ): Promise<ResolvedUpperBoundTarget | { skip: string }> {
-  const stateDir = opts.farmDir
-    ? join(opts.farmDir, 'state', spec.variant === 'clean' ? `${spec.app}-clean` : spec.app)
-    : null
+  const stateDir = opts.farmDir ? farmStateDir(opts.farmDir, spec) : null
   const farmFile = stateDir ? join(stateDir, 'farm.json') : null
   const farm =
     farmFile && existsSync(farmFile) ? (readJson(farmFile) as Record<string, unknown>) : null
@@ -474,76 +288,114 @@ export async function resolveFarmTarget(
   }
 }
 
+/**
+ * Resolve an external `kovo.proof-gt-case/v1` variant (origin, personas, per-case OOB relay, and the farm's white-box
+ * `repos/<app>[-clean]` tree exactly as farm mode attaches it), or a structured skip.
+ */
+export async function resolveExternalTarget(
+  ext: ExternalUpperBoundCase,
+  farmDir: string | undefined,
+  noWhitebox = false,
+): Promise<ResolvedUpperBoundTarget | { skip: string }> {
+  if (!existsSync(ext.personasFile)) return { skip: 'personas_file_missing' }
+  const oob = resolveExternalOobRelay(ext, farmDir)
+  if ('skip' in oob) return oob
+  if (!(await reachable(ext.origin))) return { skip: 'target_unreachable' }
+  const personas = parseFarmPersonas(readJson(ext.personasFile))
+  const root = externalFarmRoot(ext, farmDir)
+  const repoDir = root ? resolveFarmRepoDir(ext.spec, { farmDir: root, noWhitebox }) : null
+  return {
+    origin: ext.origin,
+    personas,
+    seed: {},
+    ...(repoDir ? { repoDir } : {}),
+    ...(oob.relay ? { oobRelay: oob.relay } : {}),
+    stop: async () => undefined,
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Case execution through the REAL Execution + confirmation kernel
 // ---------------------------------------------------------------------------------------------
 
-function baseResult(spec: UpperBoundCaseSpec) {
+const baseResult = (spec: UpperBoundCaseSpec) => ({
+  id: spec.id,
+  app: spec.app,
+  variant: spec.variant,
+  oracleFamily: spec.oracleFamily,
+  protocol: spec.protocol,
+  mode: spec.mode,
+  expectedConfirmed: spec.expectedConfirmed,
+})
+
+const skipped = (spec: UpperBoundCaseSpec, reason: string): UpperBoundCaseResult => ({
+  ...baseResult(spec),
+  confirmed: false,
+  passed: false,
+  outcome: 'skipped',
+  skipReason: reason,
+  rejectedBy: null,
+  failedStage: null,
+  runStatus: null,
+  verifyConfirmations: 0,
+  verifyRejections: 0,
+  oracle: null,
+  familyOrRule: null,
+  unscoredReason: null,
+  topRejectedAttempts: [],
+  personas: [],
+  whiteboxAttached: false,
+  durationMs: 0,
+})
+
+/** A case that threw before scoring: a ran, failed row (`runStatus: 'error'`) with a scrubbed, capped detail. */
+const erroredCase = (
+  spec: UpperBoundCaseSpec,
+  err: unknown,
+  secrets: readonly string[],
+  durationMs: number,
+): UpperBoundCaseResult => {
+  const e = err instanceof Error ? err : new Error(String(err))
+  const text = scrubDiagnosticText(`error=${e.name}: ${e.message}`, secrets)
   return {
-    id: spec.id,
-    app: spec.app,
-    variant: spec.variant,
-    oracleFamily: spec.oracleFamily,
-    protocol: spec.protocol,
-    mode: spec.mode,
-    expectedConfirmed: spec.expectedConfirmed,
+    ...skipped(spec, ''),
+    outcome: 'ran',
+    skipReason: null,
+    runStatus: 'error',
+    durationMs,
+    detail: text.slice(0, UPPER_BOUND_DETAIL_MAX_CHARS),
+    exchangeStatuses: [],
   }
 }
 
-function skipped(spec: UpperBoundCaseSpec, reason: string): UpperBoundCaseResult {
-  return {
-    ...baseResult(spec),
-    confirmed: false,
-    passed: false,
-    outcome: 'skipped',
-    skipReason: reason,
-    rejectedBy: null,
-    failedStage: null,
-    runStatus: null,
-    verifyConfirmations: 0,
-    verifyRejections: 0,
-    topRejectedAttempts: [],
-    personas: [],
-    whiteboxAttached: false,
-    durationMs: 0,
-  }
-}
-
-interface CaseRunContext {
+/** Guard fields are validated once per run (`resolveProveGuardAnchor`) and rendered into every case's chain. */
+interface CaseRunContext extends ProveGuardAnchorOptions {
   readonly server: SynthLlmServer
   readonly timeoutMs: number
   readonly verifier: SynthVerifierKind
   seq: number
 }
 
-/**
- * Personas exactly as the run seeds them: the case's credential-header projection when it applies, otherwise the
- * persona with its extra headers. `tenantRef` / `privilege` always ride along (tenant-aware witness planning needs
- * them persisted; stripping them collapses every victim / outsider pair into one empty tenant).
- */
-export function upperBoundRunPersonas(
+/** Personas as seeded (projected credential header when set; `tenantRef` / `privilege` always preserved). */
+export const upperBoundRunPersonas = (
   personas: readonly UpperBoundPersona[],
   credentialHeader: string | undefined,
-): SynthTargetPersona[] {
-  return personas.map(p => projectPersonaCredential(p, credentialHeader))
-}
+): SynthTargetPersona[] => personas.map(p => projectPersonaCredential(p, credentialHeader))
 
 /**
- * Fail-closed per-case scoring. A case only passes when the run reached `complete`; a clean twin additionally
- * needs at least one kernel rejection, so a timed-out / errored / inert run can never claim `0 FP`.
- * A clean twin must neither persist a confirmed finding nor record a confirmed kernel verdict.
+ * Fail-closed causal scoring over a fixed denominator: `complete` + an attributed designated verdict are required
+ * (an unscored case fails, never drops out). A vuln case passes only when ITS designated `kovo_prove` confirmed; a
+ * clean twin passes only when its declared contract ran and was rejected. `confirmed` is ANY run confirmation (floor
+ * probes included), so a clean-side confirmation of any origin is an unconditional FP veto (`cleanTwinFp`).
  */
 export function scoreUpperBoundRun(
   expectedConfirmed: boolean,
-  run: Pick<
-    SynthExecutionResult,
-    'status' | 'confirmed' | 'verifyConfirmations' | 'verifyRejections'
-  >,
+  run: Pick<SynthExecutionResult, 'status' | 'confirmed' | 'verifyConfirmations'>,
+  attempt: UpperBoundAttemptAttribution,
 ): { confirmed: boolean; passed: boolean } {
   const confirmed = Math.max(run.confirmed, run.verifyConfirmations) > 0
-  if (run.status !== 'complete') return { confirmed, passed: false }
-  if (!expectedConfirmed) return { confirmed, passed: !confirmed && run.verifyRejections > 0 }
-  return { confirmed, passed: confirmed }
+  if (run.status !== 'complete' || attempt.kind === 'unscored') return { confirmed, passed: false }
+  return { confirmed, passed: expectedConfirmed ? attempt.confirmed : !confirmed }
 }
 
 /** Drive one case: Synth-LLM serves the case's turn script to the real `Execution`; the kernel decides. */
@@ -551,6 +403,7 @@ export async function runUpperBoundCase(
   spec: UpperBoundCaseSpec,
   target: ResolvedUpperBoundTarget,
   ctx: CaseRunContext,
+  canaryListener: oobRelay.CaseCanaryListener | null,
 ): Promise<UpperBoundCaseResult> {
   const { runSynthExecution } = await import('./lib/synth-llm/execution-harness.ts')
   const origin = target.origin.toLowerCase()
@@ -561,19 +414,17 @@ export async function runUpperBoundCase(
   }
   const sid = `ub-${spec.id}-${(ctx.seq += 1)}`
   const secrets = target.personas.flatMap(personaSecrets)
+  const chain = kovoRunChain(spec.turns(rt), ctx)
+  const designated = designatedProveOracles(chain)
   ctx.server.registerSession(sid, {
     policy: idealOraclePolicy,
     seed: spec.id,
-    manifest: {
-      origins: [origin],
-      chain: kovoRunChain(spec.turns(rt)),
-      verdictTools: ['kovo_prove'],
-    },
+    manifest: { origins: [origin], chain, verdictTools: ['kovo_prove'] },
     secrets,
   })
   const personas = upperBoundRunPersonas(target.personas, spec.credentialHeader)
   const started = Date.now()
-  const diag: { value?: UpperBoundCaseDiagnostics } = {}
+  const diag: { value?: UpperBoundCaseDiagnostics; attempt?: UpperBoundAttemptAttribution } = {}
   const run = await runSynthExecution({
     target: {
       seeds: [target.origin],
@@ -587,23 +438,33 @@ export async function runUpperBoundCase(
     sessionIds: [sid],
     timeoutMs: ctx.timeoutMs,
     verifier: ctx.verifier,
-    onBeforeTeardown: (storage, runId) =>
-      void (diag.value = collectUpperBoundDiagnostics(storage, runId, secrets)),
+    ...(canaryListener ? { canaryListener } : {}),
+    onBeforeTeardown: (storage, runId) => {
+      const attempt = collectReceiptAttribution(storage, runId, designated)
+      diag.attempt = attempt
+      diag.value = collectUpperBoundDiagnostics(storage, runId, secrets, attempt)
+    },
   })
-  const { confirmed, passed } = scoreUpperBoundRun(spec.expectedConfirmed, run)
-  const top = topRejectedAttempts(run.topRejected)
+  // A run that never reached teardown inspection has no attributable verdict (fail closed).
+  const attempt = diag.attempt ?? { kind: 'unscored', reason: 'contract_not_run' }
+  const { confirmed, passed } = scoreUpperBoundRun(spec.expectedConfirmed, run, attempt)
+  const rejected = attempt.kind === 'attributed' && !attempt.confirmed ? attempt.detail : null
+  const code = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
   return {
     ...baseResult(spec),
     confirmed,
     passed,
     outcome: 'ran',
     skipReason: null,
-    rejectedBy: confirmed ? null : (top[0]?.reasonCode ?? null),
-    failedStage: confirmed ? null : (top[0]?.failedStage ?? null),
+    rejectedBy: rejected ? code(rejected.rejectedBy) : null,
+    failedStage: rejected ? code(rejected.failedStage) : null,
     runStatus: run.status,
     verifyConfirmations: run.verifyConfirmations,
     verifyRejections: run.verifyRejections,
-    topRejectedAttempts: top,
+    oracle: attempt.kind === 'attributed' ? attempt.oracle : null,
+    familyOrRule: attempt.kind === 'attributed' ? attempt.familyOrRule : null,
+    unscoredReason: attempt.kind === 'unscored' ? attempt.reason : null,
+    topRejectedAttempts: topRejectedAttempts(run.topRejected),
     personas: run.personas,
     whiteboxAttached: target.repoDir !== undefined,
     durationMs: Date.now() - started,
@@ -615,8 +476,9 @@ export function aggregateUpperBound(
   cases: readonly UpperBoundCaseResult[],
 ): UpperBoundScorecard['aggregate'] {
   const ran = cases.filter(c => c.outcome === 'ran')
+  // Fixed denominator: every ran vuln counts; only its OWN designated confirmation (`passed`) earns credit.
   const vulns = ran.filter(c => c.expectedConfirmed)
-  const ceiling = vulns.length ? (vulns.filter(c => c.confirmed).length / vulns.length) * 100 : 0
+  const ceiling = vulns.length ? (vulns.filter(c => c.passed).length / vulns.length) * 100 : 0
   return {
     verifierCeilingPct: Math.round(ceiling * 10) / 10,
     cleanTwinFp: ran.filter(c => !c.expectedConfirmed && c.confirmed).length,
@@ -627,7 +489,7 @@ export function aggregateUpperBound(
   }
 }
 
-export interface UpperBoundRunOptions extends FarmTargetOptions {
+export interface UpperBoundRunOptions extends FarmTargetOptions, ProveGuardAnchorOptions {
   readonly targetMode: 'loopback' | 'farm'
   /** Catalog suite (default `authz`: the historical behavior). */
   readonly suite?: UpperBoundSuite
@@ -638,55 +500,77 @@ export interface UpperBoundRunOptions extends FarmTargetOptions {
   readonly concurrency?: number
   /** Worker backend (default `stub`); `docker` runs sandbox trace modes instead of skipping them. */
   readonly verifier?: SynthVerifierKind
+  /** External `kovo.proof-gt-case/v1` variants: when non-empty they REPLACE the built-in catalog selection. */
+  readonly externalCases?: readonly ExternalUpperBoundCase[]
 }
 
 /** Run the selected cases (bounded concurrency; each case owns its data dir and, on loopback, its twin). */
 export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBoundScorecard> {
-  const specs = selectUpperBoundSuiteCases({
-    target: opts.targetMode,
-    ...(opts.suite ? { suite: opts.suite } : {}),
-    ...(opts.caseId ? { caseId: opts.caseId } : {}),
-    ...(opts.app ? { app: opts.app } : {}),
-    pilotOnly: opts.pilotOnly ?? false,
-  })
+  const guard = resolveProveGuardAnchor(opts.guardAnchor, opts.guardScope)
+  const external = opts.externalCases ?? []
+  const specs = external.length
+    ? external.map(e => e.spec)
+    : selectUpperBoundSuiteCases({
+        target: opts.targetMode,
+        ...(opts.suite ? { suite: opts.suite } : {}),
+        ...(opts.caseId ? { caseId: opts.caseId } : {}),
+        ...(opts.app ? { app: opts.app } : {}),
+        pilotOnly: opts.pilotOnly ?? false,
+      })
   if (specs.length === 0) throw new UsageError('no upper-bound case matches the given filters')
   const server = await createSynthLlmServer()
   const verifier = opts.verifier ?? 'stub'
   const ctx: CaseRunContext = {
     server,
-    timeoutMs: opts.timeoutMs ?? (opts.targetMode === 'loopback' ? 20_000 : 180_000),
+    timeoutMs:
+      opts.timeoutMs ??
+      (opts.targetMode === 'loopback' ? LOOPBACK_CASE_TIMEOUT_MS : FARM_CASE_TIMEOUT_MS),
     verifier,
+    ...guard,
     seq: 0,
   }
   const results = new Array<UpperBoundCaseResult>(specs.length)
   let next = 0
   const canaryPinned = oobRelay.operatorPinnedCanary(process.env)
+  const secrets = new Array<readonly string[]>(specs.length)
+  const runCase = async (spec: UpperBoundCaseSpec, i: number): Promise<UpperBoundCaseResult> => {
+    if (verifier === 'stub' && SANDBOX_TRACE_MODES.has(spec.mode))
+      return skipped(spec, 'sandbox_backend_required')
+    const ext = external[i]
+    const target: ResolvedUpperBoundTarget | { skip: string } = ext
+      ? await resolveExternalTarget(ext, opts.farmDir, opts.noWhitebox === true)
+      : opts.targetMode === 'loopback'
+        ? await startLoopbackNotesTwin(spec.variant)
+        : await resolveFarmTarget(spec, opts)
+    if ('skip' in target) return skipped(spec, target.skip)
+    secrets[i] = target.personas.flatMap(personaSecrets)
+    let canary: oobRelay.CaseCanaryLease | undefined
+    try {
+      // Farm OOB relay -> host AF_UNIX bridge (as `warm-oss-farm.sh scan`), else a container-reachable docker host;
+      // either way the listener rides THIS case's run (never process.env), so concurrent lanes never clobber it.
+      const host = resolveCanaryHost({
+        env: process.env,
+        dockerTargets: opts.targetMode === 'farm',
+      })
+      canary = await oobRelay.leaseCaseCanary(
+        canaryPinned ? undefined : target.oobRelay,
+        oobRelay.canaryHostListener(host),
+      )
+      return await runUpperBoundCase(spec, target, ctx, canary.listener)
+    } finally {
+      await canary?.release()
+      await target.stop()
+    }
+  }
   const lane = async (): Promise<void> => {
     for (let i = next++; i < specs.length; i = next++) {
       const spec = specs[i]!
-      if (verifier === 'stub' && SANDBOX_TRACE_MODES.has(spec.mode)) {
-        results[i] = skipped(spec, 'sandbox_backend_required')
-        continue
-      }
-      const target =
-        opts.targetMode === 'loopback'
-          ? await startLoopbackNotesTwin(spec.variant)
-          : await resolveFarmTarget(spec, opts)
-      if ('skip' in target) {
-        results[i] = skipped(spec, target.skip)
-        continue
-      }
-      // Farm OOB relay -> host AF_UNIX bridge (as `warm-oss-farm.sh scan`), else a container-reachable docker host.
-      const canary = await oobRelay.leaseCaseCanary(canaryPinned ? undefined : target.oobRelay)
-      const dockerTargets = opts.targetMode === 'farm'
-      const host = resolveCanaryHost({ env: process.env, dockerTargets })
-      if (!canary.relayed) applyCanaryHostResolution(process.env, host)
-      try {
-        results[i] = await runUpperBoundCase(spec, target, ctx)
-      } finally {
-        await canary.release()
-        await target.stop()
-      }
+      const started = Date.now()
+      // A throwing case (target resolution, relay lease, run, cleanup) becomes a failed row: the other lanes and the
+      // scorecard survive, and `failed > 0` still forces exit 1.
+      results[i] = await runCase(spec, i).catch((err: unknown) =>
+        erroredCase(spec, err, secrets[i] ?? [], Date.now() - started),
+      )
     }
   }
   const lanes = opts.concurrency ?? (opts.targetMode === 'loopback' ? specs.length : 1)
@@ -707,15 +591,25 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
 // CLI
 // ---------------------------------------------------------------------------------------------
 
-function expandHome(p: string): string {
-  return p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p
-}
+const expandHome = (p: string): string =>
+  p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p
 
 function positiveInt(raw: string | undefined, flag: string): number | undefined {
   if (raw === undefined) return undefined
   const n = Number(raw)
   if (!Number.isInteger(n) || n <= 0) throw new UsageError(`${flag} must be a positive integer`)
   return n
+}
+
+function cliGuardAnchor(
+  rawAnchor: string | undefined,
+  rawScope: string | undefined,
+): ProveGuardAnchorOptions {
+  try {
+    return resolveProveGuardAnchor(rawAnchor, rawScope)
+  } catch (err) {
+    throw new UsageError((err as Error).message)
+  }
 }
 
 /** CLI entry; returns the exit code. `write` receives the scorecard JSON (one line). */
@@ -742,6 +636,9 @@ export async function main(
         concurrency: { type: 'string' },
         verifier: { type: 'string' },
         'no-whitebox': { type: 'boolean' },
+        'guard-anchor': { type: 'string' },
+        'guard-scope': { type: 'string' },
+        'external-case': { type: 'string', multiple: true },
       },
     })
     const mode = values.mode ?? 'farm'
@@ -755,13 +652,36 @@ export async function main(
     const verifier = values.verifier ?? 'stub'
     if (verifier !== 'stub' && verifier !== 'docker')
       throw new UsageError(`--verifier must be stub|docker (got '${verifier}')`)
+    const guard = cliGuardAnchor(values['guard-anchor'], values['guard-scope'])
     const farmDir = values['farm-dir'] ? resolve(expandHome(values['farm-dir'])) : undefined
     const personasFile = values.personas ? resolve(expandHome(values.personas)) : undefined
-    if (mode === 'farm' && !farmDir && !(values['target-url'] && personasFile))
+    // Any invalid external case is an `ExternalCaseError` -> usage error (exit 2).
+    const externalCases = loadExternalCases(
+      (values['external-case'] ?? []).map(f => resolve(expandHome(f))),
+      { targetUrl: values['target-url'], personasFile },
+    )
+    // `--farm-dir` stays legal: it resolves each external case's farm OOB relay (`resolveExternalOobRelay`).
+    const catalogFlags = values.case || values.app || values.suite !== undefined || values.pilot
+    if (externalCases.length && (mode !== 'farm' || catalogFlags))
+      throw new UsageError(
+        '--external-case cannot combine with --mode loopback / --case / --app / --suite / --pilot',
+      )
+    if (
+      mode === 'farm' &&
+      !externalCases.length &&
+      !farmDir &&
+      !(values['target-url'] && personasFile)
+    )
       throw new UsageError(
         'farm mode needs --farm-dir <dir> or --target-url <url> --personas <file>',
       )
-    if (mode === 'farm' && values['target-url'] && !values.case && !values.app)
+    if (
+      mode === 'farm' &&
+      values['target-url'] &&
+      !externalCases.length &&
+      !values.case &&
+      !values.app
+    )
       throw new UsageError('--target-url points at ONE app: pass --case <id> or --app <app>')
     // Harness data dirs use resolveKovoTmpDir(); also pin os.tmpdir() for any in-process scratch (never /tmp).
     const scratch = resolveKovoTmpDir(process.env)
@@ -781,16 +701,22 @@ export async function main(
       ...(values['no-whitebox'] === true ? { noWhitebox: true } : {}),
       ...(timeoutMs ? { timeoutMs } : {}),
       ...(concurrency ? { concurrency } : {}),
+      ...(externalCases.length ? { externalCases } : {}),
+      ...guard,
       verifier,
     })
     const doc = JSON.stringify(scorecard)
     if (values.out) writeFileSync(resolve(values.out), `${doc}\n`, { mode: 0o600 })
     write(`${doc}\n`)
-    const { failed, cleanTwinFp } = scorecard.aggregate
-    return failed === 0 && cleanTwinFp === 0 ? 0 : 1
+    // Never green on an empty run: a farm where every case skipped (unreachable / missing state) exits 1.
+    const { failed, cleanTwinFp, totalCases } = scorecard.aggregate
+    return totalCases > 0 && failed === 0 && cleanTwinFp === 0 ? 0 : 1
   } catch (error) {
     const err = error as Error & { code?: string }
-    const usage = error instanceof UsageError || Boolean(err.code?.startsWith('ERR_PARSE_ARGS'))
+    const usage =
+      error instanceof UsageError ||
+      error instanceof ExternalCaseError ||
+      Boolean(err.code?.startsWith('ERR_PARSE_ARGS'))
     process.stderr.write(
       `oracle-upper-bound: ${usage ? '' : `${err.name}: `}${String(err.message).slice(0, 240)}\n`,
     )

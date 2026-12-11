@@ -46,6 +46,19 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 export const SENSITIVE_ENV_KEY_RE =
   /(SALT|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTH_HEADER|PAT|BEARER|PRIVATE)/i
 
+/**
+ * Name-based secret exclusion applies only to values that could carry credential material: plain
+ * booleans and canonical safe numbers (budget knobs such as `*_MAX_CALLBACKS_PER_TOKEN`) are
+ * behavioural and always fingerprinted.
+ */
+function isNameExcludedConfigEntry(key: string, value: string | number | boolean | null): boolean {
+  if (!SENSITIVE_ENV_KEY_RE.test(key) || value === null || typeof value === 'boolean') return false
+  const text = String(value).trim()
+  if (/^(?:true|false)$/i.test(text)) return false
+  const num = Number(text)
+  return !(text !== '' && Number.isFinite(num) && Math.abs(num) <= Number.MAX_SAFE_INTEGER && String(num) === text)
+}
+
 /** Non-behavioral host-path / per-cell ephemeral env vars excluded from EffectiveConfig. */
 const NON_BEHAVIORAL_KOVO_ENV_KEYS = new Set([
   'KOVO_DATA_DIR',
@@ -432,9 +445,9 @@ export function computeEffectiveConfig(opts: EffectiveConfigInput = {}): Effecti
   for (const key of keys) {
     if (!key.startsWith('KOVO_')) continue
     if (NON_BEHAVIORAL_KOVO_ENV_KEYS.has(key)) continue
-    if (SENSITIVE_ENV_KEY_RE.test(key)) continue
     const raw = env[key]
     if (raw === undefined || raw === '') continue
+    if (isNameExcludedConfigEntry(key, raw)) continue
     kovoEnv[key] = sanitizeConfigValue(key, raw)
   }
 
@@ -448,7 +461,7 @@ export function computeEffectiveConfig(opts: EffectiveConfigInput = {}): Effecti
   if (opts.extra) {
     for (const [k, v] of Object.entries(opts.extra).sort(([a], [b]) => a.localeCompare(b))) {
       if (v === undefined) continue
-      if (SENSITIVE_ENV_KEY_RE.test(k)) continue
+      if (isNameExcludedConfigEntry(k, v)) continue
       cleanExtra[k] = typeof v === 'string' ? sanitizeConfigValue(k, v) : v
     }
   }
@@ -486,7 +499,7 @@ export function computeEffectiveConfig(opts: EffectiveConfigInput = {}): Effecti
 
   const canonical = stableJson(effectiveConfig)
   const effectiveConfigHash = createHash('sha256')
-    .update('kovo-effective-config:v1:')
+    .update('kovo-effective-config:v2:')
     .update(canonical)
     .digest('hex')
 
@@ -562,6 +575,7 @@ export interface ExposedSeedRecord {
   certificateId: string
   recordedAt: string
   domain: SeedDomain
+  /** HMAC draw index bounds; `-1` when the certifying seeds were supplied explicitly (`--seeds`). */
   startIndex: number
   endIndex: number
   seeds: number[]
@@ -1078,7 +1092,7 @@ export function promoteLedgerRows(
     skipGitCheck: opts.skipGitCheck ?? false,
   }
 
-  const existingRows = readLedgerRows(targetLedgerPath, repoRoot, validateOpts)
+  const existingRows = readLedgerRows(targetLedgerPath, repoRoot)
   const seen = new Set(existingRows.map(ledgerRowFingerprint))
 
   const sources = Array.isArray(sourcePaths) ? sourcePaths : [sourcePaths]
@@ -1094,9 +1108,8 @@ export function promoteLedgerRows(
   const promotedRows: LedgerRow[] = []
 
   for (const file of files) {
-    const rows = readLedgerRows(file, repoRoot, validateOpts)
-    for (const row of rows) {
-      validateLedgerRow(row, validateOpts)
+    // Schema-checked on read; git provenance is enforced once, by `appendLedgerRow`, on rows actually promoted.
+    for (const row of readLedgerRows(file, repoRoot)) {
       if (requireValid && row.status !== 'VALID') {
         skippedInvalid += 1
         continue
@@ -1127,12 +1140,12 @@ export function promoteLedgerRows(
   }
 }
 
-/** Read all rows from a JSONL ledger file (returns `[]` if missing or empty). */
-export function readLedgerRows(
-  ledgerPath: string = DEFAULT_LEDGER_PATH,
-  repoRoot: string = REPO_ROOT,
-  validateOpts: ValidateLedgerRowOptions = {},
-): LedgerRow[] {
+/**
+ * Read all rows from a JSONL ledger file (returns `[]` if missing or empty). Rows are schema-checked
+ * only: git provenance is an append-time invariant, so historical rows whose commit is not an
+ * ancestor of the current HEAD (bisect, older checkout) still read and render.
+ */
+export function readLedgerRows(ledgerPath: string = DEFAULT_LEDGER_PATH, repoRoot: string = REPO_ROOT): LedgerRow[] {
   const abs = resolveRepoPath(ledgerPath, repoRoot)
   if (!existsSync(abs)) return []
   const raw = readFileSync(abs, 'utf8')
@@ -1148,7 +1161,7 @@ export function readLedgerRows(
       throw new Error(`Invalid JSON on line ${i + 1} of ${abs}: ${(err as Error).message}`)
     }
     const row = parsed as LedgerRow
-    validateLedgerRow(row, { repoRoot, ...validateOpts })
+    validateLedgerRow(row, { repoRoot, skipGitCheck: true })
     rows.push(row)
   }
   return rows

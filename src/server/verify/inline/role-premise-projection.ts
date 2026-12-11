@@ -1,6 +1,6 @@
 /**
  * Role-premise projection (layer `verify`): the ONE authoritative projection from the policy model's `rolePremises` to
- * kernel-bindable `IntraTenantRolePremise` entries. The live RBAC verifier's host premises (`live-tenancy-verifier.ts`)
+ * kernel-bindable `IntraTenantRolePremise` entries. The live seam's host premises (`host-tenancy-helpers.ts`)
  * and the structural premise coverage index (`role-premise-coverage.ts`) both read it, so `op_guarded` can never claim a
  * premise the kernel cannot bind (a restricted-but-unbindable operation is `op_guarded_unbindable` there).
  */

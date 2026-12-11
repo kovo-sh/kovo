@@ -1,14 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import test from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { WorldSetupRequest, WorldSetupResponse } from '../src/server/engine/engine-types.ts'
 import { RunCanaryRegistry } from '../src/server/engine/entity-factory.ts'
 import { PersonaObjectLedger } from '../src/server/engine/persona-object-ledger.ts'
 import { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
-import { buildPersonaRoleContext } from '../src/server/verify/inline/choreograph-primitives.ts'
-import { isEnumRoleBody, withEnumRole } from '../src/server/verify/inline/choreograph-readback.ts'
-import { rewriteTenantContext } from '../src/server/verify/inline/verify-auto-choreograph.ts'
 
 const ORIGIN = 'http://app.test'
 const VICTIM = 'org-a:owner'
@@ -287,98 +283,4 @@ test('C16 factory: JSON-body regression — wire bytes, headers and JSON-pointer
     'content-type': 'application/json',
   })
   assert.equal(factory.recipeFor('widget')?.canarySlot, '/outer/label')
-})
-
-test('C16 choreo: rewriteTenantContext patches GraphQL inline args, form-urlencoded and multipart via SlotTree', () => {
-  const gqlBody = JSON.stringify({
-    query: 'query Q { items(orgId: "org_alpha_11", filter: "open") { id } }',
-  })
-  const gqlOut = rewriteTenantContext(
-    {
-      role: 'victim_setup',
-      origin: ORIGIN,
-      method: 'POST',
-      path: '/graphql',
-      headers: { 'content-type': 'application/json', 'x-org-id': 'org_alpha_11' },
-      body: gqlBody,
-    },
-    'org_alpha_11',
-    'org_beta_22',
-  )
-  assert.equal(
-    JSON.parse(gqlOut.body ?? '{}').query,
-    'query Q { items(orgId: "org_beta_22", filter: "open") { id } }',
-  )
-  assert.equal(gqlOut.headers?.['x-org-id'], 'org_beta_22')
-
-  const formOut = rewriteTenantContext(
-    {
-      role: 'victim_setup',
-      origin: ORIGIN,
-      method: 'POST',
-      path: '/forms/items',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: 'orgId=org_alpha_11&label=keep',
-    },
-    'org_alpha_11',
-    'org_beta_22',
-  )
-  assert.equal(formOut.body, 'orgId=org_beta_22&label=keep')
-
-  const mpBody =
-    `--${BOUNDARY}\r\nContent-Disposition: form-data; name="orgId"\r\n\r\norg_alpha_11\r\n` +
-    `--${BOUNDARY}\r\nContent-Disposition: form-data; name="label"\r\n\r\nkeep\r\n` +
-    `--${BOUNDARY}--\r\n`
-  const mpOut = rewriteTenantContext(
-    {
-      role: 'victim_setup',
-      origin: ORIGIN,
-      method: 'POST',
-      path: '/uploads/items',
-      headers: { 'content-type': `multipart/form-data; boundary=${BOUNDARY}` },
-      body: mpBody,
-    },
-    'org_alpha_11',
-    'org_beta_22',
-  )
-  assert.deepEqual(multipartFields(mpOut.body ?? ''), { orgId: 'org_beta_22', label: 'keep' })
-  assert.ok((mpOut.body ?? '').endsWith(`--${BOUNDARY}--\r\n`))
-})
-
-test('C16 choreo: isEnumRoleBody matches live peer roles (including opaque non-English roles) with zero wordlist', () => {
-  const personas = new Map<string, ResolvedPersona>([
-    [
-      'org_a_gold',
-      {
-        handle: 'org_a_gold',
-        tenantRef: 'org-a',
-        privilege: 'tier_gold',
-        roleLabel: 'tier_gold',
-      } as unknown as ResolvedPersona,
-    ],
-    [
-      'org_a_bronze',
-      {
-        handle: 'org_a_bronze',
-        tenantRef: 'org-a',
-        privilege: 'tier_bronze',
-        roleLabel: 'tier_bronze',
-      } as unknown as ResolvedPersona,
-    ],
-  ])
-  const roleCtx = buildPersonaRoleContext(personas, 'org_a_bronze')
-  assert.equal(roleCtx.callerRole, 'tier_bronze')
-  assert.equal(roleCtx.primaryPrivilegedRole, 'tier_gold')
-  const privReq = {
-    role: 'probe' as const,
-    origin: ORIGIN,
-    method: 'PATCH',
-    path: '/api/accounts/acc_01/tier',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ accessLevel: 'tier_gold' }),
-  }
-  assert.equal(isEnumRoleBody(privReq, roleCtx), true)
-  const demoted = withEnumRole(privReq, roleCtx, roleCtx.callerRole!)
-  assert.equal(JSON.parse(demoted.body ?? '{}').accessLevel, 'tier_bronze')
-  assert.equal(isEnumRoleBody(demoted, roleCtx), false)
 })

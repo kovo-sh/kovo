@@ -402,6 +402,17 @@ export async function renderPlansIfPresent({ stateDir = kovoStateDir(), repoDir 
   }
 }
 
+/** Env var naming the repo a test-context registry sync may inspect (passed through as `--repo`). */
+export const SYNC_PRIORITIES_REPO_ENV = 'KOVO_SYNC_PRIORITIES_REPO'
+
+/**
+ * True under the `node --test` runner: NODE_TEST_CONTEXT (per-file child processes) or, for this process's
+ * own env, a `--test` execArgv (`--test-isolation=none` batches set no NODE_TEST_CONTEXT).
+ */
+export function underTestRunner(env = process.env, execArgv = env === process.env ? process.execArgv : []) {
+  return !!env.NODE_TEST_CONTEXT || execArgv.some((a) => a === '--test' || a.startsWith('--test='))
+}
+
 export function parseCliArgs(argv) {
   const opts = { quiet: false }
   const flags = {
@@ -433,6 +444,9 @@ async function main() {
     }
     // Hermetic guard: a node:test child never touches the real ~/.config/kovo/live-status.md.
     if (!opts.out && !process.env.KOVO_STATE_DIR && process.env.NODE_TEST_CONTEXT) return
+    // A test-context sync never defaults to this script's own checkout: in a gate/worker worktree its
+    // `git worktree list` is every real worktree, each then `git status`-ed.
+    if (!opts.repo && underTestRunner()) return
     const { out, wrote } = await syncPriorities(opts)
     if (!opts.quiet) process.stdout.write(`[sync-priorities] ${wrote ? 'updated' : 'unchanged'} ${out} in ${Date.now() - started}ms\n`)
     const plans = await renderPlansIfPresent({ stateDir: kovoStateDir(), repoDir: opts.repo ?? DEFAULT_REPO })

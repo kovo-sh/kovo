@@ -6,6 +6,7 @@
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -114,7 +115,11 @@ describe('remote-tsc-seed: staging and promotion never throw', () => {
       reason: '',
       file: main,
     })
-    assert.equal(readFileSync(`${main}.sha`, 'utf8'), `${'a'.repeat(40)}\n`)
+    assert.equal(
+      readFileSync(`${main}.sha`, 'utf8'),
+      `${'a'.repeat(40)}\nlock=\n`,
+      'no lock= line pulled back -> unknown node_modules (never ranked exact)',
+    )
     const origin = JSON.parse(readFileSync(`${main}.origin.json`, 'utf8'))
     assert.deepEqual(
       [origin.dir, origin.nmReal, origin.wnmReal],
@@ -190,13 +195,24 @@ function remoteGateFixture() {
 describe('pool-scheduler remote-gate: host tsc seeds in, green buildinfo out (real process)', () => {
   it('ships both seeds, points the gate at them, and promotes the stamped green buildinfo', () => {
     const fx = remoteGateFixture()
-    publishSeed(join(fx.cache, 'main.tsbuildinfo'), 'main-seed')
+    const stampSha = 'c'.repeat(40)
+    const lockHex = createHash('sha256').update('{"lock":"remote"}').digest('hex')
+    assert.ok(
+      tscSeed.publishRaw(
+        buildinfo('main-seed'),
+        join(fx.cache, 'main.tsbuildinfo'),
+        ORIGIN,
+        stampSha,
+      ).ok,
+    )
     publishSeed(join(fx.cache, 'strict.tsbuildinfo'), 'strict-seed')
     const gate = [
       'grep -q main-seed "$KOVO_GATE_TSC_CACHE"',
       'grep -q /host/nm "$KOVO_GATE_TSC_CACHE.origin.json"',
+      // The exactness stamp travels with the shipped seed (host node_modules unknown -> empty lock).
+      `test "$(cat "$KOVO_GATE_TSC_CACHE.sha")" = "$(printf '${stampSha}\nlock=')"`,
       'grep -q strict-seed "$KOVO_STRICT_CACHE_FILE"',
-      'mkdir -p .kovo',
+      `mkdir -p .kovo node_modules && printf '%s' '{"lock":"remote"}' > node_modules/.package-lock.json`,
       `printf '%s' '${buildinfo('gated-tip')}' > .kovo/tsc.tsbuildinfo`,
       'git rev-parse HEAD > .kovo/tsc.tsbuildinfo.sha',
     ].join(' && ')
@@ -208,7 +224,11 @@ describe('pool-scheduler remote-gate: host tsc seeds in, green buildinfo out (re
     )
     assert.match(r.stderr, /tsc buildinfo: promoted=true/)
     assert.equal(readFileSync(join(fx.cache, 'main.tsbuildinfo'), 'utf8'), buildinfo('gated-tip'))
-    assert.equal(readFileSync(join(fx.cache, 'main.tsbuildinfo.sha'), 'utf8'), `${fx.sha}\n`)
+    assert.equal(
+      readFileSync(join(fx.cache, 'main.tsbuildinfo.sha'), 'utf8'),
+      `${fx.sha}\nlock=${lockHex}\n`,
+      'the promoted stamp records the lock hash of the remote node_modules that typechecked it',
+    )
     const origin = JSON.parse(readFileSync(join(fx.cache, 'main.tsbuildinfo.origin.json'), 'utf8'))
     assert.match(
       origin.dir,
@@ -231,7 +251,10 @@ describe('pool-scheduler remote-gate: host tsc seeds in, green buildinfo out (re
       'test -n "$KOVO_GATE_TSC_CACHE" && test -z "${KOVO_STRICT_CACHE_FILE:-}" && mkdir -p .kovo && echo {} > .kovo/tsc.tsbuildinfo'
     const r = fx.run(gate)
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stderr, /shipped=\[seed-tsc\.tsbuildinfo\] skipped=\[strict:invalid_json\]/)
+    assert.match(
+      r.stderr,
+      /shipped=\[seed-tsc\.tsbuildinfo\] skipped=\[strict:invalid_json,main:unstamped\]/,
+    )
     assert.doesNotMatch(r.stderr, /tsc buildinfo: promoted/)
     assert.equal(readFileSync(join(fx.cache, 'main.tsbuildinfo'), 'utf8'), buildinfo('main-seed'))
     assert.deepEqual(readdirSync(fx.kovoTmp), [])

@@ -462,6 +462,34 @@ services:
     assert.equal(rewriteSqliteDatabaseUrl('postgres://user:pass@db/app'), 'postgres://user:pass@db/app')
   })
 
+  test('v6 database detection: app env naming a remote DB keeps the read-only rootfs', () => {
+    // Ordinary app containers whose env/command merely reference a DB are not DB containers.
+    const appCases: Array<{ image: string; env: Record<string, string> }> = [
+      { image: 'node:24-bookworm-slim', env: { DATABASE_URL: 'postgres://app:pw@db:5432/app' } },
+      { image: 'python:3.12-slim', env: { DATABASE_URL: 'mysql://app:pw@db/app', REDIS_URL: 'redis://cache:6379' } },
+      { image: 'node:24', env: { DATABASE_URL: 'mongodb://db/app', NOTES: 'uses sqlite: and app.db in tests' } },
+      { image: 'node:24', env: { DATABASE_URL: 'not a url' } },
+    ]
+    for (const { image, env } of appCases) {
+      const kind = detectLabDatabaseKind({ image, env })
+      assert.equal(kind, null, `${image} + ${env.DATABASE_URL} is an app, not a DB`)
+      // Mirror LabRunner wiring: no detected kind -> no overlay -> readOnly defaults to true.
+      const overlay = kind ? buildWritableDataOverlay({ kind, serviceName: 'app', runId: 'r', containerUser: '1000:1000' }) : null
+      const args = buildLabContainerRunArgs({
+        containerName: 'c', networkName: 'n', runId: 'r', serviceName: 'app', imageName: image,
+        cmd: ['sh', '-c', 'node server.js'], internalPort: 8080, mountArgs: [], env, extraEnv: {},
+        memoryLimit: '256m', cpus: '0.5', pidsLimit: 64, user: '1000:1000',
+        readOnly: overlay ? overlay.readOnlyRootfs : true, writableTmpfs: overlay?.tmpfsArgs ?? [],
+      })
+      assert.ok(args.includes('--read-only'), `${image} with DATABASE_URL=${env.DATABASE_URL} keeps --read-only rootfs`)
+    }
+    // A parsed sqlite: DATABASE_URL still gets the in-app data dir, and that overlay keeps --read-only.
+    const sqliteKind = detectLabDatabaseKind({ image: 'node:24', env: { DATABASE_URL: 'sqlite:file:./prisma/dev.db' } })
+    assert.equal(sqliteKind, 'sqlite')
+    const sqliteOverlay = buildWritableDataOverlay({ kind: 'sqlite', serviceName: 'app', runId: 'r', containerUser: '1000:1000' })
+    assert.equal(sqliteOverlay.readOnlyRootfs, true)
+  })
+
   test('v6 run args: DB services drop --read-only and get writable tmpfs; app services stay read-only', () => {
     const base = {
       containerName: 'kovo-lab-db-abc',
