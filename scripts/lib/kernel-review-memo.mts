@@ -21,6 +21,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-trailers.mts'
 
 export const KERNEL_REVIEW_MEMO_FILE = 'kernel-review-memo.jsonl'
 const MANIFEST_REL = 'scripts/kernel-manifest.json'
@@ -221,17 +222,9 @@ export function lookupKernelReviewMemo(ctx: MemoCtx): MemoLookup {
 
 /** Latest `Reviewed-by:` trailer value in merge-base..head (the reviewer that passed this diff). */
 function latestReviewedBy(git: Git, mergeBase: string, headSha: string): string | null {
-  const out = git([
-    'log',
-    '--format=%(trailers:key=Reviewed-by,valueonly)',
-    `${mergeBase}..${headSha}`,
-  ])
-  return (
-    out
-      ?.split('\n')
-      .map(l => l.trim())
-      .find(Boolean) ?? null
-  )
+  const out = git(['log', ...COMMIT_BODY_LOG_ARGS, `${mergeBase}..${headSha}`])
+  const commits = out === null ? null : parseCommitTrailerLog(out, 'Reviewed-by')
+  return commits?.flatMap(c => c.values).find(Boolean) ?? null
 }
 
 type MemoWarn = (line: string) => void
