@@ -244,6 +244,8 @@ describe('merge-batch local gate leases and kernel review', () => {
     process.env.KOVO_MERGE_GATE_LEASE_RENEW_SEC = '1'
     const released: string[] = []
     const renewed: string[] = []
+    // Mocked interval clock: the gate run advances it past one 1s renew period (no real-clock sleeps).
+    t.mock.timers.enable({ apis: ['setInterval'] })
     const pick = {
       action: 'place',
       local: true,
@@ -259,7 +261,7 @@ describe('merge-batch local gate leases and kernel review', () => {
             released.push(argv[argv.indexOf('--lease-id') + 1] ?? argv.join(' '))
           return { status: 0, stdout: argv[1] === 'pick' ? `${JSON.stringify(pick)}\n` : '' }
         },
-        runLogged: () => new Promise(r => setTimeout(() => r(0), 1200)),
+        runLogged: async () => (t.mock.timers.tick(1200), 0),
         renewLease: (id: string) => (renewed.push(id), { id }),
       },
     )
@@ -271,7 +273,7 @@ describe('merge-batch local gate leases and kernel review', () => {
     )
     assert.equal(released.length, 1, 'the held lease is released once, after the gate')
     const after = renewed.length
-    await new Promise(res => setTimeout(res, 1100))
+    t.mock.timers.tick(5000)
     assert.equal(renewed.length, after, 'the heartbeat stops with the gate')
   })
 
