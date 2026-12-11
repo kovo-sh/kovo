@@ -36,9 +36,6 @@
     "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
     "src/server/composite-autodag.ts::augmentCompositeReceiptWithAutoDag",
     "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
-    "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
-    "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
-    "src/server/core/auth/replay-sentinel-header.ts::isAnonSyntheticSentinelHeader",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
     "src/server/core/budgets/run-safety-budgets-nonauthz.ts::OOB_PERSONA_HINT_BUDGETS",
@@ -239,24 +236,6 @@
       "key": "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
-      "owner": "c52-w2-delete-sink-compiler",
-      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
-      "owner": "blfa-w0a-kill-trace-compiler-entry",
-      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/auth/replay-sentinel-header.ts::isAnonSyntheticSentinelHeader",
-      "owner": "blfa-w0a-kill-trace-compiler-entry",
-      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"
     },
     {

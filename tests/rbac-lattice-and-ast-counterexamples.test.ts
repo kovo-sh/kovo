@@ -5,7 +5,7 @@
  *   (b) the guard-anchor verifier treats roles as opaque constants under a dominating live deny exit: a custom
  *       `@Roles('maintainer')` verifies, while vacuous `if (false)` / non-dominating exits and per-owner / request
  *       entity-ID bindings reject;
- *   (c) the principal topology and the C21 privilege-tier ladder read the ONE canonical `core/auth/persona-rank` order.
+ *   (c) the principal topology reads the ONE canonical `core/auth/persona-rank` order.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,12 +14,10 @@ import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import {
   createPersonaRankPort,
-  DECLARED_ROLE_LADDER,
   rankRole,
   type PersonaDenialWitness,
 } from '../src/server/core/auth/persona-rank.ts'
 import { verifyCamGuardAnchor } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
-import { privilegeTierOf } from '../src/server/discovery/audit/privilege-tier-lattice.ts'
 import { rankOfRole } from '../src/server/engine/principal-topology.ts'
 
 const roots: string[] = []
@@ -196,15 +194,10 @@ describe('guard-anchor verifier: opaque roles under a dominating live deny exit'
 })
 
 describe('one canonical role order across host callers', () => {
-  it('principal topology and the privilege-tier ladder read core/auth/persona-rank', () => {
+  it('principal topology reads core/auth/persona-rank', () => {
     for (const role of ['viewer', 'member', 'editor', 'admin', 'owner', 'superadmin'])
       assert.equal(rankOfRole(role), rankRole(role), role)
     assert.equal(rankOfRole('Tenant Admin'), rankRole('admin'))
     assert.equal(rankOfRole('maintainer'), -1, 'undeclared roles stay opaque, never invented')
-    const tier = (token: string) => privilegeTierOf([{ kind: 'role', token }], DECLARED_ROLE_LADDER)
-    assert.equal(tier('owner'), 'tenant_admin_or_owner')
-    assert.equal(tier('admin'), 'tenant_admin_or_owner')
-    assert.equal(tier('editor'), 'tenant_member')
-    assert.equal(tier('member'), 'tenant_member')
   })
 })

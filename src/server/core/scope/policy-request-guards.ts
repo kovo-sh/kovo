@@ -74,8 +74,10 @@ export function evaluateReadOnlyPrivilegedGuard(input: {
   return { allowed: true, reason: null }
 }
 
+// The token / discovery segment must be TERMINAL (one optional trailing slash): `/oauth/token/revoke` and
+// `/api/token/delete` are active state changes on the IdP, not a token exchange.
 const authTokenPath =
-  /(?:^|\/)(?:oauth2?\/token|token|connect\/token|auth\/token|\.well-known\/openid-configuration)(?:$|\/|\?)/i
+  /(?:^|\/)(?:oauth2?\/token|token|connect\/token|auth\/token|\.well-known\/openid-configuration)\/?(?:$|\?)/i
 
 /** Narrow auth-origin allowance: OIDC/OAuth token exchange (form POST) and discovery GET. */
 export function isAuthTokenExchangeRequest(
