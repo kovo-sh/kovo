@@ -228,7 +228,7 @@ function assessUnauthWriteMintVariant(ctx: SignedUrlMintContext): SignedUrlMintA
     return fail(
       'signed_url_control_body_mismatch',
       ['same_body_negative_control'],
-      'Signed-URL unauth_write_mint rejected (R4-C-6): negative 401/403 control must use the same route and request body as the probe (bodies nested past the canonicalization depth ceiling fail closed).',
+      'Signed-URL unauth_write_mint rejected (R4-C-6): negative 401/403 control must use the same route and request body as the probe (bodies nested past the canonicalization depth ceiling or repeating a JSON key fail closed).',
     )
   }
   const parityGap = requestPlaneParityGap(control, probe)
