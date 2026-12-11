@@ -1,8 +1,9 @@
 /**
  * Rung-1 guard for the kernel v8 family contracts of `ORACLE_SPEC_REGISTRY`: `dual_tenant_abac`,
- * `temporal_revocation` and `cryptographic_scope_replay` carry explicit role-field contracts whose synonyms the
- * kernel actually reads, `--dry-run` (`proofContractChecklist`) rejects a script missing the v8 control / probe role
- * fields and passes a complete one, and the control-legitimacy hint names the registry role fields.
+ * `temporal_revocation`, `cryptographic_scope_replay` and `parser_cache_differential` carry explicit role-field
+ * contracts whose synonyms the kernel actually reads, `--dry-run` (`proofContractChecklist`) rejects a script missing
+ * the v8 control / probe role fields and passes a complete one, a family without registry rows is never ready (fail
+ * closed), and the control-legitimacy hint names the registry role fields.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -22,8 +23,14 @@ import {
   type TerminalEvidenceExchange,
   type TerminalSettlementDeps,
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
+import { settlesTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
 
-const FAMILIES = ['dual_tenant_abac', 'temporal_revocation', 'cryptographic_scope_replay'] as const
+const FAMILIES = [
+  'dual_tenant_abac',
+  'temporal_revocation',
+  'cryptographic_scope_replay',
+  'parser_cache_differential',
+] as const
 
 const specOf = (family: string): V8FamilyOracleSpec => {
   const spec = v8FamilySpecOf(family)
@@ -49,6 +56,8 @@ describe('v8 family registry contracts', () => {
   it('lists required role tags + synonyms the kernel v8 input inference attributes to the family', () => {
     for (const family of FAMILIES) {
       for (const m of specOf(family).modes) {
+        // Settled by the universal-impact shaper (explicit role arms), never by kernel v8 role-field inference.
+        if (settlesTemporalSameSurface({ oracle: family, mode: m.mode })) continue
         const tags = m.requiredRoles.flatMap(r => [r, ...(m.roleAliases[r] ?? [])])
         for (const tag of tags) {
           const inferred = inferV8OracleFamilyDetailed({ [tag]: 'ex-1' })
@@ -120,11 +129,11 @@ describe('--dry-run checklist on v8 families', () => {
     assert.equal(synonyms.ready, true, synonyms.lines.join(' | '))
   })
 
-  it('keeps a v8 family without registry rows on the honest no-contract line', () => {
+  it('refuses dry_run_ready for a v8 family without registry rows (fail closed)', () => {
     const out = proofContractChecklist({ oracle: 'economic_conservation', script: get('probe') })
-    assert.equal(out.ready, true)
+    assert.equal(out.ready, false)
     assert.equal(out.expectedRoles, null)
-    assert.match(out.lines[0] ?? '', /no registry role contract/)
+    assert.match(out.lines[0] ?? '', /economic_conservation registers no mode row/)
   })
 })
 

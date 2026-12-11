@@ -493,6 +493,41 @@ export function sameConcreteTarget(a: FactExchange, b: FactExchange): boolean {
       safeSerialize(b.requestJson ?? b.requestBody ?? null)
   )
 }
+/** BH58: id at any request-body leaf (raw/form-decoded text, JSON, non-query args); too deep fails closed. */
+const leafCarries = (v: unknown, id: string, d = 0): boolean =>
+  d > 8 ||
+  (typeof v === 'string' || typeof v === 'number'
+    ? boundedContains(String(v), id)
+    : !!v && typeof v === 'object' && Object.values(v).some(x => leafCarries(x, id, d + 1)))
+const hasNum = (v: unknown, d = 0): boolean =>
+  d > 8 ||
+  typeof v === 'number' ||
+  (!!v && typeof v === 'object' && Object.values(v).some(x => hasNum(x, d + 1)))
+/** BH58: same target; a REST probe whose body carries a target id binds only a control sending the same body (raw
+ * bytes when it parses to numbers: unsafe integers collide after JSON parsing) under the same content-type (the
+ * bytes only address the object under the media type the server decodes them with). */
+export function sameConcreteObject(
+  ctl: FactExchange,
+  pf: FactExchange,
+  ids: readonly string[],
+): boolean {
+  const body = (f: FactExchange) =>
+      `${(f.requestHeaders['content-type'] ?? '').trim().toLowerCase()}\n` +
+      stableJson(f.requestJson ?? f.requestBody ?? null),
+    q = new URLSearchParams(pf.pathAndQuery.split('#')[0]?.split('?')[1] ?? '')
+  const form = [...new URLSearchParams(pf.requestBody ?? '').values()]
+  const carries = (id: string) =>
+    leafCarries([pf.requestJson, pf.requestBody, form], id) ||
+    leafCarries(
+      Object.entries(pf.args).flatMap(([k, v]) => (q.has(k) ? [] : [v])),
+      id,
+    )
+  return (
+    sameConcreteTarget(ctl, pf) &&
+    (!ids.some(id => id && carries(id)) ||
+      (body(ctl) === body(pf) && (ctl.requestBody === pf.requestBody || !hasNum(pf.requestJson))))
+  )
+}
 
 export function objectHasShareKey(node: unknown, depth = 0, res?: Nouns): boolean {
   if (depth > 5 || !node || typeof node !== 'object') return false

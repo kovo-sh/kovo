@@ -537,3 +537,14 @@ test('tenancy delete empty collection: lapsed-session / uncredentialed readbacks
   )
   assert.equal(uncred404.rejectedBy, 'readback_operation_mismatch')
 })
+
+test('tenancy delete parent FK: a body-addressed parent binds only an anon control posting the same parent (BH58)', () => {
+  const path = '/api/rpc/surveys.resetSummary'
+  const base = deleteInput({ path })
+  assert.equal(verdictOf(base).confirmed, true, 'same-body anon replay confirms')
+  const off = { ...base, anonExchanges: [anon(path, resetBody(SURVEY_B))] }
+  assert.deepEqual(
+    [verdictOf(off).confirmed, verdictOf(off).rejectedBy],
+    [false, 'missing_same_object_anon_control'],
+  )
+})

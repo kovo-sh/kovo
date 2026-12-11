@@ -20,6 +20,7 @@ import {
 } from './oracle-invariants.ts'
 export type { ArmProvenance, WireCredentialProvenance }
 import { sha256Hex, signHostRecord } from './kernel/invariants/crypto-forgery.ts'
+import { repeatsJsonKey } from './kernel/support/json-leaves.ts'
 import type {
   HostAsyncPollRecord,
   HostBrowserTrace,
@@ -1460,6 +1461,11 @@ export class HostFactLog {
       json,
       body: fact.rawResponseBody !== null ? fact.rawResponseBody : undefined,
       requestJson,
+      // BH67: `requestJson` folds a repeated key last-wins; the unfolded wire text rides beside it.
+      requestBody:
+        fact.rawRequestBody !== null && repeatsJsonKey(fact.rawRequestBody)
+          ? fact.rawRequestBody
+          : undefined,
       requestHeaders:
         Object.keys(fact.requestHeaders).length > 0 ? { ...fact.requestHeaders } : undefined,
       responseHeaders:

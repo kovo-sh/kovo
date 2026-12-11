@@ -1,7 +1,8 @@
 /**
  * Worker ergonomics pins:
  *   - `kovo-board note` (the verb the board renders as `#N note`) posts instead of exiting 2; every worker-postable
- *     rendered line names a verb the CLI accepts, and the usage error lists exactly those verbs.
+ *     rendered line (`#N note`, `#N fact`, `#N lead`) names a verb the CLI accepts, and the usage error lists exactly
+ *     those verbs.
  *   - Cross-tenant oracle recipes bind `a` / `b` to personas in DISTINCT tenants (never the first two personas,
  *     which may share one tenant); the intra-tenant RBAC recipe binds a same-tenant pair by declared role rank.
  */
@@ -9,6 +10,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { renderSwarmBoardEvent, SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/worker-activity.ts'
+import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 
 describe('kovo-board verbs match the rendered board 1:1', () => {
@@ -35,7 +37,7 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
   })
 
   it('every rendered worker post names an accepted verb; usage lists the same verbs', () => {
-    const b = new SwarmBoard(() => undefined)
+    const { board: b } = factBoundBoard()
     for (const argv of [
       ['fact', 'x'],
       ['note', 'y'],
@@ -43,7 +45,7 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
     ])
       assert.equal(runKovoBoardCommand(b, 'w1', argv, undefined).exitCode, 0, argv.join(' '))
     const verbs = b.readDeltaSince(0).events.map(e => renderSwarmBoardEvent(e).split(' ')[1]!)
-    assert.deepEqual(verbs, ['note', 'note', 'lead'])
+    assert.deepEqual(verbs, ['fact', 'note', 'lead'])
     const usage = runKovoBoardCommand(b, 'w1', ['list'], undefined)
     assert.equal(usage.exitCode, 2)
     const usageVerbs = [...usage.text.matchAll(/kovo-board (\w+)/g)].map(m => m[1])

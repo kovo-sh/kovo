@@ -175,12 +175,22 @@ const factStartMs = (f: Readonly<HostExchangeFact>): number =>
 const factEndMs = (f: Readonly<HostExchangeFact>): number =>
   f.endedAt ?? factStartMs(f) + f.durationMs
 
+/**
+ * The one attribution rule for live callbacks and boundary receipts: a carrier that several host-recorded exchanges
+ * sent cannot attribute a callback or receipt to any one of them (fail closed: nothing attributes).
+ */
+const singleSend = (c: Carrier): boolean => c.custody.sends === 1
+
+/** Broker boundary receipts on `c` attributable to its carrying exchange (single-send custody only). */
+const attributableReceipts = (c: Carrier): readonly HostOobBoundaryReceipt[] =>
+  singleSend(c) ? (c.custody.receipts ?? []) : []
+
 function armOf(c: Carrier, collector: HostOobCollectorCustody): OobCarrierArm {
   const startedAtMs = factStartMs(c.fact)
   const endedAtMs = factEndMs(c.fact)
   const token = kernelToken(collector, c)
-  // A live carrier sent in several exchanges cannot attribute a callback to this one (fail closed: no receipts).
-  const hits = c.role === 'inert' || c.custody.sends === 1 ? c.custody.hits : []
+  // Inert control hits always count (they only ever veto); live hits need single-send custody.
+  const hits = c.role === 'inert' || singleSend(c) ? c.custody.hits : []
   return {
     exchangeId: c.fact.exchangeId,
     carrierRole: c.role,
@@ -316,10 +326,10 @@ export function oobProbeReadbackOf(
 
 /**
  * Tier A / Tier B boundary evidence for the kernel from broker receipts on the carriers the probe sent: a
- * `readback_served` receipt (single-send token) whose attested secret the probe (or its host-timed 2-step readback)
- * response echoes, and every `imds_hit` receipt on a carried IMDS sentinel token. Receipts on an arm's own carrier
- * keep that arm's kernel token so the kernel's own-token vetoes still fire. `undefined` (blind external callback)
- * when none exist.
+ * `readback_served` receipt whose attested secret the probe (or its host-timed 2-step readback) response echoes, and
+ * every `imds_hit` receipt on a carried IMDS sentinel token, both from single-send carriers only. Receipts on an
+ * arm's own carrier keep that arm's kernel token so the kernel's own-token vetoes still fire. `undefined` (blind
+ * external callback) when none exist.
  */
 function boundaryOf(
   collector: HostOobCollectorCustody,
@@ -350,8 +360,8 @@ function boundaryOf(
   const carried = [...new Map(carriersOf(live.fact, collector).map(c => [c.token, c])).values()]
   let readback: OobBoundaryEvidence['readback'] = null
   for (const c of carried) {
-    if (readback || c.custody.sends !== 1) continue
-    for (const r of c.custody.receipts ?? []) {
+    if (readback) continue
+    for (const r of attributableReceipts(c)) {
       const secret =
         r.kind === 'readback_served'
           ? echoedSecret(
@@ -366,7 +376,9 @@ function boundaryOf(
     }
   }
   const imdsReceipts = carried.flatMap(c =>
-    (c.custody.receipts ?? []).filter(r => r.kind === 'imds_hit').map(r => receipt(c, r)),
+    attributableReceipts(c)
+      .filter(r => r.kind === 'imds_hit')
+      .map(r => receipt(c, r)),
   )
   if (!readback && imdsReceipts.length === 0) return undefined
   return {

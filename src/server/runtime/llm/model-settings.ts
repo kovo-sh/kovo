@@ -287,10 +287,6 @@ export function privateModelProfiles(storage: Store = defaultStore()): ResolvedM
   return inspectModelProfileLoad(storage).profiles
 }
 
-export function privateModelSettings(storage: Store = defaultStore()): ResolvedModelProfile | null {
-  return privateModelProfiles(storage)[0] ?? null
-}
-
 export function modelReady(storage: Store = defaultStore()): boolean {
   return privateModelProfiles(storage).length > 0
 }

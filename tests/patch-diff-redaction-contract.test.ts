@@ -69,7 +69,7 @@ function patchSummary(diff: string, status: PatchProposalSummary['status']): Pat
 
 function markdownFor(patches: PatchProposalSummary[], zdr = false): string {
   const ctx = {
-    secrets: SECRETS,
+    policy: { secrets: SECRETS, zdr },
     body: { owaspCoverage: [] },
     approved: new Set<string>(),
   } as unknown as ReportExportContext

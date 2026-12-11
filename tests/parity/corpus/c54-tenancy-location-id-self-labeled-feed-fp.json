@@ -1,0 +1,110 @@
+{
+  "id": "c54-tenancy-location-id-self-labeled-feed-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c54-location-id",
+  "description": "A non-JSON victim create (`POST /api/posts`, `303`, empty body) Post-Redirect-Gets to `Location: /api/posts/trending`, a design-global feed view that labels itself `{\"id\": \"trending\"}` and lists every tenant's posts in an array. `trending` is a fresh, never-reflected child segment and the probe root's own `id` equals it, but the victim canary sits only inside a listed post (`p_...`), never on the root record itself, so the Location segment never identifies the victim's created object; the oracle must reject with `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/oracles/tenancy-location-id.ts",
+      "src/server/kernel/support/typed-outcome.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Self-labeled Location feed view is not a created-object id",
+    "impact": "The redirect target is a feed view whose own id equals the Location segment; the canary belongs to a listed record with a different id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Self-labeled Location feed view is not a created-object id"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": "owner_a",
+      "status": 303,
+      "responseHeaders": {
+        "location": "/api/posts/trending"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_5b2e8d10c7a94f3e9d6a1b4c8e0f7a23"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/trending",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"trending\",\"kind\":\"feed\",\"posts\":[{\"id\":\"p_7Qm4Zt2w\",\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_5b2e8d10c7a94f3e9d6a1b4c8e0f7a23\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/trending",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 303 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

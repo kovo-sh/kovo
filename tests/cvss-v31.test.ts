@@ -121,6 +121,16 @@ test('deriveVerifiedCvss31: verified-class calibration anchors', () => {
     authenticatedActor: true,
   })
   assert.equal(zipSlip.score, 8.1, 'authenticated archive-extraction write')
+  // Cross-principal archive download: the vector is context-free, so it stays High for every receipt provenance.
+  for (const [method, authenticatedActor] of [
+    ['GET', false],
+    ['POST', true],
+  ] as const) {
+    const archive = verified({ vulnClass: 'archive_entry_traversal', method, authenticatedActor })
+    assert.equal(archive.vector, 'CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:N/I:H/A:H')
+    assert.deepEqual([archive.score, archive.severity], [8.7, 'high'])
+  }
+  assert.equal(lookupVulnTaxonomy('archive_entry_traversal')?.canonicalCwe, 'CWE-22')
 
   const metadataOverwrite = verified({
     vulnClass: 'cross_tenant_write',

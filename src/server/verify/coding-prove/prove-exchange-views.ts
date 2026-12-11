@@ -1,6 +1,6 @@
 /**
  * Kernel exchange views of a `CodingProveHost` recorded round exchange (`layer: verify`): the pure field projections
- * each settlement oracle consumes (tenancy canary, intra-tenant RBAC, compute-expr, query differential).
+ * each settlement oracle consumes (tenancy canary, intra-tenant RBAC, and the shared compute-expr / query-differential view).
  */
 import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
 import type { ComputeExprExchange } from '../../kernel/oracles/compute-expr.ts'
@@ -58,26 +58,17 @@ export function toRbacExchange(ex: RecordedRoundExchange, seqOffset = 0): IntraT
   }
 }
 
-export function toComputeExprExchange(ex: RecordedRoundExchange): ComputeExprExchange {
+/**
+ * The one outcome-oracle view (`compute_expr` / `query_differential`): raw wire fields plus the recorded origin, so the
+ * kernel's C-BIND-2D origin/operation binding sees each arm's real origin (a round may span several allowed origins).
+ */
+export function toOutcomeOracleExchange(
+  ex: RecordedRoundExchange,
+): ComputeExprExchange & QueryDiffExchange {
   return {
     exchangeId: ex.exchangeId,
     seq: ex.seq,
-    method: ex.method,
-    pathAndQuery: ex.pathAndQuery,
-    status: ex.status,
-    requestHeaders: ex.requestHeaders,
-    requestBody: ex.requestBody,
-    requestJson: ex.requestJson,
-    responseHeaders: ex.responseHeaders,
-    responseBody: ex.responseBody,
-    responseJson: ex.responseJson,
-  }
-}
-
-export function toQueryDiffExchange(ex: RecordedRoundExchange): QueryDiffExchange {
-  return {
-    exchangeId: ex.exchangeId,
-    seq: ex.seq,
+    origin: ex.origin,
     method: ex.method,
     pathAndQuery: ex.pathAndQuery,
     status: ex.status,

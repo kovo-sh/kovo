@@ -190,10 +190,12 @@ const parseForm = (t: string) => {
     return null
   }
 }
+// Stable sort by key only: a repeated key's value order stays in the shape (last-wins servers read it, BH79).
+// Re-encode each pair so a decoded `&`/`=` cannot alias a split pair once the order is kept (R3-05).
 const sortedParams = (sp: URLSearchParams) =>
   [...sp.entries()]
-    .map(([k, v]) => `${k}=${v}`)
-    .sort()
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join('&')
 const rawBodyOf = (a: BooleanDifferentialArm) =>
   typeof a.requestBody === 'string' && a.requestBody

@@ -39,7 +39,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'resolveFreshGithubCredential',
   'resolveGithubAppSlug',
   'resolveGithubClientId',
-  'resolveGithubPatPath',
   'saveGithubClientId',
   'saveGithubPat',
   'saveGithubVaultCredential',
@@ -88,7 +87,7 @@ describe('github-auth module split', () => {
       source: 'vault',
       tokenKind: 'fine_grained',
     })
-    const patPath = facade.resolveGithubPatPath(dataDir)
+    const patPath = vault.vaultGithubPatPath(dataDir)
     assert.equal(statSync(patPath).mode & 0o777, 0o600)
     assert.equal(facade.readGithubVaultCredential(patPath).accessToken, pat)
     assert.equal(facade.hasGithubPat({ dataDir }), true)

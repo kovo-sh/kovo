@@ -388,15 +388,6 @@ export interface PortableCompositePatchRetestRecord {
   testedAt: string
   proofSha256: string
 }
-export interface CompositePatchClosureSummary {
-  total: number
-  fixed: number
-  stillVulnerable: number
-  inconclusive: number
-  preconditionChanged: number
-  closureRate: number
-  meetsM4ClosureGate: boolean
-}
 
 export type IndexedEdge = { edgeIndex: number; edge: CausalEdgeBinding }
 export type HopArt = {

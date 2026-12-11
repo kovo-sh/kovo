@@ -15,6 +15,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-activity.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import {
   CODING_SWARM_TOOLS,
   codingSwarmCallScheduling,
@@ -108,7 +109,7 @@ describe('sequential && chains of pure host builtins', () => {
     'kovo-board note x && kovo-run "`id`"',
     'kovo-board note x || kovo-run --prove a',
     'kovo-board note x; ls',
-    'kovo-board note x && kovo-run --prove a | rg ok',
+    'kovo-board note x && kovo-run --prove a | rg ok | wc -l',
     'kovo-board note x &&',
   ]
   for (const command of refused) {
@@ -183,6 +184,27 @@ describe('chain execution and scheduling', () => {
       'concurrent',
     )
   })
+
+  it('each chain step runs through its own filter; a piped chain is ordered; pipefail stops the chain', async () => {
+    const piped: string[] = []
+    const { h, calls } = handlers({ 'kovo-run': 4 })
+    h.pipeBuiltin = async (output, argv) => {
+      piped.push(`${argv.join(' ')} <- ${output.trim()}`)
+      return { exitCode: 0, text: `[${argv[0]}] ${output}` }
+    }
+    const command =
+      'kovo-board list | tail -n 1; kovo-run /kovo-scratch/a.js | head -n 2; kovo-board list'
+    assert.equal(codingSwarmCallScheduling(bashCall(command)), 'ordered')
+    const r = await dispatchCodingSwarmToolCall(bashCall(command), h)
+    assert.deepEqual(calls, ['kovo-board list', 'kovo-run /kovo-scratch/a.js'])
+    assert.deepEqual(piped, ['tail -n 1 <- kovo-board ok', 'head -n 2 <- kovo-run ok'])
+    assert.equal(r.exitCode, 4)
+    assert.equal(
+      r.text,
+      '[tail] kovo-board ok\n[head] kovo-run ok\n' +
+        '[pipefail] kovo-run exited 4; its full output is in last-run.out',
+    )
+  })
 })
 
 describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
@@ -197,7 +219,7 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
   it('names exactly the verbs the board command accepts, note included', () => {
     const verbs = [...KOVO_BOARD_USAGE.matchAll(/kovo-board (\w+)/g)].map(m => m[1])
     assert.deepEqual(verbs, ['note', 'fact', 'lead'])
-    const board = new SwarmBoard(() => undefined)
+    const { board } = factBoundBoard()
     for (const argv of [
       ['note', 'a'],
       ['fact', 'b'],

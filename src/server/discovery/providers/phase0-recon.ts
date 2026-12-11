@@ -8,6 +8,9 @@
  *      is not a self-served 2xx) -> dead-host and vendor-neutral edge-wall facts for the quarantine.
  *   3. Surface tail (`finalizePhase0DiscoverySurface`): operation ledger + declared RouteGuardIR folded into `endpoints`
  *      BEFORE `phase0CompletedAt` is set. An aborted run never marks Phase 0 complete, so a resume re-runs it.
+ *   4. Active-discovery hand-off (`Phase0ReconResult.activeDiscovery`): live origins, static row count and pre-pass
+ *      requests used. Phase-0 stays passive (one root probe per live origin); the runtime declared-spec projection
+ *      (`runRuntimeDeclaredSpecDiscovery`) consumes the hand-off only after Phase-0 completes.
  *
  * Navigation, ID resolution, parameter discovery and payload synthesis belong to the agent (`kovo.get`, `kovo.browser`,
  * `/repos` `rg` / `ast-grep`), never to a pre-LLM crawler.
@@ -90,6 +93,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
   const skippedDeadHosts: Phase0DeadHostRecord[] = []
   const edgeProtectedOrigins: EdgeProtectedOriginRecord[] = []
   const stops: Array<{ origin: string; reason: Phase0ProbeStopReason }> = []
+  const liveOrigins: string[] = []
   if (params.tier > 0) {
     const timeoutMs = resolvePhase0RequestTimeoutMs(params.requestTimeoutMs)
     let hostsDone = 0
@@ -97,6 +101,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
       const outcome = await probeOriginLiveness(params, origin, ledger, timeoutMs)
       hostsDone += 1
       if (outcome.kind === 'stopped') stops.push({ origin, reason: outcome.reason })
+      else if (outcome.liveness.kind === 'live') liveOrigins.push(origin)
       else if (outcome.liveness.kind === 'dead') {
         skippedDeadHosts.push({ origin, reason: outcome.liveness.reason, requestsUsed: outcome.requestsUsed })
       }
@@ -115,13 +120,18 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     ...counts(), frameworksDetected: declared.sdlRoutes > 0 ? ['graphql'] : [], declaredSurface: declared,
     skippedDeadHosts, edgeProtectedOrigins, stops,
   })
-  if (signal.aborted) return { skippedDeadHosts, edgeProtectedOrigins }
-  finalizePhase0DiscoverySurface({
+  const handoff = (repoSpecRows: number) => ({
+    liveOrigins: origins.filter(o => liveOrigins.includes(o)),
+    staticRows: declared.endpoints + declared.sdlRoutes + repoSpecRows,
+    prepassRequestsUsed: ledger.requestsUsed,
+  })
+  if (signal.aborted) return { skippedDeadHosts, edgeProtectedOrigins, activeDiscovery: handoff(0) }
+  const surface = finalizePhase0DiscoverySurface({
     storage, scopeRevision: params.scopeRevision,
     mountedRepos: phase0MountedRepos(params.reposDir, staticSnapshot), runId, origins, grant: params.grant, signal,
     ...(params.reposDir ? { repoRoot: params.reposDir } : {}),
     ...(staticSnapshot ? { sourceFiles: staticSnapshot.sourceByPath } : {}),
   })
   if (!signal.aborted) storage.updateRunPhase0Completed(runId, Date.now())
-  return { skippedDeadHosts, edgeProtectedOrigins }
+  return { skippedDeadHosts, edgeProtectedOrigins, activeDiscovery: handoff(surface.spi.endpoints) }
 }

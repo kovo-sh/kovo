@@ -6,7 +6,6 @@
  * Pure behavioral/runtime suite (zero `readFileSync(src/**)` + regex assertions).
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -24,15 +23,11 @@ import {
   REGISTERED_V8_FAMILIES,
   canonicalCweForOracle,
   createOracleSpecRegistry,
-  getRegisteredClaimEvaluatorSpecs,
   isSignedUrlMintLabel,
   labelToOracle,
-  listRegisteredClaimEvaluatorKinds,
   registerOracle,
-  registerOracleClaimEvaluator,
   resolveDescriptorImpactClass,
   validateOracleSpec,
-  type OracleClaimKind,
   type OracleSpec,
 } from '../src/server/oracle-spec.ts'
 import { buildProofReceipt, receiptRuleFor, verifyReceipt } from '../src/server/proof-receipt.ts'
@@ -43,7 +38,6 @@ import {
   evaluateTerminalOracle,
 } from '../src/server/terminal-oracle-registry.ts'
 import { TERMINAL_CLASS_CONTRACT, resolveTerminalContract } from '../src/server/v8-oracle-hydrate.ts'
-import { TranscriptStore, evaluateClaims } from '../src/server/verify-claims.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(REPO_ROOT, 'tests', 'parity', 'corpus')
@@ -57,7 +51,6 @@ interface CorpusFile {
   paths: {
     replay?: boolean
     floorReceipt?: boolean
-    evaluateClaims?: boolean
     composite?: boolean
     proofReceipt?: boolean
   }
@@ -278,7 +271,7 @@ test('R3-13 admission gate: registerOracle() rejects incomplete, duplicate, unbo
 // 2. Cross-module table agreement (0 drift across all 5 kernel modules)
 // ============================================================================
 
-test('R3-13 agreement gate: terminal-oracle-registry, proof-receipt, v8-oracle-hydrate, oracle-invariants, and verify-claims agree with OracleSpec (0 drift)', () => {
+test('R3-13 agreement gate: terminal-oracle-registry, proof-receipt, v8-oracle-hydrate, and oracle-invariants agree with OracleSpec (0 drift)', () => {
   // 2a. Rule & V8 family arrays match identically across registry and runtime dispatch.
   assert.deepEqual([...SINGLE_HOP_ORACLE_RULES], [...REGISTERED_SINGLE_HOP_RULES])
   assert.deepEqual([...REGISTERED_V8_ORACLE_FAMILIES], [...REGISTERED_V8_FAMILIES])
@@ -337,27 +330,6 @@ test('R3-13 agreement gate: terminal-oracle-registry, proof-receipt, v8-oracle-h
   assert.equal(resolveTerminalContract('timing'), 'injection_or_redirect')
   assert.equal(resolveTerminalContract('signed_url_mint'), 'access_control')
   assert.deepEqual(drifts, [], `Cross-module oracle table drift detected:\n  - ${drifts.join('\n  - ')}`)
-
-  // 2c. Every claimKind declared in ANY registered OracleSpec has exactly one registered evaluator
-  //     whose bound spec list includes every declaring spec, and the evaluator registry is sealed.
-  const declaredClaimKinds = new Set<OracleClaimKind>()
-  for (const spec of DEFAULT_ORACLE_SPEC_REGISTRY.list()) {
-    for (const ck of spec.claimKinds) declaredClaimKinds.add(ck)
-  }
-  const registeredKinds = listRegisteredClaimEvaluatorKinds()
-  assert.equal(new Set(registeredKinds).size, registeredKinds.length, 'claim evaluator kinds must be unique')
-  for (const kind of declaredClaimKinds) {
-    assert.ok(registeredKinds.includes(kind), `verify-claims.ts missing registered OracleSpec claim evaluator for "${kind}"`)
-    const declaringIds = DEFAULT_ORACLE_SPEC_REGISTRY.list().filter(s => s.claimKinds.includes(kind)).map(s => s.id)
-    const boundIds = getRegisteredClaimEvaluatorSpecs(kind)
-    assert.deepEqual([...boundIds].sort(), [...declaringIds].sort(), `claim evaluator "${kind}" must bind every declaring OracleSpec`)
-    assert.deepEqual([...defaultTerminalOracleRegistry.claimEvaluatorSpecsFor(kind)], [...boundIds])
-  }
-  // Post-seal overwrite / registration must fail closed (Blocking 2).
-  assert.throws(
-    () => registerOracleClaimEvaluator('oob', 'oob', () => ({ passed: true })),
-    /sealed/i,
-  )
 })
 
 // ============================================================================
@@ -533,130 +505,6 @@ test('R3-13 corpus & lateral same-CWE permutation: every single-hop rule has cor
 
   assert.ok(totalPermutations >= 100, `expected >= 100 lateral same-CWE permutations across FP corpus, ran ${totalPermutations}`)
   assert.deepEqual(falseConfirms, [], `Lateral same-CWE relabeling caused false confirms:\n  - ${falseConfirms.join('\n  - ')}`)
-})
-
-// ============================================================================
-// 5. verify-claims.ts migrated OracleSpec claim evaluators (timing, oob, structural_diff, race)
-// ============================================================================
-
-test('R3-13 verify-claims.ts migrated OracleSpec dispatch evaluates timing, oob, structural_diff, and race accurately', () => {
-  const sha = (s: string) => createHash('sha256').update(s).digest('hex')
-  const store = new TranscriptStore()
-
-  // Interleaved timing pairs: control ~20ms, variant ~450ms (5 pairs).
-  const ctlIds: string[] = []
-  const varIds: string[] = []
-  for (let i = 0; i < 5; i += 1) {
-    const cRec = store.record({
-      op: 'http',
-      startedAt: 1000 + i * 1000,
-      durationMs: 20 + i,
-      request: { origin: 'http://127.0.0.1:41999', method: 'GET', pathAndQuery: '/api/items?id=1', headers: {}, bodyBytes: 0, bodySha256: sha(''), nonce: `n-c-${i}` },
-      response: { status: 200, headers: { 'content-type': 'application/json' }, bodyBytes: 12, bodySha256: sha('{"rows":[1]}'), mediaType: 'application/json' },
-      body: '{"rows":[1]}',
-    })
-    const vRec = store.record({
-      op: 'http',
-      startedAt: 1500 + i * 1000,
-      durationMs: 450 + i * 10,
-      request: { origin: 'http://127.0.0.1:41999', method: 'GET', pathAndQuery: '/api/items?id=2', headers: {}, bodyBytes: 0, bodySha256: sha(''), nonce: `n-v-${i}` },
-      response: { status: 200, headers: { 'content-type': 'application/json' }, bodyBytes: 12, bodySha256: sha('{"rows":[1]}'), mediaType: 'application/json' },
-      body: '{"rows":[1]}',
-    })
-    ctlIds.push(cRec.exchangeId)
-    varIds.push(vRec.exchangeId)
-  }
-
-  const timingOk = evaluateClaims(store, [{ kind: 'timing', controlIds: ctlIds, variantIds: varIds }], {})
-  assert.equal(timingOk.passed, true, timingOk.failures.join('; '))
-
-  // Non-interleaved / insufficient timing pairs must fail closed.
-  const timingFail = evaluateClaims(store, [{ kind: 'timing', controlIds: ctlIds.slice(0, 2), variantIds: varIds.slice(0, 2) }], {})
-  assert.equal(timingFail.passed, false)
-
-  // OOB hit vs miss.
-  const oobMint = store.record({
-    op: 'oob',
-    startedAt: 9000,
-    durationMs: 5,
-    artifact: { kind: 'oob-mint', token: 'tok_r313_canary_01', hit: false },
-  })
-  assert.equal(evaluateClaims(store, [{ kind: 'oob', exchangeId: oobMint.exchangeId }], {}).passed, false)
-  store.record({
-    op: 'oob',
-    startedAt: 9500,
-    durationMs: 5,
-    artifact: { kind: 'oob-mint', token: 'tok_r313_canary_01', hit: true },
-  })
-  assert.equal(evaluateClaims(store, [{ kind: 'oob', exchangeId: oobMint.exchangeId }], {}).passed, true)
-
-  // Race: idempotent identical outcomes AND bare divergent-body bursts without conservation evidence
-  // MUST fail closed under 'other'/empty labels; only host-verified conserved_balance passes.
-  const r1 = store.record({
-    op: 'http2',
-    startedAt: 10000,
-    durationMs: 15,
-    request: { origin: 'http://127.0.0.1:41999', method: 'POST', pathAndQuery: '/api/redeem', headers: {}, bodyBytes: 2, bodySha256: sha('{}'), nonce: 'r1' },
-    response: { status: 200, headers: {}, bodyBytes: 11, bodySha256: sha('{"ok":true}'), mediaType: 'application/json' },
-    body: '{"ok":true}',
-  })
-  const r2 = store.record({
-    op: 'http2',
-    startedAt: 10001,
-    durationMs: 16,
-    request: { origin: 'http://127.0.0.1:41999', method: 'POST', pathAndQuery: '/api/redeem', headers: {}, bodyBytes: 2, bodySha256: sha('{}'), nonce: 'r2' },
-    response: { status: 200, headers: {}, bodyBytes: 11, bodySha256: sha('{"ok":true}'), mediaType: 'application/json' },
-    body: '{"ok":true}',
-  })
-  const r3 = store.record({
-    op: 'http2',
-    startedAt: 10002,
-    durationMs: 16,
-    request: { origin: 'http://127.0.0.1:41999', method: 'POST', pathAndQuery: '/api/redeem', headers: {}, bodyBytes: 2, bodySha256: sha('{}'), nonce: 'r3' },
-    response: { status: 200, headers: {}, bodyBytes: 18, bodySha256: sha('{"redeemed":2}'), mediaType: 'application/json' },
-    body: '{"redeemed":2}',
-  })
-  assert.equal(evaluateClaims(store, [{ kind: 'race', exchangeIds: [r1.exchangeId, r2.exchangeId], mode: 'h2-single-packet' }], {}).passed, false)
-  assert.equal(evaluateClaims(store, [{ kind: 'race', exchangeIds: [r1.exchangeId, r3.exchangeId], mode: 'h2-single-packet' }], {}).passed, false)
-
-  // Conserved-balance h2-single-packet race: under-debit passes; conserved balance fails closed.
-  const raceOrigin = 'http://127.0.0.1:41999'
-  const mkWal = (bal: number, startedAt: number, role: 'setup' | 'control') => store.record({
-    op: 'http', startedAt, durationMs: 5,
-    request: { origin: raceOrigin, method: 'GET', pathAndQuery: '/api/wallet', headers: {}, bodyBytes: 0, bodySha256: sha(''), nonce: `w-${startedAt}`, sessionRole: role, personaHandle: 'member_a' },
-    response: { status: 200, headers: { 'content-type': 'application/json' }, bodyBytes: 16, bodySha256: sha(`{"balance":${bal}}`), mediaType: 'application/json' },
-    body: `{"balance":${bal}}`,
-  })
-  const mkRedeem = (op: 'race' | 'http', startedAt: number, durationMs: number, body: string, batchId?: string) => store.record({
-    op, ...(op === 'race' ? { raceTransport: 'h2-single-packet' as const } : {}), startedAt, durationMs,
-    request: {
-      origin: raceOrigin, method: 'POST', pathAndQuery: '/api/redeem', headers: {}, bodyBytes: 13,
-      bodySha256: sha('{"amount":10}'), nonce: `rd-${startedAt}`, sessionRole: op === 'race' ? 'probe' : 'control',
-      personaHandle: 'member_a', ...(batchId ? { raceBatchId: batchId } : {}),
-    },
-    rawRequestBody: '{"amount":10}',
-    response: { status: 200, headers: { 'content-type': 'application/json' }, bodyBytes: body.length, bodySha256: sha(body), mediaType: 'application/json' },
-    body,
-  })
-  const cPre = mkWal(100, 11000, 'setup')
-  const cb1 = mkRedeem('race', 11050, 40, '{"tx":"t1"}', 'batch-r313-tp')
-  const cb2 = mkRedeem('race', 11052, 40, '{"tx":"t2"}', 'batch-r313-tp')
-  const cPost = mkWal(90, 11120, 'control')
-  const cSer = mkRedeem('http', 11150, 15, '{"tx":"t3"}')
-  const cSerPost = mkWal(80, 11200, 'control')
-  assert.equal(evaluateClaims(store, [{
-    kind: 'race', exchangeIds: [cb1.exchangeId, cb2.exchangeId], burstExchangeIds: [cb1.exchangeId, cb2.exchangeId],
-    baselineExchangeId: cPre.exchangeId, postExchangeId: cPost.exchangeId,
-    serialExchangeIds: [cSer.exchangeId], serialPostExchangeId: cSerPost.exchangeId,
-    balanceField: 'balance', mode: 'h2-single-packet',
-  }], {}).passed, true)
-  const cPostSafe = mkWal(80, 11220, 'control')
-  assert.equal(evaluateClaims(store, [{
-    kind: 'race', exchangeIds: [cb1.exchangeId, cb2.exchangeId], burstExchangeIds: [cb1.exchangeId, cb2.exchangeId],
-    baselineExchangeId: cPre.exchangeId, postExchangeId: cPostSafe.exchangeId,
-    serialExchangeIds: [cSer.exchangeId], serialPostExchangeId: cSerPost.exchangeId,
-    balanceField: 'balance', mode: 'h2-single-packet',
-  }], {}).passed, false)
 })
 
 // ============================================================================

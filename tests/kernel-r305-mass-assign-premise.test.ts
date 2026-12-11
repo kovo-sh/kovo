@@ -49,6 +49,9 @@ const REQUIRED_SLUGS = [
   'opus-foreign-ref-coercion',
   'opus-unlock-decoy',
   'opus-benign-read-path',
+  // BH69: uncited mutation inside the custody window (after readback / capability bracket) vetoes.
+  'intervening-mutation',
+  'window-straddle',
 ]
 
 describe('r3-05 mass-assign premise corpus pins (@kernel)', () => {

@@ -6,31 +6,29 @@ import { canonicalPathAndQuery, routePatternForPath } from './policy-origins.ts'
 import type { ScopePolicy, ScopeRequest } from './policy-origins.ts'
 import { headerValue } from './policy-text-scan.ts'
 import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-override.ts'
+import { hasDestructiveActionToken } from '../../../domain/approval.ts'
 
 /** Host-injected tracing/tagging headers that must NEVER serve as standalone isolation proof. */
 export const HOST_INJECTED_TENANT_HEADERS = new Set(['x-kovo-tenant-tag', 'x-kovo-run-id'])
 
 const STATIC_ASSET_PATH_RE = /\.(?:css|js|mjs|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf)$/i
-const PRIVILEGED_SIDE_EFFECT_TOKENS = new Set([
-  'logout',
-  'signout',
-  'logoff',
-  'delete',
-  'remove',
-  'revoke',
-  'reset',
-  'impersonate',
-  'impersonation',
-])
 export type ReadOnlyPrivilegedReason = 'privileged_mutation' | 'privileged_side_effect_get'
 
-/** True when a path/query names a session- or state-destroying action (`/logout`, `?action=delete`, `revokeToken`). */
+/** Session-end tokens kept from the base guard (`logout`, `signOut`, `log-out`, `doLogout`); `-all` suffix tokenizes away. */
+const SESSION_END_TOKENS = new Set(['logout', 'signout', 'logoff', 'signoff'])
+const isSessionEndToken = (t: string, next: string | undefined) =>
+  SESSION_END_TOKENS.has(t) || ((t === 'log' || t === 'sign') && (next === 'out' || next === 'off'))
+
+/**
+ * True when a path/query names a session- or state-destroying action (`/logout`, `?action=delete`, `revokeToken`,
+ * `/api/keys/regenerate`, glued `deleteuser`): destructive verbs are judged ONLY by the shared domain predicate.
+ */
 function hasPrivilegedSideEffectToken(pathAndQuery: string): boolean {
   let decoded = pathAndQuery
   try {
     decoded = decodeURIComponent(pathAndQuery)
   } catch {
-    /* keep raw */
+    /* malformed percent-encoding: judge the raw spelling */
   }
   if (STATIC_ASSET_PATH_RE.test(decoded.split(/[?#]/, 1)[0]!)) return false
   const tokens = decoded
@@ -38,10 +36,8 @@ function hasPrivilegedSideEffectToken(pathAndQuery: string): boolean {
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
-  return tokens.some(
-    (t, i) =>
-      PRIVILEGED_SIDE_EFFECT_TOKENS.has(t) ||
-      ((t === 'log' || t === 'sign') && tokens[i + 1] === 'out'),
+  return (
+    tokens.some((t, i) => isSessionEndToken(t, tokens[i + 1])) || hasDestructiveActionToken(decoded)
   )
 }
 

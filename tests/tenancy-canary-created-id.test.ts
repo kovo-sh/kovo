@@ -152,6 +152,7 @@ function bind(
     probe,
     graph.exchangesById.get(oracleFactId(probe))!,
     CANARY,
+    graph.exchanges,
   )
 }
 

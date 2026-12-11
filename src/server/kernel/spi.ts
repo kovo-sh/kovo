@@ -164,7 +164,6 @@ export type PureKernelFn = (...args: never[]) => unknown
 export interface KernelVerdictCore {
   readonly verifyReceipt: PureKernelFn
   readonly verifyCompositeReceipt: PureKernelFn
-  readonly evaluateClaims: PureKernelFn
   readonly evaluateTerminalOracle: PureKernelFn
   readonly classifyTerminalEffect: PureKernelFn
   readonly hasAuthorityInTenant: PureKernelFn

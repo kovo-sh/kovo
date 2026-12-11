@@ -28,7 +28,12 @@
     "floorReceipt": false,
     "evaluateClaims": true,
     "composite": false,
-    "floorInjectionRecipe": false
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_error",
+    "claimedDelta": "Quote-terminated search value changes the SQL query result."
   },
   "expected": {
     "confirmed": false

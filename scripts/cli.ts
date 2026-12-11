@@ -10,6 +10,7 @@ import { formatUnverifiedLeadsJson, selectStoredLeads, selectUnverifiedLeads } f
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import { autoCertifyAdvisoriesForRun, runAdvisoryCli } from '../src/server/app/cli/advisory-cli.ts'
 import { loadKnownAdvisoriesFile, type KnownAdvisoryRecord } from '../src/server/app/export/advisory-export.ts'
+import { loadExportRedactionPolicy } from '../src/server/app/export/export-redaction-policy.ts'
 import { armRunSeedSurface, disarmRunSeedSurface, parseSeedSurfaceLeads, type SeedSurfaceLead } from '../src/server/engine/seed-surface.ts'
 import { Execution, productionTurnTimeouts } from '../src/server/execution.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
@@ -419,7 +420,9 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
     const storedLeads = selectStoredLeads(storage.listVerificationLeadsForRun(runId))
     // Leads live in their own file, never in the SARIF failing results or the confirmed counts.
     const leadsPath = join(opts.outputDir, 'leads.json')
-    writeFileSync(leadsPath, formatUnverifiedLeadsJson(runId, unverifiedLeads, storedLeads), { mode: 0o600 })
+    // Same fail-closed export policy (KOVO_ZDR_MODE + persona / model-key keyring) as the Markdown report and SARIF.
+    const leadsPolicy = loadExportRedactionPolicy(storage, finalRun, { zdr: undefined, extraSecrets: [], context: 'leads.json export' })
+    writeFileSync(leadsPath, formatUnverifiedLeadsJson(runId, unverifiedLeads, storedLeads, leadsPolicy), { mode: 0o600 })
     const summary = {
       runId,
       status: finalRun.status,

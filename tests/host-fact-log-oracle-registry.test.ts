@@ -37,7 +37,7 @@ import {
   TerminalOracleRegistry,
   defaultTerminalOracleRegistry,
 } from '../src/server/terminal-oracle-registry.ts'
-import { TranscriptStore, evaluateClaims } from '../src/server/verify-claims.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 
 const ORIGIN = 'https://app.example.invalid'
@@ -534,45 +534,6 @@ test('property-based: mutating untrusted worker claim scalars (requiredRole, res
     { exchangeId: 'post', seq: 3, method: 'GET', pathAndQuery: '/api/v1/notes/7', origin: ORIGIN, status: 200, personaHandle: 'alice', actorRoleLabel: 'member (acme)', body: '{"id":"7","title":"after"}' },
   ]
 
-  // Also test TranscriptStore + evaluateClaims with HostFactLog custody attached.
-  const makeStoreFor = (exchanges: readonly ScriptProofExchange[]) => {
-    const store = new TranscriptStore()
-    const idMap = new Map<string, string>()
-    const rawReqBodies = new Map<string, string>()
-    for (const ex of exchanges) {
-      const rec = store.record({
-        op: 'http',
-        startedAt: ex.startedAt ?? ex.seq ?? 1,
-        durationMs: ex.durationMs ?? 10,
-        request: {
-          origin: ex.origin,
-          method: ex.method,
-          pathAndQuery: ex.pathAndQuery,
-          headers: ex.requestHeaders ?? {},
-          bodyBytes: Buffer.byteLength(ex.requestBody ?? ''),
-          bodySha256: sha256(ex.requestBody ?? ''),
-          personaHandle: ex.personaHandle ?? null,
-          actorRoleLabel: ex.actorRoleLabel ?? null,
-          nonce: 'n-prop',
-        },
-        response: {
-          status: ex.status ?? 200,
-          headers: ex.responseHeaders ?? {},
-          bodyBytes: Buffer.byteLength(ex.body ?? ''),
-          bodySha256: sha256(ex.body ?? ''),
-          mediaType: 'application/json',
-        },
-        body: ex.body,
-        rawRequestBody: ex.requestBody ?? undefined,
-      })
-      idMap.set(ex.exchangeId, rec.exchangeId)
-      if (ex.requestBody) rawReqBodies.set(rec.exchangeId, ex.requestBody)
-    }
-    const factLog = HostFactLog.fromTranscriptStore(store, { rawRequestBodies: rawReqBodies })
-    return { store, idMap, factLog }
-  }
-  const hardenedMassCtx = makeStoreFor(hardenedMassExchanges)
-
   for (let trial = 0; trial < 40; trial += 1) {
     const reqRole = pick(roles)
     const resTenant = pick(tenants)
@@ -612,25 +573,6 @@ test('property-based: mutating untrusted worker claim scalars (requiredRole, res
       armOverrides: massBuilt.armOverrides,
     })
     assert.equal(massEval.confirmed, false, `trial ${trial}: hardened mass_assignment flipped!`)
-
-    // 1b. evaluateClaims with HostFactLog must ALSO never flip on mutated worker claim scalars
-    const claimsEval = evaluateClaims(
-      hardenedMassCtx.store,
-      [{
-        kind: 'impact',
-        impactClass: 'mass_assignment',
-        beforeExchangeId: hardenedMassCtx.idMap.get('pre')!,
-        probeExchangeId: hardenedMassCtx.idMap.get('prb')!,
-        afterExchangeId: hardenedMassCtx.idMap.get('post')!,
-        ...(reqRole ? { requiredRole: reqRole } : {}),
-        ...(resTenant ? { resourceTenant: resTenant } : {}),
-        ...(body !== undefined ? { requestBody: body } : {}),
-        ...(amb ? { ambient: { kind: amb.kind, ...(amb.sameSite ? { sameSite: amb.sameSite } : {}) } } : {}),
-        ...(events ? { oracleEvents: [...events] } : {}),
-      }],
-      { factLog: hardenedMassCtx.factLog, claimedImpact: 'mass_assignment' },
-    )
-    assert.equal(claimsEval.passed, false, `trial ${trial}: evaluateClaims mass_assignment flipped!`)
 
     // 2. Hardened bearer CSRF must NEVER flip to confirmed
     const csrfBuilt = buildAgentScriptReceipt({

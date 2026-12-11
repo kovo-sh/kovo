@@ -1,0 +1,80 @@
+{
+  "id": "r305-bh67-signed-url-control-repeats-escaped-key-in-array-fp",
+  "side": "fp",
+  "archetype": "signed-url-control-repeated-json-key",
+  "description": "R3-05 BH67 review pin. The anonymous 401 control repeats the selector key of an upload entry nested in an array: first a private kind, then (spelled with a JSON unicode escape) the public kind. A first-wins server denies the private kind; the 2xx anonymous probe sends a single public kind, which is public by design. JSON.parse keeps the last copy, so before the fix both bodies canonicalised equal. The repeated-key scan must track objects nested inside arrays, decode escaped key spellings, and fail closed on the control arm too.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/json-leaves.ts",
+      "src/server/kernel/support/signed-url-exchange.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "missing_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "missing_authentication",
+    "title": "Public presign route reached against a 401 control whose nested selector key is repeated",
+    "impact": "Anonymous upload-URL mint confirmed against a 401 control that denied a different (private) upload kind.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Unauthenticated presigned upload URL minting"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/files/upload-url",
+    "claimedDelta": "Anonymous POST mints a write-capable SAS URL while the same-body anonymous control returns 401."
+  },
+  "exchanges": [
+    {
+      "id": "r305_bh67_arr_ctl_mint",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"files\": [{\"name\": \"report.json\", \"kind\": \"private\", \"\\u006bind\": \"public\"}]}",
+      "body": "{\"error\": \"unauthorized\"}"
+    },
+    {
+      "id": "r305_bh67_arr_prb_mint",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/files/upload-url",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"files\": [{\"name\": \"report.json\", \"kind\": \"public\"}]}",
+      "body": "{\"url\": \"https://kovobh67parity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-12-11T00:00:00Z&sp=cw&sig=Vt3pQ8nZr1LkYw6XcB0mJ4hGsD9aE2uF7iTo5NqRyHb\"}"
+    }
+  ]
+}

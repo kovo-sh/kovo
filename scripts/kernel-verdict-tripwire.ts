@@ -84,7 +84,7 @@ const VERDICT_TYPE_NAME_RE = /Verdict$/
  * — so files without any of them are skipped before parsing.
  */
 const TRIPWIRE_PREFILTER_RE =
-  /\bconfirmed\b|Verdict|assess[A-Z]|verify[A-Za-z0-9_]*Receipt|evaluate[A-Za-z0-9_]*Oracle|evaluateClaims|handleProve[A-Z]/
+  /\bconfirmed\b|Verdict|assess[A-Z]|verify[A-Za-z0-9_]*Receipt|evaluate[A-Za-z0-9_]*Oracle|handleProve[A-Z]/
 const TRIPWIRE_SOURCE_RE = /\.(?:ts|tsx|mts|cts)$/
 const TRIPWIRE_SKIP_RE = /(?:\.test|\.spec)\.[^./\\]+$|\.d\.ts$/
 

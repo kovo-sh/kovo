@@ -208,8 +208,8 @@ test('Contract 2: Execution.buildGrant() and Execution/createBroker wire guardra
   const setReauthCall = findFirstAstNode(wireFn.body, (node): node is ts.CallExpression => isMemberCall(node, 'setReauth'))
   assert.ok(setReauthCall, 'composition root must wire broker.setReauth()')
   assert.ok(
-    findFirstAstNode(setReauthCall, (node): node is ts.CallExpression => isMemberCall(node, 'requestReauth')),
-    'broker.setReauth() must delegate to personaAuth.requestReauth()',
+    findFirstAstNode(setReauthCall, (node): node is ts.CallExpression => isMemberCall(node, 'requestReauthOutcome')),
+    'broker.setReauth() must delegate to the typed personaAuth.requestReauthOutcome()',
   )
 
   // Behavioral check: instantiate Execution without custom broker and verify buildGrant + setReauth live wiring.
@@ -278,24 +278,24 @@ test('Contract 2: Execution.buildGrant() and Execution/createBroker wire guardra
   storage.updateRun(runId, { maxRpsPerOrigin: 3 })
   assert.equal(built.grant.getMaxRpsPerOrigin?.(), 3)
 
-  // Verify broker received a live reauth handler wired to execution.personaAuth.requestReauth.
+  // Verify broker received a live reauth handler wired to the typed execution.personaAuth.requestReauthOutcome.
   const reauthHandler = (execution.broker as unknown as {
-    reauthHandler?: (personaHandle: string) => Promise<boolean>
+    reauthHandler?: (personaHandle: string) => Promise<unknown>
   }).reauthHandler
   assert.equal(typeof reauthHandler, 'function', 'execution.broker must have reauthHandler wired via setReauth')
 
   const calls: string[] = []
-  const origRequestReauth = execution.personaAuth.requestReauth.bind(execution.personaAuth)
-  execution.personaAuth.requestReauth = async (handle: string) => {
+  const origRequestReauthOutcome = execution.personaAuth.requestReauthOutcome.bind(execution.personaAuth)
+  execution.personaAuth.requestReauthOutcome = async (handle: string) => {
     calls.push(handle)
-    return false
+    return { kind: 'skipped', reason: 'no_handler' }
   }
   t.after(() => {
-    execution.personaAuth.requestReauth = origRequestReauth
+    execution.personaAuth.requestReauthOutcome = origRequestReauthOutcome
   })
   const reauthed = await reauthHandler!('user_a')
-  assert.equal(reauthed, false)
-  assert.deepEqual(calls, ['user_a'], 'broker reauthHandler must delegate to personaAuth.requestReauth')
+  assert.deepEqual(reauthed, { kind: 'skipped', reason: 'no_handler' }, 'the typed no_handler outcome is never erased')
+  assert.deepEqual(calls, ['user_a'], 'broker reauthHandler must delegate to personaAuth.requestReauthOutcome')
 })
 
 // ============================================================================

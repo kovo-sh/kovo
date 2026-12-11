@@ -73,7 +73,7 @@ import {
   tenantBlobFile,
 } from '../src/server/storage/store-session.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { createAppRuntime } from '../src/server/app-runtime.ts'
+import { AppRuntime } from '../src/server/app-runtime.ts'
 import { FindingCodec, PROMOTED_FINDING_COLUMNS, type RawFindingRow } from '../src/server/core/dedup/finding-codec.ts'
 import { DEFAULT_OPERATIONS_RETENTION_MS, StorageMaintenanceController } from '../src/server/storage/storage-maintenance.ts'
 
@@ -1278,7 +1278,7 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
   // ============================================================================
   test('S3: AppRuntime owns StorageMaintenanceController lifecycle and runs PASSIVE vs idle-only TRUNCATE + incremental_vacuum', async t => {
     const dir = makeTempDir(t, 'kovo-s3-wal-')
-    const runtime = createAppRuntime({
+    const runtime = new AppRuntime({
       dataDir: dir,
       maintenance: {
         walCheckpointIntervalMs: 60_000,

@@ -48,6 +48,7 @@ import {
   oracleFactId,
   requestContainsLiteral,
   safeSerialize,
+  sameConcreteObject,
   sameConcreteTarget,
   serverDefaultedEnums,
   stableJson,
@@ -55,6 +56,7 @@ import {
 import { evaluateBoundaryWitness } from './boundary-witness.ts'
 import { priorRunGrantVeto, windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
 import { createdObjectBinding, createdParentSubresourceId } from './tenancy-created-id.ts'
+import { sanitizedSubsetVeto } from './tenancy-sanitized-subset.ts'
 import {
   assessPeerIsolation,
   assessPeerTier,
@@ -815,7 +817,7 @@ function findDeniedControl(
   pf: FactExchange,
   victimT: string,
   attackerT: string,
-  victimCanary: string,
+  victim: { canary: string; ids: readonly string[] },
   mode: TenancyCanaryMode,
   isBaseline = false,
 ): string | null {
@@ -829,21 +831,21 @@ function findDeniedControl(
     const ct = normStr(c.actorTenant)
     if (!isAnonExchange(c) && !(isNamedTenant(ct) && ct !== victimT && ct !== attackerT)) continue
     const cf = graph.exchangesById.get(ck)
-    if (!cf || !sameConcreteTarget(cf, pf)) continue
+    if (!cf || !sameConcreteObject(cf, pf, victim.ids)) continue // BH58 body-addressed object
     if (!bindEvidence([operationRequirement(pf, cf)]).bound) continue // C-BIND-2 decoded operation
     if (cf.transport === 'graphql' && gqlPartialSurvivingData(cf.responseJson) !== null) continue
     const leaked =
       mode === 'read' &&
       (isBaseline
-        ? dataPayloadContainsCanary(c, cf, victimCanary)
-        : rawResponseContainsCanary(c, victimCanary))
+        ? dataPayloadContainsCanary(c, cf, victim.canary)
+        : rawResponseContainsCanary(c, victim.canary))
     if (isDeniedOrNotFoundFact(cf) && !leaked) return c.exchangeId
   }
   return null
 }
 
 export function evaluateTenancyCanary(input: TenancyCanaryInput): TenancyCanaryVerdict {
-  const v = canaryCore(input)
+  const v = sanitizedSubsetVeto(input, canaryCore(input))
   return priorRunGrantVeto(input, v, v.evidence.victimTenant, { interveningShareFree: false })
 }
 function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
@@ -1176,11 +1178,9 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     !unauth &&
     (!isBaseline || swap === 'ok') &&
     isSeedCollectionProbe(probe, probeFact, victimId, input.victimCanary, gqlPartial)
-  if (
-    !seedCollection &&
-    !targetsExactObject(probe, victimId, probeFact, true) &&
-    !deleteParentFk(input, graph, pending, anchor, victimId, victimTenant)
-  ) {
+  const parentFk = deleteParentFk(input, graph, pending, anchor, victimId, victimTenant)
+  const targetIds = parentFk ? [victimId, parentFk] : [victimId]
+  if (!seedCollection && !targetsExactObject(probe, victimId, probeFact, true) && !parentFk) {
     return fail(
       swap && swap !== 'ok' ? swap : 'probe_target_object_mismatch',
       'probe target mismatch',
@@ -1355,6 +1355,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     attackerTenant: peer ? '' : attackerTenant,
     victimCanary: input.victimCanary,
     victimId,
+    targetIds,
     anchor,
     probe,
     probeFact,
@@ -1456,7 +1457,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
         probeFact,
         victimTenant,
         attackerTenant,
-        input.victimCanary,
+        { canary: input.victimCanary, ids: targetIds },
         mode,
         isBaseline,
       )

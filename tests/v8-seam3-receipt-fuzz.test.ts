@@ -5,7 +5,7 @@
  *   - `src/server/composite-receipt.ts` (all 4 causal edge bindings, DAG topology, signatures, provenance, Mode-A/B, terminal impact)
  *   - `src/server/v8-oracle-families.ts` (all 6 V8_ORACLE_FAMILIES)
  *   - `src/server/proof-receipt.ts` (single-hop ProofReceipt + `singleReceiptToComposite` bridge)
- *   - `src/server/verify-claims.ts` (`TranscriptStore`, `evaluateClaims`, `causalFingerprints`)
+ *   - `src/server/verify-claims.ts` (`TranscriptStore`, `causalFingerprints`)
  *   - `src/server/verify-rpc.ts` & `src/server/verify-runner.ts` (`VerifyRpcServer`, `verifyScript` dual-replay agreement, secret scrubbing)
  *
  * All fixtures are 100% generic (zero benchmark names or literals) and execute in < 3 seconds.
@@ -37,10 +37,11 @@ import type {
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { defaultHostMintedOracle, verifyReceipt } from '../src/server/proof-receipt.ts'
+import { withHostCarrier } from './helpers/host-carrier.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import type { ProofReceipt } from '../src/server/proof-receipt.ts'
 import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
-import { TranscriptStore, evaluateClaims } from '../src/server/verify-claims.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -1036,7 +1037,7 @@ function buildSingleHopProofReceipts(): Array<{ name: string; proof: ProofReceip
       makeEntry('sh-race-base', makeStep({
         id: 'sh-race-base', arm: 'setup', method: 'GET', status: 200,
         route: '/api/credits', pathAndQuery: '/api/credits', json: { balance: 100 },
-      }), { timestampMs: 1000, seq: 1, actorPersona: 'member_alpha', evidenceRole: 'baseline_read' }),
+      }), { timestampMs: 1000, startedAt: 1000, endedAt: 1010, seq: 1, actorPersona: 'member_alpha', evidenceRole: 'baseline_read' }),
       makeEntry('sh-race-b1', makeStep({
         id: 'sh-race-b1', arm: 'probe', method: 'POST', status: 200,
         route: '/api/credits/redeem', pathAndQuery: '/api/credits/redeem',
@@ -1050,19 +1051,19 @@ function buildSingleHopProofReceipts(): Array<{ name: string; proof: ProofReceip
       makeEntry('sh-race-post', makeStep({
         id: 'sh-race-post', arm: 'control', method: 'GET', status: 200,
         route: '/api/credits', pathAndQuery: '/api/credits', json: { balance: 50 },
-      }), { timestampMs: 1300, seq: 4, actorPersona: 'member_alpha', evidenceRole: 'post_read' }),
+      }), { timestampMs: 1300, startedAt: 1300, endedAt: 1310, seq: 4, actorPersona: 'member_alpha', evidenceRole: 'post_read' }),
       makeEntry('sh-race-serial', makeStep({
         id: 'sh-race-serial', arm: 'control', method: 'POST', status: 409,
         route: '/api/credits/redeem', pathAndQuery: '/api/credits/redeem',
         requestJson: { amount: 50 }, json: { error: 'already_redeemed' },
-      }), { timestampMs: 1500, seq: 6, actorPersona: 'member_alpha', evidenceRole: 'serial_control_2' }),
+      }), { timestampMs: 1500, startedAt: 1500, endedAt: 1510, seq: 6, actorPersona: 'member_alpha', evidenceRole: 'serial_control_2' }),
       // R3: the serial rejection must follow an accepted serial mutation (appended to keep entries[3] = post_read).
       makeEntry('sh-race-serial-ok', makeStep({
         id: 'sh-race-serial-ok', arm: 'control', method: 'POST', status: 200,
         route: '/api/credits/redeem', pathAndQuery: '/api/credits/redeem',
         requestJson: { amount: 50 }, json: { ok: true, redeemed: 50 },
-      }), { timestampMs: 1400, seq: 5, actorPersona: 'member_alpha', evidenceRole: 'serial_control_1' }),
-    ],
+      }), { timestampMs: 1400, startedAt: 1400, endedAt: 1410, seq: 5, actorPersona: 'member_alpha', evidenceRole: 'serial_control_1' }),
+    ].map(withHostCarrier),
   })
 
   return [
@@ -1587,7 +1588,7 @@ function tamperAndModeBSuite(includeKnownGap: boolean): void {
     assert.equal(res.failedStage, 'transcript_integrity')
   }
 
-  // M13: TranscriptStore signature & digest tamper detection + forged composite_receipt claim
+  // M13: TranscriptStore signature & digest tamper detection
   {
     const store = new TranscriptStore()
     const r1 = store.record({
@@ -1604,20 +1605,6 @@ function tamperAndModeBSuite(includeKnownGap: boolean): void {
     })
     const digestBefore = store.digest()
     assert.equal(store.verifySignatures(), true)
-
-    // Forged composite_receipt claim referencing unconfirmed host record fails
-    const evalRejected = evaluateClaims(store, [{
-      kind: 'composite_receipt', verificationId: comp.verificationId,
-      chainId: 'chain-1', terminalVulnClass: 'business_logic', exchangeIds: [r1.exchangeId],
-    }])
-    assert.equal(evalRejected.passed, false)
-
-    // Forged composite_receipt claim with fabricated verificationId fails
-    const evalGhost = evaluateClaims(store, [{
-      kind: 'composite_receipt', verificationId: 'gc-forged-id',
-      chainId: 'chain-1', terminalVulnClass: 'business_logic', exchangeIds: [r1.exchangeId],
-    }])
-    assert.equal(evalGhost.passed, false)
 
     // Mutate composite verification record in-place (confirmed: false -> true)
     ;(comp as { confirmed: boolean }).confirmed = true

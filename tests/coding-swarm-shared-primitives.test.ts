@@ -34,6 +34,7 @@ import {
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const TARGET = 'http://app.test'
 const scratchDirs: string[] = []
@@ -345,7 +346,7 @@ describe('runMinimalCodingWorker (shared by the Root session and every sub-worke
   ) => ({
     rt: f.rt,
     llm,
-    board: new SwarmBoard(() => {}),
+    board: factBoundBoard().board,
     ledger: createSwarmRunLedger(),
     workerId: 'w1',
     area: 'repo:svc/api',
@@ -476,7 +477,7 @@ describe('runMinimalCodingWorker (shared by the Root session and every sub-worke
     assert.equal(f.counters.get('coding_swarm_minimal.checkpoint_reset'), 1)
     const cp = join(opts.scratchDir, 'checkpoint.md')
     assert.ok(existsSync(cp))
-    assert.ok(readFileSync(cp, 'utf8').includes('My board events:\n#1 note (w1) seen'))
+    assert.ok(readFileSync(cp, 'utf8').includes('My board events:\n#1 fact (w1) seen'))
     assert.deepEqual(
       llm.calls.map(c => `${c.id}#${c.turn}`),
       ['w1#0', 'w1#1', 'w1.r1#0'],

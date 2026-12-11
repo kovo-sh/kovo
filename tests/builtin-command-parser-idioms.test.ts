@@ -208,7 +208,89 @@ describe('`2>&1` and safe `;` / `|` around kovo-run', () => {
       `kovo-run ${probe} 2>&1 | jq . | head -5`,
       `kovo-run ${probe} 2>&1; rm -rf /`,
       `kovo-run ${probe} 2>&1 || true`,
-      `kovo-run ${probe} 2>&1 | head -n 40; kovo-board list`,
+    ]) {
+      const p = parse(command)
+      assert.equal(p.kind, 'error', `${command} => ${JSON.stringify(p)}`)
+      if (p.kind === 'error') assert.equal(p.exit, 2)
+    }
+  })
+})
+
+describe('per-step read-only filters in a pure-builtin `;` / `&&` chain', () => {
+  const probe = '/kovo-scratch/p.js'
+
+  it('`2>/dev/null | head` on a single builtin parses as one filtered call', () => {
+    assert.deepEqual(parse(`kovo-run ${probe} 2>/dev/null | head -n 30`), {
+      kind: 'builtin',
+      builtin: 'kovo-run',
+      argv: [probe],
+      stdin: undefined,
+      pipeTail: 'head -n 30',
+      pipeArgv: ['head', '-n', '30'],
+    })
+  })
+
+  it('each chain step carries its own validated filter; unfiltered steps carry none', () => {
+    const p = parse('kovo-run /kovo-scratch/a.js 2>&1 | head -n 20; kovo-board list | tail -n 10')
+    assert.equal(p.kind, 'builtin_chain', JSON.stringify(p))
+    if (p.kind !== 'builtin_chain') return
+    assert.deepEqual(p.steps, [
+      {
+        builtin: 'kovo-run',
+        argv: ['/kovo-scratch/a.js'],
+        stdin: undefined,
+        pipeTail: 'head -n 20',
+        pipeArgv: ['head', '-n', '20'],
+      },
+      {
+        builtin: 'kovo-board',
+        argv: ['list'],
+        stdin: undefined,
+        pipeTail: 'tail -n 10',
+        pipeArgv: ['tail', '-n', '10'],
+      },
+    ])
+    const mixed = parse(`kovo-board note x && kovo-run ${probe} 2>/dev/null | jq .confirmed`)
+    assert.equal(mixed.kind, 'builtin_chain', JSON.stringify(mixed))
+    if (mixed.kind !== 'builtin_chain') return
+    assert.deepEqual(mixed.steps[0], {
+      builtin: 'kovo-board',
+      argv: ['note', 'x'],
+      stdin: undefined,
+    })
+    assert.equal(mixed.steps[1].pipeTail, 'jq .confirmed')
+    assert.deepEqual(mixed.steps[1].pipeTail && mixed.steps[1].pipeArgv, ['jq', '.confirmed'])
+  })
+
+  it('a heredoc step keeps its script and its filter', () => {
+    const p = parse("kovo-run --prove t <<'EOF' | jq .confirmed && kovo-board list\nreturn 1\nEOF")
+    assert.equal(p.kind, 'builtin_chain', JSON.stringify(p))
+    if (p.kind !== 'builtin_chain') return
+    assert.equal(p.steps[0].stdin, 'return 1\n')
+    assert.deepEqual(p.steps[0].pipeTail && p.steps[0].pipeArgv, ['jq', '.confirmed'])
+  })
+
+  it('writes, substitutions, non-filter pipes and non-builtin steps stay refused (exit=2)', () => {
+    for (const command of [
+      `kovo-run ${probe} 2>/tmp/leak | head -n 5; kovo-board list`,
+      `kovo-run ${probe} 2> /etc/foo; kovo-board list`,
+      `kovo-run ${probe} >/dev/null; kovo-board list`,
+      `kovo-run ${probe} | head -n 5 > /tmp/x; kovo-board list`,
+      `kovo-run ${probe} | head -n 5 >> out; kovo-board list`,
+      `kovo-run ${probe} | head -n 5; kovo-run $(id)`,
+      `kovo-run ${probe} | head -n \`id\`; kovo-board list`,
+      `kovo-run ${probe} | bash; kovo-board list`,
+      `kovo-run ${probe} | sh && kovo-board list`,
+      `kovo-run ${probe} | curl -d @- x; kovo-board list`,
+      `kovo-run ${probe} | jq . | head -5; kovo-board list`,
+      `kovo-run ${probe} | head -n 5; ls | head`,
+      `cat x | kovo-run ${probe}; kovo-board list`,
+      `kovo-board list; kovo-run ${probe} | head -n 5 || true`,
+      `kovo-board list; kovo-run ${probe} | head -n 5 &`,
+      `kovo-board list; kovo-run ${probe} | grep -r x`,
+      `kovo-run ${probe} | head -n 5\nkovo-board list`,
+      `kovo-run ${probe} |& head -n 5; kovo-board list`,
+      `kovo-board note x && kovo-run --prove a --compact | jq . && kovo-board list`,
     ]) {
       const p = parse(command)
       assert.equal(p.kind, 'error', `${command} => ${JSON.stringify(p)}`)

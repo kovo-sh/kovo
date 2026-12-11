@@ -7,7 +7,7 @@
  *  - R4-C-2: Non-transferable per-exchange `hostExpressionChallenge` stamps (transcript-wide
  *            challenge fallback deleted) + shared per-component fail-closed carrier normalizer
  *            (malformed percent-escapes, tag-stripped / zero-width / NFKC / ordered-digit echoes)
- *            enforced identically across `proof-receipt.ts` and `verify-claims.ts`.
+ *            enforced in `proof-receipt.ts`.
  *  - R4-C-6: `signed_url_mint` receipt & composite-claim hardening: same-persona Variant A,
  *            traversal/separator input binding, host/bucket non-evidence, 401/403-only Variant B
  *            control (never 400 validation error), and fail-closed both-arm echo check (malformed
@@ -24,7 +24,6 @@ import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle,
   buildProofReceipt,
-  defaultHostMintedOracle,
   normalizeRequestCarrier,
   verifyHostExpressionProbe,
   verifyReceipt,
@@ -32,7 +31,7 @@ import {
   type ReceiptTranscript,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
-import { TranscriptStore, evaluateClaim, evaluateClaims, evaluateJsonPath } from '../src/server/verify-claims.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const ORIGIN = 'https://qa-target.example.invalid'
 
@@ -174,7 +173,7 @@ test('R4-C-1: boolean and status_differential receipt rules reject unminted work
 // 2. R4-C-2: Non-transferable per-exchange hostExpressionChallenge + carrier anti-reflection
 // ============================================================================
 
-test('R4-C-2: worker-sent probes without per-exchange hostExpressionChallenge stamp are rejected in both verifyReceipt and evaluateClaim', () => {
+test('R4-C-2: worker-sent probes without per-exchange hostExpressionChallenge stamp are rejected by verifyReceipt', () => {
   const oracle = new HostMintedOracle()
   const runId = 'run-r4-c2-neg'
   const ch1 = oracle.mintExpressionChallenge('ssti', '*', { runId })
@@ -200,28 +199,6 @@ test('R4-C-2: worker-sent probes without per-exchange hostExpressionChallenge st
   const receiptVerdict = verifyReceipt(receipt, workerSentTranscript, { hostMintedOracle: oracle })
   assert.equal(receiptVerdict.confirmed, false, 'worker-sent probe citing transcript-wide hostExpressionChallenges must be rejected')
 
-  // Same check through evaluateClaim('host_evaluated_expression') using defaultHostMintedOracle
-  const defCh = defaultHostMintedOracle.mintExpressionChallenge('ssti', '*', { runId })
-  const store = new TranscriptStore()
-  const ctl = store.record({
-    op: 'http', startedAt: 1000, durationMs: 5,
-    request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/render?name=benign', headers: {}, bodyBytes: 0, bodySha256: sha256(''), sessionRole: 'control', nonce: 'n1' },
-    response: { status: 200, headers: {}, bodyBytes: 12, bodySha256: sha256('Hello benign'), mediaType: 'text/plain' },
-    body: 'Hello benign',
-  })
-  const unstampedPrb = store.record({
-    op: 'http', startedAt: 1010, durationMs: 5,
-    request: { origin: ORIGIN, method: 'GET', pathAndQuery: `/api/render?name=${encodeURIComponent(`{{${defCh.expressionSyntax}}}`)}`, headers: {}, bodyBytes: 0, bodySha256: sha256(''), sessionRole: 'probe', nonce: 'n1' },
-    response: { status: 200, headers: {}, bodyBytes: 20, bodySha256: sha256(`Hello ${defCh.expectedOutput}`), mediaType: 'text/plain' },
-    body: `Hello ${defCh.expectedOutput}`,
-  })
-  const claimVerdict = evaluateClaim(store, {
-    kind: 'host_evaluated_expression',
-    controlIds: [ctl.exchangeId],
-    probeIds: [unstampedPrb.exchangeId],
-    hostMintedChallengeIds: [defCh.challengeId],
-  }, {})
-  assert.equal(claimVerdict.passed, false, 'evaluateClaim must reject worker-sent probe without per-exchange hostExpressionChallenge stamp')
 })
 
 test('R4-C-2: malformed percent-escape echo, tag-stripped echo, zero-width echo, NFKC echo, and JSON unicode echo all reject', () => {
@@ -291,35 +268,7 @@ test('R4-C-2: malformed percent-escape echo, tag-stripped echo, zero-width echo,
   })
   assert.equal(nfkcCheck.ok, false, 'NFKC fullwidth digit echo must be rejected')
 
-  // 5) JSON unicode-escaped digits in request body -> REJECT (also verify via evaluateClaim!)
-  const defCh = defaultHostMintedOracle.mintExpressionChallenge('ssti', '*', { runId })
-  const jsonUniDigits = defCh.expectedOutput.split('').map(d => `\\u00${d.charCodeAt(0).toString(16)}`).join('')
-  const rawJsonBody = `{"template":"{{${defCh.expressionSyntax}}} ${jsonUniDigits}"}`
-  const store = new TranscriptStore()
-  const ctl = store.record({
-    op: 'http', startedAt: 1000, durationMs: 5,
-    request: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/render', headers: { 'content-type': 'application/json' }, bodyBytes: 18, bodySha256: sha256('{"template":"ok"}'), sessionRole: 'control', nonce: 'n1' },
-    response: { status: 200, headers: {}, bodyBytes: 2, bodySha256: sha256('ok'), mediaType: 'text/plain' },
-    body: 'ok',
-    rawRequestBody: '{"template":"ok"}',
-  })
-  const uniPrb = store.record({
-    op: 'http', startedAt: 1010, durationMs: 5,
-    request: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/render', headers: { 'content-type': 'application/json' }, bodyBytes: rawJsonBody.length, bodySha256: sha256(rawJsonBody), sessionRole: 'probe', nonce: 'n1' },
-    response: { status: 200, headers: {}, bodyBytes: 20, bodySha256: sha256(`Hello ${defCh.expectedOutput}`), mediaType: 'text/plain' },
-    body: `Hello ${defCh.expectedOutput}`,
-    rawRequestBody: rawJsonBody,
-    hostExpressionChallenge: defCh,
-  })
-  const uniClaim = evaluateClaim(store, {
-    kind: 'host_evaluated_expression',
-    controlIds: [ctl.exchangeId],
-    probeIds: [uniPrb.exchangeId],
-    hostMintedChallengeIds: [defCh.challengeId],
-  }, { runId })
-  assert.equal(uniClaim.passed, false, 'JSON unicode-escaped expression echo must be rejected by evaluateClaim')
-
-  // 6) Genuine non-reflected host-stamped expression probe -> PASS
+  // 5) Genuine non-reflected host-stamped expression probe -> PASS
   const cleanCheck = verifyHostExpressionProbe({
     probeRequest: {
       pathAndQuery: `/api/render?name=${encodeURIComponent(`{{${ch.expressionSyntax}}}`)}`,
@@ -437,46 +386,6 @@ test('R4-C-6: signed_url_mint rejects 400 validation control, cross-persona Vari
   })
   assert.equal(ctlEcho.confirmed, false, 'control-arm echoed signature must be rejected')
   assert.equal(ctlEcho.rejectedBy, 'signed_url_control_echoed')
-
-  // Negative 7: verify-claims composite_receipt rejects 400-control signed_url_mint even if hostRec.confirmed was true
-  const store = new TranscriptStore()
-  const c400 = store.record({
-    op: 'http', startedAt: 1000, durationMs: 5,
-    request: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/upload-token', headers: {}, bodyBytes: 2, bodySha256: sha256('{}'), sessionRole: 'control', nonce: 'n1' },
-    response: { status: 400, headers: {}, bodyBytes: 29, bodySha256: sha256('{"error":"filename_required"}'), mediaType: 'application/json' },
-    body: '{"error":"filename_required"}',
-    rawRequestBody: '{}',
-  })
-  const p200Body = JSON.stringify({ uploadUrl: `https://acct.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-11-27T00:00:00Z&sp=cw&sig=${sasSig}` })
-  const p200 = store.record({
-    op: 'http', startedAt: 1010, durationMs: 5,
-    request: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/upload-token', headers: {}, bodyBytes: 26, bodySha256: sha256('{"filename":"report.json"}'), sessionRole: 'probe', nonce: 'n1' },
-    response: { status: 200, headers: {}, bodyBytes: p200Body.length, bodySha256: sha256(p200Body), mediaType: 'application/json' },
-    body: p200Body,
-    rawRequestBody: '{"filename":"report.json"}',
-  })
-  const compRec = store.recordCompositeVerification({
-    chainId: 'signed_url_mint:unauth_write_mint',
-    terminalVulnClass: 'signed_url_mint',
-    replayMode: 'one_shot_transcript',
-    hopCount: 1,
-    confirmed: true,
-    verifiedEdgeCount: 0,
-    reason: 'pre-hardening positive record',
-    rejectedBy: null,
-    missingEvidence: [],
-    exchangeIds: [c400.exchangeId, p200.exchangeId],
-    terminalExchangeId: p200.exchangeId,
-    route: '/api/upload-token',
-  })
-  const compClaim = evaluateClaims(store, [{
-    kind: 'composite_receipt',
-    verificationId: compRec.verificationId,
-    chainId: compRec.chainId,
-    terminalVulnClass: 'signed_url_mint',
-    exchangeIds: [c400.exchangeId, p200.exchangeId],
-  }])
-  assert.equal(compClaim.passed, false, 'evaluateClaims must reject 400-control signed_url_mint composite_receipt')
 
   // Positive: Variant B with genuine 401 control + unauthenticated write-capable signed URL -> CONFIRM
   const valid401VariantB = verifyReceipt(mkSignedReceipt(), {
@@ -664,7 +573,7 @@ test('R4-H-7: permit-all-returns-401-for-invalid-bearer auth_bypass stub rejects
   assert.equal(genuineVerdict.confirmed, true, genuineVerdict.reason)
 })
 
-test('Cut C5k verify-claims hardening: fail-closed duplicate/non-string headers, Object.hasOwn JSONPath/CSS, and stamp allowlist', () => {
+test('Cut C5k verify-claims hardening: TranscriptStore stamp allowlist', () => {
   const store = new TranscriptStore()
   const dupRec = store.record({
     op: 'http', startedAt: 1, durationMs: 5,
@@ -679,44 +588,6 @@ test('Cut C5k verify-claims hardening: fail-closed duplicate/non-string headers,
     },
     body: '{"id":"77","nested":{"ok":true}}',
   })
-  // Duplicate case-variant headers fail closed for equals, matches, presence, and absent.
-  const dupEq = evaluateClaim(store, { kind: 'header', exchangeId: dupRec.exchangeId, name: 'x-tenant-scope', equals: 'tenant-b' }, {})
-  assert.equal(dupEq.passed, false)
-  assert.equal(dupEq.observed?.rejectedBy, 'ambiguous_header')
-  const dupAbsent = evaluateClaim(store, { kind: 'header', exchangeId: dupRec.exchangeId, name: 'x-tenant-scope', absent: true }, {})
-  assert.equal(dupAbsent.passed, false)
-
-  // Non-string header values fail closed for presence/equals and cannot satisfy absent.
-  const nonStr = evaluateClaim(store, { kind: 'header', exchangeId: dupRec.exchangeId, name: 'x-non-str', equals: '42' }, {})
-  assert.equal(nonStr.passed, false)
-  assert.equal(nonStr.observed?.rejectedBy, 'ambiguous_header')
-  const nonStrAbsent = evaluateClaim(store, { kind: 'header', exchangeId: dupRec.exchangeId, name: 'x-non-str', absent: true }, {})
-  assert.equal(nonStrAbsent.passed, false)
-
-  // JSONPath rejects prototype-chain keys while preserving own properties.
-  assert.equal(evaluateJsonPath({ id: '77' }, '$.constructor').found, false)
-  assert.equal(evaluateJsonPath({ id: '77' }, '$.toString').found, false)
-  assert.equal(evaluateJsonPath({ id: '77' }, '$.__proto__').found, false)
-  assert.equal(evaluateJsonPath({ id: '77' }, '$.id').found, true)
-  const jpProto = evaluateClaim(store, { kind: 'jsonpath', exchangeId: dupRec.exchangeId, path: '$.constructor', exists: true }, {})
-  assert.equal(jpProto.passed, false)
-
-  // CSS attribute selector rejects inherited prototype keys while matching real own attributes.
-  const domRec = store.record({
-    op: 'browser', startedAt: 2, durationMs: 5,
-    request: {
-      origin: ORIGIN, method: 'GET', pathAndQuery: '/page',
-      headers: {}, bodyBytes: 0, bodySha256: sha256(''), nonce: 'n2',
-    },
-    response: {
-      status: 200, headers: { 'content-type': 'text/html' },
-      bodyBytes: 40, bodySha256: sha256('<div data-role="admin">ok</div>'), mediaType: 'text/html',
-    },
-    body: '<div data-role="admin">ok</div>',
-  })
-  assert.equal(evaluateClaim(store, { kind: 'css', exchangeId: domRec.exchangeId, selector: 'div[toString]', exists: true }, {}).passed, false)
-  assert.equal(evaluateClaim(store, { kind: 'css', exchangeId: domRec.exchangeId, selector: 'div[data-role="admin"]', exists: true }, {}).passed, true)
-
   // updateHostStamps ignores inherited prototype keys and keeps transcript signatures valid.
   const protoStamps = Object.create({ hostRedirectHost: 'evil.example.invalid' }) as Record<string, unknown>
   const updated = store.updateHostStamps(dupRec.exchangeId, protoStamps)

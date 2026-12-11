@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { httpMethods, type HttpMethod } from '../../../domain.ts'
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
+import { responseHeaderCustodyOf } from '../../boundary/transport/broker-response-custody.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
@@ -132,6 +133,7 @@ function brokerProveSend(
         status: res.status,
         headers: { ...res.respHeaders, [EXCHANGE_ID_HEADER]: exchangeId },
         body: res.body,
+        ...responseHeaderCustodyOf(res),
       }
     },
     { byteBodies: true as const },

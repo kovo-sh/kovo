@@ -3,7 +3,6 @@
  * class, and typed GraphQL / login-redirect denials count as auth-bypass controls.
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import test, { describe, it } from 'node:test'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
@@ -27,7 +26,6 @@ import {
   evaluateAccessDifferential,
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
-import { evaluateClaim, TranscriptStore } from '../src/server/verify-claims.ts'
 
 const ORIGIN = 'https://app.example.invalid'
 
@@ -352,96 +350,6 @@ function receiptScenario(scenario: string): boolean {
   return v.confirmed
 }
 
-function claimScenario(scenario: string): boolean {
-  const runId = 'run-bh-r305-claims'
-  const store = new TranscriptStore()
-  const hex = (t: string) => createHash('sha256').update(t).digest('hex')
-  const rec = (role: 'control' | 'probe', body: string, rawRequestBody?: string) =>
-    store.record({
-      op: 'http' as const,
-      startedAt: 1000,
-      durationMs: 5,
-      request: {
-        origin: ORIGIN,
-        method: role === 'probe' ? 'POST' : 'GET',
-        pathAndQuery: role === 'probe' ? '/api/v1/render' : '/api/v1/render?view=control',
-        headers: {},
-        bodyBytes: rawRequestBody ? Buffer.byteLength(rawRequestBody) : 0,
-        bodySha256: hex(rawRequestBody ?? ''),
-        sessionRole: role,
-        personaHandle: role === 'probe' ? 'member_a' : 'viewer_a',
-        nonce: `n-${role}-${store.list().length}`,
-      },
-      response: {
-        status: 200,
-        headers: {},
-        bodyBytes: Buffer.byteLength(body),
-        bodySha256: hex(body),
-        mediaType: 'application/json',
-      },
-      body,
-      ...(rawRequestBody ? { rawRequestBody } : {}),
-    })
-  const ctl = () =>
-    rec('control', JSON.stringify({ rendered: 'welcome page for the member dashboard template' }))
-  const prb = (ch: Expr) => {
-    const r = rec(
-      'probe',
-      JSON.stringify({ rendered: `rendered ${ch.expectedOutput} ok` }),
-      JSON.stringify({ template: `{{ ${ch.expressionSyntax} }}` }),
-    )
-    const bound = defaultHostMintedOracle.bindExpressionChallenge(
-      ch,
-      {
-        origin: ORIGIN,
-        method: 'POST',
-        route: '/api/v1/render',
-        armRole: 'probe',
-        exchangeId: r.exchangeId,
-      },
-      r.exchangeId,
-    )
-    store.updateHostStamps(r.exchangeId, { hostExpressionChallenge: bound })
-    return r.exchangeId
-  }
-  const a = defaultHostMintedOracle.mintExpressionChallenge('ssti', '*', { runId })
-  const b = defaultHostMintedOracle.mintExpressionChallenge('ssti', '*', { runId })
-  let controlIds: string[], probeIds: string[], chs: Expr[]
-  if (scenario === 'decoy_prior_control') {
-    // An early decoy control satisfies a min(control) < min(probe) check while the PAIRED control (controlIds[0]) is late.
-    const decoy = ctl().exchangeId
-    probeIds = [prb(a), prb(b)]
-    controlIds = [ctl().exchangeId, decoy]
-    chs = [a, b]
-  } else if (scenario === 'trailing_recheck_control') {
-    // prove_injection_differential shape: the paired benign control is prior; a post-probe benign recheck is legitimate.
-    const first = ctl().exchangeId
-    probeIds = [prb(a), prb(b)]
-    controlIds = [first, ctl().exchangeId]
-    chs = [a, b]
-  } else {
-    controlIds = [ctl().exchangeId]
-    chs =
-      scenario === 'single_challenge'
-        ? [a]
-        : scenario === 'two_distinct'
-          ? [a, b]
-          : assert.fail(`unknown claim scenario ${scenario}`)
-    probeIds = chs.map(prb)
-  }
-  const res = evaluateClaim(
-    store,
-    {
-      kind: 'host_evaluated_expression',
-      controlIds,
-      probeIds,
-      hostMintedChallengeIds: chs.map(c => c.challengeId),
-    },
-    { runId },
-  )
-  return res.passed
-}
-
 const signed = (r: Record<string, unknown>): HostSignedRecord =>
   ({
     hostSignature: 'f'.repeat(64),
@@ -453,8 +361,11 @@ for (const caseId of [
   'bh4-07-typed-denial-op-mismatch-opus-fp',
 ]) {
   test(`R3-05 bypass pins: ${caseId} rejects every FP variant and keeps its confirming twin`, () => {
-    // The floor authProtocolTier1 entry point is retired; its corpus pins have no live entry point.
-    const pins = pinsOf(caseId).filter(p => p.entryPoint !== 'authProtocolTier1')
+    // The floor authProtocolTier1 entry point and the zero-caller structured-claim engine (`evaluateClaim`) are
+    // retired; their corpus pins have no live entry point.
+    const pins = pinsOf(caseId).filter(
+      p => p.entryPoint !== 'authProtocolTier1' && p.entryPoint !== 'evaluateClaim',
+    )
     for (const ep of new Set(pins.map(p => p.entryPoint))) {
       const sides = new Set(pins.filter(p => p.entryPoint === ep).map(p => p.side))
       assert.ok(
@@ -466,7 +377,6 @@ for (const caseId of [
       let confirmed: boolean,
         reason = ''
       if (pin.entryPoint === 'verifyReceipt') confirmed = receiptScenario(pin.scenario!)
-      else if (pin.entryPoint === 'evaluateClaim') confirmed = claimScenario(pin.scenario!)
       else {
         const d = evaluateAccessDifferential({
           control: signed(pin.control!),
@@ -662,76 +572,6 @@ test('host_evaluated_expression receipts: separated query echo confirms; echo-ex
     [a, b],
   )
   assert.equal(leaked.confirmed, false, 'answer_in_benign_control')
-})
-
-test('host_evaluated_expression claims surface the concrete probe rejection reason', () => {
-  const runId = 'run-echo-claim-reason'
-  const store = new TranscriptStore()
-  const hex = (t: string) => createHash('sha256').update(t).digest('hex')
-  const rec = (role: 'control' | 'probe', pathAndQuery: string, body: string) =>
-    store.record({
-      op: 'http' as const,
-      startedAt: 1000,
-      durationMs: 5,
-      request: {
-        origin: ORIGIN,
-        method: 'GET',
-        pathAndQuery,
-        headers: {},
-        bodyBytes: 0,
-        bodySha256: hex(''),
-        sessionRole: role,
-        nonce: `n-${role}-${store.list().length}`,
-      },
-      response: {
-        status: 200,
-        headers: {},
-        bodyBytes: Buffer.byteLength(body),
-        bodySha256: hex(body),
-        mediaType: 'text/html',
-      },
-      body,
-    })
-  const ctl = rec('control', '/search?text=hello', '<p>hello</p>')
-  const prb = (ch: Expr, body: string) => {
-    const r = rec('probe', `/search?text=${encodeURIComponent(ch.expressionSyntax)}`, body)
-    const bound = defaultHostMintedOracle.bindExpressionChallenge(
-      ch,
-      {
-        origin: ORIGIN,
-        method: 'GET',
-        route: '/search',
-        param: 'text',
-        armRole: 'probe',
-        exchangeId: r.exchangeId,
-      },
-      r.exchangeId,
-    )
-    store.updateHostStamps(r.exchangeId, { hostExpressionChallenge: bound })
-    return r.exchangeId
-  }
-  const a = defaultHostMintedOracle.mintExpressionChallenge('ssti', '*', { runId })
-  const b = defaultHostMintedOracle.mintExpressionChallenge('ssti', '*', { runId })
-  const claim = (bodyA: string, bodyB: string) =>
-    evaluateClaim(
-      store,
-      {
-        kind: 'host_evaluated_expression',
-        controlIds: [ctl.exchangeId],
-        probeIds: [prb(a, bodyA), prb(b, bodyB)],
-        hostMintedChallengeIds: [a.challengeId, b.challengeId],
-      },
-      { runId },
-    )
-  const page = (ch: Expr) => searchPage(ch.expectedOutput, ch.expressionSyntax)
-  const ok = claim(page(a), page(b))
-  assert.equal(ok.passed, true, ok.detail)
-  const rejected = claim(
-    `<p>${a.expressionSyntax} = ${a.expectedOutput}</p>`,
-    `<p>${b.expressionSyntax} = ${b.expectedOutput}</p>`,
-  )
-  assert.equal(rejected.passed, false)
-  assert.ok(rejected.detail.includes('echoes the raw host-minted expression'), rejected.detail)
 })
 
 test('host_evaluated_expression receipts: an encoded echo adjacent to the only output still vetoes', () => {

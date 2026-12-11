@@ -18,6 +18,8 @@ import {
 /** The path every workspace mounts the run-shared plane at (and the unmounted fallback serves). */
 export const KOVO_SHARED_DIR = WORKER_SHARED_MOUNT_TARGET
 export const SHARED_PLANE_README_FILE = 'README.md'
+/** Durable mirror of every `kovo-board fact` (`appendSharedFact`, full `redact()` applied before the write). */
+export const SHARED_FACTS_FILE = 'shared-facts.jsonl'
 
 interface SharedPlaneDoc {
   readonly path: string
@@ -54,6 +56,12 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'every kovo-run explore round (deduplicated)',
     schema: '{method, pathTemplate, persona, statusBucket}',
     oneLiner: `jq -r '[.method, .pathTemplate, .persona, .statusBucket] | @tsv' probe-coverage.jsonl`,
+  },
+  {
+    path: SHARED_FACTS_FILE,
+    writer: 'every kovo-board fact (exact-text deduplicated, redacted before the write)',
+    schema: '{seq, workerId, text}',
+    oneLiner: `jq -r '[.seq, .workerId, .text] | @tsv' ${SHARED_FACTS_FILE}`,
   },
   {
     path: 'observed-surface.jsonl',

@@ -13,6 +13,7 @@ import type {
 } from '../../../domain.ts'
 import { canonicalPersonaLoginAdapter } from '../../../domain.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { loadKeyring, type KeyringLoad } from '../../core/result/stage-result.ts'
 import {
   isIpLiteralHost, isMultiTenantPublicSuffix, normalizeHostname, registrableApex,
 } from '../../public-suffix.ts'
@@ -533,11 +534,40 @@ export function deleteProjectPersona(storage: Store, input: z.output<typeof dele
     storage.project(input.projectId)
     const existing = findProjectPersonaRow(storage, input.projectId, input.personaId)
     if (!existing) throw new Error('Persona not found.')
+    // Read-time redaction rebuilds each run's keyring from `approvedPersonaIds`; removing a persona a run
+    // still approves would drop its secret needles from every later read of that run's transcripts/exports.
+    const referencingRuns = storage.boundaryRows.projectRunIdsApprovingPersona(input.projectId, existing.id)
+    if (referencingRuns.length > 0) {
+      throw new Error(
+        `PERSONA_REFERENCED_BY_RUNS: persona ${existing.handle} is approved by run(s) ${referencingRuns.join(', ')}; ` +
+          'delete those runs first so their redaction keyrings keep this persona\'s secrets.',
+      )
+    }
     storage.boundaryRows.deletePersona(existing.id)
     const basePath = join(kovoCredentialsDir(storage.directory), existing.credentialId)
     for (const p of [basePath, basePath + '.session', basePath + '.headers']) { try { unlinkSync(p) } catch { /* ignore */ } }
     storage.event(null, 'persona.deleted', `Removed persona ${existing.handle}.`, { projectId: input.projectId, personaId: existing.id })
     return { id: existing.id }
+  })
+}
+
+/**
+ * The one read-time redaction keyring for a run's personas (worker sessions, run files, exports). Fails
+ * closed (`load_error`) when any approved persona no longer resolves: a silently smaller keyring would
+ * render that persona's secrets unredacted. No approved personas is a legitimate `empty` keyring.
+ */
+export function loadRunPersonaKeyring(
+  storage: Store,
+  run: { readonly projectId: string; readonly approvedPersonaIds: readonly string[] },
+): KeyringLoad<NamedSecret> {
+  return loadKeyring('persona_secrets', () => {
+    const resolved = resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds)
+    const resolvedIds = new Set([...resolved.values()].map(persona => persona.id))
+    const missing = run.approvedPersonaIds.filter(id => !resolvedIds.has(id))
+    if (missing.length > 0) {
+      throw new Error(`approved persona(s) ${missing.join(', ')} no longer resolve; run redaction keyring is incomplete.`)
+    }
+    return personaSecrets(resolved)
   })
 }
 

@@ -240,8 +240,10 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Bind recorded exchanges (exchangeId or response) to kernel slots explicitly.',
   ),
   adopt: member(
-    '(exchangeIdOrResponse: KovoExchangeRef, pointer: string) => string',
+    "(exchangeIdOrResponse: KovoExchangeRef, pointer: string, options?: { from?: 'body' | 'location' }) => string",
     'A scalar from a recorded authenticated 2xx response: RFC 6901 pointer or dotted path.',
+    "`from: 'location'` reads a 201 / 302 / 303 created-object Location ('/location/path/<i>', " +
+      "'/location/query/<name>'); the JSON body (default on a 2xx) is never shadowed by it.",
   ),
   browser: member(
     'KovoBrowser',

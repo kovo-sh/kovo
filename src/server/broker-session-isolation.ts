@@ -4,6 +4,15 @@ import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
 import type { NamedSecret } from './redact.ts'
 import type { BoundaryStore as Store } from './core/ports/boundary-storage.ts'
 import type { BrokerReauthHandler, BrokerReauthOptions } from './boundary/transport/broker-types.ts'
+import { type ReauthOutcome, reauthSucceeded } from './boundary/auth/session-liveness.ts'
+
+/** Broker verdict of one re-auth handler result: `void` / `true` refreshed, `false` failed, typed outcomes keep `no_handler`. */
+export function brokerReauthVerdict(result: boolean | void | ReauthOutcome): 'refreshed' | 'failed' | 'no_handler' {
+  if (result === undefined || result === true) return 'refreshed'
+  if (result === false) return 'failed'
+  if (reauthSucceeded(result)) return 'refreshed'
+  return result.kind === 'skipped' && result.reason === 'no_handler' ? 'no_handler' : 'failed'
+}
 
 export interface IsolatedPersonaSession {
   headers: Record<string, string>
@@ -483,7 +492,7 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   callerSignal?: AbortSignal | undefined
   rebuildSharedHeaders: () => Record<string, string> | null
   clearJarCookies: (rebuilt: Record<string, string> | null) => void
-}): Promise<{ ok: boolean; rebuilt?: Record<string, string> }> {
+}): Promise<{ ok: boolean; rebuilt?: Record<string, string>; unconfigured?: true }> {
   const { runId, reauthRunId, initialOrigin, urlOrigin, personaHandle, isolatedKey, isolatedSessions, mintIsolatedSession } = params
   const { reauthHandler, callerSignal, rebuildSharedHeaders, clearJarCookies } = params
   if (isolatedKey && mintIsolatedSession) {
@@ -497,7 +506,11 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
   const signal = brokerReauthSignal(callerSignal)
   const options: BrokerReauthOptions = { signal }
   const pending = reauthHandler(personaHandle, reauthRunId, urlOrigin, options).catch(() => false)
-  if ((await settleBeforeAbort(pending, signal)) === false || signal.aborted) return { ok: false }
+  const settled = await settleBeforeAbort(pending, signal)
+  if (signal.aborted) return { ok: false }
+  const verdict = brokerReauthVerdict(settled)
+  if (verdict === 'no_handler') return { ok: false, unconfigured: true }
+  if (verdict === 'failed') return { ok: false }
   const rebuilt = rebuildSharedHeaders()
   clearJarCookies(rebuilt)
   return { ok: true, ...(rebuilt ? { rebuilt } : {}) }

@@ -47,8 +47,6 @@ import { CALLOUT, CMP_L, CMP_R, DD_ITEM, DD_MENU, DL, DOC_P, GHOST_MAX, H2, LEG,
 
 const hOrU = (o?: string | null) => o ? host(o) : 'unknown'
 
-export { safeReportText }
-
 /**
  * Structured "Observed" values (objects, arrays, or JSON-encoded strings) pretty-printed with 2-space indents;
  * `null` for plain scalars/prose, which render inline. Never one long compact JSON line.

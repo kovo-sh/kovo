@@ -37,7 +37,12 @@
     "evaluateClaims": true,
     "composite": false,
     "floorInjectionRecipe": false,
-    "agentScriptReceipt": true
+    "agentScriptReceipt": true,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Reads an organization invite listing with a minted session."
   },
   "expected": {
     "confirmed": false

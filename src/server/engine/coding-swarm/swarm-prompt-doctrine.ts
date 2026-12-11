@@ -54,7 +54,11 @@ Worker tools (the Root and every sub-worker have them in their own workspace):
 /** Research workflow for sessions with live verification tools. */
 export const WORKER_WORKFLOW_LINE =
   'Research workflow: probe live with kovo-run at the first concrete boundary before reading transitive helpers; ' +
-  'submit a promising differential through the verdict channel.'
+  'submit a promising differential through the verdict channel. ' +
+  'A suspect authorization or ownership check is a hypothesis to falsify on the wire, never to dismiss from ' +
+  "reading code alone: send a cheap control-vs-variant differential (same request, another persona's object " +
+  'identifier) before ruling it out. Test object boundaries between personas inside the same tenant, not only ' +
+  'across tenants.'
 
 /**
  * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types origins / personas optional for
@@ -197,13 +201,21 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
 }
 
 /**
+ * C54 M5 board visibility (opening tail, never the static head: the head SHA pins stay put): a `fact` is appended to
+ * every sibling worker's scoped board view (live siblings and later spawns alike), a `note` reaches the Root only.
+ */
+const BOARD_VISIBILITY_LINE =
+  'Share a reusable discovery with kovo-board fact: it is appended to every sibling worker (live and later ' +
+  'spawns); kovo-board note reaches the Root only.'
+
+/**
  * The opening user turn's closing line per session kind (an audit child has no target egress: no kovo-run). The Root
  * opens by slicing the shared plane pointers into disjoint areas and fanning them out in one turn.
  */
 const LIVE_OPENING_TAIL =
   'Orient from your brief and the run-shared plane, probe live with kovo-run, post brief claims/discoveries with ' +
   'kovo-board, prove defects with kovo-run --prove, and reply without a tool call only when high-value leads ' +
-  'are exhausted.'
+  `are exhausted. ${BOARD_VISIBILITY_LINE}`
 const ROOT_OPENING_TAIL =
   'Slice the target from your brief and the shared plane pointers (/kovo-shared/repo-tree.md, ' +
   '/kovo-shared/repo-files.txt, /kovo-shared/surface/, observed-surface.jsonl) into disjoint areas and fan them ' +
@@ -213,7 +225,7 @@ export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = 
   root: ROOT_OPENING_TAIL,
   child_audit:
     'Orient from your brief and the run-shared plane, read the source for your area, and reply without a tool ' +
-    'call once its concrete leads are posted.',
+    `call once its concrete leads are posted. ${BOARD_VISIBILITY_LINE}`,
   child_verify: LIVE_OPENING_TAIL,
 }
 

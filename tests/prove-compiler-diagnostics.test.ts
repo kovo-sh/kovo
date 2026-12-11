@@ -159,8 +159,8 @@ describe('ex7 stored markup: Round 2 reuses a Round 1 created id', () => {
   })
 })
 
-describe('ex10 serial twin race: missing param + chronology inversion + stateDelta', () => {
-  it('statePath is missing, parallel ran before beforeRead, the wallet leaf changed', () => {
+describe('ex10 serial twin race: missing param + stateDelta', () => {
+  it('statePath is missing and the wallet leaf changed (two-twin arms carry no cross-twin chronology)', () => {
     const r1 = record(
       1,
       [
@@ -180,16 +180,14 @@ describe('ex10 serial twin race: missing param + chronology inversion + stateDel
     const contract = lineOf(hint, 'contract:')
     assert.match(contract, /contract protocol_state\/serial_twin_race:/)
     assert.match(contract, /params\[statePath:missing\]/)
-    assert.match(contract, /chronology:beforeRead\(#3\) after parallel\(#2\)/)
+    // Each twin repeats freshState < beforeRead < burst < afterRead, so no contract-wide arm order applies.
+    assert.match(contract, /chronology:ok/)
     assert.match(
       lineOf(hint, 'wire:'),
       /stateDelta beforeRead#3->afterRead#5: changed \[wallet\.balanceCents\]/,
     )
     assert.match(hint, /supply args\.statePath/)
-    assert.match(
-      hint,
-      /reorder arms: every beforeRead step must be recorded before any parallel step/,
-    )
+    assert.doesNotMatch(hint, /reorder arms/)
   })
 })
 

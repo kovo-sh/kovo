@@ -36,13 +36,12 @@ import {
   listAccessibleGithubRepos,
   pollGithubDeviceFlow,
   readGithubVaultCredential,
-  resolveGithubPatPath,
   saveGithubPat,
   saveGithubVaultCredential,
   startGithubDeviceFlow,
   syncGithubRepos,
 } from '../src/server/remediation/github-connector.ts'
-import { getDefaultGithubPatPath, resolveFreshGithubCredential } from '../src/server/github-auth.ts'
+import { resolveFreshGithubCredential } from '../src/server/github-auth.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 describe('GitHub device-flow connection (formerly v7-github-device-flow)', () => {
@@ -526,9 +525,6 @@ describe('GitHub PAT connection UX (formerly v7-github-pat-ux)', () => {
     const dataDir = tempDataDir('kovo-gh-pat-')
     const rawToken = 'github_pat_11EXAMPLE_VAULT_TOKEN_SECRET_9876543210'
     try {
-      // Before save: resolve falls back to the per-call fixture path
-      assert.equal(resolveGithubPatPath(dataDir), getDefaultGithubPatPath())
-
       // Save writes <dataDir>/credentials/github.pat with 0700 dir and 0600 file
       const saved = saveGithubPat(dataDir, `  ${rawToken}\n`)
       assert.deepEqual(saved, {
@@ -544,8 +540,7 @@ describe('GitHub PAT connection UX (formerly v7-github-pat-ux)', () => {
       assert.equal(statSync(credDir).mode & 0o777, 0o700)
       assert.equal(statSync(patPath).mode & 0o777, 0o600)
 
-      // Resolution & status prefer vault over fixture
-      assert.equal(resolveGithubPatPath(dataDir), patPath)
+      // Status prefers vault over fixture
       assert.deepEqual(getGithubPatStatus(dataDir), {
         configured: true,
         source: 'vault',
@@ -557,7 +552,6 @@ describe('GitHub PAT connection UX (formerly v7-github-pat-ux)', () => {
 
       // If vault file exists with bad permissions, do NOT silently fall back to fixture
       chmodSync(patPath, 0o644)
-      assert.equal(resolveGithubPatPath(dataDir), patPath)
       assert.deepEqual(getGithubPatStatus(dataDir), {
         configured: false,
         source: null,
@@ -580,7 +574,6 @@ describe('GitHub PAT connection UX (formerly v7-github-pat-ux)', () => {
       const cleared = clearGithubPat(dataDir)
       assert.equal(cleared.cleared, true)
       assert.equal(existsSync(patPath), false)
-      assert.equal(resolveGithubPatPath(dataDir), getDefaultGithubPatPath())
       assert.equal(JSON.stringify(cleared).includes(classicToken), false)
       assert.equal(cleared.status.source === 'vault', false)
 

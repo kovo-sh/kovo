@@ -1,6 +1,5 @@
 import type { EvidenceSummary } from '../../../domain.ts'
-import { redact, redactZdr } from '../../redact.ts'
-import type { NamedSecret } from '../../redact.ts'
+import { type RedactionPolicy, redactExportText } from '../../redact.ts'
 
 /** One numbered evidence / redacted-exchange appendix entry referenced from the report body. */
 export type Attachment = {
@@ -30,9 +29,9 @@ export const evidenceLabels: Partial<Record<EvidenceSummary['kind'], string>> = 
   ws: 'Brokered WebSocket probe',
 }
 
-/** Redact, collapse whitespace, and escape Markdown/HTML metacharacters for single-line report copy. */
-export function inline(value: string, secrets: readonly NamedSecret[]) {
-  return redact(value, secrets)
+/** Markdown/HTML metacharacter escape. Private: callers reach it only through `inline` (redact first). */
+function escapeMarkdownInline(redacted: string): string {
+  return redacted
     .replace(/\s+/g, ' ')
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -40,20 +39,21 @@ export function inline(value: string, secrets: readonly NamedSecret[]) {
     .replace(/[\\`*_{}\[\]()#|~]/g, '\\$&')
 }
 
+/**
+ * Single-line report copy: redact the RAW text under the export policy (secrets + ZDR PII) FIRST, then escape.
+ * Escaping first would split PII shapes (`\(415\) 555-0134`, `jane\_doe@…`) so the scrub patterns miss them.
+ */
+export function inline(value: string, policy: RedactionPolicy): string {
+  return escapeMarkdownInline(redactExportText(value, policy))
+}
+
 export function linkTo({ number }: Attachment) {
   return `[Evidence ${number}](#evidence-${number})`
 }
 
-export function scrubMarkdownText(
-  value: string,
-  secrets: readonly NamedSecret[],
-  zdr: boolean,
-): string {
-  return zdr ? redactZdr(value, secrets) : redact(value, secrets)
-}
-
-export function codeSpan(value: string, secrets: readonly NamedSecret[], zdr: boolean): string {
-  const clean = scrubMarkdownText(value, secrets, zdr)
+/** Inline code span: same redact-raw-first order as `inline`; backticks / newlines collapse to spaces. */
+export function codeSpan(value: string, policy: RedactionPolicy): string {
+  const clean = redactExportText(value, policy)
     .replace(/[`\r\n]+/g, ' ')
     .trim()
   return `\`${clean}\``
