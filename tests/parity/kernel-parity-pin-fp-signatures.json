@@ -815,7 +815,8 @@
     "bh49-review-fp-tenancy-peer-baseline-sibling-ancestor"
   ],
   "tenancy_canary/missing_same_object_anon_control": [
-    "v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp"
+    "v10-tenancy-canary-opus-bypass-r3-anon-control-precedes-anchor-fp",
+    "v10-tenancy-canary-r305-cbind2-json-only-denied-control-other-operation-fp"
   ],
   "tenancy_canary/missing_same_operation_denied_control": [
     "v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp"

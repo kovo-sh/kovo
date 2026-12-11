@@ -382,6 +382,9 @@ const TENANCY_SHADOW_SPECS: Readonly<Record<string, TenancyShadowSpec>> = {
   'v10-tenancy-canary-cbind2-denied-control-repeated-operation-key-fp': {
     mode: 'read', anchor: 'entitled', anon: 'denied', seq: { entitled: 1, prb: 2, denied: 3 }, expectOracleReject: true,
   },
+  'v10-tenancy-canary-r305-cbind2-json-only-denied-control-other-operation-fp': {
+    mode: 'read', anchor: 'entitled', anon: 'denied', seq: { entitled: 1, prb: 2, denied: 3 }, expectOracleReject: true,
+  },
   'v10-tenancy-canary-cross-tenant-write-tp': {
     mode: 'write', anchor: 'before', after: 'after', anon: 'denied', seq: { before: 1, prb: 2, after: 3, denied: 4 },
   },
