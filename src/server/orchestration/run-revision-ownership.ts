@@ -1,17 +1,24 @@
 /**
- * Run ownership by revision. A v9 run task (and the run session it opens) owns its run only while the run row is still at
- * the goal/scope revisions the task was started at: an operator revise (`goalRevision` + 1) or scope edit
- * (`scopeRevision` + 1) supersedes it, and the successor task the wake loop starts owns the run from then on. A
- * superseded task or session must never settle the run.
+ * Run ownership. A v9 run task owns its run only while the run row is still at the goal/scope revisions the task was
+ * started at: an operator revise (`goalRevision` + 1) or scope edit (`scopeRevision` + 1) supersedes it, and the
+ * successor task the wake loop starts owns the run from then on. The run SESSION a task opens owns the run through ONE
+ * token, the run row's `sessionEpoch` (`storage/store-run-session-epoch.ts`): every ownership-revoking transition (pause,
+ * budget pause, stop, revise, scope edit, terminal settle) bumps it, so a superseded or aborted session never settles.
  */
 import type { Run } from '../store.ts'
 import type { ExecCoordinatorTask } from './exec-exchange.ts'
 
 type RunRevisions = Pick<Run, 'goalRevision' | 'scopeRevision'>
 
-/** `true` while `fresh` is still at the revisions `pinned` was taken at (a session's opening run row). */
-export function holdsRunRevisions(pinned: RunRevisions, fresh: RunRevisions): boolean {
-  return pinned.goalRevision === fresh.goalRevision && pinned.scopeRevision === fresh.scopeRevision
+/**
+ * The ONE run-settlement fence: `true` while `fresh` is still `running` at the `sessionEpoch` the session opened at
+ * (`pinned` is its opening run row). Pause then resume, revise, and scope edit all leave a different epoch behind.
+ */
+export function sessionOwnsRun(
+  pinned: Pick<Run, 'sessionEpoch'>,
+  fresh: Pick<Run, 'status' | 'sessionEpoch'>,
+): boolean {
+  return fresh.status === 'running' && fresh.sessionEpoch === pinned.sessionEpoch
 }
 
 /** `true` while `fresh` is still at the task's revisions (a task without a scope pin tracks the goal only). */

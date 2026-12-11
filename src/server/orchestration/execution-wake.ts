@@ -286,6 +286,9 @@ export abstract class ExecutionWake extends ExecutionScheduling {
 
       if (run.phase === 'threat_model' || run.phase === 'investigation') {
         // pure v9 owns live runs; the Recall v10 matrix sweep is the sole `--no-llm` path
+        // Successor handoff (pause -> resume while the aborted task still unwinds): the old task keeps its slot, so no
+        // second task starts here. Its session cannot settle the run (the pause bumped `sessionEpoch`), and the task's
+        // `finally` frees the slot and schedules the wake that starts the successor. That successor owns the run.
         if (!this.threatModeling.has(run.id)) this.startThreatModel(run, profiles)
         continue
       }
