@@ -349,6 +349,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   raw_expression_echoed: true,
   read_only_response_mismatch: true,
   readback_failed: true,
+  readback_field_not_premise_effect: true,
   readback_marker_missing_or_weak: true,
   readback_marker_not_observed: true,
   readback_marker_not_submitted: true,

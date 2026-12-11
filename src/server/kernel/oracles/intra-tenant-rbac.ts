@@ -940,6 +940,15 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
           ) {
             return fail('readback_marker_not_observed', 'marker not observed', evRb)
           }
+          // BH42: the marker binds a role_defining_mutation only inside the premise changedField.
+          const cf =
+            input.premise?.kind === 'role_defining_mutation' ? input.premise.changedField : ''
+          if (
+            cf &&
+            (!hasFieldWithMarker(aFact.responseJson, cf, marker) ||
+              hasFieldWithMarker(bFact.responseJson, cf, marker))
+          )
+            return fail('readback_field_not_premise_effect', 'marker not in changedField', evRb)
           if (serializedState(bFact) === serializedState(aFact))
             return fail('readback_no_state_delta', 'no durable delta', evRb)
         }
