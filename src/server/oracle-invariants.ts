@@ -48,6 +48,7 @@ import {
   baseConfounderFloor,
   landsProbeValue,
   mayChangeProbeObject,
+  unseenRemovalReadback,
   probeRecord,
   probeView,
   readBindsProbe,
@@ -1019,8 +1020,9 @@ function isControlWrite(c: ImpactStep): boolean {
   return c.arm === 'control' && isMutatingMethod(c.method) && isSuccess(c.status)
 }
 
-function findPersistence(steps: readonly ImpactStep[], probe: ImpactStep): PersistenceProof {
-  const at = steps.indexOf(probe),
+function findPersistence(input: ImpactInput, probe: ImpactStep): PersistenceProof {
+  const steps = input.steps,
+    at = steps.indexOf(probe),
     del = isDeleteStep(probe),
     reads = steps.filter(step => isReadMethod(step.method) && step.json != null),
     created = (r: ImpactStep) => readsCreatedObject(steps, probe, r, resourceIdsInJson),
@@ -1035,8 +1037,7 @@ function findPersistence(steps: readonly ImpactStep[], probe: ImpactStep): Persi
     probe,
     pair,
   )
-  // A successful DELETE proves persistence when a separate readback of its exact target reports the resource gone, even
-  // without a JSON tombstone. For any other verb a 404 readback is no state delta (the route may simply not be readable).
+  // DELETE only: a later 404/410 read of its exact target is a tombstone (BH68: only for a reader who saw the object).
   const deletedRead =
     !after && del
       ? (steps.find(
@@ -1064,6 +1065,8 @@ function findPersistence(steps: readonly ImpactStep[], probe: ImpactStep): Persi
       false,
       'no pre-mutation readback exists; a mutation response echo cannot prove persistence',
     )
+  const unseen = unseenRemovalReadback(input, probe, after, deletedRead) // BH68 veto, never a re-pair
+  if (unseen) return out(false, unseen.reason, unseen.read)
   // Control writes before `read` (`late`: past the baseline) confound: a late probe-target write a removal; a bound bracket
   // landing the probe value (first or late writes; spanning the probe: first, or late ones that may change its object or
   // write into its collection); a late one at/below it. Base's veto stays as a floor on every persisted exit (`ok`).
@@ -1710,7 +1713,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
     // derive roleDifferential strictly from a host-recorded before/after GET readback diff showing
     // a protected role field escalated strictly above both beforeRole and probeRank.
     if (!roleDifferential && vertical && mutatingProbe && probeRank !== null) {
-      prePersistence = findPersistence(steps, mutatingProbe)
+      prePersistence = findPersistence(input, mutatingProbe)
       if (
         prePersistence.persisted &&
         prePersistence.before?.json !== undefined &&
@@ -1765,7 +1768,7 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
         )
       }
     }
-    const persistence = prePersistence ?? findPersistence(steps, mutatingProbe)
+    const persistence = prePersistence ?? findPersistence(input, mutatingProbe)
     base.persisted = persistence.persisted
     base.changedFields = persistence.delta
       ? [...persistence.delta.changed, ...persistence.delta.added, ...persistence.delta.removed]
@@ -2307,7 +2310,7 @@ export function assessMassAssignmentImpact(input: ImpactInput): MassAssignmentAs
       'Mass-assignment claim does not record the request body that carried the candidate fields.',
     )
   }
-  const persistence = findPersistence(steps, mutatingProbe)
+  const persistence = findPersistence(input, mutatingProbe)
   if (!persistence.persisted || !persistence.delta) {
     return no(
       `No persisted protected-field change was read back through a control arm: ${persistence.reason}. A 2xx plus an "ok:true" echo is insufficient.`,
@@ -3357,7 +3360,7 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
     anyBaseline: after => readsCreatedObject(steps, mutatingProbe, after, resourceIdsInJson),
   })
   const delta =
-    beforeRead && afterRead
+    beforeRead && afterRead && !unseenRemovalReadback(input, mutatingProbe, afterRead)
       ? stateDelta(beforeRead.json, afterRead.json, afterRead.status, { excludeVolatile: true })
       : null
   labels.persisted = Boolean(
@@ -3440,11 +3443,11 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
         isSuccess(step.status) &&
         sameRoute(step, mutatingProbe),
     )
-  // R2-C-7 / C-6: reject anonymous controls, drop missing-tenant fallback, require equal-or-higher
-  // peer role rank, and require the same request body.
+  // R2-C-7 / C-6 / BH68: another same-or-higher-rank, tenant-compatible principal's denial of the probe's exact request.
   const peerDenial = (control: ImpactStep): boolean => {
     if (
       !control.actor.handle ||
+      sameImpactPrincipal(control, mutatingProbe) ||
       isUnknownDerivedPrincipal(control.actor) ||
       isUnknownDerivedPrincipal(mutatingProbe.actor)
     )
@@ -3461,18 +3464,15 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
       if (!sharedOrMirror) return false
     }
     const controlRank = roleRank(control.actor.role)
-    if (controlRank === null || probeRank === null || controlRank < probeRank) return false
-    if (!sameRequestBody(control, mutatingProbe)) return false
-    return true
+    return controlRank !== null && probeRank !== null && controlRank >= probeRank
   }
   const boundaryControlDenied = steps.some(
     control =>
       control.arm === 'control' &&
       peerDenial(control) &&
       isDenied(control.status) &&
-      sameRoute(control, mutatingProbe) &&
+      sameImpactTarget(control, mutatingProbe) &&
       !isBogusIdSelectivity404(control, mutatingProbe, steps) &&
-      !isUnprovenEntityControl(control, mutatingProbe, steps) &&
       steps.indexOf(control) < steps.indexOf(mutatingProbe),
   )
   // Cross-tenant control read binds to an object ID on the same route with victim readback.
@@ -3502,7 +3502,7 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
       required: true,
       satisfied: true,
       reason: boundaryControlDenied
-        ? 'Business-logic impact: a host-recorded equal-or-higher peer control was denied on the same route and request body before the probe persisted an attributable state change.'
+        ? 'Business-logic impact: a host-recorded equal-or-higher peer control was denied on the same object, operation and request body before the probe persisted an attributable state change.'
         : 'Business-logic impact: a host-recorded victim-tenant control read the object before and after the cross-tenant mutating probe persisted an attributable state change.',
       evidence: labels,
     }
@@ -4378,7 +4378,7 @@ export function assessCsrfImpact(
       'CSRF claim dismissed: the route does not carry a csrf_state_change impact oracle, so a token-less write on it has no modelled impact.',
     )
   }
-  const persistence = findPersistence(steps, mutatingProbe)
+  const persistence = findPersistence(input, mutatingProbe)
   labels.persisted = persistence.persisted
   if (!persistence.persisted) {
     return no(

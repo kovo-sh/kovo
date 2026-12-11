@@ -302,8 +302,11 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
@@ -631,6 +634,7 @@
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessBoundary",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
@@ -794,6 +798,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
