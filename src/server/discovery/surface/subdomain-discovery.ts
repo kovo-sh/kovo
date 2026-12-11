@@ -2,7 +2,7 @@ import { resolve4, resolve6 } from 'node:dns/promises'
 import { isMultiTenantPublicSuffix, registrableApex } from '../../public-suffix.ts'
 import type { EndpointSource } from '../../../domain.ts'
 import type { Store } from '../../store.ts'
-import { isDiscoveredSubdomainSource } from '../../core/discovery/subdomain-source.ts'
+import { isDiscoveredSubdomainSource } from '../../../shared/subdomain-source.ts'
 import { discoverApexSubdomains, type ApexDiscoveryPass } from './subdomain-discovery-apex.ts'
 import { buildDnsSource } from './subdomain-discovery-apply.ts'
 import {

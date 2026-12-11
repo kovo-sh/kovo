@@ -57,14 +57,6 @@ export const VERDICT_TRIPWIRE_ALLOWLIST: readonly VerdictTripwireAllowEntry[] = 
       'React hook memoizing the UI run-summary `buildVerdict` view model; browser-only.',
   },
   {
-    file: 'src/server/orchestration/assignments/exec-dispatch.ts',
-    rule: 'verdict-return-type',
-    context: 'ReinvestigationGuard>record',
-    maxHits: 1,
-    justification:
-      'Scheduler re-investigation cap bookkeeping (`ReinvestigationVerdict` = allowed/capped counter); decides whether to queue work, never whether a finding is confirmed.',
-  },
-  {
     file: 'src/server/retest-health.ts',
     rule: 'kernel-export-name',
     context: 'assessRetestHealth',

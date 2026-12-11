@@ -1,19 +1,8 @@
 /**
- * `Execution` scheduling layer: reinvestigation guard, open-chain hold, dispatch funnels, stranded
- * steps, OOB drain + final report, orphan reaping and worker dispatch.
+ * `Execution` scheduling layer: OOB drain + final report, orphan reaping and worker dispatch.
  */
 import { ExecutionLanes } from './execution-lanes.ts'
 import { assessmentAssignments, type Assignment, type Run } from '../store.ts'
-import {
-  DISPATCH_FUNNEL_COUNT_KEYS,
-  ReinvestigationGuard,
-  dispatchableReadySteps,
-  emptyDispatchFunnel,
-  isDetLeadDispatchStep,
-  openChainHoldForRun,
-  type DispatchFunnelCounts,
-  type DispatchStopReason,
-} from './assignments/exec-dispatch.ts'
 import { recordVerificationOrRetestFailure, rollbackRejectedWorkerSpawn } from '../run-actor.ts'
 import {
   drainPendingOob,
@@ -33,86 +22,6 @@ import type { ExecActiveJob } from './exec-exchange.ts'
 type Active = ExecActiveJob
 
 export abstract class ExecutionScheduling extends ExecutionLanes {
-  /** Per-run reinvestigation guard (cap 2 per normalized route+class unless evidence unlocks). */
-  protected reinvestigationGuardFor(runId: string): ReinvestigationGuard {
-    let guard = this.reinvestigationGuards.get(runId)
-    if (!guard) {
-      guard = new ReinvestigationGuard()
-      this.reinvestigationGuards.set(runId, guard)
-    }
-    return guard
-  }
-
-  /** True when no ready/pending high-priority step (`det_lead` upgrade / chain-primitive dispatch) remains
-   * and no open chain hypothesis holds the queue within run bounds (Lever 1).
-   */
-  protected highPriorityQueueEmpty(run: Pick<Run, 'id' | 'goalRevision'>): boolean {
-    try {
-      const fullRun = this.storage.run(run.id)
-      const unavailableOrigins = this.reconPlanner.unavailableOriginsForRun(fullRun)
-      const steps = this.storage.listChainSteps(run.id, run.goalRevision)
-      if (
-        dispatchableReadySteps(steps, undefined, unavailableOrigins).some(
-          step =>
-            isDetLeadDispatchStep(step) ||
-            step.skills.some(skill => skill.startsWith('chain:') || skill === 'chain-primitives') ||
-            step.priority >= 88,
-        )
-      )
-        return false
-      return !openChainHoldForRun(this.storage, fullRun, {
-        maxDurationMs: this.runMaxDurationMs(fullRun),
-      }).hold
-    } catch {
-      return true
-    }
-  }
-
-  /** Persist the latest structured funnel so the final metrics/report can read it directly. */
-  protected recordDispatchFunnel(runId: string, funnel: DispatchFunnelCounts): void {
-    const previous = this.dispatchFunnels.get(runId)
-    if (previous && previous.roundNo >= funnel.roundNo) return
-    const cumulative = emptyDispatchFunnel(funnel.roundNo)
-    if (previous) {
-      // Per-round counts are additive; the remaining/dispatched fields are observations, so the
-      // latest round wins for those (the final report wants the end-of-run picture).
-      for (const key of DISPATCH_FUNNEL_COUNT_KEYS) cumulative[key] = previous[key] + funnel[key]
-      cumulative.filteredDep = funnel.filteredDep
-    } else {
-      for (const key of DISPATCH_FUNNEL_COUNT_KEYS) cumulative[key] = funnel[key]
-    }
-    cumulative.dispatched = funnel.dispatched
-    cumulative.dispatchedThisRound = Math.max(0, funnel.dispatched - (previous?.dispatched ?? 0))
-    cumulative.remainingReady = funnel.remainingReady
-    cumulative.remainingReadyAtStop = funnel.remainingReadyAtStop
-    cumulative.stopReason = funnel.stopReason
-    this.dispatchFunnels.set(runId, cumulative)
-  }
-
-  /** Loud, counted signal: a terminal planner stop abandoned dispatchable planned work. */
-  protected noteStrandedReadySteps(
-    runId: string,
-    detail: {
-      roundNo: number
-      stopReason: DispatchStopReason
-      remainingReady: number
-      dispatched: number
-      planned: number
-    },
-  ): void {
-    this.strandedReadyEvents.set(runId, (this.strandedReadyEvents.get(runId) ?? 0) + 1)
-    try {
-      this.storage.event(
-        runId,
-        'planner.ready_steps_stranded',
-        `Planner stopped (${detail.stopReason}) with ${detail.remainingReady} dispatchable step(s) undispatched; planned ${detail.planned}, dispatched ${detail.dispatched}.`,
-        { ...detail, strandedEvents: this.strandedReadyEvents.get(runId) ?? 1 },
-      )
-    } catch {
-      /* best-effort */
-    }
-  }
-
   async drainPendingOob(
     runOrId: Pick<Run, 'id'> | string,
     options: OobDrainOptions = {},

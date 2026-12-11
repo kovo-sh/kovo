@@ -23,7 +23,10 @@
 import { z } from 'zod'
 import { originsAgree } from '../../v8-oracle-families.ts'
 import { canonicalNonAuthQuery } from '../../v8-oracle-hydrate.ts'
-import { isDistinctCrossRouteExportReadback } from '../invariants/state-witness.ts'
+import {
+  isDistinctCrossRouteExportReadback,
+  TENANT_SCOPE_PATH_NOUN_RE,
+} from '../invariants/state-witness.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 
 /** Readback-independence witness (`kernel/invariants/state-witness.ts`, V9-C1); re-exported for API compatibility. */
@@ -244,9 +247,7 @@ const PLACEHOLDER_VALUE_RE =
   /^(?:|none|null|nil|undefined|false|0+|x+|-+|_+|\*|\?|n\/?a|tbd|todo|placeholder|invalid|dummy|fake|test|missing|empty|unknown|redacted|\[redacted\])$/
 /** Minimum entropy floor for terminal URL signature values so short/trivial tokens (`sig=1`, `token=ok`) never qualify as signed capability URLs. */
 const MIN_SIGNED_URL_PROOF_LEN = 8
-/** Tenant-scope path nouns, plus path-trick markers that make path tenant scoping ambiguous. */
-const PATH_TENANT_NOUN_RE =
-  /^(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?)$/
+/** Path-trick markers that make path tenant scoping ambiguous. */
 const PATH_TRICK_RE = /(?:^|\/)\.\.?(?:\/|$)|;|%2e|%2f|%5c|\\/i
 
 type QueryPair = { k: string; v: string }
@@ -294,7 +295,7 @@ function pathHasTenantScopeOrTricks(raw: string): boolean {
       }
       return d.toLowerCase()
     })
-  return segs.some((s, i) => i + 1 < segs.length && PATH_TENANT_NOUN_RE.test(s))
+  return segs.some((s, i) => i + 1 < segs.length && TENANT_SCOPE_PATH_NOUN_RE.test(s))
 }
 
 export interface SignedDownloadBindingInput {

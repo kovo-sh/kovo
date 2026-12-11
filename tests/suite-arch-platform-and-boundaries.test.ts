@@ -411,16 +411,16 @@ describe('A2 platform lifecycle and signal hooks', () => {
       'broker.allowed',
       'broker.denied',
       'broker.route_circuit',
-      'surface.probe',
+      'evidence.reused',
       'fact.recorded',
       'board.message',
       'board.wakeup',
       'worker.started',
       'worker.complete',
-      'planner.round',
+      'chain_step.created',
       'phase0.discovery',
-      'sast.run',
-      'graph.compacted',
+      'phase0.stage',
+      'agentic.assignment_metrics',
     ]) {
       assert.equal(shouldRefreshRunShell(kind), false, `Expected ${kind} NOT to refresh runShellData`)
     }

@@ -1,27 +1,16 @@
 /**
- * v7 dispatch funnel — coverage regression tests.
+ * Dispatchable-step and circuit-breaker contracts, without network or Docker.
  *
- * The measured v7 defect: the planner reported a plan (opsportal 7 hypotheses, acme 19) while the
- * scheduler dispatched one or two investigations and left the rest `ready`. The loss pinned here,
- * without network or Docker:
- *
- *  - a dry-round or coordinator-done stop could abandon dispatchable ready steps while worker
- *     slots were free. The funnel reports it loudly instead of silently under-reporting coverage.
- *
- * It also pins the dependency-sanitisation contract: a planner-emitted parent id that does not
- * exist can never be satisfied, so it must not strand a step as permanently `pending`.
+ * Pins the dependency-sanitisation contract: a planner-emitted parent id that does not exist can
+ * never be satisfied, so it must not strand a step as permanently `pending`.
  *
  * All fixtures are synthetic: no benchmark/app/route/seed literals.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  DISPATCH_FUNNEL_COUNT_KEYS,
   circuitBreakAction,
   dispatchableReadySteps,
-  emptyDispatchFunnel,
-  evaluateDispatchStop,
-  normalizeDispatchStopReason,
   permanentlyBlockedStepIds,
 } from '../src/server/execution.ts'
 
@@ -98,97 +87,7 @@ test('all-ready queue has no dependency loss', () => {
 })
 
 // ============================================================================
-// 3. Dry/coordinator stop must not strand dispatchable ready work
-// ============================================================================
-
-test('dry stop with ready work and a free slot is deferred, never silently stranded', () => {
-  const evaluation = evaluateDispatchStop({
-    decision: 'stop', reason: 'diminishing_returns', remainingReady: 3, freeSlots: 2,
-  })
-  assert.equal(evaluation.decision, 'continue')
-  assert.equal(evaluation.deferred, true)
-  assert.equal(evaluation.stranded, false)
-  assert.equal(evaluation.stopReason, 'dry_rounds')
-})
-
-test('dry stop with ready work and an idle fleet is a stranded violation', () => {
-  const evaluation = evaluateDispatchStop({
-    decision: 'stop', reason: 'diminishing_returns', remainingReady: 4, freeSlots: 0, inFlight: 0,
-  })
-  assert.equal(evaluation.decision, 'stop')
-  assert.equal(evaluation.stranded, true)
-  assert.equal(evaluation.remainingReady, 4)
-})
-
-test('dry stop with every slot busy is not a violation: the queue drains behind in-flight work', () => {
-  const evaluation = evaluateDispatchStop({
-    decision: 'stop', reason: 'diminishing_returns', remainingReady: 12, freeSlots: 0, inFlight: 6,
-  })
-  assert.equal(evaluation.decision, 'stop')
-  assert.equal(evaluation.stranded, false)
-  assert.equal(evaluation.remainingReady, 12)
-})
-
-test('a genuinely dry queue still stops (diminishing_returns, zero ready steps)', () => {
-  const evaluation = evaluateDispatchStop({
-    decision: 'stop', reason: 'diminishing_returns', remainingReady: 0, freeSlots: 6,
-  })
-  assert.equal(evaluation.decision, 'stop')
-  assert.equal(evaluation.stranded, false)
-  assert.equal(normalizeDispatchStopReason('diminishing_returns'), 'dry_rounds')
-})
-
-test('coordinator_done with ready work is deferred while slots are free', () => {
-  const evaluation = evaluateDispatchStop({
-    decision: 'stop', reason: 'coordinator_done', remainingReady: 5, freeSlots: 6,
-  })
-  assert.equal(evaluation.decision, 'continue')
-  assert.equal(evaluation.deferred, true)
-})
-
-test('budget/request/wall exhaustion may stop with ready work and is not a violation', () => {
-  for (const reason of ['budget_exhausted', 'requests_exhausted', 'wallclock_exhausted']) {
-    const evaluation = evaluateDispatchStop({
-      decision: 'stop', reason, remainingReady: 9, freeSlots: 0,
-      budgetExhausted: reason === 'budget_exhausted',
-      requestExhausted: reason === 'requests_exhausted',
-      wallExhausted: reason === 'wallclock_exhausted',
-    })
-    assert.equal(evaluation.decision, 'stop', reason)
-    assert.equal(evaluation.stranded, false, reason)
-  }
-})
-
-test('a continue decision never reports a deferred or stranded stop', () => {
-  const evaluation = evaluateDispatchStop({ decision: 'continue', reason: 'continue', remainingReady: 0, freeSlots: 6 })
-  assert.equal(evaluation.decision, 'continue')
-  assert.equal(evaluation.deferred, false)
-  assert.equal(evaluation.stranded, false)
-})
-
-test('dry-round stop reason vocabulary maps the scheduler reason', () => {
-  assert.equal(normalizeDispatchStopReason('diminishing_returns'), 'dry_rounds')
-  assert.equal(normalizeDispatchStopReason('coordinator_done'), 'coordinator_done')
-  assert.equal(normalizeDispatchStopReason('continue'), 'running')
-  assert.equal(normalizeDispatchStopReason(null), 'running')
-})
-
-// ============================================================================
-// 4. Structured funnel counts
-// ============================================================================
-
-test('empty funnel starts every structured planned → filtered* → enqueued count at zero', () => {
-  const funnel = emptyDispatchFunnel(3)
-  for (const key of DISPATCH_FUNNEL_COUNT_KEYS) assert.equal(funnel[key], 0, `${key} starts at zero`)
-  assert.ok(DISPATCH_FUNNEL_COUNT_KEYS.includes('planned') && DISPATCH_FUNNEL_COUNT_KEYS.includes('enqueued'))
-  assert.ok(DISPATCH_FUNNEL_COUNT_KEYS.filter(key => key.startsWith('filtered')).length >= 5)
-  assert.equal(funnel.roundNo, 3)
-  assert.equal(funnel.stopReason, 'running')
-  assert.equal(emptyDispatchFunnel().roundNo, 0)
-})
-
-// ============================================================================
-// 6. Circuit-breaker scope: route cooldowns may not pause a run
+// 3. Circuit-breaker policy
 // ============================================================================
 
 test('route-scoped 5xx cooldown never blocks dispatch or pauses the run', () => {

@@ -128,7 +128,7 @@ flowchart TD
   end
   PA --> PB
   subgraph PB["Phase B (dynamic scheduler)"]
-    FW["FrontierWaveController<br/>exec-dispatch.ts + frontier-scheduler.ts"] --> WK["Specialist worker sessions<br/>exec-worker-runner.ts"]
+    FW["Frontier scheduler primitives<br/>frontier-scheduler.ts (unwired, being retired)"] --> WK["Specialist worker sessions<br/>exec-worker-runner.ts"]
     WK -->|"wall-clock settle → v8.hop_checkpoint.v1"| FW
   end
   PB --> L3["Layer-3 coding-prove<br/>prove-host round settlement (settleRound)"]
@@ -158,12 +158,13 @@ patterns, JS request shapes, tRPC procedures, OpenAPI/GraphQL specs and manifest
   was deleted in Tier-B PR-N3, and `verify/floor/*` was deleted in C42 W1-06: Verify-Fix / Gate-6 retests re-execute a
   finding's persisted coding-prove artifact (`retestProveScript`); stored floor findings without one retest `inconclusive`.
 
-**Phase B: dynamic multi-hop scheduler.** `FrontierWaveController` (`exec-dispatch.ts`) drives the
-pure primitives in `frontier-scheduler.ts`:
+**Phase B: dynamic multi-hop scheduler (being retired).** The `exec-dispatch.ts` wave-controller binding,
+dispatch funnel, stop guard, and reinvestigation cap were deleted as dead bookkeeping; the pure primitives
+in `frontier-scheduler.ts` are unit-tested only until they retire:
 
 - a bounded beam (depth 1..6, width 8..16) ranked by `EVI = P(next_hop) × TerminalImpactWeight × SurfaceNovelty / (1 + attempts)`;
 - wave quotas that keep depth ≥2 partial chains from being starved by flat route sweeps, plus a reserved discovery slice;
-- progress-aware termination (`evaluateWaveProgress`) instead of a flat dry-round limit;
+- progress-aware termination (`evaluateWaveProgress`, unit-tested only) instead of a flat dry-round limit;
 - 2-strike dead-end pruning and negative-edge memoization (target: ≤5% re-probe waste).
 
 > **Kill-v8 Stage 2:** the v8 Phase-B dispatch loop, chain planner, World-Graph planner rounds and specialist
@@ -212,13 +213,13 @@ slices only (see `AGENTS.md`).
 | File                               |  LOC | Role                                                                                                                                                                                 | Key symbols                                                                                     |
 | ---------------------------------- | ---: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | `src/server/execution.ts`          | 4363 | Run lifecycle, phase sequencing, budgets, finalize                                                                                                                                   | `Execution`, `execution`, `ExecutionCheckpoint`, `resolvePhaseAFloorWallClockMs`                |
-| `src/server/exec-dispatch.ts`      | 3596 | Scheduling policy, probe selection, frontier wave control                                                                                                                            | `FrontierWaveController`, `evaluateDispatchStop`, `resolvePhaseRequestBudgets`                  |
+| `src/server/exec-dispatch.ts`      | 3596 | Scheduling policy, origin-unavailability reconciliation, per-run orchestration state store                                                                                           | `RunOrchestrationStateStore`, `reconcileUnavailableOriginSteps`, `resolvePhaseRequestBudgets`   |
 | `src/server/exec-worker-runner.ts` |   50 | Terminal assignment handoff + persona-clone disposal (v5–v8 worker plumbing deleted in KILL-DEAD-ENGINE Tier A)                                                                      | `ExecWorkerRunner`, `ExecWorkerHost`                                                            |
 | `src/server/exec-verify.ts`        | 2769 | Bridges agent submissions to the proof kernel                                                                                                                                        | `ExecVerifier`, `runAgentScriptProof`, `syncVerifyArtifactsToLedger`, `extractAgentProofTarget` |
 | `src/server/exec-recon-planner.ts` | 3730 | Phase 0 recon, origin quarantine, post-confirmation variant sweep (v8 invariant seeding / assignment briefs deleted in Purge D2)                                                     | —                                                                                               |
-| `src/server/frontier-scheduler.ts` |  725 | Pure beam/EVI/quotas/termination                                                                                                                                                     | `selectNextWaveAssignments`, `evaluateWaveProgress`, `DEAD_END_STRIKE_LIMIT`                    |
+| `src/server/frontier-scheduler.ts` |  725 | Pure beam/EVI/quotas/termination (unit-tested only, being retired)                                                                                                                   | `selectNextWaveAssignments`, `evaluateWaveProgress`, `DEAD_END_STRIKE_LIMIT`                    |
 | `src/server/graph-coordinator.ts`  |  762 | Typed chain hops and dispatch-plan validation (`extractChainHops` unwired since Purge D2, being retired)                                                                             | `extractChainHops`, `ChainHop`                                                                  |
-| `src/server/world-graph.ts`        |  749 | Bounded World Graph snapshot primitives (v8 planner consumer deleted in Kill-v8 Stage 2)                                                                                             | —                                                                                               |
+| `src/server/world-graph.ts`        |  749 | Open-chain hypothesis parser (open-chain stop-hold consumer deleted; unit-tested only, being retired)                                                                                | —                                                                                               |
 | `src/server/agent-session.ts`      |  317 | Coordinator-chat LLM turn (durable transcript, profile failover); the v5–v8 host worker loop + tool surface was deleted in KILL-DEAD-ENGINE Tier A                                   | `agentTurn`                                                                                     |
 | `src/server/agent-prompts.ts`      |  526 | Coordinator scenario prompts, host tiering, det-lead summaries, specialist routing, wall-clock settlement thresholds (`wallClockSettlementMs` unwired since Purge D2, being retired) | `wallClockSettlementMs`, `classifyHostTier`, `coordinatorPrompt`                                |
 

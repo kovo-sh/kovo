@@ -257,6 +257,7 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
     terminalHopId, ...(comp.omitTerminalExchangeId ? {} : { terminalExchangeId: termId }), claimedImpact: comp.claimedDelta,
     summary: comp.claimedDelta, preChainControlExchangeIds: pre, postChainReadbackExchangeIds: post,
     ...(corrob.length > 0 ? { textExportCorroborationExchangeIds: corrob } : {}),
+    ...(comp.modeAFailureExchangeId ? { modeAFailureExchangeId: comp.modeAFailureExchangeId } : {}),
     ...(comp.v8OracleInput
       ? { oracleFamily: comp.v8OracleInput.family as CompositeProofReceipt['terminalImpact']['oracleFamily'], oracleInput: comp.v8OracleInput.rawInput }
       : {}),
@@ -266,11 +267,12 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
     const term = c.exchanges.find(e => e.id === (comp.terminalExchangeId ?? last.id)) ?? last
     const pre = comp.preChainControlIds ?? c.exchanges.filter(e => e.arm === 'control').map(e => e.id)
     const post = comp.postChainReadbackIds ?? []
-    const hopIds = c.exchanges.filter(e => !pre.includes(e.id) && !post.includes(e.id) && !corrob.includes(e.id)).map(e => e.id)
+    const hopIds = c.exchanges
+      .filter(e => !pre.includes(e.id) && !post.includes(e.id) && !corrob.includes(e.id) && e.id !== comp.modeAFailureExchangeId)
+      .map(e => e.id)
     receipt = {
       chainId: comp.chainId, terminalVulnClass: comp.terminalVulnClass, causalEdges: [],
       replayMode: comp.replayMode ?? 'fresh_clean_replay',
-      ...(comp.modeAFailureExchangeId ? { modeAFailureExchangeId: comp.modeAFailureExchangeId } : {}),
       hops: [hop('hop_1', term, comp.hop1TargetOverride, hopIds.length > 0 ? hopIds : [term.id], comp.claimedDelta, [], [])],
       terminalImpact: impact('hop_1', term.id, pre, post),
     }
@@ -284,7 +286,6 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
     receipt = {
       chainId: comp.chainId, terminalVulnClass: comp.terminalVulnClass,
       replayMode: comp.replayMode ?? 'fresh_clean_replay',
-      ...(comp.modeAFailureExchangeId ? { modeAFailureExchangeId: comp.modeAFailureExchangeId } : {}),
       hops: [
         hop('hop_1', h1, comp.hop1TargetOverride, h1Ids, 'Minted cross-tenant capability handle.', caps, []),
         hop('hop_2', h2, comp.hop2TargetOverride, h2c ? [h2c.id, h2.id] : [h2.id], comp.claimedDelta, [], caps),

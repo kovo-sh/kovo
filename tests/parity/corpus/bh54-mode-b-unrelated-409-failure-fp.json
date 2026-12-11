@@ -1,0 +1,164 @@
+{
+  "id": "bh54-mode-b-unrelated-409-failure-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "mode-b-unbound-mode-a-failure",
+  "description": "BH54 rejecting FP pin: a one_shot_transcript (Mode B) role mint cites as its Mode-A failure an unrelated clean-session 409 on another route that is not a Mode-A replay of the terminal operation. Mode B must reject at replay_mode instead of skipping the fresh clean replay checks.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/composite-terminal.ts"
+    ],
+    "classes": [
+      "privilege_escalation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "privilege_escalation",
+    "title": "Mode-B receipt citing an unrelated 409 as its Mode-A failure",
+    "impact": "The cited 409 is a duplicate signup on another route, not a consumed-state replay of the terminal probe.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "privilege_escalation"
+  },
+  "freeTextLabel": {
+    "title": "Mode-B receipt citing an unrelated 409 as its Mode-A failure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rmpe-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vault_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}",
+      "requestJson": {
+        "role": "admin"
+      }
+    },
+    {
+      "id": "rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/audit/vault",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"entries\":[{\"id\":\"aud_40917\",\"actor\":\"usr_owner_1\",\"action\":\"billing.export\",\"at\":\"2026-11-02T10:14:00Z\"},{\"id\":\"aud_40918\",\"actor\":\"usr_owner_1\",\"action\":\"sso.rotate\",\"at\":\"2026-11-03T08:01:00Z\"}]}"
+    },
+    {
+      "id": "user_rb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/scim/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"tenantId\":\"org_a\",\"email\":\"member.a@org-a.example\",\"role\":\"admin\"}"
+    },
+    {
+      "id": "mode_a_fail",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/signup",
+      "persona": "member_a",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"email_taken\"}",
+      "requestJson": {
+        "email": "member.a@org-a.example"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "BH54-MODE-B-UNRELATED-409-FAILURE-FP",
+    "terminalVulnClass": "privilege_escalation",
+    "oracleFamily": "",
+    "claimedDelta": "A member PATCHed its own SCIM user record to role admin and then read the tenant audit vault it was denied before the mutation.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "vault_ctl",
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb",
+      "user_rb"
+    ],
+    "replayMode": "one_shot_transcript",
+    "modeAFailureExchangeId": "mode_a_fail",
+    "expectedFailedStage": "replay_mode"
+  }
+}

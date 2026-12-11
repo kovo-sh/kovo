@@ -9,7 +9,7 @@
  *     lifetime live-response immunity, and automatic release of `unreachable` & `edge_protected`).
  *  2. R4-H-12: Unified terminal-transition primitive (`reconcileUnavailableOriginSteps`) shared by
  *     origin quarantine and circuit-open; clean restore on unquarantine; shared quarantine-aware
- *     predicate across `dispatchableReadySteps` and `evaluateDispatchStop` so quarantined steps never
+ *     predicate across `dispatchableReadySteps` and `permanentlyBlockedStepIds` so quarantined steps never
  *     hold a run open.
  *  3. R4-H-13: Exhaustive `STEP_STATUS` terminal parent-status propagation in both `addChainStep`
  *     and `refreshReadyChainSteps`, multi-trial sibling preservation on `turn_capped` lineage,
@@ -30,7 +30,6 @@ import {
 import {
   detectQuarantinedOrigins,
   dispatchableReadySteps,
-  evaluateDispatchStop,
   isStepOriginUnavailable,
   permanentlyBlockedStepIds,
   reconcileUnavailableOriginSteps,
@@ -406,16 +405,6 @@ test('R4-H-12.2: run with live origin + quarantined origin holding a ready step 
   assert.equal(stepsNow.find(s => s.id === stepBChild.id)?.status, 'blocked', 'same-origin quarantined pending step must become terminal blocked')
   assert.equal(stepsNow.find(s => s.id === stepBCrossOriginChild.id)?.status, 'tainted', 'cross-origin dependent of quarantined step must become tainted')
   assert.equal(dispatchableReadySteps(stepsNow, undefined, unavailable).length, 0)
-
-  const stopEval = evaluateDispatchStop({
-    decision: 'stop',
-    reason: 'coordinator_done',
-    remainingReady: dispatchableReadySteps(stepsNow, undefined, unavailable).length,
-    freeSlots: 4,
-    inFlight: 0,
-  })
-  assert.equal(stopEval.decision, 'stop', 'evaluateDispatchStop must NOT defer stop on quarantined steps')
-  assert.equal(stopEval.deferred, false)
 
   // Also verify circuit-open steps share the exact same `reconcileUnavailableOriginSteps` primitive.
   const { runId: cbRunId, run: cbRun } = await setupApprovedRun(storage, { seeds: [ORIGIN_A, ORIGIN_B], tier: 2 })

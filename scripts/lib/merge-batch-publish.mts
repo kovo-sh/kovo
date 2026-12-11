@@ -17,6 +17,9 @@
  *     waits see `landed` within one gate of the pass.
  *   - `finish()` is the end-of-run housekeeping: a catch-up push only for unpushed landings, one pool sync when the
  *     final base was not synced yet, and the opt-in post-landing hooks (`runPostLandingHooks`).
+ * Every hook child runs under a registered timeout (`LANDING_GIT_TIMEOUT_MS` for push / fetch,
+ * `WARM_FARM_SYNC_TIMEOUT_MS` for the warm-farm sync): merge-batch holds the merge + queue locks while it publishes,
+ * so a stalled remote must fail the hook loudly (`timed out after <n>ms`) instead of wedging the merge train.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -27,17 +30,29 @@ import type { FastForwardResult, LandingStage } from './merge-batch-landing.mts'
 
 const SCRIPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 
+/** Bound on one landing `git push` / `git fetch` (merge-queue-daemon `pushBase` uses the same 120s). */
+export const LANDING_GIT_TIMEOUT_MS = 120_000
+/** Bound on one `sync-warm-farm.sh` run (bundle streamed over ssh to the warm-farm host). */
+export const WARM_FARM_SYNC_TIMEOUT_MS = 10 * 60_000
+
 export interface HookResult {
   readonly status: number | null
   readonly stdout?: string
   readonly stderr?: string
+  /** Spawn failure or timeout (`ETIMEDOUT`): the child never reported a status. */
+  readonly error?: Error
 }
-/** Child-process seam for push / fetch / warm-farm hooks (merge-batch `deps.runHook`). */
-export type RunHook = (cmd: string, args: readonly string[], o: { cwd: string }) => HookResult
+/** Child-process seam for push / fetch / warm-farm hooks (merge-batch `deps.runHook`); `timeoutMs` is required. */
+export type RunHook = (
+  cmd: string,
+  args: readonly string[],
+  o: { readonly cwd: string; readonly timeoutMs: number },
+) => HookResult
 
-export const defaultRunHook: RunHook = (cmd, args, o) =>
+export const defaultRunHook: RunHook = (cmd, args, { cwd, timeoutMs }) =>
   spawnSync(cmd, args, {
-    ...o,
+    cwd,
+    timeout: timeoutMs,
     env: ensureKovoTmpEnv(),
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -49,6 +64,15 @@ const lastLine = (s: unknown) =>
     .split('\n')
     .slice(-1)[0] || ''
 
+/** A hook child that never reported a status: `timed out after <n>ms` / `spawn failed: …`; null when it exited. */
+function hookAbort(r: HookResult, timeoutMs: number): string | null {
+  if (!r.error) return null
+  const code = (r.error as NodeJS.ErrnoException).code
+  return code === 'ETIMEDOUT'
+    ? `timed out after ${timeoutMs}ms`
+    : `spawn failed: ${r.error.message}`
+}
+
 export type PushOutcome =
   | { readonly kind: 'pushed' }
   | { readonly kind: 'rejected'; readonly originTip: string }
@@ -56,6 +80,8 @@ export type PushOutcome =
 
 export interface PushIo {
   readonly run: RunHook
+  /** Per-child bound for the push and its follow-up fetch (`LANDING_GIT_TIMEOUT_MS` in merge-batch). */
+  readonly timeoutMs: number
   readonly revParse: (ref: string) => string
   readonly isAncestor: (a: string, b: string) => boolean
 }
@@ -65,15 +91,17 @@ export interface PushIo {
  * tip the landing does not contain is `rejected` (another writer landed); anything else is `failed`.
  */
 export function pushLanding(repo: string, base: string, sha: string, io: PushIo): PushOutcome {
-  const p = io.run('git', ['push', 'origin', `${sha}:refs/heads/${base}`], { cwd: repo })
+  const o = { cwd: repo, timeoutMs: io.timeoutMs }
+  const p = io.run('git', ['push', 'origin', `${sha}:refs/heads/${base}`], o)
   if (p.status === 0) return { kind: 'pushed' }
-  const why = `git push origin ${base} rc=${p.status}: ${lastLine(p.stderr)}`
+  const pushWhy = hookAbort(p, io.timeoutMs) ?? `rc=${p.status}: ${lastLine(p.stderr)}`
+  const why = `git push origin ${base} ${pushWhy}`
   const tracking = `refs/remotes/origin/${base}`
-  const f = io.run('git', ['fetch', '--quiet', 'origin', `+refs/heads/${base}:${tracking}`], {
-    cwd: repo,
-  })
-  if (f.status !== 0)
-    return { kind: 'failed', reason: `${why}; fetch failed: ${lastLine(f.stderr)}` }
+  const f = io.run('git', ['fetch', '--quiet', 'origin', `+refs/heads/${base}:${tracking}`], o)
+  if (f.status !== 0) {
+    const fetchWhy = hookAbort(f, io.timeoutMs) ?? `failed: ${lastLine(f.stderr)}`
+    return { kind: 'failed', reason: `${why}; fetch ${fetchWhy}` }
+  }
   const originTip = io.revParse(tracking)
   if (!originTip || io.isAncestor(originTip, sha)) return { kind: 'failed', reason: why }
   return { kind: 'rejected', originTip }
@@ -107,6 +135,8 @@ export interface HookOpts {
 }
 export interface HookDeps {
   readonly runHook?: RunHook
+  /** Catch-up push bound (default `LANDING_GIT_TIMEOUT_MS`; the publisher passes its own `timeoutMs`). */
+  readonly gitTimeoutMs?: number
   readonly warn?: (m: string) => void
   readonly info?: (m: string) => void
 }
@@ -126,24 +156,29 @@ export function runPostLandingHooks(opts: HookOpts, deps: HookDeps = {}): HookOu
   const warn = deps.warn || ((m: string) => process.stderr.write(`merge-batch: warning: ${m}\n`))
   const out: HookOutcome = {}
   if (opts.push) {
-    const p = run('git', ['push', 'origin', opts.base], { cwd: opts.repo })
+    const timeoutMs = deps.gitTimeoutMs ?? LANDING_GIT_TIMEOUT_MS
+    const p = run('git', ['push', 'origin', opts.base], { cwd: opts.repo, timeoutMs })
     out.push = p.status === 0 ? 'ok' : 'failed'
-    const why = lastLine(p.stderr)
+    const abort = hookAbort(p, timeoutMs)
+    const why = abort ? `(${abort})` : `(rc=${p.status}): ${lastLine(p.stderr)}`
     if (p.status !== 0)
-      warn(
-        `--push: git push origin ${opts.base} failed (rc=${p.status}): ${why}; landed locally — push manually`,
-      )
+      warn(`--push: git push origin ${opts.base} failed ${why}; landed locally — push manually`)
   }
   if (opts.syncWarmFarm) {
     const bin = process.env.KOVO_SYNC_WARM_FARM_BIN || join(SCRIPTS_DIR, 'sync-warm-farm.sh')
-    const r = run('bash', [bin, '--ref', opts.base], { cwd: opts.repo })
+    const r = run('bash', [bin, '--ref', opts.base], {
+      cwd: opts.repo,
+      timeoutMs: WARM_FARM_SYNC_TIMEOUT_MS,
+    })
     out.sync = r.status === 0 ? 'ok' : r.status === 75 ? 'offline' : 'failed'
     const line = lastLine(r.stdout)
     if (line) (deps.info || ((m: string) => process.stderr.write(`${m}\n`)))(line) // `sync-warm-farm: SYNCED ...`
     if (out.sync === 'offline')
       warn('--sync-warm-farm: warm-farm host unreachable; skipped (local merge unaffected)')
     else if (out.sync === 'failed')
-      warn(`--sync-warm-farm: sync-warm-farm.sh exited ${r.status}; local merge unaffected`)
+      warn(
+        `--sync-warm-farm: sync-warm-farm.sh ${hookAbort(r, WARM_FARM_SYNC_TIMEOUT_MS) ?? `exited ${r.status}`}; local merge unaffected`,
+      )
   }
   return out
 }
@@ -242,7 +277,10 @@ export function createLandingPublisher(io: PublisherIo) {
       // Nothing to catch up when the final local base is contained in the last pushed landing (a lagging follow).
       const catchUp =
         io.push && pushedSha !== finalSha && !(pushedSha && io.isAncestor(finalSha, pushedSha))
-      const out = runPostLandingHooks({ ...opts, push: catchUp }, deps)
+      const out = runPostLandingHooks(
+        { ...opts, push: catchUp },
+        { ...deps, gitTimeoutMs: io.timeoutMs },
+      )
       return io.push && !catchUp ? { push: 'ok', ...out } : out // every landing already reached origin
     },
   }

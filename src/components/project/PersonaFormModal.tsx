@@ -38,17 +38,6 @@ import type {
 import type { ProjectLoaderData } from './types.ts'
 import { usePersonaCaptureBrowser, usePersonaCaptureStream } from './usePersonaCaptureBrowser.ts'
 
-// Pure model / helpers live in persona-form-model.ts; this module stays the public entry point.
-export {
-  buildProjectDefaultOrigins,
-  PERSONA_LAST_METHOD_KEY,
-  parseStoredAuthMode,
-  personaSaveGate,
-  personaStepLabels,
-  stepPersonaFlow,
-} from './persona-form-model.ts'
-export type { PersonaStep, StaticCredentialKind, UniversalAuthMode } from './persona-form-model.ts'
-
 interface Props {
   open: boolean
   onClose: () => void

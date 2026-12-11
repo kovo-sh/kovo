@@ -1,0 +1,101 @@
+/**
+ * Host attestation of the `step_up_bypass` factor tags (`layer: verify`). The kernel trusts the wrong-factor control's
+ * `stepUpFactor: 'invalid'` and the probe's `'omitted'`, so those tags are never relayed from script role tags: they
+ * hold only when the recorded wire shows the control IS the probe's own request plus extra factor field(s). Same
+ * method, path and non-framing header names; every probe query / decoded body leaf present unchanged; at least one
+ * extra non-empty scalar leaf (the presented factor) that the probe omits. A refusal of any other request (malformed
+ * body, a dropped probe field, an added conditional header) is not a factor refusal, so attestation fails closed.
+ */
+import { safeJsonParse } from '../../core/ports/store-primitives.ts'
+import type { HostExchangeFact } from '../../host-fact-log.ts'
+import { decodeFormBody, requestMediaTypeOf } from './race-twin-request-identity.ts'
+
+/** The recorded request wire the attestation reads (nothing script-declared). */
+type Fact = Readonly<
+  Pick<HostExchangeFact, 'method' | 'pathAndQuery' | 'requestHeaders' | 'rawRequestBody'>
+>
+
+export const STEP_UP_FACTOR_TWIN_GAP =
+  "role:'wrongFactor' must be the role:'probe' request plus the wrong factor: same method, path and headers, every " +
+  'probe query / body field unchanged, and extra non-empty factor field(s) the probe omits (JSON or form body, or ' +
+  'query); a refusal of any other request (malformed body, missing field, added header) never attests the factor'
+
+/** Body framing headers: they follow the body bytes, so a factor field may change them. */
+const FRAMING_HEADERS: ReadonlySet<string> = new Set(['content-length', 'content-type'])
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+const splitPathAndQuery = (f: Fact): readonly [string, string] => {
+  const q = f.pathAndQuery.indexOf('?')
+  return q < 0 ? [f.pathAndQuery, ''] : [f.pathAndQuery.slice(0, q), f.pathAndQuery.slice(q + 1)]
+}
+
+const pointerSegment = (k: string): string => k.replaceAll('~', '~0').replaceAll('/', '~1')
+
+/** Decoded request body (`{}` when empty); `null` = a body that does not decode to a JSON / form object. */
+function decodedBody(f: Fact): Readonly<Record<string, unknown>> | null {
+  const raw = f.rawRequestBody ?? ''
+  if (raw === '') return {}
+  const body =
+    requestMediaTypeOf(f.requestHeaders) === 'application/x-www-form-urlencoded'
+      ? decodeFormBody(raw)
+      : safeJsonParse<unknown>(raw, undefined)
+  return isRecord(body) ? body : null
+}
+
+/**
+ * Carrier leaves of a request: `q/<name>/<i>` query values plus `b<json-pointer>` decoded body leaves (nested empty
+ * objects and arrays are leaves too, so a container change is a difference). Iterative: nesting depth never throws.
+ */
+function carrierLeaves(f: Fact): Map<string, unknown> | null {
+  const body = decodedBody(f)
+  if (body === null) return null
+  const out = new Map<string, unknown>()
+  const query = new URLSearchParams(splitPathAndQuery(f)[1])
+  for (const k of new Set(query.keys()))
+    query.getAll(k).forEach((v, i) => out.set(`q/${pointerSegment(k)}/${i}`, v))
+  const stack = Object.entries(body).map(([k, x]): [string, unknown] => [
+    `b/${pointerSegment(k)}`,
+    x,
+  ])
+  for (let next = stack.pop(); next; next = stack.pop()) {
+    const [at, v] = next
+    const entries = Array.isArray(v) ? v.map((x, i) => [String(i), x] as const) : null
+    const fields = entries ?? (isRecord(v) ? Object.entries(v) : null)
+    if (fields === null || fields.length === 0) out.set(at, v)
+    else for (const [k, x] of fields) stack.push([`${at}/${pointerSegment(k)}`, x])
+  }
+  return out
+}
+
+const headerNames = (f: Fact): ReadonlySet<string> =>
+  new Set(
+    Object.keys(f.requestHeaders)
+      .map(k => k.toLowerCase())
+      .filter(k => !FRAMING_HEADERS.has(k)),
+  )
+
+/** A presented factor value: a non-empty string or a finite number. */
+const isFactorValue = (v: unknown): boolean =>
+  (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v))
+
+/** True iff the wire attests `wrong` presented a factor that `probe` omitted, and that is their only difference. */
+export function stepUpFactorTwinAttested(wrong: Fact, probe: Fact): boolean {
+  if (wrong.method.toUpperCase() !== probe.method.toUpperCase()) return false
+  if (splitPathAndQuery(wrong)[0] !== splitPathAndQuery(probe)[0]) return false
+  const [wh, ph] = [headerNames(wrong), headerNames(probe)]
+  if (wh.size !== ph.size || [...wh].some(k => !ph.has(k))) return false
+  const bodied = [wrong, probe].every(f => (f.rawRequestBody ?? '') !== '')
+  if (
+    bodied &&
+    requestMediaTypeOf(wrong.requestHeaders) !== requestMediaTypeOf(probe.requestHeaders)
+  )
+    return false
+  const [w, p] = [carrierLeaves(wrong), carrierLeaves(probe)]
+  if (!w || !p) return false
+  for (const [k, v] of p)
+    if (!w.has(k) || JSON.stringify(w.get(k)) !== JSON.stringify(v)) return false
+  const factor = [...w].filter(([k]) => !p.has(k))
+  return factor.length > 0 && factor.every(([, v]) => isFactorValue(v))
+}

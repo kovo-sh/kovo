@@ -1,13 +1,7 @@
-import type { Candidate, CheckCoverage, Finding } from '../../../domain.ts'
+import type { CheckCoverage } from '../../../domain.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
-import type { EvidenceReview } from '../../evidence-checks.ts'
 import {
-  FrontierWaveController,
   RunOrchestrationStateStore,
-  type DispatchFunnelCounts,
-  type DispatchStopReason,
-  type FrontierWaveControllerOptions,
-  type ReinvestigationGuard,
   type StructuredStepTarget,
 } from '../assignments/exec-dispatch.ts'
 import {
@@ -18,7 +12,6 @@ import {
 } from '../exec-exchange.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { SpawnTaskOptions, SupervisedTask } from '../../run-actor.ts'
-import type { findings } from '../../storage/schema.ts'
 import type { Assignment, Run } from '../../store.ts'
 
 export type Active = ExecActiveJob
@@ -27,14 +20,8 @@ export type CoordinatorTask = ExecCoordinatorTask
 export interface ExecReconPlannerHost extends ExecCoreServices {
   /** Shared unified per-run orchestration state store (Move O5). */
   runState?: RunOrchestrationStateStore
-  maxDurationMs: number
-  /** C2-B: authoritative per-run workload-scaled wall-clock budget (persisted once per run by `Execution`); `maxDurationMs` is the host default. */
-  runMaxDurationMs?: (run: { id: string; maxDurationMs?: number }) => number
   active: Map<string, Active>
   coordinator: Map<string, CoordinatorTask>
-  plannerDoneRound: Map<string, number>
-  dispatchFunnels: Map<string, DispatchFunnelCounts>
-  detLeadConsumed: Set<string>
   approvedOriginsSet: (run: Run) => Set<string>
   authorize: (job: Active) => boolean
   currentCoordinator: (runId: string, task: CoordinatorTask) => boolean
@@ -44,20 +31,6 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
     permittedAtAdmission: ReadonlySet<string>,
   ) => { grant: Grant; secrets: NamedSecret[]; currentSecrets: () => NamedSecret[] }
   projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
-  baselineFinding: (
-    run: Run,
-    asset: Candidate,
-    review: EvidenceReview,
-  ) => typeof findings.$inferSelect | undefined
-  saveBaselineFinding: (
-    run: Run,
-    asset: Candidate,
-    review: EvidenceReview,
-    status: Finding['status'],
-    reason: string,
-    evidenceIds: string[],
-    existingId?: string,
-  ) => void
   completeWorker: (
     worker: Assignment,
     run: Run,
@@ -65,18 +38,6 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
     evidenceIds: string[],
     checks?: CheckCoverage[],
     secrets?: readonly NamedSecret[],
-  ) => void
-  reinvestigationGuardFor: (runId: string) => ReinvestigationGuard
-  recordDispatchFunnel: (runId: string, funnel: DispatchFunnelCounts) => void
-  noteStrandedReadySteps: (
-    runId: string,
-    detail: {
-      roundNo: number
-      stopReason: DispatchStopReason
-      remainingReady: number
-      dispatched: number
-      planned: number
-    },
   ) => void
   shouldCoordinatorAnswer: (content: string) => boolean
   resetBoardHops: (run: Run) => void
@@ -181,19 +142,8 @@ export abstract class ExecReconPlannerState extends ExecServiceModule<ExecReconP
         }
         state.runLifecycleUnsub = undefined
       }
-      state.plannerEmptyRounds = undefined
-      state.plannerDryRounds = undefined
-      state.plannerCompletedAtLastRound = undefined
-      state.plannerEvidenceFrontier = undefined
-      state.frontierController = undefined
-      state.plannerSeenCausalEdges = undefined
       state.quarantinedOrigins = undefined
       state.stepIds = undefined
-      state.emittedSealedHandleSets.clear()
-      state.detLeadStepKeys.clear()
-      state.detLeadGateRejected.clear()
-      state.cappedLeadReported.clear()
-      state.tierAStepKeys.clear()
     }
   }
 
@@ -226,24 +176,6 @@ export abstract class ExecReconPlannerState extends ExecServiceModule<ExecReconP
       }
     })
     this.runLifecycleUnsubs.set(runId, unsub)
-  }
-
-  /** Return (or initialize) the run-scoped v8 FrontierWaveController bound to Store's CapabilityLedger. */
-  frontierControllerFor(
-    runId: string,
-    options: Omit<FrontierWaveControllerOptions, 'ledger'> = {},
-  ): FrontierWaveController {
-    this.trackRunLifecycle(runId)
-    const state = this.runState.ensure(runId)
-    if (!state.frontierController) {
-      state.frontierController = new FrontierWaveController({
-        ...options,
-        ledger: this.storage.capabilityLedger(runId),
-      })
-    } else {
-      state.frontierController.syncNegativeEdgesFromLedger()
-    }
-    return state.frontierController
   }
 
   protected abstract noteLifecycleWarning(

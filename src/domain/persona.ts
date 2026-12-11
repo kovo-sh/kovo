@@ -128,6 +128,19 @@ export const personaLoginConfigSchema = z
   })
 export type PersonaLoginConfig = z.output<typeof personaLoginConfigSchema>
 
+/**
+ * Typed verdict of a persona sign-in check (`testPersonaAuth`): `ok` signed in and differs from anonymous;
+ * `inconclusive` could not be told apart from anonymous; `blocked` / `expired` per session-liveness detection;
+ * `rejected` HTTP 401/403 or an explicit signed-out status; `failed` any other non-success response.
+ */
+export type PersonaAuthTestOutcome =
+  | 'ok'
+  | 'inconclusive'
+  | 'expired'
+  | 'blocked'
+  | 'rejected'
+  | 'failed'
+
 export const personaPrivileges = ['viewer', 'member', 'admin', 'owner'] as const
 export type PersonaPrivilege = (typeof personaPrivileges)[number]
 export const personaTenantRefSchema = z

@@ -20,8 +20,8 @@ export function actFam(k: string): Exclude<Fam, 'all'> {
   const f = k.split('.')[0]
   if (f === 'broker') return 'broker'
   if (f === 'worker') return 'worker'
-  if (f === 'finding' || f === 'verification' || f === 'retest') return 'finding'
-  if (f === 'planner' || f === 'chain_step' || f === 'graph') return 'planner'
+  if (f === 'finding' || f === 'retest') return 'finding'
+  if (f === 'planner' || f === 'chain_step') return 'planner'
   return 'other'
 }
 const FAMS: [Fam, string][] = [['all', 'All'], ['broker', 'Requests'], ['worker', 'Workers'], ['finding', 'Findings'], ['planner', 'Planner'], ['other', 'Other']]
@@ -31,11 +31,9 @@ const ERROR_ACTIVITY_KINDS = new Set([
   'broker.circuit_open',
   'broker.persona_scope_mismatch',
   'worker.failed',
-  'worker.stall_failed',
   'persona.auth_failed',
   'persona.refresh_failed',
   'threat_model.failed',
-  'deterministic_lane.failed',
 ])
 
 /** True for auth, scope, broker-denial, and failure events that should be highlighted in Activity. */

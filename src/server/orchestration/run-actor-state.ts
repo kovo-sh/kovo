@@ -9,7 +9,6 @@
 import type { PhaseRequestBudgets } from './assignments/exec-dispatch.ts'
 import { KillSwitchTrippedError } from '../kill-switch.ts'
 import { RunAbortError, RunContext } from '../run-context.ts'
-import { RunTombstonedError } from './scope/run-scope.ts'
 import { RunScope as NativeRunScope } from '../core/fx/run-scope.ts'
 import type { Run, Store } from '../store.ts'
 import type {
@@ -251,12 +250,7 @@ const REJECTION_GUARD_SYMBOL = Symbol.for('kovo.runActorRejectionGuard')
 
 /** Typed classification only: run-teardown error classes plus the platform `AbortError` name. */
 export function isOrphanedRunAbortError(reason: unknown): boolean {
-  if (
-    reason instanceof KillSwitchTrippedError ||
-    reason instanceof RunTombstonedError ||
-    reason instanceof RunAbortError
-  )
-    return true
+  if (reason instanceof KillSwitchTrippedError || reason instanceof RunAbortError) return true
   return (
     typeof reason === 'object' &&
     reason !== null &&

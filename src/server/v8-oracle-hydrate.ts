@@ -17,6 +17,7 @@ import {
   sha256Hex,
 } from './kernel/invariants/crypto-forgery.ts'
 import { shannonEntropy } from './kernel/support/signed-url-parse.ts'
+import { OWNER_TENANT_KEYS } from './kernel/support/tenant-nouns.ts'
 import {
   ROLE_RANK,
   isReadMethod,
@@ -456,12 +457,12 @@ const STRUCT_EID_SEG_RE =
 const BARE_HANDLE_RE =
   /^(?:[0-9]+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{24,}|(?:id|rec|doc|inv|usr|user|item|obj|job|exp|tok)[_-][a-z0-9]{4,})$/i
 const ENTITY_ID_KEY_RE = /^(?:id|[a-z][a-z0-9]*_id|[a-z][a-z0-9]*Id)$/
-const TENANT_SCOPE_KEY_RE =
-  /(?:tenant|org|organi[sz]ation|workspace|account|merchant|compan(?:y|ies)|team|customer|realm|owner|group|partner|client|domain)/i
+export const TENANT_SCOPE_KEY_RE =
+  /tenant|org|organi[sz]ation|workspace|account|merchant|compan(?:y|ies)|team|customer|realm|owner|group|partner|client|domain/i
+export const tenantRouteOwnerSegRe = (): RegExp =>
+  /(?:^|\/)(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?)\/([a-z0-9][a-z0-9._-]{1,63})(?:\/|$)/gi
 const TENANT_COLL_RE =
   /(?:^|\/)(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?|teams?|compan(?:y|ies))(?:\/(?:create|new|register|provision))?\/?$/i
-const TENANT_PATH_OWNER_RE =
-  /(?:^|\/)(?:tenants?|orgs?|organizations?|workspaces?|accounts?|merchants?)\/([a-z0-9][a-z0-9._-]{1,63})(?:\/|$)/gi
 const STORAGE_PATH_OWNER_RE =
   /(?:^|\/)(?:files\/)?(?:exports?|downloads?|buckets?|blobs?)\/([a-z0-9][a-z0-9_-]{1,63})(?=\/)/gi
 export const collectServerMintedEntityIds = (entries: Iterable<HEntry>): ReadonlySet<string> => {
@@ -545,7 +546,7 @@ export function extractHostTargetMarkers<T extends HEntry>(
       !(storageOwner && mintedEntityIds?.has(n))
     if (isKnown || okUnk) pathMarkers.add(canon(n))
   }
-  for (const m of normPath.matchAll(TENANT_PATH_OWNER_RE)) addPath(m[1]!, true)
+  for (const m of normPath.matchAll(tenantRouteOwnerSegRe())) addPath(m[1]!, true)
   for (const m of normPath.matchAll(STORAGE_PATH_OWNER_RE))
     if (!isGenericStorageSeg(m[1]!)) addPath(m[1]!, true, true)
   if (knownTenants.size > 0 || tenantAliases) {
@@ -1717,9 +1718,6 @@ function hostAuthzDim(
     : undefined
   return deriveRecordAuthzDimension(view, { personaTenant, preferredTenant, stripUrlTokens })
 }
-const OWNER_TENANT_KEYS = keyVars(
-  'owner_tenant_id owner_org_id destination_tenant dest_tenant_id tenant_id tenant org_id',
-)
 function hydrateDualTenant(h: HCtx): void {
   const { out, raw, idx } = h
   rolesOf(h, DUAL_ROLE_FIELDS)

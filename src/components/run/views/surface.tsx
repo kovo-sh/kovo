@@ -13,7 +13,7 @@ import { fmtDate, fmtN, host, plural, readRunUrlParam, syncRunUrlParam } from '.
 import { CovGlyph, CovSwatch, PinGlyph, SevGlyph, StatusGlyph, TierBars } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
 import { useShortcuts } from '../keyboard.tsx'
-import { CAT_IDX, CATS, COV_L, COV_ST, normFStatus, PHASE_LABEL, prettyCat, RISK, RISKL, SEV, SEV_LABEL, stLabel } from '../meta.ts'
+import { CAT_IDX, CATS, COV_L, COV_ST, normFStatus, PHASE_LABEL, prettyCat, RISK, RISKL, SEV, SEV_LABEL, stepLabel, stLabel } from '../meta.ts'
 import type { CoverageStatus, RiskTier } from '../meta.ts'
 import { cellKey, cellStatus as cellStatusRaw } from '../model.ts'
 import type { Coverage, SurfaceModel, SurfaceOrigin } from '../model.ts'
@@ -582,7 +582,8 @@ function HostInspector({ sel }: InspectorProps) {
         {tm.surfaceTags.length > 4 && <div className="mb-2.5 flex flex-wrap gap-[5px]">{tm.surfaceTags.slice(4).map(t => <Tag key={t}>{t}</Tag>)}</div>}
       </Section>}
       {aps.length > 0 && <Section title="Approvals" right={aps.filter(a => a.status === 'pending').length ? aps.filter(a => a.status === 'pending').length + ' pending' : aps.length}>
-        {aps.slice(0, 6).map(a => <LinkRow key={a.id} glyph={<StatusGlyph status={a.status === 'pending' ? 'waiting_approval' : a.status} />} right={stLabel(a.status)}
+        {aps.slice(0, 6).map(a => <LinkRow key={a.id}
+          glyph={<StatusGlyph status={a.status === 'pending' ? 'waiting_approval' : a.status} />} right={stepLabel(a.status, 'approval')}
           trailing="queue" onClick={() => links.queueItem('ap:' + a.id)}><span className="font-mono text-[12px]">{a.method} {a.pathAndQuery}</span></LinkRow>)}
       </Section>}
       {notes.length > 0 && <Section title="Controls and proof gaps" right={notes.length}>

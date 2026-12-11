@@ -47,10 +47,37 @@
     "src/server/discovery/audit/data-access-obligations.ts::isSchemaUniqueKey",
     "src/server/discovery/audit/data-access-obligations.ts::restrictToRelRoots",
     "src/server/discovery/audit/data-access-obligations.ts::schemaUniqueFields",
+    "src/server/discovery/graph/world-graph.ts::deriveOpenChainHypotheses",
+    "src/server/discovery/graph/world-graph.ts::parseDeclaredChainHops",
     "src/server/discovery/route-ir/walker.ts::repoRelSourcePath",
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/engine/seed-surface.ts::armedRunSeedSurface",
+    "src/server/frontier-scheduler.ts::DEFAULT_BEAM_WIDTH",
+    "src/server/frontier-scheduler.ts::DEFAULT_DISCOVERY_SLICE_SHARE",
+    "src/server/frontier-scheduler.ts::DEFAULT_PARTIAL_CHAIN_MIN_SHARE",
+    "src/server/frontier-scheduler.ts::DEFAULT_UNPRODUCTIVE_WAVE_LIMIT",
+    "src/server/frontier-scheduler.ts::FrontierScheduler",
+    "src/server/frontier-scheduler.ts::MAX_BEAM_WIDTH",
+    "src/server/frontier-scheduler.ts::MAX_CHAIN_DEPTH",
+    "src/server/frontier-scheduler.ts::MAX_CHECKPOINT_BRIEF_BYTES",
     "src/server/frontier-scheduler.ts::MAX_DEAD_END_WASTE_RATE",
+    "src/server/frontier-scheduler.ts::MIN_BEAM_WIDTH",
+    "src/server/frontier-scheduler.ts::MIN_CHAIN_DEPTH",
+    "src/server/frontier-scheduler.ts::branchPreconditionCapIds",
+    "src/server/frontier-scheduler.ts::buildHopCheckpointBrief",
+    "src/server/frontier-scheduler.ts::chainLineageKey",
+    "src/server/frontier-scheduler.ts::clampBeamWidth",
+    "src/server/frontier-scheduler.ts::computeBranchEvi",
+    "src/server/frontier-scheduler.ts::computeBranchPairKey",
+    "src/server/frontier-scheduler.ts::computeNegativeEdgeKey",
+    "src/server/frontier-scheduler.ts::computeSiblingGroupEdgeKey",
+    "src/server/frontier-scheduler.ts::createEmptyReachState",
+    "src/server/frontier-scheduler.ts::evaluateWaveProgress",
+    "src/server/frontier-scheduler.ts::rankAndPruneBeam",
+    "src/server/frontier-scheduler.ts::recordVerifiedHopDepth",
+    "src/server/frontier-scheduler.ts::resolveBeamWidthForTier",
+    "src/server/frontier-scheduler.ts::sanitizeHandleRef",
+    "src/server/frontier-scheduler.ts::selectNextWaveAssignments",
     "src/server/github-auth.ts::resolveGithubPatPath",
     "src/server/host-fact-log.ts::isReservedEvidenceRole",
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
@@ -58,6 +85,7 @@
     "src/server/oracle-invariants.ts::ROLE_NAMES",
     "src/server/oracle-spec.ts::citedProofExchangeIds",
     "src/server/oracle-spec.ts::resolveProofChainShape",
+    "src/server/orchestration/assignments/exec-dispatch-plan.ts::dispatchableReadySteps",
     "src/server/own-org-terminal-guard.ts::extractSealMetadataHeaders",
     "src/server/policy-judge.ts::evaluatePolicyJudge",
     "src/server/policy-judge.ts::maskHostSignedExchangesForPolicyJudge",
@@ -132,46 +160,10 @@
       "expires": "2026-12-23"
     },
     {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
-      "owner": "c23-w0-dead-corroborator-purge",
-      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
-      "owner": "coding-swarm",
-      "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
-      "owner": "c23-w0-dead-corroborator-purge",
-      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/oracle-spec.ts::citedProofExchangeIds",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/retry-governor.ts::isTypedOracleRemediationCode",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
-      "owner": "c47-mwpi-w0-s1",
-      "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
-      "expires": "2026-12-23"
+      "key": "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
+      "owner": "del-legacy-w2a1",
+      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
     },
     {
       "key": "src/server/composite-autodag.ts::augmentCompositeReceiptWithAutoDag",
@@ -180,9 +172,51 @@
       "expires": "2027-01-31"
     },
     {
+      "key": "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
+      "owner": "bl-w5-3-dead-storage-writers",
+      "ticket": "BL-W5-3-KERNEL-CAUSAL-EDGE-KINDS-UNEXPORT",
+      "expires": "2026-12-24"
+    },
+    {
       "key": "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
+      "owner": "purge-2-dead-v8-verify",
+      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
+      "owner": "bl-w5-2-dead-verify-worker-bridge",
+      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
+      "expires": "2026-12-24"
+    },
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
+      "owner": "bl-w5-2-dead-verify-worker-bridge",
+      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
+      "expires": "2026-12-24"
+    },
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
+      "owner": "bl-w5-2-dead-verify-worker-bridge",
+      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
+      "expires": "2026-12-24"
+    },
+    {
+      "key": "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
+      "owner": "c23-w0-dead-corroborator-purge",
+      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
+      "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/core/text/response-similarity.ts::responseSimilarity",
+      "owner": "bl-del-k4-trim-composite-host-structural-diff",
+      "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
       "expires": "2027-01-31"
     },
     {
@@ -210,10 +244,28 @@
       "expires": "2027-01-31"
     },
     {
+      "key": "src/server/discovery/graph/world-graph.ts::deriveOpenChainHypotheses",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/discovery/graph/world-graph.ts::parseDeclaredChainHops",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
       "key": "src/server/discovery/route-ir/walker.ts::repoRelSourcePath",
       "owner": "c52-w2-delete-sink-compiler",
       "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
+      "owner": "coding-swarm",
+      "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
+      "expires": "2027-01-15"
     },
     {
       "key": "src/server/engine/seed-surface.ts::armedRunSeedSurface",
@@ -222,16 +274,190 @@
       "expires": "2027-01-10"
     },
     {
+      "key": "src/server/frontier-scheduler.ts::branchPreconditionCapIds",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::buildHopCheckpointBrief",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::chainLineageKey",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::clampBeamWidth",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::computeBranchEvi",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::computeBranchPairKey",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::computeNegativeEdgeKey",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::computeSiblingGroupEdgeKey",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::createEmptyReachState",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::DEFAULT_BEAM_WIDTH",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::DEFAULT_DISCOVERY_SLICE_SHARE",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::DEFAULT_PARTIAL_CHAIN_MIN_SHARE",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::DEFAULT_UNPRODUCTIVE_WAVE_LIMIT",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::evaluateWaveProgress",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::FrontierScheduler",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::MAX_BEAM_WIDTH",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::MAX_CHAIN_DEPTH",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::MAX_CHECKPOINT_BRIEF_BYTES",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::MIN_BEAM_WIDTH",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::MIN_CHAIN_DEPTH",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::rankAndPruneBeam",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::recordVerifiedHopDepth",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::resolveBeamWidthForTier",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::sanitizeHandleRef",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/frontier-scheduler.ts::selectNextWaveAssignments",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
+    },
+    {
       "key": "src/server/host-fact-log.ts::isReservedEvidenceRole",
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"
     },
     {
+      "key": "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
+      "owner": "c23-w0-dead-corroborator-purge",
+      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
+      "expires": "2026-12-19"
+    },
+    {
       "key": "src/server/kernel/wire-leaves.ts::extractWireLeaves",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/oracle-spec.ts::citedProofExchangeIds",
+      "owner": "purge-2-dead-v8-verify",
+      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/oracle-spec.ts::resolveProofChainShape",
+      "owner": "bl-del-k4-trim-composite-host-structural-diff",
+      "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/orchestration/assignments/exec-dispatch-plan.ts::dispatchableReadySteps",
+      "owner": "bl-w7-1",
+      "ticket": "BL-W8-FRONTIER-SCHEDULER-RETIRE",
+      "expires": "2026-12-25"
     },
     {
       "key": "src/server/own-org-terminal-guard.ts::extractSealMetadataHeaders",
@@ -262,6 +488,18 @@
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/retry-governor.ts::isTypedOracleRemediationCode",
+      "owner": "c42-w1-06-replay-floor-purge",
+      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
+      "owner": "c47-mwpi-w0-s1",
+      "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
+      "expires": "2026-12-23"
     },
     {
       "key": "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
@@ -496,48 +734,6 @@
       "owner": "blfa-w0a-kill-trace-compiler-entry",
       "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/text/response-similarity.ts::responseSimilarity",
-      "owner": "bl-del-k4-trim-composite-host-structural-diff",
-      "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/oracle-spec.ts::resolveProofChainShape",
-      "owner": "bl-del-k4-trim-composite-host-structural-diff",
-      "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
-      "owner": "bl-w5-3-dead-storage-writers",
-      "ticket": "BL-W5-3-KERNEL-CAUSAL-EDGE-KINDS-UNEXPORT",
-      "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
-      "owner": "bl-w5-2-dead-verify-worker-bridge",
-      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
-      "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
-      "owner": "bl-w5-2-dead-verify-worker-bridge",
-      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
-      "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
-      "owner": "bl-w5-2-dead-verify-worker-bridge",
-      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
-      "expires": "2026-12-24"
     }
   ]
 }

@@ -220,6 +220,7 @@ const PINNED_OUTCOME_CHECKS: Counts = {
   'src/server/kernel/oracles/auth-state-machine.ts::evaluateAuthStateMachineOracle::semanticOutcome': 1,
   'src/server/kernel/oracles/auth-state-machine.ts::isCleanOk::semanticOutcome': 1,
   'src/server/kernel/oracles/auth-state-machine.ts::isDenied::semanticOutcome': 2,
+  'src/server/kernel/oracles/auth-state-machine.ts::isAuthzDenied::semanticOutcome': 1,
   'src/server/kernel/oracles/field-scope-rls.ts::classifyMask::semanticOutcome': 2,
   'src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls::semanticOutcome': 1,
   'src/server/kernel/oracles/identity-binding.ts::ctl::semanticOutcome': 1,

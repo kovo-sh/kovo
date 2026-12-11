@@ -1,4 +1,5 @@
 // Formatting helpers shared by every run view. Pure functions, no React.
+import { EVENT_KIND_LABELS } from './event-kind-labels.ts'
 
 export const host = (origin: string | null | undefined) =>
   String(origin ?? '').replace(/^https?:\/\//, '').replace(/\/$/, '')
@@ -61,122 +62,6 @@ export function syncRunUrlParam(key: string, value: string | null | undefined) {
   }
   const next = url.pathname + url.search + url.hash
   window.history.replaceState(window.history.state, '', next)
-}
-
-const EVENT_KIND_LABELS: Record<string, string> = {
-  'broker.exchange': 'HTTP exchange',
-  'broker.allowed': 'Request allowed',
-  'broker.denied': 'Request blocked',
-  'broker.circuit_open': 'Host rate-limited',
-  'broker.route_circuit': 'Route paused',
-  'broker.persona_scope_mismatch': 'Test account scope mismatch',
-  'worker.started': 'Worker started',
-  'worker.complete': 'Worker finished',
-  'worker.failed': 'Worker failed',
-  'worker.canceled': 'Worker canceled',
-  'worker.stall_retry': 'Worker retry',
-  'worker.stall_failed': 'Worker stalled',
-  'worker.provider_stall': 'Model response stalled',
-  'worker.warm_pool_rotated': 'Worker container refreshed',
-  'finding.proposed': 'Finding drafted',
-  'finding.verified': 'Finding confirmed',
-  'finding.updated': 'Finding updated',
-  'finding.confirmation_conflict': 'Verification conflict',
-  'finding.floor_preserved': 'Verified finding preserved',
-  'verification.started': 'Verification started',
-  'retest.queued': 'Fix verification queued',
-  'retest.complete': 'Fix verification finished',
-  'planner.round': 'Planning round',
-  'planner.dry_streak': 'Planning stalled',
-  'planner.capped_reinvestigations': 'Re-investigation limit reached',
-  'planner.ready_steps_stranded': 'Queued steps waiting',
-  'chain_step.created': 'Plan step added',
-  'chain_step.canceled': 'Plan step canceled',
-  'graph.compacted': 'Memory compacted',
-  'fact.recorded': 'Fact recorded',
-  'evidence.reused': 'Evidence reused',
-  'evidence.restricted': 'Evidence restricted',
-  'approval.requested': 'Approval requested',
-  'approval.decided': 'Approval decided',
-  'approval.auto_approved': 'Auto-approved by policy',
-  'approval.auto_denied': 'Auto-denied by policy',
-  'approval.policy_changed': 'Approval policy updated',
-  'approval.pattern_approved': 'Similar requests approved',
-  'approval.batch_approved': 'Pending requests approved',
-  'approval.lease_granted': 'Approval window granted',
-  'approval.lease_revoked': 'Approval window revoked',
-  'approval.worker_parked': 'Worker waiting for approval',
-  'approval.worker_resumed': 'Worker resumed after approval',
-  'run.created': 'Run created',
-  'run.paused': 'Run paused',
-  'run.resumed': 'Run resumed',
-  'run.budget_paused': 'Paused at budget limit',
-  'budget.raised': 'Budget updated',
-  'scope.approved': 'Scope approved',
-  'scope.revoked': 'Scope updated',
-  'scope.environment_mode': 'Environment mode set',
-  'scope.route_denylist': 'Route blocklist updated',
-  'scope.origin_role': 'Host role updated',
-  'goal.revised': 'Goal updated',
-  'discovery.consented': 'Discovery started',
-  'discovery.complete': 'Discovery finished',
-  'phase0.stage': 'Recon stage',
-  'phase0.discovery': 'Recon discovery summary',
-  'phase0.completed': 'Recon completed',
-  'phase0.read_paged': 'Surface store read',
-  'phase0.privileged_surface': 'Privileged routes surfaced',
-  'phase0.param_discovery': 'Parameters discovered',
-  'phase0.runtime_catalog': 'Runtime catalog built',
-  'phase0.declared_surface': 'Declared API ingested',
-  'phase0.truncation': 'Discovery cap reached',
-  'threat_model.saved': 'Threat model saved',
-  'threat_model.failed': 'Threat model failed',
-  'review.planned': 'Review planned',
-  'report.partial': 'Partial report saved',
-  'report.complete': 'Final report ready',
-  'board.message': 'Board message',
-  'board.tainted': 'Board message marked outdated',
-  'coordinator.message': 'Coordinator message',
-  'hint.injected': 'Operator guidance added',
-  'asset.candidate': 'Host discovered',
-  'surface.probe': 'Surface check',
-  'sast.run': 'Code scan',
-  'code_audit.started': 'Code review started',
-  'code_audit.complete': 'Code review finished',
-  'patch.saved': 'Verified patch saved',
-  'persona.authenticated': 'Test account signed in',
-  'persona.auth_failed': 'Test account sign-in failed',
-  'persona.refresh_failed': 'Test account session refresh failed',
-  'scheduler.dispatch': 'Worker dispatched',
-  'scheduler.queue_drain': 'Queue drained',
-  'scheduler.multi_trial': 'Parallel verification',
-  'trial.early_stopped': 'Trial stopped early',
-  'deterministic_engine.confirmed': 'Automated check confirmed',
-  'deterministic_engine.lead': 'Automated lead found',
-  'deterministic_engine.summary': 'Automated scan summary',
-  'deterministic_lane.started': 'Automated scan started',
-  'deterministic_lane.failed': 'Automated scan failed',
-  'deterministic_lane.aborting': 'Automated scan stopping',
-  'deterministic_lane.metrics': 'Automated scan metrics',
-  'deterministic_floor.summary': 'Baseline scan summary',
-  'request_budget.phase_started': 'Request budget phase started',
-  'request_budget.phase_ended': 'Request budget phase ended',
-  'request_budget.floor_settled': 'Baseline budget settled',
-  'request_budget.floor_exhausted': 'Baseline budget reached',
-  'request_budget.agent_exhausted': 'Agent request budget reached',
-  'agentic.assignment_metrics': 'Worker metrics',
-  'agent.proof_obligation': 'Verification check',
-  'agent.gap_validation': 'Coverage gap check',
-  'agent.early_exit': 'Worker finished early',
-  'oob.drain_complete': 'Callback check finished',
-  'oob.receipt_confirmed': 'Callback verified',
-  'proof_gaps.surfaced': 'Coverage gaps noted',
-  'second_order_canary.surfaced': 'Delayed signal detected',
-  'recovery.completed': 'Run recovered',
-  'retention.pruned': 'Old records pruned',
-  'staging.teardown': 'Lab teardown',
-  'staging.untagged_skipped': 'Untagged route skipped',
-  'interrupted': 'Run interrupted',
 }
 
 /** Convert raw dotted event keys (`broker.exchange`) into plain-English labels (`HTTP exchange`). */
@@ -435,6 +320,9 @@ function asNonNegInt(v: unknown): number {
  * Pure browser-safe derivation of the Round-0 5-step recon stepper, discovery counters,
  * frameworks, and per-host signal table. Works seamlessly for both live runs emitting
  * `phase0.stage` telemetry AND historical/in-flight runs without `phase0.stage`.
+ * Phase-0 (`phase0-recon.ts`) emits exactly two live stages — `static_ast` (step 1) and
+ * `host_fingerprint` (steps 1–2); the API-template and auth steps are summary metrics
+ * that settle with `phase0.discovery` / `phase0CompletedAt`, which advance to ranking.
  */
 export function deriveRound0PipelineState(input: Round0DerivationInput): Round0PipelineState {
   const { assignment: a, detail, events = [] } = input
@@ -459,14 +347,10 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
   let discoveryRequests = 0
   let hasPhase0Discovery = false
   let hasPhase0Completed = false
-  let hasTemplateRead = false
-  let hasPrivilegedEvent = false
-  let hasParamDiscoveryEvent = false
   let hasThreatModelSaved = false
   const frameworksSet = new Set<string>()
   const eventMappedOrigins = new Set<string>()
   const privilegedKeys = new Set<string>()
-  const privilegedByOrigin = new Map<string, Set<string>>()
 
   const noteFramework = (fw: unknown) => {
     if (typeof fw !== 'string') return
@@ -498,30 +382,6 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
       if (Array.isArray(d.frameworksDetected)) d.frameworksDetected.forEach(noteFramework)
     } else if (ev.kind === 'phase0.completed') {
       hasPhase0Completed = true
-    } else if (ev.kind === 'phase0.read_paged') {
-      if (typeof d.origin === 'string' && d.origin) eventMappedOrigins.add(d.origin)
-      if (d.phase === 'template_api_paths' || d.phase === 'detail_methods') hasTemplateRead = true
-    } else if (ev.kind === 'phase0.privileged_surface') {
-      hasPrivilegedEvent = true
-      const originVal = typeof d.origin === 'string' ? d.origin : ''
-      if (Array.isArray(d.routes)) {
-        for (const r of d.routes) {
-          if (!r || typeof r !== 'object') continue
-          const rec = r as Record<string, unknown>
-          const m = typeof rec.method === 'string' ? rec.method.toUpperCase() : 'GET'
-          const p = typeof rec.pathTemplate === 'string' ? rec.pathTemplate : ''
-          if (!p) continue
-          const key = `${originVal}|${m} ${p}`
-          privilegedKeys.add(key)
-          if (originVal) {
-            let set = privilegedByOrigin.get(originVal)
-            if (!set) { set = new Set(); privilegedByOrigin.set(originVal, set) }
-            set.add(`${m} ${p}`)
-          }
-        }
-      }
-    } else if (ev.kind === 'phase0.param_discovery') {
-      hasParamDiscoveryEvent = true
     } else if (ev.kind === 'threat_model.saved') {
       hasThreatModelSaved = true
     }
@@ -568,11 +428,6 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
       acc.privSet.add(k)
       privilegedKeys.add(`${ep.origin}|${k}`)
     }
-  }
-
-  for (const [origin, set] of privilegedByOrigin) {
-    const acc = ensureHost(origin)
-    for (const k of set) acc.privSet.add(k)
   }
 
   let authGated = 0
@@ -664,26 +519,13 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
       case 'host_fingerprint':
         activeStepIndex = totalHosts > 1 && (mappedHosts > 0 || endpoints > 0) ? 1 : 0
         break
-      case 'crawl_state_graph':
-        activeStepIndex = 1
-        break
-      case 'api_templates':
-        activeStepIndex = 2
-        break
-      case 'auth_privileged':
-      case 'param_discovery':
-        activeStepIndex = 3
-        break
       default:
         activeStepIndex = endpoints > 0 ? 1 : 0
         break
     }
   } else {
     // Fallback for historical / already-running runs without phase0.stage telemetry
-    if (hasPrivilegedEvent || hasParamDiscoveryEvent) activeStepIndex = 3
-    else if (hasTemplateRead) activeStepIndex = 2
-    else if (endpoints > 0 || mappedHosts >= 2 || requests >= 5) activeStepIndex = 1
-    else activeStepIndex = 0
+    activeStepIndex = endpoints > 0 || mappedHosts >= 2 || requests >= 5 ? 1 : 0
   }
 
   const frameworks = [...frameworksSet].sort((x, y) => x.localeCompare(y))

@@ -8,8 +8,11 @@
  * The prove host records the conversation it observed itself (host-minted id, broker-redacted frames, the upgrade
  * status), after the conversation settled, so its `seq` orders it among the run's hops; `WS` is never a replay-safe
  * read, so it advances the origin mutation epoch like any other own mutating hop. Never target-supplied.
+ * Its `seq` also advances the run's dispatch-order high-water (as the live egress does for its WS facts), so a foreign
+ * dispatch abandoned after a WS anchor landed is stamped as settled after it and stays inside the proof window.
  */
 import type { HostFactLog } from '../../host-fact-log.ts'
+import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** Record one settled `kovo.ws` round exchange into the run fact log (idempotent on its host-minted id). */
@@ -18,7 +21,7 @@ export function recordWsConversationFact(
   ex: RecordedProveExchange,
   durationMs: number,
 ): void {
-  factLog.recordExchange({
+  const fact = factLog.recordExchange({
     exchangeId: ex.exchangeId,
     op: 'ws',
     method: ex.method,
@@ -34,4 +37,5 @@ export function recordWsConversationFact(
     actorTenant: ex.actorTenant,
     durationMs,
   })
+  originDispatchLedgerOf(factLog).observe(fact)
 }
