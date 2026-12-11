@@ -109,6 +109,7 @@ describe('socket.io WS conversations: recorder frame encoding', () => {
       pathAndQuery: WS4,
       personaHandle: null,
       originHeader: null,
+      requestHeaders: {},
       connected: true,
       upgradeStatus: 101,
       upgradeHeaders: {},
