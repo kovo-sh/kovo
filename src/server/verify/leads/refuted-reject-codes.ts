@@ -138,6 +138,8 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   credential_victim_derived: true,
   credential_weak: true,
   cross_principal_handoff: true,
+  // Same request, the owner's object is a strict superset with substantive owner-only keys stripped from the probe's view.
+  cross_tenant_read_sanitized_subset: true,
   delete_probe_zero_affected: true,
   dev_only_or_unclassified: true,
   // C-BIND-2B (terminal registry, `<family>_` prefix): a cited dual-tenant arm was issued by another principal.

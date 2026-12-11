@@ -1202,5 +1202,9 @@
   ],
   "proof_receipt/impact:remediation_mutation_idempotent": [
     "w1c-retry-governor-neon-fp"
+  ],
+  "tenancy_canary/cross_tenant_read_sanitized_subset": [
+    "v10-tenancy-canary-sanitized-subset-nested-numeric-strip-read-fp",
+    "v10-tenancy-canary-sanitized-subset-read-fp"
   ]
 }
