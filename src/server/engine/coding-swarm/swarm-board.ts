@@ -145,7 +145,7 @@ export function buildBoardVaultScrubber(secrets: readonly NamedSecret[]): BoardV
 /** The REQUIRED fact plane of a run's board: in-memory vault scrub, run counters and the durable fact mirror. */
 export interface SwarmBoardFactPlane {
   readonly scrubber: BoardVaultScrubber
-  /** Run counter sink (`coding_swarm.board.fact_*`, `coding_swarm.board.scoped_delivery`). */
+  /** Run counter sink (`coding_swarm.board.fact_*`, `coding_swarm.board.vault_scrubber_*`). */
   readonly count: (name: string, delta?: number) => void
   /** Durable mirror of one posted fact (`/kovo-shared/shared-facts.jsonl`, full `redact()` applied there). */
   readonly mirror: (fact: SwarmSharedFact) => void
@@ -189,14 +189,10 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
   }
 }
 
-/**
- * Whether a note reaches `workerId`'s scoped view (exhaustive over {@link SwarmNoteAudience}); `includeOwn` (checkpoint
- * resume) keeps the worker's own leads / facts.
- */
+/** Whether a note reaches `workerId`'s scoped view (exhaustive over {@link SwarmNoteAudience}). */
 function noteReaches(
   e: SwarmNoteAudience & { readonly workerId: string },
   workerId: string,
-  includeOwn: boolean,
 ): boolean {
   switch (e.audience) {
     case 'board':
@@ -205,7 +201,7 @@ function noteReaches(
       return e.toWorkerId === workerId
     case 'lead':
     case 'fact':
-      return includeOwn || e.workerId !== workerId
+      return e.workerId !== workerId
     case 'all_workers':
       return true
     default:
@@ -383,15 +379,10 @@ export class SwarmBoard {
    * O(N) worker view of the events with `seq > cursor`: every confirmation by another worker, notes addressed to
    * `workerId`, every host system alert, every other worker's lead, and lifecycle events of other workers whose
    * (canonical) lease overlaps the worker's own, and every sibling's shared `fact`. Untargeted Root-only `board` notes
-   * are skipped, and so are the worker's own events unless `includeOwn` (a checkpoint resume re-reading its own
-   * history); the returned cursor is the board head (deltas compose).
+   * and the worker's own events are skipped (a checkpoint resume re-reads its own posts from `readDeltaSince(0)`); the
+   * returned cursor is the board head (deltas compose). Delivered facts count `board.fact_delivered`.
    */
-  readScopedDeltaFor(
-    workerId: string,
-    cursor: number,
-    opts?: { readonly includeOwn?: boolean },
-  ): SwarmBoardDelta {
-    const includeOwn = opts?.includeOwn === true
+  readScopedDeltaFor(workerId: string, cursor: number): SwarmBoardDelta {
     const { cursor: head, events } = this.readDeltaSince(cursor)
     const own = [...this.leases].filter(([, owner]) => owner === workerId).map(([area]) => area)
     const spawned = this.spawnAreas.get(workerId)
@@ -399,17 +390,15 @@ export class SwarmBoard {
     const overlapsOwn = (area: string | undefined): boolean =>
       area !== undefined && own.some(a => leaseAreasOverlap(a, area))
     const relevant = (e: SwarmBoardEvent): boolean => {
-      if (e.kind === 'note') return noteReaches(e, workerId, includeOwn)
-      if (e.workerId === workerId) return includeOwn
+      if (e.kind === 'note') return noteReaches(e, workerId)
+      if (e.workerId === workerId) return false
       if (e.kind === 'confirmed') return true
       return overlapsOwn(e.phase === 'spawned' ? e.area : this.spawnAreas.get(e.workerId))
     }
     const delivered = events.filter(relevant)
-    if (this.factPlane.kind === 'bound' && delivered.length > 0) {
-      const facts = delivered.filter(e => e.kind === 'note' && e.audience === 'fact').length
-      this.factPlane.plane.count('board.scoped_delivery', delivered.length)
-      if (facts > 0) this.factPlane.plane.count('board.fact_delivered', facts)
-    }
+    const facts = delivered.filter(e => e.kind === 'note' && e.audience === 'fact').length
+    if (facts > 0 && this.factPlane.kind === 'bound')
+      this.factPlane.plane.count('board.fact_delivered', facts)
     return { cursor: head, events: delivered }
   }
 

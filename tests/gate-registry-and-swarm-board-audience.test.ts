@@ -5,7 +5,7 @@
  *      mini-repo skips absent inputs (real process, `--print-static-checks`, temp git repo).
  *   2. L07 F1 — `SwarmBoard` notes carry an explicit `audience` discriminant: `kovo-board lead` posts reach every other
  *      running worker's scoped delta and host `[auth_degraded]` alerts reach every worker (never silently dropped);
- *      untargeted facts stay Root-only and direct messages reach only their recipient.
+ *      untargeted notes stay Root-only, shared facts reach every sibling, direct messages reach only their recipient.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -19,6 +19,7 @@ import { bindPersonaAuthNotes } from '../src/server/engine/coding-swarm/coordina
 import { renderSwarmBoardEvent, SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/worker-activity.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const WORKER_GATE = join(REPO_ROOT, 'scripts/worker-gate.sh')
@@ -83,7 +84,7 @@ describe('worker-gate static check registry (L12 P0-1)', () => {
 
 describe('SwarmBoard scoped delivery of leads and system alerts (L07 F1)', () => {
   function board(): SwarmBoard {
-    const b = new SwarmBoard(() => undefined)
+    const { board: b } = factBoundBoard()
     for (const [id, area] of [
       ['w1', 'src/api'],
       ['w2', 'web'],
@@ -94,27 +95,28 @@ describe('SwarmBoard scoped delivery of leads and system alerts (L07 F1)', () =>
     return b
   }
 
-  test('kovo-board lead reaches every other worker; facts stay Root-only; messages reach their recipient', () => {
+  test('kovo-board lead / fact reach every other worker; notes stay Root-only; messages reach their recipient', () => {
     const b = board()
     assert.equal(
       runKovoBoardCommand(b, 'w1', ['lead', 'billing', 'check', 'refunds'], undefined).exitCode,
       0,
     )
-    assert.equal(runKovoBoardCommand(b, 'w1', ['fact', 'untargeted'], undefined).exitCode, 0)
+    assert.equal(runKovoBoardCommand(b, 'w1', ['note', 'untargeted'], undefined).exitCode, 0)
+    assert.equal(runKovoBoardCommand(b, 'w1', ['fact', 'shared'], undefined).exitCode, 0)
     b.postMessage('root', 'w1', 'for w1 only')
     const w2 = b.readScopedDeltaFor('w2', 0).events.map(renderSwarmBoardEvent)
     assert.deepEqual(
       w2,
-      ['#3 lead (w1) -> billing: check refunds'],
-      'a lead outside w2s lease still reaches it',
+      ['#3 lead (w1) -> billing: check refunds', '#5 fact (w1) shared'],
+      'a lead outside w2s lease and a sibling fact reach it; the Root-only note does not',
     )
     const w1 = b.readScopedDeltaFor('w1', 0).events.map(renderSwarmBoardEvent)
     assert.deepEqual(
       w1,
-      ['#5 note (root -> w1) for w1 only'],
-      'own lead and untargeted facts never echo',
+      ['#6 note (root -> w1) for w1 only'],
+      'own lead / fact and untargeted notes never echo',
     )
-    assert.equal(b.readDeltaSince(0).events.length, 5, 'the Root still reads the full board')
+    assert.equal(b.readDeltaSince(0).events.length, 6, 'the Root still reads the full board')
     b.dispose()
   })
 
