@@ -8,6 +8,8 @@
  * booleans / nulls / empty values never count), the canary sits only in keys both views retained, the retained
  * projection carries at least two further substantive keys (a bare reference such as an id plus the planted key is no
  * evidence of a designed shared view), and every victim-persona view of that request agrees. Structural only: no field-name or route vocabulary.
+ * Collection reads: when the matched object is an element of an array in a plain REST `GET` (empty query and body), a
+ * victim-persona plain `GET <probe path>/<matched id>` on the same origin and request plane also counts as a view.
  */
 import type { FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
@@ -17,7 +19,13 @@ import {
   responseLeaf,
   subtreeContainsCanary,
 } from './tenancy-context-swap.ts'
-import { findObjectById, stripErrorSubtrees } from './tenancy-secondary-fk.ts'
+import {
+  findObjectById,
+  hasEmptyQuery,
+  hasEmptyReqBody,
+  hasRangeHdr,
+  stripErrorSubtrees,
+} from './tenancy-secondary-fk.ts'
 import {
   buildOracleFactGraph,
   isAnonExchange,
@@ -40,6 +48,50 @@ const sameRequest = (a: FactExchange, b: FactExchange): boolean =>
     operationRequirement(a, b),
     { dimension: 'requestPlane', claim: a, citation: b },
     { dimension: 'origin', claim: a.origin, citation: b.origin },
+  ]).bound
+/** Plain REST `GET` with no query, body or range: the only shape whose item path is derivable from its collection path. */
+const plainGet = (ex: TenancyCanaryExchange, f: FactExchange): boolean =>
+  f.method === 'GET' &&
+  f.transport === 'rest' &&
+  hasEmptyQuery(ex, f.pathAndQuery) &&
+  hasEmptyReqBody(ex, f) &&
+  !hasRangeHdr(ex, f)
+/** The matched object itself is an array element (identity, same depth bound as `findObjectById`). */
+function isArrayElement(node: unknown, target: object, d = 0): boolean {
+  if (d > 8 || !node || typeof node !== 'object') return false
+  if (Array.isArray(node) && node.includes(target)) return true
+  return Object.values(node).some(v => isArrayElement(v, target, d + 1))
+}
+/** `<probe path>/<id>` when the probe is a plain collection read of the matched object, else null. */
+function itemPathOf(
+  ex: TenancyCanaryExchange,
+  pf: FactExchange,
+  data: unknown,
+  obj: Rec,
+  id: string,
+): string | null {
+  if (
+    !plainGet(ex, pf) ||
+    !isArrayElement(data, obj) ||
+    !/^[^/?#\\]+$/.test(id) ||
+    /^\.+$/.test(id)
+  )
+    return null
+  return `${(pf.pathAndQuery.split(/[?#]/)[0] ?? '').replace(/\/+$/, '')}/${id}`
+}
+/** A victim-persona plain `GET` of exactly the item path, bound to the probe's origin and request plane. */
+const itemReadOf = (
+  ex: TenancyCanaryExchange,
+  f: FactExchange,
+  pf: FactExchange,
+  path: string | null,
+): boolean =>
+  path !== null &&
+  f.pathAndQuery === path &&
+  plainGet(ex, f) &&
+  bindEvidence([
+    { dimension: 'requestPlane', claim: pf, citation: f },
+    { dimension: 'origin', claim: pf.origin, citation: f.origin },
   ]).bound
 /** Too deep counts as non-substantive, so a deep stripped value never vetoes (unchanged verdict). */
 function substantive(v: unknown, d = 0): boolean {
@@ -73,9 +125,10 @@ function sanitizedOwnerView(input: TenancyCanaryInput): string | null {
   const id = innermostCanaryObjectId(probeData, canary)
   const probeObj = id === null ? null : findObjectById(probeData, id)
   if (id === null || !probeObj || !subtreeContainsCanary(probeObj, canary)) return null
+  const itemPath = itemPathOf(input.probeExchange, pf, probeData, probeObj, id)
   const persona = normStr(anchor.actorPersona),
     tenant = normStr(anchor.actorTenant)
-  const views = [anchor, ...(input.transcript ?? []), ...(input.controlExchanges ?? [])]
+  const owned = [anchor, ...(input.transcript ?? []), ...(input.controlExchanges ?? [])]
     .filter(
       ex =>
         !isAnonExchange(ex) &&
@@ -83,16 +136,20 @@ function sanitizedOwnerView(input: TenancyCanaryInput): string | null {
         normStr(ex.actorTenant) === tenant &&
         !isStaleGenerationEvidence(ex),
     )
-    .map(ex => [ex.exchangeId, factOf(ex)] as const)
-    .filter(([, f]) => f.isReadOperation && sameRequest(f, pf))
-    .map(([eid, f]) => {
+    .map(ex => [ex, factOf(ex)] as const)
+    .filter(([, f]) => f.isReadOperation)
+  const agreeing = (group: typeof owned): boolean =>
+    group.every(([, f]) => {
       const ok = f.isSubstantive && !f.hasTypedDenialError
-      return [eid, ok ? findObjectById(stripErrorSubtrees(responseLeaf(f)), id) : null] as const
+      const o = ok ? findObjectById(stripErrorSubtrees(responseLeaf(f)), id) : null
+      return o !== null && isSanitizedSubset(o, probeObj, canary)
     })
-  if (views.length === 0) return null
-  return views.every(([, o]) => o !== null && isSanitizedSubset(o, probeObj, canary))
-    ? views[0]![0]
-    : null
+  // Each group is judged on its own: an item readback never overrides an agreeing same-request group, while a
+  // disagreeing same-request view still blocks the item group.
+  const same = owned.filter(([, f]) => sameRequest(f, pf))
+  const items = owned.filter(([ex, f]) => !sameRequest(f, pf) && itemReadOf(ex, f, pf, itemPath))
+  if (same.length > 0 && agreeing(same)) return same[0]![0].exchangeId
+  return items.length > 0 && agreeing(items) && agreeing(same) ? items[0]![0].exchangeId : null
 }
 /** Post-verdict veto on a confirmed seeded read (baseline-id reads and write / delete modes pass through unchanged). */
 export function sanitizedSubsetVeto<V extends { confirmed: boolean; mode: string; reason: string }>(
@@ -109,7 +166,7 @@ export function sanitizedSubsetVeto<V extends { confirmed: boolean; mode: string
         ...v,
         confirmed: false,
         rejectedBy: 'cross_tenant_read_sanitized_subset',
-        reason: `cross_tenant_read_sanitized_subset: owner readback ${hit} of the same request returned a strict superset`,
+        reason: `cross_tenant_read_sanitized_subset: owner readback ${hit} of the same object returned a strict superset`,
       }
     : v
 }
