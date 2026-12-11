@@ -25,6 +25,11 @@ import {
   type GraphqlSlotSelection,
 } from './codecs/graphql.ts'
 import {
+  decodeGraphqlWsFrame,
+  decodeGraphqlWsResponse,
+  type GraphqlWsOperation,
+} from './codecs/graphql-ws.ts'
+import {
   decodeJsonRpcRequest,
   decodeJsonRpcResponse,
   decodeWsRequest,
@@ -48,7 +53,7 @@ import {
 } from './codecs/rest.ts'
 import { decodeTrpcRequest, decodeTrpcResponse, isTrpcResponseEnvelope } from './codecs/trpc.ts'
 import { lowerHeaders, toRequestView, TRPC_QUERY_ALLOWED } from './operation-args.ts'
-export type { GraphqlSlotInfo, GraphqlSlotSelection }
+export type { GraphqlSlotInfo, GraphqlSlotSelection, GraphqlWsOperation }
 /** Codecs stay internal to `./codecs/*`: the multipart envelope + WS frame primitives are reached only through here. */
 export {
   decodeMultipartEnvelope,
@@ -100,6 +105,8 @@ export interface DecodedRequest {
   readonly subOperations?: string[]
   /** JSON-RPC per-call id keys in request order (`''` = notification) for id-based batch response correlation. */
   readonly rpcIds?: readonly string[]
+  /** GraphQL-over-WS subprotocol + opened operation ids: the response classifies by that subprotocol's grammar. */
+  readonly graphqlWs?: GraphqlWsOperation
   readonly args: Record<string, unknown>
   readonly argSlots: ArgSlot[]
 }
@@ -157,6 +164,7 @@ export interface CodecRequestMatch {
   readonly isBatch?: boolean
   readonly subOperations?: string[]
   readonly rpcIds?: readonly string[]
+  readonly graphqlWs?: GraphqlWsOperation
   readonly args: Record<string, unknown>
   readonly argSlots: ArgSlot[]
   readonly method?: string
@@ -195,7 +203,11 @@ function matchTransport(view: ProtocolRequestView): {
   if (nextAction) return { transport: 'next-action', match: nextAction }
   const socketio = decodeSocketIoRequest(view)
   if (socketio) return { transport: 'socketio', match: socketio }
-  if (isWebSocketRequest(view)) return { transport: 'ws', match: decodeWsRequest(view) }
+  if (isWebSocketRequest(view)) {
+    const graphqlWs = decodeGraphqlWsFrame(view)
+    const match = decodeWsRequest(view)
+    return { transport: 'ws', match: graphqlWs ? { ...match, graphqlWs } : match }
+  }
   if (view.oversizedBody)
     return {
       transport: 'rest',
@@ -230,6 +242,7 @@ export function decodeProtocolRequest(req: ProtocolRequestInput): DecodedRequest
     ...(match.isBatch ? { isBatch: true } : {}),
     ...(match.subOperations ? { subOperations: [...match.subOperations] } : {}),
     ...(match.rpcIds ? { rpcIds: [...match.rpcIds] } : {}),
+    ...(match.graphqlWs ? { graphqlWs: match.graphqlWs } : {}),
     args: match.args,
     argSlots: match.argSlots,
   }
@@ -276,7 +289,9 @@ export function decodeProtocolResponse(
       body = decodeJsonRpcResponse(view, decoded)
       break
     case 'ws':
-      body = decodeWsResponse(view)
+      body = decoded.graphqlWs
+        ? decodeGraphqlWsResponse(view, decoded.graphqlWs)
+        : decodeWsResponse(view)
       break
     case 'socketio':
       body = decodeSocketIoResponse(view, decoded)

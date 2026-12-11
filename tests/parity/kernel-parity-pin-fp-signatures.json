@@ -249,6 +249,8 @@
     "wbcp-single-hop-undeclared-export-hop-fp"
   ],
   "edge_binding/-": [
+    "c53-k5-graphql-ws-fp",
+    "c53-k5-review-graphql-ws-foreign-id-frame-fp",
     "mk-c5l-composite-dup-header-digest-binding-fp",
     "r305-bh31-ws-decoy-frame-type-opkey-alias-fp",
     "r305-bh31-ws-graphql-distinct-subscription-fp",
