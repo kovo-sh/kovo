@@ -268,7 +268,7 @@ test('M2-3b: same-route replay of ONE credential generation, missing evidence, o
 test('M2-3c: distinct-surface temporal revocation behavior is unchanged', () => {
   const ok = evaluateTemporalRevocation({
     credentialKind: 'pat', credentialHandle: 'cap:pat_01', primarySurface: 'http', secondarySurface: 'sse',
-    preRevocationBaseline: rec({ id: 'pre-1', capabilityHandle: 'cap:pat_01' }),
+    preRevocationBaseline: rec({ id: 'pre-1', route: '/api/projects', capabilityHandle: 'cap:pat_01' }),
     revocationEvent: rec({ id: 'rev-1', method: 'DELETE', status: 204, timestampMs: T0 + 100 }),
     primaryDeniedCheck: rec({ id: 'prim-1', route: '/api/projects', status: 401, timestampMs: T0 + 200, capabilityHandle: 'cap:pat_01' }),
     secondarySuccess: rec({ id: 'sec-1', surface: 'sse', route: '/events/stream', timestampMs: T0 + 300, capabilityHandle: 'cap:pat_01', artifactDigest: 'sha256:sse-event-payload' }),

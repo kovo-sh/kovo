@@ -1852,6 +1852,7 @@ describe('v8-wire-l1', async () => {
       credentialHandle: 'cap:hop_1:pat',
       primarySurface: 'http',
       secondarySurface: 'sse',
+      preRevocationBaseline: rec('r0', 900, 200, { capabilityHandle: 'cap:hop_1:pat', route: '/api/me' }),
       revocationEvent: rec('r1', 1000, 200),
       primaryDeniedCheck: rec('r2', 1100, 401, { capabilityHandle: 'cap:hop_1:pat', route: '/api/me' }),
       secondarySuccess: rec('r3', 1200, 200, { capabilityHandle: 'cap:hop_1:pat', route: '/events/stream', json: { secretEvent: 'x' } }),

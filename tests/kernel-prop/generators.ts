@@ -561,7 +561,9 @@ export function staleGuardCase(rng: Rng, kind: StaleGuardKind): StaleGuardCase {
 // v8 family verifier input (temporal_revocation oracle records)
 // =====================================================================================================================
 
-export type TemporalCorruption = 'none' | 'prim_not_denied' | 'sec_denied' | 'prim_before_rev' | 'rev_not_ok' | 'rev_read_method' | 'handle_mismatch' | 'same_surface' | 'reused_id' | 'short_signature' | 'unlinked_principal'
+export type TemporalCorruption =
+  | 'none' | 'prim_not_denied' | 'sec_denied' | 'prim_before_rev' | 'rev_not_ok' | 'rev_read_method' | 'handle_mismatch'
+  | 'same_surface' | 'reused_id' | 'short_signature' | 'unlinked_principal' | 'baseline_missing' | 'baseline_other_resource'
 
 /** Host-signed-record shaped temporal revocation oracle input (purely synthetic; signatures are opaque >= 8-char labels). */
 export function temporalOracleInput(rng: Rng, corruption: TemporalCorruption = 'none'): TemporalRevocationInput {
@@ -571,7 +573,14 @@ export function temporalOracleInput(rng: Rng, corruption: TemporalCorruption = '
   const revocationEvent = rec(`rev_${rng.canaryId('', 5)}`, t0 + 100, { status: 200, method: 'DELETE', route: '/v1/me/tokens/pat_1', actorId: actor })
   const primaryDeniedCheck = rec(`prim_${rng.canaryId('', 5)}`, t0 + 200, { status: 401, method: 'GET', route: `/v1/reports/${rep}`, surface: 'http', actorId: actor, capabilityHandle: handle, json: { error: 'token_revoked' } })
   const secondarySuccess = rec(`sec_${rng.canaryId('', 5)}`, t0 + 300, { status: 200, method: 'POST', route: '/graphql', surface: 'graphql', actorId: actor, capabilityHandle: handle, json: { data: { report: { id: rep, revenueCents: rng.int(10_000, 9_000_000), margin: rng.int(5, 60) / 100 } } } })
-  const input: TemporalRevocationInput = { credentialKind: 'pat', credentialHandle: handle, actorId: actor, primarySurface: 'http', secondarySurface: 'graphql', revocationEvent, primaryDeniedCheck, secondarySuccess }
+  const preRevocationBaseline = rec(`pre_${rng.canaryId('', 5)}`, t0, {
+    status: 200, method: 'GET', route: `/v1/reports/${rep}`, surface: 'http', actorId: actor, capabilityHandle: handle,
+    json: { report: { id: rep } },
+  })
+  const input: TemporalRevocationInput = {
+    credentialKind: 'pat', credentialHandle: handle, actorId: actor, primarySurface: 'http', secondarySurface: 'graphql',
+    preRevocationBaseline, revocationEvent, primaryDeniedCheck, secondarySuccess,
+  }
   switch (corruption) {
     case 'none': break
     case 'prim_not_denied': primaryDeniedCheck.status = rng.pick([200, 204, 404]); break
@@ -584,6 +593,8 @@ export function temporalOracleInput(rng: Rng, corruption: TemporalCorruption = '
     case 'reused_id': secondarySuccess.id = primaryDeniedCheck.id; break
     case 'short_signature': secondarySuccess.hostSignature = 'sig'; break
     case 'unlinked_principal': input.credentialHandle = null; input.actorId = null; break
+    case 'baseline_missing': delete input.preRevocationBaseline; break
+    case 'baseline_other_resource': preRevocationBaseline.route = `/v1/reports/${rng.canaryId('rpt', 5)}`; break
   }
   return input
 }
