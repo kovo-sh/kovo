@@ -13,8 +13,11 @@ import { LEGACY_TERMINAL_RUN_STATUS_ALIASES, TERMINAL_RUN_STATUSES } from '../..
 const TERMINAL_STATUS_SQL_LIST = [...TERMINAL_RUN_STATUSES, ...LEGACY_TERMINAL_RUN_STATUS_ALIASES]
   .map(status => `'${status}'`).join(', ')
 
-/** Shared confirmed-finding filter: operator-triaged false positives and superseded duplicates never count. */
-const COUNTED_FINDING_FILTER = "superseded_by_finding_id IS NULL AND triage_status != 'false_positive'"
+/**
+ * Shared confirmed-finding filter: operator-triaged false positives and superseded duplicates never count.
+ * `scripts/lib/sqlite-funnel-reader.mjs` mirrors it without a `src/server` import; `tests/counted-finding-filter-parity.test.ts` pins both.
+ */
+export const COUNTED_FINDING_FILTER = "superseded_by_finding_id IS NULL AND triage_status != 'false_positive'"
 
 export interface StoreSettingsClient {
   readonly client: DatabaseSync
