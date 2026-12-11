@@ -20,7 +20,7 @@
  *
  * Landing (`closeLandedFixes`, called by startPostMergeReview for every merge-batch landing) closes each open finding
  * named by a `Fixes-post-merge: <id>` trailer in the landed range (`--by` = the trailer commit) or whose owner stream
- * `agents/fix-p0-<id>` landed via a merge-batch merge (`--by` = the owner branch tip), through the ledger close path. `KOVO_POST_MERGE_P0_AUTODISPATCH=0` disables dispatch (tests/offline only; default ON).
+ * `agents/fix-p0-<id>` is in the train's landed branch set (`--by` = that branch's landed sha), through the ledger close path. `KOVO_POST_MERGE_P0_AUTODISPATCH=0` disables dispatch (tests/offline only; default ON).
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
@@ -33,6 +33,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { type BatchBranch } from './merge-batch-blame.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import {
   type FoldedFinding,
@@ -405,30 +406,37 @@ function parseFixesPostMergeIds(message: string): string[] {
 }
 
 /**
- * Owner-branch binding: the exact subject scripts/merge-batch.mjs writes when it lands the dispatcher's
- * `fix-p0-<id>` stream (`Merge agents/fix-p0-pmr-<12 hex> (merge batch)`). Whole-subject anchored, so a branch name
- * that merely contains a pmr id elsewhere never binds.
+ * Owner-branch binding: the dispatcher's `fix-p0-<id>` stream, matched against the train's own landed branch set
+ * (fast-forward and merge-commit landings alike). Whole-name anchored, so a branch name that merely contains a pmr
+ * id elsewhere never binds.
  */
-const OWNER_MERGE_SUBJECT_RE = /^Merge agents\/fix-p0-(pmr-[0-9a-f]{12}) \(merge batch\)$/
+const OWNER_BRANCH_RE = /^agents\/fix-p0-(pmr-[0-9a-f]{12})$/
 
 type CloseVia = 'trailer' | 'owner-branch'
 
 /**
  * Close every open finding landed in `base..head`, bound either by a `Fixes-post-merge: <id>` line (`by` = that
- * commit) or by the merge-batch merge of its owner stream `agents/fix-p0-<id>` (`by` = the merge's second parent,
- * the owner branch tip) — fallback/human commits on the owner branch need not carry the trailer. An id bound both
- * ways closes once; the trailer commit wins.
+ * commit) or by a landed branch named exactly `agents/fix-p0-<id>` (`by` = that branch's pinned landed sha) —
+ * fallback/human commits on the owner branch need not carry the trailer. An id bound both ways closes once; the
+ * trailer commit wins.
  */
 export function closeLandedFixes(
   {
     repo,
     baseSha,
     headSha,
+    branches,
     stateDir,
-  }: { repo: string; baseSha: string; headSha: string; stateDir: string },
+  }: {
+    repo: string
+    baseSha: string
+    headSha: string
+    branches: readonly BatchBranch[]
+    stateDir: string
+  },
   say: (m: string) => void,
 ): Array<{ id: string; by: string }> {
-  const r = spawnSync('git', ['log', '--format=%H%x1f%P%x1f%B%x1e', `${baseSha}..${headSha}`], {
+  const r = spawnSync('git', ['log', '--format=%H%x1f%B%x1e', `${baseSha}..${headSha}`], {
     cwd: repo,
     encoding: 'utf8',
     maxBuffer: 64 << 20,
@@ -436,18 +444,17 @@ export function closeLandedFixes(
   if (r.status !== 0)
     throw new Error(`git log ${baseSha}..${headSha} failed: ${oneLine(r.stderr || '')}`)
   const bindings = new Map<string, { by: string; via: CloseVia }>()
-  const ownerBindings: Array<[string, string]> = []
   for (const entry of r.stdout.split('\x1e')) {
-    const [sha, parents, body] = entry.trim().split('\x1f')
+    const [sha, body] = entry.trim().split('\x1f')
     if (!sha || !body) continue
     for (const id of parseFixesPostMergeIds(body))
       if (!bindings.has(id)) bindings.set(id, { by: sha, via: 'trailer' })
-    const parentShas = (parents ?? '').trim().split(/\s+/).filter(Boolean)
-    const owner = OWNER_MERGE_SUBJECT_RE.exec(body.split('\n', 1)[0]!.trim())
-    if (owner && parentShas.length === 2) ownerBindings.push([owner[1]!, parentShas[1]!])
   }
-  for (const [id, tip] of ownerBindings)
-    if (!bindings.has(id)) bindings.set(id, { by: tip, via: 'owner-branch' })
+  for (const b of branches) {
+    const owner = OWNER_BRANCH_RE.exec(b.name)
+    if (owner && !bindings.has(owner[1]!))
+      bindings.set(owner[1]!, { by: b.sha, via: 'owner-branch' })
+  }
   const ledger = ledgerPath(stateDir)
   const closed: Array<{ id: string; by: string }> = []
   for (const [id, { by, via }] of bindings) {
