@@ -73,6 +73,7 @@ import {
   projectExactScrubbedWireView,
   recordedRequestBody,
   requestBodyTextView,
+  wireCustodyOf,
 } from './live-wire-body.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
@@ -612,6 +613,8 @@ function recordV9Exchange(
     rawRequestBody: sentBody ?? null,
     responseHeaders: traceHeaders,
     rawResponseBody: traceBody,
+    // M1/M3: clean-binary bytes, body cut, raw `Location` count, header clip ride the kernel fact verbatim.
+    ...wireCustodyOf(res),
     actor: actorPersona,
     actorTenant: pRec?.tenantRef ?? null,
     actorPrivilege: pRec?.privilege ?? null,
