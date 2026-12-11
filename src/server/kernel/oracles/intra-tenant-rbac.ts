@@ -219,7 +219,7 @@ function findInterveningMutationId(
     )
       continue
     const f = graph.exchangesById.get(mut.exchangeId)
-    if (f && !f.isReadOperation && isOk(f)) return mut.exchangeId
+    if (f && !f.isReadOperation) return mut.exchangeId
   }
   return null
 }

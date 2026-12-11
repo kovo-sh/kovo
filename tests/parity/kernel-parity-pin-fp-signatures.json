@@ -284,6 +284,9 @@
   "field_scope_rls/canary_echo": [
     "k2a-field-scope-rls-opus-bypass-fp"
   ],
+  "field_scope_rls/intervening_grant": [
+    "r305-c-bind-2f-review-field-scope-5xx-share-mask-window-fp"
+  ],
   "field_scope_rls/witness_no_canary": [
     "v11-k2a-field-scope-typename-mismatch-fp"
   ],
@@ -514,6 +517,9 @@
     "r305-c32-review-foreign-id-alive-forged-subject-fp",
     "r305-c32-review-gql-audit-read-vs-rename-fp",
     "r305-c32-review-idless-alive-forged-subject-fp",
+    "r305-c32-review-intervening-5xx-role-grant-window-fp",
+    "r305-c32-review-intervening-gql-sibling-denied-role-grant-fp",
+    "r305-c32-review-intervening-rpc-error-envelope-readback-window-fp",
     "r305-c32-review-membership-role-only-forged-subject-fp",
     "r305-c32-review-membership-wrapper-forged-subject-fp",
     "r305-c32-review-pmr-deep-listing-custody-anchor-self-mutation-fp",
