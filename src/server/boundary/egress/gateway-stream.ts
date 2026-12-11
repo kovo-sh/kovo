@@ -4,6 +4,7 @@
  */
 import type { ClientRequest, IncomingMessage } from 'node:http'
 import { pipeline } from 'node:stream'
+import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { resolveAndValidateHost } from './gateway-address.ts'
 import {
   bindEgressKillSwitchSignal,
@@ -18,6 +19,17 @@ import { announcePinnedDial, requestPinnedHttp1, resolveEgressDialFloors } from 
 import { EgressDeniedError } from './gateway-types.ts'
 import type { EgressGatewayHost, PinnedAddress } from './gateway-types.ts'
 import type { EgressPolicy } from './gateway.ts'
+
+/**
+ * A request-level transport failure before any response (reset / refused / TLS / socket error) in WHATWG `fetch`'s
+ * rejection contract, `TypeError('fetch failed', { cause })`: this transport returns a `fetch` `Response`, so its
+ * callers classify a reset exactly like a `fetch()` one (the shared provider classifier reads errno codes only inside
+ * that envelope; a bare node error would read as an untyped non-provider failure). Kovo's own refusals pass unchanged.
+ */
+function fetchTransportFailure(err: Error): Error {
+  if (err instanceof EgressDeniedError || err instanceof KillSwitchTrippedError) return err
+  return new TypeError('fetch failed', { cause: err })
+}
 
 /** `egressFetchStream` transport (public contract documented on the `gateway.ts` export). */
 export async function dialPinnedFetchStream(
@@ -140,7 +152,7 @@ export async function dialPinnedFetchStream(
       req.destroy(err)
       finishHeaders(err)
     })
-    req.on('error', err => finishHeaders(err))
+    req.on('error', err => finishHeaders(fetchTransportFailure(err)))
 
     const onAbort = () => {
       const reason =
