@@ -9,8 +9,6 @@
  * Capabilities, all opt-in:
  *   - HTTP/2 (h2 / h2c) with per-(origin, pinned-address) connection pooling and an HTTP/1.1
  *     fallback when the peer cannot speak h2.
- *   - A `RaceBarrier` used by `executeRaceBurst` to release synchronized HTTP/2 streams on one
- *     connection (last-byte gating where a body is present).
  *   - Egress through a corporate HTTP(S) CONNECT proxy or a SOCKS5 proxy, mTLS client
  *     certificates, and an authorized User-Agent/header profile.
  *   - A turn-aware WebSocket session helper (awaited frames, continuation reassembly, cookies).
@@ -38,7 +36,6 @@ import {
   TransportConfigError,
 } from './transport-config.ts'
 import type { HeaderProfile, TransportConfig } from './transport-config.ts'
-import type { RaceBarrier } from './transport-race.ts'
 import { openStream } from './transport-socket.ts'
 import {
   awaitH2Connect,
@@ -62,7 +59,6 @@ import type { MtlsMaterial } from './transport-config.ts'
 // Split modules (behavior-identical re-exports; this file stays the public entry point).
 export { defaultUserAgent, TransportConfigError } from './transport-config.ts'
 export type { EgressProxy, HeaderProfile, MtlsMaterial, TransportConfig } from './transport-config.ts'
-export { RaceBarrier } from './transport-race.ts'
 export { H2UnavailableError } from './transport-h2.ts'
 export { WebSocketSession } from './transport-websocket.ts'
 export type { WsAssembledMessage, WsSessionOptions } from './transport-websocket.ts'
@@ -199,7 +195,6 @@ export type HttpTransportOptions = {
   maxBodyBytes?: number
   readBody?: boolean
   rejectUnauthorized?: boolean
-  raceBarrier?: RaceBarrier
   /** Internal: force the HTTP/1.1 path (used after an h2 downgrade). */
   forceHttp1?: boolean
   /** H-2: Tenant namespace for per-tenant kill-switch checks. */
@@ -326,9 +321,6 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
 
     const requestHeaders = h2Headers(url, methodName, headers)
 
-    // Every participant waits for the barrier before its HEADERS frame is written, so a race
-    // burst arrives on the wire in one event-loop turn on the single pooled connection.
-    if (options.raceBarrier) await options.raceBarrier.arrive()
     signal.throwIfAborted()
 
     return new Promise<RawHttpResponse>((resolve, reject) => {
@@ -496,7 +488,6 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
       try {
         return await sendH2(url, address, signal, options)
       } catch (err) {
-        options.raceBarrier?.skip()
         const protocolFailure = isH2ProtocolFailure(err)
         if (protocolFailure) unavailable.add(key)
         // Never replay a non-idempotent request whose bytes may already have reached the target.
@@ -506,8 +497,6 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
       }
     }
 
-    // Barrier participants that never touch h2 must release their peers.
-    options.raceBarrier?.skip()
     return sendHttp1(url, address, signal, options)
   }) as unknown as HttpTransport
 

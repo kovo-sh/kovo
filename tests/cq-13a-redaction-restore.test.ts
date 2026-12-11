@@ -9,7 +9,7 @@ process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
  *  3. `Execution.disposeRun(runId)` / `RunActor` disposal purges all broker per-run maps
  *     (`sessionJars`, `latestScopeRevisionByRun`, `personaSessionOwnersByRun`,
  *     `personaScopeMismatchesByRun`, `personaScopeMismatchKeysByRun`,
- *     `ephemeralTokenDigestsByRun`, `redactedSecretsByRun`) AND `derived-custody` run budgets
+ *     `ephemeralTokenDigestsByRun`, `redactedSecretsByRun`)
  *     strictly to zero without disturbing concurrent sibling runs.
  */
 import assert from 'node:assert/strict'
@@ -26,13 +26,6 @@ import {
 } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
-import {
-  consumeRunCompositeVerifyBudget,
-  consumeRunSealBudget,
-  getRunCustodyBudgetUsage,
-  hasRunCustodyBudget,
-  resetRunCustodyBudgets,
-} from '../src/server/boundary/custody/derived.ts'
 import { Execution } from '../src/server/execution.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
@@ -282,14 +275,10 @@ test('13a.2: unified resolveJarKey keeps HTTP session jars and sessionCookiesFor
   assert.deepEqual(broker.sessionCookiesForBrowser(reqScope, APP_ORIGIN), [])
 })
 
-test('13a.3: Execution.disposeRun purges all broker per-run maps and derived-custody run budgets to empty while preserving sibling runs', async (t) => {
+test('13a.3: Execution.disposeRun purges all broker per-run maps to empty while preserving sibling runs', async (t) => {
   const storage = makeStore(t)
   const { runId: runA } = await setupApprovedRun(storage, { budgetRequests: 200 })
   const { runId: runB } = await setupApprovedRun(storage, { budgetRequests: 200 })
-  t.after(() => {
-    resetRunCustodyBudgets(runA)
-    resetRunCustodyBudgets(runB)
-  })
 
   // Synthetic 3-segment signed-looking JWT (non-secret test fixture) for Q4 ephemeral digest observation
   const fakeJwt = (tag: string) =>
@@ -343,9 +332,6 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps and derived-cus
       grant,
       signal,
     )
-    // 4. Populate derived-custody run budgets
-    consumeRunSealBudget(runId, 'GET /api/me')
-    consumeRunCompositeVerifyBudget(runId)
   }
 
   // Ensure RunActor exists for runA (exercises actor.registerResource disposal) while runB tests direct disposal too
@@ -363,14 +349,11 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps and derived-cus
   assert.ok(beforeA.personaScopeMismatches > 0, 'runA personaScopeMismatches populated')
   assert.ok(beforeA.ephemeralTokenDigests > 0, 'runA ephemeralTokenDigests populated')
   assert.ok(beforeA.redactedSecrets > 0, 'runA redactedSecrets populated')
-  assert.equal(hasRunCustodyBudget(runA), true, 'runA custody budget populated')
-  assert.equal(getRunCustodyBudgetUsage(runA).sealTotal, 1)
-  assert.equal(getRunCustodyBudgetUsage(runA).compositeVerifyTotal, 1)
 
   // Dispose runA through Execution.disposeRun
   await engine.disposeRun(runA, { terminalState: 'completed', reason: 'test cleanup' })
 
-  // Assert EVERY broker per-run bucket and custody budget for runA is strictly empty
+  // Assert EVERY broker per-run bucket for runA is strictly empty
   assert.deepEqual(broker.getRunStateCounts(runA), {
     sessionJars: 0,
     hasScopeRevision: false,
@@ -381,8 +364,6 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps and derived-cus
   })
   assert.deepEqual(broker.getRegisteredSecrets(runA), [])
   assert.deepEqual(broker.getPersonaScopeMismatches(runA), [])
-  assert.equal(hasRunCustodyBudget(runA), false, 'runA custody budget entry must be deleted on disposeRun')
-  assert.deepEqual(getRunCustodyBudgetUsage(runA), { sealTotal: 0, compositeVerifyTotal: 0, sealByEndpoint: {} })
 
   // Sibling runB must remain completely untouched
   const siblingB = broker.getRunStateCounts(runB)
@@ -392,11 +373,9 @@ test('13a.3: Execution.disposeRun purges all broker per-run maps and derived-cus
   assert.ok(siblingB.personaScopeMismatches > 0)
   assert.ok(siblingB.ephemeralTokenDigests > 0)
   assert.ok(siblingB.redactedSecrets > 0)
-  assert.equal(hasRunCustodyBudget(runB), true)
 
   // Dispose runB (no RunActor created for runB -> exercises Execution.disposeRun fallback cleanupRunState)
   await engine.disposeRun(runB, { terminalState: 'completed', reason: 'test cleanup B' })
-  assert.equal(hasRunCustodyBudget(runB), false)
 
   // Verify raw private maps on RequestBroker have ZERO lingering entries after both runs dispose
   const brokerPriv = broker as unknown as {

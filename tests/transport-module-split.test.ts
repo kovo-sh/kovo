@@ -1,6 +1,6 @@
 /**
  * `boundary/transport/transport.ts` is a backward-compatible facade over cohesive sibling modules
- * (`-config`, `-race`, `-socket`, `-h2`, `-proxy-h1`, `-websocket`). These checks pin the facade's
+ * (`-config`, `-socket`, `-h2`, `-proxy-h1`, `-websocket`). These checks pin the facade's
  * public surface, prove every re-export is the very binding its sibling owns, and smoke the lifted
  * helpers that `createHttpTransport` now delegates to.
  */
@@ -20,7 +20,6 @@ import type {
   WsSessionOptions,
 } from '../src/server/boundary/transport/transport.ts'
 import * as config from '../src/server/boundary/transport/transport-config.ts'
-import * as race from '../src/server/boundary/transport/transport-race.ts'
 import * as h2 from '../src/server/boundary/transport/transport-h2.ts'
 import type { Http2PoolEntry } from '../src/server/boundary/transport/transport-h2.ts'
 import * as proxyH1 from '../src/server/boundary/transport/transport-proxy-h1.ts'
@@ -41,7 +40,6 @@ export type TransportFacadeTypes = [
 /** The pre-split module's runtime export surface, byte-for-byte. */
 const FACADE_VALUE_EXPORTS = [
   'H2UnavailableError',
-  'RaceBarrier',
   'TransportConfigError',
   'WebSocketSession',
   'certObjectToRecord',
@@ -62,7 +60,6 @@ describe('transport facade split', () => {
   test('re-exports are the sibling-owned bindings, not copies', () => {
     assert.equal(facade.TransportConfigError, config.TransportConfigError)
     assert.equal(facade.defaultUserAgent, config.defaultUserAgent)
-    assert.equal(facade.RaceBarrier, race.RaceBarrier)
     assert.equal(facade.H2UnavailableError, h2.H2UnavailableError)
     assert.equal(facade.WebSocketSession, ws.WebSocketSession)
   })

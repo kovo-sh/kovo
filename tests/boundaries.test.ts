@@ -194,29 +194,15 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
   // Tier 0 blocks all live traffic
   await assert.rejects(broker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/' }, makeGrant({ tier: 0 }), sig), /Tier 0/)
 
-  // Tier 1 allows GET/HEAD/OPTIONS, blocks POST and executeBatch
+  // Tier 1 allows GET/HEAD/OPTIONS, blocks POST
   const t1 = await broker.executeHttp({ origin: northstar, method: 'GET', pathAndQuery: '/health' }, makeGrant({ tier: 1 }), sig)
   assert.equal(t1.status, 200)
   await assert.rejects(broker.executeHttp({ origin: northstar, method: 'POST', pathAndQuery: '/mutate' }, makeGrant({ tier: 1 }), sig), /Tier 3/)
-  await assert.rejects(
-    broker.executeBatch([
-      { origin: northstar, method: 'GET', pathAndQuery: '/a' },
-      { origin: northstar, method: 'GET', pathAndQuery: '/b' },
-    ], makeGrant({ tier: 1 }), sig),
-    /Tier 2 or Tier 3/,
-  )
 
-  // Tier 2 allows synchronized executeBatch (2..10) and an explicitly allowlisted sandbox POST,
+  // Tier 2 allows an explicitly allowlisted sandbox POST,
   // blocks non-idempotent/non-allowlisted POST. (The legacy path-substring "idempotent POST"
   // predicate no longer bypasses authorization: a Tier-2 write needs the operator's explicit
   // sandboxWriteAllowlist entry, which is what this regression now uses.)
-  const batch = await broker.executeBatch([
-    { origin: northstar, method: 'GET', pathAndQuery: '/r1' },
-    { origin: northstar, method: 'GET', pathAndQuery: '/r2' },
-    { origin: northstar, method: 'GET', pathAndQuery: '/r3' },
-  ], makeGrant({ tier: 2 }), sig)
-  assert.equal(batch.length, 3)
-
   const gqlOk = await broker.executeHttp(
     { origin: northstar, method: 'POST', pathAndQuery: '/graphql', body: '{"query":"{ __typename }"}' },
     makeGrant({

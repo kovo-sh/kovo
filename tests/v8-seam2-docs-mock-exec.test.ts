@@ -4,8 +4,8 @@
  * Runs in < 5 seconds with zero live LLM calls, zero Docker, and 100% generic fixtures:
  *
  * Part A — Executable Prompt & Skill TS Contract Check:
- *   A.1 Exact 3-way parity of `DerivedSecretKind` across `worker/kovo_verify/kovo_verify.ts`,
- *       `src/server/derived-custody.ts`, and `src/server/verify-rpc.ts`.
+ *   A.1 Exact 2-way parity of `DerivedSecretKind` across `worker/kovo_verify/kovo_verify.ts` and
+ *       `src/server/derived-custody.ts`.
  *   A.2 Every `ctx.*` member and `sealCapability` `kind` referenced in `src/server/agent-prompts.ts`
  *       exists on `VerifyContext` and host custody enums. (The `multihop-chains.md` doc arm and its
  *       TS-fence compile check (old A.3) were retired with `src/skills/`, c17-p3.)
@@ -39,9 +39,6 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SDK_TS_PATH = join(REPO_ROOT, 'worker/kovo_verify/kovo_verify.ts')
 const DERIVED_CUSTODY_PATH = join(REPO_ROOT, resolveCanonicalPath('src/server/derived-custody.ts', loadRepoMoveLedger(REPO_ROOT)))
-// The DERIVED_SECRET_KINDS allowlist that verify-rpc.ts applies via normalizeDerivedSecretKind now
-// lives in the shared egress sanitizer (capability seal & RPC metadata helpers).
-const RPC_SEAL_KINDS_PATH = join(REPO_ROOT, 'src/server/boundary/egress/sanitizer.ts')
 const AGENT_PROMPTS_PATH = join(REPO_ROOT, resolveCanonicalPath('src/server/agent-prompts.ts', loadRepoMoveLedger(REPO_ROOT)))
 
 // ============================================================================
@@ -110,30 +107,6 @@ function extractTypeAliasUnion(source: ts.SourceFile, aliasName: string): string
   return values.sort()
 }
 
-function extractConstSetLiterals(source: ts.SourceFile, varName: string): string[] {
-  const values: string[] = []
-  const visit = (node: ts.Node) => {
-    if (
-      ts.isVariableDeclaration(node)
-      && ts.isIdentifier(node.name)
-      && node.name.text === varName
-      && node.initializer
-      && ts.isNewExpression(node.initializer)
-    ) {
-      let arg: ts.Expression | undefined = node.initializer.arguments?.[0]
-      while (arg && (ts.isAsExpression(arg) || ts.isSatisfiesExpression(arg) || ts.isParenthesizedExpression(arg))) arg = arg.expression
-      if (arg && ts.isArrayLiteralExpression(arg)) {
-        for (const el of arg.elements) {
-          if (ts.isStringLiteral(el)) values.push(el.text)
-        }
-      }
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(source)
-  return values.sort()
-}
-
 function extractCtxReferences(text: string): string[] {
   const refs = new Set<string>()
   for (const match of text.matchAll(/\bctx\.([A-Za-z_][A-Za-z0-9_]*)\b/g)) {
@@ -162,14 +135,12 @@ function extractSealKindLiterals(text: string): string[] {
 // Part A — Executable Prompt & Skill TS Contract Check
 // ============================================================================
 
-test('Part A.1: DerivedSecretKind enum stays in exact 3-way parity across SDK, derived-custody.ts, and verify-rpc.ts', () => {
+test('Part A.1: DerivedSecretKind enum stays in exact 2-way parity across SDK and derived-custody.ts', () => {
   const sdkKinds = extractInterfaceUnionKinds(parseTsFile(SDK_TS_PATH), 'SealCapabilityInput', 'kind')
   const custodyKinds = extractTypeAliasUnion(parseTsFile(DERIVED_CUSTODY_PATH), 'DerivedSecretKind')
-  const rpcKinds = extractConstSetLiterals(parseTsFile(RPC_SEAL_KINDS_PATH), 'DERIVED_SECRET_KINDS')
 
   assert.ok(sdkKinds.length >= 8, `Expected >= 8 DerivedSecretKind entries, got ${sdkKinds.length}`)
   assert.deepEqual(sdkKinds, custodyKinds, 'SealCapabilityInput.kind in kovo_verify.ts must match DerivedSecretKind in derived-custody.ts')
-  assert.deepEqual(rpcKinds, custodyKinds, 'DERIVED_SECRET_KINDS (verify-rpc seal allowlist in boundary/egress/sanitizer.ts) must match DerivedSecretKind in derived-custody.ts')
 })
 
 test('Part A.2: Every documented ctx.* method and sealCapability kind in agent-prompts.ts exists on VerifyContext and host enums', () => {

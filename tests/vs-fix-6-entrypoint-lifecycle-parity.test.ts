@@ -149,7 +149,7 @@ describe('in-process cell: full host-state teardown + env-honoring canary lease'
           'the run native RunScope is disposed, not only the graph child scope',
         )
         const counters = cell.counters()
-        assert.equal(counters['seam.in_process.host_state_released'], 6)
+        assert.equal(counters['seam.in_process.host_state_released'], 5)
         assert.equal(counters['seam.in_process.host_state_errors'], undefined)
         assert.equal(
           canary.listenerInfo().running,

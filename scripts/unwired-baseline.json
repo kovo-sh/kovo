@@ -33,21 +33,7 @@
     "src/server/app-runtime.ts::createAppRuntime",
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
-    "src/server/boundary/custody/derived.ts::SEAL_FIELD_NOT_FOUND_ERROR",
-    "src/server/boundary/custody/derived.ts::SEAL_REGEX_RETIRED_ERROR",
-    "src/server/boundary/custody/derived.ts::awaitAsyncConvergence",
-    "src/server/boundary/custody/derived.ts::computeNonSecretLiteralHmac",
-    "src/server/boundary/custody/derived.ts::consumeRunCompositeVerifyBudget",
-    "src/server/boundary/custody/derived.ts::consumeRunSealBudget",
-    "src/server/boundary/custody/derived.ts::hostHashDerive",
-    "src/server/boundary/custody/derived.ts::resolveVerifyRpcScratchRoot",
-    "src/server/boundary/egress/sanitizer.ts::checkSealRateLimit",
     "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
-    "src/server/boundary/egress/sanitizer.ts::normalizeDerivedSecretKind",
-    "src/server/boundary/egress/sanitizer.ts::resolveSealJsonPath",
-    "src/server/boundary/egress/sanitizer.ts::toPublicCapabilityMeta",
-    "src/server/boundary/egress/sanitizer.ts::validateCapabilitySealValue",
-    "src/server/boundary/transport/admission-denial.ts::admissionDenialCode",
     "src/server/composite-autodag.ts::augmentCompositeReceiptWithAutoDag",
     "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
     "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
@@ -281,96 +267,6 @@
       "owner": "c47-mwpi-w0-s1",
       "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
       "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/boundary/custody/derived.ts::awaitAsyncConvergence",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/custody/derived.ts::computeNonSecretLiteralHmac",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/custody/derived.ts::consumeRunCompositeVerifyBudget",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/custody/derived.ts::consumeRunSealBudget",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/custody/derived.ts::hostHashDerive",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/custody/derived.ts::resolveVerifyRpcScratchRoot",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/custody/derived.ts::SEAL_FIELD_NOT_FOUND_ERROR",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/custody/derived.ts::SEAL_REGEX_RETIRED_ERROR",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/egress/sanitizer.ts::checkSealRateLimit",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/egress/sanitizer.ts::normalizeDerivedSecretKind",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/egress/sanitizer.ts::resolveSealJsonPath",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/egress/sanitizer.ts::toPublicCapabilityMeta",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/egress/sanitizer.ts::validateCapabilitySealValue",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/boundary/transport/admission-denial.ts::admissionDenialCode",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
     },
     {
       "key": "src/server/composite-autodag.ts::augmentCompositeReceiptWithAutoDag",
@@ -928,6 +824,12 @@
       "key": "src/server/verify/replay/composite-grant-helpers.ts::isCrossTenantOwnerPair",
       "owner": "blfa-w0a-kill-trace-compiler-entry",
       "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
+      "owner": "del-legacy-w2a1",
+      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
     }
   ]
