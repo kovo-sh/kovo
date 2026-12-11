@@ -148,7 +148,13 @@ test('(c) clean twin: 5 transport failures and 5 gateway 502s still trip the har
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
 
 test('(d) a prove round waits out the 429 cooldown deferral instead of failing as a transport error', async () => {
-  const { broker } = pacingBroker({ backoffBaseMs: 40 })
+  // Clock pinned to the trip instant until the first admission throws, so the cooldown stays armed however long
+  // host setup takes on a loaded shard; it then resumes real time from exactly the reset instant (the rps pacer
+  // still needs a moving clock to refill after re-admission).
+  const TRIP_AT = 3_000_000
+  let resumed: { at: number; realAt: number } | null = null
+  const now = () => (resumed === null ? TRIP_AT : resumed.at + (Date.now() - resumed.realAt))
+  const { broker } = pacingBroker({ now, backoffBaseMs: 40 })
   for (let i = 0; i < 10; i += 1) broker.status(429)
   const counters: string[] = []
   let calls = 0
@@ -160,7 +166,11 @@ test('(d) a prove round waits out the 429 cooldown deferral instead of failing a
     onCounter: name => void counters.push(name),
     send: async () => {
       calls += 1
-      const release = await broker.slot(1)
+      const release = await broker.slot(1).catch((err: unknown) => {
+        if (err instanceof BrokerThrottled && resumed === null)
+          resumed = { at: TRIP_AT + err.retryAfterMs, realAt: Date.now() }
+        throw err
+      })
       release()
       return { status: 200, headers: {}, body: '{}' }
     },
@@ -175,6 +185,11 @@ test('(d) a prove round waits out the 429 cooldown deferral instead of failing a
     out.failedStage,
     'http_error',
     `round must survive the cooldown: ${out.hint ?? ''}`,
+  )
+  assert.notEqual(
+    out.failedStage,
+    'sandbox_timeout',
+    `the re-admitted hop must settle: ${out.hint ?? ''}`,
   )
   assert.ok(counters.includes('coding_prove.broker_throttled_wait'))
   assert.equal(broker.isCircuitOpen(ORIGIN), false)
