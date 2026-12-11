@@ -281,7 +281,12 @@ export function buildDossier({ run, jobsJson, logText, suspectCommits = [] }) {
   let transientReason = null
   if (failingTests.length === 0) {
     if (allMsgs.some((m) => RUNNER_LOST_RE.test(m)) || (failed.length > 0 && allSteps.length === 0 && allMsgs.length === 0)) transientReason = 'runner_lost'
-    else if (setupSteps.length > 0 && setupSteps.every((s) => SETUP_STEP_RE.test(s)) && allMsgs.some((m) => INFRA_RE.test(m) || REGISTRY_5XX_RE.test(m))) transientReason = 'infra_setup_flake'
+    else if (
+      setupSteps.length > 0 &&
+      setupSteps.every((s) => SETUP_STEP_RE.test(s)) &&
+      allMsgs.some((m) => INFRA_RE.test(m) || REGISTRY_5XX_RE.test(m))
+    )
+      transientReason = 'infra_setup_flake'
   }
   return {
     runId: String(run.databaseId),
