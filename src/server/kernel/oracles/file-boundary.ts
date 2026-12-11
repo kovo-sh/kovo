@@ -654,6 +654,17 @@ function echoLayer(s: string): string[] {
       .map(b => Buffer.from(b).toString('latin1')),
   ]
 }
+/**
+ * Lenient base64 decoders (Node `Buffer.from(_, 'base64')`, Python `b64decode`, PHP `base64_decode`) skip every
+ * non-alphabet byte, so separator-split base64 (`UEsD.BBQA`, JSON `\t`) still stores the client's archive: decode the
+ * view's alphabet-only projection (JSON short escapes dropped) at each alignment. Needle-checked only, never re-fed.
+ */
+function lenientBase64Views(v: string): string[] {
+  const alpha = v.replace(/\\[nrtbf"\\]/g, '').replace(/[^A-Za-z0-9+/_-]+/g, '')
+  return Array.from({ length: 4 }, (_, k) =>
+    Buffer.from(alpha.slice(k), 'base64').toString('latin1'),
+  )
+}
 /** A needle in a plane or any decoded view of it; a view still decoding past the depth fails closed as an echo. */
 function planeEchoesArchive(plane: string, needles: readonly string[]): boolean {
   const seen = new Set<string>()
@@ -661,7 +672,8 @@ function planeEchoesArchive(plane: string, needles: readonly string[]): boolean 
   for (let depth = 0; frontier.length > 0; depth++) {
     if (depth > DECODE_ROUNDS) return true
     for (const v of frontier) {
-      if (needles.some(n => v.includes(n))) return true
+      const views = [v, ...lenientBase64Views(v)]
+      if (views.some(x => needles.some(n => x.includes(n)))) return true
       seen.add(v)
     }
     frontier = [...new Set(frontier.flatMap(echoLayer))].filter(v => !seen.has(v))

@@ -527,3 +527,40 @@ describe('file_boundary archive_entry_traversal: independent R3-05 review pins',
     }
   })
 })
+
+describe('file_boundary archive_entry_traversal: lenient base64 echo review pins', () => {
+  interface Pin {
+    readonly id: string
+    readonly input: Rec
+    readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
+  }
+  const CASE = join(
+    dirname(fileURLToPath(import.meta.url)),
+    'parity/corpus/r305-c54-k4-zip-review-lenient-base64-separator-echo-fp.json',
+  )
+  it('rejects a client-built archive uploaded as separator-split base64 (lenient decoders skip separators)', () => {
+    const review = JSON.parse(readFileSync(CASE, 'utf8')) as {
+      side: string
+      expected: { confirmed: boolean }
+      fileBoundaryPins: Pin[]
+    }
+    assert.equal(review.side, 'fp')
+    assert.equal(review.expected.confirmed, false)
+    assert.ok(
+      review.fileBoundaryPins.some(p => p.expected.confirmed),
+      'TP twin survives the fix',
+    )
+    for (const p of review.fileBoundaryPins) {
+      const v = run(structuredClone(p.input))
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reason}`)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reasonCode}`)
+    }
+  })
+
+  it('a separator-split base64 upload decodes to the exact archive under a lenient decoder', () => {
+    const zip = buildZip([{ name: ESCAPING }], { streamed: true })
+    const quads = zip.toString('base64').match(/.{1,4}/g) ?? []
+    for (const sep of ['.', '\t', ' | '])
+      assert.ok(Buffer.from(quads.join(sep), 'base64').equals(zip))
+  })
+})
