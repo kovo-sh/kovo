@@ -1,0 +1,164 @@
+/**
+ * Rung-1 (<5s, $0) `step_up_bypass` factor custody when the app carries the step-up factor in a request header
+ * (`x-otp`) instead of a query / body field. The wrong-factor control is the probe's own request plus ONE
+ * non-credential factor header the probe omits (or sends empty); query and body stay identical. A differing
+ * credential / session / anti-forgery / request-shaping header, two presented headers, or a header plus a body / query
+ * leaf never attests (0 FP). End to end through `createSeamScanRuntime` -> untouched `protocol_state` kernel, the
+ * header twin confirms on the vulnerable twin and is rejected on the clean twin.
+ */
+import assert from 'node:assert/strict'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { describe, it, type TestContext } from 'node:test'
+import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { stepUpFactorTwinAttested } from '../src/server/verify/inline/step-up-factor-twin.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+type Headers = Readonly<Record<string, string>>
+const req = (
+  headers: Headers,
+  rawRequestBody: string | null = '{"r":"x"}',
+  pathAndQuery = '/a',
+) => ({
+  method: 'POST',
+  pathAndQuery,
+  requestHeaders: { cookie: 'sid=a', 'content-type': 'application/json', ...headers },
+  rawRequestBody,
+})
+
+describe('stepUpFactorTwinAttested: a header-carried factor', () => {
+  it('attests one non-credential factor header the probe omits or sends empty', () => {
+    const pairs = [
+      [req({ 'X-OTP': '000000' }), req({})],
+      [req({ 'x-mfa-code': '000000' }), req({})],
+      [req({ 'X-Step-Up-Code': '12' }, null, '/a?r=x'), req({}, null, '/a?r=x')],
+      [req({ 'X-OTP': '000000' }), req({ 'X-OTP': '' })],
+      [req({ 'x-otp': '000000', cookie: 'sid=rotated' }), req({ 'X-OTP': ' ' })],
+    ] as const
+    for (const [wrong, probe] of pairs)
+      assert.equal(stepUpFactorTwinAttested(wrong, probe), true, JSON.stringify(wrong))
+  })
+
+  it('never attests a credential, session, anti-forgery or request-shaping header difference', () => {
+    const probe = req({})
+    for (const headers of [
+      { authorization: 'Bearer 000000' },
+      { 'proxy-authorization': 'Basic 000000' },
+      { 'x-csrf-token': '000000' },
+      { 'x-xsrf-token': '000000' },
+      { 'x-api-key': '000000' },
+      { 'x-session-id': '000000' },
+      { 'x-mfa-token': '000000' },
+      { origin: 'http://elsewhere' },
+      { referer: 'http://elsewhere/' },
+      { host: 'elsewhere' },
+      { 'x-forwarded-for': '10.0.0.1' },
+      { 'if-match': '"stale"' },
+      { 'x-tenant-id': 't2' },
+    ] as readonly Headers[])
+      assert.equal(stepUpFactorTwinAttested(req(headers), probe), false, JSON.stringify(headers))
+    const noCookie = {
+      method: 'POST',
+      pathAndQuery: '/a',
+      requestHeaders: {},
+      rawRequestBody: null,
+    }
+    assert.equal(stepUpFactorTwinAttested(req({}, null), noCookie), false, 'cookie added')
+    const emptyAuth = req({ authorization: '' })
+    assert.equal(stepUpFactorTwinAttested(req({ authorization: 'Bearer x' }), emptyAuth), false)
+    const typed = req({ 'content-type': 'text/plain' })
+    assert.equal(stepUpFactorTwinAttested(typed, probe), false, 'content-type is not a factor')
+  })
+
+  it('never attests two presented headers, or a header plus a body / query leaf', () => {
+    for (const [wrong, probe] of [
+      [req({ 'x-otp': '000000', 'x-mfa-code': '000000' }), req({})],
+      [req({ 'x-otp': '000000', 'x-mfa-code': '000000' }), req({ 'x-mfa-code': '' })],
+      [req({ 'x-otp': '000000' }, '{"r":"x","otp":"000000"}'), req({})],
+      [req({ 'x-otp': '000000' }, '{"r":"y"}'), req({})],
+      [req({ 'x-otp': '000000' }, null, '/a?r=x&otp=1'), req({}, null, '/a?r=x')],
+      [req({ 'x-otp': '000000' }, '{"r":'), req({})],
+      [req({ 'x-otp': '' }), req({})],
+      [req({ 'x-otp': '000001' }), req({ 'x-otp': '000000' })],
+      [req({}), req({ 'x-otp': '' })],
+      [req({ 'x-otp': '000000' }), req({ 'x-trace': '1' })],
+      [{ ...req({ 'x-otp': '000000' }), method: 'DELETE' }, req({})],
+      [req({ 'x-otp': '000000' }, '{"r":"x"}', '/b'), req({})],
+    ] as const)
+      assert.equal(stepUpFactorTwinAttested(wrong, probe), false, JSON.stringify(wrong))
+  })
+})
+
+type Variant = 'vuln' | 'clean'
+const MEMBER_SID = 'member-session-91c7e04a2b6d5f38'
+const VALID_OTP = '424242'
+const live = new Map<Variant, boolean>()
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json' })
+  res.end(JSON.stringify(body))
+}
+
+/** `vuln` checks `x-otp` only when presented; `clean` always requires it. */
+function route(variant: Variant, req: IncomingMessage, path: string, res: ServerResponse) {
+  if (path === '/reset') return (live.set(variant, true), sendJson(res, 200, {}))
+  if (path !== '/items/7') return sendJson(res, 404, {})
+  if (!(req.headers.cookie ?? '').includes(`sid=${MEMBER_SID}`)) return sendJson(res, 401, {})
+  if (req.method === 'GET') {
+    return live.get(variant) === false
+      ? sendJson(res, 404, { error: 'gone' })
+      : sendJson(res, 200, { item: { id: 7 } })
+  }
+  if (req.method !== 'DELETE') return sendJson(res, 405, {})
+  const otp = req.headers['x-otp']
+  if (variant === 'clean' && otp !== VALID_OTP) return sendJson(res, 403, { error: 'step_up' })
+  if (variant === 'vuln' && otp !== undefined && otp !== VALID_OTP)
+    return sendJson(res, 400, { error: 'step_up' })
+  live.set(variant, false)
+  return sendJson(res, 200, { ok: true })
+}
+
+async function runtimeFor(t: TestContext) {
+  const app = await listenDisposable(t, (req, res) => {
+    req.resume()
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://loopback')
+      const variant = url.pathname.split('/')[1]
+      if (variant !== 'vuln' && variant !== 'clean') return sendJson(res, 404, {})
+      route(variant, req, url.pathname.slice(variant.length + 1), res)
+    })
+  })
+  const rt = await createSeamScanRuntime({
+    target: app.origin,
+    personas: { member: { tenant: 't1', role: 'member', cookies: { sid: MEMBER_SID } } },
+  })
+  t.after(() => rt.dispose())
+  return (variant: Variant) =>
+    rt.kernel.runProofScript({
+      oracle: 'step_up_bypass',
+      script: `
+        const url = kovo.args.base + '/items/7'
+        await kovo.post('anonymous', kovo.args.base + '/reset', { json: {} })
+        await kovo.http('member', url, { method: 'DELETE', json: { reason: 'cleanup' },
+          headers: { 'x-otp': '000000' }, role: 'wrongFactor' })
+        await kovo.http('anonymous', url, { method: 'DELETE', json: { reason: 'cleanup' }, role: 'unauthControl' })
+        await kovo.get('member', url, { role: 'beforeRead' })
+        await kovo.http('member', url, { method: 'DELETE', json: { reason: 'cleanup' }, role: 'probe' })
+        await kovo.get('member', url, { role: 'afterRead' })`,
+      args: { base: `/${variant}`, effect: 'resource_deletion', statePath: ['item', 'id'] },
+    }) as Promise<ProofScriptOutcome>
+}
+
+const brief = (out: ProofScriptOutcome): string =>
+  JSON.stringify({ rc: out.reasonCode, h: out.hint })
+
+describe('step_up_bypass header-carried factor end to end', () => {
+  it('clean-twin positive: the header factor twin confirms on the vulnerable twin only', async t => {
+    const prove = await runtimeFor(t)
+    const vuln = await prove('vuln')
+    assert.equal(vuln.confirmed, true, `vuln must confirm: ${brief(vuln)}`)
+    const clean = await prove('clean')
+    assert.equal(clean.confirmed, false, `clean must not confirm: ${brief(clean)}`)
+    assert.match(clean.reasonCode ?? '', /probe_rejected/, brief(clean))
+  })
+})

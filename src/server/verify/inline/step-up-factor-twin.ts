@@ -2,10 +2,17 @@
  * Host attestation of the `step_up_bypass` factor tags (`layer: verify`). The kernel trusts the wrong-factor control's
  * `stepUpFactor: 'invalid'` and the probe's `'omitted'`, so those tags are never relayed from script role tags: they
  * hold only when the recorded wire shows the control IS the probe's own request plus extra factor field(s). Same
- * method, path and non-framing header names; every probe query / decoded body leaf present unchanged; at least one
- * extra non-empty scalar leaf (the presented factor) that the probe omits. A refusal of any other request (malformed
- * body, a dropped probe field, an added conditional header) is not a factor refusal, so attestation fails closed.
+ * method, path and non-framing header names; every probe query / decoded body leaf present unchanged; and the presented
+ * factor is EITHER extra non-empty scalar leaf(s) the probe omits OR exactly one factor header (absent or empty on the
+ * probe, non-empty on the control) with query / body unchanged. A factor header is never a credential, session,
+ * anti-forgery or request-shaping header (the shared `core/http/credential-headers.ts` vocabulary). A refusal of any
+ * other request (malformed body, a dropped probe field, an added conditional header) is not a factor refusal, so
+ * attestation fails closed.
  */
+import {
+  isNonCredentialShapingHeader,
+  isRedactionCandidateHeader,
+} from '../../core/http/credential-headers.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { decodeFormBody, requestMediaTypeOf } from './race-twin-request-identity.ts'
@@ -18,7 +25,8 @@ type Fact = Readonly<
 export const STEP_UP_FACTOR_TWIN_GAP =
   "role:'wrongFactor' must be the role:'probe' request plus the wrong factor: same method, path and headers, every " +
   'probe query / body field unchanged, and extra non-empty factor field(s) the probe omits (JSON or form body, or ' +
-  'query); a refusal of any other request (malformed body, missing field, added header) never attests the factor'
+  'query) or one non-credential factor header the probe omits or sends empty; a refusal of any other request ' +
+  '(malformed body, missing field, added auth / CSRF / conditional header) never attests the factor'
 
 /** Body framing headers: they follow the body bytes, so a factor field may change them. */
 const FRAMING_HEADERS: ReadonlySet<string> = new Set(['content-length', 'content-type'])
@@ -76,16 +84,39 @@ const headerNames = (f: Fact): ReadonlySet<string> =>
       .filter(k => !FRAMING_HEADERS.has(k)),
   )
 
+/** Lowercase-name header lookup over the recorded wire (`''` when absent). */
+const headerValue = (f: Fact, lower: string): string =>
+  Object.entries(f.requestHeaders).find(([k]) => k.toLowerCase() === lower)?.[1] ?? ''
+
 /** A presented factor value: a non-empty string or a finite number. */
 const isFactorValue = (v: unknown): boolean =>
   (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v))
+
+/** A header that may carry a step-up factor: never a credential / session / anti-forgery / request-shaping name. */
+const isFactorCarrierHeader = (lower: string): boolean =>
+  !isRedactionCandidateHeader(lower) && !isNonCredentialShapingHeader(lower)
+
+/**
+ * Non-framing headers `wrong` presents with a non-empty value that `probe` omits or sends empty; `null` when `probe`
+ * sends a header `wrong` drops (a dropped probe header is never a factor presentation).
+ */
+function presentedHeaders(wrong: Fact, probe: Fact): readonly string[] | null {
+  const [wh, ph] = [headerNames(wrong), headerNames(probe)]
+  if ([...ph].some(k => !wh.has(k))) return null
+  return [...wh].filter(
+    k => isFactorValue(headerValue(wrong, k)) && !isFactorValue(headerValue(probe, k)),
+  )
+}
 
 /** True iff the wire attests `wrong` presented a factor that `probe` omitted, and that is their only difference. */
 export function stepUpFactorTwinAttested(wrong: Fact, probe: Fact): boolean {
   if (wrong.method.toUpperCase() !== probe.method.toUpperCase()) return false
   if (splitPathAndQuery(wrong)[0] !== splitPathAndQuery(probe)[0]) return false
+  const presented = presentedHeaders(wrong, probe)
+  if (presented === null || presented.length > 1) return false
   const [wh, ph] = [headerNames(wrong), headerNames(probe)]
-  if (wh.size !== ph.size || [...wh].some(k => !ph.has(k))) return false
+  const added = [...wh].filter(k => !ph.has(k))
+  if (added.some(k => !presented.includes(k))) return false
   const bodied = [wrong, probe].every(f => (f.rawRequestBody ?? '') !== '')
   if (
     bodied &&
@@ -97,5 +128,7 @@ export function stepUpFactorTwinAttested(wrong: Fact, probe: Fact): boolean {
   for (const [k, v] of p)
     if (!w.has(k) || JSON.stringify(w.get(k)) !== JSON.stringify(v)) return false
   const factor = [...w].filter(([k]) => !p.has(k))
+  const [header] = presented
+  if (header !== undefined) return factor.length === 0 && isFactorCarrierHeader(header)
   return factor.length > 0 && factor.every(([, v]) => isFactorValue(v))
 }
