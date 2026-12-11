@@ -6,10 +6,12 @@
  *   - `fix_script`            the host derived concrete script corrections (the `fix:` lines)
  *   - `wrong_oracle_pivot`    the kernel's publicness veto fired, or no oracle covers the attempt's class
  *   - `retry_unchanged`       transient / host-resuppliable window (throttling, tainted window, rebindable control)
- *   - `environment_blocked`   host glue or the safety gate held the round (no kernel verdict on the target)
+ *   - `environment_blocked`   host glue or the safety gate held the round (no kernel verdict on the target), or a
+ *                             run-wide grant already seats the shared persona pair (a re-anchor repeats the veto)
  *   - `target_enforced_pivot` the probe was denied (401 / 403 / 404): the target enforces this operation
  *   - `reanchor_retry`        a refutation of the proof SETUP (an effective share/grant reached the attacker in the
- *                             window): re-run with a fresh isolated principal_b canary / never-shared resource
+ *                             window): re-run with a fresh isolated principal_b canary / never-shared resource; a
+ *                             RUN-WIDE grant (kernel `run-wide grant <id>`, recorded outside the round) instead pivots
  *   - `target_refuted`        an explicitly classified kernel refutation (the target behaved safely)
  *   - `evidence_gap`          premise / custody / integrity evidence missing with no host-derivable correction
  */
@@ -37,6 +39,8 @@ export interface ProveNextMoveFacts {
   readonly visibility: VisibilityLeaf | null
   /** The probe-tagged exchange of the rejecting round, if any. */
   readonly probe: { readonly status: number } | undefined
+  /** The round result's kernel / host hint (`RejectedRoundResult.hint`; absent when the settlement gave none). */
+  readonly hint?: string | undefined
 }
 
 export interface ProveNextMove {
@@ -69,6 +73,19 @@ const OOB_REACHABILITY_MOVES: Readonly<Record<string, string>> = Object.freeze({
     "in the role:'probe' request (inert twin as role:'control') and re-run",
 })
 
+/**
+ * The kernel's run-wide prior-grant veto marker (`tenancy-prior-grant-scope.ts`, R305-GRANT-01): the named grant was
+ * recorded OUTSIDE the proof window, so it seats the shared persona pair for every resource of the run.
+ */
+const RUN_WIDE_GRANT_RE = /\brun-wide grant ([^\s,;()'"`]+)/g
+
+/** Grant exchange ids the kernel's run-wide prior-grant veto names in `hint` (`[]`: an in-window / no grant). */
+export function runWideGrantIdsOf(hint: string | undefined): readonly string[] {
+  if (hint === undefined) return []
+  const ids = [...hint.matchAll(RUN_WIDE_GRANT_RE)].map(m => m[1]!.replace(/\.+$/, ''))
+  return [...new Set(ids.filter(id => id.length > 0))]
+}
+
 const DENIED_PROBE_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 
 const move = (category: ProveNextMoveClass, why: string): ProveNextMove => ({
@@ -93,6 +110,8 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
   switch (cls) {
     case 'flash_suppliable':
       if (REANCHORABLE_SETUP_CODES.has(code.trim().toLowerCase())) {
+        const runWide = runWideGrantIdsOf(facts.hint)
+        if (runWide.length > 0) return deniedOr(facts, runWideGrantMove(code, runWide))
         return deniedOr(
           facts,
           move(
@@ -144,6 +163,14 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
       return assertNever(cls, 'LeadRejectClass')
   }
 }
+
+/** A run-wide grant seats the shared persona pair: every fresh-resource re-anchor on that pair repeats the veto. */
+const runWideGrantMove = (code: string, ids: readonly string[]): ProveNextMove =>
+  move(
+    'environment_blocked',
+    `${code}: run-wide grant ${ids.join(', ')} (recorded outside this round) already seats this persona pair, so ` +
+      're-anchoring on a fresh resource repeats this veto; pivot to distinct principals or a non-tenancy class',
+  )
 
 const evidenceGap = (code: string): ProveNextMove =>
   move(

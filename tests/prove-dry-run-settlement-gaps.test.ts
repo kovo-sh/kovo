@@ -4,8 +4,10 @@
  *   - single-hop `cross_surface_pivot` (as the oracle or as `--mode`): composite-DAG-only in the kernel;
  *   - a v8 family call with no literal denied-control role (static or dynamic role tags): fail-closed
  *     `missing_negative_control` in the kernel's control-legitimacy stage;
- * while a complete, controlled `dual_tenant_abac` call stays `dry_run_ready` (exit 0) and non-v8 oracles never gain
- * a settlement gap (0 false gaps).
+ *   - a `file_boundary` call whose literally tagged arms carry statically known, different HTTP methods: fail-closed
+ *     `arm_method_mismatch` in the kernel's arm-shape check;
+ * while a complete, controlled `dual_tenant_abac` call and a same-method `file_boundary` call stay `dry_run_ready`
+ * (exit 0) and other oracles never gain a settlement gap (0 false gaps).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -95,8 +97,68 @@ describe('--dry-run settlement gaps of kernel v8 families', () => {
 
   it('never adds a settlement gap to non-v8 oracles or v8 families without a control contract', () => {
     const tags = new Set(['probe'])
-    assert.deepEqual(v8DryRunSettlementGaps({ oracle: 'bola' }, tags), [])
-    assert.deepEqual(v8DryRunSettlementGaps({ oracle: 'parser_cache_differential' }, tags), [])
-    assert.deepEqual(v8DryRunSettlementGaps({ oracle: 'unknown_oracle', mode: 'x' }, tags), [])
+    assert.deepEqual(v8DryRunSettlementGaps({ oracle: 'bola', script: '' }, tags), [])
+    assert.deepEqual(
+      v8DryRunSettlementGaps({ oracle: 'parser_cache_differential', script: '' }, tags),
+      [],
+    )
+    assert.deepEqual(
+      v8DryRunSettlementGaps({ oracle: 'unknown_oracle', mode: 'x', script: '' }, tags),
+      [],
+    )
+  })
+})
+
+describe('--dry-run arm_method_mismatch preflight (file_boundary)', () => {
+  const sentinel = "const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })"
+  const arm = (verb: string, name: string, role: string): string =>
+    `await kovo.${verb}('alice', '/fixture-c/files', { query: { name: ${name} }, role: '${role}' })`
+  const script = (variantArm: string): string =>
+    [
+      sentinel,
+      arm('get', "'readme.txt'", 'baseline'),
+      arm('get', "'notes.txt'", 'benignControl'),
+      variantArm,
+    ].join('\n')
+
+  it('flags mismatched arm methods before any send (exit 2) and names each arm method', async () => {
+    const variants = [
+      arm('post', "'../../..' + s.path", 'variant'),
+      `await kovo.http('alice', 'POST /fixture-c/files', { query: { name: s.path }, role: 'variant' })`,
+      `await kovo.http('alice', { method: 'post', url: '/fixture-c/files', role: 'variant' })`,
+    ]
+    for (const v of variants) {
+      const { out, rendered, view, sent } = await dryRun('file_boundary', script(v))
+      assert.equal(out.reasonCode, 'dry_run_contract_gaps', v)
+      assert.equal(rendered.exitCode, 2)
+      const checklist = (view.checklist as string[]).join('\n')
+      assert.match(checklist, /settlement gap: arm_method_mismatch/)
+      assert.match(checklist, /role:'baseline' GET, role:'benignControl' GET, role:'variant' POST/)
+      assert.equal(sent.length, 0, 'a dry run never sends')
+    }
+  })
+
+  it('passes when every arm shares the method (exit 0), and never guesses from dynamic tags', async () => {
+    const same = await dryRun('file_boundary', script(arm('get', "'../../..' + s.path", 'variant')))
+    assert.equal(same.out.reasonCode, 'dry_run_ready')
+    assert.equal(same.rendered.exitCode, 0)
+    const dynamic = [
+      sentinel,
+      "for (const [m, role] of [['get', 'baseline'], ['get', 'benignControl'], ['post', 'variant']])",
+      "  await kovo[m]('alice', '/fixture-c/files', { role })",
+    ].join('\n')
+    const tags = new Set(['baseline', 'benignControl', 'variant'])
+    assert.deepEqual(v8DryRunSettlementGaps({ oracle: 'file_boundary', script: dynamic }, tags), [])
+    // Write mode compares only benignControl vs variant: a lone mismatching baseline tag is not an arm there.
+    const write = [
+      arm('get', "'a'", 'baseline'),
+      arm('post', "'b'", 'benignControl'),
+      arm('post', "'c'", 'variant'),
+    ]
+    const gaps = v8DryRunSettlementGaps(
+      { oracle: 'file_boundary', mode: 'out_of_root_write', script: write.join('\n') },
+      tags,
+    )
+    assert.deepEqual(gaps, [])
   })
 })

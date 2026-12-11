@@ -759,7 +759,7 @@ function proveDiagnosticV2Of(
     ...(r.errorLine !== undefined ? { errorLine: r.errorLine } : {}),
     contractChecklist: checklist,
     wireDiff: renderProveWireDiff(wire, wireInput, ctx.onCounter),
-    nextMove: proveNextMoveOf({ reasonCode: r.reasonCode, fix, visibility, probe }),
+    nextMove: proveNextMoveOf({ reasonCode: r.reasonCode, fix, visibility, probe, hint: r.hint }),
     detail: ctx.detail,
   }
 }
