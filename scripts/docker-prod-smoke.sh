@@ -998,11 +998,13 @@ http.createServer((req, res) => {
     const spill = Array.from({ length: Math.ceil(spillBytes / 64) }, (_, i) => sha256("kovo-spill-" + i)).join("").slice(0, spillBytes)
     let spillOk = false
     try {
+      // openSession returns once `docker container start --attach` is spawned; the first round-trip proves the
+      // container is up, so the running/hardening inspection follows it (never races the start).
+      const res = await session.shellExec({ command: `printf %s ${canary} | wc -c` }, AbortSignal.timeout(30_000))
+      if (res.exitCode !== 0 || res.truncated || res.stdout.trim() !== String(canary.length)) fail(`worker shell_exec exit=${res.exitCode}`)
       const ids = byLabel("-q")
       if (ids.length !== 1) fail(`expected exactly 1 running worker container, found ${ids.length}`)
       assertHardenedWorker(JSON.parse(docker(["inspect", ids[0]]))[0], expectedImage, scratchVolume)
-      const res = await session.shellExec({ command: `printf %s ${canary} | wc -c` }, AbortSignal.timeout(30_000))
-      if (res.exitCode !== 0 || res.truncated || res.stdout.trim() !== String(canary.length)) fail(`worker shell_exec exit=${res.exitCode}`)
       // One-shot `run` is the /kovo-ipc spill producer: its >48 KiB result must come back as a verified resultRef.
       const big = await backend.run({
         assignmentId, files: [{ name: "spill.txt", content: spill }], outputs: ["spill.txt"], timeoutMs: 30_000,
