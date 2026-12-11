@@ -11,7 +11,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { after, before, test } from 'node:test'
-import { scanRenderBlindSpotsSource } from '../scripts/check-no-arbitrary-caps.ts'
+import {
+  scanArbitraryCapsSource,
+  scanRenderBlindSpotsSource,
+} from '../scripts/check-no-arbitrary-caps.ts'
 import type { SynthPolicy } from '../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer, type SynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { JsonRecord, SynthKvConfig } from '../scripts/lib/synth-llm/types.ts'
@@ -238,13 +241,13 @@ test('render audit scanner: lane / physical annotations exempt, prefix-evading n
     'const cap = Math.min(4, y)',
     'const laned = Math.min(4, y) // kovo-cap: render:lane=engine.capacity',
   ].join('\n')
-  const hits = scanRenderBlindSpotsSource(src, 'engine/x.ts').map(h => `${h.line}:${h.rule}`)
-  assert.deepEqual(hits, [
-    '1:RENDER-NOT-LANE',
-    '3:EVASIVE-CAP-CONST',
-    '5:EVASIVE-CAP-CONST',
-    '8:INLINE-MIN-CLAMP',
-  ])
+  const serverRel = 'engine/x.ts'
+  const hits = scanRenderBlindSpotsSource(src, serverRel).map(h => `${h.line}:${h.rule}`)
+  assert.deepEqual(hits, ['1:RENDER-NOT-LANE', '3:EVASIVE-CAP-CONST', '8:INLINE-MIN-CLAMP'])
+  assert.deepEqual(
+    scanArbitraryCapsSource(src, { serverRel }).hits.map(h => `${h.line}:${h.rule}`),
+    ['5:ALIASED-CAP-CONST'],
+  )
   assert.deepEqual(
     scanRenderBlindSpotsSource('const cap = Math.min(4, y)', 'orchestration/x.ts'),
     [],
