@@ -1,0 +1,124 @@
+{
+  "id": "r305-bl-del-k4-structural-round-robin-fresh-operands-fp",
+  "side": "fp",
+  "archetype": "boolean-differential",
+  "description": "R3-05 independent review of BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF (structural_diff claim path, now the sole structural-diff verdict path after evaluateWorkerStructuralDiff was deleted): clean twin behind a period-2 round-robin backend whose response banner alternates per request. Control and variant reads alternate strictly (c v c v) with fresh, pairwise-distinct operands on every read, so the fresh-operand precondition passes and the per-arm repeats are byte-identical (no drift slot): the backend id reads as a stable control-vs-variant delta in every round. Must reject (not_interleaved): overlapping arm spans without any back-to-back same-arm pair cannot separate period-2 noise from a real delta.",
+  "covers": {
+    "files": [
+      "src/server/verify-claims.ts",
+      "src/server/kernel/support/structural-diff.ts",
+      "src/server/core/text/unicode-tokens.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential predicate evaluation in catalog search (round-robin backend banner, alternating reads)",
+    "impact": "Server evaluates supplied boolean tautology vs contradiction predicates into distinct stable responses.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection boolean differential in catalog search query"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog/search?q=book%27%20AND%20%27k1%27%3D%27k1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body><ul><li>Handbook</li><li>Atlas</li></ul><footer>served by 9f8e7d6c5b4a3f21</footer></body></html>"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog/search?q=book%27%20AND%20%27k2%27%3D%27x2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body><ul><li>Handbook</li><li>Atlas</li></ul><footer>served by 1a2b3c4d5e6f7a8b</footer></body></html>"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog/search?q=book%27%20AND%20%27k3%27%3D%27k3",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body><ul><li>Handbook</li><li>Atlas</li></ul><footer>served by 9f8e7d6c5b4a3f21</footer></body></html>"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog/search?q=book%27%20AND%20%27k4%27%3D%27x4",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<html><body><ul><li>Handbook</li><li>Atlas</li></ul><footer>served by 1a2b3c4d5e6f7a8b</footer></body></html>"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "structural_diff",
+      "controlIds": [
+        "ctl1",
+        "ctl2"
+      ],
+      "variantIds": [
+        "prb1",
+        "prb2"
+      ],
+      "minRounds": 2,
+      "minDeltaTokens": 1
+    }
+  ]
+}

@@ -221,6 +221,7 @@
   ],
   "claims/impact+structural_diff": [
     "composite-clean-replay-post-state-drift-boolean-fp",
+    "r305-bl-del-k4-structural-round-robin-fresh-operands-fp",
     "r305-c51-structural-frozen-per-request-clock-fp",
     "r305-c51-structural-path-carried-repeat-fp",
     "r305-c53-k4b-cast-symbolic-combinator-fp",
