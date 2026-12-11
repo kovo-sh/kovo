@@ -358,6 +358,45 @@ describe('evaluateJwtOauthBypass (@kernel)', () => {
     c.tamperedProbe.seq = 1
     rejects(evaluateJwtOauthBypass(c), 'arm_reuse')
   })
+  it('FP: a registered admin session re-sent with an extra auth header is not a forged credential', () => {
+    const p = '/api/v1/profile',
+      body = { user: { id: 'u-1', role: 'admin' }, profile: { displayName: 'Admin' } }
+    const fp = evaluateJwtOauthBypass({
+      tamperKind: 'tampered_claim',
+      validBaseline: ex('ps-base', 1, 'PATCH', p, 200, {
+        principalId: 'admin',
+        credentialFingerprint: 'fp-admin',
+        responseJson: body,
+      }),
+      invalidControl: ex('ps-ctrl', 2, 'PATCH', p, 401, {
+        credentialFingerprint: 'fp-anon-garbage',
+        responseJson: { error: 'unauthorized' },
+      }),
+      tamperedProbe: ex('ps-probe', 3, 'PATCH', p, 200, {
+        principalId: 'admin',
+        credentialFingerprint: 'fp-admin+extra-header',
+        responseJson: structuredClone(body),
+      }),
+    })
+    rejects(fp, 'probe_registered_principal')
+  })
+  it('FP: the invalid control ran under a registered principal', () => {
+    const i = jwtBase()
+    i.invalidControl.principalId = 'bob'
+    rejects(evaluateJwtOauthBypass(i), 'control_registered_principal')
+  })
+  it('a registered-principal probe rejects on principal before any status check', () => {
+    const i = jwtBase()
+    i.tamperedProbe.principalId = 'alice'
+    i.tamperedProbe.status = 401
+    rejects(evaluateJwtOauthBypass(i), 'probe_registered_principal')
+  })
+  it('TP: a principal-free forged probe and control still confirm', () => {
+    const i = jwtBase()
+    assert.equal(i.tamperedProbe.principalId ?? null, null)
+    assert.equal(i.invalidControl.principalId ?? null, null)
+    assert.equal(evaluateJwtOauthBypass(i).confirmed, true)
+  })
 })
 
 // ----------------------------------------------------------------------------------------------- 2. CSRF
