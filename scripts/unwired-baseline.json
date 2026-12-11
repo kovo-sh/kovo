@@ -95,24 +95,6 @@
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
     "src/server/verify/inline/live-dynamic-role-premises.ts::DYNAMIC_PREMISE_EVALUATED_COUNTER",
     "src/server/verify/inline/live-dynamic-role-premises.ts::mergeDynamicWitnessExchanges",
-    "src/server/verify/inline/live-tenancy-baseline-helpers.ts::buildMinimalTenancyReplaySpec",
-    "src/server/verify/inline/live-tenancy-baseline-helpers.ts::findAttackerBaselineExchange",
-    "src/server/verify/inline/live-tenancy-baseline-helpers.ts::findCapabilityUnlockPair",
-    "src/server/verify/inline/live-tenancy-baseline-helpers.ts::isBenignFieldOnlyPatchExchange",
-    "src/server/verify/inline/live-tenancy-baseline-helpers.ts::mintLedgerCustodyCanary",
-    "src/server/verify/inline/live-tenancy-baseline-helpers.ts::orderByEntityFitness",
-    "src/server/verify/inline/live-tenancy-baseline-helpers.ts::responseHasRoleField",
-    "src/server/verify/inline/non-authz-dispatch.ts::browserExecCustodyRequest",
-    "src/server/verify/inline/non-authz-dispatch.ts::computeExprCustodyRequest",
-    "src/server/verify/inline/non-authz-dispatch.ts::computeExprVulnClassOf",
-    "src/server/verify/inline/non-authz-dispatch.ts::custodyExchangeOf",
-    "src/server/verify/inline/non-authz-dispatch.ts::custodyMissingEvidence",
-    "src/server/verify/inline/non-authz-dispatch.ts::dispatchHostClaimCustody",
-    "src/server/verify/inline/non-authz-dispatch.ts::queryDiffCustodyRequest",
-    "src/server/verify/inline/non-authz-dispatch.ts::queryDiffVulnClassOf",
-    "src/server/verify/inline/non-authz-dispatch.ts::renderedExpressionCarrier",
-    "src/server/verify/inline/non-authz-dispatch.ts::signedUrlUploadPolicyCustodyRequest",
-    "src/server/verify/inline/non-authz-dispatch.ts::timingDoseCustodyRequest",
     "src/server/verify/inline/persona-role-order.ts::createPersonaRoleOrder",
     "src/server/verify/inline/request-document-shaping.ts::wrapGraphqlDocumentArm",
     "src/server/verify/inline/role-premise-coverage.ts::classifyExchangePremiseCoverage",
@@ -370,114 +352,6 @@
     },
     {
       "key": "src/server/verify/inline/live-dynamic-role-premises.ts::mergeDynamicWitnessExchanges",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/live-tenancy-baseline-helpers.ts::buildMinimalTenancyReplaySpec",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/live-tenancy-baseline-helpers.ts::findAttackerBaselineExchange",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/live-tenancy-baseline-helpers.ts::findCapabilityUnlockPair",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/live-tenancy-baseline-helpers.ts::isBenignFieldOnlyPatchExchange",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/live-tenancy-baseline-helpers.ts::mintLedgerCustodyCanary",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/live-tenancy-baseline-helpers.ts::orderByEntityFitness",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/live-tenancy-baseline-helpers.ts::responseHasRoleField",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::browserExecCustodyRequest",
-      "owner": "del-legacy-w2b",
-      "ticket": "DLV-W2B-3-CHOREOGRAPH-ORPHAN-CASCADE",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::computeExprCustodyRequest",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::computeExprVulnClassOf",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::custodyExchangeOf",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::custodyMissingEvidence",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::dispatchHostClaimCustody",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::queryDiffCustodyRequest",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::queryDiffVulnClassOf",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::renderedExpressionCarrier",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::signedUrlUploadPolicyCustodyRequest",
-      "owner": "del-legacy-w2b",
-      "ticket": "DLV-W2B-1-ORPHAN-CASCADE",
-      "expires": "2027-01-10"
-    },
-    {
-      "key": "src/server/verify/inline/non-authz-dispatch.ts::timingDoseCustodyRequest",
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"

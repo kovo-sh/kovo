@@ -24,7 +24,6 @@ import {
   evaluateComputeExprOracle,
   type ComputeExprInput,
   type ComputeExprStoredInput,
-  type ComputeExprVulnClass,
 } from '../../kernel/oracles/compute-expr.ts'
 import {
   evaluateOobCustody,
@@ -38,30 +37,14 @@ import {
 import {
   evaluateQueryDifferentialOracle,
   type QueryDiffInput,
-  type QueryDiffVulnClass,
 } from '../../kernel/oracles/query-differential.ts'
-import {
-  computeHostExchangeContentDigest,
-  createHostVerifiedExchangeWitness,
-  isSafeRepoRelativePath,
-} from '../../kernel/oracles/sca-corroborated-cve.ts'
-import {
-  evaluateSignedUrlUploadPolicy,
-  type SignedUrlHandlerWitness,
-  type SignedUrlPersonaPrivilege,
-  type SignedUrlUploadPolicyInput,
-} from '../../kernel/oracles/signed-url-upload-policy.ts'
+import { isSafeRepoRelativePath } from '../../kernel/oracles/sca-corroborated-cve.ts'
+import type { SignedUrlHandlerWitness } from '../../kernel/oracles/signed-url-upload-policy.ts'
 import { evaluateTimingDose, type TimingDoseInput } from '../../kernel/oracles/timing-dose.ts'
 import type { TranscriptStore } from '../../verify-claims.ts'
-import {
-  attestedBrowserExecInput,
-  raceBatchStateOf,
-  type CustodyBrowserSinkCustody,
-  type RaceStateCustody,
-} from './non-authz-custody-observations.ts'
+import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
 import { raceArmRequestIdentity } from './race-twin-request-identity.ts'
 import { stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
-import { timingDoseTrials } from './timing-dose-carriers.ts'
 
 export type NonAuthzOracleFamily =
   | 'compute_expr'
@@ -81,7 +64,7 @@ export type NonAuthzCustodyRequest =
 
 /** Normalized relay of one pure kernel verdict (the kernel's `confirmed` / reason code pass through verbatim). */
 export interface NonAuthzCustodyOutcome {
-  readonly family: NonAuthzOracleFamily | 'signed_url_policy'
+  readonly family: NonAuthzOracleFamily
   /** Sub-oracle id (`jwt_oauth_bypass`, `serial_twin_race`, ...) or the family id itself. */
   readonly oracle: string
   readonly confirmed: boolean
@@ -160,229 +143,9 @@ export function dispatchStoredComputeExprCustody(
   return outcome('compute_expr', v.oracleId, v, v.reasonCode, v.witnessExchangeId)
 }
 
-/** Host-claim custody: every non-authz family plus the AST + live signed-URL upload policy oracle. */
-export type HostClaimCustodyRequest =
-  | NonAuthzCustodyRequest
-  | { readonly family: 'signed_url_policy'; readonly input: SignedUrlUploadPolicyInput }
-
-/** Route one host-claim custody request (signed-URL policy, else the non-authz dispatcher) and relay the verdict. */
-export function dispatchHostClaimCustody(req: HostClaimCustodyRequest): NonAuthzCustodyOutcome {
-  if (req.family !== 'signed_url_policy') return dispatchNonAuthzCustody(req)
-  const v = evaluateSignedUrlUploadPolicy(req.input)
-  const witness = req.input.exchange.hostWitness?.signedExchangeId ?? null
-  return outcome(req.family, v.oracleId, v, v.rejectedBy ?? 'confirmed', witness, v.missingEvidence)
-}
-
-/** Flat `family:reasonCode` label of a custody outcome (scalar evidence slots). */
-export const custodyLabel = (o: NonAuthzCustodyOutcome): string => `${o.family}:${o.reasonCode}`
-
-/** Missing-evidence label surfaced by a live seam when the kernel custody verdict rejects. */
-export const custodyMissingEvidence = (o: NonAuthzCustodyOutcome): string =>
-  `kernel_custody:${custodyLabel(o)}`
-
-// ===== Host transcript -> oracle exchange adapters =====
-
-/** Minimal host exchange view (the `ProveHttpExchangeResult` subset the adapters read). */
-export interface CustodyExchangeView {
-  readonly exchangeId: string
-  readonly status: number
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly headers: Readonly<Record<string, string>>
-  readonly body: string
-}
-
-/** Host-recorded oracle exchange: transcript seq + request/response bytes (raw, never worker-supplied). */
-export interface CustodyExchange {
-  readonly exchangeId: string
-  readonly seq: number
-  readonly origin: string | null
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly status: number
-  readonly requestHeaders: Readonly<Record<string, string>> | null
-  readonly requestBody: string | null
-  readonly responseHeaders: Readonly<Record<string, string>>
-  readonly responseBody: string
-}
-
-/** Build the oracle exchange for `view` from the host transcript (seq / request bytes come from the host). */
-export function custodyExchangeOf(
-  transcript: TranscriptStore,
-  view: CustodyExchangeView,
-): CustodyExchange {
-  const rec = transcript.get(view.exchangeId)
-  return Object.freeze({
-    exchangeId: view.exchangeId,
-    seq: rec?.seq ?? Number.NaN,
-    origin: rec?.request?.origin ?? null,
-    method: rec?.request?.method ?? view.method,
-    pathAndQuery: rec?.request?.pathAndQuery ?? view.pathAndQuery,
-    status: view.status,
-    requestHeaders: rec?.request?.headers ?? null,
-    requestBody: transcript.requestBody(view.exchangeId) ?? null,
-    responseHeaders: view.headers,
-    responseBody: transcript.body(view.exchangeId) ?? view.body,
-  })
-}
-
-/** One host-minted arithmetic challenge as recorded by the live expression seam. */
-export interface ComputeExprChallengeArm {
-  readonly operandA: number
-  readonly operandB: number
-  readonly expressionSyntax: string
-  readonly expectedOutput: string
-  readonly exchange: CustodyExchange
-  /** Rendered expression carrier actually sent (custom-dialect templates); defaults to `expressionSyntax`. */
-  readonly expressionCarrier?: string
-}
-
-const EXPR_PLACEHOLDERS: readonly string[] = ['{{expr}}', '{{operandA}}', '{{operandB}}']
-
-function templateLeaves(v: unknown, into: string[]): string[] {
-  if (typeof v === 'string') into.push(v)
-  else if (Array.isArray(v)) for (const x of v) templateLeaves(x, into)
-  else if (v && typeof v === 'object') for (const x of Object.values(v)) templateLeaves(x, into)
-  return into
-}
-
-/**
- * The expression carrier a probe template actually sends: the span of the first template string from its first to its
- * last expression placeholder, rendered with the challenge (`{{expr}}` / `{{operandA}}` / `{{operandB}}`). Falls back
- * to `expressionSyntax` when no single span carries both operands (an oversize span fails closed in the kernel).
- */
-export function renderedExpressionCarrier(
-  probeTemplate: unknown,
-  ch: { readonly operandA: number; readonly operandB: number; readonly expressionSyntax: string },
-): string {
-  const [a, b] = [String(ch.operandA), String(ch.operandB)]
-  const values: Readonly<Record<string, string>> = {
-    '{{expr}}': ch.expressionSyntax,
-    '{{operandA}}': a,
-    '{{operandB}}': b,
-  }
-  for (const leaf of templateLeaves(probeTemplate, [])) {
-    const hits = EXPR_PLACEHOLDERS.flatMap(p => {
-      const at = leaf.indexOf(p)
-      return at < 0 ? [] : [[at, leaf.lastIndexOf(p) + p.length] as const]
-    })
-    if (hits.length === 0) continue
-    const start = Math.min(...hits.map(h => h[0]))
-    const end = Math.max(...hits.map(h => h[1]))
-    let span = leaf.slice(start, end)
-    for (const [needle, value] of Object.entries(values)) span = span.split(needle).join(value)
-    if (span.includes(a) && span.includes(b)) return span
-  }
-  return ch.expressionSyntax
-}
-
-/** Expression construct family (`prove.injection`) -> compute-expr vuln class (`expression` / `sqli` evaluate code). */
-export function computeExprVulnClassOf(family: string): ComputeExprVulnClass {
-  return family === 'cmdi' ? 'cmdi' : family === 'ssti' ? 'ssti' : 'code_eval'
-}
-
-/** Shape the compute-expr custody request from the benign-literal control and two independent challenges. */
-export function computeExprCustodyRequest(args: {
-  readonly vulnClass: ComputeExprVulnClass
-  readonly benignLiteral: string
-  readonly control: CustodyExchange
-  readonly challenges: readonly [ComputeExprChallengeArm, ComputeExprChallengeArm]
-}): NonAuthzCustodyRequest {
-  const arm = (c: ComputeExprChallengeArm) => ({
-    expr: c.expressionCarrier ?? c.expressionSyntax,
-    factors: [String(c.operandA), String(c.operandB)] as const,
-    expected: c.expectedOutput,
-    exchange: c.exchange,
-  })
-  return {
-    family: 'compute_expr',
-    input: {
-      vulnClass: args.vulnClass,
-      challengeA: arm(args.challenges[0]),
-      challengeB: arm(args.challenges[1]),
-      benignControl: { literal: args.benignLiteral, exchange: args.control },
-    },
-  }
-}
-
-/** Shape the query-differential custody request: baseline plus the first two (true, false) rounds. */
-export function queryDiffCustodyRequest(args: {
-  readonly vulnClass: QueryDiffVulnClass
-  readonly baseline: CustodyExchange
-  readonly trueArms: readonly CustodyExchange[]
-  readonly falseArms: readonly CustodyExchange[]
-}): NonAuthzCustodyRequest | null {
-  const [t1, t2] = args.trueArms
-  const [f1, f2] = args.falseArms
-  if (!t1 || !t2 || !f1 || !f2) return null
-  return {
-    family: 'query_differential',
-    input: {
-      vulnClass: args.vulnClass,
-      baseline: args.baseline,
-      pair1: { trueStep: t1, falseStep: f1 },
-      pair2: { trueStep: t2, falseStep: f2 },
-    },
-  }
-}
-
-/**
- * Boolean-differential vuln class hint -> query-differential vuln class. `sqli_error` stays error-class (its false arm
- * must surface an error outcome); NoSQL names map to `nosqli`; everything else is SQL boolean.
- */
-export function queryDiffVulnClassOf(hint: string | undefined): QueryDiffVulnClass {
-  const h = (hint ?? '').trim().toLowerCase()
-  if (h === 'sqli_error') return 'sqli_error'
-  return h === 'nosqli' || h === 'nosql_injection' ? 'nosqli' : 'sqli_boolean'
-}
-
 // ===== Shadow custody adapters (live seams whose host evidence is still incomplete) =====
 // These seams relay the kernel verdict as non-gating `kernelCustody` evidence: every field is the host-observed
 // fact or explicitly absent (never synthesized), so the verdict names the first custody fact the seam still lacks.
-
-/**
- * Linear sleep mechanism of a timing construct. A requested mechanism (`timingMechanism`: `pg_sleep`, `mysql_sleep`,
- * `mssql_waitfor_delay`, `oracle_dbms_sleep`, `shell_sleep`, ...) is forwarded verbatim: the kernel is the one
- * registry and rejects anything unregistered (`timing_dose_mechanism_unknown`); a non-string request fails closed.
- * Without a request: the mechanism of the family's host-minted default delay token (`SLEEP(n)` / `sleep n` / `sleep(ms)`).
- */
-export function timingDoseMechanismOf(family: string, requested?: unknown): string {
-  if (requested !== undefined && requested !== null)
-    return typeof requested === 'string' ? requested : ''
-  return family === 'sqli'
-    ? 'mysql_sleep'
-    : family === 'cmdi'
-      ? 'shell_sleep'
-      : family === 'nosqli'
-        ? 'server_js_sleep'
-        : family
-}
-
-/** Shape the timing-dose request from host-timed arms (seq / request bytes from the host transcript). */
-export function timingDoseCustodyRequest(
-  transcript: TranscriptStore,
-  family: string,
-  arms: readonly { doseSeconds: number; exchangeId: string; durationMs: number }[],
-  requestedMechanism?: unknown,
-): NonAuthzCustodyRequest {
-  const reqOf = (id: string, q = transcript.get(id)?.request) =>
-    q ? { ...q, requestHeaders: q.headers, requestBody: transcript.requestBody(id) } : null
-  const trials = timingDoseTrials(
-    arms.map(a => ({
-      seq: transcript.get(a.exchangeId)?.seq ?? Number.NaN,
-      doseSeconds: a.doseSeconds,
-      latencyMs: a.durationMs,
-      req: reqOf(a.exchangeId),
-    })),
-  )
-  const mechanism = timingDoseMechanismOf(family, requestedMechanism)
-  return { family: 'timing_dose', input: { mechanism, trials } }
-}
-
-const pathOnly = (pathAndQuery: string): string => {
-  const q = pathAndQuery.indexOf('?')
-  return q >= 0 ? pathAndQuery.slice(0, q) : pathAndQuery
-}
 
 /** Host-observed race arm (`prove.race` burst result / serial exchange): id + status, the rest comes from the host. */
 export interface CustodyRaceArm {
@@ -460,72 +223,6 @@ export function serialTwinRaceCustodyRequest(args: {
   }
 }
 
-const BROWSER_EXEC_CLASSES: ReadonlySet<string> = new Set([
-  'xss_stored',
-  'xss_reflected',
-  'xss_dom',
-])
-
-/** Host browser trace (`HostBrowserTrace` subset) cited by the transcript adjudicator. */
-export interface CustodyBrowserTrace {
-  readonly id: string
-  readonly origin: string
-  readonly timestampMs?: number
-  readonly actorPersona?: string | null
-  /** Host isolated execution-attestor custody (minted sink nonce, attested probe + clean-twin navigations). */
-  readonly sinkCustody?: CustodyBrowserSinkCustody | null
-}
-
-/**
- * Shape the browser-exec request for one adjudicated trace.
- *
- * With host execution-attestor custody the minted sink nonce, attested binding evidence and clean-twin navigation
- * are forwarded verbatim (an absent twin -> `xss_missing_clean_twin`). Without it, the trace only records sink
- * names: no sink nonce, binding or clean twin is claimed, so the kernel rejects fail-closed on the empty nonce
- * custody.
- */
-export function browserExecCustodyRequest(args: {
-  readonly runId: string
-  readonly vulnClass: string
-  readonly targetOrigin: string
-  readonly pathAndQuery: string
-  readonly trace: CustodyBrowserTrace
-}): NonAuthzCustodyRequest {
-  const vulnClass = BROWSER_EXEC_CLASSES.has(args.vulnClass) ? args.vulnClass : 'xss_dom'
-  const custody = args.trace.sinkCustody
-  if (custody) {
-    const { runId, targetOrigin } = args
-    return {
-      family: 'browser_exec',
-      input: attestedBrowserExecInput({ runId, vulnClass, targetOrigin, custody }),
-    }
-  }
-  const at = args.trace.timestampMs ?? Number.NaN
-  return {
-    family: 'browser_exec',
-    input: {
-      vulnClass,
-      runId: args.runId,
-      targetOrigin: args.targetOrigin,
-      sinkNonce: { runId: args.runId, nonce: '' },
-      probe: {
-        navigationId: args.trace.id,
-        browserContextId: '',
-        persona: args.trace.actorPersona ?? null,
-        origin: args.trace.origin,
-        pathTemplate: pathOnly(args.pathAndQuery),
-        startedAtMs: at,
-        endedAtMs: at,
-        bindingInstalled: false,
-        bindingInvoked: false,
-        carriesNonce: false,
-        witnesses: [],
-      },
-      cleanTwin: null,
-    },
-  }
-}
-
 // ===== C21 host-claim custody: step-up factor bypass + signed-URL upload policy =====
 
 /**
@@ -591,63 +288,6 @@ export function stepUpBypassCustodyRequest(a: StepUpCustodyArms): NonAuthzCustod
         factorlessProbe: stepUpArmOf(a.factorlessProbe, fp, 'omitted'),
         afterStateReadback: stepUpArmOf(a.afterStateReadback, fp),
         transcript: a.transcript.map(f => stepUpArmOf(f, fp)),
-      },
-    },
-  }
-}
-
-const MINTED_URL_KEYS = ['uploadUrl', 'signedUrl', 'presignedUrl', 'url'] as const
-const asObj = (v: unknown): Record<string, unknown> | null =>
-  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
-const strField = (o: Record<string, unknown>, k: string): string | null =>
-  typeof o[k] === 'string' ? (o[k] as string).trim() : null
-
-/** Shape the signed-URL policy request from a host-attested handler witness and one host-recorded mint exchange. */
-export function signedUrlUploadPolicyCustodyRequest(args: {
-  readonly handler: SignedUrlHandlerWitness
-  readonly mint: Readonly<HostExchangeFact>
-  readonly personaPrivilege: SignedUrlPersonaPrivilege
-  readonly nowMs: number
-}): HostClaimCustodyRequest {
-  const m = args.mint
-  const json = asObj(safeJsonParse<unknown>(m.rawResponseBody ?? '', undefined)) ?? {}
-  const headers = asObj(json.headers)
-  const policy = typeof json.policy === 'string' ? json.policy : asObj(json.policy)
-  const contentType =
-    Object.entries(m.responseHeaders).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? null
-  return {
-    family: 'signed_url_policy',
-    input: {
-      handler: args.handler,
-      nowMs: args.nowMs,
-      exchange: {
-        hostWitness: createHostVerifiedExchangeWitness(
-          m.exchangeId,
-          'broker_transcript',
-          computeHostExchangeContentDigest(m),
-        ),
-        signedExchangeId: m.exchangeId,
-        status: m.status,
-        persona: m.actor ?? 'anon',
-        personaPrivilege: args.personaPrivilege,
-        wireCredentialProvenance: m.wireCredentialProvenance ?? null,
-        requestBody: m.rawRequestBody,
-        requestHeaders: m.requestHeaders,
-        pathAndQuery: m.pathAndQuery,
-        contentType,
-        responseHeaders: m.responseHeaders,
-        responseJson: json,
-        mintedUrl: MINTED_URL_KEYS.map(k => strField(json, k)).find(Boolean) ?? '',
-        mintedMethod: strField(json, 'method')?.toUpperCase() ?? null,
-        mintedHeaders: headers
-          ? Object.fromEntries(
-              Object.entries(headers).filter(
-                (e): e is [string, string] => typeof e[1] === 'string',
-              ),
-            )
-          : null,
-        fields: asObj(json.fields),
-        policy: policy ?? null,
       },
     },
   }
