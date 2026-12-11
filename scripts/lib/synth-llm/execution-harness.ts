@@ -155,7 +155,7 @@ export interface SynthExecutionInput {
 /** Structured-clone-safe subset of `CanaryListenerOptions` a caller may pin per run. */
 export type SynthCanaryListener = Pick<
   CanaryListenerOptions,
-  'host' | 'advertiseHost' | 'port' | 'publicBaseUrl' | 'imds'
+  'host' | 'advertiseHost' | 'port' | 'publicBaseUrl' | 'imds' | 'relaySocketPath'
 >
 
 /** Host verdict counts of one settlement source. */

@@ -8,6 +8,8 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import type { RemoteInfo } from 'node:dgram'
 import { once } from 'node:events'
+import { chmodSync } from 'node:fs'
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http'
 import { isIP } from 'node:net'
 import { canaryOobRelayOptions } from './canary-broker-relay.ts'
 import type {
@@ -109,6 +111,11 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   protected readonly oobRelayInstance: OobRelay
   /** Configured public base still carrying the `{port}` template; resolved once the HTTP listener binds. */
   private publicBaseUrlTemplate: string | null = null
+  /** Host AF_UNIX relay callback listener and the relay's attestation of its bind (both or neither). */
+  private relaySocket: {
+    readonly server: HttpServer
+    readonly attestation: NonNullable<ReturnType<OobRelay['attestRelayListener']>>
+  } | null = null
   /** Broker hits the durable relay refused (prove drains saw them; `pending_oob` promotion cannot). */
   private oobIngestDivergenceCount = 0
 
@@ -177,7 +184,10 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     }
 
     // Durable async correlation: every delivered callback is persisted idempotently so a
-    // late delivery can promote a pending_oob subscription (and survive a restart).
+    // late delivery can promote a pending_oob subscription (and survive a restart). Only a hit the broker's own
+    // AF_UNIX relay listener accepted carries the reserved relay source class (no IP peer can), so only it is attested.
+    const relay = this.relaySocket
+    const relayAttestation = relay && hit.remoteIp === relay.attestation.sourceClass ? relay.attestation : undefined
     const relayed = attempt('canary.promote_oob.relay', () => this.oobRelayInstance.recordCallback({
       token: hit.token,
       protocol: hit.protocol,
@@ -198,7 +208,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
         ...(hit.receiptKind ? { receiptKind: hit.receiptKind } : {}),
         ...(hit.bodyBytes !== undefined ? { bodyBytes: hit.bodyBytes } : {}),
       },
-    }, { ipRateLimitAlreadyConsumed: true }), CANARY_BUSY_RETRY)
+    }, { ipRateLimitAlreadyConsumed: true, ...(relayAttestation ? { relayAttestation } : {}) }), CANARY_BUSY_RETRY)
     if (relayed.status === 'fault') firstFault ??= relayed.failure
     else if (relayed.status === 'ok' && !relayed.value.accepted) {
       this.oobIngestDivergenceCount += 1
@@ -269,7 +279,9 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     if (typeof tokenOrInput === 'string') {
       const normalized = tokenOrInput.trim().toLowerCase()
       const hit = detailToCanaryHit(normalized, detail ?? {})
-      this.appendHit(hit)
+      // A caller-supplied detail never inherits the relay listener's attested source class.
+      const relayClass = this.relaySocket?.attestation.sourceClass
+      this.appendHit(relayClass !== undefined && hit.remoteIp === relayClass ? { ...hit, remoteIp: '' } : hit)
       return
     }
     return this.oobRelayInstance.recordCallback(tokenOrInput)
@@ -353,6 +365,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
 
     const internal = canaryImdsListenerConfig(options.imds) ?? this.dedicatedInternalListener(options)
     if (internal && !this.imdsServer) await this.startImdsListener(internal)
+    if (options.relaySocketPath !== undefined) await this.startRelaySocketListener(options.relaySocketPath)
 
     return this.listenerInfo()
   }
@@ -368,6 +381,40 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     return { host, port: 0, ...(advertiseHost ? { advertiseHost } : {}) }
   }
 
+  /**
+   * Serve the callback handler on a host AF_UNIX socket (the warm-farm relay container's bind-mounted socket), so the
+   * relay's callbacks reach the single durable ingest gate as the attested relay source class instead of an
+   * indistinguishable `127.0.0.1` TCP peer (`startListener({ relaySocketPath })`). The socket is world-connectable so
+   * the relay container's user can dial it. Fails closed when the bind fails or the relay cannot attest it.
+   */
+  private async startRelaySocketListener(socketPath: string): Promise<void> {
+    if (this.relaySocket) {
+      if (this.relaySocket.attestation.socketPath === socketPath) return
+      throw new Error(`Canary relay listener already bound to ${this.relaySocket.attestation.socketPath}.`)
+    }
+    let attestation: NonNullable<ReturnType<OobRelay['attestRelayListener']>> | null = null
+    const handler = this.callbackHandler('localhost')
+    const server = createHttpServer(handler)
+    server.on('connection', socket => {
+      // AF_UNIX peers have no IP; stamp the attested class so the shared handler keys rate limits and hits on it.
+      if (!attestation) socket.destroy()
+      else Object.defineProperty(socket, 'remoteAddress', { value: attestation.sourceClass, configurable: true })
+    })
+    server.listen(socketPath)
+    await once(server, 'listening')
+    try {
+      chmodSync(socketPath, 0o666)
+      attestation = this.oobRelayInstance.attestRelayListener(server)
+      if (!attestation) throw new Error('Canary relay listener is not bound to an AF_UNIX socket path.')
+    } catch (err) {
+      await new Promise<void>(resolve => server.close(() => resolve()))
+      throw err
+    }
+    this.listenerErrors.attach(server, 'http')
+    server.unref()
+    this.relaySocket = { server, attestation }
+  }
+
   /** Backwards-compatible alias returning the effective callback base URL. */
   async startLocalListener(options: CanaryListenerOptions = {}): Promise<string> {
     const info = await this.startListener(options)
@@ -375,8 +422,17 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     return info.effectiveBaseUrl
   }
 
-  /** Close the durable OOB relay store (does not stop listeners). */
+  /**
+   * Close the durable OOB relay store and the AF_UNIX relay listener feeding it (its callbacks have no other sink);
+   * the TCP / DNS / internal listeners stay up until `stopListener()`.
+   */
   closeOob(): void {
+    const relay = this.relaySocket
+    this.relaySocket = null
+    if (relay) {
+      relay.server.closeAllConnections()
+      relay.server.close()
+    }
     this.oobRelayInstance.close()
   }
 

@@ -2,12 +2,13 @@
  * Upper-Bound farm OOB relay contract (hermetic, 127.0.0.1 + a tmp AF_UNIX socket only).
  *
  * Egress-guarded farm apps (Label Studio `SSRF_PROTECTION_ENABLED`) reach the host canary only through the seeded
- * `ssrf-oob` relay container -> host AF_UNIX socket. The runner must resolve that relay from `farm.json`, bridge the
- * socket to the case's `127.0.0.1` canary port and advertise the relay URL through per-case listener options (never
- * `process.env`, so concurrent cases stay independent); an operator-pinned canary setting always disables the relay.
+ * `ssrf-oob` relay container -> host AF_UNIX socket. The runner must resolve that relay from `farm.json`, have the
+ * case's own canary broker serve that socket (attested relay source class, accepted by the durable OOB ingest gate) and
+ * advertise the relay URL through per-case listener options (never `process.env`, so concurrent cases stay
+ * independent); an operator-pinned canary setting always disables the relay.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -15,6 +16,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import {
   canaryHostListener,
+  type CaseCanaryLease,
   FARM_OOB_RELAY_SOCKET,
   leaseCaseCanary,
   operatorPinnedCanary,
@@ -23,7 +25,7 @@ import {
 } from '../scripts/lib/upper-bound-oob-relay.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import '../src/server/storage/oob-relay.ts'
-import { listenDisposable } from './helpers/disposable.ts'
+import { AF_UNIX_RELAY_SOURCE } from '../src/server/storage/oob-relay-ip.ts'
 
 const farmWithRelay = (service: string, url: string) => ({
   personaSeed: { ssrf_canary: { oob_relay: { service, ip: '198.18.0.10', url } } },
@@ -84,6 +86,44 @@ const viaSocket = (socketPath: string, path: string) =>
     req.end()
   })
 
+/** The case's run broker bound from its lease listener (as `runSynthExecution({ canaryListener })` does). */
+async function caseBroker(
+  lease: CaseCanaryLease,
+): Promise<{ broker: CanaryBroker; close(): Promise<void> }> {
+  const broker = new CanaryBroker()
+  await broker.startListener({ ...lease.listener! })
+  return {
+    broker,
+    close: async () => {
+      await broker.stop()
+      broker.closeOob()
+    },
+  }
+}
+
+/** Deliver one relay callback for a freshly minted canary; the broker hit and the durable relay row it produced. */
+async function relayCallback(broker: CanaryBroker, socketPath: string, runId: string) {
+  const { token } = broker.mintCanary(runId, 'relay-ssrf')
+  await viaSocket(socketPath, `/c/${token}`)
+  return {
+    hits: broker.checkCanary(token, { runId }).hits,
+    durable: broker.oob.callbacksForToken(token),
+  }
+}
+
+function assertAttested(out: Awaited<ReturnType<typeof relayCallback>>, label: string): void {
+  assert.deepEqual(
+    out.hits.map(h => h.remoteIp),
+    [AF_UNIX_RELAY_SOURCE],
+    `${label}: attested broker hit`,
+  )
+  assert.deepEqual(
+    out.durable.map(c => c.sourceIp),
+    [AF_UNIX_RELAY_SOURCE],
+    `${label}: the durable ingest gate accepted the relay callback`,
+  )
+}
+
 test('canaryHostListener: docker-host resolutions become per-case listener options; explicit/loopback stay env', () => {
   assert.equal(
     canaryHostListener({ bindHost: '127.0.0.1', advertiseHost: '127.0.0.1', source: 'loopback' }),
@@ -107,7 +147,7 @@ test('canaryHostListener: docker-host resolutions become per-case listener optio
   )
 })
 
-test('leaseCaseCanary: bridges the AF_UNIX socket to the case 127.0.0.1 canary port with zero env mutation', async t => {
+test('leaseCaseCanary: the case broker serves the farm AF_UNIX relay socket as attested ingest, zero env mutation', async t => {
   const dir = stateDirWith('ssrf-oob')
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const relay = resolveFarmOobRelay(dir, farmWithRelay('ssrf-oob', 'http://198.18.0.10:8080'))!
@@ -125,47 +165,64 @@ test('leaseCaseCanary: bridges the AF_UNIX socket to the case 127.0.0.1 canary p
     assert.deepEqual(canaryEnv(), before, 'process.env is never leased')
     assert.equal(lease.listener?.host, '127.0.0.1')
     assert.equal(lease.listener?.publicBaseUrl, 'http://198.18.0.10:8080')
-    assert.ok(statSync(relay.socketPath).isSocket(), 'bridge socket bound in the relay dir')
-    assert.equal(statSync(relay.socketPath).mode & 0o777, 0o666, 'relay container user can connect')
-    // Stand-in canary listener on the case port; a request over the socket must reach it.
-    await listenDisposable(t, (req, res) => res.end(`seen ${req.url}`), {
-      host: '127.0.0.1',
-      port: lease.listener?.port,
-    })
-    assert.equal(await viaSocket(relay.socketPath, '/cb/token-1'), 'seen /cb/token-1')
+    assert.equal(lease.listener?.relaySocketPath, relay.socketPath)
+    const run = await caseBroker(lease)
+    try {
+      assert.ok(
+        statSync(relay.socketPath).isSocket(),
+        'broker bound the relay socket in the relay dir',
+      )
+      assert.equal(
+        statSync(relay.socketPath).mode & 0o777,
+        0o666,
+        'relay container user can connect',
+      )
+      assertAttested(await relayCallback(run.broker, relay.socketPath, 'run-relay-1'), 'relay')
+    } finally {
+      await run.close()
+    }
   } finally {
     await lease.release()
   }
   assert.deepEqual(canaryEnv(), before, 'canary env untouched')
-  assert.equal(existsSync(relay.socketPath), false, 'bridge socket removed')
+  assert.equal(existsSync(relay.socketPath), false, 'relay socket removed')
 })
 
-test('two concurrent relay leases keep independent listener endpoints and callback routing', async t => {
+test('two concurrent relay leases keep independent brokers and callback routing', async t => {
   const [dirA, dirB] = [stateDirWith('ssrf-oob'), stateDirWith('ssrf-oob')]
   t.after(() => [dirA, dirB].forEach(d => rmSync(d, { recursive: true, force: true })))
   const relayA = resolveFarmOobRelay(dirA, farmWithRelay('ssrf-oob', 'http://198.18.0.10:8080'))!
   const relayB = resolveFarmOobRelay(dirB, farmWithRelay('ssrf-oob', 'http://198.18.0.20:9090'))!
   const before = canaryEnv()
   const [a, b] = await Promise.all([leaseCaseCanary(relayA, null), leaseCaseCanary(relayB, null)])
+  const [runA, runB] = await Promise.all([caseBroker(a), caseBroker(b)])
   try {
     assert.equal(a.listener?.publicBaseUrl, 'http://198.18.0.10:8080')
     assert.equal(b.listener?.publicBaseUrl, 'http://198.18.0.20:9090')
-    assert.notEqual(a.listener?.port, b.listener?.port, 'distinct per-case canary ports')
     assert.deepEqual(canaryEnv(), before, 'no process-global canary state')
-    const listen = (label: string, port: number | undefined) =>
-      listenDisposable(t, (req, res) => res.end(`${label} ${req.url}`), { host: '127.0.0.1', port })
-    await listen('A', a.listener?.port)
-    await listen('B', b.listener?.port)
-    const [hitA, hitB] = await Promise.all([
-      viaSocket(relayA.socketPath, '/cb/token-a'),
-      viaSocket(relayB.socketPath, '/cb/token-b'),
+    const tokenA = runA.broker.mintCanary('run-relay-a', 'relay-ssrf').token
+    const tokenB = runB.broker.mintCanary('run-relay-b', 'relay-ssrf').token
+    await Promise.all([
+      viaSocket(relayA.socketPath, `/c/${tokenA}`),
+      viaSocket(relayB.socketPath, `/c/${tokenB}`),
     ])
-    assert.equal(hitA, 'A /cb/token-a', 'case A callback reaches only case A listener')
-    assert.equal(hitB, 'B /cb/token-b', 'case B callback reaches only case B listener')
+    assert.equal(
+      runA.broker.checkCanary(tokenA).hits.length,
+      1,
+      'case A callback reaches case A broker',
+    )
+    assert.equal(
+      runB.broker.checkCanary(tokenB).hits.length,
+      1,
+      'case B callback reaches case B broker',
+    )
+    assert.equal(runB.broker.checkCanary(tokenA).hits.length, 0, 'never case B broker')
+    await runA.close()
     await a.release()
     assert.equal(existsSync(relayA.socketPath), false)
-    assert.ok(statSync(relayB.socketPath).isSocket(), "releasing A never tears down B's bridge")
+    assert.ok(statSync(relayB.socketPath).isSocket(), "releasing A never tears down B's listener")
   } finally {
+    await runB.close()
     await b.release()
   }
 })
@@ -175,6 +232,7 @@ test('leases on ONE relay socket path serialize: B binds only after A releases, 
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const relay = resolveFarmOobRelay(dir, farmWithRelay('ssrf-oob', 'http://198.18.0.10:8080'))!
   const a = await leaseCaseCanary(relay, null)
+  const runA = await caseBroker(a)
   // Inode numbers alone are not an identity: ext4/tmpfs hand A's freed inode straight to B's bind. Pair it with the
   // nanosecond ctime (B binds >= 50ms after A) so "same socket" means the same filesystem object.
   const socketId = (p: string) => {
@@ -186,9 +244,11 @@ test('leases on ONE relay socket path serialize: B binds only after A releases, 
   const pendingB = leaseCaseCanary(relay, null).then(lease => ((bReady = true), lease))
   await new Promise(res => setTimeout(res, 50))
   assert.equal(bReady, false, 'second lease on the same path waits for the first release')
-  assert.equal(socketId(relay.socketPath), idA, "A's bridge socket is not clobbered")
+  assert.equal(socketId(relay.socketPath), idA, "A's relay socket is not clobbered")
+  await runA.close()
   await a.release()
   const b = await pendingB
+  const runB = await caseBroker(b)
   try {
     assert.ok(statSync(relay.socketPath).isSocket())
     assert.notEqual(socketId(relay.socketPath), idA, 'B bound its own socket')
@@ -197,12 +257,9 @@ test('leases on ONE relay socket path serialize: B binds only after A releases, 
       statSync(relay.socketPath).isSocket(),
       "a repeated A release never unlinks B's socket",
     )
-    await listenDisposable(t, (req, res) => res.end(`B ${req.url}`), {
-      host: '127.0.0.1',
-      port: b.listener?.port,
-    })
-    assert.equal(await viaSocket(relay.socketPath, '/cb/token-b'), 'B /cb/token-b')
+    assertAttested(await relayCallback(runB.broker, relay.socketPath, 'run-relay-b'), 'B')
   } finally {
+    await runB.close()
     await b.release()
   }
   assert.equal(existsSync(relay.socketPath), false, 'last holder removes the socket')
@@ -210,23 +267,24 @@ test('leases on ONE relay socket path serialize: B binds only after A releases, 
   await c.release()
 })
 
-test('a live bridge owned by another process is never stolen; a failed lease frees the path', async t => {
+test('a live listener owned by another process is never stolen; a failed lease frees the path', async t => {
   const dir = stateDirWith('ssrf-oob')
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const relay = resolveFarmOobRelay(dir, farmWithRelay('ssrf-oob', 'http://198.18.0.10:8080'))!
-  // Stand-in for a foreign live bridge (e.g. a concurrent `warm-oss-farm.sh scan`) on the same socket path.
+  // Stand-in for a foreign live listener (e.g. a concurrent farm scan) on the same socket path.
   const foreign = createServer(s => s.end())
   await new Promise<void>(res => foreign.listen(relay.socketPath, () => res()))
   const inoForeign = statSync(relay.socketPath).ino
   try {
-    await assert.rejects(leaseCaseCanary(relay, null), /held by another live bridge/)
+    await assert.rejects(leaseCaseCanary(relay, null), /held by another live listener/)
     assert.equal(statSync(relay.socketPath).ino, inoForeign, 'foreign socket left intact')
   } finally {
     await new Promise<void>(res => foreign.close(() => res()))
   }
-  // The rejected lease released its in-process slot: the next lease binds without waiting.
+  // A dead leftover (a crashed run's socket path) is cleared; the rejected lease released its in-process slot.
+  writeFileSync(relay.socketPath, 'stale')
   const lease = await leaseCaseCanary(relay, null)
-  assert.ok(statSync(relay.socketPath).isSocket())
+  assert.equal(existsSync(relay.socketPath), false, 'stale leftover cleared for the broker bind')
   await lease.release()
 })
 
@@ -251,9 +309,9 @@ test('relayed lease carries a Tier-B IMDS listener the run broker serves metadat
   const lease = await leaseCaseCanary(relay, null, {})
   const broker = new CanaryBroker()
   t.after(async () => {
-    await lease.release()
     await broker.stop()
     broker.closeOob()
+    await lease.release()
   })
   assert.deepEqual(lease.listener?.imds, { host: '127.0.0.1', port: 0 })
   const info = await broker.startListener({ ...lease.listener! })
