@@ -3,9 +3,8 @@
  *
  * Pure, synchronous contracts between the R3-05 verdict core and the host. This is a LEAF module:
  * it imports only zero-runtime brand types, performs no I/O, reads no clock / randomness / environment, and declares no
- * async function. The only asynchronous surface is the narrow `ObservationPort` interface (D6=B),
- * which async prove/replay runners receive by injection to COLLECT observations; verdicts are then
- * pure synchronous functions of those immutable observations.
+ * async function (D6=B): async prove/replay runners collect observations outside the kernel;
+ * verdicts are pure synchronous functions of those immutable observations.
  */
 import type { KernelConfirmedVerdict } from '../../shared/brands.ts'
 
@@ -112,61 +111,6 @@ export function createKernelEnv(input: KernelEnvInput = {}): Readonly<KernelEnv>
   })
 }
 
-/* --- D6=B ObservationPort --- */
-
-export type ObservationChannel = 'http' | 'replay' | 'oob' | 'browser' | 'script'
-
-export interface ObservationTarget {
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
-}
-
-/** Narrow structured request for an external runner to collect ONE observation. */
-export interface ObservationRequest {
-  /** Caller-assigned id echoed in `ObservationResult.requestId`. */
-  readonly id: string
-  readonly channel: ObservationChannel
-  readonly runId?: string
-  /** http / browser: the in-scope target to observe. */
-  readonly target?: ObservationTarget
-  /** replay: host exchange id to re-observe under the same custody. */
-  readonly exchangeRef?: string
-  /** oob: benign canary reference to await a callback for. */
-  readonly canaryRef?: string
-  /** script: host-persisted verification script reference. */
-  readonly scriptRef?: string
-  /** Upper bound the runner may spend collecting this observation. */
-  readonly budgetMs?: number
-  readonly metadata?: Readonly<Record<string, string>>
-}
-
-export type ObservationStatus = 'observed' | 'timeout' | 'refused' | 'error'
-
-/** Immutable structured observation returned by an `ObservationPort` (host-sanitized facts only). */
-export interface ObservationResult {
-  readonly requestId: string
-  readonly channel: ObservationChannel
-  readonly status: ObservationStatus
-  /** Host clock reading when the observation completed. */
-  readonly observedAtMs: number
-  /** Host-signed exchange ids recorded while observing (custody pointers, not raw traffic). */
-  readonly exchangeIds: readonly string[]
-  readonly facts: Readonly<Record<string, unknown>>
-  readonly diagnostics?: readonly string[]
-}
-
-/**
- * The ONLY asynchronous kernel contract (D6=B). Injected into async prove/replay runners; the verdict
- * core never receives a port and never awaits.
- */
-export interface ObservationPort {
-  observe(request: ObservationRequest): Promise<ObservationResult>
-  observeBatch?(requests: readonly ObservationRequest[]): Promise<readonly ObservationResult[]>
-  /** Channels this port can serve; absent means "all declared channels". */
-  readonly channels?: readonly ObservationChannel[]
-}
-
 /* --- Pure verdict contracts --- */
 
 /** Canonical pure synchronous verdict shape. */
@@ -175,22 +119,6 @@ export interface Verdict {
   readonly reason: string
   readonly evidence?: Readonly<Record<string, unknown>>
   readonly diagnostics?: readonly string[]
-}
-
-/** Pure synchronous receipt verification rule. */
-export interface ReceiptRule<
-  TReceipt = unknown,
-  TTranscript = unknown,
-  TVerdict extends Verdict = Verdict,
-> {
-  readonly id: string
-  verify(receipt: TReceipt, transcript: TTranscript): TVerdict
-}
-
-/** Pure synchronous invariant / contract guard: returns `null` when satisfied, else a failure reason. */
-export interface ContractGuard<TInput = unknown> {
-  readonly id: string
-  check(input: TInput): string | null
 }
 
 /**

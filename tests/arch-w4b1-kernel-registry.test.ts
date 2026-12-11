@@ -1,13 +1,12 @@
 // @kernel
 /**
- * Stream W4-B1 — frozen `createKernel()` registry, D6=B `ObservationPort` SPI, and mutable-global retirement.
+ * Stream W4-B1 — frozen `createKernel()` registry, D6=B synchronous verdict SPI, and mutable-global retirement.
  *
  * Defensive QA verification covering:
  *  1. `createKernel()` returns a frozen facade binding the pure synchronous verdict core.
  *  2. `createKernel({ extraTerminalOracles })` isolates instance handlers (no shared-registry pollution).
  *  3. The default `TerminalOracleRegistry` is sealed; legacy exports keep their exact behavior.
- *  4. D6=B: a mock `ObservationPort` satisfies the narrow async contract while every kernel verdict
- *     method is synchronous and thenable results fail closed.
+ *  4. D6=B: every kernel verdict method is synchronous and thenable results fail closed.
  *  5. `host-fact-log.ts` keeps host signing and non-auth placement header filtering intact (D1=A).
  *  6. `AppRuntime` exposes a frozen kernel wired through `createKernel()`.
  *  7. Governance: kernel purity reports zero verdict-core async and zero retired violations.
@@ -29,9 +28,6 @@ import {
   createKernel,
   createKernelEnv,
   fixedKernelClock,
-  type ObservationPort,
-  type ObservationRequest,
-  type ObservationResult,
 } from '../src/server/kernel/index.ts'
 import {
   TerminalOracleRegistry,
@@ -142,21 +138,7 @@ test('W4-B1.3: default registry is sealed; legacy registry exports behave identi
   assert.deepEqual(evaluateTerminalOracle(log, pointer), defaultTerminalOracleRegistry.evaluate(log, pointer))
 })
 
-test('W4-B1.4: D6=B ObservationPort is the only async contract; kernel verdicts stay synchronous', async () => {
-  const seen: ObservationRequest[] = []
-  const port: ObservationPort = {
-    channels: ['replay'],
-    observe: request => {
-      seen.push(request)
-      const result: ObservationResult = Object.freeze({ requestId: request.id, channel: request.channel, status: 'observed', observedAtMs: 1_000, exchangeIds: Object.freeze(['w4b1-ctl']), facts: Object.freeze({ status: 403 }) })
-      return Promise.resolve(result)
-    },
-  }
-  const observed = await port.observe({ id: 'obs-1', channel: 'replay', exchangeRef: 'w4b1-ctl' })
-  assert.equal(observed.requestId, 'obs-1')
-  assert.equal(Object.isFrozen(observed), true)
-  assert.equal(seen.length, 1)
-
+test('W4-B1.4: D6=B kernel verdicts stay synchronous; thenable results fail closed', () => {
   const kernel = createKernel()
   const AsyncFunction = (async () => {}).constructor
   for (const name of VERDICT_METHODS) assert.equal(kernel[name] instanceof AsyncFunction, false, `kernel.${name} must not be async`)

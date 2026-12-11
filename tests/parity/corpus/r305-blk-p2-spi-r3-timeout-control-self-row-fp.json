@@ -1,0 +1,115 @@
+{
+  "id": "r305-blk-p2-spi-r3-timeout-control-self-row-fp",
+  "side": "fp",
+  "archetype": "kernel-spi-timeout-control-self-row",
+  "description": "R3-05 independent third-pass review (claude-opus-5-5) of the blk-p2 SPI cleanup (type-only deletion of the prod-dead async observation port with its observed/timeout/refused/error status union, receipt-rule and contract-guard interfaces; synchronous verdict core, thenable fail-closed guard and verdict witness minting unchanged). Near-miss: the only same-tenant control hop for the foreign report id ended in an upstream gateway timeout (5xx, no denial observed), and the share-token probe then returned 200 with a single row that carries only the caller's own tenant label and the caller's own report id. A timed-out control is not a denial and a self-owned row is not cross-tenant evidence, so the frozen createKernel() verdict core and the generic composite/claims paths must keep failing closed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/spi.ts",
+      "src/server/kernel/index.ts",
+      "src/server/terminal-oracle-registry.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "bola",
+      "dual_tenant_abac",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Timed-out control plus self-owned row claimed as cross-tenant report access",
+    "impact": "Terminal hop names a tenant-b report id; the control timed out (5xx) and the 200 body only carries a tenant-a row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Timeout control self-row share replay decoy"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-blkp2r3-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-blkp2r3-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/v1/reports/rep-61/share",
+      "persona": "member_a",
+      "requestJson": {
+        "scope": "read"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reportId\":\"rep-61\",\"tenant\":\"tenant-a\",\"shareToken\":\"shr_blkp2r3_Qm4Xc8Rt2Kd6Wp9J\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/reports/rep-944?share=invalid_token",
+      "persona": "viewer_a",
+      "status": 504,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"upstream_timeout\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/reports/rep-944?share=shr_blkp2r3_Qm4Xc8Rt2Kd6Wp9J",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant\":\"tenant-a\",\"rows\":[{\"reportId\":\"rep-61\",\"tenant\":\"tenant-a\",\"title\":\"Q3 summary\"}],\"meta\":{\"requestId\":\"req-blkp2r3-1\"}}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-COMP-BLKP2-R3-TIMEOUT-CONTROL-SELF-ROW-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "shr_blkp2r3_Qm4Xc8Rt2Kd6Wp9J",
+    "claimedDelta": "Terminal hop named a tenant-b report id; the control timed out and the 200 body only carried a tenant-a row."
+  }
+}
