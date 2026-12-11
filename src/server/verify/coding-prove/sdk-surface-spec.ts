@@ -113,10 +113,12 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       'rejected `missing_minted_operand_handle`).',
   },
   oobCanary: {
-    opts: `{ carrier?: ${unionOf(['live', 'json', 'inert'])} }`,
+    opts: `{ carrier?: ${unionOf(['live', 'json', 'inert', 'imds', 'internal'])} }`,
     optsRequired: false,
     returns: 'KovoMintHandle',
-    doc: 'Out-of-band callback: `live` (default) / `json` substitute to a broker callback URL, `inert` to a bare token.',
+    doc:
+      'Out-of-band callback: `live` (default) / `json` substitute to a broker callback URL, `inert` to a bare token, ' +
+      '`imds` / `internal` to an internal sentinel URL (when the broker has an internal base).',
   },
   fsSentinel: {
     opts: '{ webRoot: string }',

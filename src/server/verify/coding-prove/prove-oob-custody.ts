@@ -33,6 +33,7 @@ import {
   oobProbeReadbackOf,
   type OobReadbackBodies,
 } from './support/oob-custody-assembly.ts'
+import type { OobAddressClass } from '../../kernel/oracles/oob-custody.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { assertNever } from '../../run-status.ts'
 import {
@@ -378,6 +379,21 @@ function blindWebhookDiagnostic(imdsAvailable: boolean): string {
 }
 
 /**
+ * `oob_internal_address_class_unattested`: the host-verified address class the kernel read (raw facts, never a verdict
+ * input). A blind internal sentinel hit proves a boundary only across disjoint bases, so a private / unknown external
+ * callback base (a target that can reach the broker's own network) leaves the secret readback as the only route.
+ */
+function internalAddressClassDiagnostic(addressClass: OobAddressClass | null | undefined): string {
+  const fact = (v: boolean | null | undefined): string => (v === undefined ? 'null' : String(v))
+  return (
+    `externalIsPrivate=${fact(addressClass?.externalIsPrivate)}, ` +
+    `internalIsPrivate=${fact(addressClass?.internalIsPrivate)}: a blind internal sentinel hit confirms only when ` +
+    'the broker attests a non-private external callback base and a private internal base. Prove a readback ' +
+    "instead: have the target echo the carrier: 'internal' response body (directly or on a role:'afterRead' read)."
+  )
+}
+
+/**
  * `oob_no_hit` (0 broker callbacks): raw host facts about the round, never a verdict input.
  *
  *   - `probeRejectedHttpStatus=4xx, mintedCarrierScheme=<scheme>` when the kernel's probe exchange itself drew a 4xx:
@@ -633,13 +649,15 @@ export async function attestRoundOobCustody(args: {
               "live canary role:'probe' and re-run."
             : verdict.reasonCode === 'oob_external_blind_webhook_only'
               ? blindWebhookDiagnostic(port.imdsAvailable)
-              : reasonCode === 'oob_no_hit'
-                ? noHitCallbackBaseDiagnostic(
-                    live,
-                    port.imdsAvailable,
-                    facts.find(f => f.exchangeId === probe.exchangeId),
-                  )
-                : ''
+              : verdict.reasonCode === 'oob_internal_address_class_unattested'
+                ? internalAddressClassDiagnostic(settled.input.boundary?.addressClass)
+                : reasonCode === 'oob_no_hit'
+                  ? noHitCallbackBaseDiagnostic(
+                      live,
+                      port.imdsAvailable,
+                      facts.find(f => f.exchangeId === probe.exchangeId),
+                    )
+                  : ''
     return {
       kind: 'rejected',
       reasonCode,
