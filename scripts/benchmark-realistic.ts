@@ -51,6 +51,8 @@ import type { VerifierBackendKind, WorkerImageIdentity } from './benchmark-backe
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { fail, parseRealisticArgs, resolveOobCallbackPorts, usage } from './benchmark-realistic-args.ts'
+import { resolveGitState } from './bench-ledger.ts'
+import { recordMatrixSeedExposure } from './lib/heldout-seed-exposure.ts'
 import type { RealisticArgs } from './benchmark-realistic-args.ts'
 import {
   printSummary, recordCellBenchmarkRun, writeCellArtifacts, writeSummary,
@@ -690,6 +692,14 @@ async function main(): Promise<void> {
     return
   }
   assertLocalLabAllowed()
+  // Every held-out world this run boots is exposed: record it BEFORE any cell runs (matrix parity).
+  if (args.heldOut) {
+    recordMatrixSeedExposure({
+      seeds: args.seeds,
+      ...(args.heldoutSmokeDraw ? { heldoutDraw: { domain: 'smoke', ...args.heldoutSmokeDraw } } : {}),
+      ...(args.exposedSeedsPath ? { exposedSeedsPath: args.exposedSeedsPath } : {}),
+    }, `realistic-bench-${randomUUID()}`, resolveGitState().gitSha)
+  }
   mkdirSync(args.outDir, { recursive: true, mode: 0o700 })
 
   const cells = cellKeys(args)

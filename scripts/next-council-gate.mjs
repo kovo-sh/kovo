@@ -19,7 +19,9 @@
  * Bitter-Lesson feeder (`AUTO_BL_AUDIT`): `signals.blAuditCandidates` ranks unaudited/stale
  * `src/server/<subdir>` debt hotspots (`scripts/lib/bl-audit-debt.mts`, ledger `--bl-audit-ledger`); a
  * full pipeline with headroom >= 30% routes the top one to `@coordinator` (ephemeral Gemini audit subagent) instead of YIELD.
- * Usage: [--json] [--ledger p] [--red-lock p] [--priorities p] [--death-map-json p | --runs-dir d]
+ * Cohort firewall: every death-map target (either source) is tunable only when `resolveLabelCohort` over the corpus
+ * manifest (`--corpus-manifest`, default `scripts/lib/oss-corpus-manifest.mjs` path) says it is not held out (fail-closed).
+ * Usage: [--json] [--ledger p] [--red-lock p] [--priorities p] [--death-map-json p | --runs-dir d] [--corpus-manifest p]
  *   [--pool-json p] [--pulse-json p] [--now iso] [--skip-telemetry-probe] [--plateau-councils n]
  *   [signal overrides...]
  *   | --record-proposal <json> | --snooze <topic> [--hours 24] | --mark-sweep <json>
@@ -35,6 +37,7 @@ import { computeDelta } from './bug-hunt-gate.mjs'
 import { autoBlAudit, collectBlAuditCandidates, recordBlAudit } from './lib/bl-audit-debt.mts'
 import { fail, isObj, jsonObject } from './lib/fingerprint-ledger.mjs'
 import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
+import { DEFAULT_MANIFEST, loadManifest, resolveLabelCohort } from './lib/oss-corpus-manifest.mjs'
 import {
   cmpStr,
   councilTrajectory,
@@ -129,13 +132,18 @@ const ceilingOf = t => {
   return ub === null && gt === null ? null : Math.max(ub ?? 0, gt ?? 0)
 }
 
-/** Project a `kovo.recall-death-map/v1` report into gate signals (held-out targets never feed triggers). */
-export function deathMapSignals(report) {
+/**
+ * Project a `kovo.recall-death-map/v1` report into gate signals. Held-out targets never feed triggers: a target is
+ * tunable only when it is not firewalled AND the one fail-closed predicate (`resolveLabelCohort`) clears its label.
+ */
+export function deathMapSignals(report, manifest) {
   const targets = Array.isArray(report?.targets) ? report.targets.filter(isObj) : []
   const isTwin = t => baseApp(t.target) !== t.target
   const live = targets.filter(t => !isTwin(t))
   const twins = targets.filter(isTwin)
-  const tunable = live.filter(t => !t.firewalled)
+  const tunable = live.filter(
+    t => !t.firewalled && !resolveLabelCohort(manifest, String(t.target)).heldOut,
+  )
   const clusters = new Map()
   for (const t of tunable) {
     for (const r of Array.isArray(t.top3Rejections) ? t.top3Rejections : []) {
@@ -521,7 +529,8 @@ async function loadDeathMap(o, sources) {
   }
   sources.deathMap = 'runs-dir'
   const mtimeMs = Math.max(...found.map(f => statSync(f.path).mtimeMs))
-  return { report: await buildReport({ runsDir: o.runsDir }), mtimeMs }
+  const report = await buildReport({ runsDir: o.runsDir, corpusManifest: o.corpusManifestPath })
+  return { report, mtimeMs }
 }
 
 /** Council load signals; a `--coding-councils` override wins over the counted coding councils. */
@@ -550,7 +559,7 @@ export async function collectSignals(o) {
   }
   const pri = parsePrioritiesCouncilState(prioritiesText)
   const { report, mtimeMs } = await loadDeathMap(o, sources)
-  const dm = report ? deathMapSignals(report) : null
+  const dm = report ? deathMapSignals(report, loadManifest(o.corpusManifestPath)) : null
   let pool = null
   if (o.poolJson) {
     pool = readJsonFile(o.poolJson, '--pool-json')
@@ -664,6 +673,7 @@ const OPTIONS = {
   priorities: { type: 'string', default: join(STATE_DIR, 'priorities.md') },
   'death-map-json': { type: 'string' },
   'runs-dir': { type: 'string' },
+  'corpus-manifest': { type: 'string', default: DEFAULT_MANIFEST },
   'pool-json': { type: 'string' },
   'pulse-json': { type: 'string' },
   now: { type: 'string' },
@@ -736,6 +746,7 @@ export async function main(argv = process.argv.slice(2), out = s => process.stdo
         prioritiesPath: resolve(v.priorities),
         deathMapJson: opt(v['death-map-json']),
         runsDir: opt(v['runs-dir']),
+        corpusManifestPath: resolve(v['corpus-manifest']),
         poolJson: opt(v['pool-json']),
         pulseJson: opt(v['pulse-json']),
         skipProbe: v['skip-telemetry-probe'],
