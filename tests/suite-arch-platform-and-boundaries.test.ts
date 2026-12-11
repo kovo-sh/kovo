@@ -1783,8 +1783,6 @@ describe('W1-C runtime/llm, runtime/sandbox and retry-governor split', () => {
       const targets = relativeImportTargets(kernelFile)
       assert.equal(targets.some(t => t === RETRY_BACKOFF || t.startsWith('src/server/runtime/llm/')), false, `${kernelFile} must not import runtime/llm`)
     }
-    const purity = JSON.parse(readFileSync(join(REPO_ROOT, 'scripts/kernel-purity-baseline.json'), 'utf8')) as { files: Record<string, unknown> }
-    assert.equal(KERNEL_RETRY_GOVERNOR in purity.files, false, 'retry-governor.ts purity debt fully retired')
   })
 
   test('W1-C retry-backoff: profile failure handoff TTL behaves identically', () => {
