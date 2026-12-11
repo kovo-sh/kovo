@@ -712,6 +712,9 @@
     "v10-tenancy-canary-transport-header-percent-encoded-reflection-fp",
     "v10-tenancy-canary-utf8-zero-width-split-reflection-fp"
   ],
+  "tenancy_canary/cross_tenant_read_sanitized_subset": [
+    "v10-tenancy-canary-sanitized-subset-read-fp"
+  ],
   "tenancy_canary/intervening_mutation": [
     "bh45-fp-tenancy-sibling-ws-conversation-in-window",
     "bh45-review-fp-tenancy-sibling-ws-unknown-upgrade-in-window",
