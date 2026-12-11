@@ -16,8 +16,7 @@ import type { ChromiumPlaywrightLauncher } from './launch.ts'
 import { newHardenedBrowserContext } from './launch.ts'
 import { filterCookiesForOrigin, toPlaywrightSeedCookie } from './session-seed.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
-import { defaultEgressBoundary } from '../egress/spi.ts'
-import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
+import { createExactOriginLoopbackProxy } from '../egress/exact-origin-proxy.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 
 /** Structural subset of a Playwright `Route` the probe drives (canary document only). */
@@ -120,20 +119,6 @@ function probeOrigins(req: CorsCrossOriginReadRequest): { target: URL; canary: U
   return { target, canary }
 }
 
-/** Egress proxy admitting only the exact target origin (plain HTTP, loopback / lab dial, or its CONNECT port). */
-function exactOriginProxy(target: URL): Promise<EgressLoopbackProxy> {
-  const origin = target.origin
-  const port = Number(target.port || (target.protocol === 'https:' ? 443 : 80))
-  return defaultEgressBoundary.createLoopbackProxy({
-    allowLocalLab: true,
-    allowLoopbackOrigin: o => o === origin,
-    allowLocalLabOrigin: o => o === origin,
-    allowOrigin: o =>
-      o === origin || { allowed: false, reason: `cors probe admits only ${origin}` },
-    allowConnectPort: (p, host) => p === port && host === target.hostname,
-  })
-}
-
 async function launchProbeBrowser(
   deps: CorsReadProbeDeps,
 ): Promise<CorsProbeBrowser | { readonly reason: string }> {
@@ -164,7 +149,7 @@ export async function runChromiumCrossOriginRead(
   const seeds = filterCookiesForOrigin(req.cookies, `https://${target.host}`)
     .map(c => toPlaywrightSeedCookie(c, target.origin))
     .filter((c): c is BrowserSeedCookie => c !== null)
-  const proxy = await exactOriginProxy(target)
+  const proxy = await createExactOriginLoopbackProxy(target)
   const launched = await launchProbeBrowser(deps)
   if (!('newContext' in launched)) {
     await proxy.close()
