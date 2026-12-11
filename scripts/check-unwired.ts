@@ -48,9 +48,8 @@
  *   node scripts/check-unwired.ts --write-baseline --allow-add-with-ticket --owner <o> --ticket <t> --expires <YYYY-MM-DD>
  */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, posix, relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import ts from 'typescript'
 import {
   EMPTY_MOVE_LEDGER,
   expandKeyAliases,
@@ -62,6 +61,7 @@ import {
 } from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
+import { createUnwiredParser, type ParsedFileInfo, toRelPosix } from './lib/unwired-parse-cache.ts'
 
 export interface KeepUnwiredEntry {
   key: string
@@ -175,14 +175,6 @@ export const DEFAULT_KEEP_UNWIRED: readonly KeepUnwiredEntry[] = [
   },
 ]
 
-function toPosix(p: string): string {
-  return sep === '/' ? p : p.split(sep).join(posix.sep)
-}
-
-function toRelPosix(rootDir: string, absPath: string): string {
-  return toPosix(relative(rootDir, absPath))
-}
-
 function collectTsFiles(rootDir: string, relDirs: readonly string[]): string[] {
   const out: string[] = []
   const walk = (absDir: string) => {
@@ -210,79 +202,15 @@ function collectTsFiles(rootDir: string, relDirs: readonly string[]): string[] {
   return out
 }
 
-function resolveLocalSpecifier(rootDir: string, fromRel: string, spec: string): string | null {
-  if (!spec.startsWith('.')) return null
-  const baseAbs = resolve(rootDir, dirname(fromRel), spec)
-  const candidates = [
-    baseAbs,
-    `${baseAbs}.ts`,
-    `${baseAbs}.tsx`,
-    `${baseAbs}.mts`,
-    join(baseAbs, 'index.ts'),
-    join(baseAbs, 'index.tsx'),
-  ]
-  if (spec.endsWith('.js') || spec.endsWith('.jsx')) {
-    const stem = baseAbs.slice(0, -3)
-    candidates.unshift(`${stem}.ts`, `${stem}.tsx`)
+/** Parse every scanned TS file through the content-hash parse cache (one path for the gate and `--prod-only`). */
+function parseRepoFiles(rootDir: string, entryFiles: ReadonlySet<string>): Map<string, ParsedFileInfo> {
+  const parser = createUnwiredParser(rootDir)
+  const files = new Map<string, ParsedFileInfo>()
+  for (const rel of collectTsFiles(rootDir, ['src', 'scripts', 'worker', 'tests'])) {
+    files.set(rel, parser.parse(rel, TEST_FILE_RE.test(rel), isProductionEntrypoint(rel, entryFiles)))
   }
-  for (const cand of candidates) {
-    if (existsSync(cand) && statSync(cand).isFile()) {
-      return toRelPosix(rootDir, cand)
-    }
-  }
-  return null
-}
-
-function hasExportModifier(node: ts.Node): boolean {
-  const mods = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined
-  return Boolean(mods?.some(m => m.kind === ts.SyntaxKind.ExportKeyword))
-}
-
-function hasDefaultModifier(node: ts.Node): boolean {
-  const mods = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined
-  return Boolean(mods?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword))
-}
-
-interface ParsedFileInfo {
-  relPath: string
-  isTest: boolean
-  isEntrypoint: boolean
-  /** Runtime (value-level) module dependencies (for cycle detection). */
-  runtimeDeps: Set<string>
-  /** Value symbols declared and exported directly by this file. */
-  declaredValueExports: Set<string>
-  /** Local value identifiers declared in this file (used to distinguish local exports vs re-exports). */
-  localValueDecls: Set<string>
-  /** Named imports: localName -> { from, importedName } (non-type-only). */
-  namedImports: Map<string, { from: string; importedName: string }>
-  /** Namespace imports: localName -> from (non-type-only). */
-  namespaceImports: Map<string, string>
-  /** Direct re-exports: exportedName -> { from, importedName }. */
-  reexports: Map<string, { from: string; importedName: string }>
-  /** Star re-exports: target files. */
-  starReexports: Set<string>
-  /** Side-effect imports (`import './x.ts'`). */
-  sideEffectImports: Set<string>
-  /** Exported local aliases (`export { local as exported }` without `from`). */
-  localExportAliases: Map<string, string>
-  /** Identifiers referenced in non-import / non-export-specifier executable code. */
-  usedIdentifiers: Set<string>
-  /** Declared value exports referenced by a DIFFERENT top-level statement in the same file. */
-  sameFileCallers: Set<string>
-  /** Property accesses on namespace imports: nsLocalName -> Set<propName>. */
-  namespaceProps: Map<string, Set<string>>
-  /** Namespace imports used as whole values (e.g. passed to a function, spread, etc.). */
-  wholeNamespacesUsed: Set<string>
-  /** Per-symbol value references inside its declaring top-level statement (for reachability BFS). */
-  symbolInternalRefs: Map<string, Set<string>>
-  /** Identifiers referenced by eager top-level module-init statements (run on module load). */
-  moduleInitRefs: Set<string>
-  /** Namespace re-exports (`export * as ns from './x'`): exportedNsName -> targetFile. */
-  namespaceReexports: Map<string, string>
-  /** Local modules loaded via string-literal dynamic `import('./x')` (lazy RPC / worker entries; not cycle edges). */
-  dynamicImportDeps: Set<string>
-  /** Local modules referenced only via type-only imports/re-exports (erased at runtime; prod-only file liveness). */
-  typeOnlyDeps: Set<string>
+  parser.finish()
+  return files
 }
 
 /** Exact-path production entrypoint files (resolved through move-ledger aliases). */
@@ -367,306 +295,6 @@ function isProductionEntrypoint(relPath: string, entryFiles: ReadonlySet<string>
 function isReachabilityEntrypoint(relPath: string, entryFiles: ReadonlySet<string>, extraFiles: ReadonlySet<string>): boolean {
   if (TEST_FILE_RE.test(relPath)) return false
   return isProductionEntrypoint(relPath, entryFiles) || extraFiles.has(relPath)
-}
-
-function collectBindingNames(name: ts.BindingName, out: Set<string>): void {
-  if (ts.isIdentifier(name)) {
-    out.add(name.text)
-    return
-  }
-  for (const el of name.elements) {
-    if (ts.isBindingElement(el)) collectBindingNames(el.name, out)
-  }
-}
-
-function parseFileInfo(rootDir: string, relPath: string, entryFiles: ReadonlySet<string>): ParsedFileInfo {
-  const full = join(rootDir, relPath)
-  const text = readFileSync(full, 'utf8')
-  const kind = relPath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  const sf = ts.createSourceFile(relPath, text, ts.ScriptTarget.Latest, true, kind)
-
-  const info: ParsedFileInfo = {
-    relPath,
-    isTest: TEST_FILE_RE.test(relPath),
-    isEntrypoint: isProductionEntrypoint(relPath, entryFiles),
-    runtimeDeps: new Set(),
-    declaredValueExports: new Set(),
-    localValueDecls: new Set(),
-    namedImports: new Map(),
-    namespaceImports: new Map(),
-    reexports: new Map(),
-    starReexports: new Set(),
-    sideEffectImports: new Set(),
-    localExportAliases: new Map(),
-    usedIdentifiers: new Set(),
-    sameFileCallers: new Set(),
-    namespaceProps: new Map(),
-    wholeNamespacesUsed: new Set(),
-    symbolInternalRefs: new Map(),
-    moduleInitRefs: new Set(),
-    namespaceReexports: new Map(),
-    dynamicImportDeps: new Set(),
-    typeOnlyDeps: new Set(),
-  }
-
-  for (const stmt of sf.statements) {
-    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
-      const target = resolveLocalSpecifier(rootDir, relPath, stmt.moduleSpecifier.text)
-      if (!target) continue
-      const ic = stmt.importClause
-      if (!ic) {
-        info.runtimeDeps.add(target)
-        info.sideEffectImports.add(target)
-        continue
-      }
-      if (ic.isTypeOnly) {
-        info.typeOnlyDeps.add(target)
-        continue
-      }
-      let hasRuntime = false
-      if (ic.name) {
-        hasRuntime = true
-        info.namedImports.set(ic.name.text, { from: target, importedName: 'default' })
-      }
-      if (ic.namedBindings) {
-        if (ts.isNamespaceImport(ic.namedBindings)) {
-          hasRuntime = true
-          info.namespaceImports.set(ic.namedBindings.name.text, target)
-        } else {
-          for (const el of ic.namedBindings.elements) {
-            if (el.isTypeOnly) continue
-            hasRuntime = true
-            const importedName = el.propertyName ? el.propertyName.text : el.name.text
-            info.namedImports.set(el.name.text, { from: target, importedName })
-          }
-        }
-      }
-      if (hasRuntime) info.runtimeDeps.add(target)
-      else info.typeOnlyDeps.add(target)
-      continue
-    }
-
-    if (ts.isExportDeclaration(stmt)) {
-      if (stmt.isTypeOnly) {
-        const spec = stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier) ? stmt.moduleSpecifier.text : ''
-        const target = spec ? resolveLocalSpecifier(rootDir, relPath, spec) : null
-        if (target) info.typeOnlyDeps.add(target)
-        continue
-      }
-      if (stmt.moduleSpecifier && ts.isStringLiteral(stmt.moduleSpecifier)) {
-        const target = resolveLocalSpecifier(rootDir, relPath, stmt.moduleSpecifier.text)
-        if (!target) continue
-        if (!stmt.exportClause) {
-          info.runtimeDeps.add(target)
-          info.starReexports.add(target)
-        } else if (ts.isNamespaceExport(stmt.exportClause)) {
-          info.runtimeDeps.add(target)
-          info.declaredValueExports.add(stmt.exportClause.name.text)
-          info.namespaceReexports.set(stmt.exportClause.name.text, target)
-          info.starReexports.add(target)
-        } else {
-          let hasRuntime = false
-          for (const el of stmt.exportClause.elements) {
-            if (el.isTypeOnly) continue
-            hasRuntime = true
-            const importedName = el.propertyName ? el.propertyName.text : el.name.text
-            info.reexports.set(el.name.text, { from: target, importedName })
-          }
-          if (hasRuntime) info.runtimeDeps.add(target)
-          else info.typeOnlyDeps.add(target)
-        }
-      } else if (stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
-        for (const el of stmt.exportClause.elements) {
-          if (el.isTypeOnly) continue
-          const localName = el.propertyName ? el.propertyName.text : el.name.text
-          const exportedName = el.name.text
-          info.localExportAliases.set(exportedName, localName)
-        }
-      }
-      continue
-    }
-
-    if (ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
-      info.declaredValueExports.add('default')
-      continue
-    }
-
-    const exported = hasExportModifier(stmt)
-    const isDefault = hasDefaultModifier(stmt)
-    if (ts.isFunctionDeclaration(stmt) && stmt.body) {
-      if (stmt.name) {
-        info.localValueDecls.add(stmt.name.text)
-        if (exported) info.declaredValueExports.add(isDefault ? 'default' : stmt.name.text)
-      } else if (exported && isDefault) {
-        info.declaredValueExports.add('default')
-      }
-    } else if (ts.isClassDeclaration(stmt)) {
-      if (stmt.name) {
-        info.localValueDecls.add(stmt.name.text)
-        if (exported) info.declaredValueExports.add(isDefault ? 'default' : stmt.name.text)
-      } else if (exported && isDefault) {
-        info.declaredValueExports.add('default')
-      }
-    } else if (ts.isEnumDeclaration(stmt)) {
-      info.localValueDecls.add(stmt.name.text)
-      if (exported) info.declaredValueExports.add(stmt.name.text)
-    } else if (ts.isVariableStatement(stmt)) {
-      for (const decl of stmt.declarationList.declarations) {
-        const names = new Set<string>()
-        collectBindingNames(decl.name, names)
-        for (const n of names) {
-          info.localValueDecls.add(n)
-          if (exported) info.declaredValueExports.add(n)
-        }
-      }
-    }
-  }
-
-  // Resolve `export { local as exported }` (without `from`):
-  // if `local` was imported from another module, treat as a re-export; otherwise if declared locally, a declared value export.
-  for (const [exportedName, localName] of info.localExportAliases) {
-    const imp = info.namedImports.get(localName)
-    if (imp) {
-      info.reexports.set(exportedName, imp)
-    } else if (info.localValueDecls.has(localName)) {
-      info.declaredValueExports.add(exportedName)
-    }
-  }
-
-  // Collect identifier references outside import/export declarations so we distinguish
-  // real runtime usages from pure barrel re-exports, and track cross-statement same-file callers.
-  const stmtDeclaredNames = (stmt: ts.Statement): Set<string> => {
-    const names = new Set<string>()
-    if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isEnumDeclaration(stmt)) && stmt.name) {
-      names.add(stmt.name.text)
-    } else if (ts.isVariableStatement(stmt)) {
-      for (const decl of stmt.declarationList.declarations) collectBindingNames(decl.name, names)
-    }
-    return names
-  }
-
-  for (const stmt of sf.statements) {
-    const ownNames = stmtDeclaredNames(stmt)
-    const stmtRefs = new Set<string>()
-    const walkUsage = (node: ts.Node) => {
-      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return
-      if (ts.isHeritageClause(node)) {
-        if (node.token === ts.SyntaxKind.ExtendsKeyword) {
-          for (const t of node.types) walkUsage(t.expression)
-        }
-        return
-      }
-      if (ts.isTypeNode(node) && !ts.isTypeQueryNode(node)) return
-      if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return
-      // Recognize destructured dynamic imports (`const { foo } = await import('./mod.ts')`) as
-      // wired consumers without adding static module-load cycle edges to `info.runtimeDeps`.
-      if (
-        ts.isVariableDeclaration(node)
-        && ts.isObjectBindingPattern(node.name)
-        && node.initializer
-        && ts.isAwaitExpression(node.initializer)
-        && ts.isCallExpression(node.initializer.expression)
-        && node.initializer.expression.expression.kind === ts.SyntaxKind.ImportKeyword
-        && node.initializer.expression.arguments.length === 1
-        && ts.isStringLiteral(node.initializer.expression.arguments[0]!)
-      ) {
-        const target = resolveLocalSpecifier(rootDir, relPath, node.initializer.expression.arguments[0]!.text)
-        if (target) {
-          for (const el of node.name.elements) {
-            if (!ts.isIdentifier(el.name)) continue
-            const localName = el.name.text
-            const importedName = el.propertyName && ts.isIdentifier(el.propertyName) ? el.propertyName.text : localName
-            if (!info.namedImports.has(localName)) {
-              info.namedImports.set(localName, { from: target, importedName })
-            }
-          }
-        }
-      }
-      if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && info.namespaceImports.has(node.expression.text)) {
-        const ns = node.expression.text
-        let set = info.namespaceProps.get(ns)
-        if (!set) { set = new Set(); info.namespaceProps.set(ns, set) }
-        set.add(node.name.text)
-        return
-      }
-      if (ts.isIdentifier(node)) {
-        const parent = node.parent
-        // Skip property names in `{ foo: 1 }` and `obj.foo`
-        if (ts.isPropertyAccessExpression(parent) && parent.name === node) return
-        if (ts.isPropertyAssignment(parent) && parent.name === node) return
-        if (ts.isMethodDeclaration(parent) && parent.name === node) return
-        if (ts.isParameter(parent) && parent.name === node) return
-        if (ts.isVariableDeclaration(parent) && parent.name === node) return
-        if ((ts.isFunctionDeclaration(parent) || ts.isClassDeclaration(parent) || ts.isEnumDeclaration(parent)) && parent.name === node) return
-        info.usedIdentifiers.add(node.text)
-        stmtRefs.add(node.text)
-        if (info.namespaceImports.has(node.text)) {
-          info.wholeNamespacesUsed.add(node.text)
-        }
-      }
-      ts.forEachChild(node, walkUsage)
-    }
-    walkUsage(stmt)
-    for (const ref of stmtRefs) {
-      if (!ownNames.has(ref) && info.declaredValueExports.has(ref)) {
-        info.sameFileCallers.add(ref)
-      }
-    }
-
-    // Record per-symbol internal references & eager module-init references for reachability walk.
-    const recordSymbolRefs = (symName: string, refs: ReadonlySet<string>) => {
-      let set = info.symbolInternalRefs.get(symName)
-      if (!set) { set = new Set(); info.symbolInternalRefs.set(symName, set) }
-      for (const r of refs) {
-        if (r !== symName) set.add(r)
-      }
-    }
-    if (ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
-      recordSymbolRefs('default', stmtRefs)
-    } else if (ownNames.size > 0) {
-      const isDefaultExport = hasExportModifier(stmt) && hasDefaultModifier(stmt)
-      for (const symName of ownNames) {
-        recordSymbolRefs(symName, stmtRefs)
-      }
-      if (isDefaultExport) {
-        recordSymbolRefs('default', stmtRefs)
-      }
-      // Variable statements whose initializers execute eagerly (not pure function/arrow defs)
-      // also contribute to moduleInitRefs when the module is loaded.
-      if (ts.isVariableStatement(stmt)) {
-        const allLazyFns = stmt.declarationList.declarations.every(
-          d => d.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer)),
-        )
-        if (!allLazyFns) {
-          for (const ref of stmtRefs) info.moduleInitRefs.add(ref)
-        }
-      }
-    } else if (
-      !ts.isImportDeclaration(stmt)
-      && !ts.isExportDeclaration(stmt)
-      && !ts.isInterfaceDeclaration(stmt)
-      && !ts.isTypeAliasDeclaration(stmt)
-      && !(ts.isFunctionDeclaration(stmt) && !stmt.body)
-    ) {
-      for (const ref of stmtRefs) info.moduleInitRefs.add(ref)
-    }
-  }
-
-  if (text.includes('import(')) {
-    const visitDynamicImports = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        const arg = node.arguments[0]
-        if (arg && (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg))) {
-          const target = resolveLocalSpecifier(rootDir, relPath, arg.text)
-          if (target) info.dynamicImportDeps.add(target)
-        }
-      }
-      ts.forEachChild(node, visitDynamicImports)
-    }
-    visitDynamicImports(sf)
-  }
-
-  return info
 }
 
 /**
@@ -1333,11 +961,7 @@ export function runUnwiredCheck(options: {
   const ledger = options.moveLedger ?? loadRepoMoveLedger(rootDir)
   const entryFiles = aliasSetOf(PRODUCTION_ENTRYPOINT_FILES, ledger)
 
-  const relFiles = collectTsFiles(rootDir, ['src', 'scripts', 'worker', 'tests'])
-  const parsedFiles = new Map<string, ParsedFileInfo>()
-  for (const rel of relFiles) {
-    parsedFiles.set(rel, parseFileInfo(rootDir, rel, entryFiles))
-  }
+  const parsedFiles = parseRepoFiles(rootDir, entryFiles)
 
   // Ledger-recorded `from` paths that are still present as pure re-export compatibility shims.
   const ledgerShims = new Set<string>()
@@ -1662,10 +1286,7 @@ export function runProdOnlyReport(options: { rootDir: string }): ProdOnlyReport 
   const started = Date.now()
   const rootDir = resolve(options.rootDir)
   const entryFiles = aliasSetOf(PRODUCTION_ENTRYPOINT_FILES, loadRepoMoveLedger(rootDir))
-  const files = new Map<string, ParsedFileInfo>()
-  for (const rel of collectTsFiles(rootDir, ['src', 'scripts', 'worker', 'tests'])) {
-    files.set(rel, parseFileInfo(rootDir, rel, entryFiles))
-  }
+  const files = parseRepoFiles(rootDir, entryFiles)
   const locCache = new Map<string, number>()
   const locOf = (rel: string): number => {
     let n = locCache.get(rel)
@@ -1713,7 +1334,7 @@ export function runProdOnlyReport(options: { rootDir: string }): ProdOnlyReport 
   }
 }
 
-function mainProdOnly(rootDir: string, json: boolean, failOnTestOnly: boolean): never {
+function mainProdOnly(rootDir: string, json: boolean, failOnTestOnly: boolean): number {
   const report = runProdOnlyReport({ rootDir })
   const found = report.testOnlyExports.length + report.testOnlyFiles.length
   if (json) {
@@ -1730,10 +1351,11 @@ function mainProdOnly(rootDir: string, json: boolean, failOnTestOnly: boolean): 
       console.log(`  [test-only-export] ${e.key} (${e.loc} LOC; tests=[${e.testImporters.slice(0, 3).join(', ')}])`)
     }
   }
-  process.exit(failOnTestOnly && found > 0 ? 1 : 0)
+  return failOnTestOnly && found > 0 ? 1 : 0
 }
 
-function main(argv: string[] = process.argv.slice(2)): void {
+/** Returns the exit code; callers set `process.exitCode` so piped `--json` stdout is never truncated by `process.exit`. */
+function main(argv: string[] = process.argv.slice(2)): number {
   let rootDir = resolve(join(dirname(fileURLToPath(import.meta.url)), '..'))
   let baselinePath: string | null = null
   let writeBaseline = false
@@ -1760,15 +1382,15 @@ function main(argv: string[] = process.argv.slice(2)): void {
     if (arg === '--ticket') { ticket = argv[++i] ?? ''; continue }
     if (arg === '--expires') { expires = argv[++i] ?? ''; continue }
     console.error(`check-unwired: unknown argument '${arg}'`)
-    process.exit(2)
+    return 2
   }
 
   if (prodOnly) {
     if (writeBaseline) {
       console.error('check-unwired: --prod-only is report-only and cannot be combined with --write-baseline')
-      process.exit(2)
+      return 2
     }
-    mainProdOnly(rootDir, json, failOnTestOnly)
+    return mainProdOnly(rootDir, json, failOnTestOnly)
   }
 
   const resolvedBaselinePath = baselinePath ?? join(rootDir, 'scripts/unwired-baseline.json')
@@ -1794,7 +1416,7 @@ function main(argv: string[] = process.argv.slice(2)): void {
         + `(removed=${upd.removedExports.length}, added=${upd.addedExports.length}, prunedKeep=${upd.removedKeepUnwired.length})`,
       )
     }
-    process.exit(upd.ok ? 0 : 1)
+    return upd.ok ? 0 : 1
   }
 
   const ledger = loadRepoMoveLedger(rootDir)
@@ -1806,11 +1428,11 @@ function main(argv: string[] = process.argv.slice(2)): void {
     compare: (base, candidate) => raisedUnwiredBaseline(base, candidate, ledger),
   })
   for (const m of gate.messages) console.error(`check-unwired: ${m}`)
-  if (gate.exitCode !== 0) process.exit(gate.exitCode)
+  if (gate.exitCode !== 0) return gate.exitCode
   const res = runUnwiredCheck({ rootDir, baselinePath: resolvedBaselinePath, now: nowDate, moveLedger: ledger })
   if (json) {
     console.log(JSON.stringify(res, null, 2))
-    process.exit(res.ok ? 0 : 1)
+    return res.ok ? 0 : 1
   }
 
   console.log(
@@ -1873,15 +1495,15 @@ function main(argv: string[] = process.argv.slice(2)): void {
   for (const stale of res.activeEngine.staleBaseline) {
     console.log(`NOTE: ${stale} is now active-engine reachable (or deleted) — prune it from ACTIVE_ENGINE_UNREACHABLE_BASELINE in scripts/check-unwired.ts.`)
   }
-  process.exit(res.ok ? 0 : 1)
+  return res.ok ? 0 : 1
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   try {
-    main()
+    process.exitCode = main()
   } catch (err) {
     // Fail closed with an actionable one-liner (e.g. malformed/missing scripts/path-moves.json).
     console.error(`check-unwired: FAIL — ${(err as Error).message}`)
-    process.exit(1)
+    process.exitCode = 1
   }
 }
