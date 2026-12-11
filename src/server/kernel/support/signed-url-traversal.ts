@@ -204,6 +204,12 @@ function scanKeyTraversalEscapes(
       sawHostOrBucketOnly = true
       continue
     }
+    // R4-C-6 precedence: a literal folder move without a bound traversal input (benign multi-folder presign) reports
+    // no_traversal_input even when the moved segment is a per-request folder. Reject-only: never reaches an escape.
+    if (!hasBoundTraversalInput && !peers.some(c => literalPrefix(prbUrl, c))) {
+      sawNoTraversalInput = true
+      continue
+    }
     if (!inPrefix(prbUrl, peers, prbCarrier, noPin)) {
       if (!hasBoundTraversalInput) {
         sawNoTraversalInput = true
@@ -313,6 +319,11 @@ function underControlPrefix(
     us.length >= cs.length &&
     cs.every((seg, i) => seg === us[i] || !(steered.has(us[i]!) || pinned.has(us[i]!)))
   )
+}
+
+function literalPrefix(u: ParsedSignedCloudUrl, c: ParsedSignedCloudUrl): boolean {
+  const us = parentSegments(u)
+  return parentSegments(c).every((seg, i) => seg === us[i])
 }
 
 function parentSegments(x: ParsedSignedCloudUrl): string[] {

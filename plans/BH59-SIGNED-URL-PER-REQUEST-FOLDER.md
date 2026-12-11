@@ -47,3 +47,6 @@
   `tests/signed-url-key-traversal-per-request-folder.test.ts`.
 - Known FN (fail-closed direction): a differing static root that the probe did not steer is wildcarded, so an
   unsteered move from `uploads/` to another root at the same depth is not counted as an escape.
+- Rejection-reason precedence: a probe without a bound traversal input that leaves the control prefix literally still
+  reports `signed_url_no_traversal_input` (the R4-C-6 benign multi-folder pin in `tests/r4-proof-kernel.test.ts`),
+  even when the moved segment is a per-request folder. This only changes the rejection reason. It never confirms.
