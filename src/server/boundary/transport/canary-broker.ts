@@ -8,6 +8,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import type { RemoteInfo } from 'node:dgram'
 import { once } from 'node:events'
+import { chmodSync } from 'node:fs'
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http'
 import { isIP } from 'node:net'
 import { canaryOobRelayOptions } from './canary-broker-relay.ts'
@@ -364,6 +365,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
 
     const internal = canaryImdsListenerConfig(options.imds) ?? this.dedicatedInternalListener(options)
     if (internal && !this.imdsServer) await this.startImdsListener(internal)
+    if (options.relaySocketPath !== undefined) await this.startRelaySocketListener(options.relaySocketPath)
 
     return this.listenerInfo()
   }
@@ -382,10 +384,14 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   /**
    * Serve the callback handler on a host AF_UNIX socket (the warm-farm relay container's bind-mounted socket), so the
    * relay's callbacks reach the single durable ingest gate as the attested relay source class instead of an
-   * indistinguishable `127.0.0.1` TCP peer. Fails closed when the relay cannot attest the bind.
+   * indistinguishable `127.0.0.1` TCP peer (`startListener({ relaySocketPath })`). The socket is world-connectable so
+   * the relay container's user can dial it. Fails closed when the bind fails or the relay cannot attest it.
    */
-  async startRelaySocketListener(socketPath: string): Promise<{ socketPath: string }> {
-    if (this.relaySocket) return { socketPath: this.relaySocket.attestation.socketPath }
+  private async startRelaySocketListener(socketPath: string): Promise<void> {
+    if (this.relaySocket) {
+      if (this.relaySocket.attestation.socketPath === socketPath) return
+      throw new Error(`Canary relay listener already bound to ${this.relaySocket.attestation.socketPath}.`)
+    }
     let attestation: NonNullable<ReturnType<OobRelay['attestRelayListener']>> | null = null
     const handler = this.callbackHandler('localhost')
     const server = createHttpServer(handler)
@@ -396,15 +402,17 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     })
     server.listen(socketPath)
     await once(server, 'listening')
-    attestation = this.oobRelayInstance.attestRelayListener(server)
-    if (!attestation) {
+    try {
+      chmodSync(socketPath, 0o666)
+      attestation = this.oobRelayInstance.attestRelayListener(server)
+      if (!attestation) throw new Error('Canary relay listener is not bound to an AF_UNIX socket path.')
+    } catch (err) {
       await new Promise<void>(resolve => server.close(() => resolve()))
-      throw new Error('Canary relay listener is not bound to an AF_UNIX socket path.')
+      throw err
     }
     this.listenerErrors.attach(server, 'http')
     server.unref()
     this.relaySocket = { server, attestation }
-    return { socketPath: attestation.socketPath }
   }
 
   /** Backwards-compatible alias returning the effective callback base URL. */

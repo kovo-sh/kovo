@@ -148,7 +148,7 @@ export interface ResolvedUpperBoundTarget {
   readonly seed: Readonly<Record<string, unknown>>
   /** White-box source tree (`<farmDir>/repos/<app>[-clean]`) attached to the run as `bench/<app>`. */
   readonly repoDir?: string
-  /** Farm container-to-container OOB relay (`personaSeed.ssrf_canary.oob_relay`), bridged per case. */
+  /** Farm container-to-container OOB relay (`personaSeed.ssrf_canary.oob_relay`), leased per case. */
   readonly oobRelay?: oobRelay.FarmOobRelay
   stop(): Promise<void>
 }
@@ -569,7 +569,7 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
     secrets[i] = target.personas.flatMap(personaSecrets)
     let canary: oobRelay.CaseCanaryLease | undefined
     try {
-      // Farm OOB relay -> host AF_UNIX bridge (as `warm-oss-farm.sh scan`), else a container-reachable docker host;
+      // Farm OOB relay -> the case broker's attested AF_UNIX relay listener, else a container-reachable docker host;
       // either way the listener rides THIS case's run (never process.env), so concurrent lanes never clobber it.
       const host = resolveCanaryHost({
         env: process.env,

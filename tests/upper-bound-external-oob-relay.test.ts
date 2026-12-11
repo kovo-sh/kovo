@@ -162,7 +162,11 @@ test('resolveExternalTarget threads the --farm-dir relay into target.oobRelay ->
   try {
     assert.equal(lease.relayed, true)
     assert.equal(lease.listener?.publicBaseUrl, RELAY_URL)
-    assert.ok(existsSync(socketPath), 'bridge bound at the farm relay socket')
+    assert.equal(
+      lease.listener?.relaySocketPath,
+      socketPath,
+      'the case broker binds the farm relay socket',
+    )
   } finally {
     await lease.release()
   }
@@ -205,7 +209,7 @@ function runCli(
   })
 }
 
-test('real process: --external-case + --farm-dir bridges the farm relay; a declared-unresolved relay skips', async t => {
+test('real process: --external-case + --farm-dir leases the farm relay; a declared-unresolved relay skips', async t => {
   const dir = tmp(t)
   const twin = await startLoopbackNotesTwin('vuln')
   t.after(() => twin.stop())
@@ -228,7 +232,7 @@ test('real process: --external-case + --farm-dir bridges the farm relay; a decla
   }
   const farmDir = join(dir, 'farm')
   const socketPath = seedRelayState(farmStateDir(farmDir, { app: 'nt', variant: 'vuln' }))
-  // A stale socket-path file: only a real bridge bind (unlink -> listen -> unlink on release) removes it.
+  // A stale socket-path file: only a real relay lease + broker bind (unlink -> listen -> unlink on close) removes it.
   writeFileSync(socketPath, 'stale')
   const relayed = writeCase('relayed', {})
   const declared = writeCase('declared', { oobRelay: { stateDir: 'no-such-state' } })
@@ -251,9 +255,5 @@ test('real process: --external-case + --farm-dir bridges the farm relay; a decla
       ['declared-vuln', 'skipped', 'oob_relay_unresolved'],
     ],
   )
-  assert.equal(
-    existsSync(socketPath),
-    false,
-    'the run bridged (then released) the farm relay socket',
-  )
+  assert.equal(existsSync(socketPath), false, 'the run bound (then released) the farm relay socket')
 })

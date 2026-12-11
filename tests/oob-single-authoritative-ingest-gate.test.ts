@@ -71,7 +71,8 @@ test('positive twin: AF_UNIX relay callback is attested, durably accepted, and a
     broker.closeOob()
     rmSync(dir, { recursive: true, force: true })
   })
-  const { socketPath } = await broker.startRelaySocketListener(join(dir, 'canary.sock'))
+  const socketPath = join(dir, 'canary.sock')
+  await broker.startListener({ host: '127.0.0.1', port: 0, relaySocketPath: socketPath })
   const canary = broker.mintCanary(RUN_ID, 'relay-ssrf')
   const sub = broker.subscribe({
     runId: RUN_ID,

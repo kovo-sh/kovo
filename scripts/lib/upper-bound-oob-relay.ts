@@ -6,22 +6,22 @@
  * import-from-URL SSRF can never produce a callback. The farm seeder instead provisions an `ssrf-oob` relay container
  * on an RFC 2544 address (`personaSeed.ssrf_canary.oob_relay.url`, e.g. `http://198.18.0.10:8080`) that forwards each
  * TCP connection to a host AF_UNIX socket bind-mounted at `<stateDir>/target/<service>/canary.sock` (the relay's
- * `/run/oob/canary.sock`). `warm-oss-farm.sh scan` bridges that socket to an ephemeral `127.0.0.1` canary port and
- * advertises the relay URL as `KOVO_CANARY_PUBLIC_URL`; this module does the same in-process for one runner case, so
- * the upper-bound verdict ceiling sees the exact OOB topology the live product scan uses.
+ * `/run/oob/canary.sock`). The case's own canary broker binds that socket itself (`startListener({ relaySocketPath })`),
+ * so relay callbacks reach the single durable OOB ingest gate as the host-attested AF_UNIX relay source class (never an
+ * indistinguishable `127.0.0.1` TCP peer behind a bridge), and the relay URL is advertised as the public base.
  *
  * Only the listener topology changes: OOB custody (run-scoped random token, in-window callback) is untouched, and an
  * operator-pinned `KOVO_CANARY_HOST` / `KOVO_CANARY_PORT` / `KOVO_CANARY_PUBLIC_URL` always wins (no relay). The
- * bridge's listener options ride the case's own run (`runSynthExecution({ canaryListener })`), never `process.env`, so
+ * relay listener options ride the case's own run (`runSynthExecution({ canaryListener })`), never `process.env`, so
  * `--concurrency N` cases keep independent relay endpoints.
  *
  * The relay container only ever dials its fixed `/run/oob/canary.sock`, so one farm state dir has exactly ONE usable
  * socket path: cases sharing it (built-in cases of one app, the target_case/clean variants of one external case)
- * serialize on an in-process per-path lease, a live bridge owned by another process is never stolen (fail closed),
- * and a bridge only unlinks the socket it bound itself (inode + ctime identity, and never while something accepts on it).
+ * serialize on an in-process per-path lease, a live listener owned by another process is never stolen (fail closed),
+ * and a release never unlinks a socket something still accepts on.
  */
-import { chmodSync, lstatSync, statSync, unlinkSync } from 'node:fs'
-import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net'
+import { lstatSync, statSync, unlinkSync } from 'node:fs'
+import { connect } from 'node:net'
 import { join } from 'node:path'
 import type { CanaryHostResolution } from '../../src/server/core/config/canary-host.ts'
 import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
@@ -113,6 +113,8 @@ export interface CaseCanaryListener {
   readonly publicBaseUrl?: string
   /** Tier-B internal metadata (IMDS) listener: set on relayed leases, whose public relay base never serves `/i/`. */
   readonly imds?: { readonly host: string; readonly advertiseHost?: string; readonly port: number }
+  /** Farm relay AF_UNIX socket the case's broker serves attested relay callbacks on (relayed leases only). */
+  readonly relaySocketPath?: string
 }
 
 /** Operator Tier-B IMDS pins (`canaryImdsBaseUrl` / `canaryImdsListenerConfig`): when any is set the env governs. */
@@ -156,38 +158,16 @@ export function canaryHostListener(resolution: CanaryHostResolution): CaseCanary
   }
 }
 
-export interface OobRelayBridge {
-  /** Canary listener for the case (`127.0.0.1:<port>` bind, relay URL advertised). */
-  readonly listener: CaseCanaryListener & { readonly port: number; readonly publicBaseUrl: string }
+export interface OobRelaySocketLease {
+  /** Canary listener for the case: loopback TCP bind, relay URL advertised, broker-bound relay socket. */
+  readonly listener: CaseCanaryListener & {
+    readonly publicBaseUrl: string
+    readonly relaySocketPath: string
+  }
   stop(): Promise<void>
 }
 
-async function freeLoopbackPort(): Promise<number> {
-  const probe = createServer()
-  await new Promise<void>((res, rej) => {
-    probe.once('error', rej)
-    probe.listen(0, '127.0.0.1', () => res())
-  })
-  const { port } = probe.address() as AddressInfo
-  await new Promise<void>(res => probe.close(() => res()))
-  return port
-}
-
-/**
- * Identity of the socket at `p` (`null` when absent); never follows a symlink. Inode numbers alone are reused right
- * after an unlink (ext4/tmpfs hand the freed inode to the next bind), so the nanosecond ctime tells them apart.
- */
-const socketIdentity = (p: string): string | null => {
-  try {
-    const st = lstatSync(p, { bigint: true })
-    return `${st.dev}:${st.ino}:${st.ctimeNs}`
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw err
-  }
-}
-
-/** True when something accepts connections on the AF_UNIX socket at `p` (a live bridge, possibly another process). */
+/** True when something accepts connections on the AF_UNIX socket at `p` (a live listener, possibly another process). */
 function socketIsLive(p: string): Promise<boolean> {
   return new Promise(res => {
     const probe = connect({ path: p })
@@ -195,71 +175,45 @@ function socketIsLive(p: string): Promise<boolean> {
       probe.destroy()
       res(true)
     })
-    // ECONNREFUSED / ENOENT / ENOTSOCK: a stale leftover from a dead bridge (or a plain file) that is safe to replace.
+    // ECONNREFUSED / ENOENT / ENOTSOCK: a stale leftover from a dead listener (or a plain file) that is safe to replace.
     probe.once('error', () => res(false))
   })
 }
 
-/**
- * Unlink `p` only while it is still the socket this (already closed) bridge bound: a later owner's socket is never
- * removed, even when it re-received the same inode — anything still accepting on `p` is not ours.
- */
-async function unlinkOwnedSocket(p: string, id: string): Promise<void> {
-  if (socketIdentity(p) === id && !(await socketIsLive(p))) unlinkSync(p)
+const pathExists = (p: string): boolean => {
+  try {
+    lstatSync(p)
+    return true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw err
+  }
+}
+
+/** Remove a dead leftover at `p` (never follows a symlink); anything still accepting on `p` is left alone. */
+async function unlinkDeadSocket(p: string): Promise<void> {
+  if (pathExists(p) && !(await socketIsLive(p))) unlinkSync(p)
 }
 
 /**
- * Start the host-side AF_UNIX -> `127.0.0.1:<ephemeral-port>` bridge at `relay.socketPath` (world-connectable so the
- * relay container's user can reach it) and return the canary env that binds the listener on that port. Throws (never
- * steals) when another live bridge already serves the path. Callers in this process serialize via `leaseCaseCanary`.
+ * Clear `relay.socketPath` for the case's broker to bind (`startListener({ relaySocketPath })`, world-connectable for
+ * the relay container's user) and return its listener options. Throws (never steals) when another live listener already
+ * serves the path. Callers in this process serialize via `leaseCaseCanary`.
  */
-export async function startOobRelayBridge(relay: FarmOobRelay): Promise<OobRelayBridge> {
+export async function prepareOobRelaySocket(relay: FarmOobRelay): Promise<OobRelaySocketLease> {
   if (await socketIsLive(relay.socketPath))
-    throw new Error(`oob relay socket ${relay.socketPath} is held by another live bridge`)
-  if (socketIdentity(relay.socketPath) !== null) unlinkSync(relay.socketPath)
-  // The upstream port is freed again before the case's canary broker binds it (the broker owns that listener); a
-  // foreign bind in that window can only lose callbacks (a false negative), never forge a confirmation.
-  const port = await freeLoopbackPort()
-  const clients = new Set<Socket>()
-  const server: Server = createServer(client => {
-    const upstream = connect({ host: '127.0.0.1', port })
-    clients.add(client).add(upstream)
-    const teardown = (): void => {
-      client.destroy()
-      upstream.destroy()
-      clients.delete(client)
-      clients.delete(upstream)
-    }
-    client.on('error', teardown).on('close', teardown)
-    upstream.on('error', teardown).on('close', teardown)
-    client.pipe(upstream)
-    upstream.pipe(client)
-  })
-  await new Promise<void>((res, rej) => {
-    server.once('error', rej)
-    server.listen(relay.socketPath, () => res())
-  })
-  const close = async (): Promise<void> => {
-    for (const s of clients) s.destroy()
-    await new Promise<void>(res => server.close(() => res()))
-  }
-  let id: string
-  try {
-    chmodSync(relay.socketPath, 0o666)
-    // Captured after the chmod (which bumps ctime) so the identity matches the socket as this bridge leaves it.
-    const bound = socketIdentity(relay.socketPath)
-    if (bound === null) throw new Error(`oob relay socket ${relay.socketPath} vanished after bind`)
-    id = bound
-  } catch (err) {
-    await close()
-    throw err
-  }
+    throw new Error(`oob relay socket ${relay.socketPath} is held by another live listener`)
+  if (pathExists(relay.socketPath)) unlinkSync(relay.socketPath)
   return {
-    listener: { host: '127.0.0.1', port, publicBaseUrl: relay.publicUrl },
+    listener: {
+      host: '127.0.0.1',
+      publicBaseUrl: relay.publicUrl,
+      relaySocketPath: relay.socketPath,
+    },
+    // The broker unlinks its socket when it closes (`closeOob()`); this only clears a leftover of a crashed run.
     stop: async () => {
-      await close()
       try {
-        await unlinkOwnedSocket(relay.socketPath, id)
+        await unlinkDeadSocket(relay.socketPath)
       } catch (err) {
         // The socket lives in farm state the next scan re-creates; report, never fail the scorecard on cleanup.
         process.stderr.write(
@@ -288,16 +242,16 @@ async function acquireRelayPath(socketPath: string): Promise<() => void> {
 }
 
 export interface CaseCanaryLease {
-  /** True when this case's canary listener rides the farm OOB relay bridge. */
+  /** True when this case's canary broker serves the farm OOB relay socket. */
   readonly relayed: boolean
   /** This case's listener options (`null`: the run binds from the operator env / strict loopback). */
   readonly listener: CaseCanaryListener | null
-  /** Stop the bridge (a no-op when not relayed). Call once. */
+  /** Release the relay socket path (a no-op when not relayed). Call once. */
   release(): Promise<void>
 }
 
 /**
- * Bridge `relay` for one case (its listener wins, plus a Tier-B IMDS listener: {@link relayImdsListener}), else the
+ * Lease `relay` for one case (its listener wins, plus a Tier-B IMDS listener: {@link relayImdsListener}), else the
  * case's docker-host `fallback`; zero env mutation. Leases on one socket path are exclusive in this process: a second
  * lease waits until the first `release()`.
  */
@@ -308,9 +262,9 @@ export async function leaseCaseCanary(
 ): Promise<CaseCanaryLease> {
   if (!relay) return { relayed: false, listener: fallback, release: async () => undefined }
   const unlock = await acquireRelayPath(relay.socketPath)
-  let bridge: OobRelayBridge
+  let socket: OobRelaySocketLease
   try {
-    bridge = await startOobRelayBridge(relay)
+    socket = await prepareOobRelaySocket(relay)
   } catch (err) {
     unlock()
     throw err
@@ -318,10 +272,10 @@ export async function leaseCaseCanary(
   const imds = relayImdsListener(fallback, env)
   return {
     relayed: true,
-    listener: imds ? { ...bridge.listener, imds } : bridge.listener,
+    listener: imds ? { ...socket.listener, imds } : socket.listener,
     release: async () => {
       try {
-        await bridge.stop()
+        await socket.stop()
       } finally {
         unlock()
       }

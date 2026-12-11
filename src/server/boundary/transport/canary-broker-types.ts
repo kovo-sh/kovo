@@ -241,6 +241,11 @@ export interface CanaryListenerOptions {
    * `KOVO_OOB_IMDS_HOST` / `KOVO_OOB_IMDS_PORT` / `KOVO_OOB_IMDS_ADVERTISE_HOST`).
    */
   imds?: CanaryImdsListenerOptions
+  /**
+   * Host AF_UNIX path a warm-farm relay container dials (bind-mounted socket): the broker serves callbacks there as the
+   * attested relay source class, the only transport the durable OOB ingest gate admits without an IP allowlist entry.
+   */
+  relaySocketPath?: string
 }
 
 /** Bind options for the separate internal metadata listener. */
