@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Bug-hunt factory `$0` diff-gate (`.agents/skills/bug-hunt-factory/SKILL.md` Step 1). Decides,
+ * Bug-hunt factory `$0` diff-gate (`.agents/room-skills/bug-hunt-factory/SKILL.md` Step 1). Decides,
  * with zero LLM calls, whether the recurring defensive QA audit runs the full multi-lens sweep
  * (`RUN_FULL`), only the `$0` soak (`SOAK_ONLY`), or yields to a red main (`YIELD_RED_MAIN`).
  * `RUN_FULL` emits the wide fan-out plan (BUG-HUNT-UPGRADE a):

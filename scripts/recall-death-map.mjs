@@ -29,7 +29,7 @@
  * `toolCallsByTool` counts tool CALLS (event `tool` fields + coding-swarm `*.tool.*` counters); `turnsTotal` counts
  * turns only (`null` when no turn source exists) — the two units are never substituted for each other.
  *
- * Objective Recall-Council triggers (see `.agents/skills/council-plan/SKILL.md`):
+ * Objective Recall-Council triggers (see `.agents/room-skills/council-plan/SKILL.md`):
  *   FUNNEL_CLIFF      confirmed === 0 AND (agentic2xxRate < 0.25 OR any single rejection reason
  *                     count >= 10)
  *   LOW_CONVERSION    max(ubCeiling, groundTruthCeiling) > confirmed (needs --ub-json from
