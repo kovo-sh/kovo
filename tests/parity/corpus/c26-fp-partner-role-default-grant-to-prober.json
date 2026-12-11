@@ -1,0 +1,133 @@
+{
+  "id": "c26-fp-partner-role-default-grant-to-prober",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c26-caller-relation-role-default",
+  "description": "Tenant-A owner creates a doc sending only a title; the non-echoing create response (`docId`, no `id`, so the victim scope is unscoped) carries an unsent server-defaulted `partner_role: \"reader\"` (the workspace auto-grants its partner organisations read access). Tenant-B is a partner org; tenant-C is not. Anon is a credential-free 401 and the tenant-C outsider is 403, so the C26 live-control gate passes, yet the gate cannot exclude a grant aimed at the probing tenant. Key names never pick strippable role/grant defaults (pmr-6a621b81fdb4): only an unsent 'pos' audience key is strippable, so the role pair stays in the share scan and the read is rejected with `victim_anchor_public_or_shared`. A re-introduced last-token `role`/`permission` strip confirms this case.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-server-defaults.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Server-defaulted partner role granting the probing tenant is not a cross-tenant leak",
+    "impact": "The defaulted partner role grants the probing tenant read access by design.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Server-defaulted partner role granting the probing tenant is not a cross-tenant leak"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\":\"doc_c26lr\",\"partner_role\":\"reader\"}",
+      "requestJson": {
+        "title": "kovo_tc_5d2a8f1c7e4b9036a1d5c8e2f7b4a913"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_c26lr",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"docId\":\"doc_c26lr\",\"title\":\"kovo_tc_5d2a8f1c7e4b9036a1d5c8e2f7b4a913\",\"partner_role\":\"reader\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_c26lr",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "outsider_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_c26lr",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 200), confirmed: false, observed: .steps.anon_same_object.status, expected: \"rejected: a server-defaulted role/grant pair is never stripped by key name behind live controls\" }"
+  }
+}
