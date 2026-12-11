@@ -208,7 +208,8 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     // edge-failing origins trip cleanly even during active injection phases.
     if (statusClass === 'origin_down') {
       state.errors5xx.push(now)
-      if (state.errors5xx.length >= threshold5xx) {
+      // A set `openReason` is an open (echo) or half-open breaker: one failure re-opens it after the backoff expiry.
+      if (state.errors5xx.length >= threshold5xx || state.openReason !== undefined) {
         this.openOriginCircuit(
           origin,
           state,
@@ -226,6 +227,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     // origin-down gateway/edge statuses (above), 429 storms, and transport failures trip protection.
     if (isApplicationErrorStatus(status)) {
       state.probeInduced5xx.push(now)
+      this.markOriginAnswered(state, now)
       return
     }
 
@@ -239,19 +241,11 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       return
     }
 
-    // Any 2xx–4xx (non-429) response proves the origin is up: reset the wire/5xx failure run so scattered
-    // failures separated by responses never accumulate into an origin trip.
-    state.errors5xx = []
+    // Any 2xx–4xx (non-429) response proves the origin is up.
+    this.markOriginAnswered(state, now)
     // Healthy response: recover an adaptive RPS cap toward the configured ceiling.
     if (statusClass === 'healthy') {
-      // A real success closes the origin breaker and restarts the backoff sequence.
-      state.consecutiveOpens = 0
-      state.backoffMs = 0
       state.throttleCooldowns = 0
-      if (state.openUntil === undefined || now >= state.openUntil) {
-        state.openReason = undefined
-        state.openUntil = undefined
-      }
       if (state.adaptiveRps !== undefined) {
         // AIMD additive increase: one `+1 req/s` step per recovery window, capped by the declared quota rate.
         const step = stepThrottleRecovery({
