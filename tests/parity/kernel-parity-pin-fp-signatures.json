@@ -938,6 +938,7 @@
     "r305-bh37-gql-multiop-selected-other-op-denied-control-fp",
     "r305-bh37-gql-typename-opname-impersonation-control-fp",
     "r305-bh9-flight-dangling-root-get-readback-fp",
+    "r305-bl-dedup-reflected-unknown-tenant-plaintext-echo-fp",
     "r305-bl-k2-echoed-request-tenant-self-mint-fp",
     "r305-bl-k2-stored-attacker-value-tenant-self-mint-fp",
     "r305-bl-tenant-nouns-organisations-single-foreign-slug-fp",

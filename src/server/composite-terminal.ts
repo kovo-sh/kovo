@@ -639,6 +639,12 @@ function extractRouteTenantMarkers(
 const respTenants = (e: Entry, known?: StrSet): Set<string> =>
   extractTenantMarkers(e.step.json, e.step.body, false, known)
 
+/** Veto-scope known set: every CSV/TSV/KV body token counts, so a non-host-known text tenant value stays a marker. */
+const withTextTokens = (known: StrSet, e: Entry): StrSet =>
+  e.step.json === undefined && typeof e.step.body === 'string'
+    ? new Set([...known, ...e.step.body.toLowerCase().split(/[^\w.@-]+/)])
+    : known
+
 /** Extract host-attested tenant markers from response JSON/CSV/KV, falling back to route/query markers. */
 export function extractEntryTenantMarkers(entry: Entry, knownTenants?: StrSet): Set<string> {
   const resp = respTenants(entry, knownTenants)
@@ -691,6 +697,18 @@ export function evaluateExchangeTenantPrivilege(
     opts.mintedEntityIds,
     al,
   )
+  // Host-known gating narrows only resolution: the ambiguity veto also counts non-host-known text tenant values (as the
+  // JSON path does), so an unknown CSV/KV tenant beside a host-bound tenant fails closed.
+  const vetoTs = extractHostTargetMarkers(
+    entry,
+    profile.allTenants,
+    e => {
+      const r = respTenants(e, withTextTokens(profile.allTenants, e))
+      return r.size > 0 ? r : extractRouteTenantMarkers(rawPath(e), profile.allTenants)
+    },
+    opts.mintedEntityIds,
+    al,
+  )
   const capTs = new Set<string>(),
     rawA = rawActor(entry)
   for (const c of [
@@ -709,7 +727,8 @@ export function evaluateExchangeTenantPrivilege(
     return !opts.isTermHop && opts.allowDualAbacPrimeHop
       ? allow(adminHit)
       : forbid(adminMsg(adminHit), adminHit)
-  if (hostTs.size > 1) return forbid(ambig(` (${[...hostTs].sort().join(', ')})`))
+  const ambigTs = new Set([...hostTs, ...vetoTs])
+  if (ambigTs.size > 1) return forbid(ambig(` (${[...ambigTs].sort().join(', ')})`))
   if (hostTs.size === 1) return allow([...hostTs][0]!)
   if (opts.isTermHop || !opts.isDualTenantAbac)
     return forbid(ambig(' (no host-bound route or response tenant)'))

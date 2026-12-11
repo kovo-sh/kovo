@@ -28,3 +28,14 @@ split missed TSV exports (recall TODO in `tests/kernel-prop/kernel-soundness-fuz
 - Parity corpus FP `bl-dedup-csv-unknown-tenant-text-export-fp`: own-tenant signed CSV export whose only tenant value
   is a non-host-known, non-reflected string; confirmed on the pre-change kernel, rejected
   `terminal_impact/terminal_impact_unproven` after.
+
+## R3-05 review (claude-opus-5-5)
+
+- Host-known gating must narrow positive foreign evidence only, never a veto. Two vetoes regressed and are restored:
+  - `analyzeCrossTenantTerminalEvidence` veto scope (`allMarkers`) also reads text candidates echoing a request token
+    (every candidate on truncated request extraction), so a text/plain body echoing a non-host-known request tenant keeps
+    `reflectedTenantOnly` instead of passing as `opaquePlainTextMultiHop`.
+  - `evaluateExchangeTenantPrivilege` (R4-H-6) ambiguity veto counts non-host-known text tenant values (as the JSON
+    path does), so an unknown CSV/KV tenant beside a host-bound tenant still fails closed.
+- Pin: `r305-bl-dedup-reflected-unknown-tenant-plaintext-echo-fp` (confirmed on the unfixed branch, rejected on main
+  and after the fix).

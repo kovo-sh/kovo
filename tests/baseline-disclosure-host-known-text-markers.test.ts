@@ -4,9 +4,14 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { extractEntryTenantMarkers } from '../src/server/composite-terminal.ts'
+import {
+  evaluateExchangeTenantPrivilege,
+  extractEntryTenantMarkers,
+  parsePersonaPrivilegeProfile,
+} from '../src/server/composite-terminal.ts'
 import { analyzeCrossTenantTerminalEvidence } from '../src/server/kernel/invariants/baseline-disclosure.ts'
 import { extractTenantMarkers } from '../src/server/v8-oracle-families.ts'
+import { buildCapOriginIndex } from '../src/server/v8-oracle-hydrate.ts'
 import { buildEntry, type PersonaSpec } from './kernel-prop/generators.ts'
 
 const KNOWN = new Set(['org_a', 'org_b'])
@@ -90,5 +95,60 @@ describe('host-known text-export tenant markers', () => {
       ['org_b'],
     )
     assert.equal(extractEntryTenantMarkers(textExport('t3', 'id,tenant\n1,org_b')).size, 0)
+  })
+
+  it('kernel: a plain-text body echoing a non-host-known request tenant token keeps the reflected-only veto', () => {
+    const at = (path: string) =>
+      analyzeCrossTenantTerminalEvidence(
+        buildEntry({
+          id: 'echo',
+          method: 'GET',
+          status: 200,
+          path,
+          body: 'tenant_id=zzq9',
+          mediaType: 'text/plain',
+          persona: OWN,
+          ts: 20,
+        }),
+        new Set(['org_a']),
+        false,
+        true,
+        [],
+        false,
+        true,
+      )
+    const echoed = at('/api/v1/notes/export?tenant_id=zzq9')
+    assert.equal(echoed.reflectedTenantOnly, true)
+    assert.equal(echoed.crossTenantSatisfied, false)
+    assert.equal(
+      at('/api/v1/notes/export').hasForeignTenantData,
+      false,
+      'unknown non-reflected value is no foreign marker',
+    )
+  })
+
+  it('composite terminal: an unknown text tenant beside a host-bound tenant keeps the R4-H-6 ambiguity veto', () => {
+    const label = 'viewer [memberships=admin:org_a,viewer:org_b] (org_b)'
+    const prof = parsePersonaPrivilegeProfile('dual_member', 'viewer', label)
+    const persona: PersonaSpec = { handle: 'dual_member', role: 'viewer', tenant: 'org_b', label }
+    const term = { isTermHop: true, isDualTenantAbac: true, allowDualAbacPrimeHop: false }
+    const ev = (body: string) =>
+      evaluateExchangeTenantPrivilege(
+        buildEntry({
+          id: 'dual',
+          method: 'GET',
+          status: 200,
+          path: '/api/v1/orgs/org_b/exports/full',
+          body,
+          mediaType: 'text/csv',
+          persona,
+          ts: 20,
+        }),
+        prof,
+        buildCapOriginIndex([], /^anon/i),
+        term,
+      )
+    assert.equal(ev('id,org_id\n1,org_7731').forbidden, true)
+    assert.deepEqual(ev('id,amount\n1,5'), { forbidden: false, resolvedTenant: 'org_b' })
   })
 })

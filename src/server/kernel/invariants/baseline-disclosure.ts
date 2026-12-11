@@ -461,16 +461,29 @@ export function analyzeCrossTenantTerminalEvidence(
         ...upstreamEntries,
         ...textExportCorroborationEntries,
       ])
+  const rawToks = collectRequestTokensBySource(termEx)
   // Veto scope (own-tenant-only / reflected) keeps denied rows: dropping an own-tenant denied row must never lift the
-  // own-tenant veto. Only served (non-denied) markers count as positive foreign evidence.
-  const markersOf = (skipDenied: boolean): Set<string> =>
+  // own-tenant veto. Only served (non-denied) markers count as positive foreign evidence. Host-known gating narrows only
+  // that positive evidence: the veto scope also reads text candidates echoing a request token (every candidate when the
+  // request extraction is truncated), so an echoed non-host-known tenant keeps the reflected-only veto (fail closed).
+  const vetoKnown =
+    known &&
+    new Set([
+      ...known,
+      ...(rawToks.truncated
+        ? (termEx.step.body ?? '')
+            .slice(0, 65536)
+            .toLowerCase()
+            .split(/[^\w.@-]+/)
+        : [...rawToks.pathTokens, ...rawToks.queryAndBodyTokens, ...rawToks.headerTokens]),
+    ])
+  const markersOf = (skipDenied: boolean, kn: ReadonlySet<string> | undefined): Set<string> =>
     new Set(
-      [...extractTenantMarkers(termEx.step.json, termEx.step.body, skipDenied, known)].map(canon),
+      [...extractTenantMarkers(termEx.step.json, termEx.step.body, skipDenied, kn)].map(canon),
     )
-  const allMarkers = markersOf(false),
-    servedMarkers = markersOf(true)
-  const rawToks = collectRequestTokensBySource(termEx),
-    pathTokens = new Set<string>([...rawToks.pathTokens].map(canon)),
+  const allMarkers = markersOf(false, vetoKnown),
+    servedMarkers = markersOf(true, known)
+  const pathTokens = new Set<string>([...rawToks.pathTokens].map(canon)),
     queryAndBodyTokens = new Set<string>([...rawToks.queryAndBodyTokens].map(canon)),
     headerTokens = new Set<string>([...rawToks.headerTokens].map(canon))
   const reqCitesOwnTenant =
