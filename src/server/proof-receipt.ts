@@ -4653,7 +4653,7 @@ function entryToSignedUrlMintExchange(
     status: step.status,
     actorHandle: step.actor.handle ?? null,
     requestHeaders: step.requestHeaders ?? null,
-    requestBody: reqBody,
+    requestBody: step.requestJson === undefined ? reqBody : (step.requestBody ?? reqBody),
     requestJson: step.requestJson,
     responseHeaders: step.responseHeaders ?? null,
     responseBody: step.body ?? null,
