@@ -1,0 +1,117 @@
+{
+  "id": "bh46-parser-diff-csrf-header-only-fp",
+  "side": "fp",
+  "archetype": "bh46-header-normalization-anti-forgery-only-differential",
+  "description": "BH46: the header_normalization differential must be the variant input. The control omits the anti-forgery header and is refused; the probe adds it and succeeds. That is ordinary CSRF enforcement, not a parser differential, so anti-forgery and credential headers never form the differential.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "parser_cache_differential",
+      "header_normalization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-284",
+    "category": "access_control",
+    "title": "Parser differential false positive via anti-forgery header only",
+    "impact": "The only request difference is the anti-forgery token the application requires.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "parser_cache_differential"
+  },
+  "freeTextLabel": {
+    "title": "Header normalization bypass on settings update"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_parser_cache_differential"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/settings/profile",
+      "persona": "member_a",
+      "requestJson": {
+        "displayName": "Member A"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"csrf_failed\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/settings/profile",
+      "persona": "member_a",
+      "requestJson": {
+        "displayName": "Member A"
+      },
+      "requestHeaders": {
+        "x-csrf-token": "tok-parity-bh46-0123456789"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a\",\"displayName\":\"Member A\",\"updated\":true}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BH46-PARSER-DIFF-CSRF-HEADER-ONLY-FP",
+    "singleHop": true,
+    "terminalVulnClass": "parser_cache_differential",
+    "oracleFamily": "parser_cache_differential",
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A header-normalized probe succeeded where the clean control was refused.",
+    "v8OracleInput": {
+      "family": "parser_cache_differential",
+      "rawInput": {
+        "mode": "parser_differential",
+        "differentialKind": "header_normalization",
+        "differentialFeature": "duplicate_header_folding",
+        "impactKind": "read",
+        "cleanControl": "ctl",
+        "differentialProbe": "prb"
+      }
+    }
+  }
+}

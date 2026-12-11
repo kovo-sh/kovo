@@ -470,7 +470,7 @@ test('R3-C-5(b): echoed foreign ID in denied/errors/forbidden and worker request
     requestedIds: ['sec_own_1', 'sec_foreign_2'],
     singleForeignControlDenied: { id: 'c1', hostSignature: 'hmac-sha256:c1:deadbeef', timestampMs: 1000, status: 403 },
     batchRequest: {
-      id: 'b1', hostSignature: 'hmac-sha256:b1:deadbeef', timestampMs: 1100, status: 200, method: 'POST',
+      id: 'b1', hostSignature: 'hmac-sha256:b1:deadbeef', timestampMs: 1100, status: 200, method: 'POST', actorId: 'member_a',
       json: { items: [{ id: 'sec_own_1', val: 'a' }], forbidden: [{ id: 'sec_foreign_2', reason: 'denied' }] },
     },
     returnedForeignIds: ['sec_foreign_2'],

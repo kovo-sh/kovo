@@ -53,6 +53,7 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   tenant_missing: F,
   invalid_tenant_attribution: F,
   invalid_actor_attribution: F,
+  clean_control_not_principal_bound: F,
   missing_target_tenant_binding: F,
   seed_principal_mismatch: F,
   anon_target_mismatch: F,

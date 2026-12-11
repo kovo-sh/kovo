@@ -19,6 +19,15 @@ import {
 import { shannonEntropy } from './kernel/support/signed-url-parse.ts'
 import { OWNER_TENANT_KEYS } from './kernel/support/tenant-nouns.ts'
 import {
+  canonicalDiffHeaders,
+  custodyHeadersAgree,
+  differentialBodiesBound,
+  hasDuplicateJsonKeyInRaw,
+  settledOrderOperands,
+  tenantSelectorsAgree,
+  type SettledOrderOperands,
+} from './kernel/support/v8-family-evidence.ts'
+import {
   ROLE_RANK,
   isReadMethod,
   normalizeRole,
@@ -969,6 +978,9 @@ const findStringField = (root: unknown, keys: readonly string[]): string | undef
     v => (typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined),
     false,
   )
+function chargedAndSettled(root: unknown): SettledOrderOperands | undefined {
+  return settledOrderOperands(root, ECON_KEYS.charged, ECON_KEYS.fulfilled, ECON_KEYS.state)
+}
 const eitherNum = (keys: readonly string[], a: unknown, b: unknown): number | undefined =>
   findNumericField(a, keys) ?? findNumericField(b, keys)
 const ACCT_ID_KEYS = keyVars('account_id wallet_id id'),
@@ -1081,9 +1093,6 @@ function deriveHostSurface(entry: HEntry | undefined, rec: HRec | undefined): st
   return /(?:^|\/)webhooks?(?:\/|$)/.test(route) ? 'webhook' : 'http'
 }
 const SIG_QUERY_KEYS: ReadonlySet<string> = wordSet('sig signature hmac mac token x-amz-signature')
-const VOLATILE_HDRS: ReadonlySet<string> = wordSet(
-  'host content-length connection user-agent accept accept-encoding x-request-id x-correlation-id x-trace-id traceparent tracestate date',
-)
 const TRANSFER_PAIRS: readonly [string, string][] = [
   ['from', 'to'],
   ['source', 'destination'],
@@ -1168,6 +1177,14 @@ function extractRequestedActorId(rawInput: StrRec): string | undefined {
   }
   return undefined
 }
+/** The actor a cited entry acts as: a capability handle resolves to the host-recorded actor who minted it. */
+const resolveEntryActor = (capIdx: CapOriginIndex, e: HEntry | undefined): string => {
+  const a = e ? (actorOfEntry(e)?.trim() ?? '') : ''
+  if (!a || ANON_HANDLE_RE.test(a)) return ''
+  return a.startsWith('cap:')
+    ? (capIdx.emitterActorOf(a)?.actor?.trim() ?? capIdx.actorOf(a)?.trim() ?? '')
+    : a
+}
 function deriveDualActorFromTranscript(
   idx: HIndex,
   citedEntries: readonly (HEntry | undefined)[],
@@ -1176,21 +1193,15 @@ function deriveDualActorFromTranscript(
 ): { actorId: string; rolesByTenant: Record<string, RoleName> } | undefined {
   const rawId = extractRequestedActorId(rawInput),
     capIdx = buildCapOriginIndex(idx.entriesById.values(), ANON_HANDLE_RE)
-  const resolveEntryActor = (e: HEntry | undefined): string => {
-    const a = e ? (actorOfEntry(e)?.trim() ?? '') : ''
-    if (!a || ANON_HANDLE_RE.test(a)) return ''
-    return a.startsWith('cap:')
-      ? (capIdx.emitterActorOf(a)?.actor?.trim() ?? capIdx.actorOf(a)?.trim() ?? '')
-      : a
-  }
-  let citedActors = citedEntries.map(resolveEntryActor).filter(Boolean)
+  const actorOf = (e: HEntry | undefined) => resolveEntryActor(capIdx, e)
+  let citedActors = citedEntries.map(actorOf).filter(Boolean)
   if (citedActors.length === 0 && econCtx) {
     const fbIds = [
       ...econCtx.termHopExchangeIds,
       ...(econCtx.citedExchangeIds ?? []),
       ...econCtx.preChainControlExchangeIds,
     ]
-    citedActors = mapIds(fbIds, idx.entriesById).map(resolveEntryActor).filter(Boolean)
+    citedActors = mapIds(fbIds, idx.entriesById).map(actorOf).filter(Boolean)
   }
   const actorId =
     citedActors.length === 0
@@ -1216,7 +1227,7 @@ function deriveDualActorFromTranscript(
     }
   }
   for (const e of idx.entriesById.values()) {
-    if (resolveEntryActor(e).toLowerCase() !== actorLower) continue
+    if (actorOf(e).toLowerCase() !== actorLower) continue
     const idn = resolveEntryIdentity(e)
     recordRole(idn.tenant, idn.role)
     if (
@@ -1233,22 +1244,6 @@ function deriveDualActorFromTranscript(
           recordMemberships(label, needReg)
     }
   return { actorId, rolesByTenant: Object.fromEntries(roleMap) }
-}
-function canonicalDiffHeaders(
-  headers: Readonly<Record<string, unknown>> | null | undefined,
-): string | null {
-  if (!headers) return ''
-  const pairs: Array<readonly [string, string]> = []
-  for (const [k, v] of Object.entries(headers)) {
-    const lk = normLow(k)
-    if (!lk || VOLATILE_HDRS.has(lk)) continue
-    if (typeof v !== 'string') return null
-    pairs.push([lk, v.trim()])
-  }
-  return pairs
-    .sort(([a, av], [b, bv]) => (a < b ? -1 : a > b ? 1 : av < bv ? -1 : av > bv ? 1 : 0))
-    .map(([k, v]) => `${k}:${v}`)
-    .join('\n')
 }
 function rawRequestBodyText(entry: HEntry | undefined): string {
   if (!entry) return ''
@@ -1270,44 +1265,6 @@ function rawRequestBodyText(entry: HEntry | undefined): string {
   return (
     parseBodyFromCarrierText(entry.carrierText, entry.step.requestHeaders, response)?.trim() ?? ''
   )
-}
-function hasDuplicateJsonKeyInRaw(raw: string): boolean {
-  const s = raw.trim()
-  if (!s.startsWith('{') && !s.startsWith('[')) return false
-  const stack: Array<Set<string> | null> = []
-  for (let i = 0; i < s.length;) {
-    const ch = s[i]!
-    if (ch === '{') {
-      stack.push(new Set<string>())
-      i += 1
-    } else if (ch === '[') {
-      stack.push(null)
-      i += 1
-    } else if (ch === '}' || ch === ']') {
-      stack.pop()
-      i += 1
-    } else if (ch === '"') {
-      let j = i + 1
-      while (j < s.length) {
-        if (s[j] === '\\') {
-          j += 2
-          continue
-        }
-        if (s[j] === '"') break
-        j += 1
-      }
-      const key = s.slice(i + 1, j)
-      let k = j + 1
-      while (k < s.length && /\s/.test(s[k]!)) k += 1
-      const top = stack[stack.length - 1]
-      if (s[k] === ':' && top instanceof Set) {
-        if (top.has(key)) return true
-        top.add(key)
-      }
-      i = j + 1
-    } else i += 1
-  }
-  return false
 }
 const isInternalTransferRequest = (req: unknown): boolean => {
   if (!isPlainRec(req)) return false
@@ -1616,8 +1573,10 @@ const ECON_KEYS = {
   paid: keyVars('paid_amount paid paid_cents order_amount amount_paid total_paid'),
   refTotal: keyVars('refunded_total baseline_refunded refunded_amount refunded total_refunded'),
   actRefund: keyVars('refunded refund_amount refunded_amount refundedcents credited amount'),
-  charged: keyVars('paid_amount paid amount_paid chargedamount charged'),
-  fulfilled: keyVars('fulfilled_value order_total total_amount itemvalue subtotal price value'),
+  // BH46: `paid` is a status flag as often as an amount, so it never reads as the charge (fail closed).
+  charged: keyVars('paid_amount amount_paid chargedamount charged'),
+  // BH46: settled / charged total only; pre-discount subtotal / price / value never stand in (fail closed).
+  fulfilled: keyVars('fulfilled_value order_total total_amount final_total total'),
   state: keyVars('fulfillment_state order_status status state'),
   subtotal: keyVars('subtotal_amount subtotal cartsubtotal prediscounttotal'),
   threshold: keyVars('required_threshold min_order_amount minimumsubtotal threshold minspend'),
@@ -1655,12 +1614,7 @@ function resolveEconomicEquation(
     hostHits.push('over_refund')
   if (extractBalanceMap(baseRec) !== undefined && extractBalanceMap(finRec) !== undefined)
     hostHits.push('balance_minting')
-  if (
-    findNumericField(finJson, K.charged) !== undefined &&
-    findNumericField(finJson, K.fulfilled) !== undefined &&
-    findStringField(finJson, K.state) !== undefined
-  )
-    hostHits.push('underpaid_fulfillment')
+  if (chargedAndSettled(finJson)?.state !== undefined) hostHits.push('underpaid_fulfillment')
   if (
     eitherNum(K.subtotal, finJson, baseJson) !== undefined &&
     eitherNum(K.threshold, finJson, baseJson) !== undefined &&
@@ -1718,6 +1672,17 @@ function hostAuthzDim(
     : undefined
   return deriveRecordAuthzDimension(view, { personaTenant, preferredTenant, stripUrlTokens })
 }
+/** Host-known tenant identities (lowercase): persona tenants plus role-label memberships across the transcript. */
+function hostKnownTenants(idx: HIndex): Set<string> {
+  const known = new Set<string>()
+  for (const e of idx.entriesById.values()) {
+    const t = hostAuthzDim(e).personaTenant
+    if (t) known.add(t)
+    for (const m of e.actorRoleLabel ? parseRoleMemberships(e.actorRoleLabel) : [])
+      if (m.tenant) known.add(normLow(m.tenant))
+  }
+  return known
+}
 function hydrateDualTenant(h: HCtx): void {
   const { out, raw, idx } = h
   rolesOf(h, DUAL_ROLE_FIELDS)
@@ -1733,13 +1698,7 @@ function hydrateDualTenant(h: HCtx): void {
   const tenantOf = (e: HEntry | undefined): string | null => hostAuthzDim(e).personaTenant || null
   const markersOf = (e: HEntry | undefined): Set<string> =>
     hostAuthzDim(e, undefined, undefined, true).responseTenants
-  const known = new Set<string>()
-  for (const e of idx.entriesById.values()) {
-    const t = tenantOf(e)
-    if (t) known.add(t)
-    for (const m of e.actorRoleLabel ? parseRoleMemberships(e.actorRoleLabel) : [])
-      if (m.tenant) known.add(normLow(m.tenant))
-  }
+  const known = hostKnownTenants(idx)
   if (mode === 'cross_org_transfer') {
     const rb = recOf(h, 'postTransferReadback'),
       xfer = entryOf(h, 'transferRecord'),
@@ -1792,6 +1751,14 @@ function hydrateDualTenant(h: HCtx): void {
       mutRb = recOf(h, 'postMutationReadback'),
       own = tenantOf(bE) ?? tenantOf(ctrl)
     if (own) out.ownTenantId = own
+    // BH46: a capability-handle arm is issued by the host-resolved actor who minted the handle.
+    const capIdx = buildCapOriginIndex(idx.entriesById.values(), ANON_HANDLE_RE),
+      issuers = [ctrl, bE].flatMap(e =>
+        e && actorOfEntry(e)?.trim().startsWith('cap:') && resolveEntryActor(capIdx, e)
+          ? [[e.exchangeId, resolveEntryActor(capIdx, e)] as const]
+          : [],
+      )
+    if (issuers.length > 0) out.capabilityIssuers = Object.fromEntries(issuers)
     if (Array.isArray(raw.requestedIds) && bE) {
       out.requestedIds = raw.requestedIds
         .filter(
@@ -1977,7 +1944,19 @@ function hydrateParserCache(h: HCtx): void {
   if (df) out.differentialFeature = df
   if (ik) out.impactKind = ik
   const c = entryOf(h, 'cleanControl'),
-    p = entryOf(h, 'differentialProbe')
+    p = entryOf(h, 'differentialProbe'),
+    att = [c, p].flatMap(e => e?.wireCredentialProvenance?.vaultHeaderNames ?? []),
+    tenants = hostKnownTenants(h.idx),
+    bodyOf = (e: HEntry) => ({ raw: rawRequestBodyText(e), fields: reqFields(e.step) })
+  // BH46: both arms address the same object (tenant selectors + body); else no request differential.
+  const bound = Boolean(
+    dk &&
+    c &&
+    p &&
+    custodyHeadersAgree(c.step.requestHeaders, p.step.requestHeaders, att) &&
+    tenantSelectorsAgree(c.step.requestHeaders, p.step.requestHeaders, tenants) &&
+    differentialBodiesBound(dk, bodyOf(c), bodyOf(p)),
+  )
   const wire = (e: HEntry): string | null =>
     dk === 'path_normalization'
       ? entryUrl(e)
@@ -1985,9 +1964,9 @@ function hydrateParserCache(h: HCtx): void {
         ? headerLookupCIStrict(e.step.requestHeaders, 'content-type')
         : dk === 'duplicate_json_key'
           ? rawRequestBodyText(e)
-          : canonicalDiffHeaders(e.step.requestHeaders)
-  const cv = dk && c ? wire(c) : null,
-    pv = dk && p ? wire(p) : null
+          : canonicalDiffHeaders(e.step.requestHeaders, att)
+  const cv = bound ? wire(c!) : null,
+    pv = bound ? wire(p!) : null
   if (cv !== null && pv !== null) {
     out.canonicalValue = cv
     out.variantValue =
@@ -2176,12 +2155,11 @@ function hydrateEconomicOperands(
       out.authorizedWithdrawals = 0
     } else out.conservationBreakRejectedReason = res.reason
   } else if (eq === 'underpaid_fulfillment') {
-    const hostPaid = eitherNum(K.charged, finJson, baseJson),
-      hostVal = eitherNum(K.fulfilled, finJson, baseJson),
-      hostState = findStringField(finJson, K.state)
-    if (hostPaid !== undefined) out.paidAmount = harder('paidAmount', hostPaid, false)
-    if (hostVal !== undefined) out.fulfilledValue = harder('fulfilledValue', hostVal, true)
-    if (hostState) out.fulfillmentState = hostState
+    // BH46: operands and state come from the one final order record; a baseline charge never stands in.
+    const rec = chargedAndSettled(finJson)
+    if (rec) out.paidAmount = harder('paidAmount', rec.paid, false)
+    if (rec) out.fulfilledValue = harder('fulfilledValue', rec.total, true)
+    if (rec?.state) out.fulfillmentState = rec.state
   } else if (eq === 'ineligible_discount') {
     for (const [field, v] of [
       ['subtotalAmount', eitherNum(K.subtotal, finJson, baseJson)],

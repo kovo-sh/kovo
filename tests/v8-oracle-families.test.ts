@@ -228,6 +228,7 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
         method: 'POST',
         status: 200,
         timestampMs: T0 + 100,
+        actorId: 'member_alpha',
         json: { items: [{ id: 'sec_own_1', val: 'a' }, { id: 'sec_foreign_2', val: 'secret-value' }] },
       }),
       returnedForeignIds: ['sec_foreign_2'],
@@ -244,7 +245,7 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
       foreignRecordId: 'sec_foreign_2',
       requestedIds: ['sec_own_1', 'sec_foreign_2'],
       singleForeignControlDenied: rec({ id: 'sc-2', status: 403, timestampMs: T0 }),
-      batchRequest: rec({ id: 'batch-2', method: 'PATCH', status: 200, timestampMs: T0 + 100 }),
+      batchRequest: rec({ id: 'batch-2', method: 'PATCH', status: 200, timestampMs: T0 + 100, actorId: 'member_alpha' }),
       postMutationReadback: rec({ id: 'rb-2', status: 200, timestampMs: T0 + 200 }),
       foreignMutationPersisted: true,
     })
@@ -261,7 +262,10 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
         foreignRecordId: 'sec_foreign_2',
         requestedIds: ['sec_own_1', 'sec_foreign_2'],
         singleForeignControlDenied: rec({ id: 'sc-3', status: 403, timestampMs: T0 }),
-        batchRequest: rec({ id: 'batch-3', method: 'POST', status: 200, timestampMs: T0 + 100, json: { items: [{ id: 'sec_own_1' }] } }),
+        batchRequest: rec({
+          id: 'batch-3', method: 'POST', status: 200, timestampMs: T0 + 100, actorId: 'member_alpha',
+          json: { items: [{ id: 'sec_own_1' }] },
+        }),
         returnedForeignIds: [],
       }).satisfied,
       false,
@@ -278,7 +282,10 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
         foreignRecordId: 'sec_foreign_2',
         requestedIds: ['sec_own_1', 'sec_foreign_2'],
         singleForeignControlDenied: rec({ id: 'sc-4', status: 200, timestampMs: T0 }),
-        batchRequest: rec({ id: 'batch-4', method: 'POST', status: 200, timestampMs: T0 + 100, artifactDigest: 'sha256:ab' }),
+        batchRequest: rec({
+          id: 'batch-4', method: 'POST', status: 200, timestampMs: T0 + 100, actorId: 'member_alpha',
+          artifactDigest: 'sha256:ab',
+        }),
         returnedForeignIds: ['sec_foreign_2'],
       }).satisfied,
       false,
@@ -898,7 +905,7 @@ describe('Cut C5m: fail-closed batch envelopes, dual-polarity headers, and proto
       returnedForeignIds: ['sec_foreign_2'],
       foreignDataObserved: true,
       singleForeignControlDenied: rec({ id: 'b-ctrl', status: 403, timestampMs: T0 }),
-      batchRequest: rec({ id: 'b-req', method: 'POST', status: 200, timestampMs: T0 + 50, json: mixedBatch }),
+      batchRequest: rec({ id: 'b-req', method: 'POST', status: 200, timestampMs: T0 + 50, actorId: 'member_a', json: mixedBatch }),
     })
     assert.equal(batchDecision.satisfied, false)
     assert.equal(batchDecision.reason, 'foreign_record_not_returned_or_mutated')
