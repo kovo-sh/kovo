@@ -705,9 +705,11 @@
     "c13-fp-oob-xss-inert-carrier-fetched",
     "c13-fp-oob-xss-r305-replay-ledger-not-a-set",
     "c13-fp-oob-xss-stale-oob-hit",
+    "c54-k3-oob-internal-service-boundary-fp",
     "oob-negative-claim-not-oracle-fp",
     "r3-05-oob-custody-async-readback-window-fp",
     "r3-05-oob-custody-imds-attribution-fp",
+    "r3-05-oob-custody-internal-shared-secret-fp",
     "r3-05-oob-custody-late-readback-receipt-fp",
     "r3-05-oob-custody-misaligned-encoded-echo-fp",
     "r3-05-oob-custody-readback-imds-fp"

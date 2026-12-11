@@ -6,11 +6,14 @@
  * DNS-only hits never confirm; a fetched inert control means a generic prefetcher. A callback alone only proves
  * the target fetched an external URL — exactly what a by-design "test webhook" does — so confirmation also needs a
  * boundary tier: Tier A (`response_secret_readback`, the probe response echoes the broker's per-token secret, a
- * full-read fetch, or an async 2-step `afterRead` echo served before that readback closed) or Tier B
- * (`internal_imds_boundary`, a host-attested `imds_hit` on the air-gapped internal IMDS sentinel). Blind
+ * full-read fetch, or an async 2-step `afterRead` echo served before that readback closed; the secret may be the
+ * internal sentinel's, attested by its `internal_hit`) or Tier B: `internal_imds_boundary` (a host-attested `imds_hit`
+ * on the air-gapped internal IMDS sentinel) or `internal_service_boundary` (a blind any-method `internal_hit` on the
+ * per-probe internal sentinel, ONLY under host-attested address-class disjointness: external callback base
+ * non-private, internal base private; a co-hosted private external base is the by-design webhook shape). Blind
  * external-only custody fails closed as `oob_external_blind_webhook_only`.
  */
-import { createHash } from 'node:crypto'
+import { hash } from 'node:crypto'
 import { bindEvidence } from '../support/evidence-binding.ts'
 import { verifySignedOobCustodyToken, type OobCustodyCode } from './flow-canary.ts'
 import { normalizeHttpOrigin } from './sca-corroborated-cve.ts'
@@ -45,26 +48,28 @@ export interface OobCarrierArm {
   readonly oobHits: readonly OobCollectorHit[]
 }
 
-/** Host canary-broker receipt for an SSRF companion canary (`readback_served` / `imds_hit`). */
+/** Host canary-broker receipt for an SSRF companion canary (`readback_served` / `internal_hit` / `imds_hit`). */
 export interface OobBoundaryReceipt {
   readonly token: string
   readonly tokenRunId: string
   readonly receiptKind: string
   readonly protocol: string
   readonly receivedAtMs: number
-  /** Broker-attested sha256 hex of the secret body it served (`responseSecretSha256` / `imdsCanaryTokenSha256`). */
+  /** Broker-attested sha256 hex of the served secret (`responseSecretSha256` / `imdsCanaryTokenSha256`). */
   readonly servedSecretSha256: string
 }
 
 /** Boundary-tier evidence: host transcript planes of probe / control plus broker receipts. */
 export interface OobBoundaryEvidence {
-  /** Tier A: host-held 128-bit hex `responseSecret` + broker `readback_served` receipt. */
+  /** Tier A: host-held 128-bit hex `responseSecret` + broker `readback_served` / internal-sentinel `internal_hit`. */
   readonly readback?: {
     readonly responseSecret: string
     readonly receipt: OobBoundaryReceipt
   } | null
-  /** Tier B: every broker receipt on the run's IMDS sentinel token over the watch. */
+  /** Tier B: every broker receipt (`imds_hit` / `internal_hit`) on the probe's internal sentinel token(s). */
   readonly imdsReceipts?: readonly OobBoundaryReceipt[]
+  /** Host-verified raw address class of the external callback / internal sentinel bases (`null` = unknown). */
+  readonly addressClass?: OobAddressClass | null
   /** Every request plane of the probe (line, headers, body) as host-recorded. */
   readonly probeRequestText: string
   readonly probeResponseBody: string
@@ -72,6 +77,12 @@ export interface OobBoundaryEvidence {
   readonly controlResponseBody: string
   /** Tier A async 2-step: the probe's `afterRead` readback exchange(s), started at/after the probe was sent. */
   readonly probeReadback?: OobProbeReadback | null
+}
+
+/** Blind `internal_hit` confirms only when `externalIsPrivate === false && internalIsPrivate === true`. */
+export interface OobAddressClass {
+  readonly externalIsPrivate: boolean | null
+  readonly internalIsPrivate: boolean | null
 }
 
 /** Host span (earliest start .. latest end) and planes of the probe's 2-step readback; body not in the probe plane. */
@@ -95,7 +106,10 @@ export interface OobCustodyInput {
   readonly boundary?: OobBoundaryEvidence | null
 }
 
-export type OobBoundaryTier = 'response_secret_readback' | 'internal_imds_boundary'
+export type OobBoundaryTier =
+  | 'response_secret_readback'
+  | 'internal_imds_boundary'
+  | 'internal_service_boundary'
 
 export type OobCustodyReasonCode =
   | 'confirmed'
@@ -121,6 +135,9 @@ export type OobCustodyReasonCode =
   | 'oob_readback_echo_not_isolated'
   | 'oob_imds_unattested'
   | 'oob_imds_control_overlap'
+  | 'oob_internal_unattested'
+  | 'oob_internal_control_overlap'
+  | 'oob_internal_address_class_unattested'
 
 export interface OobCustodyVerdict {
   readonly oracle: 'oob_custody'
@@ -363,7 +380,9 @@ export function evaluateOobCustody(input: OobCustodyInput): OobCustodyVerdict {
   const why =
     tier.tier === 'response_secret_readback'
       ? 'probe response read back the broker secret'
-      : 'target reached the internal IMDS sentinel'
+      : tier.tier === 'internal_imds_boundary'
+        ? 'target reached the internal IMDS sentinel'
+        : 'target reached the internal service sentinel across a host-attested public/private address boundary'
   const msg = `HTTP callback with kernel-verified run-bound token, silent inert twin; ${why}`
   return verdict('confirmed', msg, probe.exchangeId, cid, hitAt, tier.tier)
 }
@@ -374,6 +393,9 @@ type BoundaryCode =
   | 'oob_readback_echo_not_isolated'
   | 'oob_imds_unattested'
   | 'oob_imds_control_overlap'
+  | 'oob_internal_unattested'
+  | 'oob_internal_control_overlap'
+  | 'oob_internal_address_class_unattested'
 type TierResult =
   | { readonly code: 'ok'; readonly tier: OobBoundaryTier }
   | { readonly code: BoundaryCode | 'oob_malformed_input' }
@@ -389,6 +411,12 @@ const BOUNDARY_REASONS: Readonly<Record<BoundaryCode, string>> = Object.freeze({
     'IMDS receipt is not a run-bound, broker-attested HTTP imds_hit in the probe window',
   oob_imds_control_overlap:
     'an IMDS receipt falls inside the inert control watch, so it cannot be attributed to the probe',
+  oob_internal_unattested:
+    'internal sentinel receipt is not a run-bound, broker-attested HTTP internal_hit in the probe window',
+  oob_internal_control_overlap:
+    'an internal sentinel receipt falls inside the inert control watch, so it cannot be attributed to the probe',
+  oob_internal_address_class_unattested:
+    'blind internal_hit without host-attested address-class disjointness (external non-private, internal private)',
 })
 
 const okPlane = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_PLANE_CHARS
@@ -435,19 +463,19 @@ function planeEchoes(plane: string, secret: string): boolean {
   }
   return false
 }
-const sha256Hex = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
+const sha256Hex = (s: string): string => hash('sha256', s, 'hex')
 
-/** Run-bound HTTP(S) broker receipt of `kind`, attested by a sha256 digest, not the inert control's token. */
+/** Run-bound HTTP(S) broker receipt of one of `kinds`, attested by a sha256 digest, not the inert control's token. */
 function receiptOk(
   r: OobBoundaryReceipt | null | undefined,
-  kind: string,
+  kinds: ReadonlySet<string>,
   input: OobCustodyInput,
   ctrl: OobCarrierArm,
 ): boolean {
   if (
     !r ||
     typeof r !== 'object' ||
-    r.receiptKind !== kind ||
+    !kinds.has(r.receiptKind) ||
     !okText(r.token) ||
     r.token === ctrl.token
   )
@@ -474,7 +502,7 @@ function readbackTier(
   if (
     typeof secret !== 'string' ||
     !RESPONSE_SECRET_RE.test(secret) ||
-    !receiptOk(rb.receipt, 'readback_served', input, ctrl)
+    !receiptOk(rb.receipt, READBACK_KINDS, input, ctrl)
   ) {
     return { code: 'oob_readback_unattested' }
   }
@@ -518,8 +546,34 @@ function probeReadbackOk(r: OobProbeReadback | null | undefined, probe: OobCarri
   )
 }
 
-/** Tier B: all `imds_hit`s in the probe window (run-shared sentinel: stray hits void attribution), none in control. */
-function imdsTier(
+/** Tier A readback receipts: the external readback secret, or the internal sentinel's secret it served. */
+const READBACK_KINDS: ReadonlySet<string> = new Set(['readback_served', 'internal_hit'])
+const IMDS_KINDS: ReadonlySet<string> = new Set(['imds_hit'])
+const INTERNAL_KINDS: ReadonlySet<string> = new Set(['internal_hit'])
+
+/** Strict host attestation that the external callback base is non-private and the internal sentinel base private. */
+const addressClassDisjoint = (a: OobAddressClass | null | undefined): boolean =>
+  Boolean(a) &&
+  typeof a === 'object' &&
+  a!.externalIsPrivate === false &&
+  a!.internalIsPrivate === true
+
+/** A raw hex window of `plane` hashing to an internal sentinel's served secret: the control / requester held it. */
+function holdsSecret(plane: string, digests: ReadonlySet<string>): boolean {
+  for (const run of plane.toLowerCase().match(HEX_RUN_RE) ?? [])
+    for (let k = 0; k + 32 <= run.length; k++)
+      if (digests.has(sha256Hex(run.slice(k, k + 32)))) return true
+  return false
+}
+
+/**
+ * Tier B: every internal sentinel receipt (run-shared IMDS sentinel: stray hits void attribution) lies in
+ * [probe sent, probe ended + grace] (1ms host clock: a same-millisecond loopback hit lands at `startedAtMs`), on a
+ * token distinct from the probe and control carriers (dual-token), and none in the control watch. Any blind
+ * `internal_hit` further needs host-attested address-class disjointness, else a co-hosted webhook could mint it, and
+ * its served secret absent from every request / control plane (a shared cached fetch is not probe-attributable).
+ */
+function internalTier(
   b: OobBoundaryEvidence,
   input: OobCustodyInput,
   ctrl: OobCarrierArm,
@@ -530,15 +584,31 @@ function imdsTier(
     return { code: 'oob_imds_unattested' }
   const p = input.probe
   const end = p.endedAtMs + (input.graceMs ?? FALLBACK_GRACE_MS)
+  let internal = false
   for (const r of rs) {
-    if (!receiptOk(r, 'imds_hit', input, ctrl) || r.token === p.token)
-      return { code: 'oob_imds_unattested' }
+    const isInternal = Boolean(r) && typeof r === 'object' && r.receiptKind === 'internal_hit'
+    const unattested = isInternal ? 'oob_internal_unattested' : 'oob_imds_unattested'
+    if (!receiptOk(r, isInternal ? INTERNAL_KINDS : IMDS_KINDS, input, ctrl) || r.token === p.token)
+      return { code: unattested }
     if (r.receivedAtMs >= ctrl.startedAtMs && r.receivedAtMs <= ctrl.observedUntilMs)
-      return { code: 'oob_imds_control_overlap' }
-    if (!(r.receivedAtMs > p.startedAtMs && r.receivedAtMs <= end))
-      return { code: 'oob_imds_unattested' }
+      return { code: isInternal ? 'oob_internal_control_overlap' : 'oob_imds_control_overlap' }
+    if (!(r.receivedAtMs >= p.startedAtMs && r.receivedAtMs <= end)) return { code: unattested }
+    internal ||= isInternal
   }
-  return { code: 'ok', tier: 'internal_imds_boundary' }
+  if (!internal) return { code: 'ok', tier: 'internal_imds_boundary' }
+  const digests = new Set(
+    rs.filter(r => r.receiptKind === 'internal_hit').map(r => r.servedSecretSha256),
+  )
+  const iso = [
+    b.probeRequestText,
+    b.controlRequestText,
+    b.controlResponseBody,
+    b.probeReadback?.requestText ?? '',
+  ]
+  if (iso.some(x => holdsSecret(x, digests))) return { code: 'oob_readback_echo_not_isolated' }
+  return addressClassDisjoint(b.addressClass)
+    ? { code: 'ok', tier: 'internal_service_boundary' }
+    : { code: 'oob_internal_address_class_unattested' }
 }
 
 /** First proven tier (A before B); otherwise the most specific tier failure, else the blind-webhook veto. */
@@ -557,7 +627,13 @@ function boundaryTier(input: OobCustodyInput, ctrl: OobCarrierArm): TierResult {
     return { code: 'oob_malformed_input' }
   const a = readbackTier(b, input, ctrl)
   if (a?.code === 'ok') return a
-  const i = imdsTier(b, input, ctrl)
+  // An isolation veto on the internal sentinel's own secret also voids the blind tier over that receipt plane.
+  if (
+    a?.code === 'oob_readback_echo_not_isolated' &&
+    b.readback?.receipt.receiptKind === 'internal_hit'
+  )
+    return a
+  const i = internalTier(b, input, ctrl)
   if (i?.code === 'ok') return i
   return a ?? i ?? blind
 }
@@ -571,6 +647,7 @@ export interface OobReceiptCustodyBoundary {
 const BOUNDARY_TIERS: ReadonlySet<string> = new Set<OobBoundaryTier>([
   'response_secret_readback',
   'internal_imds_boundary',
+  'internal_service_boundary',
 ])
 
 /**
