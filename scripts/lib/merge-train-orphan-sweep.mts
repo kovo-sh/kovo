@@ -80,7 +80,7 @@ const { readDispatchManifest } = (await import(sibling('./dispatch-title-why.mjs
 }
 const kernelReview = (await import(sibling('./kovo-dispatch-kernel-review.mjs'))) as {
   branchChangedFiles(repo: string, branch: string): string[] | null
-  kernelFilesTouched(changed: string[], kernel: Set<string>): string[]
+  kernelLaneFilesTouched(changed: string[], kernel: Set<string>): string[]
   loadKernelManifest(repo: string): Set<string>
 }
 
@@ -207,11 +207,12 @@ export function buildOrphanRepairBrief(
   ].join('\n')
 }
 
-/** Kernel files touched by `branch` vs main; null when the diff is unavailable. */
-function kernelDiff(repo: string, branch: string): string[] | null {
+/** Kernel-lane paths touched by `branch` vs main (manifest entries ∪ `src/server/kernel/**` ∪ the manifest);
+ *  null when the diff is unavailable. */
+export function kernelDiff(repo: string, branch: string): string[] | null {
   const changed = kernelReview.branchChangedFiles(repo, branch)
   if (!changed) return null
-  return kernelReview.kernelFilesTouched(changed, kernelReview.loadKernelManifest(repo))
+  return kernelReview.kernelLaneFilesTouched(changed, kernelReview.loadKernelManifest(repo))
 }
 
 /** kovo-dispatch argv (after the script path) for one orphan repair. */

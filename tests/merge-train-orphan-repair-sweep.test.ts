@@ -232,6 +232,40 @@ describe('merge-train orphan repair sweep', () => {
     }
   })
 
+  test('kernelDiff routes by the kernel lane: new src/server/kernel/ file or manifest-only diff', () => {
+    const repo = tmp('kovo-orphan-lane-')
+    const git = (...a: string[]) => {
+      const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', env: GIT_ENV })
+      assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`)
+    }
+    const put = (f: string, body: string) => {
+      mkdirSync(dirname(join(repo, f)), { recursive: true })
+      writeFileSync(join(repo, f), body)
+    }
+    git('init', '-q', '-b', 'main')
+    put('scripts/kernel-manifest.json', '{"files":["core/kernel/example.ts"]}\n')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'base')
+    const branch = (name: string, f: string, body: string) => {
+      git('checkout', '-q', '-b', name, 'main')
+      put(f, body)
+      git('add', '-A')
+      git('commit', '-q', '-m', name)
+    }
+    branch('agents/newkernel', 'src/server/kernel/x.ts', 'export const x = 1\n')
+    branch(
+      'agents/manifest',
+      'scripts/kernel-manifest.json',
+      '{"files":["core/kernel/other.ts"]}\n',
+    )
+    branch('agents/plain', 'plain.txt', 'p\n')
+    git('checkout', '-q', 'main')
+    assert.deepEqual(sweep.kernelDiff(repo, 'agents/newkernel'), ['src/server/kernel/x.ts'])
+    assert.deepEqual(sweep.kernelDiff(repo, 'agents/manifest'), ['scripts/kernel-manifest.json'])
+    assert.deepEqual(sweep.kernelDiff(repo, 'agents/plain'), [])
+    assert.equal(sweep.kernelDiff(repo, 'agents/absent'), null)
+  })
+
   test('fresh failures (younger than the sweep interval) wait', () => {
     const s = injectedSweep({ entries: [['fresh', 'GATE_FAILED']] })
     const out = sweep.sweepOrphanRepairs({
