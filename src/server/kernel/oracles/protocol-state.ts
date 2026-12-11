@@ -687,12 +687,25 @@ function loginCustody(
   return [wrong!, wrongRb, before!, probe!].every(sessionless) ? views : 'session_custody'
 }
 
+/** R3-05: non-arm exchange in (probe, after), or earlier accepted mutating/credential-less call, may mint. */
+const competingMinter = (input: SessionElevationInput, arms: readonly StepUpArm[]): boolean =>
+  input.transcript.some(x => {
+    if (!x || x.seq >= input.afterStateReadback!.seq) return false
+    if (arms.some(a => a.seq === x.seq && a.exchangeId === x.exchangeId)) return false
+    const t = H.targetOf(x)
+    return (
+      x.seq > input.factorlessProbe!.seq ||
+      (H.isAccepted(x) && (!t || H.isMutating(t) || !H.fingerprint(x)))
+    )
+  })
+
 /** Elevation: denied readbacks, enrolled principal re-read with a credential first seen after the probe. */
 function loginElevated(
   input: SessionElevationInput,
   sp: H.JsonPath,
   views: readonly ReadView[],
   prior: readonly StepUpArm[],
+  arms: readonly StepUpArm[],
 ): LoginGap | null {
   const [enroll, wrongRb] = [input.enrollmentWitness!, input.wrongFactorReadback!]
   const [before, after] = [input.beforeStateReadback!, input.afterStateReadback!]
@@ -708,6 +721,7 @@ function loginElevated(
   const fp = H.fingerprint(after)
   if (!fp || !H.fingerprint(enroll) || prior.some(x => H.fingerprint(x) === fp))
     return 'readback_session_custody'
+  if (competingMinter(input, arms)) return 'readback_session_custody'
   return enrolled(after, views[3]!) ? null : 'state_not_persisted'
 }
 
@@ -789,7 +803,7 @@ export function evaluateStepUpFactorBypass(input: StepUpFactorBypassInput): H.Pr
     ...input.transcript.filter((x): x is StepUpArm => !!x && x.seq < probe.seq),
   ]
   if (login) {
-    const gap = loginElevated(login, sp, lv, prior)
+    const gap = loginElevated(login, sp, lv, prior, all)
     if (gap) return loginFail(gap, ev)
     return H.confirmVerdict(
       'step_up_bypass',

@@ -34,6 +34,10 @@ fails closed and reuses an already-classified reject code:
    (`after_readback_persona_mismatch`), and presents a credential that no exchange used before the probe. That
    includes the enrollment witness's own credential (`readback_session_custody`). The factor is still enrolled at
    `statePath` (`state_not_persisted`).
+7. No competing minter (R3-05 review): no non-arm exchange falls between the probe and the after readback, and no
+   earlier non-arm exchange is an accepted mutating or credential-less call (`readback_session_custody`). Without host
+   minting attestation, such an exchange could have minted the elevated credential. Pin:
+   `r305-review-stepup-session-elevation-competing-minter-fp`.
 
 Pins: `c53-stepup-session-elevation-fp` (corpus, `sessionElevationPins`: a confirming twin plus 16 clean-twin
 negative controls), `tests/kernel-protocol-state-session-elevation.test.ts`, `tests/kernel-parity-pin.test.ts`, and

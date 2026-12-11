@@ -1246,7 +1246,7 @@ function sessionElevationInput(pins: SessionElevationPins, patch: LoginPinArms, 
 
 test('mk-c0 parity pin: login-stage session_elevation pins confirm the clean twin and reject every negative control', () => {
   const cases = loadCorpus().filter(c => c.sessionElevationPins)
-  assert.deepEqual(cases.map(c => c.id), ['c53-stepup-session-elevation-fp'])
+  assert.deepEqual(cases.map(c => c.id).sort(), ['c53-stepup-session-elevation-fp', 'r305-review-stepup-session-elevation-competing-minter-fp'])
   for (const c of cases) {
     assert.equal(c.side, 'fp')
     const pins = c.sessionElevationPins!
