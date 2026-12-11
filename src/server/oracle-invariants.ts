@@ -58,6 +58,11 @@ import {
   touchesProbeObject,
 } from './kernel/invariants/readback-record-binding.ts'
 import {
+  isExecutableScriptOpenTag,
+  jsCodeCarriesNonce,
+  scriptUrlCarriesNonce,
+} from './kernel/invariants/markup-exec-context.ts'
+import {
   boundReadbackPair,
   normalizedReadTarget,
   credentialsHeldOrMinted,
@@ -2648,6 +2653,55 @@ export function checkCitedWindowCompleteness(input: {
   return { complete: uncitedMutatingIds.length === 0, uncitedMutatingIds }
 }
 
+/**
+ * BH73: one window-confounder check for the single-step and repeated-transition paths. A cited mutating (or browser)
+ * step other than the `own` probes, inside `[before..after]` (seq, time overlap, else cited order), confounds the
+ * transition. A same-route non-setup step overlapping an own probe is that probe's twin.
+ */
+function citedWriteConfounds(
+  steps: readonly ImpactStep[],
+  own: readonly ImpactStep[],
+  before: ImpactStep,
+  after: ImpactStep,
+  transcript?: readonly ImpactStep[] | null,
+): boolean {
+  const order = transcript?.length ? new Map(transcript.map((s, i) => [s.id, i + 1])) : undefined
+  const [bIdx, aIdx] = [steps.indexOf(before), steps.indexOf(after)]
+  const [bSeq, aSeq] = [stepSeqOf(before, order), stepSeqOf(after, order)]
+  const [bIv, aIv] = [stepIntervalOf(before), stepIntervalOf(after)]
+  return (
+    bIdx >= 0 &&
+    aIdx > bIdx &&
+    steps.some((s, idx) => {
+      const br = (s.method ?? '').toUpperCase() === 'BROWSER'
+      if (
+        own.includes(s) ||
+        (!stepMutatesState(s) && !br) ||
+        (!isSuccess(s.status) && s.status !== null && !br)
+      )
+        return false
+      const sSeq = stepSeqOf(s, order),
+        sIv = stepIntervalOf(s)
+      const inSeq = bSeq !== null && aSeq !== null && sSeq !== null && sSeq > bSeq && sSeq < aSeq
+      const inTime = Boolean(bIv && aIv && sIv && sIv.start <= aIv.end && sIv.end >= bIv.start)
+      const inWin =
+        inSeq ||
+        inTime ||
+        ((bSeq === null || aSeq === null || sSeq === null) && idx > bIdx && idx < aIdx)
+      const twin = own.some(p => {
+        const pIv = stepIntervalOf(p),
+          pSeq = stepSeqOf(p, order)
+        const disjoint =
+          sIv && pIv
+            ? sIv.end < pIv.start || sIv.start > pIv.end
+            : sSeq !== null && pSeq !== null && sSeq !== pSeq
+        return sameRoute(s, p) && s.arm !== 'setup' && !disjoint
+      })
+      return inWin && !twin
+    })
+  )
+}
+
 function arrayLengthForParent(flat: ReadonlyMap<string, string>, parentPath: string): number {
   const indices = new Set<number>()
   const prefix = `${parentPath}[`
@@ -3114,30 +3168,15 @@ function findVerifiedRepeatedTransition(
             continue
 
           // Enforce monotonic HostFactLog seq ordering when seq metadata is attached.
-          const seqBefore = stepSeqOf(beforeFirst)
-          const seqFirst = stepSeqOf(first)
-          const seqMid = stepSeqOf(midRead)
-          const seqSecond = stepSeqOf(second)
-          const seqAfter = stepSeqOf(afterSecond)
-          if (
-            seqBefore !== null &&
-            seqFirst !== null &&
-            seqMid !== null &&
-            seqSecond !== null &&
-            seqAfter !== null
-          ) {
-            if (
-              !(
-                seqBefore < seqFirst &&
-                seqFirst < seqMid &&
-                seqMid < seqSecond &&
-                seqSecond < seqAfter
-              )
-            ) {
-              continue
-            }
-          }
+          const seqs = [beforeFirst, first, midRead, second, afterSecond].map(s => stepSeqOf(s))
+          const [seqBefore, , , , seqAfter] = seqs
+          const ordered = seqs.every((q, x) => x === 0 || q! > seqs[x - 1]!)
+          if (seqs.every(q => q !== null) && !ordered) continue
 
+          // BH73: a cited setup/control write inside the window confounds the double effect (single-step parity).
+          const own = [first, second]
+          if (citedWriteConfounds(steps, own, beforeFirst, afterSecond, allTranscriptSteps))
+            continue
           // R4-C-4: Cited-window completeness check against full HostFactLog transcript.
           const completeness = checkCitedWindowCompleteness({
             citedSteps: steps,
@@ -3551,43 +3590,11 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   }
 
   // Single-step bound / refusal overdraft (reject if another mutating/browser step confounds [beforeRead..afterRead]).
-  const order = input.allTranscriptSteps?.length
-    ? new Map(input.allTranscriptSteps.map((s, i) => [s.id, i + 1]))
-    : undefined
-  const bIdx = beforeRead ? steps.indexOf(beforeRead) : -1,
-    aIdx = afterRead ? steps.indexOf(afterRead) : -1
-  const bSeq = beforeRead ? stepSeqOf(beforeRead, order) : null,
-    aSeq = afterRead ? stepSeqOf(afterRead, order) : null,
-    pSeq = stepSeqOf(mutatingProbe, order)
-  const pIv = stepIntervalOf(mutatingProbe),
-    bIv = beforeRead ? stepIntervalOf(beforeRead) : null,
-    aIv = afterRead ? stepIntervalOf(afterRead) : null
   const confounded =
     labels.persisted &&
-    bIdx >= 0 &&
-    aIdx > bIdx &&
-    steps.some((s, idx) => {
-      const br = (s.method ?? '').toUpperCase() === 'BROWSER'
-      if (
-        s === mutatingProbe ||
-        (!stepMutatesState(s) && !br) ||
-        (!isSuccess(s.status) && s.status !== null && !br)
-      )
-        return false
-      const sSeq = stepSeqOf(s, order),
-        sIv = stepIntervalOf(s)
-      const inSeq = bSeq !== null && aSeq !== null && sSeq !== null && sSeq > bSeq && sSeq < aSeq
-      const inTime = Boolean(bIv && aIv && sIv && sIv.start <= aIv.end && sIv.end >= bIv.start)
-      const inWin =
-        inSeq ||
-        inTime ||
-        ((bSeq === null || aSeq === null || sSeq === null) && idx > bIdx && idx < aIdx)
-      const disjointProbe =
-        sIv && pIv
-          ? sIv.end < pIv.start || sIv.start > pIv.end
-          : sSeq !== null && pSeq !== null && sSeq !== pSeq
-      return inWin && (!sameRoute(s, mutatingProbe) || s.arm === 'setup' || disjointProbe)
-    })
+    !!beforeRead &&
+    !!afterRead &&
+    citedWriteConfounds(steps, [mutatingProbe], beforeRead, afterRead, input.allTranscriptSteps)
   if (labels.persisted && !confounded) {
     const sb = checkSingleStepBoundCrossed({
       invariantBounds: input.invariantBounds,
@@ -3993,7 +4000,6 @@ export interface MarkupAssessment extends ImpactAssessment {
 const PROBE_NONCE_RE = /^[A-Za-z0-9_-]{8,128}$/
 const HTML_CONTENT_TYPE_RE = /^\s*(?:text\/html|application\/xhtml\+xml|image\/svg\+xml)(?:\s*;|$)/i
 
-/** Strip HTML comments (`<!-- ... -->`) in strictly linear O(n) time without backtracking regexes. */
 /** Strip inert raw-text elements (`<textarea>`, `<title>`, `<style>`, `<noscript>`, `<xmp>`) in linear time. */
 function stripInertRawTextElements(html: string): string {
   const inertTags = ['textarea', 'title', 'style', 'noscript', 'xmp']
@@ -4040,8 +4046,8 @@ function stripInertRawTextElements(html: string): string {
 }
 
 /**
- * `nonce` sits in an unescaped executable context: a `<script>` tag (attributes or body), an inline `on<event>=` value,
- * or a `javascript:`/`vbscript:` URI attribute. Text, entity-escaped markup, comments and static scripts return false.
+ * `nonce` sits in a JS code token (BH73 `jsCodeCarriesNonce`, never a string/comment/regex) of an executable `<script>`
+ * body, an `on<event>=` value or a `javascript:` URL attribute. Text, escaped markup, comments and attribute values: false.
  */
 export function hasNonceInExecutableMarkupContext(body: string, nonce: string): boolean {
   if (!body || !nonce) return false
@@ -4069,13 +4075,12 @@ export function hasNonceInExecutableMarkupContext(body: string, nonce: string): 
     }
     const openEnd = lower.indexOf('>', start + 7)
     if (openEnd < 0) break
-    const openTag = lower.slice(start, openEnd + 1)
-    if (openTag.includes(lowerNonce)) return true
+    const executable = isExecutableScriptOpenTag(lower.slice(start, openEnd + 1))
     if (lower[openEnd - 1] !== '/') {
       const closeStart = lower.indexOf('</script', openEnd + 1)
       const scriptBody =
         closeStart >= 0 ? lower.slice(openEnd + 1, closeStart) : lower.slice(openEnd + 1)
-      if (scriptBody.includes(lowerNonce)) return true
+      if (executable && jsCodeCarriesNonce(scriptBody, lowerNonce)) return true
       pos = closeStart >= 0 ? closeStart + 8 : lower.length
     } else {
       pos = openEnd + 1
@@ -4106,17 +4111,12 @@ export function hasNonceInExecutableMarkupContext(body: string, nonce: string): 
       const attrName = attrMatch[1]!.toLowerCase()
       const attrVal = (attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? '').trim()
       if (!attrVal.toLowerCase().includes(lowerNonce)) continue
-      if (/^on[a-z]{2,32}$/.test(attrName)) return true
-      if (/^(?:href|src|action|formaction|xlink:href|data)$/.test(attrName)) {
-        const decodedVal = decodeHtmlAndNumericEntities(attrVal)
-          .replace(/[\x00-\x20]+/g, '')
-          .toLowerCase()
-        if (decodedVal.startsWith('javascript:') || decodedVal.startsWith('vbscript:')) return true
-      }
-      if (attrName === 'srcdoc') {
-        const decodedDoc = decodeHtmlAndNumericEntities(attrVal)
-        if (hasNonceInExecutableMarkupContext(decodedDoc, nonce)) return true
-      }
+      const decoded = decodeHtmlAndNumericEntities(attrVal)
+      const isHandler = /^on[a-z]{2,32}$/.test(attrName)
+      if (isHandler && jsCodeCarriesNonce(decoded.toLowerCase(), lowerNonce)) return true
+      const isUrl = /^(?:href|src|action|formaction|xlink:href|data)$/.test(attrName)
+      if (isUrl && scriptUrlCarriesNonce(decoded, nonce)) return true
+      if (attrName === 'srcdoc' && hasNonceInExecutableMarkupContext(decoded, nonce)) return true
     }
   }
 

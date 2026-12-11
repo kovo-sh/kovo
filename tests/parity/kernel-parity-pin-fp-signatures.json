@@ -319,6 +319,8 @@
     "w4a3-final-runners-neon-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
+    "bh73-readback-form-body-bulk-purge-fp",
+    "bh73-repeated-transition-cited-topup-in-window-fp",
     "bh68-authz-delete-prober-own-404-readback-fp",
     "bh68-business-logic-peer-denial-other-query-object-fp",
     "r305-bh68-review10-business-logic-peer-denial-other-body-fp",
