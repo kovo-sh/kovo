@@ -292,6 +292,27 @@ function carriedOutsideBody(probe: ProbeWrite, canary: string): boolean {
   return [probe.pathAndQuery, decoded, ...hs].some(x => String(x).toLowerCase().includes(c))
 }
 
+/** Leaf or raw-body substring. */
+export const carries = (v: string | number, root: unknown, raw?: string): boolean =>
+  leafPathsEqual(root, v).length > 0 || (typeof v === 'string' && !!raw?.includes(v))
+
+/** Request body text: a string body verbatim (canonicalJson collapses non-container strings), else canonical JSON. */
+const bodyText = (ex: ProbeWrite): string =>
+  typeof ex.requestJson === 'string' ? ex.requestJson : canonicalJson(ex.requestJson)
+
+/** R3-05: the same request twice (raw target incl. query, body text and request headers). */
+export const sameRequest = (a: ProbeWrite, b: ProbeWrite): boolean =>
+  a.pathAndQuery === b.pathAndQuery &&
+  bodyText(a) === bodyText(b) &&
+  canonicalJson(a.requestHeaders ?? {}) === canonicalJson(b.requestHeaders ?? {})
+
+/** R3-05: `v` rides the exchange's own request (body text, raw or decoded target, header), case-insensitively. */
+export function requestCarries(ex: ProbeWrite, v: string): boolean {
+  const c = JSON.stringify(v).slice(1, -1).toLowerCase()
+  const bodies = [bodyText(ex), canonicalJson(ex.requestJson)]
+  return bodies.some(t => t.toLowerCase().includes(c)) || carriedOutsideBody(ex, v)
+}
+
 /**
  * Restricted probe-body custody: the value sits at `wp`; with `sole` (pollution canary) that leaf is the canary's only
  * occurrence anywhere in the request (other body leaves, keys, nested-encoded strings, query / path, headers), so an

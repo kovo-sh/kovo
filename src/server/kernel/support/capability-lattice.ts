@@ -13,7 +13,8 @@
  */
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import type { FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
-import { collectLeaves } from './json-leaves.ts'
+import { extractWireLeafSet } from '../wire-leaves.ts'
+import { collectLeaves, type LeafWalk } from './json-leaves.ts'
 
 /** Structural fact view; `replayVerified: false` marks a replay disagreement. */
 export type CapabilityFact = Pick<
@@ -309,9 +310,19 @@ const uniqueById = (facts: readonly CapabilityFact[], id: string): CapabilityFac
   return hits.length === 1 ? hits[0]! : null
 }
 
+/** Request leaves into `out`; a raw body the builder left undecoded goes through the shared wire codec. */
+function requestLeaves(f: CapabilityFact, out: Set<string>): LeafWalk {
+  if (f.requestJson !== undefined && f.requestJson !== null)
+    return collectLeaves(f.requestJson, out)
+  if (typeof f.requestBody !== 'string' || !f.requestBody.trim()) return 'complete'
+  const w = extractWireLeafSet({ body: f.requestBody })
+  for (const l of w.leaves) out.add(norm(l.value))
+  return w.truncated || w.bodyFormat === 'opaque' ? 'budget_exhausted' : 'complete'
+}
+
 /**
  * `yes` iff `subject` is a whole path segment, query value, or request leaf (case-folded); `unknown` when absent from
- * a request body the leaf walk could not fully see (never proven absent).
+ * a request body the leaf walk could not fully see or decode (never proven absent).
  */
 function referencesSubject(f: CapabilityFact, subject: string): 'yes' | 'no' | 'unknown' {
   if (!subject) return 'no'
@@ -321,9 +332,49 @@ function referencesSubject(f: CapabilityFact, subject: string): 'yes' | 'no' | '
   const raw = f.pathAndQuery.split('#')[0] ?? '',
     qi = raw.indexOf('?')
   if (qi >= 0) for (const [, v] of new URLSearchParams(raw.slice(qi + 1))) tokens.add(norm(v))
-  const walk = collectLeaves(f.requestJson, tokens)
+  const walk = requestLeaves(f, tokens)
   if (tokens.has(subject) || tokens.has(norm(encodeURIComponent(subject)))) return 'yes'
-  return walk === 'complete' ? 'no' : 'unknown'
+  return walk === 'complete' && !mentionsSubject(f, subject) ? 'no' : 'unknown'
+}
+
+const isWordChar = (c: string | undefined): boolean =>
+  c !== undefined && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c === '_')
+/** Lenient `%XX` run decode (invalid UTF-8 becomes U+FFFD, never throws). */
+const pctDecode = (s: string): string =>
+  s.replace(/(?:%[0-9a-f]{2})+/gi, m =>
+    new TextDecoder().decode(Uint8Array.from(m.slice(1).split('%'), h => parseInt(h, 16))),
+  )
+/** Lenient JSON `\uXXXX` / `\"` and XML numeric char-ref decode (out-of-range refs stay raw). */
+const unescapeText = (s: string): string =>
+  s.replace(
+    /\\u([0-9a-f]{4})|\\(["\\/])|&#x([0-9a-f]{1,6});|&#([0-9]{1,7});/gi,
+    (m, u?: string, c?: string, hx?: string, dec?: string) => {
+      if (c) return c
+      const cp = u ? parseInt(u, 16) : hx ? parseInt(hx, 16) : parseInt(dec ?? '', 10)
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m
+    },
+  )
+/**
+ * Delimited, case-folded mention of `subject` anywhere in the request body text (keys, structured part bodies, list
+ * values; raw, percent-decoded, or JSON/XML-unescaped): a body mentioning it without an exact leaf match is never
+ * proven absent.
+ */
+function mentionsSubject(f: CapabilityFact, subject: string): boolean {
+  let text = typeof f.requestBody === 'string' ? f.requestBody : ''
+  if (f.requestJson !== undefined && f.requestJson !== null) {
+    try {
+      text +=
+        SEP + (typeof f.requestJson === 'string' ? f.requestJson : JSON.stringify(f.requestJson))
+    } catch {
+      return true
+    }
+  }
+  const pct = pctDecode(text.replaceAll('+', ' '))
+  text = [text, pct, unescapeText(text), unescapeText(pct)].join(SEP).toLowerCase()
+  for (const needle of new Set([subject, norm(encodeURIComponent(subject))]))
+    for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1))
+      if (!isWordChar(text[i - 1]) && !isWordChar(text[i + needle.length])) return true
+  return false
 }
 
 /** Non-read exchange that may have changed state (anything but a clean 4xx). */

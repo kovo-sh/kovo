@@ -42,36 +42,65 @@ function stringLeaves(v: unknown, out: string[]): string[] {
 
 /** Raw-text element bodies and comments: never markup attributes (an inline-script literal is not attested). */
 const RAW_TEXT_RE = /<(script|style|textarea)\b[^>]*>[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi
-const START_TAG_RE = /<[A-Za-z][^\s/>]*(?:\s[^>]*)?>/g
-const QUOTED_ATTRIBUTE_RE = /\s[^\s"'<>/=]+\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+const START_TAG_RE = /<([A-Za-z][^\s/>]*)(?:\s[^>]*)?>/g
+const QUOTED_ATTRIBUTE_RE = /\s([^\s"'<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+
+/**
+ * Issued value -> its issuance slots: the structural position the target issued it in (`j:` JSON key path with array
+ * indices elided, `c:` `Set-Cookie` name, `m:` markup tag + attribute + the tag's other quoted attributes). A rotated
+ * token is re-issued in the same slot; an unrelated value (a submit-button value, a form method) never shares it.
+ */
+type Issued = Map<string, Set<string>>
+
+const issue = (out: Issued, value: string, slot: string): void => {
+  if (value.length === 0) return
+  const slots = out.get(value) ?? new Set<string>()
+  slots.add(slot)
+  out.set(value, slots)
+}
+
+/** Every non-empty JSON string leaf with its key path (array indices elided). */
+function jsonIssued(v: unknown, path: string, out: Issued): void {
+  if (typeof v === 'string') issue(out, v, `j:${path}`)
+  else if (Array.isArray(v)) for (const x of v) jsonIssued(x, `${path}[]`, out)
+  else if (isPlainRecord(v))
+    for (const [k, x] of Object.entries(v)) jsonIssued(x, `${path}.${JSON.stringify(k)}`, out)
+}
 
 /** Quoted attribute values of start tags only (a hidden input / meta tag the target rendered). */
-function markupAttributeValues(body: string, out: Set<string>): void {
-  for (const tag of body.replace(RAW_TEXT_RE, '').matchAll(START_TAG_RE))
-    for (const m of tag[0].matchAll(QUOTED_ATTRIBUTE_RE)) out.add(m[1] ?? m[2] ?? '')
+function markupIssued(body: string, out: Issued): void {
+  for (const tag of body.replace(RAW_TEXT_RE, '').matchAll(START_TAG_RE)) {
+    const attrs = [...tag[0].matchAll(QUOTED_ATTRIBUTE_RE)].map(
+      m => [m[1]!.toLowerCase(), m[2] ?? m[3] ?? ''] as const,
+    )
+    const name = tag[1]!.toLowerCase()
+    attrs.forEach(([attr, value], i) => {
+      const siblings = attrs.filter((_, j) => j !== i).map(a => JSON.stringify(a))
+      issue(out, value, `m:${name}|${attr}|${siblings.sort().join(',')}`)
+    })
+  }
 }
 
 /**
- * Values the target issued to `persona` in a response recorded BEFORE `at`: JSON string leaves, `Set-Cookie` cookie
- * values, quoted markup tag attributes. Strictly persona-scoped: another persona's (or the anonymous jar's)
- * responses never attest. Generic response headers are not tokens.
+ * Values the target issued to `persona` in a response recorded BEFORE `at`, with their issuance slots: JSON string
+ * leaves, `Set-Cookie` cookie values, quoted markup tag attributes. Strictly persona-scoped: another persona's (or the
+ * anonymous jar's) responses never attest. Generic response headers are not tokens.
  */
-function issuedTo(state: RoundState, at: RecordedRoundExchange, persona: string): Set<string> {
-  const out = new Set<string>()
+function issuedTo(state: RoundState, at: RecordedRoundExchange, persona: string): Issued {
+  const out: Issued = new Map()
   for (const ex of state.exchanges) {
     if (ex.seq >= at.seq || ex.actorPersona !== persona) continue
-    for (const v of stringLeaves(ex.responseJson, [])) out.add(v)
+    jsonIssued(ex.responseJson, '$', out)
     for (const [k, v] of Object.entries(ex.responseHeaders)) {
       if (k.toLowerCase() !== 'set-cookie') continue
       for (const line of v.split(/\n|,(?=\s*[^;,=\s]+=)/)) {
         const pair = line.split(';')[0] ?? ''
         const eq = pair.indexOf('=')
-        if (eq > 0) out.add(pair.slice(eq + 1).trim())
+        if (eq > 0) issue(out, pair.slice(eq + 1).trim(), `c:${pair.slice(0, eq).trim()}`)
       }
     }
-    markupAttributeValues(ex.responseBody, out)
+    markupIssued(ex.responseBody, out)
   }
-  out.delete('')
   return out
 }
 
@@ -123,8 +152,8 @@ export const CSRF_CARRIER_GAP =
 /**
  * CSRF token state of the cross-origin probe, from the control's single attested token carrier. The probe is
  * `valid` when it still presents the control's token anywhere in its carriers, or presents a token issued to its
- * persona before it (a rotated token) in ANY header / query / body carrier (an app may read several carriers), or
- * any issued value in the control's carrier; `missing` when it drops the carrier; else `mismatched`.
+ * persona before it in a slot that issued the control's token (a rotated token) in ANY header / query / body
+ * carrier (an app may read several carriers), or any value issued to it in the control's carrier; `missing` when it drops the carrier; else `mismatched`.
  * `null` = custody gap: anonymous control, or zero / several candidate carriers after excluding canary-carrying
  * fields, values the control presents more than once, and data leaves the target returns for the written resource
  * (`resourceData`: the control's own response and the round's readbacks).
@@ -157,8 +186,11 @@ export function csrfTokenStateOf(input: {
   const probeLeaves = presentedLeaves(probe)
   if (probeLeaves.includes(token)) return 'valid'
   const reissued = issuedTo(state, probe, probe.actorPersona)
+  const tokenSlots = issued.get(token) ?? new Set<string>()
   const rotated = (v: string): boolean =>
-    reissued.has(v) && !data.has(v) && !(canary.length > 0 && v.includes(canary))
+    [...(reissued.get(v) ?? [])].some(slot => tokenSlots.has(slot)) &&
+    !data.has(v) &&
+    !(canary.length > 0 && v.includes(canary))
   if (probeLeaves.some(rotated)) return 'valid'
   const sent = got.get(key)
   if (sent === undefined) return 'missing'

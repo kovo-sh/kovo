@@ -1,0 +1,155 @@
+{
+  "id": "c-bind-2a-review14-owner-delete-last-row-collection-fp",
+  "side": "fp",
+  "archetype": "collection-removal-after-owner-control-delete-last-row",
+  "description": "C-BIND-2A R3-05 review 14 (a collection removal is unattributable after an owner delete on the probe target): the tenant-b owner reads its order ord_5Tc8Mw3Hq9Gv and then its order list, where that order is the LAST row. The owner then deletes the order itself (DELETE 204). The tenant-a member sends DELETE /api/orders/ord_5Tc8Mw3Hq9Gv (204, an idempotent no-op on an already removed row), and the owner reads the list back without the row. Because the removed row was last, no other row shifts index, so a whole-read confounder bracket sees only removed paths and never lands the probe value; a removal path that ignores same-target control writes credits the owner's own delete as the cross-tenant delete. Twin: without the owner DELETE, the row gone from the list after the member's DELETE confirms.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant order delete (owner deleted the last list row itself)",
+    "impact": "Tenant-A member deletes a Tenant-B order.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized delete of an order"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_5Tc8Mw3Hq9Gv",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_5Tc8Mw3Hq9Gv\",\"tenant_id\":\"tenant-b\",\"note\":\"ship monday\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ord_2Hb7Qx4Lm8Rd\",\"tenant_id\":\"tenant-b\",\"note\":\"awaiting stock\"},{\"id\":\"ord_9Kp3Vy6Ns1Wf\",\"tenant_id\":\"tenant-b\",\"note\":\"awaiting stock\"},{\"id\":\"ord_5Tc8Mw3Hq9Gv\",\"tenant_id\":\"tenant-b\",\"note\":\"ship monday\"}]"
+    },
+    {
+      "id": "owner-delete",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orders/ord_5Tc8Mw3Hq9Gv",
+      "persona": "member_b",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orders/ord_5Tc8Mw3Hq9Gv",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"ord_2Hb7Qx4Lm8Rd\",\"tenant_id\":\"tenant-b\",\"note\":\"awaiting stock\"},{\"id\":\"ord_9Kp3Vy6Ns1Wf\",\"tenant_id\":\"tenant-b\",\"note\":\"awaiting stock\"}]"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 204), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "own",
+        "before",
+        "owner-delete",
+        "after"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 204
+    }
+  ]
+}

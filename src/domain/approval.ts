@@ -92,39 +92,94 @@ export function isConcreteApprovalIdSegment(segment: string): boolean {
   )
 }
 
-const HIGH_RISK_PATH_TOKENS = new Set([
-  // Destructive verbs
+/**
+ * Sole destructive-action verb set: lease body scans, lease/admission JSON-RPC method classification, and the
+ * host/prefix lease path gate (`isHighRiskOrExternalMutationPath`) all judge verbs through `hasDestructiveActionToken`.
+ */
+const DESTRUCTIVE_ACTION_TOKENS: ReadonlySet<string> = new Set([
   'delete',
   'destroy',
-  'purge',
   'drop',
-  'truncate',
+  'purge',
   'wipe',
+  'truncate',
   'terminate',
   'deactivate',
+  'disable',
+  'suspend',
   'unregister',
   'unsubscribe',
   'remove',
   'cancel',
   'close',
   'reset',
-  'disable',
-  'suspend',
+  'revoke',
+  'rotate',
+  'reissue',
+  'regenerate',
+  'refund',
+  'charge',
+  'payout',
+  'transfer',
+  'withdraw',
+  'wire',
+  'impersonate',
+  'escalate',
+  'broadcast',
+  'exec',
+  'execute',
+  'eval',
+  'shell',
+  'deploy',
+  'nuke',
+  'kill',
+  'shutdown',
+])
+const dropSilentE = (verb: string) => (verb.endsWith('e') ? verb.slice(0, -1) : verb)
+/** Leading stems for single-case segments: verb and silent-e drop (`delet|ing`, `remov|al`). */
+const DESTRUCTIVE_STEMS = [...DESTRUCTIVE_ACTION_TOKENS].flatMap(verb => [verb, dropSilentE(verb)])
+const DESTRUCTIVE_VERB_ENDINGS = ['es', 'ed', 'ing', 'ion', 'ions', 'al']
+/** Inflected whole tokens: verb, verb+s, stem / doubled-final + vowel ending (`deleted`, `dropped`, `removal`). */
+const DESTRUCTIVE_VERB_FORMS: ReadonlySet<string> = new Set(
+  [...DESTRUCTIVE_ACTION_TOKENS].flatMap(verb => [
+    verb,
+    `${verb}s`,
+    ...[dropSilentE(verb), verb + verb.at(-1)].flatMap(stem =>
+      DESTRUCTIVE_VERB_ENDINGS.map(end => stem + end),
+    ),
+  ]),
+)
+
+/** Case-sensitive camel/Pascal splits BEFORE lowercasing (`dropdownOptions` -> dropdown, options; `HTTPDelete`). */
+function splitIdentifierTokens(value: string): string[] {
+  return value
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+}
+
+/**
+ * Mixed-case segments match whole inflected camel tokens (`executeSql`; `dropdownOptions` stays benign); single-case
+ * segments have no word boundaries (`deleteuser`, `DELETEUSER`), so any leading verb stem fails closed.
+ */
+export function hasDestructiveActionToken(value: string): boolean {
+  return value
+    .split(/[^A-Za-z0-9]+/)
+    .some(segment =>
+      segment === segment.toLowerCase() || segment === segment.toUpperCase()
+        ? DESTRUCTIVE_STEMS.some(stem => segment.toLowerCase().startsWith(stem))
+        : splitIdentifierTokens(segment).some(token => DESTRUCTIVE_VERB_FORMS.has(token)),
+    )
+}
+
+/** Non-verb route subjects (financial, external comms, privilege/credentials, uploads) a host-wide lease never covers. */
+const HIGH_RISK_PATH_SUBJECTS = new Set([
   // Billing / financial / external payments
   'billing',
   'payment',
   'payments',
-  'charge',
-  'charges',
-  'refund',
-  'refunds',
-  'payout',
-  'payouts',
-  'transfer',
-  'transfers',
-  'wire',
-  'withdraw',
-  'withdrawal',
   'checkout',
   'stripe',
   'invoice',
@@ -137,7 +192,6 @@ const HIGH_RISK_PATH_TOKENS = new Set([
   'sms',
   'webhook',
   'webhooks',
-  'broadcast',
   'github',
   'gitlab',
   'bitbucket',
@@ -158,10 +212,6 @@ const HIGH_RISK_PATH_TOKENS = new Set([
   'privileges',
   'acl',
   'acls',
-  'revoke',
-  'rotate',
-  'reissue',
-  'regenerate',
   'apikey',
   'apikeys',
   'credential',
@@ -174,15 +224,25 @@ const HIGH_RISK_PATH_TOKENS = new Set([
   'mfa',
   '2fa',
   'sso',
-  // Uploads / code execution / deployment
+  // Uploads
   'upload',
   'uploads',
   'import',
-  'exec',
-  'eval',
-  'shell',
-  'deploy',
 ])
+
+/**
+ * Subject tokens are the UNION of the lower->upper camel split (`OAuth` -> oauth, `APIKeys` -> apikeys, `ACLs` -> acls)
+ * and the ABBR+Pascal split (`XMLBilling` -> billing): the finer split alone would fragment acronym subjects and
+ * fail open, so the gate never covers less than either tokenization.
+ */
+function pathSubjectTokens(seg: string): string[] {
+  const camelOnly = seg
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+  return [...camelOnly, ...splitIdentifierTokens(seg)]
+}
 
 function extractRawPathname(pathAndQuery: string): string {
   const trimmed = (pathAndQuery || '').trim()
@@ -236,12 +296,8 @@ export function isHighRiskOrExternalMutationPath(pathAndQuery: string): boolean 
   }
   for (const seg of pathname.split('/')) {
     if (!seg) continue
-    if (seg.includes('*')) return true
-    const camelSplit = seg.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
-    const tokens = camelSplit.split(/[^a-z0-9]+/).filter(Boolean)
-    for (const token of tokens) {
-      if (HIGH_RISK_PATH_TOKENS.has(token)) return true
-    }
+    if (seg.includes('*') || hasDestructiveActionToken(seg)) return true
+    if (pathSubjectTokens(seg).some(token => HIGH_RISK_PATH_SUBJECTS.has(token))) return true
   }
   return false
 }

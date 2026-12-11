@@ -6,11 +6,15 @@
  * be re-signed by the server with a distinct non-echoed signature for a path escaping the control
  * parent prefix; a supplied in-prefix ablation arm must be usable (2xx, non-echoed signed URL) and
  * stay inside the control prefix. A deeper probe directory that still sits under the control prefix
- * (e.g. a benign in-prefix subfolder) is never an escape.
+ * (e.g. a benign in-prefix subfolder) is never an escape. Per-request folders are derived structurally
+ * (BH59): a parent segment that differs between two mints and that is not a directory component of the
+ * differing request input was minted by the server, so it is matched as the same folder, not an escape.
  */
 import {
   carrierEchoesSignedUrlNeedles,
   hasTraversalOrSeparatorDifferential,
+  normalizeRequestCarrier,
+  type NormalizedRequestCarrier,
 } from '../../proof-kernel/reflection.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import { extractSignedCloudUrls, normalizedPersonaHandle } from './signed-url-exchange.ts'
@@ -169,7 +173,7 @@ function scanKeyTraversalEscapes(
   hasBoundTraversalInput: boolean,
   ablationUrls: readonly ParsedSignedCloudUrl[] | null,
 ): KeyTraversalScan {
-  const { ctlStatus, prbStatus, nonEchoedProbeUrls } = ctx
+  const { ctlStatus, prbStatus, nonEchoedProbeUrls, ctlCarrier, prbCarrier, ablCarrier } = ctx
   let sawSameSignature = false
   let sawNoEscape = false
   let sawHostOrBucketOnly = false
@@ -179,13 +183,16 @@ function scanKeyTraversalEscapes(
   // under one sibling prefix (uploads/) "escape" a control URL under another (thumbs/) in the same bucket.
   const sameStore = (u: ParsedSignedCloudUrl) =>
     nonEchoedControlUrls.filter(c => c.host === u.host && c.bucket === u.bucket)
-  const inPrefix = (u: ParsedSignedCloudUrl, peers: readonly ParsedSignedCloudUrl[]) =>
-    peers.some(
-      c =>
-        c.host === u.host &&
-        c.bucket === u.bucket &&
-        u.normalizedParentDir.startsWith(c.normalizedParentDir),
-    )
+  const inPrefix = (
+    u: ParsedSignedCloudUrl,
+    peers: readonly ParsedSignedCloudUrl[],
+    uCarrier: NormalizedRequestCarrier,
+    pinned: ReadonlySet<string>,
+  ) => peers.some(c => underControlPrefix(u, uCarrier, c, ctlCarrier, pinned))
+  // R3-05 review: an ablation segment the probe also lands in is never a per-request folder. A benign ablation that
+  // reproduces the probe's folder change unbinds the escape from the traversal construct (signed_url_ablation_escaped).
+  const probeSegs: ReadonlySet<string> = new Set(nonEchoedProbeUrls.flatMap(parentSegments))
+  const noPin: ReadonlySet<string> = new Set()
   for (const prbUrl of nonEchoedProbeUrls) {
     if (nonEchoedControlUrls.some(c => c.signature === prbUrl.signature)) {
       sawSameSignature = true
@@ -197,7 +204,13 @@ function scanKeyTraversalEscapes(
       sawHostOrBucketOnly = true
       continue
     }
-    if (!inPrefix(prbUrl, peers)) {
+    // R4-C-6 precedence: a literal folder move without a bound traversal input (benign multi-folder presign) reports
+    // no_traversal_input even when the moved segment is a per-request folder. Reject-only: never reaches an escape.
+    if (!hasBoundTraversalInput && !peers.some(c => literalPrefix(prbUrl, c))) {
+      sawNoTraversalInput = true
+      continue
+    }
+    if (!inPrefix(prbUrl, peers, prbCarrier, noPin)) {
       if (!hasBoundTraversalInput) {
         sawNoTraversalInput = true
         continue
@@ -206,8 +219,11 @@ function scanKeyTraversalEscapes(
       if (
         ablationUrls &&
         !(
-          ablationUrls.some(au => inPrefix(au, peers)) &&
-          ablationUrls.every(au => inPrefix(au, sameStore(au)) || !sameStore(au).length)
+          ablCarrier &&
+          ablationUrls.some(au => inPrefix(au, peers, ablCarrier, probeSegs)) &&
+          ablationUrls.every(
+            au => inPrefix(au, sameStore(au), ablCarrier, probeSegs) || !sameStore(au).length,
+          )
         )
       ) {
         sawAblationEscaped = true
@@ -259,4 +275,57 @@ function scanKeyTraversalEscapes(
     sawNoTraversalInput,
     sawAblationEscaped,
   }
+}
+
+/**
+ * Path components the request can steer: every path component of a parameter whose value differs from the control's
+ * (raw and decoded). Headers never enter `params`, so a per-request header id the server reuses as the folder (an
+ * idempotency key, a request id) is not a steered segment.
+ * Malformed carriers never reach here: `assessSignedUrlMintDifferential` rejects them before any variant runs.
+ */
+function steeredDirSegments(
+  carrier: NormalizedRequestCarrier,
+  ctlCarrier: NormalizedRequestCarrier,
+): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const [k, v] of Object.entries(carrier.params)) {
+    if ((ctlCarrier.params[k] ?? '') === v) continue
+    for (const text of [v, normalizeRequestCarrier(v).combinedDecoded]) {
+      for (const part of text.toLowerCase().split(/[\\/]/))
+        if (part && part !== '.' && part !== '..') out.add(part)
+    }
+  }
+  return out
+}
+
+/**
+ * `u` (minted for `uCarrier`) sits under control URL `c` when every control parent segment matches in place,
+ * except a segment the candidate request did not steer: the server minted a fresh per-request folder there (BH59).
+ * A directory component of the differing input (a sibling folder, an id) stays literal, so a steered move into it is
+ * an escape. `pinned` segments also stay literal (the probe's own segments when matching an ablation URL).
+ */
+function underControlPrefix(
+  u: ParsedSignedCloudUrl,
+  uCarrier: NormalizedRequestCarrier,
+  c: ParsedSignedCloudUrl,
+  ctlCarrier: NormalizedRequestCarrier,
+  pinned: ReadonlySet<string>,
+): boolean {
+  if (c.host !== u.host || c.bucket !== u.bucket) return false
+  const us = parentSegments(u)
+  const cs = parentSegments(c)
+  const steered = steeredDirSegments(uCarrier, ctlCarrier)
+  return (
+    us.length >= cs.length &&
+    cs.every((seg, i) => seg === us[i] || !(steered.has(us[i]!) || pinned.has(us[i]!)))
+  )
+}
+
+function literalPrefix(u: ParsedSignedCloudUrl, c: ParsedSignedCloudUrl): boolean {
+  const us = parentSegments(u)
+  return parentSegments(c).every((seg, i) => seg === us[i])
+}
+
+function parentSegments(x: ParsedSignedCloudUrl): string[] {
+  return x.parentDir.toLowerCase().split('/').filter(Boolean)
 }

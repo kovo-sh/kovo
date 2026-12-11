@@ -17,6 +17,14 @@ import type {
   RawFactExchangeInput,
 } from '../fact-graph/types.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
+import {
+  collectDefaults,
+  collectSent,
+  isEnumShaped,
+  nk,
+  pk,
+  stripWhere,
+} from './tenancy-server-defaults.ts'
 
 export interface OracleExchangeLike {
   readonly exchangeId: string
@@ -633,7 +641,7 @@ const ownCap = (e: unknown, own: ReadonlySet<string>): boolean =>
       ? ownId(v, own)
       : CALLER_RELATION_KEYS.has(nk(k)) &&
         nk(k) !== 'acl' &&
-        [v].flat().every(x => typeof x === 'string' && ENUM_RE.test(x) && plainKey(x)),
+        [v].flat().every(x => typeof x === 'string' && isEnumShaped(x) && plainKey(x)),
   )
 function ownScopeCaps(f: FactExchange, scopes: readonly string[]): FactExchange {
   const own = new Set(scopes.map(normStr).filter(t => isNamedTenant(t) && !t.includes('*'))),
@@ -941,57 +949,19 @@ function responseScopeHasShare(scope: readonly unknown[], res: Nouns): boolean {
   )
 }
 
-/** C26: digit-free enum; boolean text is a flag. */
-const ENUM_RE = /^[A-Za-z][A-Za-z_-]{0,47}$/,
-  LINK_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/|\/)/i
-const nk = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, '')
-const pk = (k: string, v: string): string => `${nk(k)}\u0000${v}`
-const isBoolText = (v: string): boolean => {
-  try {
-    return typeof JSON.parse(v.toLowerCase()) === 'boolean'
-  } catch {
-    return false
-  }
-}
-/** Every key/scalar sent; `false` when deep. */
-function collectSent(n: unknown, out: Set<string>, d = 0): boolean {
-  if (d > 8) return false
-  if (n === null || typeof n !== 'object')
-    return n === null || n === undefined || Boolean(out.add(nk(String(n))))
-  return Object.entries(n).every(
-    ([k, v]) => (Array.isArray(n) || out.add(nk(k))) && collectSent(v, out, d + 1),
-  )
-}
-/** Unsent 'pos' enums; `false` if deep or unsent links. */
-function collectDefaults(n: unknown, sent: ReadonlySet<string>, out: Set<string>, d = 0): boolean {
-  if (d > 8) return false
+/**
+ * C26: unsent 'pos' audience, or a caller-relation tail (`link_role`) with a non-public value whose key and ancestor
+ * keys carry no strong share stem or public-ish token (`sharing.role`, `anyone_role` stay share signals).
+ */
+const defaultableKey = (k: string, v: string, anc: readonly string[]): boolean => {
+  if (visibilityKeyPolarity(k, undefined) === 'pos') return true
+  const tail = sing(splitKeyTokens(k).at(-1) ?? '')
   return (
-    !n ||
-    typeof n !== 'object' ||
-    Object.entries(n).every(([k, v]) => {
-      if (typeof v !== 'string') return collectDefaults(v, sent, out, d + 1)
-      if (sent.has(nk(v))) return true
-      if (LINK_RE.test(v.trim())) return false
-      if (
-        !Array.isArray(n) &&
-        ENUM_RE.test(v) &&
-        !isBoolText(v) &&
-        !sent.has(nk(k)) &&
-        visibilityKeyPolarity(k, undefined) === 'pos'
-      ) {
-        out.add(pk(k, v))
-      }
-      return true
-    })
-  )
-}
-function stripWhere(n: unknown, drop: (k: string, v: unknown) => boolean, d = 0): unknown {
-  if (d > 8 || !n || typeof n !== 'object') return n
-  if (Array.isArray(n)) return n.map(x => stripWhere(x, drop, d + 1))
-  return Object.fromEntries(
-    Object.entries(n)
-      .filter(([k, v]) => !drop(k, v))
-      .map(([k, v]) => [k, stripWhere(v, drop, d + 1)]),
+    (tail === 'role' || tail === 'permission') &&
+    [...anc, k].every(
+      x => !STRONG_SHARE_STEMS.some(stem => nk(x).includes(stem)) && !publicishScalar(x),
+    ) &&
+    !publicishScalar(v)
   )
 }
 /**
@@ -1056,7 +1026,7 @@ export function serverDefaultedEnums(
   const dflt = new Set<string>()
   return collectSent(anchor.requestJson, sent) &&
     collectSent(anchor.requestHeaders, sent) &&
-    collectDefaults(anchor.responseJson, sent, dflt)
+    collectDefaults(anchor.responseJson, sent, dflt, defaultableKey)
     ? dflt
     : null
 }

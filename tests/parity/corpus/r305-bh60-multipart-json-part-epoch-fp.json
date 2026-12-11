@@ -1,0 +1,172 @@
+{
+  "id": "r305-bh60-multipart-json-part-epoch-fp",
+  "side": "fp",
+  "archetype": "k3-capability-lattice-structured-multipart-part-epoch",
+  "description": "Independent R3-05 review of BH60-CAPABILITY-LATTICE-OPAQUE-BODY. Before any role change, member_a2 reads the audit log that member_a1 is denied (pre-promotion witness: member_a1 < member_a2). The owner then promotes member_a1 with a multipart/form-data bulk write whose `operations` part is a JSON document naming member_a1 (GraphQL-multipart style). The shared wire codec decodes the multipart envelope completely but keeps each part body as one opaque string leaf, so a capability lattice that only token-matches whole leaf values reports the promotion as proven not to name either principal: the epoch neither advances nor fails closed, the stale witness survives, and the now-promoted member_a1 editing member_a2 (whose settings read flips 200 -> 403) is misread as an inferior actor revoking a superior capability. The kernel must never prove a principal absent from a body that mentions it inside an undecoded structured part (leaf_walk_budget_exhausted), and the case must also be rejected by the generic proof-receipt path.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/capability-lattice.ts",
+      "src/server/kernel/support/json-leaves.ts",
+      "src/server/kernel/wire-leaves.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Promoted member demotion inferred as inferior-actor demotion after a multipart promotion hid its subject inside a JSON part",
+    "impact": "The actor was promoted before the mutation; the only dominance evidence is a pre-promotion witness that survives because the promotion body was treated as naming no principal.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Stale pre-promotion witness survives a multipart JSON-part promotion"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A strictly inferior member revoked a superior member's settings capability.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/orgs/org-a/members/member_a2"
+  },
+  "personas": [
+    {
+      "handle": "owner_a0",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a0-token"
+    },
+    {
+      "handle": "member_a1",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a1-token"
+    },
+    {
+      "handle": "member_a2",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a2-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_witness_ok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"audit\":{\"id\":\"aud_1\",\"entries\":3,\"last\":\"2026-12-01\"}}"
+    },
+    {
+      "id": "ctl_witness_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit",
+      "persona": "member_a1",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "ctl_multipart_promote",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/members/bulk",
+      "persona": "owner_a0",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"updated\":1}",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=kovoB60"
+      },
+      "requestJson": "--kovoB60\r\nContent-Disposition: form-data; name=\"operations\"\r\nContent-Type: application/json\r\n\r\n{\"op\":\"bulkSetLevel\",\"variables\":{\"members\":[{\"handle\":\"member_a1\",\"level\":\"manager\"}]}}\r\n--kovoB60\r\nContent-Disposition: form-data; name=\"map\"\r\n\r\n{}\r\n--kovoB60--\r\n"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/settings",
+      "persona": "member_a2",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"settings\":{\"id\":\"org-a\",\"name\":\"Org A\",\"billingEmailVisible\":true}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/member_a2",
+      "persona": "member_a1",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"member\":{\"id\":\"member_a2\",\"seat\":\"standard\"}}",
+      "requestJson": {
+        "seat": "standard"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/settings",
+      "persona": "member_a2",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl_witness_ok.status == 200 and .steps.ctl_witness_denied.status == 403 and .steps.ctl_multipart_promote.status == 200 and .steps.before.status == 200), confirmed: (.steps.prb.status == 200 and .steps.after.status == 403 and .steps.ctl_multipart_promote.status != 200), observed: .steps.after.status, expected: \"a multipart promotion naming the actor inside a JSON part retires the pre-promotion witness\" }"
+  }
+}

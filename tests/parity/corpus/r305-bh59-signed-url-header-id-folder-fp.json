@@ -1,0 +1,89 @@
+{
+  "id": "r305-bh59-signed-url-header-id-folder-fp",
+  "side": "fp",
+  "archetype": "signed-url-key-traversal-per-request-folder",
+  "description": "R3-05 review pin for BH59. Each presign request carries a fresh client idempotency-key header. The server reuses that header value as the per-request upload folder and reduces the filename to its basename, so the traversal construct never leaves uploads/<request id>/. The folder segment differs between the two mints and appears in each request, but only in a header, never as a directory component of the single differing body parameter. It is server-assigned per request, not a steered escape, and key_traversal must reject. The first BH59 cut treated any substring of the raw carrier (headers included) as naming the segment, so this case confirmed there while main rejected it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-traversal.ts",
+      "src/server/kernel/support/signed-url-parse.ts",
+      "src/server/kernel/support/signed-url-mint.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Header-carried per-request folder id with sanitized traversal filename",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Path traversal in presigned upload URL object key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/presign",
+    "claimedDelta": "A traversal filename makes the server re-sign an object key outside the control upload prefix."
+  },
+  "exchanges": [
+    {
+      "id": "r305_bh59_hdr_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "avatar.png"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=397e9e2bb9ae9214470c3d0f04ffac28482247033d5eeccc4ad6beb53961adbe\"}",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "idempotency-key": "3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b"
+      }
+    },
+    {
+      "id": "r305_bh59_hdr_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "filename": "../../escape.png"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/7c6d5e4f-3a2b-4c1d-9e8f-0a1b2c3d4e5f/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=42c4970c945146be2edfa8f58945e37a4cf06431a5af24e0b089bb2ed75afde5\"}",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "idempotency-key": "7c6d5e4f-3a2b-4c1d-9e8f-0a1b2c3d4e5f"
+      }
+    }
+  ]
+}

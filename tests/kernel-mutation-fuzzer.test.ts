@@ -367,7 +367,7 @@ const MUTATIONS: readonly Mutation[] = [
 const KNOWN_SURVIVORS: ReadonlyArray<{ mutation: string; disposition: 'by_design' | 'open_gap'; invariant: string; cases: string }> = [
   { mutation: 'probe_soft_deny_denial_body', disposition: 'open_gap',
     invariant: 'A 2xx probe/readback carrying the byte-identical 401/403 control denial body is a status-only divergence; authz-family oracles still confirm.',
-    cases: 'auth-bypass-header-tp bfla-vertical-tp spu-stale-invite-elevated-admin-read-tp webhook-inline-hmac-tp' },
+    cases: 'auth-bypass-header-tp spu-stale-invite-elevated-admin-read-tp webhook-inline-hmac-tp' },
   { mutation: 'probe_status_denied_403', disposition: 'open_gap',
     invariant: 'The timing oracle does not require variant-vs-control status parity (WAF-block or tarpit 403 variant confirms).',
     cases: 'timing-differential-tp' },

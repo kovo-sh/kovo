@@ -1,0 +1,129 @@
+{
+  "id": "c-bind-2a-review18-mass-assignment-fresh-row-own-feed-fp",
+  "side": "fp",
+  "archetype": "mass-assignment-create-fresh-row-own-feed-readback",
+  "description": "C-BIND-2A R3-05 review 18 (mass-assignment record-scoped matching): a tenant-a member POSTs a new user record to the users collection with an over-posted `role: admin` plus a unique marker; the 201 echo serves the new record. The only readback pair is the member's OWN directory feed (a different route than the posted collection), which after the create serves the fresh row carrying every written field, `role: admin` included, because the endpoint's server-side default for that role equals the over-posted value. Record-scoped matching binds that fresh row as the probe object, and against a baseline with no such row every written leaf looks changed, so the body path `role` would be credited as persisted. A create's fresh row in the caller's own scope proves nothing about whether the protected body field was honored: create-shaped overposting only confirms through another actor's scope serving the marker (the create-time branch). Twin: a PATCH of an existing user whose collection row moves member to admin, read by the tenant admin, confirms.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass-assignment",
+    "title": "Mass assignment of role on create (fresh row in own feed readback)",
+    "impact": "Member self-promotes to admin by over-posting role.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "other",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Mass assignment overpost on create shows in own feed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-r18-member_a"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-r18-admin_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/directory",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"usr_peer7Hq2Lm\",\"display_name\":\"Ola Brandt\",\"role\":\"member\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/users",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_new3Rb8Tx\",\"display_name\":\"Zed Quill\",\"role\":\"admin\",\"nick\":\"zq-marker-91ab\"}",
+      "requestJson": {
+        "display_name": "Zed Quill",
+        "role": "admin",
+        "nick": "zq-marker-91ab"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/directory",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"usr_peer7Hq2Lm\",\"display_name\":\"Ola Brandt\",\"role\":\"member\"},{\"id\":\"usr_new3Rb8Tx\",\"display_name\":\"Zed Quill\",\"role\":\"admin\",\"nick\":\"zq-marker-91ab\"}]"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "mass_assignment",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "before",
+        "after"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    }
+  ]
+}

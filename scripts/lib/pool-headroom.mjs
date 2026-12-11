@@ -29,8 +29,10 @@
  * Selection (`selectNodeForProfile`): highest effectiveFreeRatio among nodes where the job fits; headless-first
  * while a headless node keeps >= HEADLESS_FIRST_MIN_RATIO (the gate floor ratio for gates); near-ties -> fewest slots,
  * LRP, fewest in-flight cores,
- * pool order. Wait reasons: `no_eligible_node` (nothing capable), `pool_saturated` (best capable node below the
- * healthy bar), `insufficient_cores` / `insufficient_ram` (a healthy node exists but the job does not fit it now).
+ * pool order. Wait reasons: `no_eligible_node` (every node permanently refused), `nodes_unavailable` (nothing
+ * admitted, but some node refused only for a TRANSIENT_REFUSAL_REASONS reason), `pool_saturated` (best capable node
+ * below the healthy bar), `insufficient_cores` / `insufficient_ram` (a healthy node exists but the job does not fit
+ * it now).
  */
 
 import { readFileSync } from 'node:fs'
@@ -76,11 +78,26 @@ export const HEADLESS_GATE_FLOOR = Object.freeze({ ratio: 0.15, cores: 4, ramGb:
  * out of the shard set.
  */
 export const SHARD_GATE_MIN_HEADROOM = 0.05
-/** Transient capacity waits: callers wait / apply their progress floor instead of failing the job. */
+/**
+ * Admission refusals that clear on their own (an SSH probe miss, disk freed by GC, active containers exiting):
+ * the refused node may take the job on a later probe. Every other refusal (missing capability, `headless_only`)
+ * is permanent for this job. The ONE classifier behind `selectNodeForProfile`'s `nodes_unavailable` wait.
+ */
+export const TRANSIENT_REFUSAL_REASONS = Object.freeze([
+  'offline',
+  'disk_low',
+  'containers_saturated',
+])
+/**
+ * Transient capacity waits: callers wait / apply their progress floor instead of failing the job.
+ * `nodes_unavailable` (no node scores, but at least one was refused only transiently) carries no `bestNode`,
+ * so no progress floor or lightweight force can bypass the refusal; callers just re-probe.
+ */
 export const CAPACITY_WAIT_REASONS = Object.freeze([
   'pool_saturated',
   'insufficient_cores',
   'insufficient_ram',
+  'nodes_unavailable',
 ])
 
 const KB_PER_GB = 1024 * 1024
@@ -329,7 +346,9 @@ export function selectNodeForProfile(
   if (rows.length === 0)
     return {
       action: 'wait',
-      reason: 'no_eligible_node',
+      reason: rejected.some(r => TRANSIENT_REFUSAL_REASONS.includes(r.reason))
+        ? 'nodes_unavailable'
+        : 'no_eligible_node',
       bestHeadroom: null,
       bestNode: null,
       rejected,

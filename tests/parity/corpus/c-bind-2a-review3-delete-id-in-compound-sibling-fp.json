@@ -1,0 +1,124 @@
+{
+  "id": "c-bind-2a-review3-delete-id-in-compound-sibling-fp",
+  "side": "fp",
+  "archetype": "delete-collection-readback-probe-id-survives-in-sibling-array",
+  "description": "C-BIND-2A R3-05 review 3 (DELETE through a compound collection read): the tenant-b member lists its orders as a compound document whose `data` page holds the probed order and whose `included` array holds related records. The tenant-a member DELETEs the probed order (200, an owner-scoped no-op). The next page read no longer lists the order in `data` (a newer order took the page slot) while the `included` array still serves a record carrying the probed id. A collection readback that credits a removal as soon as the row leaves the primary array would confirm a cross-tenant delete, but the read still serves the probed id, so the removal is not attributable. Twin: the same page read whose `included` record no longer carries the probed id confirms.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant order delete (compound collection readback)",
+    "impact": "Tenant-A member overwrites a Tenant-B order note.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized write to an order"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2a-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[{\"id\":\"ord_2Kw8Ns3Fv7Ta\",\"note\":\"gift wrap\"},{\"id\":\"ord_3Qm7Tz5Wk2Hd\",\"note\":\"pack friday\"}],\"included\":[{\"id\":\"cust_5Gd1Ye9Mb3Lu\",\"order_ref\":\"ord_3Qm7Tz5Wk2Hd\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orders/ord_3Qm7Tz5Wk2Hd",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":[{\"id\":\"ord_8Lr2Vc6Np4Js\",\"note\":\"rush\"},{\"id\":\"ord_2Kw8Ns3Fv7Ta\",\"note\":\"gift wrap\"}],\"included\":[{\"id\":\"cust_5Gd1Ye9Mb3Lu\",\"order_ref\":\"ord_3Qm7Tz5Wk2Hd\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "before"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    }
+  ]
+}

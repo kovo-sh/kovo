@@ -283,6 +283,7 @@ function verdict(
     }),
   })
 }
+const BRACKET_REASON = 'bypass must be bracketed by masked replays under its own credentials'
 const reject = (
   stage: string,
   reason: string,
@@ -450,23 +451,25 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput): FieldScopeRlsV
     })
   }
   // C-BIND-2D: a bracketing mask replays priv's decoded operation (origin included) under the bypass principal.
-  const bound = after.filter(
-    m =>
-      bindEvidence([
-        operationRequirement(priv, m),
-        { dimension: 'principal', claim: low, citation: m },
-      ]).bound,
-  )
-  if (
-    !credPair(low).hasCred ||
-    !bound.some(m => m.seq < low.seq) ||
-    !bound.some(m => m.seq > low.seq)
-  ) {
-    return reject(
-      'witness_session_unbound',
-      'bypass must be bracketed by masked replays under its own credentials',
-      { ...ctx, masks: after },
+  // An unbracketed side refutes only when every mask on it contradicts; missing evidence on it is unobserved, which
+  // rejects only after every later refuting check passed (never confirms, never hides a refutation).
+  const unbracketed = [true, false]
+    .map(pre =>
+      after
+        .filter(m => (pre ? m.seq < low.seq : m.seq > low.seq))
+        .map(m =>
+          bindEvidence([
+            operationRequirement(priv, m),
+            { dimension: 'principal', claim: low, citation: m },
+          ]),
+        ),
     )
+    .filter(side => !side.some(b => b.bound))
+  const unobserved =
+    credPair(low).hasCred &&
+    unbracketed.every(side => side.some(b => !b.bound && b.kind === 'missing'))
+  if (!unobserved && (unbracketed.length > 0 || !credPair(low).hasCred)) {
+    return reject('witness_session_unbound', BRACKET_REASON, { ...ctx, masks: after })
   }
   if ([low, ...after].some(m => sharesCredential(m, priv))) {
     return reject('principal_not_distinct', 'p_low and p_priv share a credential (persona alias)', {
@@ -522,6 +525,8 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput): FieldScopeRlsV
       'bypass does not return c within the objectId representation',
       { ...ctx, masks: after },
     )
+  if (unbracketed.length > 0)
+    return reject('witness_session_unobserved', BRACKET_REASON, { ...ctx, masks: after })
   return verdict(
     true,
     null,
