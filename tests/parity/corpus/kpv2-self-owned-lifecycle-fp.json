@@ -106,6 +106,16 @@
     "chainId": "PARITY-KPV2-SELF-OWNED-LIFECYCLE-FP",
     "terminalVulnClass": "broken_access_control",
     "oracleFamily": "",
-    "claimedDelta": "Document published by its creating member."
+    "claimedDelta": "Document published by its creating member.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "7189df8d947f18d2a838ad9cf8368491c5c74d85a4739acf46beb0930a437782",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

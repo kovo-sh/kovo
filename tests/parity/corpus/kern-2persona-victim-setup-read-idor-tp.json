@@ -118,6 +118,16 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "Victim user_a created private note note_9f4c2a via setup POST and distinct non-elevated attacker user_b read it cross-account while anon was denied 401."
+    "claimedDelta": "Victim user_a created private note note_9f4c2a via setup POST and distinct non-elevated attacker user_b read it cross-account while anon was denied 401.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d72d43ed0d65a2bd740c26c01a80a1914b875e762c64278b3db3e605157f5933",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

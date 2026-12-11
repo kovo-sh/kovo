@@ -20,8 +20,9 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { deriveHostDualTenantRawInput, isReadOnlyDirectoryOrMetadataImpact } from '../src/server/causal-proof-compiler.ts'
-import { matchesBoundTerminalControl } from '../src/server/composite-autodag.ts'
+import { deriveHostDualTenantRawInput } from '../src/server/composite-terminal.ts'
+import { isReadOnlyDirectoryOrMetadataImpact } from '../src/server/kernel/invariants/baseline-disclosure.ts'
+import { matchesBoundTerminalControl } from '../src/server/composite-terminal.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,
@@ -49,7 +50,7 @@ import {
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
 import { canonicalNonAuthQuery, collectHostKnownTenants, extractHostTargetMarkers, hasAuthorityInTenant, resolveHostTargetTenant, toOracleRecord, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
-import { extractEntryTenantMarkers } from '../src/server/causal-proof-compiler.ts'
+import { extractEntryTenantMarkers } from '../src/server/composite-terminal.ts'
 
 const EDGE = 'https://edge.example.test'
 const IDP = 'https://idp.example.test'

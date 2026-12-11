@@ -142,6 +142,16 @@
       "hop2_rb"
     ],
     "claimedDelta": "Attacker PATCH writes back the value already stored by the victim; victim readback is byte-identical to the setup state, so no persisted cross-account change is proven.",
-    "expectedFailedStage": "terminal_impact"
+    "expectedFailedStage": "terminal_impact",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1a1fe1eb31a3e2f7e4aa3e4442d3920126528b75b83ecb0818de2fb17ad4e4d7",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

@@ -284,7 +284,6 @@ export const TEMPORARY_STRUCTURAL_ALLOWLIST: Readonly<Record<string, ReadonlySet
   'src/server/oracle-spec.ts': new Set(['lab-split-refund-ledger-break']),
   'src/server/v8-oracle-families.ts': new Set(['lab-dual-org-cache-bleed']),
   'src/server/v8-oracle-hydrate.ts': new Set(['lab-dual-org-cache-bleed']),
-  'src/server/causal-proof-compiler.ts': new Set(['lab-dual-org-cache-bleed']),
   'src/server/derived-custody.ts': new Set(['lab-fast-lab-profile']),
   'src/server/verify-rpc.ts': new Set(['lab-fast-lab-profile']),
 }

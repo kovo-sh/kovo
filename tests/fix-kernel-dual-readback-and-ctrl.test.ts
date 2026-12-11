@@ -12,15 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  MIXED_DUAL_MUTATION_READBACK_HINT,
-  bindsAcrossEphemeralQuery,
-  deriveHostTenantAliases,
-  evaluateMixedDualMutationReadbackGuard,
-  matchesBoundTerminalControl,
-  summarizeCtrlRejectReasons,
-  type ControlTargetBindingContext,
-} from '../src/server/composite-autodag.ts'
+import { MIXED_DUAL_MUTATION_READBACK_HINT, bindsAcrossEphemeralQuery, deriveHostTenantAliases, evaluateMixedDualMutationReadbackGuard, matchesBoundTerminalControl, summarizeCtrlRejectReasons, type ControlTargetBindingContext } from '../src/server/composite-terminal.ts'
 import {
   collectCitedReceiptExchanges,
   inferV8OracleFamilyFromInput,

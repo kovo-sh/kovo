@@ -136,6 +136,16 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "A GraphQL control whose real root field is adminAuditLog masked behind a block-string escaped triple-quote decoy getRecord selection must fail closed and never bind a getRecord probe."
+    "claimedDelta": "A GraphQL control whose real root field is adminAuditLog masked behind a block-string escaped triple-quote decoy getRecord selection must fail closed and never bind a getRecord probe.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "cce417243d81845ba583fa09b4c1e8d724385090d3a0f5bcfbdafde7faaf87eb",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

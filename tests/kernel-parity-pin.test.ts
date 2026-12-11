@@ -19,7 +19,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
@@ -57,6 +56,8 @@ interface Exchange {
   wireCredentialProvenance?: WireCredentialProvenance
 }
 interface Comp {
+  /** Worker-authored causal edges (the host never infers a DAG for the receipt). */
+  causalEdges?: CompositeProofReceipt['causalEdges']
   chainId: string; terminalVulnClass: string; oracleFamily?: string
   v8OracleInput?: { family: string; rawInput: Record<string, unknown> }
   capabilityToken?: string; claimedDelta: string; singleHop?: boolean
@@ -290,9 +291,9 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
         hop('hop_1', h1, comp.hop1TargetOverride, h1Ids, 'Minted cross-tenant capability handle.', caps, []),
         hop('hop_2', h2, comp.hop2TargetOverride, h2c ? [h2c.id, h2.id] : [h2.id], comp.claimedDelta, [], caps),
       ],
-      causalEdges: capHandle
+      causalEdges: comp.causalEdges ?? (capHandle
         ? [{ fromHopId: 'hop_1', toHopId: 'hop_2', kind: 'value_binding', capabilityHandle: capHandle, sourceExchangeId: h1.id, targetExchangeId: h2.id }]
-        : [],
+        : []),
       terminalImpact: impact('hop_2', h2.id, comp.preChainControlIds ?? (h2c ? [h2c.id] : []), comp.postChainReadbackIds ?? []),
     }
   }
@@ -300,7 +301,6 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
   const res = verifyCompositeReceipt(receipt, { entries }, {
     ...(hostOpts?.accountAliases ? hostOpts : {}),
     signingKey: SIGNING_KEY,
-    autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
     ...(comp.attackerPersonas ? { attackerPersonas: comp.attackerPersonas } : {}),
     ...(comp.forbiddenShortcutPersonas ? { forbiddenShortcutPersonas: comp.forbiddenShortcutPersonas } : {}),
   })

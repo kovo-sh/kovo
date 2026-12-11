@@ -111,7 +111,17 @@
       "hop2_ctl"
     ],
     "expectedFailedStage": "terminal_impact",
-    "claimedDelta": "Attacker reads a foreign-tenant invoice record."
+    "claimedDelta": "Attacker reads a foreign-tenant invoice record.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "267d831a7c052afce96e9491268585d9abb0b8cef0060955ccbefb681588f262",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   },
   "explicitDigestEdge": {
     "value": "rq9F3kLm2Qx8Vt7Zp4Wd",

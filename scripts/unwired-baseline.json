@@ -34,7 +34,6 @@
     "src/server/app-runtime.ts::disposeAllAppRuntimes",
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
-    "src/server/composite-autodag.ts::augmentCompositeReceiptWithAutoDag",
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
@@ -131,12 +130,6 @@
     },
     {
       "key": "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/composite-autodag.ts::augmentCompositeReceiptWithAutoDag",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"

@@ -121,6 +121,16 @@
       "hop2_ctl"
     ],
     "claimedDelta": "Attacker user_b read victim note_9f4c2a while the only control was rate-limited (429), not denied.",
-    "expectedFailedStage": "terminal_impact"
+    "expectedFailedStage": "terminal_impact",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d72d43ed0d65a2bd740c26c01a80a1914b875e762c64278b3db3e605157f5933",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

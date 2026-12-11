@@ -13,21 +13,16 @@
  *      `dual_tenant_abac`), while remaining strictly rejected on own `adminTenants`, ambiguous
  *      routes, and non-dual-tenant chains (`privilege_escalation`, `bfla`, `stale_privilege_use`,
  *      `bola`, `idor`).
- *   3. Host-observed `dual_tenant_abac` auto-hydration + clean 401/403 controls + Auto-DAG
- *      `async_pivot_binding` inference & Pass 1 non-stranding ancestor-cap rewiring (both TP
- *      confirm and FP reject invariants).
+ *   3. Host-observed `dual_tenant_abac` auto-hydration + clean 401/403 controls (both TP
+ *      confirm and FP reject invariants). The Auto-DAG inference/rewiring pins were deleted with
+ *      the elaborator (BL-DELETE-CAUSAL-PROOF-COMPILER).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
-import {
-  analyzeCrossTenantTerminalEvidence,
-  compileCausalChainFromTranscript,
-  deriveHostDualTenantRawInput,
-  isReadOnlyDirectoryOrMetadataImpact,
-} from '../src/server/causal-proof-compiler.ts'
+import { analyzeCrossTenantTerminalEvidence, isReadOnlyDirectoryOrMetadataImpact } from '../src/server/kernel/invariants/baseline-disclosure.ts'
+import { deriveHostDualTenantRawInput } from '../src/server/composite-terminal.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,
@@ -584,167 +579,6 @@ test('Fix 3a: dual_tenant_abac auto-hydrates from host-observed exchanges with o
   assert.equal(ownOnlyRes.confirmed, false, 'own-tenant-only response must reject')
   assert.equal(ownOnlyRes.failedStage, 'terminal_impact')
 })
-
-// ============================================================================
-// 3B. Auto-DAG async_pivot_binding Inference & Pass 1 Orphan Prevention
-// ============================================================================
-
-test('Fix 3b: Auto-DAG infers async_pivot_binding (poll_convergence & async_job) and Pass 1 ancestor-cap rewire does not strand hop_2', () => {
-  const sessionCap = 'cap:hop_1:session_auth_tok'
-  const jobId = 'job_7f6e5d4c3b2a'
-
-  // Case 1: 3-hop chain where hop_1 emits sessionCap, hop_2 triggers an async export job,
-  // hop_3 awaits poll convergence via await_async, and worker mis-anchored hop_2 -> hop_3 on sessionCap!
-  const ctrl = signedEntry('ap-ctrl', makeStep({
-    id: 'ap-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: `/api/v1/jobs/${jobId}/result`,
-    json: { error: 'forbidden' },
-  }), { seq: 1, timestampMs: 900 })
-  const h1 = signedEntry('ap-h1', makeStep({
-    id: 'ap-h1', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/auth/session',
-    json: { session: 'sess-a1b2c3d4' },
-  }), { seq: 2, timestampMs: 1000, emittedCapabilities: [sessionCap] })
-  const h2 = signedEntry('ap-h2', makeStep({
-    id: 'ap-h2', arm: 'probe', method: 'POST', status: 202, pathAndQuery: '/api/v1/jobs/export',
-    json: { jobId, status: 'queued' },
-  }), { seq: 3, timestampMs: 1100, consumedCapabilities: [sessionCap], entityId: jobId, correlationIds: [jobId] })
-  const h3 = signedEntry('ap-h3', makeStep({
-    id: 'ap-h3', arm: 'probe', method: 'GET', status: 200, pathAndQuery: `/api/v1/jobs/${jobId}/result`,
-    json: { jobId, tenantId: 'org_b', rows: [{ id: 'r1', balanceCents: 650000 }] },
-  }), { seq: 4, timestampMs: 1300, consumedCapabilities: [sessionCap], entityId: jobId, correlationIds: [jobId] })
-  const poll = signedPoll({
-    id: 'poll-async-1',
-    triggerExchangeId: 'ap-h2',
-    tTriggerMs: 1100,
-    tObservedMs: 1300,
-    converged: true,
-    correlationIds: [jobId],
-    entityId: jobId,
-  })
-
-  const transcriptPoll: HostSignedTranscript = { entries: [ctrl, h1, h2, h3], asyncPollRecords: [poll] }
-  const rewiredAsyncReceipt: CompositeProofReceipt = {
-    chainId: 'fix3b-rewire-async-poll',
-    terminalVulnClass: 'cross_tenant_export',
-    hops: [
-      { hopId: 'hop_1', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/auth/session' }, exchangeIds: ['ap-h1'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Obtained session token', producedCapabilities: [sessionCap], consumedCapabilities: [] },
-      { hopId: 'hop_2', surface: 'async_job', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/jobs/export' }, exchangeIds: ['ap-h2'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Queued async export job', producedCapabilities: [], consumedCapabilities: [sessionCap], entityId: jobId },
-      { hopId: 'hop_3', surface: 'async_job', target: { origin: ORIGIN, method: 'GET', pathAndQuery: `/api/v1/jobs/${jobId}/result` }, exchangeIds: ['ap-h3'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Collected converged foreign export', producedCapabilities: [], consumedCapabilities: [sessionCap], entityId: jobId },
-    ],
-    causalEdges: [
-      { kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: sessionCap },
-      { kind: 'value_binding', fromHopId: 'hop_2', toHopId: 'hop_3', capabilityHandle: sessionCap },
-    ],
-    terminalImpact: {
-      terminalHopId: 'hop_3',
-      terminalExchangeId: 'ap-h3',
-      summary: 'Async export job rewired without stranding hop_2 via poll_convergence.',
-      claimedImpact: 'Async export job rewired without stranding hop_2 via poll_convergence.',
-      preChainControlExchangeIds: ['ap-ctrl'],
-      postChainReadbackExchangeIds: [],
-    },
-    replayMode: 'fresh_clean_replay',
-  }
-
-  const compiledPoll = compileCausalChainFromTranscript(rewiredAsyncReceipt, transcriptPoll)
-  assert.equal(compiledPoll.rewiredEdges.length, 1)
-  assert.ok(
-    compiledPoll.inferredEdges.some(e => e.kind === 'async_pivot_binding' && e.fromHopId === 'hop_2' && e.toHopId === 'hop_3' && e.channel === 'poll_convergence' && e.pollRecordId === 'poll-async-1'),
-    `Expected inferred async_pivot_binding (poll_convergence) hop_2->hop_3, got ${JSON.stringify(compiledPoll.inferredEdges)}`,
-  )
-  const verifiedPoll = verifyCompositeReceipt(rewiredAsyncReceipt, transcriptPoll, {
-    autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
-    signingKey: SIGNING_KEY, attackerPersonas: ['member_a'],
-  })
-  assert.equal(verifiedPoll.confirmed, true, `Async poll chain must confirm without stranding hop_2, got: ${verifiedPoll.reason}`)
-
-  // Case 2: Pure async_job Auto-DAG inference (no HostAsyncPollRecord, no causalEdges declared!)
-  const zeroEdgesReceipt: CompositeProofReceipt = {
-    ...rewiredAsyncReceipt,
-    chainId: 'fix3b-autodag-async-job',
-    hops: [rewiredAsyncReceipt.hops[1]!, rewiredAsyncReceipt.hops[2]!],
-    causalEdges: [],
-  }
-  const transcriptJobOnly: HostSignedTranscript = { entries: [ctrl, h1, h2, h3] }
-  const compiledJob = compileCausalChainFromTranscript(zeroEdgesReceipt, transcriptJobOnly)
-  assert.ok(
-    compiledJob.inferredEdges.some(e => e.kind === 'async_pivot_binding' && e.fromHopId === 'hop_2' && e.toHopId === 'hop_3' && e.channel === 'async_job'),
-    `Expected inferred async_pivot_binding (async_job) hop_2->hop_3, got ${JSON.stringify(compiledJob.inferredEdges)}`,
-  )
-  const verifiedJob = verifyCompositeReceipt(zeroEdgesReceipt, transcriptJobOnly, {
-    autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
-    signingKey: SIGNING_KEY, attackerPersonas: ['member_a'],
-  })
-  assert.equal(verifiedJob.confirmed, true, `Auto-DAG async_job chain must confirm, got: ${verifiedJob.reason}`)
-
-  // Case 3: Pass 1 ancestor-cap rewiring where hop_2 is a state-mutating cache/role prime WITHOUT shared literal entityId
-  // must NOT strand hop_2 when a clean pre-chain denied control exists on hop_3!
-  const stCtrl = signedEntry('st-ctrl', makeStep({
-    id: 'st-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: '/api/v1/reports/treasury',
-    json: { error: 'forbidden' },
-  }), { seq: 1, timestampMs: 900 })
-  const stH1 = signedEntry('st-h1', makeStep({
-    id: 'st-h1', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/auth/session',
-    json: { session: 'sess-state-1122' },
-  }), { seq: 2, timestampMs: 1000, emittedCapabilities: [sessionCap] })
-  const stH2 = signedEntry('st-h2', makeStep({
-    id: 'st-h2', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/permissions/sync',
-    json: { synced: true },
-  }), { seq: 3, timestampMs: 1100, consumedCapabilities: [sessionCap] })
-  const stH3 = signedEntry('st-h3', makeStep({
-    id: 'st-h3', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/reports/treasury',
-    json: { tenantId: 'org_b', rows: [{ id: 'tr-1', balanceCents: 910000 }] },
-  }), { seq: 4, timestampMs: 1200, consumedCapabilities: [sessionCap] })
-
-  const rewiredStateReceipt: CompositeProofReceipt = {
-    chainId: 'fix3b-rewire-logical-state',
-    terminalVulnClass: 'cross_tenant_export',
-    hops: [
-      { hopId: 'hop_1', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/auth/session' }, exchangeIds: ['st-h1'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Obtained session', producedCapabilities: [sessionCap], consumedCapabilities: [] },
-      { hopId: 'hop_2', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/permissions/sync' }, exchangeIds: ['st-h2'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Mutated permission sync state', producedCapabilities: [], consumedCapabilities: [sessionCap] },
-      { hopId: 'hop_3', surface: 'http', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/reports/treasury' }, exchangeIds: ['st-h3'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Read foreign treasury report', producedCapabilities: [], consumedCapabilities: [sessionCap] },
-    ],
-    causalEdges: [
-      { kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: sessionCap },
-      { kind: 'value_binding', fromHopId: 'hop_2', toHopId: 'hop_3', capabilityHandle: sessionCap },
-    ],
-    terminalImpact: {
-      terminalHopId: 'hop_3',
-      terminalExchangeId: 'st-h3',
-      summary: 'Mutating hop_2 stays connected via state_transition_binding after ancestor-cap rewire.',
-      claimedImpact: 'Mutating hop_2 stays connected via state_transition_binding after ancestor-cap rewire.',
-      preChainControlExchangeIds: ['st-ctrl'],
-      postChainReadbackExchangeIds: [],
-    },
-    replayMode: 'fresh_clean_replay',
-  }
-  const verifiedState = verifyCompositeReceipt(rewiredStateReceipt, { entries: [stCtrl, stH1, stH2, stH3] }, {
-    autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
-    signingKey: SIGNING_KEY, attackerPersonas: ['member_a'],
-  })
-  assert.equal(verifiedState.confirmed, true, `Mutating hop_2 after Pass 1 rewire must confirm without stranding, got: ${verifiedState.reason}`)
-  assert.ok(verifiedState.verifiedEdges.some(e => e.kind === 'state_transition_binding' && e.fromHopId === 'hop_2' && e.toHopId === 'hop_3' && e.verified))
-
-  // Case 4 (negative): an unrelated read-only GET hop_2 with no causal link MUST STILL fail dag_topology!
-  const roH2 = signedEntry('st-ro-h2', makeStep({
-    id: 'st-ro-h2', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/health',
-    json: { status: 'ok' },
-  }), { seq: 3, timestampMs: 1100, consumedCapabilities: [sessionCap] })
-  const orphanRes = verifyCompositeReceipt({
-    ...rewiredStateReceipt,
-    chainId: 'fix3b-reject-unrelated-ro-hop2',
-    hops: [
-      rewiredStateReceipt.hops[0]!,
-      { hopId: 'hop_2', surface: 'http', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/health' }, exchangeIds: ['st-ro-h2'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Unrelated health check', producedCapabilities: [], consumedCapabilities: [sessionCap] },
-      rewiredStateReceipt.hops[2]!,
-    ],
-  }, { entries: [stCtrl, stH1, roH2, stH3] }, { autoDagAugmenter: augmentCompositeReceiptWithAutoDag, signingKey: SIGNING_KEY, attackerPersonas: ['member_a'] })
-  assert.equal(orphanRes.confirmed, false, 'Unrelated read-only hop_2 must not receive a fabricated causal edge')
-  assert.equal(orphanRes.failedStage, 'dag_topology')
-})
-
-// ============================================================================
-// 4. R3-05 Independent Review Hardening Guards (Findings 1-4)
-// ============================================================================
 
 test('R3-05 review guards: pre-effInput listing guard, R4-C-5 URL stripping, strict deriveHostDualTenantRawInput control/transfer checks, and strict 401/single-tenant multiHopDualDag', () => {
   const dualLabel = 'admin (org_a), viewer (org_b)'

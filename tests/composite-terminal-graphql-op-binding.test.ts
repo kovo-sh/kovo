@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { matchesBoundTerminalControl } from '../src/server/composite-autodag.ts'
+import { matchesBoundTerminalControl } from '../src/server/composite-terminal.ts'
 import {
   signHostRecord,
   verifyCompositeReceipt,

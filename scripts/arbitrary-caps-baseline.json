@@ -83,7 +83,6 @@
     "src/server/boundary/transport/request-admission.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/boundary/transport/transport.ts": { "ARBITRARY-SLICE": 2 },
     "src/server/broker-session-isolation.ts": { "COUNT-CAP-CONST": 2 },
-    "src/server/causal-proof-compiler.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/composite-receipt.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/composite-terminal.ts": { "ARBITRARY-SLICE": 3 },
     "src/server/core/dedup/composite-chain-dedup.ts": { "COUNT-CAP-CONST": 1 },

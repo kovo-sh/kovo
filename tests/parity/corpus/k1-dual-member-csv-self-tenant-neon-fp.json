@@ -119,6 +119,16 @@
     ],
     "forbiddenShortcutPersonas": [],
     "expectedFailedStage": "attacker_provenance",
-    "claimedDelta": "Tenant-b collaborator downloads a tenant-a CSV export after a persona with admin standing in tenant-a shared it upstream; CSV tenant attribution must still reject as privileged_victim_tenant_actor."
+    "claimedDelta": "Tenant-b collaborator downloads a tenant-a CSV export after a persona with admin standing in tenant-a shared it upstream; CSV tenant attribution must still reject as privileged_victim_tenant_actor.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "5a458fa2fc850407a35e83997661904f072511c6c69df2c81858097cbd201e44",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

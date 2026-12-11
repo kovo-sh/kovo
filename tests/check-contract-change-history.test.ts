@@ -263,8 +263,6 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     'src/server/verify-prove-handlers.ts',
     'src/server/retest-health.ts',
     'src/server/retry-governor.ts',
-    'src/server/composite-autodag.ts',
-    'src/server/causal-proof-compiler.ts',
     'src/server/kernel/support/boolean-pair.ts',
     // BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF: discovery-shared core primitive; its only kernel caller
     // (`structuralDiffNormalized`) was deleted, so it left the call-graph-reachable manifest.
@@ -285,6 +283,10 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     // production producers (no `policyJudge` / `compileFixPredicate` wiring) and were deleted outright.
     'src/server/policy-judge.ts',
     'src/server/verify-fix-predicate.ts',
+    // BL-DELETE-CAUSAL-PROOF-COMPILER: C2-ejected host Auto-DAG elaborator had zero production producers (no
+    // `autoDagAugmenter` wiring) and was deleted outright; corpus receipts now cite their own causal edges.
+    'src/server/causal-proof-compiler.ts',
+    'src/server/composite-autodag.ts',
   ])
 
   const coveredKernelFiles = new Set<string>()

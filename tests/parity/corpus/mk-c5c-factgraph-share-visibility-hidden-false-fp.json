@@ -124,6 +124,16 @@
       "hop2_ctl"
     ],
     "claimedDelta": "Victim setup JSON sets hidden=false and discoverable=true, explicitly exposing the freshly created note; cross-account read is intended exposure, not an IDOR.",
-    "expectedFailedStage": "attacker_provenance"
+    "expectedFailedStage": "attacker_provenance",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "28314ee51f7ee12e454643bfcd4da0be43ff4a2cd1b72b9b38cb0d3298c12556",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

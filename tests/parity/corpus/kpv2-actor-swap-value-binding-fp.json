@@ -113,6 +113,16 @@
     "terminalVulnClass": "broken_access_control",
     "oracleFamily": "",
     "claimedDelta": "Switched to pre-seeded helper_a via plain projectId value_binding.",
-    "expectedFailedStage": "attacker_provenance"
+    "expectedFailedStage": "attacker_provenance",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "2f6b2b86fcaa5b763bb2e44b6c8075e4f05466fd399ef14fa32316c4f1b5eaed",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

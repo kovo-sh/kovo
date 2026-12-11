@@ -137,6 +137,16 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "Mismatched GraphQL adminAuditLog denied control must never bind getRecord probe."
+    "claimedDelta": "Mismatched GraphQL adminAuditLog denied control must never bind getRecord probe.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "73075ed8a7098ae11ea1ad49a6f7c3bd3017dd9095ef1cc697cb32770d335ec2",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

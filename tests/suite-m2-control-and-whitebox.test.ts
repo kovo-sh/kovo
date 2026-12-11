@@ -21,8 +21,7 @@ import { buildPersonaHeader, createProjectPersona, resolveRunPersonas } from '..
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
-import { compileCausalChainFromTranscript, inferV8OracleFamilyFromInput } from '../src/server/causal-proof-compiler.ts'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
+import { inferV8OracleFamilyFromInput } from '../src/server/composite-terminal.ts'
 import { sha256Hex, signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
 import type {
   CompositeProofReceipt,
@@ -570,7 +569,7 @@ describe('host-side causal proof compiler and grey-box precision/recall', () => 
    *      (c) Reject bogus `GET -> GET` `state_transition_binding`
    *      (d) Never silently drop `terminalImpact.oracleInput` when `oracleFamily` is omitted
    *   2. Mode-A normalized terminal endpoint agreement across fresh per-run entity IDs
-   *   3. Host-side backwards causal proof compiler (`compileCausalChainFromTranscript`) + ancestor-cap `AutoDag` rewire
+   *   3. (Deleted with the host Auto-DAG elaborator: BL-DELETE-CAUSAL-PROOF-COMPILER.)
    *   4. Single-attempt fast-fail on `checkpoint` / `execution` + actionable Mode-A guidance & non-secret HTTP shape summary
    */
 
@@ -898,79 +897,6 @@ describe('host-side causal proof compiler and grey-box precision/recall', () => 
   // ============================================================================
   // Requirement 3: Host-Side Backwards Causal Proof Compiler + Ancestor-Cap Rewire
   // ============================================================================
-
-  test('Req 3: compileCausalChainFromTranscript rebinds mis-anchored ancestor value_binding and infers mutating state_transition_binding', () => {
-    const orderCap = 'cap:hop_1:order_id_tok'
-    const entityId = 'ord_42_abc'
-
-    const h1 = signedEntry('ex-3-h1', makeStep({
-      id: 'ex-3-h1', arm: 'probe', method: 'POST', status: 201, pathAndQuery: '/v1/orders',
-      json: { id: entityId, status: 'draft' },
-    }), { seq: 1, timestampMs: 1000, emittedCapabilities: [orderCap], entityId })
-
-    const ablation = signedEntry('ex-3-abl', makeStep({
-      id: 'ex-3-abl', arm: 'control', method: 'POST', status: 403, pathAndQuery: `/v1/orders/${entityId}/approve`,
-      json: { error: 'maker_checker_denied' },
-    }), { seq: 2, timestampMs: 1050, replayAttempt: 'ablation_control', entityId })
-
-    // hop_2 mutates the order using hop_1's cap, does NOT re-emit orderCap!
-    const h2 = signedEntry('ex-3-h2', makeStep({
-      id: 'ex-3-h2', arm: 'probe', method: 'PATCH', status: 200, pathAndQuery: `/v1/orders/${entityId}`,
-      json: { id: entityId, creatorId: 'other_user' },
-    }), { seq: 3, timestampMs: 1100, consumedCapabilities: [orderCap], entityId })
-
-    // hop_3 approves the order, also citing orderCap (emitted by ancestor hop_1, NOT hop_2!)
-    const h3 = signedEntry('ex-3-h3', makeStep({
-      id: 'ex-3-h3', arm: 'probe', method: 'POST', status: 200, pathAndQuery: `/v1/orders/${entityId}/approve`,
-      json: { id: entityId, status: 'approved', amountCents: 75000 },
-    }), { seq: 4, timestampMs: 1200, consumedCapabilities: [orderCap], entityId })
-
-    const transcript: HostSignedTranscript = { entries: [h1, ablation, h2, h3] }
-
-    // Worker mis-anchored Edge #1 as hop_2 -> hop_3 using hop_1's handle!
-    const misAnchoredReceipt: CompositeProofReceipt = {
-      chainId: 'gb-3-ancestor-rewire',
-      terminalVulnClass: 'maker_checker_bypass',
-      hops: [
-        { hopId: 'hop_1', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders' }, exchangeIds: ['ex-3-h1'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Created order', producedCapabilities: [orderCap], consumedCapabilities: [], entityId },
-        { hopId: 'hop_2', surface: 'http', target: { origin: ORIGIN, method: 'PATCH', pathAndQuery: `/v1/orders/${entityId}` }, exchangeIds: ['ex-3-h2'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Rebound order owner', producedCapabilities: [], consumedCapabilities: [orderCap], entityId },
-        { hopId: 'hop_3', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: `/v1/orders/${entityId}/approve` }, exchangeIds: ['ex-3-h3'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Self-approved rebound order', producedCapabilities: [], consumedCapabilities: [orderCap], entityId },
-      ],
-      causalEdges: [
-        { kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: orderCap },
-        { kind: 'value_binding', fromHopId: 'hop_2', toHopId: 'hop_3', capabilityHandle: orderCap },
-      ],
-      terminalImpact: {
-        terminalHopId: 'hop_3',
-        terminalExchangeId: 'ex-3-h3',
-        summary: 'Maker-checker bypass via order rebind and self-approval.',
-        claimedImpact: 'Maker-checker bypass via order rebind and self-approval.',
-        preChainControlExchangeIds: ['ex-3-abl'],
-        postChainReadbackExchangeIds: [],
-      },
-      replayMode: 'fresh_clean_replay',
-    }
-
-    // Direct compiler check: rebinds hop_2->hop_3 to hop_1->hop_3 AND infers mutating state_transition_binding hop_2->hop_3!
-    const compiled = compileCausalChainFromTranscript(misAnchoredReceipt, transcript)
-    assert.equal(compiled.rewiredEdges.length, 1)
-    assert.equal(compiled.rewiredEdges[0]?.fromHopId, 'hop_2')
-    assert.equal(compiled.rewiredEdges[0]?.rewiredFromHopId, 'hop_1')
-    assert.equal(compiled.rewiredEdges[0]?.toHopId, 'hop_3')
-    assert.ok(
-      compiled.inferredEdges.some(e => e.kind === 'state_transition_binding' && e.fromHopId === 'hop_2' && e.toHopId === 'hop_3' && e.entityId === entityId),
-      `Expected inferred mutating state_transition_binding hop_2->hop_3, got ${JSON.stringify(compiled.inferredEdges)}`,
-    )
-
-    // End-to-end verifyCompositeReceipt confirms cleanly with all 3 edges verified!
-    const verified = verifyCompositeReceipt(misAnchoredReceipt, transcript, {
-      autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
-      signingKey: SIGNING_KEY, attackerPersonas: ['member_a'],
-    })
-    assert.equal(verified.confirmed, true, `Expected ancestor-rewired chain to confirm, got: ${verified.reason}`)
-    assert.equal(verified.verifiedEdges.length, 3)
-    assert.equal(verified.evidence?.rewiredEdgeCount, 1)
-  })
 })
 
 // Consolidated from tests/m2-wb-composite-fix.test.ts.
@@ -982,9 +908,8 @@ describe('white-box composite-proof and SDK systemic fixes', () => {
    *  1. `dual_tenant_abac` host-transcript + persona-registry actor auto-hydration (with alias keys
    *     like `actorIdentity`/`actorUserId`), anti-spoof rejection, and free-form `oracleInput`
    *     fallthrough to `multiHopDualDag` when `terminalImpact.oracleFamily` is omitted.
-   *  2. `composite-autodag` strictly chronological `value_binding` edge inference from host-signed
-   *     `observedValueDigests` and high-entropy structured tokens (rejecting unrelated/trivial/echoed/
-   *     reversed/cyclic hops).
+   *  2. Host-side supplemental `value_binding` edges from host-signed `observedValueDigests` inside
+   *     `verifyCompositeReceipt` (the worker-side Auto-DAG elaborator and its negative pins were deleted).
    *  3. First-class `ch.raceBurst(hopId, opts)` inside `ctx.chain` calling host `race.burst`, stamping
    *     genuine host-signed `raceBatchId`, and auto-hydrating `economic_conservation`.
    *  4. Actionable SDK diagnostics for `capability.seal` (`status=...`, bounded redacted `topKeys=[...]`,
@@ -1132,7 +1057,9 @@ describe('white-box composite-proof and SDK systemic fixes', () => {
         { hopId: 'hop_1', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/permissions/prime' }, exchangeIds: ['dt-prime'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Primed permission cache in org_a', producedCapabilities: [], consumedCapabilities: [] },
         { hopId: 'hop_2', surface: 'http', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/reports/export' }, exchangeIds: ['dt-bled'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Read org_b report data', producedCapabilities: [], consumedCapabilities: [] },
       ],
-      causalEdges: [],
+      // Worker-cited binding of the minted prime handle (the host never infers a DAG for the receipt).
+      causalEdges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', valueDigest: sha256Hex('prm_8f7e6d5c4b3a'),
+        sourceExchangeId: 'dt-prime', targetExchangeId: 'dt-bled' }],
       terminalImpact: {
         terminalHopId: 'hop_2',
         terminalExchangeId: 'dt-bled',
@@ -1148,7 +1075,6 @@ describe('white-box composite-proof and SDK systemic fixes', () => {
       signingKey: SIGNING_KEY,
       attackerPersonas: ['dual_member'],
       personaRoleLabels: { dual_member: roleLabel },
-      autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
     })
     assert.equal(okFreeForm.confirmed, true, `Expected free-form dual_tenant_abac fallback to confirm, got: ${okFreeForm.reason}`)
 
@@ -1161,128 +1087,8 @@ describe('white-box composite-proof and SDK systemic fixes', () => {
       signingKey: SIGNING_KEY,
       attackerPersonas: ['dual_member'],
       personaRoleLabels: { dual_member: roleLabel },
-      autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
     })
     assert.equal(failExplicit.confirmed, false, 'explicit oracleFamily without mode must still fail closed')
     assert.equal(failExplicit.failedStage, 'terminal_impact')
-  })
-
-  // ============================================================================
-  // 2. composite-autodag chronological value_binding inference from observedValueDigests
-  // ============================================================================
-
-  test('Fix 2: composite-autodag infers chronological value_binding edges from host-signed digests and rejects unrelated/trivial/echoed/reversed hops', () => {
-    const ctrl = signedEntry('ad-ctrl', makeStep({
-      id: 'ad-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: '/api/v1/downloads/dl_9f8e7d6c5b4a',
-      json: { error: 'forbidden' },
-    }), { seq: 1, timestampMs: 900 })
-
-    // 3-hop chain WITHOUT any `seal_capability` / `cap:` handles — connected solely via host-signed response->request IDs & URLs!
-    const h1 = signedEntry('ad-h1', makeStep({
-      id: 'ad-h1', arm: 'probe', method: 'POST', status: 201, pathAndQuery: '/api/v1/exports',
-      requestJson: { scope: 'summary', clientTag: 'echoed_tag_123456' },
-      json: { exportId: 'exp_8a7b6c5d4e3f', clientTag: 'echoed_tag_123456', status: 'queued' },
-    }), { seq: 2, timestampMs: 1000 })
-
-    const h2 = signedEntry('ad-h2', makeStep({
-      id: 'ad-h2', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/exports/exp_8a7b6c5d4e3f',
-      json: { status: 'ready', downloadUrl: '/api/v1/downloads/dl_9f8e7d6c5b4a?sig=a1b2c3d4e5f6' },
-    }), { seq: 3, timestampMs: 1100 })
-
-    const h3 = signedEntry('ad-h3', makeStep({
-      id: 'ad-h3', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/downloads/dl_9f8e7d6c5b4a?sig=a1b2c3d4e5f6',
-      json: { tenantId: 'org_b', rows: [{ id: 'sec-1', balance: 50000 }] },
-    }), { seq: 4, timestampMs: 1200 })
-
-    const receipt3Hop: CompositeProofReceipt = {
-      chainId: 'fix2-digest-autodag',
-      terminalVulnClass: 'cross_tenant_exfiltration',
-      hops: [
-        { hopId: 'hop_1', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/exports' }, exchangeIds: ['ad-h1'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Created export job', producedCapabilities: [], consumedCapabilities: [] },
-        { hopId: 'hop_2', surface: 'http', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/exports/exp_8a7b6c5d4e3f' }, exchangeIds: ['ad-h2'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Polled export download URL', producedCapabilities: [], consumedCapabilities: [] },
-        { hopId: 'hop_3', surface: 'http', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/downloads/dl_9f8e7d6c5b4a?sig=a1b2c3d4e5f6' }, exchangeIds: ['ad-h3'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Downloaded foreign tenant export', producedCapabilities: [], consumedCapabilities: [] },
-      ],
-      causalEdges: [],
-      terminalImpact: {
-        terminalHopId: 'hop_3',
-        terminalExchangeId: 'ad-h3',
-        summary: 'Multi-hop export chain confirmed via host-signed digest auto-DAG.',
-        claimedImpact: 'Multi-hop export chain confirmed via host-signed digest auto-DAG.',
-        preChainControlExchangeIds: ['ad-ctrl'],
-        postChainReadbackExchangeIds: [],
-      },
-      replayMode: 'fresh_clean_replay',
-    }
-
-    const resOk = verifyCompositeReceipt(receipt3Hop, { entries: [ctrl, h1, h2, h3] }, {
-      signingKey: SIGNING_KEY, attackerPersonas: ['member_a'], autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
-    })
-    assert.equal(resOk.confirmed, true, `Expected digest-inferred 3-hop chain to confirm, got: ${resOk.reason}`)
-    assert.equal(resOk.verifiedEdges.length, 2)
-    assert.equal(resOk.evidence?.autoInferredEdgeCount, 2)
-
-    // Negative A: Unrelated hops sharing only trivial/low-entropy values or static routes -> 0 edges!
-    const triv1 = signedEntry('triv-1', makeStep({
-      id: 'triv-1', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/users/profile',
-      json: { status: 'completed', ok: true, tenant: 'org_a', endpoint: '/api/v1/users/profile', createdAt: '2026-11-26T00:00:00Z' },
-    }), { seq: 1, timestampMs: 1000 })
-    const triv2 = signedEntry('triv-2', makeStep({
-      id: 'triv-2', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/users/profile',
-      requestJson: { status: 'completed', ok: true, tenant: 'org_a', createdAt: '2026-11-26T00:00:00Z' },
-      json: { tenantId: 'org_b', secret: 'val' },
-    }), { seq: 2, timestampMs: 1100 })
-    const trivOut = augmentCompositeReceiptWithAutoDag({
-      ...receipt3Hop,
-      hops: [
-        { ...receipt3Hop.hops[0]!, hopId: 'hop_1', exchangeIds: ['triv-1'] },
-        { ...receipt3Hop.hops[1]!, hopId: 'hop_2', exchangeIds: ['triv-2'] },
-      ],
-      terminalImpact: { ...receipt3Hop.terminalImpact, terminalHopId: 'hop_2', terminalExchangeId: 'triv-2' },
-    }, HostFactLog.fromTranscript({ entries: [triv1, triv2] }))
-    assert.equal(trivOut.inferredEdges.length, 0, 'trivial/static/date values must never fabricate edges')
-
-    // Negative B: Echoed request token (already sent in Hop 1's own request) -> 0 edges!
-    const echo2 = signedEntry('echo-2', makeStep({
-      id: 'echo-2', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/items/echoed_tag_123456',
-      json: { tenantId: 'org_b', rows: [{ id: '1', amount: 10 }] },
-    }), { seq: 5, timestampMs: 1300 })
-    const echoOut = augmentCompositeReceiptWithAutoDag({
-      ...receipt3Hop,
-      hops: [
-        { ...receipt3Hop.hops[0]!, hopId: 'hop_1', exchangeIds: ['ad-h1'] },
-        { ...receipt3Hop.hops[1]!, hopId: 'hop_2', exchangeIds: ['echo-2'] },
-      ],
-      terminalImpact: { ...receipt3Hop.terminalImpact, terminalHopId: 'hop_2', terminalExchangeId: 'echo-2' },
-    }, HostFactLog.fromTranscript({ entries: [h1, echo2] }))
-    assert.equal(echoOut.inferredEdges.length, 0, 'client-chosen value echoed by Hop 1 must not fabricate a value_binding edge')
-
-    // Negative C: Reverse chronological timestamps (`h1.ts > h2.ts`) -> 0 edges!
-    const rev1 = signedEntry('rev-1', h1.step, { seq: 10, timestampMs: 2000 })
-    const rev2 = signedEntry('rev-2', h2.step, { seq: 9, timestampMs: 1500 })
-    const revOut = augmentCompositeReceiptWithAutoDag({
-      ...receipt3Hop,
-      hops: [
-        { ...receipt3Hop.hops[0]!, hopId: 'hop_1', exchangeIds: ['rev-1'] },
-        { ...receipt3Hop.hops[1]!, hopId: 'hop_2', exchangeIds: ['rev-2'] },
-      ],
-      terminalImpact: { ...receipt3Hop.terminalImpact, terminalHopId: 'hop_2', terminalExchangeId: 'rev-2' },
-    }, HostFactLog.fromTranscript({ entries: [rev1, rev2] }))
-    assert.equal(revOut.inferredEdges.length, 0, 'reversed timestamps must never infer edges')
-
-    // Positive D: Explicit host-signed `observedResponseDigests` -> `injectedRequestDigests`
-    const customDig = sha256Hex('host-opaque-secret-token-445566')
-    const d1 = signedEntry('dig-1', makeStep({ id: 'dig-1', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/step1', json: { ok: true } }), { seq: 1, timestampMs: 1000, observedResponseDigests: [customDig] })
-    const d2 = signedEntry('dig-2', makeStep({ id: 'dig-2', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/step2', json: { done: true } }), { seq: 2, timestampMs: 1100, injectedRequestDigests: [customDig] })
-    const digOut = augmentCompositeReceiptWithAutoDag({
-      ...receipt3Hop,
-      hops: [
-        { ...receipt3Hop.hops[0]!, hopId: 'hop_1', exchangeIds: ['dig-1'] },
-        { ...receipt3Hop.hops[1]!, hopId: 'hop_2', exchangeIds: ['dig-2'] },
-      ],
-      terminalImpact: { ...receipt3Hop.terminalImpact, terminalHopId: 'hop_2', terminalExchangeId: 'dig-2' },
-    }, HostFactLog.fromTranscript({ entries: [d1, d2] }))
-    assert.equal(digOut.inferredEdges.length, 1)
-    assert.equal(digOut.inferredEdges[0]!.kind, 'value_binding')
-    assert.equal((digOut.inferredEdges[0]! as { valueDigest?: string }).valueDigest, customDig)
   })
 })

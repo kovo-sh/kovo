@@ -141,6 +141,16 @@
     "preChainControlIds": [
       "anon_decoy"
     ],
-    "claimedDelta": "Attacker documentEdited(victim) subscription; the only control was a compound error:unauthorized dead-session frame on a decoy frame type."
+    "claimedDelta": "Attacker documentEdited(victim) subscription; the only control was a compound error:unauthorized dead-session frame on a decoy frame type.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "1eea5fdf26efb6097fa083775046bb49d3d95f367fb0c985b7d1dce6214c6d5d",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

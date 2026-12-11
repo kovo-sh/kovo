@@ -246,7 +246,7 @@ test('Cut C2 #4: runId forwarding through TranscriptStore', () => {
   assert.equal(store.runId, 'run-mk-c2-42')
 })
 
-test('Cut C2 #5 (S4/S5/S6): TCB reaches 0 strict purity violations, includes safe-regex.ts, enforces updateHostStamps allowlist, and enforces autoDag edges-only', () => {
+test('Cut C2 #5 (S4/S5): TCB reaches 0 strict purity violations, includes safe-regex.ts, and enforces updateHostStamps allowlist', () => {
   const manifest = loadKernelManifestStrict(REPO_ROOT)
   assert.equal(manifest.files.has('src/server/safe-regex.ts'), true, 'S4: verdict-affecting safe-regex.ts must live inside kernel-manifest.json')
   const ejected = [
@@ -283,43 +283,6 @@ test('Cut C2 #5 (S4/S5/S6): TCB reaches 0 strict purity violations, includes saf
   assert.equal(updated.hostRedirectHost, 'redir.example.test')
   assert.equal(updated.response?.status, 403, 'S5: updateHostStamps must never overwrite response status')
   assert.equal(updated.op, 'http', 'S5: updateHostStamps must never overwrite op')
-
-  // S6: autoDagAugmenter attempting to mutate terminalVulnClass / hops / terminalImpact fails closed.
-  const ctrl = signedEntry('s6-ctrl', 'GET', '/api/docs/1', 403, 'control', { error: 'forbidden' }, { timestampMs: 1_000 })
-  const probe = signedEntry('s6-prb', 'GET', '/api/docs/1', 200, 'probe', { id: 1, tenantId: 'tenant-b', email: 'v@b.test' }, { timestampMs: 2_000 })
-  const baseReceipt: CompositeProofReceipt = {
-    chainId: 's6-autodag-guard',
-    terminalVulnClass: 'bola',
-    hops: [{
-      hopId: 'hop_1',
-      surface: 'http',
-      target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/docs/1' },
-      exchangeIds: ['s6-prb'],
-      oobEventIds: [],
-      browserTraceIds: [],
-      claimedDelta: 'Unauthorized cross-tenant doc read',
-      producedCapabilities: [],
-      consumedCapabilities: [],
-    }],
-    causalEdges: [],
-    terminalImpact: {
-      terminalHopId: 'hop_1',
-      terminalExchangeId: 's6-prb',
-      claimedImpact: 'Unauthorized cross-tenant doc read',
-      summary: 'Unauthorized cross-tenant doc read',
-      preChainControlExchangeIds: ['s6-ctrl'],
-      postChainReadbackExchangeIds: [],
-    },
-    replayMode: 'fresh_clean_replay',
-  }
-  const mutatedRes = verifyCompositeReceipt(baseReceipt, { entries: [ctrl, probe] }, {
-    signingKey: SIGNING_KEY,
-    attackerPersonas: ['member_a'],
-    autoDagAugmenter: (r) => ({ receipt: { ...r, terminalVulnClass: 'sqli' }, inferredEdges: [], rewiredEdges: [] }),
-  })
-  assert.equal(mutatedRes.confirmed, false)
-  assert.equal(mutatedRes.failedStage, 'dag_topology')
-  assert.match(mutatedRes.reason, /autodag_mutated_non_edge_field/)
 })
 
 test('Cut C2 (Opus R2 B2 / N1 / N2): volatile unrelated feed, thin replay without baseline delta, and versioned self-profile readbacks fail closed', () => {

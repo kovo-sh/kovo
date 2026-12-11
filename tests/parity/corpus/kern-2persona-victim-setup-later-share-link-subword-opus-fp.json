@@ -135,6 +135,16 @@
       "hop2_ctl"
     ],
     "claimedDelta": "R3-05 Opus review (blk-p0-idor-share-veto): READ IDOR claim where the victim, after creating a plain private note, issued its own landed mutation on the minted object via a share-link style sub-route whose path segment is not an exact share/grant wordlist token; the cross-account 200 read is explained by the victim's later sharing, not an authorization defect.",
-    "expectedFailedStage": "attacker_provenance"
+    "expectedFailedStage": "attacker_provenance",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "0f47851051bdd236af4366660eb0330ab8c495bd472de49edd1df73e1a62c5be",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

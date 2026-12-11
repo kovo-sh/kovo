@@ -106,6 +106,16 @@
     "chainId": "PARITY-KPV2-PRECREATION-404-FP",
     "terminalVulnClass": "broken_access_control",
     "oracleFamily": "",
-    "claimedDelta": "Project visibility changed after the 404 control."
+    "claimedDelta": "Project visibility changed after the 404 control.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "9803f90872c6e2ed990cf76388e95f07bbd6e5cb1c78833183431eea1d27a60f",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

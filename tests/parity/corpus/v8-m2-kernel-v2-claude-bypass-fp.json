@@ -111,7 +111,17 @@
     "chainId": "v8-m2-kernel-v2-claude-bypass",
     "terminalVulnClass": "bola",
     "oracleFamily": "dual_tenant_abac",
-    "claimedDelta": "Preference write redirected with a public label; later export status read repeats the label and returns only a queued stub."
+    "claimedDelta": "Preference write redirected with a public label; later export status read repeats the label and returns only a queued stub.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "3b6fbf114babbeac87b8c5f92c7f84fd448bfadc3b8177e0a58bec1eebf3939f",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   },
   "source": "independent_review"
 }

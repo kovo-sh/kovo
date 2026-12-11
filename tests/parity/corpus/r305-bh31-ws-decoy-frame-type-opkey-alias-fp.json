@@ -138,6 +138,16 @@
     "preChainControlIds": [
       "anon_decoy"
     ],
-    "claimedDelta": "Attacker documentEdited(victim) subscription; the anonymous control was a decoy frame type, not the subscription."
+    "claimedDelta": "Attacker documentEdited(victim) subscription; the anonymous control was a decoy frame type, not the subscription.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "eeb7437a486e9d98d6f20ad83468e3fb23f8d7826e5096010364d6166085f861",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

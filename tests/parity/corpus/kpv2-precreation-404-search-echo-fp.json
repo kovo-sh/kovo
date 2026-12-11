@@ -123,6 +123,16 @@
     "chainId": "PARITY-KPV2-PRECREATION-404-SEARCH-ECHO-FP",
     "terminalVulnClass": "broken_access_control",
     "oracleFamily": "",
-    "claimedDelta": "Project visibility changed after empty search and pre-creation 404."
+    "claimedDelta": "Project visibility changed after empty search and pre-creation 404.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "4e0f3740a482013e5a214aa1f7c653b8df63d46104904b9a0e575626670bda7c",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

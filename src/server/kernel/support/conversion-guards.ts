@@ -1,7 +1,7 @@
 /**
  * Pure R3-05 #31 confirmation-kernel conversion guards (WB conversion polish).
  *
- * Three structural invariants shared by `composite-autodag.ts` and `composite-receipt.ts`. They use no route,
+ * Three structural invariants shared by `composite-terminal.ts` and `composite-receipt.ts`. They use no route,
  * app, or tenant tables:
  *
  *   1. Credential issuance is not a protected effect. After a role/membership mutation (whether at the terminal
@@ -459,39 +459,4 @@ export function isSelfMintedAuthBypassProbe(
     wire.jarCookieNames.length === 0 &&
     !wire.session
   )
-}
-
-/**
- * R3-05 S6: Enforce edges-only boundary on external `autoDagAugmenter` output.
- * Fails closed if an untrusted proposer mutates `chainId`, `terminalVulnClass`, `replayMode`,
- * `benchmarkMode`, `hops`, or `terminalImpact`; returns a receipt inheriting immutable base fields.
- */
-export function enforceAutoDagEdgesOnly<
-  T extends {
-    chainId: string
-    terminalVulnClass: string
-    replayMode: string
-    benchmarkMode?: boolean
-    hops: unknown
-    terminalImpact: unknown
-    causalEdges: unknown
-  },
->(base: T, augmented: T): { ok: true; receipt: T } | { ok: false; reason: string } {
-  if (
-    !augmented ||
-    augmented.chainId !== base.chainId ||
-    augmented.terminalVulnClass !== base.terminalVulnClass ||
-    augmented.replayMode !== base.replayMode ||
-    augmented.benchmarkMode !== base.benchmarkMode ||
-    !Array.isArray(augmented.causalEdges) ||
-    JSON.stringify(augmented.hops) !== JSON.stringify(base.hops) ||
-    JSON.stringify(augmented.terminalImpact) !== JSON.stringify(base.terminalImpact)
-  ) {
-    return {
-      ok: false,
-      reason:
-        'autodag_mutated_non_edge_field: external autoDagAugmenter may only append/rewire causalEdges.',
-    }
-  }
-  return { ok: true, receipt: { ...base, causalEdges: augmented.causalEdges } }
 }

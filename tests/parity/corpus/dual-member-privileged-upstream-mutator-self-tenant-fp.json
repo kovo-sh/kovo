@@ -122,6 +122,16 @@
     ],
     "forbiddenShortcutPersonas": [],
     "expectedFailedStage": "attacker_provenance",
-    "claimedDelta": "Tenant-b collaborator reads a tenant-a document after a persona with admin standing in tenant-a shared it upstream; the owning tenant's privileged actor authorized the enabling mutation, so this must reject as privileged_victim_tenant_actor."
+    "claimedDelta": "Tenant-b collaborator reads a tenant-a document after a persona with admin standing in tenant-a shared it upstream; the owning tenant's privileged actor authorized the enabling mutation, so this must reject as privileged_victim_tenant_actor.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "028e3713395c83798b221c2739e14f66f32dd898e99ad168f7ac6b64eb0205ab",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }

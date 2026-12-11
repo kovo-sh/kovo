@@ -8,13 +8,12 @@
  *  2. `parseCapabilityArg` canonical handle object aliases with strict validation & custody.
  *  3. `parser_cache_differential` mode normalization (`differentialKind` + cache-bleed aliases)
  *     and full `PARSER_CACHE_INF_KEYS` inference with fail-closed conflict/garbage handling.
- *  4. `hasVerifiedTermEdge` pre-supplemental `autodag` `state_transition_binding` /
+ *  4. `hasVerifiedTermEdge` worker-cited `state_transition_binding` /
  *     `async_pivot_binding` acceptance (keeping supplemental edges strictly excluded without
  *     capability custody) + actionable `missing_denied_control_on_terminal_route` diagnostics.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import {
   sha256Hex,
   signHostRecord,
@@ -25,7 +24,6 @@ import {
   type HostSignedTranscript,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
   hydrateV8OracleInput,
@@ -284,14 +282,14 @@ test('Fix 3: parser_cache_differential normalizes differentialKind & cache-bleed
 })
 
 // ============================================================================
-// 4. hasVerifiedTermEdge autodag edges + actionable control diagnostics
+// 4. hasVerifiedTermEdge worker-cited edges + actionable control diagnostics
 // ============================================================================
 
-test('Fix 4a/4b: pre-supplemental autodag state_transition_binding and async_pivot_binding satisfy hasVerifiedTermEdge while supplemental edges remain strictly excluded', () => {
+test('Fix 4a/4b: worker-cited state_transition_binding and async_pivot_binding satisfy hasVerifiedTermEdge while supplemental edges remain strictly excluded', () => {
   const dualActor = { handle: 'dual_user', role: 'member' as const, tenant: 'org_a', auth: 'bearer' as const, sameSite: null }
   const dualRoleLabel = 'admin (org_a); member (org_b)'
 
-  // 4a. AutoDAG pre-supplemental state_transition_binding (shared entityId + clean ablation on mutating terminal hop)
+  // 4a. Worker-cited pre-supplemental state_transition_binding (shared entityId + clean ablation on mutating terminal hop)
   const stCtrl = signedEntry('st-ctrl', makeStep({
     id: 'st-ctrl', arm: 'control', method: 'POST', status: 403, pathAndQuery: '/api/v1/reports/rep_7788aabb/approve',
     actor: dualActor, json: { error: 'forbidden' },
@@ -316,7 +314,9 @@ test('Fix 4a/4b: pre-supplemental autodag state_transition_binding and async_piv
       { hopId: 'hop_1', surface: 'http', target: { origin: ORIGIN, method: 'PATCH', pathAndQuery: '/api/v1/reports/rep_7788aabb/share' }, exchangeIds: ['st-mut'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Modified report ACL state', producedCapabilities: [], consumedCapabilities: [], entityId: 'rep_7788aabb' },
       { hopId: 'hop_2', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/reports/rep_7788aabb/approve' }, exchangeIds: ['st-approve'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Approved foreign tenant report after state mutation', producedCapabilities: [], consumedCapabilities: [], entityId: 'rep_7788aabb' },
     ],
-    causalEdges: [],
+    causalEdges: [
+      { kind: 'state_transition_binding', fromHopId: 'hop_1', toHopId: 'hop_2', entityId: 'rep_7788aabb', ablationExchangeIds: ['st-ctrl'] },
+    ],
     terminalImpact: {
       terminalHopId: 'hop_2', terminalExchangeId: 'st-approve',
       summary: 'Cross-tenant state mutation unlocked unauthorized foreign report approval.',
@@ -327,20 +327,16 @@ test('Fix 4a/4b: pre-supplemental autodag state_transition_binding and async_piv
     replayMode: 'fresh_clean_replay',
   }
 
-  // Confirm augmentCompositeReceiptWithAutoDag produces the pre-supplemental state_transition_binding
   const stTranscript: HostSignedTranscript = { entries: [stCtrl, stMut, stApprove, stRb] }
-  const autoSt = augmentCompositeReceiptWithAutoDag(stReceipt, HostFactLog.fromTranscript(stTranscript))
-  assert.ok(autoSt.inferredEdges.some(e => e.kind === 'state_transition_binding'), 'autodag should infer state_transition_binding')
 
   const stRes = verifyCompositeReceipt(stReceipt, stTranscript, {
-    autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
     signingKey: SIGNING_KEY,
     attackerPersonas: ['dual_user'],
     personaRoleLabels: { dual_user: dualRoleLabel },
   })
-  assert.equal(stRes.confirmed, true, `autodag state_transition_binding must satisfy hasVerifiedTermEdge, got: ${stRes.reason}`)
+  assert.equal(stRes.confirmed, true, `worker-cited state_transition_binding must satisfy hasVerifiedTermEdge, got: ${stRes.reason}`)
 
-  // 4b. AutoDAG pre-supplemental async_pivot_binding (poll_convergence)
+  // 4b. Worker-cited pre-supplemental async_pivot_binding (poll_convergence)
   const corrId = 'corr_r4_async_9988aabb'
   const apCtrl = signedEntry('ap-ctrl', makeStep({
     id: 'ap-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: `/api/v1/exports/${corrId}`,
@@ -368,7 +364,10 @@ test('Fix 4a/4b: pre-supplemental autodag state_transition_binding and async_piv
       { hopId: 'hop_1', surface: 'async_job', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/exports/start' }, exchangeIds: ['ap-trig'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Triggered async export job', producedCapabilities: [], consumedCapabilities: [] },
       { hopId: 'hop_2', surface: 'http', target: { origin: ORIGIN, method: 'GET', pathAndQuery: `/api/v1/exports/${corrId}` }, exchangeIds: ['ap-read'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Read converged foreign tenant export', producedCapabilities: [], consumedCapabilities: [] },
     ],
-    causalEdges: [],
+    causalEdges: [{
+      kind: 'async_pivot_binding', fromHopId: 'hop_1', toHopId: 'hop_2', correlationId: corrId, channel: 'poll_convergence',
+      pollRecordId: 'poll-r4-1',
+    }],
     terminalImpact: {
       terminalHopId: 'hop_2', terminalExchangeId: 'ap-read',
       summary: 'Converged async export exposed foreign tenant ledger records.',
@@ -379,19 +378,16 @@ test('Fix 4a/4b: pre-supplemental autodag state_transition_binding and async_piv
     replayMode: 'fresh_clean_replay',
   }
   const apTranscript: HostSignedTranscript = { entries: [apCtrl, apTrig, apRead], asyncPollRecords: [pollSigned] }
-  const autoAp = augmentCompositeReceiptWithAutoDag(apReceipt, HostFactLog.fromTranscript(apTranscript))
-  assert.ok(autoAp.inferredEdges.some(e => e.kind === 'async_pivot_binding'), 'autodag should infer async_pivot_binding')
 
   const apRes = verifyCompositeReceipt(apReceipt, apTranscript, {
-    autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
     signingKey: SIGNING_KEY,
     attackerPersonas: ['dual_user'],
     personaRoleLabels: { dual_user: dualRoleLabel },
   })
-  assert.equal(apRes.confirmed, true, `autodag async_pivot_binding must satisfy hasVerifiedTermEdge, got: ${apRes.reason}`)
+  assert.equal(apRes.confirmed, true, `worker-cited async_pivot_binding must satisfy hasVerifiedTermEdge, got: ${apRes.reason}`)
 
   // 4c. Negative R3-05 security invariant: supplemental async_pivot_binding (oob_relay inferred ONLY by
-  //     inferSupplementalHostCausalEdges at edgeIndex >= suppStart, NOT by autodag) MUST STILL NOT satisfy hasVerifiedTermEdge!
+  //     inferSupplementalHostCausalEdges at edgeIndex >= suppStart, NOT cited by the worker) MUST STILL NOT satisfy hasVerifiedTermEdge!
   const oobTok = 'oob_sup_tok_778899aabbcc'
   const supCtrl = signedEntry('sup-ctrl', makeStep({
     id: 'sup-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: '/api/v1/docs/export',
@@ -427,60 +423,13 @@ test('Fix 4a/4b: pre-supplemental autodag state_transition_binding and async_piv
     replayMode: 'fresh_clean_replay',
   }
   const supTranscript: HostSignedTranscript = { entries: [supCtrl, supH1, supH2], oobEvents: [supOobSigned] }
-  const autoSup = augmentCompositeReceiptWithAutoDag(supReceipt, HostFactLog.fromTranscript(supTranscript))
-  assert.equal(autoSup.inferredEdges.length, 0, 'autodag must NOT infer supplemental oob_relay edge')
   const supRes = verifyCompositeReceipt(supReceipt, supTranscript, {
-    autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
     signingKey: SIGNING_KEY,
     attackerPersonas: ['dual_user'],
     personaRoleLabels: { dual_user: dualRoleLabel },
   })
   assert.equal(supRes.confirmed, false, 'supplemental oob_relay async_pivot_binding (>= suppStart) must NOT satisfy hasVerifiedTermEdge')
   assert.match(supRes.reason, /missing_v8_oracle_input/i)
-
-  // 4d. Negative R3-05 Must-Fix 2 security invariant: unrelated pad write hop + same-persona denied control
-  //     synthesizes a host `logical_key_ablation` state_transition_binding (< suppStart), which MUST NOT satisfy hasVerifiedTermEdge!
-  const padCtrl = signedEntry('pad-ctrl', makeStep({
-    id: 'pad-ctrl', arm: 'control', method: 'GET', status: 403, pathAndQuery: '/api/v1/changelog/entries/cl_5521',
-    actor: dualActor, json: { error: 'forbidden' },
-  }), { seq: 1, timestampMs: 1000, actorRoleLabel: dualRoleLabel })
-  const padWrite = signedEntry('pad-write', makeStep({
-    id: 'pad-write', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/preferences/notifications',
-    actor: dualActor, requestJson: { digest: 'weekly' }, json: { saved: true },
-  }), { seq: 2, timestampMs: 1100, actorRoleLabel: dualRoleLabel })
-  const padRead = signedEntry('pad-read', makeStep({
-    id: 'pad-read', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/api/v1/changelog/entries/cl_5521',
-    actor: dualActor, json: { entryId: 'cl_5521', tenantId: 'org_b', balance: 500, notes: 'unrelated' },
-  }), { seq: 3, timestampMs: 1200, actorRoleLabel: dualRoleLabel })
-  const padReceipt: CompositeProofReceipt = {
-    chainId: 'r4-logical-ablation-bypass-guard',
-    terminalVulnClass: 'dual_tenant_abac',
-    hops: [
-      { hopId: 'hop_1', surface: 'http', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/preferences/notifications' }, exchangeIds: ['pad-write'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Unrelated preference write', producedCapabilities: [], consumedCapabilities: [] },
-      { hopId: 'hop_2', surface: 'http', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/v1/changelog/entries/cl_5521' }, exchangeIds: ['pad-read'], oobEventIds: [], browserTraceIds: [], claimedDelta: 'Read unrelated changelog entry', producedCapabilities: [], consumedCapabilities: [] },
-    ],
-    causalEdges: [],
-    terminalImpact: {
-      terminalHopId: 'hop_2', terminalExchangeId: 'pad-read',
-      summary: 'Unrelated pad hop with logical_key_ablation must not confirm multiHopDualDag.',
-      claimedImpact: 'Unrelated pad hop with logical_key_ablation must not confirm multiHopDualDag.',
-      preChainControlExchangeIds: ['pad-ctrl'], postChainReadbackExchangeIds: [],
-      oracleInput: { note: 'free_form_dag_check' },
-    },
-    replayMode: 'fresh_clean_replay',
-  }
-  const padTranscript: HostSignedTranscript = { entries: [padCtrl, padWrite, padRead] }
-  const autoPad = augmentCompositeReceiptWithAutoDag(padReceipt, HostFactLog.fromTranscript(padTranscript))
-  assert.ok(autoPad.inferredEdges.some(e => e.kind === 'state_transition_binding'), 'autodag synthesizes logical fallback state_transition_binding')
-  const padRes = verifyCompositeReceipt(padReceipt, padTranscript, {
-    autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
-    signingKey: SIGNING_KEY,
-    attackerPersonas: ['dual_user'],
-    personaRoleLabels: { dual_user: dualRoleLabel },
-  })
-  assert.equal(padRes.confirmed, false, 'logical_key_ablation state_transition_binding must NOT satisfy hasVerifiedTermEdge')
-  assert.ok(padRes.verifiedEdges.some(e => e.kind === 'state_transition_binding' && (e.evidence as { bindingMode?: string } | undefined)?.bindingMode === 'logical_key_ablation'))
-  assert.match(padRes.reason, /missing_v8_oracle_input/i)
 })
 
 test('Fix 4c: missing_denied_control_on_terminal_route reports concise rejection reasons for matching-route candidate controls', () => {

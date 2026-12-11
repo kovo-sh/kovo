@@ -18,6 +18,7 @@
  *      root-hop actor set unless a DAG-derived capability / verified value binding admits it.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import {
   signHostRecord,
@@ -26,13 +27,15 @@ import {
   type CompositeReceiptVerification,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { augmentCompositeReceiptWithAutoDag, matchesBoundTerminalControl } from '../src/server/composite-autodag.ts'
+import { matchesBoundTerminalControl } from '../src/server/composite-terminal.ts'
 import { evaluateCausalDag, evaluateOwnScopeTerminalGuard, extractTenantMarkers, type HostSignedRecord, type OwnScopeGuardParams } from '../src/server/v8-oracle-families.ts'
 import { findEntityCreationExchange, isPreCreationNonexistenceControl, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 import { assertLegitimateControl } from '../src/server/proof-kernel/control-legitimacy.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import { assessAuthorizationImpact, type ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
+
+const sha256 = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex')
 
 const ORIGIN = 'https://api.example.test'
 const KEY = 'kpv2-kernel-precision-signing-key-0123456789abcdef'
@@ -78,7 +81,8 @@ function receiptOf(chainId: string, cls: string, hops: HopSpec[], causalEdges: C
     },
   }
 }
-const verify = (r: CompositeProofReceipt, entries: HostTranscriptEntry[]): CompositeReceiptVerification => verifyCompositeReceipt(r, { entries }, { signingKey: KEY, autoDagAugmenter: augmentCompositeReceiptWithAutoDag })
+const verify = (r: CompositeProofReceipt, entries: HostTranscriptEntry[]): CompositeReceiptVerification =>
+  verifyCompositeReceipt(r, { entries }, { signingKey: KEY })
 
 // ---------------------------------------------------------------------------------------------
 // Fix 1a — pre_creation_nonexistence_404
@@ -158,7 +162,11 @@ test('@kernel 1a: the auto-DAG terminal-control binder and the causal_dag ablati
 test('@kernel 1a: end-to-end, a predicted-id 404 control no longer confirms the own create-then-update chain', () => {
   const run = (order: 'before' | 'after') => {
     const { ctl, create, upd, entries } = predictedIdChain(404, order)
-    const r = receiptOf(`kpv2-1a-${order}`, 'broken_access_control', [{ hopId: 'hop_1', ex: create }, { hopId: 'hop_2', ex: upd }], [], [ctl.exchangeId]) // value binding is host-inferred from the minted id
+    // The worker cites the minted-id value binding (the host never infers a DAG for the receipt).
+    const minted = { kind: 'value_binding' as const, fromHopId: 'hop_1', toHopId: 'hop_2', valueDigest: sha256('prj_48213'),
+      sourceExchangeId: create.exchangeId, targetExchangeId: upd.exchangeId }
+    const hops = [{ hopId: 'hop_1', ex: create }, { hopId: 'hop_2', ex: upd }]
+    const r = receiptOf(`kpv2-1a-${order}`, 'broken_access_control', hops, [minted], [ctl.exchangeId])
     return verify(r, entries)
   }
   const pre = run('before')

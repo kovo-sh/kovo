@@ -16,7 +16,6 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import {
   sha256Hex,
   signHostRecord,
@@ -89,7 +88,7 @@ function receiptOf(chainId: string, terminalVulnClass: string, hops: HopSpec[], 
   }
 }
 const verify = (r: CompositeProofReceipt, entries: HostTranscriptEntry[], opts: CompositeVerifyOptions = {}): CompositeReceiptVerification =>
-  verifyCompositeReceipt(r, { entries }, { signingKey: KEY, autoDagAugmenter: augmentCompositeReceiptWithAutoDag, ...opts })
+  verifyCompositeReceipt(r, { entries }, { signingKey: KEY, ...opts })
 
 // ---------------------------------------------------------------------------------------------
 // 1. Privileged upstream mutator in the leaked tenant
@@ -103,7 +102,11 @@ function shareThenReadChain(mutator: PersonaSpec, leakedTenant: string, cls = 'd
     responseHeaders: { 'content-type': 'application/json', location: `/api/v1/docs/doc-77?token=${tok}` },
   })
   const read = entry('s-read', 'probe', 'GET', 200, `/api/v1/docs/doc-77?token=${tok}`, MEMBER_B, { id: 'doc-77', tenantId: leakedTenant, title: 'Quarterly plan', content: 'confidential roadmap draft' })
-  const receipt = receiptOf(`share-${mutator.handle}-${leakedTenant}-${cls}`, cls, [{ hopId: 'hop_1', ex: share }, { hopId: 'hop_2', ex: read }], [], [ctl.exchangeId])
+  // The worker cites the minted share-token binding (the host never infers a DAG for the receipt).
+  const edge = { kind: 'value_binding' as const, fromHopId: 'hop_1', toHopId: 'hop_2', valueDigest: sha256Hex(tok),
+    sourceExchangeId: share.exchangeId, targetExchangeId: read.exchangeId }
+  const hops = [{ hopId: 'hop_1', ex: share }, { hopId: 'hop_2', ex: read }]
+  const receipt = receiptOf(`share-${mutator.handle}-${leakedTenant}-${cls}`, cls, hops, [edge], [ctl.exchangeId])
   return { receipt, entries: [ctl, share, read] }
 }
 

@@ -131,6 +131,22 @@
       "reason": "agent-script retest classifiers deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production callers; patch retests settle through assessRetestHealth only; do not resurrect"
     },
     {
+      "identifier": "autoDagAugmenter",
+      "reason": "host Auto-DAG elaborator deleted (BL-DELETE-CAUSAL-PROOF-COMPILER): no production caller ever set autoDagAugmenter; composite receipts verify only their cited edges plus inferSupplementalHostCausalEdges; do not resurrect"
+    },
+    {
+      "identifier": "augmentCompositeReceiptWithAutoDag",
+      "reason": "host Auto-DAG elaborator deleted (BL-DELETE-CAUSAL-PROOF-COMPILER): no production caller ever set autoDagAugmenter; composite receipts verify only their cited edges plus inferSupplementalHostCausalEdges; do not resurrect"
+    },
+    {
+      "identifier": "compileCausalChainFromTranscript",
+      "reason": "host Auto-DAG elaborator deleted (BL-DELETE-CAUSAL-PROOF-COMPILER): no production caller ever set autoDagAugmenter; composite receipts verify only their cited edges plus inferSupplementalHostCausalEdges; do not resurrect"
+    },
+    {
+      "identifier": "enforceAutoDagEdgesOnly",
+      "reason": "host Auto-DAG elaborator deleted (BL-DELETE-CAUSAL-PROOF-COMPILER): no production caller ever set autoDagAugmenter; composite receipts verify only their cited edges plus inferSupplementalHostCausalEdges; do not resurrect"
+    },
+    {
       "identifier": "classifyAgentScriptOracleFailure",
       "reason": "agent-script retest classifiers deleted (BL-DELETE-POLICY-JUDGE-AND-FIX-PREDICATE): zero production callers; patch retests settle through assessRetestHealth only; do not resurrect"
     },
@@ -147,7 +163,6 @@
     "boundary/transport/broker.ts": {"NO-SEMANTIC-REGEX": 1},
     "boundary/transport/route-binding.ts": {"NO-SEMANTIC-REGEX": 1},
     "capability-ledger.ts": {"NO-SEMANTIC-REGEX": 1},
-    "causal-proof-compiler.ts": {"NO-SEMANTIC-REGEX": 1},
     "composite-receipt.ts": {"NO-SEMANTIC-REGEX": 4},
     "composite-terminal.ts": {"NO-SEMANTIC-REGEX": 4},
     "core/dedup/composite-chain-dedup.ts": {"NO-SEMANTIC-REGEX": 1},

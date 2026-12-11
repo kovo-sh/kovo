@@ -20,7 +20,8 @@ import {
   type CompositeReceiptVerification,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { analyzeCrossTenantTerminalEvidence, isCleanDeniedExactTextTerminalControl } from '../src/server/causal-proof-compiler.ts'
+import { analyzeCrossTenantTerminalEvidence } from '../src/server/kernel/invariants/baseline-disclosure.ts'
+import { isCleanDeniedExactTextTerminalControl } from '../src/server/kernel/support/text-export-evidence.ts'
 import { hasOwnTenantTextBaselineDifferential, toTextExportView } from '../src/server/kernel/support/text-export-evidence.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'

@@ -16,7 +16,6 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import * as compiler from '../src/server/causal-proof-compiler.ts'
 import * as composite from '../src/server/composite-receipt.ts'
 import type { CausalEdgeBinding, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import * as conversionGuards from '../src/server/kernel/support/conversion-guards.ts'
@@ -85,8 +84,6 @@ const byId = (...es: E[]): Map<string, E> => new Map(es.map(e => [e.exchangeId, 
 // ============================================================================
 
 test('@kernel V9-C1 delegation: legacy kernel exports are identical to the invariant microkernel functions', () => {
-  assert.equal(compiler.isReadOnlyDirectoryOrMetadataImpact, isReadOnlyDirectoryOrMetadataImpact)
-  assert.equal(compiler.verifyReadOnlyStateTransitionGuard, verifyReadOnlyStateTransitionGuard)
   assert.equal(composite.signHostRecord, signHostRecord)
   assert.equal(composite.verifyHostRecordSignature, verifyHostRecordSignature)
   assert.equal(conversionGuards.isDistinctCrossRouteExportReadback, isDistinctCrossRouteExportReadback)

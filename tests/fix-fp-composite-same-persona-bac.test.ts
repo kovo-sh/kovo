@@ -12,7 +12,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-autodag.ts'
 import {
   signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type CompositeReceiptVerification, type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
@@ -89,7 +88,7 @@ function liveChain(opts: LiveOpts): CompositeReceiptVerification {
     },
   } as unknown as CompositeProofReceipt
   return verifyCompositeReceipt(receipt, { entries: sign(exs) }, {
-    signingKey: KEY, autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
+    signingKey: KEY,
     personaRoleLabels: Object.fromEntries([...PERSONAS.values()].map(p => [p.handle, p.roleLabel])),
   })
 }
@@ -120,7 +119,7 @@ function verifyCorpusCase(id: string, mut?: (c: CorpusCase) => void): { c: Corpu
     },
   } as unknown as CompositeProofReceipt
   const caps: Record<string, { emitted?: string[]; consumed?: string[] }> = cap ? { hop1_ex: { emitted: [cap] }, hop2_prb: { consumed: [cap] } } : {}
-  return { c, res: verifyCompositeReceipt(receipt, { entries: sign(exs, personas, caps) }, { signingKey: KEY, autoDagAugmenter: augmentCompositeReceiptWithAutoDag,
+  return { c, res: verifyCompositeReceipt(receipt, { entries: sign(exs, personas, caps) }, { signingKey: KEY,
     personaRoleLabels: Object.fromEntries(c.personas.map(p => [p.handle, p.roleLabel])) }) }
 }
 

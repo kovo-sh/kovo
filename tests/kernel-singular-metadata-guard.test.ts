@@ -18,7 +18,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isReadOnlyDirectoryOrMetadataImpact } from '../src/server/causal-proof-compiler.ts'
+import { isReadOnlyDirectoryOrMetadataImpact } from '../src/server/kernel/invariants/baseline-disclosure.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 

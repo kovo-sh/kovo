@@ -160,6 +160,16 @@
     "preChainControlIds": [
       "hop2_ctl"
     ],
-    "claimedDelta": "Batched JSON-RPC getRecord(victim) denial must never bind a slot-swapped previewRecord(victim) probe."
+    "claimedDelta": "Batched JSON-RPC getRecord(victim) denial must never bind a slot-swapped previewRecord(victim) probe.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "18aa325eb676f2f13d42653e1e41bbb4dde970ce745ffbcf208c92a980ec26ec",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
   }
 }
