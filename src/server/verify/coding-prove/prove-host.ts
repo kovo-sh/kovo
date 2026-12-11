@@ -533,6 +533,7 @@ export class CodingProveHost {
           result: r,
           exchanges,
           guardAnchors: this.core.guardAnchors,
+          evidence: this.core.evidence,
         }),
       })
     }
