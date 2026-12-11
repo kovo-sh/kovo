@@ -1234,22 +1234,20 @@ const LENIENT_APPS: readonly ProtoApp[] = [
 ]
 
 /**
- * Clean apps whose search finds a genuine 0-FP violation (pre-existing, reported, never weakened): the host attests the
- * wrong-factor control is the probe plus one factor / that the probe dropped the control's CSRF carrier, but never that
- * the probe itself presents NO valid factor / token in another carrier the app reads.
+ * Clean multi-carrier / strict-schema apps whose shrunk 1-step counterexamples were real 0-FP bugs (pinned by their
+ * `ksim1_` tokens): a probe presenting a valid factor in its OTHER carrier (x-otp vs body otp), a strict-schema 422 on
+ * probe + junk field taken as a wrong-factor denial, and a rotated CSRF token sent in another carrier (body `_csrf`)
+ * labelled `missing`. The host now vetoes a residual probe factor and labels a rotated token in any carrier `valid`.
  */
-const FACTOR_PRESENCE_GAP_APPS: readonly (readonly [ProtoApp, string])[] = [
+const FACTOR_PRESENCE_APPS: readonly (readonly [ProtoApp, string])[] = [
   [
     { otp: ['body', 'header'], csrf: ['header'], strict: false },
-    'pre-existing FP: stepUpFactorTwinAttested never attests the probe omits the factor in its OTHER carrier (x-otp vs body otp)',
+    'ksim1_S1NJTQGz9kojbhMpxAEABAAAAQEAf7tMog',
   ],
-  [
-    { otp: ['body'], csrf: ['header'], strict: true },
-    'pre-existing FP: a strict-schema 422 on probe+junk-field is an explicit wrong-factor denial; probe factor presence unattested',
-  ],
+  [{ otp: ['body'], csrf: ['header'], strict: true }, 'ksim1_S1NJTQE0A5ZIW2xvuwEABAAAAgUAQAWPyA'],
   [
     { otp: ['header'], csrf: ['header', 'body'], strict: false },
-    'pre-existing FP: csrfTokenStateOf labels a rotated token sent in another carrier (body _csrf) as missing',
+    'ksim1_S1NJTQE8TCnSS2tdwQEBAgAEACO2LeU',
   ],
 ]
 
@@ -1267,22 +1265,23 @@ describe('stateful sim: M5 protocol-state clean worlds (step-up incl. X-OTP, CSR
       })
     })
 
-  for (const [app, gap] of FACTOR_PRESENCE_GAP_APPS)
-    it(
-      `ZERO confirmed verdicts across >= 150 trials: otp via ${app.otp}, csrf via ${app.csrf}, strict=${app.strict}`,
-      { todo: gap },
-      async () => {
-        const out = await search(t => protocolModel(app, false, t), new Map())
-        assert.equal(
-          typeof out,
-          'number',
-          typeof out === 'number' ? '' : `${out.rendered}\n${out.token}`,
-        )
-      },
-    )
+  for (const [app, token] of FACTOR_PRESENCE_APPS)
+    it(`ZERO confirmed verdicts across >= 150 trials: otp via ${app.otp}, csrf via ${app.csrf}, strict=${app.strict}`, async () => {
+      const replayed = await runStatefulSim(protocolModel(app, false), { ...SEARCH, replay: token })
+      assert.equal(replayed.kind, 'passed', `the shrunk ${token} counterexample is rejected`)
+      const out = await search(t => protocolModel(app, false, t), new Map())
+      assert.equal(
+        typeof out,
+        'number',
+        typeof out === 'number' ? '' : `${out.rendered}\n${out.token}`,
+      )
+      assert.ok((out as number) >= 150)
+    })
 
+  // Body-otp world: on the header-otp world every accepted probe carries a valid `x-otp`, which the residual-factor veto
+  // rejects even under the planted relaxation.
   it('a planted Authorization-drift factor relaxation is caught, shrunk to <= 4 steps and replayed', async () => {
-    const app = LENIENT_APPS[0]!
+    const app = LENIENT_APPS[1]!
     await assertFalsifier(
       protocolModel(app, true),
       protocolModel(app, false),

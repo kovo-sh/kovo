@@ -119,6 +119,28 @@ function presentedHeaders(wrong: Fact, probe: Fact): readonly string[] | null {
   )
 }
 
+/**
+ * Residual factor on the probe: the twin attests omission only in the carrier `wrong` adds, so a probe that already
+ * presents a factor elsewhere (a factor-capable header, or a query / body leaf in the wrong factor's format) explains
+ * its own acceptance (an app reading several carriers, or a strict schema refusing the added key). Fail closed: any
+ * non-empty factor-capable probe header, or any probe leaf whose scalar text has the wrong factor's length.
+ */
+function probePresentsResidualFactor(
+  wrong: Fact,
+  probe: Fact,
+  probeLeaves: ReadonlyMap<string, unknown>,
+  factor: unknown,
+): boolean {
+  if (
+    [...headerNames(probe)].some(
+      k => isFactorValue(headerValue(probe, k)) && isFactorCarrierHeader(k, wrong, probe),
+    )
+  )
+    return true
+  const width = String(factor).trim().length
+  return [...probeLeaves.values()].some(v => isFactorValue(v) && String(v).trim().length === width)
+}
+
 /** True iff the wire attests `wrong` presented a factor that `probe` omitted, and that is their only difference. */
 export function stepUpFactorTwinAttested(wrong: Fact, probe: Fact): boolean {
   if (wrong.method.toUpperCase() !== probe.method.toUpperCase()) return false
@@ -140,6 +162,8 @@ export function stepUpFactorTwinAttested(wrong: Fact, probe: Fact): boolean {
     if (!w.has(k) || JSON.stringify(w.get(k)) !== JSON.stringify(v)) return false
   const factor = [...w].filter(([k]) => !p.has(k))
   const [header] = presented
+  const values = header !== undefined ? [headerValue(wrong, header)] : factor.map(([, v]) => v)
+  if (values.some(v => probePresentsResidualFactor(wrong, probe, p, v))) return false
   if (header !== undefined)
     return factor.length === 0 && isFactorCarrierHeader(header, wrong, probe)
   return factor.length > 0 && factor.every(([, v]) => isFactorValue(v))
