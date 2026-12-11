@@ -485,6 +485,7 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   },
   'c47-fp-tenancy-cross-worker-delete-cascade': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
   'bh45-fp-tenancy-sibling-ws-conversation-in-window': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  'bh45-review-fp-tenancy-sibling-ws-unknown-upgrade-in-window': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
   'c47-fp08-principal_b-share-token': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c47-fp08-review-bound-cookie-handle-html-issuer': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c47-fp08-review2-location-header-issuer': { mode: 'read', anchor: 'setup', anon: ['anon'] },
