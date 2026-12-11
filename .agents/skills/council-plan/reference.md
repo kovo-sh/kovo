@@ -176,6 +176,7 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
 ```
 
 - **Mandatory 5th seat `c<N>-astra` (`astra` → `gpt-6.2-astra`, `local`, `priority`, `--mode research`):** ALWAYS seated on EVERY council (permanent 5th seat, never optional). Because Codex/Astra runs `local` only, `kovo-dispatch.mjs` automatically splits `c<N>-astra` onto `local` (`priority`) via `CODEX_LOCAL_ONLY` while keeping `c<N>-opus` + `c<N>-fable` on `--pool remote` (or dispatch `c<N>-astra` standalone via `node scripts/kovo-dispatch.mjs --stream c<N>-astra --model astra --mode research --prompt-file … --out …`). Retry once on non-zero exit; only drop if the retry fails, and note honestly in provenance.
+- **Proactive `--model opus-cyber` for `c<N>-opus`:** use `"model": "opus-cyber"` proactively for `c<N>-opus` when `~/.config/kovo/anthropic-cyber.env` is provisioned; fall back cleanly to regular `"model": "opus"` with anonymized fixtures if `~/.config/kovo/anthropic-cyber.env` is absent or hits `429`/quota.
 - **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-5` / `claude-fable-5-2` / `gpt-6.2-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. On `exit 42`, retry once with strictly neutral architecture framing + anonymized fixture names (`Fixture-A`, `template-eval-case`, `sql-diff-case`); if it stops again, proceed with remaining seats and note honestly in provenance. `--mode research` never merges; never pass `--fallback-model`.
 
 ### Step 2b — Gemini Parallel Spawns (ALWAYS seated, regardless of quota)
@@ -207,14 +208,14 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
 
 - **Strict input isolation:** pass **ONLY** the Draft Blueprint (`<artifactDir>/<slug>-architecture.md`) + the verbatim smoking-gun code snippets from `main` (omit the 5 raw seat drafts and coordinator commentary so the red-team reviewer cannot anchor on group consensus).
 - **Dispatch (~2m, read-only):** run `opus --effort high` AND/OR `gemini-4-neon-xhigh`:
-  - **Opus (`--effort high`):**
+  - **Opus (`--model opus-cyber --effort high` proactively when `~/.config/kovo/anthropic-cyber.env` is provisioned; fall back cleanly to regular `--model opus --effort high` with anonymized fixtures if absent or on `429`/quota):**
     ```bash
-    node scripts/kovo-dispatch.mjs --stream c<N>-bl-redteam --model opus --effort high \
+    node scripts/kovo-dispatch.mjs --stream c<N>-bl-redteam --model opus-cyber --effort high \
       --mode research --pool remote \
       --prompt-file "<artifactDir>/scratch/council-<slug>-bl-redteam.prompt.md" \
       --out "<artifactDir>/scratch/council-<slug>-bl-redteam.md" --timeout-sec 900
     ```
-    (Apply §3 neutral anonymized framing + stdout-only instruction.)
+    (Swap `--model opus` if `~/.config/kovo/anthropic-cyber.env` is absent or hits `429`/quota; apply §3 neutral anonymized framing + stdout-only instruction.)
   - **Gemini Neon (`gemini-4-neon-xhigh`, optional parallel or alternative):** `swarm(action="add", workspace="inherit", name="c<N>-bl-redteam", model="gemini-4-neon-xhigh", ...)` writing ONLY `scratch/council-<slug>-bl-redteam-neon.md`, killed immediately via `swarm(action="kill", ...)` once its file lands.
 - **Sole mandate:** relentlessly attack every move in the Draft Blueprint that smells like:
   1. **Benchmark overfitting** (target-/fixture-specific patches dressed up as general architecture),
