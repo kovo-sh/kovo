@@ -12,6 +12,7 @@
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
 import { REGISTERED_V8_FAMILIES, type V8OracleFamilyId } from '../../oracle-spec.ts'
 import { assertNever } from '../../run-status.ts'
+import { SAME_TENANT_RANKED_PREAMBLE } from './prove-rbac-role-rank.ts'
 
 export interface SdkMintSpec {
   /** `handle`: a string sent verbatim; `record`: a frozen object. */
@@ -208,7 +209,7 @@ interface RouteRow {
 /**
  * Which persona pair a route's example binds as `a` / `b` (prepended to every mode script of the route):
  *   - `cross_tenant` — `a` attacker, `b` victim in a DIFFERENT tenant (the first two personas can share one tenant);
- *   - `same_tenant`  — `a` / `b` share one tenant with distinct roles (intra-tenant role checks);
+ *   - `same_tenant`  — `a` outranks `b` in one tenant by declared role rank (`kovo.personas[i].rank`);
  *   - `any`          — the first two run personas (single-persona or tenant-agnostic recipes).
  */
 type PersonaPairing = 'cross_tenant' | 'same_tenant' | 'any'
@@ -221,11 +222,7 @@ const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tena
 if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')
 `
     case 'same_tenant':
-      return `// a / b = one tenant, distinct roles (a = the outranking role your source read names).
-const a = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.role !== null)
-const b = kovo.personas.find(p => p !== a && p.authenticated && p.tenant === a?.tenant && p.role !== null && p.role !== a?.role)
-if (!a || !b) throw new Error('needs two same-tenant personas with distinct roles')
-`
+      return SAME_TENANT_RANKED_PREAMBLE
     case 'any':
       return 'const [a, b] = kovo.personas\n'
     default:
