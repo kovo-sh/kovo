@@ -15,8 +15,12 @@
  *   - generic HTML form-token custody across a login: a hidden per-render single-use form token and a session id
  *     rotated at login both ride the run jar, so each submit binds the NEWEST token under the ROTATED session;
  *   - per-round jars (`explore:<n>`, `r1:<n>`, `r2:<n>`) start as a read-only clone of THAT persona's run-scoped
- *     baseline jar: base cookies / tokens seed every round, a round's rotations never reach the base or a sibling round,
- *     and another persona's round never sees them;
+ *     baseline jar: base cookies / tokens seed every round, a round's rotations never reach a sibling round (nor a base
+ *     that already holds a token), and another persona's round never sees them;
+ *   - a round that learns a CSRF token the persona base jar lacks gap-fills the base with its session+CSRF PAIR, so a
+ *     later round clone writes paired instead of token-less (`422`), never across personas;
+ *   - a session cookie rotated by a sibling worker re-pairs lookups and round clones onto the token harvested under
+ *     the CURRENT session, never a stale token beside the rotated cookie;
  *   - `<meta>` header tokens and hidden `<input>` form fields keep separate custody, so a submit's header carries the
  *     meta token while its urlencoded body echoes the input's own name and value.
  */
@@ -680,4 +684,161 @@ test('per-round persona jars: read-only clone of the persona base jar + separate
     detectedName: 'csrf-token',
     formField: { value: 'f', detectedName: '_token' },
   })
+})
+
+interface PairSeen {
+  method: string
+  path: string
+  sid: string | undefined
+  csrfHeader: string | undefined
+}
+
+/**
+ * Framework-neutral session-bound synchronizer twin: a render (`GET /app/form`) of a session that holds no CSRF secret
+ * yet rotates the session cookie onto a fresh session carrying one, `GET /rotate` always rotates (session fixation
+ * defense / re-login), every render echoes the CURRENT session's token in `<meta name="csrf-token">`, and an unsafe
+ * submit must present the token of the session it rides (else `422`).
+ */
+async function startSessionPairTwin(t: TwinScope): Promise<{ origin: string; seen: PairSeen[] }> {
+  const tokens = new Map<string, string>()
+  const seen: PairSeen[] = []
+  let issued = 0
+  const handler: RequestListener = (req, res) => {
+    req.resume()
+    req.on('end', () => {
+      const method = (req.method ?? 'GET').toUpperCase()
+      const path = new URL(req.url ?? '/', 'http://twin.local').pathname
+      const sid = cookieValue(String(req.headers.cookie ?? ''), 'appsession')
+      const csrf = req.headers['x-csrf-token']
+      const csrfHeader = Array.isArray(csrf) ? csrf[0] : csrf
+      seen.push({ method, path, sid, csrfHeader })
+      if (sid === undefined) {
+        res.writeHead(401, { 'content-type': 'text/plain' })
+        return res.end('login required')
+      }
+      if (method === 'GET') {
+        let current = sid
+        const headers: Record<string, string | string[]> = { 'content-type': 'text/html' }
+        if (path === '/rotate' || !tokens.has(sid)) {
+          current = `${sid.split('~')[0]}~s${++issued}`
+          tokens.set(current, `tok-${issued}`)
+          headers['set-cookie'] = [`appsession=${current}; Path=/; HttpOnly`]
+        }
+        res.writeHead(200, headers)
+        return res.end(
+          `<html><head><meta name="csrf-token" content="${tokens.get(current)}"></head></html>`,
+        )
+      }
+      const ok = csrfHeader !== undefined && tokens.get(sid) === csrfHeader
+      res.writeHead(ok ? 201 : 422, { 'content-type': 'text/plain' })
+      res.end(ok ? 'created' : 'invalid authenticity token')
+    })
+  }
+  return { origin: await listenTwin(t, handler), seen }
+}
+
+function sessionPairHarness(origin: string, runId: string, handles: readonly string[]) {
+  const personas = new Map(
+    handles.map(handle => [
+      handle,
+      persona(origin, handle, {
+        authKind: 'cookie',
+        headerName: 'Cookie',
+        secret: `appsession=vault-${handle}`,
+      }),
+    ]),
+  )
+  const grant = makeLabGrant(origin, { tier: 3, personas })
+  const broker = new RequestBroker({ rejectUnauthorized: false })
+  const signal = new AbortController().signal
+  const send = async (
+    who: string,
+    at: { round?: string; worker?: string },
+    method: 'GET' | 'POST',
+    path: string,
+  ): Promise<number> =>
+    (
+      await broker.executeHttp(
+        {
+          origin,
+          method,
+          pathAndQuery: path,
+          headers: method === 'POST' ? { 'content-type': 'application/json' } : {},
+          persona: who,
+          runId,
+          assignmentId: `${runId}-${at.worker ?? 'a1'}`,
+          scopeRevision: 1,
+          ...(method === 'POST' ? { csrfBind: true, body: '{}' } : {}),
+          ...(at.round !== undefined ? { session: brokerSessionHandle(at.round) } : {}),
+          ...(at.round === undefined ? { jarIsolation: 'run_scoped' } : {}),
+        } as BrokerHttpRequest,
+        grant,
+        signal,
+      )
+    ).status
+  return { broker, send }
+}
+
+test('round-learned CSRF pair gap-fills the persona base jar: a later round clone is never token-less', async t => {
+  const twin = await startSessionPairTwin(t)
+  const runId = 'run-round-csrf-base-sync'
+  const { broker, send } = sessionPairHarness(twin.origin, runId, ['web_user', 'other_user'])
+
+  // Round 1 renders a form: the twin rotates the session onto one carrying a CSRF secret + renders its token.
+  assert.equal(await send('web_user', { round: 'r1:1' }, 'GET', '/app/form'), 200)
+  const learned = twin.seen.at(-1)!
+  assert.equal(learned.sid, 'vault-web_user', 'round 1 rides the Persona Vault session')
+  // Round-end disposal of round 1 happens before round 2 opens (no live sibling round to borrow from).
+  assert.equal(broker.releaseRoundSessionJar(runId, brokerSessionHandle('r1:1')), 1)
+
+  // Round 2 writes without rendering first: its clone of the persona base jar carries round 1's PAIRED session+token.
+  assert.equal(await send('web_user', { round: 'r2:1' }, 'POST', '/app/items'), 201)
+  const write = twin.seen.at(-1)!
+  assert.equal(
+    write.sid,
+    'vault-web_user~s1',
+    'the rotated session supersedes the stale Vault session',
+  )
+  assert.equal(write.csrfHeader, 'tok-1', 'the token paired with that rotated session')
+
+  // Persona isolation: another persona's round never sees web_user's session or token.
+  assert.equal(await send('other_user', { round: 'r2:1' }, 'POST', '/app/items'), 422)
+  const other = twin.seen.at(-1)!
+  assert.equal(other.sid, 'vault-other_user')
+  assert.equal(other.csrfHeader, undefined)
+
+  // A base that already holds a token is never overwritten by a later round's harvest (gap-fill only).
+  assert.equal(await send('web_user', { round: 'r3:1' }, 'GET', '/rotate'), 200)
+  assert.equal(await send('web_user', { round: 'r4:1' }, 'POST', '/app/items'), 201)
+  assert.deepEqual(
+    [twin.seen.at(-1)!.sid, twin.seen.at(-1)!.csrfHeader],
+    ['vault-web_user~s1', 'tok-1'],
+    'round 4 clones the base pair, never round 3 rotation',
+  )
+})
+
+test('session rotation by a sibling worker re-pairs the CSRF token across worker handles and round clones', async t => {
+  const twin = await startSessionPairTwin(t)
+  const runId = 'run-csrf-pair-desync'
+  const { send } = sessionPairHarness(twin.origin, runId, ['web_user'])
+
+  // Worker 1 harvests token tok-1 at `/app` under session ~s1 on the shared run-scoped persona jar.
+  assert.equal(await send('web_user', { worker: 'w1' }, 'GET', '/app/form'), 200)
+  assert.equal(await send('web_user', { worker: 'w1' }, 'POST', '/app/items'), 201)
+  // Worker 2 rotates the shared session cookie to ~s2 and harvests its token tok-2 at `/`.
+  assert.equal(await send('web_user', { worker: 'w2' }, 'GET', '/rotate'), 200)
+
+  // Worker 1's own `/app` token is paired with the superseded session: the paired sibling token rides instead.
+  assert.equal(await send('web_user', { worker: 'w1' }, 'POST', '/app/items'), 201)
+  assert.deepEqual(
+    [twin.seen.at(-1)!.sid, twin.seen.at(-1)!.csrfHeader],
+    ['vault-web_user~s2', 'tok-2'],
+  )
+
+  // A round cloned from the shared jar carries the rotated session with ITS token, never the stale `/app` one.
+  assert.equal(await send('web_user', { round: 'r1:1' }, 'POST', '/app/items'), 201)
+  assert.deepEqual(
+    [twin.seen.at(-1)!.sid, twin.seen.at(-1)!.csrfHeader],
+    ['vault-web_user~s2', 'tok-2'],
+  )
 })

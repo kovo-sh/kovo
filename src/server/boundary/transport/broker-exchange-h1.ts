@@ -92,6 +92,24 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     }
   }
 
+  /**
+   * Jar capture for every transport (the H2 stage dispatches through this override too): once a response's Set-Cookie
+   * and CSRF sources have all landed, settle the session+CSRF pairs it wrote and gap-fill the persona baseline jar
+   * from a round jar that learned a token (`settleCapturedCsrfPairs`).
+   */
+  protected override captureExchangeJar(
+    s: ExchangeHopState,
+    grant: Grant,
+    method: BrokerHttpRequest['method'],
+    body: string | Buffer | undefined,
+  ): void {
+    const sinceGeneration = this.csrfGeneration
+    super.captureExchangeJar(s, grant, method, body)
+    if (!s.jar) return
+    const storage = this.options.storage ?? grant.storage
+    this.settleCapturedCsrfPairs(s.jar, s.url, sinceGeneration, storage, s.extraSecrets)
+  }
+
   private denyH1Hop(s: H1HopState, req: BrokerHttpRequest, grant: Grant, message: string): never {
     return this.denyExchangeHop(s, req, grant, s.activeMethod, message)
   }

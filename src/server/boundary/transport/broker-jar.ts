@@ -12,10 +12,24 @@ import type { CsrfFormFieldToken } from '../../core/http/csrf-extract.ts'
 import { forgetPersonaCookieJars } from '../identity/cookie-ablation.ts'
 import { parseSetCookie } from '../auth/persona-cookie-jar.ts'
 import { BrokerRecordingBase } from './broker-recording.ts'
+import {
+  cloneSeedCsrfTokens,
+  cookieDomainMatches,
+  csrfCustodyKey,
+  csrfMapsOf,
+  csrfSlotKey,
+  jarHoldsOriginCsrf,
+  lookupCsrfCustody,
+  restampCsrfPairsSince,
+  stampCsrfPair,
+  workerCsrfHandle,
+} from './broker-jar-csrf.ts'
 import { type BrokerHttpRequest, normalizeRunKey } from './broker-types.ts'
 import type { Grant, JarKeyScope } from './broker.ts'
 
-interface JarCookieEntry {
+export { cookieDomainMatches, cookiePathMatches } from './broker-jar-csrf.ts'
+
+export interface JarCookieEntry {
   key: string
   /** Origin that issued the cookie. Host-only cookies are scoped strictly to it. */
   origin: string
@@ -51,6 +65,8 @@ export interface StoredCsrfToken {
   updatedAt: number
   /** Broker-wide monotonic write stamp (jar writes only); orders same-origin fallbacks without same-ms ties. */
   generation?: number
+  /** Session-pair stamp: digest of the jar cookies this token was harvested under (`jarSessionPairStamp`). */
+  pairStamp?: string
 }
 
 /** Browser-safe projection of a jar cookie, used to mirror non-HttpOnly cookies into Playwright. */
@@ -85,6 +101,11 @@ export interface SessionJar {
   csrfWorkers: Map<string, Map<string, StoredCsrfToken>> | null
   /** Worker whose sub-map `csrfTokens` is (`null` = the jar's own map). */
   csrfWorker: string | null
+  /**
+   * Jar key of the persona's run-scoped baseline jar a round-isolated persona jar seeds from (and gap-fills with its
+   * harvested CSRF pair); `null` for every other jar.
+   */
+  roundBaseKey: string | null
   /** Active slot-to-secret bindings owned by this jar in `redactedSecretsByRun` for lifecycle-aware release. */
   secretSlots: Map<string, string>
   /** Epoch ms when broker auto-reauth refreshed the owning persona's Vault credential. */
@@ -173,123 +194,8 @@ export function normalizeCookiePath(rawPath: string | undefined, requestPathname
   return requestPathname.slice(0, idx)
 }
 
-export function cookiePathMatches(requestPath: string, cookiePath: string): boolean {
-  if (cookiePath === '/') return true
-  if (requestPath === cookiePath) return true
-  const prefix = cookiePath.endsWith('/') ? cookiePath : `${cookiePath}/`
-  return requestPath.startsWith(prefix)
-}
-
-/** RFC-6265 domain-match: host-only cookies require an exact issuing origin; Domain cookies match subdomains. */
-export function cookieDomainMatches(entry: JarCookieEntry, url: URL): boolean {
-  if (entry.hostOnly) return entry.origin === url.origin
-  const host = url.hostname.toLowerCase()
-  return host === entry.domain || host.endsWith(`.${entry.domain}`)
-}
-
-/**
- * One worker's handle on a run-scoped baseline jar: cookies, secret slots and identity are the shared jar's; CSRF
- * writes land in the worker's own sub-map (created on first use) and freshness fields write through to the shared jar.
- */
-function workerCsrfHandle(base: SessionJar, worker: string): SessionJar {
-  const workers = base.csrfWorkers
-  if (!workers) return base
-  const own = workers.get(worker) ?? new Map<string, StoredCsrfToken>()
-  workers.set(worker, own)
-  const handle: SessionJar = Object.create(base, {
-    csrfTokens: { value: own, enumerable: true },
-    csrfWorker: { value: worker, enumerable: true },
-    lastUsedAt: { get: () => base.lastUsedAt, set: (v: number) => void (base.lastUsedAt = v) },
-    scopeRevision: {
-      get: () => base.scopeRevision,
-      set: (v: number) => void (base.scopeRevision = v),
-    },
-    vaultRefreshedAt: {
-      get: () => base.vaultRefreshedAt,
-      set: (v: number) => void (base.vaultRefreshedAt = v),
-    },
-  })
-  return handle
-}
-
-/** Secret-slot key of a CSRF map key: per-worker sub-map tokens get worker-scoped slots. */
-function csrfSlotKey(worker: string | null, mapKey: string): string {
-  return worker === null ? mapKey : `${worker}\0${mapKey}`
-}
-
-/** Every CSRF map of a (shared) jar with its worker: the jar's own map, then each worker sub-map. */
-function csrfMapsOf(jar: SessionJar): Array<[string | null, Map<string, StoredCsrfToken>]> {
-  return [[jar.csrfWorker, jar.csrfTokens], ...(jar.csrfWorkers?.entries() ?? [])]
-}
-
-/** Path prefixes used to key CSRF tokens by `(origin, pathPrefix)` with origin fallback. */
-function csrfPathPrefixes(pathname: string): string[] {
-  const out: string[] = []
-  let cursor = pathname || '/'
-  for (;;) {
-    out.push(cursor)
-    if (cursor === '/' || cursor === '') break
-    const idx = cursor.lastIndexOf('/')
-    cursor = idx <= 0 ? '/' : cursor.slice(0, idx)
-  }
-  return out
-}
-
-const newerCsrf = (a: StoredCsrfToken | undefined, b: StoredCsrfToken): boolean =>
-  !a || (b.generation ?? 0) > (a.generation ?? 0)
-
-/**
- * CSRF custody slot of a jar token: `header` carriers (cookie / `<meta>` / response header / JSON) vs the hidden
- * `<input>` `form_field` a urlencoded submit echoes, so a `<meta>` token never shadows the form field's name or value.
- */
-type CsrfCustody = 'header' | 'form_field'
-const FORM_FIELD_CUSTODY_SUFFIX = '\0form_field'
-
-/** Map key of an `(origin, pathPrefix)` CSRF key in `custody` (header keys stay the bare `origin\0path`). */
-function csrfCustodyKey(mapKey: string, custody: CsrfCustody): string {
-  return custody === 'header' ? mapKey : `${mapKey}${FORM_FIELD_CUSTODY_SUFFIX}`
-}
-
-const inCsrfCustody = (key: string, custody: CsrfCustody): boolean =>
-  key.endsWith(FORM_FIELD_CUSTODY_SUFFIX) === (custody === 'form_field')
-
-/** Newest `(origin, pathPrefix)` token across `maps` (longest prefix first), else the newest same-origin token. */
-function newestCsrfToken(
-  maps: readonly Map<string, StoredCsrfToken>[],
-  url: URL,
-  custody: CsrfCustody,
-): StoredCsrfToken | undefined {
-  for (const prefix of csrfPathPrefixes(url.pathname)) {
-    let hit: StoredCsrfToken | undefined
-    for (const map of maps) {
-      const token = map.get(csrfCustodyKey(`${url.origin}\0${prefix}`, custody))
-      if (token && newerCsrf(hit, token)) hit = token
-    }
-    if (hit) return hit
-  }
-  let latest: StoredCsrfToken | undefined
-  for (const map of maps)
-    for (const [key, token] of map.entries())
-      if (
-        key.startsWith(`${url.origin}\0`) &&
-        inCsrfCustody(key, custody) &&
-        newerCsrf(latest, token)
-      )
-        latest = token
-  return latest
-}
-
-/** Own-map-first, then (run-scoped jar) freshest sibling-worker CSRF token for `url` in `custody`. */
-function lookupCsrfCustody(
-  jar: SessionJar,
-  url: URL,
-  custody: CsrfCustody,
-): StoredCsrfToken | undefined {
-  const own = newestCsrfToken([jar.csrfTokens], url, custody)
-  if (own || !jar.csrfWorkers) return own
-  const siblings = [...jar.csrfWorkers].filter(([w]) => w !== jar.csrfWorker).map(([, m]) => m)
-  return newestCsrfToken(siblings, url, custody)
-}
+/** Cookie entries a round clone copied from its seed jar (vs the round's own Set-Cookie rotations). */
+const CLONED_COOKIES = new WeakSet<JarCookieEntry>()
 
 /** Redaction-binding options threaded through every CSRF jar write. */
 interface CsrfBindOpts {
@@ -535,19 +441,6 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       return resolved.runScoped ? workerCsrfHandle(existing, assignmentId) : existing
     }
 
-    const maxJars = Math.max(1, Math.min(this.options.maxJarsPerAssignment ?? 12, 12))
-    const assignmentJars = [...this.sessionJars.values()].filter(
-      j => j.assignmentKey === assignmentKey,
-    )
-    if (assignmentJars.length >= maxJars) {
-      assignmentJars.sort((a, b) => a.lastUsedAt - b.lastUsedAt)
-      const toEvict = assignmentJars.length - maxJars + 1
-      for (let i = 0; i < toEvict; i += 1) {
-        const victim = assignmentJars[i]
-        if (victim) this.deleteSessionJar(victim.jarKey)
-      }
-    }
-
     const cookies = new Map<string, JarCookieEntry>()
     const csrfTokens = new Map<string, StoredCsrfToken>()
     const secretSlots = new Map<string, string>()
@@ -555,14 +448,16 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     // Only `setup` jars may seed `control` or `probe` via deep-clone on first access;
     // `control` and `probe` remain strictly isolated from each other. A persona's round-isolated jar (`explore:<n>`,
     // `r1:<n>`, `r2:<n>` session label) starts as a read-only clone of THAT persona's run-scoped baseline jar, so
-    // harvested form tokens and rotated session cookies seed every round while one round's writes never reach the
-    // baseline or a sibling round.
+    // harvested form tokens and rotated session cookies seed every round while one round's writes never reach a
+    // sibling round (nor the baseline, except the token-less gap-fill of `adoptRoundCsrfPair`).
+    const roundBaseKey =
+      role === 'default' && persona !== undefined && req.session !== undefined
+        ? sessionJarKey(`${runId}\0${RUN_SCOPED_PERSONA_JAR}`, role, persona, undefined)
+        : null
     const seedKey =
       role === 'control' || role === 'probe'
         ? resolveJarKey({ ...req, sessionGroupRole: 'setup' }, grant).jarKey
-        : role === 'default' && persona !== undefined && req.session !== undefined
-          ? sessionJarKey(`${runId}\0${RUN_SCOPED_PERSONA_JAR}`, role, persona, undefined)
-          : undefined
+        : (roundBaseKey ?? undefined)
     const seedJar = seedKey === undefined ? undefined : this.sessionJars.get(seedKey)
     if (seedJar) this.seedJarClone(seedJar, { cookies, csrfTokens, secretSlots })
 
@@ -579,19 +474,118 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       csrfTokens,
       csrfWorkers: resolved.runScoped ? new Map() : null,
       csrfWorker: null,
+      roundBaseKey,
       secretSlots,
       ...(seedJar?.vaultRefreshedAt !== undefined
         ? { vaultRefreshedAt: seedJar.vaultRefreshedAt }
         : {}),
       lastUsedAt: Date.now(),
     }
-    this.sessionJars.set(jarKey, created)
+    this.insertSessionJar(created)
     return resolved.runScoped ? workerCsrfHandle(created, assignmentId) : created
   }
 
+  /** Insert a fresh jar, first LRU-evicting its assignment's oldest jars down to the per-assignment jar ceiling. */
+  private insertSessionJar(jar: SessionJar): void {
+    const maxJars = Math.max(1, Math.min(this.options.maxJarsPerAssignment ?? 12, 12))
+    const assignmentJars = [...this.sessionJars.values()].filter(
+      j => j.assignmentKey === jar.assignmentKey,
+    )
+    if (assignmentJars.length >= maxJars) {
+      assignmentJars.sort((a, b) => a.lastUsedAt - b.lastUsedAt)
+      const toEvict = assignmentJars.length - maxJars + 1
+      for (let i = 0; i < toEvict; i += 1) {
+        const victim = assignmentJars[i]
+        if (victim) this.deleteSessionJar(victim.jarKey)
+      }
+    }
+    this.sessionJars.set(jar.jarKey, jar)
+  }
+
   /**
-   * Read-only clone of `source` into a fresh (non-worker) jar: its cookies, the newest CSRF token per key across every
-   * worker sub-map (oldest-first, keeping LRU order), and their secret slots re-keyed + ref-counted. Never writes `source`.
+   * Settle one response capture into `jar` (every transport): re-stamp the session pair of each token the capture
+   * wrote after `sinceGeneration` (Set-Cookie and CSRF writes interleave inside one capture), then gap-fill the
+   * persona's baseline jar from a round jar that learned a token. Retired / transient secrets land in `extraSecrets`.
+   */
+  protected settleCapturedCsrfPairs(
+    jar: SessionJar,
+    url: URL,
+    sinceGeneration: number,
+    storage: SecondOrderStore | undefined,
+    extraSecrets: NamedSecret[],
+  ): void {
+    if (this.csrfGeneration <= sinceGeneration) return
+    restampCsrfPairsSince(jar, sinceGeneration)
+    const bindOpts = { storage, wasMutating: false, retiredSecrets: [], transientSecrets: [] }
+    this.adoptRoundCsrfPair(jar, url.origin, bindOpts)
+    extraSecrets.push(...bindOpts.retiredSecrets, ...bindOpts.transientSecrets)
+  }
+
+  /**
+   * Gap-fill a persona's run-scoped baseline jar from one of ITS round jars that harvested a CSRF token for `origin`
+   * while the baseline holds none (in any worker sub-map): the round's own rotations of the persona's Vault session
+   * cookie and the tokens' carrier cookies for `origin`, plus every token it holds for `origin`, are adopted together as one session+CSRF pair (the baseline is created when absent), so
+   * later round clones start paired instead of token-less. A baseline token is never overwritten, the baseline key
+   * carries the round's persona (no cross-persona flow), and sibling rounds are never written.
+   */
+  private adoptRoundCsrfPair(round: SessionJar, origin: string, bindOpts: CsrfBindOpts): void {
+    if (round.roundBaseKey === null || round.persona === undefined) return
+    const tokens = [...round.csrfTokens].filter(([k]) => k.startsWith(`${origin}\0`))
+    const existing = this.sessionJars.get(round.roundBaseKey)
+    if (tokens.length === 0 || (existing && jarHoldsOriginCsrf(existing, origin))) return
+    const base: SessionJar = existing ?? {
+      jarKey: round.roundBaseKey,
+      assignmentKey: `${round.runId}\0${RUN_SCOPED_PERSONA_JAR}`,
+      runId: round.runId,
+      assignmentId: round.assignmentId,
+      role: round.role,
+      session: round.persona,
+      persona: round.persona,
+      scopeRevision: round.scopeRevision,
+      cookies: new Map(),
+      csrfTokens: new Map(),
+      csrfWorkers: new Map(),
+      csrfWorker: null,
+      roundBaseKey: null,
+      secretSlots: new Map(),
+      ...(round.vaultRefreshedAt !== undefined ? { vaultRefreshedAt: round.vaultRefreshedAt } : {}),
+      lastUsedAt: Date.now(),
+    }
+    if (!existing) this.insertSessionJar(base)
+    const url = new URL(origin)
+    const maxCookies = Math.max(1, Math.min(this.options.maxCookiesPerJar ?? 32, 64))
+    // Only the pair's own cookies leave the round: rotations of the persona's Vault session cookie (attested at write)
+    // and the carrier cookies of the adopted tokens. Every other round-minted cookie stays round-isolated.
+    const carriers = new Set(
+      tokens.flatMap(([, t]) =>
+        t.sourceKind === 'cookie' && t.detectedName ? [t.detectedName] : [],
+      ),
+    )
+    for (const [key, entry] of round.cookies) {
+      if (CLONED_COOKIES.has(entry) || !cookieDomainMatches(entry, url)) continue
+      if (entry.vaultValueAtWrite === undefined && !carriers.has(entry.name)) continue
+      const label = `jar:${base.session}:${entry.name}`
+      if (!this.bindJarSecretSlot(base, `cookie:${key}`, label, entry.value, bindOpts)) continue
+      if (!base.cookies.delete(key))
+        for (const oldest of base.cookies.keys()) {
+          if (base.cookies.size < maxCookies) break
+          this.releaseJarSecretSlot(base, `cookie:${oldest}`, bindOpts.retiredSecrets)
+          base.cookies.delete(oldest)
+        }
+      base.cookies.set(key, { ...entry })
+    }
+    const handle = workerCsrfHandle(base, round.assignmentId)
+    tokens.sort(([, a], [, b]) => (a.generation ?? 0) - (b.generation ?? 0))
+    for (const [key, { updatedAt: _u, generation: _g, pairStamp: _p, ...token }] of tokens) {
+      const raw = round.secretSlots.get(`csrf_raw:${key}`) ?? token.value
+      this.writeJarCsrfSlot(handle, key, token, bindOpts, raw)
+    }
+  }
+
+  /**
+   * Read-only clone of `source` into a fresh (non-worker) jar: its cookies, per key the newest CSRF token paired with
+   * those cookies (else the newest) across every worker sub-map (oldest-first, keeping LRU order), and their secret
+   * slots re-keyed + ref-counted. Never writes `source`.
    */
   private seedJarClone(
     source: SessionJar,
@@ -606,17 +600,12 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       if (ref) ref.jarRefs += 1
     }
     for (const [k, v] of source.cookies.entries()) {
-      into.cookies.set(k, { ...v })
+      const copy = { ...v }
+      CLONED_COOKIES.add(copy)
+      into.cookies.set(k, copy)
       copySlot(`cookie:${k}`, `cookie:${k}`)
     }
-    const newest = new Map<string, { worker: string | null; token: StoredCsrfToken }>()
-    for (const [worker, map] of csrfMapsOf(source))
-      for (const [k, token] of map.entries())
-        if (newerCsrf(newest.get(k)?.token, token)) newest.set(k, { worker, token })
-    const ordered = [...newest].sort(
-      ([, a], [, b]) => (a.token.generation ?? 0) - (b.token.generation ?? 0),
-    )
-    for (const [k, { worker, token }] of ordered) {
+    for (const [k, { worker, token }] of cloneSeedCsrfTokens(source)) {
       into.csrfTokens.set(k, { ...token })
       copySlot(`csrf:${csrfSlotKey(worker, k)}`, `csrf:${k}`)
       copySlot(`csrf_raw:${csrfSlotKey(worker, k)}`, `csrf_raw:${k}`)
@@ -631,7 +620,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
   protected writeJarCsrfToken(
     jar: SessionJar,
     mapKey: string,
-    token: Omit<StoredCsrfToken, 'updatedAt' | 'generation'> & {
+    token: Omit<StoredCsrfToken, 'updatedAt' | 'generation' | 'pairStamp'> & {
       readonly formField?: CsrfFormFieldToken
     },
     bindOpts: CsrfBindOpts,
@@ -652,7 +641,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
   private writeJarCsrfSlot(
     jar: SessionJar,
     mapKey: string,
-    token: Omit<StoredCsrfToken, 'updatedAt' | 'generation'>,
+    token: Omit<StoredCsrfToken, 'updatedAt' | 'generation' | 'pairStamp'>,
     bindOpts: CsrfBindOpts,
     rawValue: string,
   ): StoredCsrfToken | null {
@@ -680,13 +669,15 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       updatedAt: Date.now(),
       generation: ++this.csrfGeneration,
     }
+    stampCsrfPair(jar.cookies, mapKey, stored)
     jar.csrfTokens.set(mapKey, stored)
     return stored
   }
 
   /**
-   * Look up a CSRF token for a hop: `(origin, pathPrefix)` first, then most-recent origin fallback — in the handle's
-   * own map, then (run-scoped jar) the freshest sibling-worker token, so a Phase-0 harvest still serves later workers.
+   * Look up a CSRF token for a hop: `(origin, pathPrefix)` first, then most-recent origin fallback — a token paired with
+   * the jar's current session cookies first, then in the handle's own map, then (run-scoped jar) the freshest
+   * sibling-worker token, so a Phase-0 harvest still serves later workers.
    */
   protected lookupCsrfToken(jar: SessionJar, url: URL): StoredCsrfToken | undefined {
     return lookupCsrfCustody(jar, url, 'header')
