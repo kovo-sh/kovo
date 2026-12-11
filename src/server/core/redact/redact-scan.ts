@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { findPemPrivateKeySpans } from '../../../secret-redaction.ts'
+import { REDACT_SCAN_BUDGETS } from '../budgets/run-safety-budgets-redact.ts'
 import { redactHost } from './redact-host.ts'
 import { compileSecretMatcher, type SecretMatcher } from './redact-matcher.ts'
 import {
@@ -17,23 +18,17 @@ import { getCachedEncodingVariants } from './redact-variants.ts'
 
 /** Structural secret-shape scanning that emits only redacted fingerprints (split from `src/server/redact.ts`). */
 
-const MAX_BODY_SCAN_BYTES = 2_097_152
-
-const defaultMaxMatches = 64
-
-const defaultMaxCountPerMatch = 1_000
-
-const maxScannedMatchLength = 16_384
-
-const maxJsonBodyScanBytes = 262_144
-
-const maxJsonNodes = 4_000
-
-const maxJsonDepth = 8
-
-const maxFieldPathLength = 256
-
-const maxHeaderScanLength = 8_192
+const {
+  maxBodyScanBytes: MAX_BODY_SCAN_BYTES,
+  defaultMaxMatches,
+  defaultMaxCountPerMatch,
+  maxScannedMatchLength,
+  maxJsonBodyScanBytes,
+  maxJsonNodes,
+  maxJsonDepth,
+  maxFieldPathLength,
+  maxHeaderScanLength,
+} = REDACT_SCAN_BUDGETS
 
 /**
  * Visits every credential-descriptor hit in `text` with its extracted raw value. Capability-tag masking only hides

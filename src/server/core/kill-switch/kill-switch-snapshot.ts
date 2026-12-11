@@ -1,5 +1,5 @@
 /**
- * External kill-switch snapshots: parse the 0600 JSON file payload and the SQLite rows into
+ * External kill-switch snapshots: decode the 0600 JSON file payload and the SQLite rows into
  * `ExternalKillSwitchSnapshot`s, and merge snapshots monotonically by generation (`H-2`).
  */
 import type { DatabaseSync } from 'node:sqlite'
@@ -10,27 +10,57 @@ import {
   normalizeTenantId,
 } from './kill-switch-state.ts'
 
-/** Parsed shape of the JSON backing file (current multi-tenant layout plus legacy single-slot). */
-export type KillSwitchFilePayload = Partial<KillSwitchState> & {
-  globalGeneration?: number
-  tenants?: Record<string, unknown>
+/** The persisted trip fields of one scope entry (a JSON file entry or a SQLite row). */
+type KillSwitchEntryFields = Pick<KillSwitchState, 'active' | 'reason' | 'trippedBy' | 'trippedAt'>
+
+/** The single builder for an in-memory scope entry, shared by the file and DB decoders. */
+function killSwitchEntry(
+  f: KillSwitchEntryFields,
+  tenantId: string | null,
+  generation: number,
+): KillSwitchState {
+  return {
+    active: f.active,
+    reason: f.reason,
+    trippedBy: f.trippedBy,
+    trippedAt: f.trippedAt,
+    tenantId,
+    generation,
+  }
 }
 
-function parseKillSwitchEntry(
-  raw: unknown,
-  fallbackTenantId: string | null,
-  fallbackGeneration: number,
-): KillSwitchState | null {
-  if (!raw || typeof raw !== 'object') return null
-  const parsed = raw as Partial<KillSwitchState>
-  if (typeof parsed.active !== 'boolean') return null
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+const isOptionalString = (value: unknown): value is string | null | undefined =>
+  value === undefined || value === null || typeof value === 'string'
+
+const isOptionalNumber = (value: unknown): value is number | undefined =>
+  value === undefined || (typeof value === 'number' && Number.isFinite(value))
+
+const isNullableNumber = (value: unknown): value is number | null | undefined =>
+  value === null || isOptionalNumber(value)
+
+type FileEntry = KillSwitchEntryFields & {
+  tenantId: string | null | undefined
+  generation: number | undefined
+}
+
+/** One persisted file entry (the top-level slot or a `tenants[...]` value); `null` = malformed. */
+function decodeFileEntry(raw: unknown): FileEntry | null {
+  if (!isPlainObject(raw) || typeof raw.active !== 'boolean') return null
+  const { reason, trippedBy, tenantId, trippedAt, generation } = raw
+  if (!isOptionalString(reason) || !isOptionalString(trippedBy) || !isOptionalString(tenantId))
+    return null
+  if (!isNullableNumber(trippedAt) || !isOptionalNumber(generation)) return null
   return {
-    active: parsed.active,
-    reason: typeof parsed.reason === 'string' ? parsed.reason : null,
-    trippedBy: typeof parsed.trippedBy === 'string' ? parsed.trippedBy : null,
-    trippedAt: typeof parsed.trippedAt === 'number' ? parsed.trippedAt : null,
-    tenantId: fallbackTenantId ?? normalizeTenantId(parsed.tenantId),
-    generation: typeof parsed.generation === 'number' ? parsed.generation : fallbackGeneration,
+    active: raw.active,
+    reason: reason ?? null,
+    trippedBy: trippedBy ?? null,
+    trippedAt: trippedAt ?? null,
+    tenantId,
+    generation,
   }
 }
 
@@ -69,60 +99,55 @@ export function mergeExternalSnapshots(
 }
 
 /**
- * Convert a parsed JSON backing-file payload into a snapshot. `currentGeneration` is the
- * in-memory generation, used (+1) when the payload carries no generation. Returns `null` when the
- * payload has no boolean `active` slot. Throws (like the inline original) on a non-object payload.
+ * Validate and decode a parsed JSON backing-file payload in one pass. Every payload `persistExternal` writes
+ * decodes; anything else is `'unreadable'` and callers must fail closed (SL-KS-04). `currentGeneration` is the
+ * in-memory generation, used (+1) when the payload carries no generation.
  */
-export function parseFileSnapshotPayload(
-  parsed: KillSwitchFilePayload,
+export function decodeFileSnapshotPayload(
+  raw: unknown,
   currentGeneration: number,
-): ExternalKillSwitchSnapshot | null {
-  const topGen = typeof parsed.generation === 'number' ? parsed.generation : currentGeneration + 1
-  const globalGen = typeof parsed.globalGeneration === 'number' ? parsed.globalGeneration : topGen
+): ExternalKillSwitchSnapshot | 'unreadable' {
+  const top = decodeFileEntry(raw)
+  if (!top || !isPlainObject(raw)) return 'unreadable'
+  const { globalGeneration, tenants: rawTenants } = raw
+  if (!isOptionalNumber(globalGeneration)) return 'unreadable'
+  if (rawTenants !== undefined && !isPlainObject(rawTenants)) return 'unreadable'
+  const topGen = top.generation ?? currentGeneration + 1
+  const globalGen = globalGeneration ?? topGen
   const tenants = new Map<string, KillSwitchState>()
   let maxGen = Math.max(topGen, globalGen)
-  if (parsed.tenants && typeof parsed.tenants === 'object' && !Array.isArray(parsed.tenants)) {
-    for (const [rawKey, rawVal] of Object.entries(parsed.tenants)) {
-      const key = normalizeTenantId(rawKey)
-      if (!key) continue
-      const entry = parseKillSwitchEntry(rawVal, key, topGen)
-      if (entry) {
-        tenants.set(key, entry)
-        if (entry.generation > maxGen) maxGen = entry.generation
-      }
-    }
+  for (const [rawKey, rawVal] of Object.entries(rawTenants ?? {})) {
+    const entry = decodeFileEntry(rawVal)
+    if (!entry) return 'unreadable'
+    const key = normalizeTenantId(rawKey)
+    if (!key) continue
+    const generation = entry.generation ?? topGen
+    tenants.set(key, killSwitchEntry(entry, key, generation))
+    maxGen = Math.max(maxGen, generation)
   }
-  if (typeof parsed.active === 'boolean') {
-    const topTenant = normalizeTenantId(parsed.tenantId)
-    // Backwards compatibility: legacy single-slot tenant file must not overwrite global state.
-    if (topTenant && parsed.active) {
-      if (!tenants.has(topTenant)) {
-        tenants.set(topTenant, {
-          active: true,
-          reason: typeof parsed.reason === 'string' ? parsed.reason : null,
-          trippedBy: typeof parsed.trippedBy === 'string' ? parsed.trippedBy : null,
-          trippedAt: typeof parsed.trippedAt === 'number' ? parsed.trippedAt : null,
-          tenantId: topTenant,
-          generation: topGen,
-        })
-      }
-      return { global: emptyState(0), tenants, generation: maxGen }
-    }
-    return {
-      global: {
-        active: parsed.active,
-        reason: typeof parsed.reason === 'string' ? parsed.reason : null,
-        trippedBy: typeof parsed.trippedBy === 'string' ? parsed.trippedBy : null,
-        trippedAt: typeof parsed.trippedAt === 'number' ? parsed.trippedAt : null,
-        tenantId: null,
-        generation: globalGen,
-      },
-      tenants,
-      generation: maxGen,
-    }
+  const topTenant = normalizeTenantId(top.tenantId)
+  // Backwards compatibility: legacy single-slot tenant file must not overwrite global state.
+  if (topTenant && top.active) {
+    if (!tenants.has(topTenant)) tenants.set(topTenant, killSwitchEntry(top, topTenant, topGen))
+    return { global: emptyState(0), tenants, generation: maxGen }
   }
-  return null
+  return { global: killSwitchEntry(top, null, globalGen), tenants, generation: maxGen }
 }
+
+type KillSwitchRow = {
+  active: number
+  reason: string | null
+  tripped_by: string | null
+  tripped_at: number | null
+  generation: number
+}
+
+const rowFields = (r: KillSwitchRow): KillSwitchEntryFields => ({
+  active: r.active === 1,
+  reason: r.reason,
+  trippedBy: r.tripped_by,
+  trippedAt: r.tripped_at,
+})
 
 /** Read the global + per-tenant kill-switch rows from SQLite (`null` when absent/uninitialized). */
 export function readDbSnapshot(db: DatabaseSync): ExternalKillSwitchSnapshot | null {
@@ -131,30 +156,14 @@ export function readDbSnapshot(db: DatabaseSync): ExternalKillSwitchSnapshot | n
       .prepare(
         'SELECT active, reason, tripped_by, tripped_at, tenant_id, generation FROM kill_switch_state WHERE id = 1',
       )
-      .get() as
-      | {
-          active: number
-          reason: string | null
-          tripped_by: string | null
-          tripped_at: number | null
-          tenant_id: string | null
-          generation: number
-        }
-      | undefined
+      .get() as (KillSwitchRow & { tenant_id: string | null }) | undefined
     const tenantRows = (() => {
       try {
         return db
           .prepare(
             'SELECT tenant_id, active, reason, tripped_by, tripped_at, generation FROM kill_switch_tenants',
           )
-          .all() as Array<{
-          tenant_id: string
-          active: number
-          reason: string | null
-          tripped_by: string | null
-          tripped_at: number | null
-          generation: number
-        }>
+          .all() as Array<KillSwitchRow & { tenant_id: string }>
       } catch {
         return []
       }
@@ -166,40 +175,16 @@ export function readDbSnapshot(db: DatabaseSync): ExternalKillSwitchSnapshot | n
         const key = normalizeTenantId(tr.tenant_id)
         if (!key) continue
         if (tr.generation > maxGen) maxGen = tr.generation
-        tenants.set(key, {
-          active: tr.active === 1,
-          reason: tr.reason,
-          trippedBy: tr.tripped_by,
-          trippedAt: tr.tripped_at,
-          tenantId: key,
-          generation: tr.generation,
-        })
+        tenants.set(key, killSwitchEntry(rowFields(tr), key, tr.generation))
       }
       const legacyTenant = normalizeTenantId(row?.tenant_id)
       if (row && legacyTenant && row.active === 1) {
-        if (!tenants.has(legacyTenant)) {
-          tenants.set(legacyTenant, {
-            active: true,
-            reason: row.reason,
-            trippedBy: row.tripped_by,
-            trippedAt: row.tripped_at,
-            tenantId: legacyTenant,
-            generation: row.generation,
-          })
-        }
+        if (!tenants.has(legacyTenant))
+          tenants.set(legacyTenant, killSwitchEntry(rowFields(row), legacyTenant, row.generation))
         return { global: emptyState(0), tenants, generation: maxGen }
       }
       return {
-        global: row
-          ? {
-              active: row.active === 1,
-              reason: row.reason,
-              trippedBy: row.tripped_by,
-              trippedAt: row.tripped_at,
-              tenantId: null,
-              generation: row.generation,
-            }
-          : emptyState(0),
+        global: row ? killSwitchEntry(rowFields(row), null, row.generation) : emptyState(0),
         tenants,
         generation: maxGen,
       }

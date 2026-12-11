@@ -17,6 +17,6 @@ export {
   type Ok,
   type Result,
 } from './result.ts'
-export { evaluateRequestBudget, type BrokerRejection, type BrokerRejectionKind, type RequestBudgetInput } from './broker-result.ts'
+export type { BrokerRejection, BrokerRejectionKind } from './broker-result.ts'
 export { RunScope } from './run-scope.ts'
 export { defaultRuntimeEnv, type RuntimeEnv } from './runtime-env.ts'

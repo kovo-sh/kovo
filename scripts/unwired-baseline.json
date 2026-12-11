@@ -70,7 +70,6 @@
     "src/server/core/dedup/dedupe.ts::extractSpecDedupeFields",
     "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
     "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
-    "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
     "src/server/core/http/hop-by-hop.ts::HOP_BY_HOP_HEADERS",
     "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
@@ -235,6 +234,150 @@
       "expires": "2026-12-23"
     },
     {
+      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
+      "owner": "c51-w0-custody-facts",
+      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
+      "owner": "c51-w0-custody-facts",
+      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
+      "owner": "purge-2-dead-v8-verify",
+      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/core/dedup/dedupe.ts::evaluateSubmissionDedupe",
+      "owner": "kill-v8-stage2",
+      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
+      "expires": "2026-12-16"
+    },
+    {
+      "key": "src/server/core/dedup/dedupe.ts::extractSpecDedupeFields",
+      "owner": "purge-3-v8-orchestration",
+      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
+      "owner": "purge-2-dead-v8-verify",
+      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
+      "owner": "purge-2-dead-v8-verify",
+      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
+      "owner": "bl-r5-stream-4",
+      "ticket": "BL-R5-DELETE-RESPONSE-EVIDENCE-PORT",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
+      "owner": "c23-w0-dead-corroborator-purge",
+      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
+      "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/cve-broker.ts::parsePomDependencies",
+      "owner": "c23-w0-dead-corroborator-purge",
+      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
+      "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
+      "owner": "agents/c21-w1b-swarm-cutover",
+      "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
+      "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
+      "owner": "coding-swarm",
+      "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
+      "expires": "2027-01-15"
+    },
+    {
+      "key": "src/server/graph-coordinator.ts::decideNext",
+      "owner": "kill-v8-stage2",
+      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
+      "expires": "2026-12-16"
+    },
+    {
+      "key": "src/server/graph-coordinator.ts::EMPTY_PLANNER_ROUND_LIMIT",
+      "owner": "purge-3-v8-orchestration",
+      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/graph-coordinator.ts::extractChainHops",
+      "owner": "purge-3-v8-orchestration",
+      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/graph-coordinator.ts::formatChainHopsBrief",
+      "owner": "purge-3-v8-orchestration",
+      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
+      "owner": "c23-w0-dead-corroborator-purge",
+      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
+      "expires": "2026-12-19"
+    },
+    {
+      "key": "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
+      "owner": "purge-2-dead-v8-verify",
+      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
+      "owner": "purge-2-dead-v8-verify",
+      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/oracle-spec.ts::citedProofExchangeIds",
+      "owner": "purge-2-dead-v8-verify",
+      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
+      "expires": "2026-12-17"
+    },
+    {
+      "key": "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
+      "owner": "c42-w1-06-replay-floor-purge",
+      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/retry-governor.ts::isTypedOracleRemediationCode",
+      "owner": "c42-w1-06-replay-floor-purge",
+      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
+      "expires": "2026-12-31"
+    },
+    {
+      "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
+      "owner": "c47-mwpi-w0-s1",
+      "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
+      "expires": "2026-12-23"
+    },
+    {
+      "key": "src/server/runtime/sandbox/worker-backend.ts::buildWarmPoolPolicy",
+      "owner": "kill-v8-stage2",
+      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
+      "expires": "2026-12-16"
+    },
+    {
       "key": "src/server/boundary/custody/derived.ts::awaitAsyncConvergence",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
@@ -355,18 +498,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
-      "owner": "c51-w0-custody-facts",
-      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
-      "owner": "c51-w0-custody-facts",
-      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
       "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::OOB_PERSONA_HINT_BUDGETS",
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
@@ -391,64 +522,10 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/dedupe.ts::evaluateSubmissionDedupe",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/core/dedup/dedupe.ts::extractSpecDedupeFields",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/fx/broker-result.ts::evaluateRequestBudget",
-      "owner": "bitter-lesson-purge",
-      "ticket": "BITTER-LESSON-PURGE-W2-VERIFY-FINDING-STACK",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/core/http/hop-by-hop.ts::HOP_BY_HOP_HEADERS",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
-      "owner": "bl-r5-stream-4",
-      "ticket": "BL-R5-DELETE-RESPONSE-EVIDENCE-PORT",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
-      "owner": "c23-w0-dead-corroborator-purge",
-      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/cve-broker.ts::parsePomDependencies",
-      "owner": "c23-w0-dead-corroborator-purge",
-      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
-      "expires": "2026-12-19"
     },
     {
       "key": "src/server/discovery/audit/data-access-obligations.ts::isRowIdentifierKey",
@@ -583,70 +660,16 @@
       "expires": "2027-01-10"
     },
     {
-      "key": "src/server/engine/live-bootstrap.ts::computeV9MaxTurnsPerBranch",
-      "owner": "agents/c21-w1b-swarm-cutover",
-      "ticket": "C21-W1B-RETIRE-PER-WORKER-TURN-CLIFF-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
-      "owner": "coding-swarm",
-      "ticket": "C43-W0-03-ORPHANED-BY-ENGINE-DELETION",
-      "expires": "2027-01-15"
-    },
-    {
       "key": "src/server/engine/seed-surface.ts::armedRunSeedSurface",
       "owner": "dlv-w0b-unify-no-llm-turn-source",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1A",
       "expires": "2027-01-10"
     },
     {
-      "key": "src/server/graph-coordinator.ts::decideNext",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
-    },
-    {
-      "key": "src/server/graph-coordinator.ts::EMPTY_PLANNER_ROUND_LIMIT",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/graph-coordinator.ts::extractChainHops",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/graph-coordinator.ts::formatChainHopsBrief",
-      "owner": "purge-3-v8-orchestration",
-      "ticket": "PURGE-D3-V8-BRIEF-AND-HOP-CHECKPOINT-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
       "key": "src/server/host-fact-log.ts::isReservedEvidenceRole",
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
-      "owner": "c23-w0-dead-corroborator-purge",
-      "ticket": "C23-W0-CORROBORATOR-CASCADE-ORPHANS",
-      "expires": "2026-12-19"
-    },
-    {
-      "key": "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
     },
     {
       "key": "src/server/kernel/receipts/composite-script.ts::compositeProofsAgreeAcrossAttempts",
@@ -721,12 +744,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/oracle-spec.ts::citedProofExchangeIds",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
       "key": "src/server/own-org-terminal-guard.ts::extractSealMetadataHeaders",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
@@ -749,12 +766,6 @@
       "owner": "blk-p1-kill-floor-verdicts",
       "ticket": "BLK-P1-FLOOR-VERDICTS-CASCADE-ORPHANS",
       "expires": "2026-12-24"
-    },
-    {
-      "key": "src/server/proof-receipt.ts::validateReplayRecipeEnvelope",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
     },
     {
       "key": "src/server/protocol/request-compiler.ts::ANON_CONTROL_PLACEHOLDER",
@@ -803,18 +814,6 @@
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/retry-governor.ts::isTypedOracleRemediationCode",
-      "owner": "c42-w1-06-replay-floor-purge",
-      "ticket": "C42-W1-06-FLOOR-PURGE-KERNEL-CASCADE-ORPHANS",
-      "expires": "2026-12-31"
-    },
-    {
-      "key": "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
-      "owner": "c47-mwpi-w0-s1",
-      "ticket": "C47-MWPI-W1-BROKER-BARRIER-WIRING",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/run-safety-budgets.ts::RunAsyncPollBudgetLedger",
@@ -905,12 +904,6 @@
       "owner": "r3s-20-del-oss-dead",
       "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/runtime/sandbox/worker-backend.ts::buildWarmPoolPolicy",
-      "owner": "kill-v8-stage2",
-      "ticket": "KILL-V8-STAGE3-ORPHANED-V8-PRIMITIVES",
-      "expires": "2026-12-16"
     },
     {
       "key": "src/server/terminal-oracle-registry.ts::evaluateSingleHopProductionEnvelope",

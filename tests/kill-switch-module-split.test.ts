@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { DbContext } from '../src/server/storage/db-context.ts'
 import { describe, test } from 'node:test'
+import { KILL_SWITCH_POLL_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-kill-switch.ts'
 import * as snapshot from '../src/server/core/kill-switch/kill-switch-snapshot.ts'
 import * as state from '../src/server/core/kill-switch/kill-switch-state.ts'
 import * as facade from '../src/server/kill-switch.ts'
@@ -75,14 +76,63 @@ describe('kill-switch state + snapshot sub-modules', () => {
     assert.equal(tie.global.active, true)
   })
 
-  test('parseFileSnapshotPayload: legacy single-slot tenant never overwrites global', () => {
-    const legacy = snapshot.parseFileSnapshotPayload({ active: true, tenantId: 'acme' }, 4)
-    assert.equal(legacy?.global.active, false)
-    assert.equal(legacy?.tenants.get('acme')?.generation, 5)
-    assert.equal(snapshot.parseFileSnapshotPayload({ tenants: {} }, 0), null)
-    assert.throws(() =>
-      snapshot.parseFileSnapshotPayload(null as unknown as snapshot.KillSwitchFilePayload, 0),
-    )
+  test('decodeFileSnapshotPayload: one-pass validate + decode; legacy single-slot tenant never overwrites global', () => {
+    const decoded = (raw: unknown) => {
+      const snap = snapshot.decodeFileSnapshotPayload(raw, 4)
+      assert.notEqual(snap, 'unreadable')
+      return snap as Exclude<typeof snap, 'unreadable'>
+    }
+    const legacy = decoded({ active: true, tenantId: 'acme' })
+    assert.equal(legacy.global.active, false)
+    assert.equal(legacy.tenants.get('acme')?.generation, 5)
+    const current = decoded({
+      active: true,
+      reason: 'drill',
+      trippedBy: 'ops',
+      trippedAt: 7,
+      generation: 9,
+      globalGeneration: 8,
+      tenants: {
+        acme: { active: true, reason: null, generation: 11 },
+        ' default ': { active: true },
+      },
+    })
+    assert.deepEqual(current.global, {
+      active: true,
+      reason: 'drill',
+      trippedBy: 'ops',
+      trippedAt: 7,
+      tenantId: null,
+      generation: 8,
+    })
+    assert.deepEqual(current.tenants.get('acme'), {
+      active: true,
+      reason: null,
+      trippedBy: null,
+      trippedAt: null,
+      tenantId: 'acme',
+      generation: 11,
+    })
+    assert.equal(current.tenants.size, 1, 'the implicit default tenant is the global scope')
+    assert.equal(current.generation, 11)
+    // Fail closed on every malformed shape (previously split across a validator and a lenient parser).
+    for (const bad of [
+      null,
+      [],
+      'x',
+      { tenants: {} },
+      { active: 'yes' },
+      { active: false, reason: 3 },
+      { active: false, trippedAt: 'now' },
+      { active: false, generation: null },
+      { active: false, generation: Number.NaN },
+      { active: false, globalGeneration: null },
+      { active: false, tenants: [] },
+      { active: false, tenants: { acme: { active: 1 } } },
+      { active: false, tenants: { '': null } },
+    ]) {
+      assert.equal(snapshot.decodeFileSnapshotPayload(bad, 0), 'unreadable', JSON.stringify(bad))
+    }
   })
 
   test('readDbSnapshot: null before tables exist, tenant rows after a facade trip', () => {
@@ -96,6 +146,28 @@ describe('kill-switch state + snapshot sub-modules', () => {
       assert.equal(snap?.tenants.get('acme')?.active, true)
     } finally {
       db.close()
+    }
+  })
+
+  test('default external poll interval is the registered KILL_SWITCH_POLL_BUDGETS bound', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-ks-poll-'))
+    try {
+      const filePath = join(dir, 'kill-switch.json')
+      const interval = KILL_SWITCH_POLL_BUDGETS.pollIntervalMs
+      let t = 1_000
+      const ks = new facade.GlobalKillSwitch({ filePath, now: () => t })
+      assert.equal(ks.isActive(), false, 'first poll reads (no file yet)')
+      writeFileSync(filePath, JSON.stringify({ active: true, reason: 'sibling', generation: 9 }))
+      t += interval - 1
+      assert.equal(
+        ks.isActive(),
+        false,
+        'inside the registered interval the external state is not re-read',
+      )
+      t += 1
+      assert.equal(ks.isActive(), true, 'at the registered interval the sibling trip is adopted')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
