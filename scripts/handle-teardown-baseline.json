@@ -16,7 +16,6 @@
     "tests/boolean-base-scalar-guard.test.ts": 1,
     "tests/boolean-carrier-prefix-guard.test.ts": 1,
     "tests/boolean-operands-diag-and-sdk.test.ts": 1,
-    "tests/boundaries.test.ts": 1,
     "tests/boundary-abort-and-ws-connect-deadline.test.ts": 3,
     "tests/boundary-handle-teardown.test.ts": 1,
     "tests/browser-egress-loopback-http.test.ts": 1,

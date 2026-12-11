@@ -210,7 +210,7 @@ export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=2048}"
 # or in this categorized list.
 EXCLUDE_SPECS=(
   # docker-live: Live-LLM / Docker-daemon / real kovo-worker:v4 container suites
-  "docker-live|tests/boundaries.test.ts|requires Docker daemon + live-LLM env checks"
+  "docker-live|tests/boundaries-docker.test.ts|real kovo-worker:local Docker containers + real Playwright Chromium"
   "docker-live|tests/v2-upgrades.test.ts|spawns real Docker worker container for source audit"
   "docker-live|tests/v3-boundaries.test.ts|spawns real Docker worker & LabRunner containers"
   "docker-live|tests/v4-boundaries.test.ts|spawns real Docker worker & multi-service LabRunner"

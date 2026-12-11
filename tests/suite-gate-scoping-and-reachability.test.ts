@@ -246,7 +246,7 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
 
     // Placeholder files matching EXCLUDE_SPECS in run-fast-tests.sh so full-mode stale-exclude checks pass.
     const excludedPlaceholders = [
-      'tests/boundaries.test.ts',
+      'tests/boundaries-docker.test.ts',
       'tests/v2-upgrades.test.ts',
       'tests/v3-boundaries.test.ts',
       'tests/v4-boundaries.test.ts',

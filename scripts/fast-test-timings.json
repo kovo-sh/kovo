@@ -109,6 +109,7 @@
   "tests/boolean-base-scalar-guard.test.ts": 700,
   "tests/boolean-carrier-prefix-guard.test.ts": 600,
   "tests/boolean-operands-diag-and-sdk.test.ts": 300,
+  "tests/boundaries.test.ts": 6300,
   "tests/boundary-abort-and-ws-connect-deadline.test.ts": 400,
   "tests/boundary-handle-teardown.test.ts": 200,
   "tests/boundary-operation-ledger.test.ts": 200,
