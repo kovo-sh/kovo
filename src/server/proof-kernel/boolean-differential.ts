@@ -190,10 +190,11 @@ const parseForm = (t: string) => {
     return null
   }
 }
+// Stable sort by key only: a repeated key's value order stays in the shape (last-wins servers read it, BH79).
 const sortedParams = (sp: URLSearchParams) =>
   [...sp.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([k, v]) => `${k}=${v}`)
-    .sort()
     .join('&')
 const rawBodyOf = (a: BooleanDifferentialArm) =>
   typeof a.requestBody === 'string' && a.requestBody
