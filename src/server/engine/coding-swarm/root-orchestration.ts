@@ -32,7 +32,8 @@
  *   - `hostFacts()`: the raw per-turn footer facts (remaining runway `left=$<usd> (<pct>%) / <sec>s` read off the
  *     run's live, stall-credited deadline; `active_children` / `idle_worker_slots` / `max_children`; proves and
  *     `confirmed` each split
- *     `(authz=<n> non_authz=<n>)` by the shared non-AuthZ oracle classifier, `tier0_open`,
+ *     `(authz=<n> non_authz=<n>)` by the shared non-AuthZ oracle classifier, `status_403=<n>/<sends> (<pct>%)` once
+ *     any brokered send was answered HTTP 403 (a mostly-denied persona / surface is a pivot fact), `tier0_open`,
  *     `source_modules=<inspected>/<total>`), appended to the Root's turn (never a prefix rewrite).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
  *
@@ -59,7 +60,9 @@ import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-p
 import {
   realizedProveRunway,
   renderFinishLedgerFacts,
+  renderForbiddenShare,
   renderProveRunway,
+  type ForbiddenShare,
   type ProveRunway,
   type RejectClassCount,
   type RunwayMark,
@@ -136,6 +139,8 @@ export interface RootOrchestrationHost {
   unresolvedTransportErrorProves(): number
   /** Reject codes more than one settled non-dry-run prove ended on, most frequent first (`ProveRejectTally`). */
   repeatedRejectClasses(): readonly RejectClassCount[]
+  /** The run ledger's brokered sends and their HTTP 403 answers (`status_403` in `hostFacts`). */
+  forbiddenShare(): ForbiddenShare
   /** Coverage obligations still owed an attempt (`open` / `transient_error`), in the ledger's frontier order. */
   openFrontier(): RootOpenFrontier
   /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
@@ -388,7 +393,8 @@ export class RootOrchestrator {
       this.runwayFact(host.spendUsd(), this.secondsLeft()),
       `active_children=${active} idle_worker_slots=${Math.max(0, maxChildren - active)} max_children=${maxChildren}`,
       `proves_run=${renderSplit(host.provesRun())} confirmed=${renderSplit(host.confirmed())}` +
-        this.transportFact(),
+        this.transportFact() +
+        renderForbiddenShare(host.forbiddenShare()),
       `tier0_open=${host.openFrontier().tier0Open.length}`,
       `source_modules=${modules.inspected}/${modules.total}`,
     ].join(' ')

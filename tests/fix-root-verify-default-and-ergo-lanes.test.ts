@@ -57,6 +57,7 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     repeatedRejectClasses: () => [],
+    forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     openFrontier: () => ({
       tier0Open: [
         {

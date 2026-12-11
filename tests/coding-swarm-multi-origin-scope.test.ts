@@ -41,6 +41,7 @@ after(() => {
 const ledger = (): SwarmFloorLedger => ({
   sends: 0,
   sends2xx: 0,
+  sends403: 0,
   ok2xxOps: new Set(),
   confirmedByOracle: {},
 })
