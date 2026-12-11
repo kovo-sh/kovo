@@ -80,7 +80,7 @@ const counters: { -readonly [K in keyof RunFsCounters]: number } = {
 }
 
 export interface RunFsScrubOptions {
-  /** Run persona secret needles (`personaSecrets(resolveRunPersonas(..))`). */
+  /** Run persona secret needles (fail-closed `loadRunPersonaKeyring`). */
   readonly secrets: readonly NamedSecret[]
   /** ZDR mode additionally redacts PII. */
   readonly zdr: boolean

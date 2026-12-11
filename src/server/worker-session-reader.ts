@@ -13,8 +13,8 @@ import type { GlobalKillSwitch } from './kill-switch.ts'
 import { describeLoginAdapter, detectSessionExpiry, PersonaAuthManager } from './boundary/auth/persona-auth.ts'
 import { calibrationForRequest, normalizeVerifyPath, SessionLivenessError } from './boundary/auth/session-liveness.ts'
 import { sessionLivenessRefusalError } from './boundary/auth/session-liveness-refusal.ts'
-import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from './boundary/custody/vault.ts'
-import { loadKeyring, requireRedactionKeyring } from './core/result/stage-result.ts'
+import { loadRunPersonaKeyring, personaSecrets, refreshPersonaSession, resolveRunPersonas } from './boundary/custody/vault.ts'
+import { requireRedactionKeyring } from './core/result/stage-result.ts'
 import { redact } from './redact.ts'
 import type { NamedSecret } from './redact.ts'
 import type { Store } from './store.ts'
@@ -316,9 +316,7 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
 
   // Fail closed: an empty keyring (no approved personas) is legitimate, but a keyring that failed to
   // load throws `RedactionUnavailableError` — never render transcripts with `secrets = []`.
-  const secrets: NamedSecret[] = requireRedactionKeyring([
-    loadKeyring('persona_secrets', () => personaSecrets(resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds))),
-  ], 'worker session transcript')
+  const secrets: NamedSecret[] = requireRedactionKeyring([loadRunPersonaKeyring(storage, run)], 'worker session transcript')
 
   const turns: WorkerSessionTurn[] = []
   let unreadableRows = 0
