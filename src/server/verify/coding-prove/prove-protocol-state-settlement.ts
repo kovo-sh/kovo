@@ -23,6 +23,7 @@ import {
   decodeOp,
   type RestrictedFieldPremise,
 } from '../../kernel/oracles/protocol-state-mass-premise.ts'
+import { redact } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import { TranscriptStore } from '../../verify-claims.ts'
 import {
@@ -132,6 +133,38 @@ const fixFirst = (oracle: SubOracle, gaps: readonly string[]): string =>
   gaps.length > 0 ? `Fix first (${oracle}): ${gaps.join('; ')}. ` : ''
 const armGapHint = (oracle: SubOracle, state: RoundState): string =>
   fixFirst(oracle, armGaps(oracle, state))
+
+/**
+ * `Cited arms: role:'<tag>' METHOD /path; ...` over role-tagged host-recorded exchanges (distinct lines, so a burst
+ * renders once). Method + credential-redacted path only: never query, headers, or bodies. Empty when none is tagged.
+ */
+function citedArmsOf(exchanges: readonly (RecordedRoundExchange | undefined)[]): string {
+  const lines = new Set<string>()
+  for (const e of exchanges) {
+    if (e?.roleTag) lines.add(`role:'${e.roleTag}' ${e.method.toUpperCase()} ${redact(e.path)}`)
+  }
+  return lines.size > 0 ? `Cited arms: ${[...lines].join('; ')}. ` : ''
+}
+
+/**
+ * Sibling `protocol_state` sub-oracles and their required roles (registry contracts), leading with every sibling whose
+ * required roles the round's tags (synonyms included) already satisfy, so a mis-named class pivots instead of looping.
+ */
+function siblingOraclesOf(oracle: SubOracle, state: RoundState): string {
+  const siblings = [...CONTRACTS.values()].filter(c => c.mode !== oracle)
+  const roles = (c: OracleModeSpec): string => c.requiredRoles.map(r => `role:'${r}'`).join(', ')
+  const fits = siblings.filter(c =>
+    c.requiredRoles.every(r => firstRoleArm(state.exchanges, [c], r) !== undefined),
+  )
+  const lead = fits.map(
+    c => `The round's role tags satisfy ${c.mode}; name oracle '${c.mode}' if that is the class. `,
+  )
+  return `${lead.join('')}Sibling protocol_state oracles: ${siblings.map(c => `${c.mode} needs ${roles(c)}`).join('; ')}. `
+}
+
+/** Mismatch facts for a `missing_protocol_state_custody` / `*target_mismatch` rejection (host facts only). */
+const custodyGapFacts = (oracle: SubOracle, state: RoundState): string =>
+  `${citedArmsOf(state.exchanges)}${siblingOraclesOf(oracle, state)}`
 
 const SUB_ORACLES: ReadonlySet<string> = new Set(
   resolveOracleRoute('protocol_state')?.aliases ?? [],
@@ -648,12 +681,14 @@ export function settleProtocolState(
   if (shaped === null) {
     return reject(
       'missing_protocol_state_custody',
-      `${armGapHint(oracle, state)}${armHintOf(oracle)}`,
+      `${armGapHint(oracle, state)}${custodyGapFacts(oracle, state)}${armHintOf(oracle)}`,
     )
   }
   if ('gap' in shaped) {
     const gaps = [...armGaps(oracle, state), shaped.gap]
-    return reject(shaped.reasonCode, `${fixFirst(oracle, gaps)}${armHintOf(oracle)}`)
+    const facts =
+      shaped.reasonCode === 'missing_protocol_state_custody' ? custodyGapFacts(oracle, state) : ''
+    return reject(shaped.reasonCode, `${fixFirst(oracle, gaps)}${facts}${armHintOf(oracle)}`)
   }
   const out = dispatchNonAuthzCustody(shaped.request)
   const cited = shaped.cited.filter((e): e is RecordedRoundExchange => e !== undefined)
@@ -664,8 +699,9 @@ export function settleProtocolState(
     vulnClass: shaped.vulnClass,
     exchangeIds: [...new Set(cited.map(e => e.exchangeId))],
   }
+  const mismatch = out.reasonCode.endsWith('target_mismatch') ? ` ${citedArmsOf(cited)}` : ' '
   const rejectionHint = out.confirmed
     ? out.reason
-    : `${armGapHint(oracle, state)}${out.reason} ${armHintOf(oracle)}`
+    : `${armGapHint(oracle, state)}${out.reason}${mismatch}${armHintOf(oracle)}`
   return relayCustodyOutcome(out, resolvedPath, receipt, rejectionHint)
 }
