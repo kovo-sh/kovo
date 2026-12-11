@@ -9,7 +9,7 @@ import { connect as tlsConnect } from 'node:tls'
 import type { Duplex } from 'node:stream'
 import type { PublicAddress, RawHttpResponse, TlsMetadata } from './broker.ts'
 import { parseRawHeadersNullProto } from '../egress/gateway.ts'
-import { rawWirePathOf } from '../egress/gateway-http1.ts'
+import { rawHeaderCustody, rawWirePathOf } from '../egress/gateway-http1.ts'
 import { applyHeaderProfile, defaultUserAgent, TransportConfigError } from './transport-config.ts'
 import type { EgressProxy, MtlsMaterial, TransportConfig } from './transport-config.ts'
 import { readCappedResponseBody } from './transport-h2.ts'
@@ -126,6 +126,7 @@ export function readProxiedHttp1Response(
 ): void {
   const { methodName, cap, tls, egressIp, resolve, fail } = ctx
   const parsedHeaders = parseRawHeadersNullProto(res.rawHeaders)
+  const headerCustody = rawHeaderCustody(res.rawHeaders, parsedHeaders)
   if (!(ctx.readBody ?? false) || methodName === 'HEAD') {
     if (!ctx.isDone()) {
       ctx.markDone()
@@ -133,8 +134,10 @@ export function readProxiedHttp1Response(
         status: res.statusCode ?? 0,
         headers: parsedHeaders,
         body: '',
+        rawBytes: Buffer.alloc(0),
         bodyBytes: 0,
         bodyTruncated: false,
+        ...headerCustody,
         tls,
         ...(egressIp ? { egressIp } : {}),
       })
@@ -153,7 +156,7 @@ export function readProxiedHttp1Response(
     trackDecomp: stream => ctx.trackDecomp(stream),
     settle: read => {
       ctx.markDone()
-      resolve({ status: res.statusCode ?? 0, ...read, tls, ...(egressIp ? { egressIp } : {}) })
+      resolve({ status: res.statusCode ?? 0, ...read, ...headerCustody, tls, ...(egressIp ? { egressIp } : {}) })
     },
     fail,
   })

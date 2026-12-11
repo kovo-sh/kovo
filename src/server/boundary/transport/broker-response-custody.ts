@@ -8,9 +8,10 @@ import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { NamedSecret } from '../../redact.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
+import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
 
-/** Broker header-value ceiling (chars): `normalizeHeaders` clips longer values and the exchange surfaces it. */
-export const HEADER_VALUE_CEILING_CHARS = 2048
+/** Single reader-and-broker header-value ceiling (`normalizeHeaders` clips longer values; exchanges surface it). */
+export { HEADER_VALUE_CEILING_CHARS }
 
 export const joinedHeaderValue = (v: string | string[]): string =>
   Array.isArray(v) ? v.join(', ') : String(v)
