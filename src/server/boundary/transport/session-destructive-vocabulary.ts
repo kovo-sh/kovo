@@ -10,53 +10,59 @@
  * Paths match whole segments (raw and percent-decoded); operation names / control labels match anywhere in the text.
  */
 
-/** Word separator between the terms of one operation (`log-out`, `log_out`, `logOut`, `Log out`, `log.out`). */
-const SEP = '[-_.\\s]?'
-
-const SESSION_END_TERMS = [`(?:log|sign)${SEP}(?:out|off)(?:${SEP}all)?`]
-
-const TEARDOWN_TERMS = [
-  `(?:reset|revoke)${SEP}tokens?`,
-  `rotate${SEP}(?:keys?|tokens?)`,
-  `revoke${SEP}all`,
-  `(?:change|reset)${SEP}password`,
-  `reset${SEP}(?:mfa|2fa|totp)`,
-  `(?:delete|deactivate|close|destroy)${SEP}(?:my${SEP})?(?:account|org(?:ani[sz]ation)?|team|workspace)`,
-  `(?:delete|destroy|revoke)${SEP}(?:all${SEP})?sessions?`,
-  `cancel${SEP}(?:subscription|plan)`,
-  `transfer${SEP}ownership`,
+/**
+ * Session-end operations (separator `-` / `_` / `.` / space / none between terms: `log-out`, `logOut`, `Log out`).
+ * Every family is matched unanchored on operation text and as a whole path segment by {@link segmentNames}.
+ */
+const SESSION_END_RE = /(?:log|sign)[-_.\s]?(?:out|off)(?:[-_.\s]?all)?/i
+/**
+ * Credential / account teardown families, kept narrow (one family per pattern so no single pattern mixes vocabulary):
+ * session deletion, token / key / password / MFA rotation, account / org teardown, plan cancellation, ownership transfer.
+ */
+const TEARDOWN_FAMILIES: readonly RegExp[] = [
+  /(?:delete|destroy|revoke)[-_.\s]?(?:all[-_.\s]?)?sessions?/i,
+  /(?:reset|revoke)[-_.\s]?tokens?|rotate[-_.\s]?(?:keys?|tokens?)|revoke[-_.\s]?all/i,
+  /(?:change|reset)[-_.\s]?password|reset[-_.\s]?(?:mfa|2fa|totp)/i,
+  /(?:delete|deactivate|close|destroy)[-_.\s]?(?:my[-_.\s]?)?(?:account|org(?:ani[sz]ation)?|team|workspace)/i,
+  /cancel[-_.\s]?(?:subscription|plan)/i,
+  /transfer[-_.\s]?ownership/i,
 ]
+/** The session resource itself (`DELETE /api/session`, `DELETE /sessions/current`). */
+const SESSION_RESOURCE_RE = /^sessions?$/i
 
-const alternation = (terms: readonly string[]): string => `(?:${terms.join('|')})`
-/** Whole path segment (terminated by `/`, `.`, `;` or end) naming one of `terms`. */
-const segmentRe = (terms: readonly string[]): RegExp =>
-  new RegExp(`(?:^|/)${alternation(terms)}(?:[/.;]|$)`, 'i')
-
-const SESSION_END_SEGMENT_RE = segmentRe(SESSION_END_TERMS)
-const TEARDOWN_SEGMENT_RE = segmentRe(TEARDOWN_TERMS)
-/** A path segment naming the session resource itself (`DELETE /api/session`, `DELETE /sessions/current`). */
-const SESSION_RESOURCE_SEGMENT_RE = /(?:^|\/)sessions?(?:[/.;]|$)/i
-const OPERATION_TEXT_RE = new RegExp(alternation([...SESSION_END_TERMS, ...TEARDOWN_TERMS]), 'i')
-
-/** RFC 9110 safe methods never rotate a credential; every other method is treated as state-changing. */
-const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE'])
-
-/** Path (query / fragment ignored) tested raw AND percent-decoded so an encoded segment cannot slip past `re`. */
-function pathMatches(re: RegExp, pathOrPathAndQuery: string | null | undefined): boolean {
+/**
+ * True when some path segment (query / fragment ignored; tested raw AND percent-decoded) is exactly an operation one of
+ * `families` names, optionally followed by a `.ext` / `;param` suffix (`/logout.php`, `/logout;jsessionid=..`).
+ */
+function segmentNames(
+  families: readonly RegExp[],
+  pathOrPathAndQuery: string | null | undefined,
+): boolean {
   if (!pathOrPathAndQuery) return false
   const path = pathOrPathAndQuery.split(/[?#]/, 1)[0] ?? ''
-  if (re.test(path)) return true
+  const whole = (p: string): boolean =>
+    p.split('/').some(seg => {
+      const head = seg.split(/[.;]/, 1)[0] ?? ''
+      return families.some(re => {
+        const m = re.exec(head)
+        return m !== null && m.index === 0 && m[0].length === head.length
+      })
+    })
+  if (whole(path)) return true
   try {
-    return re.test(decodeURIComponent(path))
+    return whole(decodeURIComponent(path))
   } catch {
     // Malformed percent-encoding: the raw path was already checked above.
     return false
   }
 }
 
+/** RFC 9110 safe methods never rotate a credential; every other method is treated as state-changing. */
+const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE'])
+
 /** True when the path names a session-end route (logout / signout / logoff, `-all` variants). */
 export function isLogoutPath(pathOrPathAndQuery: string | null | undefined): boolean {
-  return pathMatches(SESSION_END_SEGMENT_RE, pathOrPathAndQuery)
+  return segmentNames([SESSION_END_RE], pathOrPathAndQuery)
 }
 
 /**
@@ -71,11 +77,11 @@ export function isSessionDestructiveRequest(
   if (isLogoutPath(pathOrPathAndQuery)) return true
   const verb = (method ?? 'GET').toUpperCase()
   if (SAFE_METHODS.has(verb)) return false
-  if (verb === 'DELETE' && pathMatches(SESSION_RESOURCE_SEGMENT_RE, pathOrPathAndQuery)) return true
-  return pathMatches(TEARDOWN_SEGMENT_RE, pathOrPathAndQuery)
+  if (verb === 'DELETE' && segmentNames([SESSION_RESOURCE_RE], pathOrPathAndQuery)) return true
+  return segmentNames(TEARDOWN_FAMILIES, pathOrPathAndQuery)
 }
 
 /** True when an operation name or control label (never a URL path) names a session-destructive operation. */
 export function isSessionDestructiveOperationText(text: string | null | undefined): boolean {
-  return Boolean(text) && OPERATION_TEXT_RE.test(text!)
+  return Boolean(text) && [SESSION_END_RE, ...TEARDOWN_FAMILIES].some(re => re.test(text!))
 }
