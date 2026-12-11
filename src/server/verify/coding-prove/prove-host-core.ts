@@ -20,8 +20,8 @@ import {
   DEFAULT_PROVE_DIALECTS_CATALOG,
   type ProveDialectsCatalog,
 } from './prove-dialects-catalog.ts'
-import { rankRole } from '../../core/auth/persona-rank.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+import { declaredPersonaRank } from './prove-persona-privilege.ts'
 import type {
   CodingProveRejection,
   RecordedProveExchange as RecordedRoundExchange,
@@ -316,7 +316,7 @@ export interface SandboxPersonaView {
   readonly tenant: string | null
   readonly role: string | null
   readonly authenticated: boolean
-  /** Kernel-parity declared role rank (`rankRole`, higher outranks); the RBAC recipes pair personas by it. */
+  /** Declared role rank (`declaredPersonaRank`, higher outranks); the RBAC recipes pair personas by it. */
   readonly rank: number | null
 }
 
@@ -327,13 +327,12 @@ export interface SandboxPersonaView {
  */
 export function sandboxPersonasOf(core: ProveHostCore): readonly SandboxPersonaView[] {
   const configured = [...core.personaMap.values()].map(p => {
-    const rank = p.authenticated ? rankRole(p.role) : -1
     return {
       id: p.id,
       tenant: p.tenant,
       role: p.role,
       authenticated: p.authenticated,
-      rank: rank >= 0 ? rank : null,
+      rank: declaredPersonaRank(p),
     }
   })
   if (core.personaMap.has(ANONYMOUS_PERSONA)) return configured

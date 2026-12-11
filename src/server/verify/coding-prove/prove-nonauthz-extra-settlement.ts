@@ -23,14 +23,14 @@ import { evaluateHeaderContract } from '../../kernel/oracles/header-contract.ts'
 import {
   evaluateSignedUrlUploadPolicy,
   type SignedUrlHandlerWitness,
-  type SignedUrlPersonaPrivilege,
 } from '../../kernel/oracles/signed-url-upload-policy.ts'
 import { assessMissingAuthenticationDifferential } from '../../kernel/support/missing-authentication.ts'
 import { sealWitnessedWireExchange, type WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
-import { roleRank, type ImpactStep } from '../../oracle-invariants.ts'
+import type { ImpactStep } from '../../oracle-invariants.ts'
 import { assertNever } from '../../run-status.ts'
 import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { signedUrlMintPrivilege } from './prove-persona-privilege.ts'
 import { nonAuthzMintLedgerOf } from './prove-host-mints.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND, FS_SENTINEL_UNAVAILABLE } from './prove-host-ports.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
@@ -44,7 +44,6 @@ import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-te
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-preflight-linter.ts'
 
-const PRIVILEGED_ROLE_FLOOR = roleRank('admin') ?? 2
 const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -618,14 +617,8 @@ export function settleSignedUrlUploadPolicy(
     typeof args.mintedUrl === 'string'
       ? args.mintedUrl
       : (firstHttpsUrlLeaf(probe.responseJson) ?? '')
-  const pInfo = personaInfoOf(core, probe.actorPersona)
-  const actorRank = roleRank(probe.actorRole)
-  const personaPrivilege: SignedUrlPersonaPrivilege =
-    !pInfo.authenticated || probe.actorPersona === 'anonymous'
-      ? 'anon'
-      : actorRank !== null && actorRank >= PRIVILEGED_ROLE_FLOOR
-        ? 'privileged'
-        : 'unprivileged'
+  // Host-declared persona privilege: an undeclared / opaque role is never an unprivileged minter (fail closed).
+  const personaPrivilege = signedUrlMintPrivilege(personaInfoOf(core, probe.actorPersona))
   // Anonymity is the broker-observed wire provenance only (absent provenance fails closed in the kernel).
   const wireCredentialProvenance = fact?.wireCredentialProvenance ?? null
   const mintedHeaders = stringRecordOf(args.mintedHeaders)

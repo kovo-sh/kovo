@@ -23,6 +23,7 @@ import {
   evaluateSingleHopProof,
   settleSingleHopProve,
 } from '../src/server/verify/coding-prove/prove-single-hop.ts'
+import { personaPrivilegeLookup } from '../src/server/verify/coding-prove/prove-persona-privilege.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
@@ -245,7 +246,13 @@ describe('(d) single-hop settlement helper', () => {
   }
   const settle = (factLog: HostFactLog, oracle: string, evidenceRefs: readonly string[]) =>
     evaluateSingleHopProof(
-      { runId: 'run-sh', origin: ORIGIN, factLog, kernel: createKernel() },
+      {
+        runId: 'run-sh',
+        origin: ORIGIN,
+        factLog,
+        kernel: createKernel(),
+        personaPrivilegeOf: personaPrivilegeLookup([]),
+      },
       { oracle, hypothesis: 'forged token reads admin settings', opId: null, evidenceRefs },
     )
 
@@ -280,6 +287,7 @@ describe('(d) single-hop settlement helper', () => {
         origin: ORIGIN,
         factLog,
         kernel: createKernel(),
+        personaPrivilegeOf: personaPrivilegeLookup([]),
         isRecorded: id => factLog.getExchange(id) !== undefined,
       },
       { oracle, hypothesis: 'forged token reads admin settings', evidenceRefs },
