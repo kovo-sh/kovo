@@ -1,29 +1,17 @@
-// @isolated: slow CI-shard and ledger drift-gate subprocess fixtures
+// @isolated: CI-shard runner subprocesses and ledger drift-gate subprocess fixtures
 /**
- * CI sharding, benchmark credential isolation, ledger provenance, and TMPDIR tooling suite.
+ * CI sharding and ledger provenance tooling suite.
  *
- * Consolidates former per-ticket r3 gate/benchmark tooling files (fast-test shard layout, gated-matrix
- * credential handling, ledger provenance/drift guards, tmpfs-safe TMPDIR defaults). Each former file lives in its
- * own `describe` block. The batch-boundary argument-validation and regression-floor vacuous-baseline cases moved
- * to the external benchmark repo together with those scripts.
+ * Consolidates former per-ticket r3 gate tooling files (fast-test shard layout, ledger provenance/drift guards).
+ * Each former file lives in its own `describe` block. Siblings split out to keep every file well under the
+ * fast-runner per-file wall budget under gate load: gated-matrix credential isolation lives in
+ * `tests/benchmark-matrix-credential-isolation.test.ts`, and tmpfs-safe TMPDIR defaults for the merge and
+ * fast-test runners live in `tests/runner-tmpdir-defaults.test.ts`.
  */
 
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -43,20 +31,7 @@ import {
   verifyGitShaProvenance,
 } from '../scripts/bench-ledger.ts'
 import type { LedgerRow } from '../scripts/bench-ledger.ts'
-import { cellEnv, parseMatrixArgs, prepareGatedCellDataDirs } from '../scripts/benchmark-agentic-matrix.ts'
-import type { MatrixCell } from '../scripts/benchmark-agentic-matrix.ts'
-import { ModelGate } from '../scripts/benchmark-parallel.ts'
-import {
-  acquireCredentialsDirEnv,
-  assertAgenticPreflight,
-  PreflightError,
-  prepareIsolatedDataDir,
-} from '../scripts/benchmark-realistic.ts'
 import { buildHermeticTestEnv, prepareHermeticTestDir } from '../scripts/runtime-profile.ts'
-import { agentTurn } from '../src/server/runtime/agent/agent-session.ts'
-import { CREDENTIALS_DIR_ENV, privateModelProfiles } from '../src/server/runtime/llm/model-settings.ts'
-import { classifyProviderFailure, defaultExplicitProviderTimeouts, providerPool } from '../src/server/runtime/llm/provider.ts'
-import { Store } from '../src/server/store.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 // Consolidated from tests/r3-01-ci-sharding.test.ts.
@@ -101,17 +76,51 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
     return { status: res.status ?? 1, stdout: res.stdout, stderr: res.stderr, parsed }
   }
 
-  test('R3-01: --shard 1/6..6/6 forms an exact disjoint union and spreads ux-/fix- UI suites evenly', () => {
-    const full = runFastRunner(['--check-only', '--quarantine', 'tests/QUARANTINE.json'])
+  /**
+   * Async twin of `runFastRunner` for independent, read-only runner invocations: running them concurrently
+   * keeps this file's wall time bounded on a contended gate host (each run is a full bash + node process).
+   */
+  function runFastRunnerAsync(args: string[]): Promise<ReturnType<typeof runFastRunner>> {
+    return new Promise((resolveRun, rejectRun) => {
+      const child = spawn('bash', [RUN_FAST_TESTS_SH, '--suites-only', '--json', '--jobs', '2', ...args], {
+        cwd: REPO_ROOT,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 60_000,
+      })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
+      child.on('error', rejectRun)
+      child.on('close', (code) => {
+        let parsed: Record<string, unknown> | null = null
+        try {
+          parsed = JSON.parse(stdout)
+        } catch {
+          parsed = null
+        }
+        resolveRun({ status: code ?? 1, stdout, stderr, parsed })
+      })
+    })
+  }
+
+  test('R3-01: --shard 1/6..6/6 forms an exact disjoint union and spreads ux-/fix- UI suites evenly', async () => {
+    const N = 6
+    const checkOnly = ['--check-only', '--quarantine', 'tests/QUARANTINE.json']
+    // Full inventory, all N shards, and a repeated shard 1/N run concurrently (all read-only --check-only).
+    const [full, repeat, ...shardRuns] = await Promise.all([
+      runFastRunnerAsync(checkOnly),
+      runFastRunnerAsync([...checkOnly, '--shard', `1/${N}`]),
+      ...Array.from({ length: N }, (_, i) => runFastRunnerAsync([...checkOnly, '--shard', `${i + 1}/${N}`])),
+    ])
     assert.equal(full.status, 0, `full --check-only failed: ${full.stdout} ${full.stderr}`)
     assert.equal(full.parsed?.ok, true)
     const expectedFastCount = Number(full.parsed?.fast)
     assert.ok(expectedFastCount > 50, `expected >50 fast files, got ${expectedFastCount}`)
 
-    const N = 6
     const shardFileLists: string[][] = []
     for (let k = 1; k <= N; k += 1) {
-      const res = runFastRunner(['--check-only', '--quarantine', 'tests/QUARANTINE.json', '--shard', `${k}/${N}`])
+      const res = shardRuns[k - 1]!
       assert.equal(res.status, 0, `shard ${k}/${N} --check-only failed: ${res.stdout} ${res.stderr}`)
       assert.equal(res.parsed?.ok, true)
       assert.equal(res.parsed?.shard, `${k}/${N}`)
@@ -151,7 +160,7 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
     )
 
     // Determinism: shard 1/6 returns identical file list on repeated calls.
-    const repeat = runFastRunner(['--check-only', '--quarantine', 'tests/QUARANTINE.json', '--shard', '1/6'])
+    assert.equal(repeat.status, 0, `repeat shard 1/${N} --check-only failed: ${repeat.stdout} ${repeat.stderr}`)
     assert.deepEqual(repeat.parsed?.shardFiles, shardFileLists[0])
   })
 
@@ -163,7 +172,7 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
     }
   })
 
-  test('R3-01: sharded execution scopes stale-quarantine checks to own shard while keeping global orphan/cap validation', (t) => {
+  test('R3-01: sharded execution scopes stale-quarantine checks to own shard while keeping global orphan/cap validation', async (t) => {
     const dir = makeTempDir(t, 'r301-shard-exec-')
     const testsDir = join(dir, 'tests')
     mkdirSync(testsDir, { recursive: true })
@@ -218,15 +227,18 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
     }, null, 2))
 
     // Shard 1/2 runs ux-alpha + unit-a; ux-beta's quarantine entry must NOT trigger false stale/missing errors.
-    const s1 = runFastRunner(['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '1/2'])
+    // Shard 2/2 runs ux-beta + unit-b; both shard runs are independent and execute concurrently.
+    const [s1, s2] = await Promise.all([
+      runFastRunnerAsync(['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '1/2']),
+      runFastRunnerAsync(['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '2/2']),
+    ])
     assert.equal(s1.status, 0, `shard 1/2 should PASS: ${s1.stdout} ${s1.stderr}`)
     assert.equal(s1.parsed?.ok, true)
     assert.equal(s1.parsed?.fast, 2)
     assert.equal(s1.parsed?.totalQuarantinedFail, 1)
     assert.deepEqual(s1.parsed?.staleEntries, [])
 
-    // Shard 2/2 runs ux-beta + unit-b; passes cleanly too.
-    const s2 = runFastRunner(['--tests-dir', testsDir, '--quarantine', qPath, '--now', '2026-11-26', '--shard', '2/2'])
+    // Shard 2/2 passes cleanly too.
     assert.equal(s2.status, 0, `shard 2/2 should PASS: ${s2.stdout} ${s2.stderr}`)
     assert.equal(s2.parsed?.ok, true)
     assert.equal(s2.parsed?.fast, 2)
@@ -333,354 +345,6 @@ describe('CI fast-test sharding and verify.yml shard layout', () => {
     for (const snippet of mandatorySubstrings) {
       assert.ok(raw.includes(snippet), `verify.yml missing mandatory check: ${snippet}`)
     }
-  })
-})
-
-// Consolidated from tests/r3-02-batch-boundary.test.ts.
-describe('gated benchmark matrix credential resolution', () => {
-  /**
-   * R3-02 batch-boundary real-run defect fixes (product side): model credential resolution across nested
-   * `prepareIsolatedDataDir` + `benchmark-agentic-matrix.ts` model-gate cell data dirs via read-only
-   * `KOVO_CREDENTIALS_DIR` (preserving M-15 anti-symlink hardening), plus loopback ModelGate egress.
-   */
-
-  const REPO_ROOT = resolve(import.meta.dirname, '..')
-  const TEST_KEY_CANARY = 'sk-or-v1-r302-batch-boundary-synthetic-test-key'
-
-  function makeTmpDir(t: { after: (fn: () => void) => void }, prefix: string): string {
-    const dir = mkdtempSync(join(tmpdir(), prefix))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    return dir
-  }
-
-  function createHostSourceDataDir(t: { after: (fn: () => void) => void }): {
-    dir: string
-    credDir: string
-    credentialId: string
-    profileName: string
-  } {
-    const dir = makeTmpDir(t, 'r302-host-data-')
-    const store = new Store(dir)
-    const workspaceId = store.workspace.id
-    const credDir = join(dir, 'credentials')
-    mkdirSync(credDir, { recursive: true, mode: 0o700 })
-    chmodSync(credDir, 0o700)
-    const credentialId = `model-${randomUUID()}`
-    const credPath = join(credDir, credentialId)
-    writeFileSync(credPath, TEST_KEY_CANARY, { mode: 0o600 })
-    chmodSync(credPath, 0o600)
-
-    const profileName = 'OpenRouter DeepSeek V4.1 Flash'
-    store.db.$client.prepare(
-      'insert into model_profiles (id, workspace_id, name, endpoint, model, protocol, credential_id, priority, '
-      + 'enabled, context_window, max_tokens, thinking_level, role_affinity, input_cost_per_mtok, '
-      + 'cached_input_cost_per_mtok, output_cost_per_mtok, health_state, cooldown_until, last_error, updated_at) '
-      + 'values (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
-    ).run(
-      randomUUID(),
-      workspaceId,
-      profileName,
-      'https://openrouter.ai/api/v1',
-      'deepseek/deepseek-v4.1-flash-1017',
-      'responses',
-      credentialId,
-      100,
-      128_000,
-      4_096,
-      'off',
-      'any',
-      0,
-      0,
-      0,
-      'closed',
-      Date.now(),
-    )
-    store.close()
-    return { dir, credDir, credentialId, profileName }
-  }
-
-  function walkRegularFiles(root: string): string[] {
-    const out: string[] = []
-    const walk = (dir: string): void => {
-      for (const entry of readdirSync(dir)) {
-        const full = join(dir, entry)
-        const st = lstatSync(full)
-        if (st.isSymbolicLink()) continue
-        if (st.isDirectory()) walk(full)
-        else if (st.isFile()) out.push(full)
-      }
-    }
-    walk(root)
-    return out
-  }
-
-  function hasAnySymlink(root: string): boolean {
-    let found = false
-    const walk = (dir: string): void => {
-      for (const entry of readdirSync(dir)) {
-        const full = join(dir, entry)
-        const st = lstatSync(full)
-        if (st.isSymbolicLink()) {
-          found = true
-          return
-        }
-        if (st.isDirectory()) walk(full)
-      }
-    }
-    walk(root)
-    return found
-  }
-
-  // ============================================================================
-  // 1. Model credential lookup across gated nested isolation
-  // ============================================================================
-
-  describe('R3-02 batch-fix: gated matrix nested isolation resolves host credentials via KOVO_CREDENTIALS_DIR', () => {
-    test('prepareGatedCellDataDirs + cellEnv + nested prepareIsolatedDataDir loads profile with zero key copies/symlinks', async (t) => {
-      const host = createHostSourceDataDir(t)
-      const outDir = makeTmpDir(t, 'r302-matrix-out-')
-      const gate = new ModelGate({ maxInFlightStreams: 4 })
-      await gate.start()
-      t.after(async () => {
-        await gate.close()
-      })
-
-      const args = parseMatrixArgs(
-        ['--apps', 'acme-saas', '--seeds', '1', '--modes', 'grey-box', '--data-dir', host.dir, '--out-dir', outDir],
-        {},
-      )
-      const overrides = prepareGatedCellDataDirs(args, gate)
-      const cell: MatrixCell = {
-        app: 'acme-saas',
-        seed: 1,
-        mode: 'grey-box',
-        seedSet: 'dev',
-        label: 'acme-saas-seed1-grey-box',
-      }
-      const gatedDir = overrides[cell.label]
-      assert.ok(gatedDir && existsSync(join(gatedDir, 'kovo.sqlite')))
-      assert.equal(existsSync(join(gatedDir, 'credentials', host.credentialId)), false, 'gated dir must not copy or symlink keys')
-
-      const childEnvironment = cellEnv(
-        cell,
-        { ...args, dataDirOverrides: overrides, credentialsDirOverride: host.credDir },
-        { PATH: process.env.PATH },
-      )
-      assert.equal(childEnvironment[CREDENTIALS_DIR_ENV], host.credDir)
-      assert.equal(childEnvironment.KOVO_DATA_DIR, gatedDir)
-      assert.equal(childEnvironment.KOVO_ALLOW_LOCAL_MODEL, '1', 'gated agentic cell must export KOVO_ALLOW_LOCAL_MODEL=1 for loopback ModelGate')
-
-      // --no-llm and --no-model-gate must NOT widen egress with KOVO_ALLOW_LOCAL_MODEL
-      const noLlmEnv = cellEnv(cell, { ...args, noLlm: true }, { PATH: process.env.PATH })
-      assert.equal(noLlmEnv[CREDENTIALS_DIR_ENV], undefined)
-      assert.equal(noLlmEnv.KOVO_ALLOW_LOCAL_MODEL, undefined)
-      const noGateEnv = cellEnv(cell, { ...args, modelGate: false }, { PATH: process.env.PATH })
-      assert.equal(noGateEnv.KOVO_ALLOW_LOCAL_MODEL, undefined)
-
-      // Simulate child benchmark-realistic.ts running prepareIsolatedDataDir on the gated source dir
-      const cellDataDir = join(outDir, 'cell-runtime-data')
-      const credEnv = withEnv({ [CREDENTIALS_DIR_ENV]: childEnvironment[CREDENTIALS_DIR_ENV] })
-      t.after(() => credEnv[Symbol.dispose]())
-
-      const nested = prepareIsolatedDataDir({ sourceDataDir: gatedDir, targetDir: cellDataDir })
-      assert.equal(nested.credentialsDir, host.credDir)
-      assert.deepEqual(nested.profileNames, [host.profileName])
-
-      const release = acquireCredentialsDirEnv(nested.credentialsDir)
-      t.after(() => release())
-      const cellStore = new Store(cellDataDir)
-      t.after(() => cellStore.close())
-      const resolved = privateModelProfiles(cellStore)
-      assert.equal(resolved.length, 1)
-      assert.equal(resolved[0]!.name, host.profileName)
-      assert.equal(resolved[0]!.key, TEST_KEY_CANARY)
-      assert.match(resolved[0]!.endpoint, new RegExp(`^http://127\\.0\\.0\\.1:${gate.port}/`))
-
-      // M-15 invariant: zero symlinks and zero key copies anywhere in outDir
-      assert.equal(hasAnySymlink(outDir), false, 'isolated/gated dirs must never contain symlinks')
-      const leaked = walkRegularFiles(outDir).filter(f => readFileSync(f, 'utf8').includes(TEST_KEY_CANARY))
-      assert.deepEqual(leaked, [], 'API key must never be copied into gated or cell data dirs')
-    })
-
-    test('nested prepareIsolatedDataDir still fails closed when KOVO_CREDENTIALS_DIR is missing or symlinked', async (t) => {
-      const host = createHostSourceDataDir(t)
-      const outDir = makeTmpDir(t, 'r302-nested-fail-')
-      const gatedDir = join(outDir, 'gated')
-      prepareIsolatedDataDir({ sourceDataDir: host.dir, targetDir: gatedDir })
-
-      const credEnv = withEnv({ [CREDENTIALS_DIR_ENV]: undefined })
-      t.after(() => credEnv[Symbol.dispose]())
-
-      // 1. No KOVO_CREDENTIALS_DIR -> empty gated credentials dir fails closed
-      assert.throws(
-        () => prepareIsolatedDataDir({ sourceDataDir: gatedDir, targetDir: join(outDir, 'cell-1') }),
-        (err: unknown) => err instanceof PreflightError && /has no readable credential file/i.test(err.message),
-      )
-
-      // 2. Symlinked KOVO_CREDENTIALS_DIR -> rejected by anti-symlink hardening
-      const symlinkCredDir = join(outDir, 'cred-link')
-      symlinkSync(host.credDir, symlinkCredDir, 'dir')
-      withEnv({ [CREDENTIALS_DIR_ENV]: symlinkCredDir }, () =>
-        assert.throws(
-          () => prepareIsolatedDataDir({ sourceDataDir: gatedDir, targetDir: join(outDir, 'cell-2') }),
-          (err: unknown) => err instanceof PreflightError && /symbolic link/i.test(err.message),
-        ),
-      )
-
-      // 3. Real 0700 KOVO_CREDENTIALS_DIR containing a symlinked credential file -> rejected
-      const fakeCredDir = join(outDir, 'real-dir-symlink-file')
-      mkdirSync(fakeCredDir, { mode: 0o700 })
-      chmodSync(fakeCredDir, 0o700)
-      symlinkSync(join(host.credDir, host.credentialId), join(fakeCredDir, host.credentialId))
-      withEnv({ [CREDENTIALS_DIR_ENV]: fakeCredDir }, () =>
-        assert.throws(
-          () => prepareIsolatedDataDir({ sourceDataDir: gatedDir, targetDir: join(outDir, 'cell-3') }),
-          (err: unknown) => err instanceof PreflightError && /symbolic link/i.test(err.message),
-        ),
-      )
-    })
-  })
-
-  describe('R3-02 loopback ModelGate egress, preflight fail-fast, and model_error detail preservation', () => {
-    test('gated cell profile streams through loopback ModelGate (peak>=1) with cellEnv, fails closed without KOVO_ALLOW_LOCAL_MODEL, and preserves EgressDenied detail without stream_drop misclassification', async (t) => {
-      const host = createHostSourceDataDir(t)
-      const outDir = makeTmpDir(t, 'r302-gate-e2e-')
-      const responseId = 'resp_r302_gate_ok'
-      const ssePayload = [
-        `event: response.created\ndata: ${JSON.stringify({ type: 'response.created', response: { id: responseId, status: 'in_progress', output: [] } })}\n\n`,
-        `event: response.output_item.added\ndata: ${JSON.stringify({ type: 'response.output_item.added', output_index: 0, item: { id: 'msg_1', type: 'message', status: 'in_progress', role: 'assistant', content: [] } })}\n\n`,
-        `event: response.output_text.delta\ndata: ${JSON.stringify({ type: 'response.output_text.delta', output_index: 0, item_id: 'msg_1', content_index: 0, delta: 'gate-ok' })}\n\n`,
-        `event: response.output_text.done\ndata: ${JSON.stringify({ type: 'response.output_text.done', output_index: 0, item_id: 'msg_1', content_index: 0, text: 'gate-ok' })}\n\n`,
-        `event: response.output_item.done\ndata: ${JSON.stringify({ type: 'response.output_item.done', output_index: 0, item: { id: 'msg_1', type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: 'gate-ok' }] } })}\n\n`,
-        `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { id: responseId, status: 'completed', output: [{ id: 'msg_1', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'gate-ok' }] }], usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 } } })}\n\n`,
-      ].join('')
-      const gate = new ModelGate({
-        maxInFlightStreams: 4,
-        fetchImpl: (async () => new Response(ssePayload, {
-          status: 200,
-          headers: { 'content-type': 'text/event-stream' },
-        })) as typeof fetch,
-      })
-      await gate.start()
-      t.after(async () => { await gate.close() })
-
-      const args = parseMatrixArgs(
-        ['--apps', 'acme-saas', '--seeds', '1', '--modes', 'grey-box', '--data-dir', host.dir, '--out-dir', outDir],
-        {},
-      )
-      const overrides = prepareGatedCellDataDirs(args, gate)
-      const cell: MatrixCell = {
-        app: 'acme-saas',
-        seed: 1,
-        mode: 'grey-box',
-        seedSet: 'dev',
-        label: 'acme-saas-seed1-grey-box',
-      }
-      const childEnvironment = cellEnv(
-        cell,
-        { ...args, dataDirOverrides: overrides, credentialsDirOverride: host.credDir },
-        { PATH: process.env.PATH },
-      )
-      assert.equal(childEnvironment.KOVO_ALLOW_LOCAL_MODEL, '1')
-
-      const credEnv = withEnv({ [CREDENTIALS_DIR_ENV]: childEnvironment[CREDENTIALS_DIR_ENV] })
-      t.after(() => credEnv[Symbol.dispose]())
-
-      const cellDataDir = join(outDir, 'cell-runtime')
-      const nested = prepareIsolatedDataDir({ sourceDataDir: overrides[cell.label]!, targetDir: cellDataDir })
-      const release = acquireCredentialsDirEnv(nested.credentialsDir)
-      t.after(() => release())
-      const cellStore = new Store(cellDataDir)
-      t.after(() => cellStore.close())
-      const resolved = privateModelProfiles(cellStore)
-      assert.equal(resolved.length, 1)
-
-      // 1. Without KOVO_ALLOW_LOCAL_MODEL: EgressGateway blocks before hitting gate (peak=0),
-      //    agentTurn preserves the redacted EgressDenied detail, and classifyProviderFailure
-      //    MUST NOT misclassify it as retryable stream_drop.
-      using _noLocalModel = withEnv({ KOVO_ALLOW_LOCAL_MODEL: undefined, KOVO_OFFLINE: undefined })
-      const sessionDir = makeTmpDir(t, 'r302-session-')
-      let blockedErr: Error | null = null
-      try {
-        await agentTurn({
-          directory: sessionDir,
-          sessionId: 'r302-blocked-check',
-          requestId: randomUUID(),
-          settings: resolved[0]!,
-          profiles: resolved,
-          scenario: 'coordinator',
-          roleAffinity: 'fast',
-          thinkingLevel: 'off',
-          prompt: 'ping',
-          signal: AbortSignal.timeout(10_000),
-        })
-      } catch (err) {
-        blockedErr = err instanceof Error ? err : new Error(String(err))
-      }
-      assert.ok(blockedErr, 'loopback ModelGate call without KOVO_ALLOW_LOCAL_MODEL must fail closed')
-      assert.match(blockedErr.message, /model_error.*Plaintext HTTP egress/i, 'agentTurn must preserve redacted model_error detail')
-      assert.equal(blockedErr.message.includes(TEST_KEY_CANARY), false, 'error detail must never leak API key')
-      assert.equal(gate.stats().peak, 0, 'EgressGateway must block before reaching loopback gate when KOVO_ALLOW_LOCAL_MODEL is unset')
-      assert.equal(
-        classifyProviderFailure(blockedErr),
-        null,
-        'EgressDenied detail in model_error must never be misclassified as retryable stream_drop',
-      )
-
-      // 2. With childEnvironment.KOVO_ALLOW_LOCAL_MODEL applied: providerPool reaches the loopback
-      //    ModelGate cleanly and streams the response (peak >= 1).
-      using _localModel = withEnv({ KOVO_ALLOW_LOCAL_MODEL: childEnvironment.KOVO_ALLOW_LOCAL_MODEL })
-      const { models, model } = providerPool(resolved, 'worker-investigation', {
-        signal: AbortSignal.timeout(10_000),
-        maxCalls: 2,
-        maxTransportRetries: 0,
-        timeouts: defaultExplicitProviderTimeouts,
-      })
-      const stream = models.stream(model, {
-        systemPrompt: 'Reply concisely.',
-        messages: [{ role: 'user', content: 'ping', timestamp: Date.now() }],
-        tools: [],
-      })
-      for await (const _ev of stream) { /* consume */ }
-      const res = await stream.result()
-      assert.equal(res.stopReason, 'stop')
-      assert.ok(gate.stats().peak >= 1, `expected loopback ModelGate peak >= 1, got ${gate.stats().peak}`)
-    })
-
-    test('assertAgenticPreflight fails fast (PreflightError exit 2) on loopback HTTP model profiles without KOVO_ALLOW_LOCAL_MODEL', () => {
-      assert.throws(
-        () => assertAgenticPreflight({
-          hasProfiles: true,
-          noLlm: false,
-          allowInertWorkers: false,
-          backendKind: 'docker',
-          workerSessions: true,
-          profileEndpoints: ['http://127.0.0.1:41234/kovo-gate/aHR0cHM6Ly9vcGVucm91dGVyLmFpL2FwaS92MQ'],
-          localModelEnabled: false,
-        }),
-        (err: unknown) => err instanceof PreflightError && err.exitCode === 2 && /KOVO_ALLOW_LOCAL_MODEL=1/.test(err.message),
-      )
-
-      // Passes when KOVO_ALLOW_LOCAL_MODEL is enabled or when endpoint is public HTTPS
-      assert.doesNotThrow(() => assertAgenticPreflight({
-        hasProfiles: true,
-        noLlm: false,
-        allowInertWorkers: false,
-        backendKind: 'docker',
-        workerSessions: true,
-        profileEndpoints: ['http://127.0.0.1:41234/kovo-gate/aHR0cHM6Ly9vcGVucm91dGVyLmFpL2FwaS92MQ'],
-        localModelEnabled: true,
-      }))
-      assert.doesNotThrow(() => assertAgenticPreflight({
-        hasProfiles: true,
-        noLlm: false,
-        allowInertWorkers: false,
-        backendKind: 'docker',
-        workerSessions: true,
-        profileEndpoints: ['https://openrouter.ai/api/v1'],
-        localModelEnabled: false,
-      }))
-    })
   })
 })
 
@@ -990,10 +654,14 @@ describe('ledger provenance, isolation, drift gate, and worker source hash', () 
 
     test('run-fast-tests.sh passes when writing to KOVO_LEDGER_ROOT and fails on benchmarks/results drift', (t) => {
       const tmpTests = makeTmpDir(t, 'r302-drift-tests-')
-      const leakFile = join(REPO_ROOT, `benchmarks/results/runs/r302-synthetic-leak-${process.pid}.jsonl`)
-      t.after(() => {
-        rmSync(leakFile, { force: true })
-      })
+      // Disposable runner root (git repo + `scripts`/`node_modules` symlinks): the deliberate leak below lands
+      // in its own benchmarks/results/, never in the shared checkout that concurrent runner subprocesses snapshot.
+      const runnerRoot = makeTmpDir(t, 'r302-drift-root-')
+      for (const entry of ['scripts', 'node_modules']) symlinkSync(join(REPO_ROOT, entry), join(runnerRoot, entry))
+      writeFileSync(join(runnerRoot, '.gitignore'), 'benchmarks/results/\n')
+      execFileSync('git', ['init', '-q'], { cwd: runnerRoot, stdio: 'ignore' })
+      const runnerScript = join(runnerRoot, 'scripts/run-fast-tests.sh')
+      const leakFile = join(runnerRoot, `benchmarks/results/runs/r302-synthetic-leak-${process.pid}.jsonl`)
 
       // 1. Clean test using KOVO_LEDGER_ROOT passes with zero drift
       writeFileSync(
@@ -1013,8 +681,8 @@ test('writes inside KOVO_LEDGER_ROOT only', () => {
 
       const passRes = spawnSync(
         'bash',
-        ['scripts/run-fast-tests.sh', '--suites-only', '--tests-dir', tmpTests, '--jobs', '1', '--json'],
-        { cwd: REPO_ROOT, encoding: 'utf8' },
+        [runnerScript, '--suites-only', '--tests-dir', tmpTests, '--jobs', '1', '--json'],
+        { cwd: runnerRoot, encoding: 'utf8' },
       )
       assert.equal(passRes.status, 0, `expected clean run PASS: ${passRes.stderr}\n${passRes.stdout}`)
       const passJson = JSON.parse(passRes.stdout) as { ok: boolean; ledgerDrift: string[] }
@@ -1039,10 +707,9 @@ test('rogue leak into benchmarks/results/runs', () => {
 
       const failRes = spawnSync(
         'bash',
-        ['scripts/run-fast-tests.sh', '--suites-only', '--tests-dir', tmpTests, '--jobs', '1', '--json'],
-        { cwd: REPO_ROOT, encoding: 'utf8' },
+        [runnerScript, '--suites-only', '--tests-dir', tmpTests, '--jobs', '1', '--json'],
+        { cwd: runnerRoot, encoding: 'utf8' },
       )
-      rmSync(leakFile, { force: true })
       assert.notEqual(failRes.status, 0, 'leaking into benchmarks/results/runs/ MUST fail run-fast-tests.sh')
       const failJson = JSON.parse(failRes.stdout) as { ok: boolean; ledgerDrift: string[] }
       assert.equal(failJson.ok, false)
@@ -1110,351 +777,5 @@ test('rogue leak into benchmarks/results/runs', () => {
         assert.match(res.stderr, /unknown argument/)
       }
     })
-  })
-})
-
-// Consolidated from tests/r3-tmpdir-default.test.ts.
-describe('tmpfs-safe TMPDIR defaults for merge and fast-test runners', () => {
-  /**
-   * Regression tests for `/tmp` tmpfs protection + short AF_UNIX-safe TMPDIR paths in
-   * `scripts/merge-stream.sh` and `scripts/run-fast-tests.sh`.
-   *
-   * Verifies:
-   *  1. When `TMPDIR` is unset/empty and `KOVO_TMPDIR` (or `$HOME/guardian-bench-tmp`)
-   *     exists and is writable, both scripts create a per-invocation `kg-*` subdirectory
-   *     on disk; when that path exceeds 24 bytes, they bridge it via a short `/tmp/kt-*`
-   *     symlink (`<= 24` bytes) resolving via `realpathSync` into `KOVO_TMPDIR`, and remove
-   *     BOTH the symlink and target directory cleanly on exit (pass or fail).
-   *  2. When the real `kg-*` path is already `<= 24` bytes, `TMPDIR` points directly to it
-   *     without creating an unnecessary `/tmp/kt-*` symlink.
-   *  3. When neither `KOVO_TMPDIR` nor `$HOME/guardian-bench-tmp` exists, both scripts
-   *     fall back cleanly to `/tmp` with zero errors.
-   *  4. When `TMPDIR` is already explicitly set by the caller, both scripts preserve it
-   *     and never delete the caller's directory on exit.
-   */
-
-  const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-  const MERGE_STREAM_SH = join(REPO_ROOT, 'scripts/merge-stream.sh')
-  const RUN_FAST_TESTS_SH = join(REPO_ROOT, 'scripts/run-fast-tests.sh')
-
-  function makeTempDir(t: { after: (fn: () => void) => void }, prefix: string): string {
-    const dir = mkdtempSync(join(tmpdir(), prefix))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    return dir
-  }
-
-  function pathAbsent(p: string): boolean {
-    try {
-      lstatSync(p)
-      return false
-    } catch {
-      return true
-    }
-  }
-
-  function cleanTmpEnv(overrides: Record<string, string | undefined>): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = { ...process.env }
-    delete env.TMPDIR
-    delete env.TMP
-    delete env.TEMP
-    delete env.KOVO_TMPDIR
-    for (const [k, v] of Object.entries(overrides)) {
-      if (v === undefined) delete env[k]
-      else env[k] = v
-    }
-    return env
-  }
-
-  function initTempGitRepo(t: { after: (fn: () => void) => void }): {
-    repo: string
-    git: (...args: string[]) => string
-  } {
-    const repo = makeTempDir(t, 'kt-repo-')
-    const git = (...args: string[]) =>
-      execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-    git('init', '-b', 'main')
-    git('config', 'user.email', 'tmpdir-test@example.invalid')
-    git('config', 'user.name', 'Tmpdir Tester')
-    writeFileSync(join(repo, 'app.txt'), 'ok\n')
-    git('add', '.')
-    git('commit', '-m', 'initial main')
-    git('checkout', '-b', 'feat/change')
-    writeFileSync(join(repo, 'app.txt'), 'updated\n')
-    git('add', '.')
-    git('commit', '-m', 'update app')
-    git('checkout', 'main')
-    return { repo, git }
-  }
-
-  interface MergeProbeData {
-    cwd: string
-    tmpdir: string
-    tmpdirReal: string
-    tmpdirIsSymlink: boolean
-  }
-
-  function makeMergeProbeGate(markerPath: string, exitCode = 0): string {
-    const script =
-      `const fs = require("node:fs");` +
-      `const td = process.env.TMPDIR || "";` +
-      `fs.writeFileSync(process.argv[1], JSON.stringify({` +
-      `  cwd: process.cwd(),` +
-      `  tmpdir: td,` +
-      `  tmpdirReal: td ? fs.realpathSync(td) : "",` +
-      `  tmpdirIsSymlink: td ? fs.lstatSync(td).isSymbolicLink() : false,` +
-      `}));` +
-      (exitCode !== 0 ? `process.exit(${exitCode});` : '')
-    return `node -e '${script}' ${JSON.stringify(markerPath)}`
-  }
-
-  test('merge-stream.sh uses short symlinked TMPDIR for long KOVO_TMPDIR, cleans up symlink + target on pass/fail, and falls back cleanly', (t) => {
-    const { repo } = initTempGitRepo(t)
-    const stateDir = makeTempDir(t, 'kt-state-')
-    const kovoTmpRoot = makeTempDir(t, 'kt-kovo-')
-    const longKovoTmp = join(kovoTmpRoot, 'deeply-nested-btrfs-storage-path-exceeding-fifty-bytes')
-    mkdirSync(longKovoTmp, { recursive: true })
-    assert.ok(longKovoTmp.length > 50, `expected long KOVO_TMPDIR > 50 bytes, got ${longKovoTmp.length}`)
-    const longKovoTmpReal = realpathSync(longKovoTmp)
-    const markerDir = makeTempDir(t, 'kt-mark-')
-
-    // (a) Long KOVO_TMPDIR (>50 bytes) & TMPDIR unset -> short TMPDIR (<=24 bytes) resolving into KOVO_TMPDIR/kg-*, both cleaned on EXIT (pass)
-    const passMarker = join(markerDir, 'pass.json')
-    const passRes = spawnSync(
-      'bash',
-      [MERGE_STREAM_SH, 'feat/change', '--base', 'main', '--dry-run', '--skip-ci-check', '--skip-kernel-review', '--gate-cmd', makeMergeProbeGate(passMarker), '--json'],
-      {
-        cwd: repo,
-        env: cleanTmpEnv({ KOVO_GATE_STATE_DIR: stateDir, KOVO_TMPDIR: longKovoTmp }),
-        encoding: 'utf8',
-      },
-    )
-    assert.equal(passRes.status, 0, `merge-stream dry-run failed: ${passRes.stderr}`)
-    const passData = JSON.parse(readFileSync(passMarker, 'utf8')) as MergeProbeData
-    assert.ok(
-      passData.tmpdir.length > 0 && passData.tmpdir.length <= 24,
-      `expected short TMPDIR <= 24 bytes, got ${passData.tmpdir.length} (${passData.tmpdir})`,
-    )
-    assert.equal(passData.tmpdirIsSymlink, true, `expected symlinked TMPDIR for long KOVO_TMPDIR, got ${passData.tmpdir}`)
-    assert.ok(
-      passData.tmpdirReal.startsWith(`${longKovoTmpReal}/kg-`),
-      `expected realpath(TMPDIR) under ${longKovoTmpReal}/kg-*, got ${passData.tmpdirReal}`,
-    )
-    assert.ok(
-      passData.cwd.startsWith(`${passData.tmpdirReal}/kovo-merge-stream-`),
-      `expected merge worktree under ${passData.tmpdirReal}/kovo-merge-stream-*, got ${passData.cwd}`,
-    )
-    assert.equal(pathAbsent(passData.tmpdir), true, 'short TMPDIR symlink must be removed on exit')
-    assert.equal(pathAbsent(passData.tmpdirReal), true, 'real TMPDIR target dir must be removed on exit')
-    assert.deepEqual(readdirSync(longKovoTmp), [], 'KOVO_TMPDIR must have no leftover kg-* subdirs after pass')
-
-    // (a2) Cleanup removes BOTH symlink and target dir even on gate failure
-    const failMarker = join(markerDir, 'fail.json')
-    const failRes = spawnSync(
-      'bash',
-      [MERGE_STREAM_SH, 'feat/change', '--base', 'main', '--dry-run', '--skip-ci-check', '--skip-kernel-review', '--gate-cmd', makeMergeProbeGate(failMarker, 1), '--json'],
-      {
-        cwd: repo,
-        env: cleanTmpEnv({ KOVO_GATE_STATE_DIR: stateDir, KOVO_TMPDIR: longKovoTmp }),
-        encoding: 'utf8',
-      },
-    )
-    assert.notEqual(failRes.status, 0, 'failing gate must exit non-zero')
-    const failData = JSON.parse(readFileSync(failMarker, 'utf8')) as MergeProbeData
-    assert.ok(failData.tmpdir.length <= 24, `expected short TMPDIR <= 24 bytes on failure, got ${failData.tmpdir}`)
-    assert.ok(failData.tmpdirReal.startsWith(`${longKovoTmpReal}/kg-`))
-    assert.equal(pathAbsent(failData.tmpdir), true, 'short TMPDIR symlink must be removed even on gate failure')
-    assert.equal(pathAbsent(failData.tmpdirReal), true, 'real TMPDIR target dir must be removed even on gate failure')
-    assert.deepEqual(readdirSync(longKovoTmp), [], 'KOVO_TMPDIR must have no leftovers after failure')
-
-    // (a3) Short KOVO_TMPDIR where REAL_TMPDIR <= 24 bytes -> exported directly without symlink
-    const shortKovoTmp = mkdtempSync('/tmp/ks-')
-    t.after(() => rmSync(shortKovoTmp, { recursive: true, force: true }))
-    // '/tmp/ks-XXXXXX' is 14 bytes; '/tmp/ks-XXXXXX/kg-YYYYYY' is 24 bytes (<= 24).
-    assert.ok(shortKovoTmp.length + '/kg-XXXXXX'.length <= 24, `expected short real tmpdir <= 24 bytes for ${shortKovoTmp}`)
-    const shortMarker = join(markerDir, 'short.json')
-    const shortRes = spawnSync(
-      'bash',
-      [MERGE_STREAM_SH, 'feat/change', '--base', 'main', '--dry-run', '--skip-ci-check', '--skip-kernel-review', '--gate-cmd', makeMergeProbeGate(shortMarker), '--json'],
-      {
-        cwd: repo,
-        env: cleanTmpEnv({ KOVO_GATE_STATE_DIR: stateDir, KOVO_TMPDIR: shortKovoTmp }),
-        encoding: 'utf8',
-      },
-    )
-    assert.equal(shortRes.status, 0, `short KOVO_TMPDIR merge-stream failed: ${shortRes.stderr}`)
-    const shortData = JSON.parse(readFileSync(shortMarker, 'utf8')) as MergeProbeData
-    assert.equal(shortData.tmpdirIsSymlink, false, `expected direct TMPDIR without symlink when <= 24 bytes, got ${shortData.tmpdir}`)
-    assert.ok(shortData.tmpdir.startsWith(`${shortKovoTmp}/kg-`), `expected ${shortKovoTmp}/kg-*, got ${shortData.tmpdir}`)
-    assert.equal(pathAbsent(shortData.tmpdir), true, 'direct short TMPDIR must be removed on exit')
-    assert.deepEqual(readdirSync(shortKovoTmp), [], 'short KOVO_TMPDIR must be clean after exit')
-
-    // (b) KOVO_TMPDIR points to nonexistent dir & TMPDIR unset -> falls back cleanly to /tmp
-    const missingKovoTmp = join(markerDir, 'does-not-exist')
-    const fbMarker = join(markerDir, 'fallback.json')
-    const fbRes = spawnSync(
-      'bash',
-      [MERGE_STREAM_SH, 'feat/change', '--base', 'main', '--dry-run', '--skip-ci-check', '--skip-kernel-review', '--gate-cmd', makeMergeProbeGate(fbMarker), '--json'],
-      {
-        cwd: repo,
-        env: cleanTmpEnv({ KOVO_GATE_STATE_DIR: stateDir, KOVO_TMPDIR: missingKovoTmp }),
-        encoding: 'utf8',
-      },
-    )
-    assert.equal(fbRes.status, 0, `fallback merge-stream failed: ${fbRes.stderr}`)
-    const fbData = JSON.parse(readFileSync(fbMarker, 'utf8')) as MergeProbeData
-    assert.equal(fbData.tmpdir, '', 'TMPDIR should remain unset when KOVO_TMPDIR does not exist')
-    assert.ok(fbData.cwd.startsWith('/tmp/kovo-merge-stream-'), `expected /tmp fallback worktree, got ${fbData.cwd}`)
-    assert.equal(existsSync(missingKovoTmp), false, 'nonexistent KOVO_TMPDIR must not be created')
-
-    // (c) Explicit caller TMPDIR is preserved and never deleted on exit
-    const callerTmp = makeTempDir(t, 'kt-caller-')
-    const expMarker = join(markerDir, 'explicit.json')
-    const expRes = spawnSync(
-      'bash',
-      [MERGE_STREAM_SH, 'feat/change', '--base', 'main', '--dry-run', '--skip-ci-check', '--skip-kernel-review', '--gate-cmd', makeMergeProbeGate(expMarker), '--json'],
-      {
-        cwd: repo,
-        env: cleanTmpEnv({ KOVO_GATE_STATE_DIR: stateDir, TMPDIR: callerTmp, KOVO_TMPDIR: longKovoTmp }),
-        encoding: 'utf8',
-      },
-    )
-    assert.equal(expRes.status, 0, `explicit TMPDIR merge-stream failed: ${expRes.stderr}`)
-    const expData = JSON.parse(readFileSync(expMarker, 'utf8')) as MergeProbeData
-    assert.equal(expData.tmpdir, callerTmp, 'caller TMPDIR must be preserved')
-    assert.ok(expData.cwd.startsWith(`${realpathSync(callerTmp)}/kovo-merge-stream-`), 'worktree must use caller TMPDIR')
-    assert.equal(existsSync(callerTmp), true, 'caller TMPDIR must NOT be deleted on exit')
-    assert.deepEqual(readdirSync(longKovoTmp), [], 'KOVO_TMPDIR must remain untouched when TMPDIR is set')
-
-    // (d) Default $HOME/guardian-bench-tmp discovery when KOVO_TMPDIR and TMPDIR are both unset
-    const fakeHome = makeTempDir(t, 'kt-home-')
-    const defaultBenchTmp = join(fakeHome, 'guardian-bench-tmp')
-    mkdirSync(defaultBenchTmp, { recursive: true })
-    const defaultBenchTmpReal = realpathSync(defaultBenchTmp)
-    const homeMarker = join(markerDir, 'home.json')
-    const homeRes = spawnSync(
-      'bash',
-      [MERGE_STREAM_SH, 'feat/change', '--base', 'main', '--dry-run', '--skip-ci-check', '--skip-kernel-review', '--gate-cmd', makeMergeProbeGate(homeMarker), '--json'],
-      {
-        cwd: repo,
-        env: cleanTmpEnv({ KOVO_GATE_STATE_DIR: stateDir, HOME: fakeHome }),
-        encoding: 'utf8',
-      },
-    )
-    assert.equal(homeRes.status, 0, `default HOME bench-tmp merge-stream failed: ${homeRes.stderr}`)
-    const homeData = JSON.parse(readFileSync(homeMarker, 'utf8')) as MergeProbeData
-    assert.ok(homeData.tmpdir.length > 0 && homeData.tmpdir.length <= 24, `expected short TMPDIR <= 24 bytes, got ${homeData.tmpdir}`)
-    assert.ok(
-      homeData.tmpdirReal.startsWith(`${defaultBenchTmpReal}/kg-`),
-      `expected realpath(TMPDIR) under ${defaultBenchTmpReal}/kg-*, got ${homeData.tmpdirReal}`,
-    )
-    assert.equal(pathAbsent(homeData.tmpdir), true, 'short TMPDIR symlink must be removed after exit')
-    assert.equal(pathAbsent(homeData.tmpdirReal), true, 'real TMPDIR under $HOME/guardian-bench-tmp must be removed after exit')
-    assert.deepEqual(readdirSync(defaultBenchTmp), [], '$HOME/guardian-bench-tmp must be clean after exit')
-  })
-
-  interface RftProbeData {
-    childTmp: string
-    childTmpReal: string
-    parentTmp: string
-    parentTmpReal: string
-    parentIsSymlink: boolean
-  }
-
-  test('run-fast-tests.sh uses short symlinked TMPDIR for long KOVO_TMPDIR, cleans up symlink + target on exit, and falls back cleanly', (t) => {
-    const miniTestsDir = makeTempDir(t, 'kt-tests-')
-    const kovoTmpRoot = makeTempDir(t, 'kt-rft-')
-    const longKovoTmp = join(kovoTmpRoot, 'deeply-nested-btrfs-storage-path-exceeding-fifty-bytes')
-    mkdirSync(longKovoTmp, { recursive: true })
-    assert.ok(longKovoTmp.length > 50, `expected long KOVO_TMPDIR > 50 bytes, got ${longKovoTmp.length}`)
-    const longKovoTmpReal = realpathSync(longKovoTmp)
-    const markerDir = makeTempDir(t, 'kt-rft-m-')
-
-    const markerFile = join(markerDir, 'observed.json')
-    // Mini test records its observed hermetic TMPDIR and parent run TMPDIR before exit cleanup runs.
-    writeFileSync(
-      join(miniTestsDir, 'probe-tmpdir.test.ts'),
-      `import { lstatSync, realpathSync, writeFileSync } from 'node:fs'\n` +
-        `import { dirname } from 'node:path'\n` +
-        `import { test } from 'node:test'\n` +
-        `test('record tmpdir', () => {\n` +
-        `  const childTmp = process.env.TMPDIR || ''\n` +
-        `  const parentTmp = childTmp ? dirname(dirname(childTmp)) : ''\n` +
-        `  writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({\n` +
-        `    childTmp,\n` +
-        `    childTmpReal: childTmp ? realpathSync(childTmp) : '',\n` +
-        `    parentTmp,\n` +
-        `    parentTmpReal: parentTmp ? realpathSync(parentTmp) : '',\n` +
-        `    parentIsSymlink: parentTmp ? lstatSync(parentTmp).isSymbolicLink() : false,\n` +
-        `  }))\n` +
-        `})\n`,
-    )
-
-    // (a) Long KOVO_TMPDIR (>50 bytes) & TMPDIR unset -> effective parent TMPDIR <= 24 bytes resolving into KOVO_TMPDIR/kg-*, both cleaned on exit
-    const res = spawnSync(
-      'bash',
-      [RUN_FAST_TESTS_SH, '--suites-only', '--tests-dir', miniTestsDir, '--jobs', '1', '--json'],
-      {
-        cwd: REPO_ROOT,
-        env: cleanTmpEnv({ KOVO_TMPDIR: longKovoTmp }),
-        encoding: 'utf8',
-      },
-    )
-    assert.equal(res.status, 0, `run-fast-tests failed: ${res.stdout}\n${res.stderr}`)
-    const observed = JSON.parse(readFileSync(markerFile, 'utf8')) as RftProbeData
-    assert.ok(
-      observed.parentTmp.length > 0 && observed.parentTmp.length <= 24,
-      `expected effective run TMPDIR <= 24 bytes, got ${observed.parentTmp.length} (${observed.parentTmp})`,
-    )
-    assert.equal(observed.parentIsSymlink, true, `expected symlinked run TMPDIR for long KOVO_TMPDIR, got ${observed.parentTmp}`)
-    assert.ok(
-      observed.parentTmpReal.startsWith(`${longKovoTmpReal}/kg-`),
-      `expected realpath(TMPDIR) under ${longKovoTmpReal}/kg-*, got ${observed.parentTmpReal}`,
-    )
-    assert.ok(
-      observed.childTmpReal.startsWith(`${observed.parentTmpReal}/kf-`),
-      `expected child sandbox realpath inside ${observed.parentTmpReal}/kf-*, got ${observed.childTmpReal}`,
-    )
-    assert.equal(pathAbsent(observed.parentTmp), true, 'short TMPDIR symlink must be removed on exit')
-    assert.equal(pathAbsent(observed.parentTmpReal), true, 'real TMPDIR target dir must be removed on exit')
-    assert.deepEqual(readdirSync(longKovoTmp), [], 'run-fast-tests must remove per-run kg-* dir on exit')
-
-    // (b) KOVO_TMPDIR points to nonexistent dir & TMPDIR unset -> falls back cleanly to /tmp
-    const missingDir = join(markerDir, 'missing-kovo-tmp')
-    const fbRes = spawnSync(
-      'bash',
-      [RUN_FAST_TESTS_SH, '--suites-only', '--tests-dir', miniTestsDir, '--jobs', '1', '--json'],
-      {
-        cwd: REPO_ROOT,
-        env: cleanTmpEnv({ KOVO_TMPDIR: missingDir }),
-        encoding: 'utf8',
-      },
-    )
-    assert.equal(fbRes.status, 0, `run-fast-tests fallback failed: ${fbRes.stdout}\n${fbRes.stderr}`)
-    const observedFallback = JSON.parse(readFileSync(markerFile, 'utf8')) as RftProbeData
-    assert.ok(
-      observedFallback.childTmp.startsWith('/tmp/kf-'),
-      `expected /tmp/kf-* fallback when KOVO_TMPDIR is absent, got ${observedFallback.childTmp}`,
-    )
-    assert.equal(existsSync(missingDir), false, 'nonexistent KOVO_TMPDIR must not be created')
-
-    // (c) Explicit caller TMPDIR is preserved and not deleted on exit
-    const callerTmp = makeTempDir(t, 'kt-rft-caller-')
-    const expRes = spawnSync(
-      'bash',
-      [RUN_FAST_TESTS_SH, '--suites-only', '--tests-dir', miniTestsDir, '--jobs', '1', '--json'],
-      {
-        cwd: REPO_ROOT,
-        env: cleanTmpEnv({ TMPDIR: callerTmp, KOVO_TMPDIR: longKovoTmp }),
-        encoding: 'utf8',
-      },
-    )
-    assert.equal(expRes.status, 0, `run-fast-tests explicit TMPDIR failed: ${expRes.stdout}\n${expRes.stderr}`)
-    const observedExplicit = JSON.parse(readFileSync(markerFile, 'utf8')) as RftProbeData
-    assert.ok(
-      observedExplicit.childTmp.startsWith(`${resolve(callerTmp)}/kf-`),
-      `expected child TMPDIR under explicit caller TMPDIR ${callerTmp}, got ${observedExplicit.childTmp}`,
-    )
-    assert.equal(existsSync(callerTmp), true, 'explicit caller TMPDIR must not be deleted on exit')
-    assert.deepEqual(readdirSync(longKovoTmp), [], 'KOVO_TMPDIR must remain unused when TMPDIR is set')
   })
 })
