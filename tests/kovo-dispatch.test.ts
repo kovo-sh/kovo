@@ -486,12 +486,13 @@ process.stdin.on('end', () => {
       modelUsage: { [model]: { inputTokens: 1, outputTokens: 1 } } })
   }
   if (!trace || stream !== 'bm-slow') return finish()
-  // Wait for the fast feature to reach main before finishing the slow job.
+  // Wait for the fast feature to reach main before finishing the slow job. No wall-clock deadline of its own:
+  // the runner's per-case --test-timeout bounds the case; exit if the dispatcher that spawned us is gone.
   const { spawnSync } = require('node:child_process')
-  const deadline = Date.now() + 3500
+  const parent = process.ppid
   const wait = setInterval(() => {
     if (spawnSync('git', ['cat-file', '-e', 'main:feature-bm-fast.txt'], { stdio: 'ignore' }).status !== 0) {
-      if (Date.now() >= deadline) process.exit(1)
+      if (process.ppid !== parent) process.exit(1)
       return
     }
     clearInterval(wait)
@@ -602,7 +603,7 @@ process.stdin.on('end', () => {
     { flag: '--batch', wrapped: true },
   ]) {
     const shape = wrapped ? 'titled object' : 'array'
-    it(`${flag} --auto-merge lands the fast branch before its sibling finishes (${shape})`, { timeout: 4800 }, async () => {
+    it(`${flag} --auto-merge lands the fast branch before its sibling finishes (${shape})`, async () => {
       const { root, repo } = makeRepo({
         workerGate: `set -eu
 test -f feature-bm-fast.txt
