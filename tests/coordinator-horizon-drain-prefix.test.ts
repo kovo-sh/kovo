@@ -91,6 +91,7 @@ function rootFacts(cfg: KovoEngineConfig, now: () => number): RootOrchestrator {
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
+    repeatedRejectClasses: () => [],
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 0,

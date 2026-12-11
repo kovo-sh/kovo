@@ -48,8 +48,7 @@ import {
 } from '../../core/budgets/run-safety-budgets-workload.ts'
 import type {
   KovoEngineConfig,
-  ProofScriptInput,
-  ProofScriptOutcome,
+  ObligationOutcome,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
@@ -59,8 +58,10 @@ import {
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
 import {
   realizedProveRunway,
+  renderFinishLedgerFacts,
   renderProveRunway,
   type ProveRunway,
+  type RejectClassCount,
   type RunwayMark,
 } from './root-finish-runway.ts'
 import {
@@ -133,6 +134,8 @@ export interface RootOrchestrationHost {
   confirmed(): OracleClassSplit
   /** Prove keys whose latest verdict is still a brokered-send transport failure (`ProveTransportErrorLedger`). */
   unresolvedTransportErrorProves(): number
+  /** Reject codes more than one settled non-dry-run prove ended on, most frequent first (`ProveRejectTally`). */
+  repeatedRejectClasses(): readonly RejectClassCount[]
   /** Coverage obligations still owed an attempt (`open` / `transient_error`), in the ledger's frontier order. */
   openFrontier(): RootOpenFrontier
   /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
@@ -154,27 +157,6 @@ const splitTotal = (s: OracleClassSplit): number => s.authz + s.nonAuthz
 const renderSplit = (s: OracleClassSplit): string =>
   `${splitTotal(s)} (authz=${s.authz} non_authz=${s.nonAuthz})`
 
-/**
- * Run-scoped tally of prove keys (`oracle` + protocol `opId`, else the verdict's `pathTemplate`) whose LATEST kernel
- * verdict is a brokered-send transport failure: the typed `errorClass === 'http_error'` bucket, never a text read. Any
- * later non-transport verdict on the same key (confirmed or a settled rejection) resolves it. One `Set` of open keys,
- * bounded by the run's distinct prove keys and dropped with the run's agentic scope.
- */
-export class ProveTransportErrorLedger {
-  private readonly open = new Set<string>()
-
-  /** Fold one non-dry-run prove verdict. */
-  settle(input: ProofScriptInput, outcome: ProofScriptOutcome): void {
-    const key = `${input.oracle} ${input.opId ?? outcome.pathTemplate ?? ''}`
-    if (outcome.errorClass === 'http_error') this.open.add(key)
-    else this.open.delete(key)
-  }
-
-  unresolved(): number {
-    return this.open.size
-  }
-}
-
 /** One open coverage obligation as raw facts (a structural subset of the host ledger's obligation). */
 export interface RootFrontierLead {
   readonly method: string
@@ -184,6 +166,8 @@ export interface RootFrontierLead {
   readonly handlerRef: string | null
   /** Settled attempts on the obligation (`0`: no prove ever attempted it; a transient error still counts one). */
   readonly attempts: number
+  /** Ledger outcome (`open` / `transient_error` on the pending frontier). */
+  readonly outcome: ObligationOutcome
 }
 
 /** The open frontier the Root's facts read (complete, best tier first). */
@@ -626,6 +610,7 @@ export class RootOrchestrator {
       `[host facts] finish_scan not applied yet (one reflection per run): ${this.runwayFacts(spend, secondsLeft)}`,
       ...(boardLeads.length === 0 ? [] : [this.boardLeadsLine(boardLeads)]),
       this.leadsLine('tier0_open', frontier.tier0Open, ROOT_REFLECTION_TIER0_LEADS),
+      this.ledgerFacts(events, frontier),
       this.nextFinishLine(
         now,
         'the next finish_scan call with an explicit disposition is accepted.',
@@ -650,7 +635,15 @@ export class RootOrchestrator {
     if (now.tier0Unattempted < previous.tier0Unattempted) this.tier0Progress = this.mark()
     if (now.tier0Unattempted > 0 && this.runwayBounded()) {
       const runway = this.proveRunway(now.tier0Unattempted)
-      if (runway.release === null) return this.tier0Hold(previous, now, reports, frontier, runway)
+      if (runway.release === null)
+        return this.tier0Hold(
+          previous,
+          now,
+          reports,
+          frontier,
+          runway,
+          this.ledgerFacts(events, frontier),
+        )
       o.host.counter(`root.finish.accepted_${runway.release}`)
     }
     if (newLeads.length === 0 && reports === 0) return null
@@ -661,6 +654,7 @@ export class RootOrchestrator {
       `[host facts] finish_scan not applied yet (delta since the previous reflection): ${this.hostFacts()} ` +
         `worker_reports_since=${reports}${since}`,
       ...(newLeads.length === 0 ? [] : [this.boardLeadsLine(newLeads)]),
+      this.ledgerFacts(events, frontier),
       this.nextFinishLine(
         now,
         'the next finish_scan call with an explicit disposition is accepted unless these facts move.',
@@ -675,6 +669,7 @@ export class RootOrchestrator {
     reports: number,
     frontier: RootOpenFrontier,
     runway: ProveRunway,
+    ledgerFacts: string,
   ): string {
     const { host } = this.o
     this.reflected = now
@@ -688,10 +683,23 @@ export class RootOrchestrator {
         `(since the previous finish_scan: ${since}): elapsed_sec=${host.elapsedSec()} ` +
         `${this.runwayFacts(host.spendUsd(), this.secondsLeft())} ${renderProveRunway(runway)}`,
       this.leadsLine('tier0_unattempted', unattemptedTier0(frontier), ROOT_REFLECTION_TIER0_LEADS),
+      ledgerFacts,
       `[host facts] a reflection or a ${FINISH_SCAN_PI_TOOL.name} call attempts no obligation; each one above ` +
         `stays unattempted until a prove settles it (directly or through a ${SPAWN_WORKER_PI_TOOL.name} verify worker).`,
       this.tier0HeldLine(now.tier0Unattempted),
     ].join('\n')
+  }
+
+  /** Unexploited runway: unclaimed board leads, tier-0 rejected only agent-side, repeated reject codes. */
+  private ledgerFacts(events: readonly SwarmBoardEvent[], frontier: RootOpenFrontier): string {
+    const { host } = this.o
+    const unclaimed = unclaimedBoardLeads(events).map(l => l.seq)
+    const facts = {
+      unclaimed,
+      tier0Open: frontier.tier0Open,
+      repeated: host.repeatedRejectClasses(),
+    }
+    return renderFinishLedgerFacts(facts, name => host.counter(name))
   }
 
   /** When the next `finish_scan` is applied, given the unattempted tier-0 frontier. */

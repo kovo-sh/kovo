@@ -11,6 +11,9 @@
  * the first prove there is no realized cost: the hold then lasts until the budget or the window is spent.
  */
 
+import { classifyProveSettlement } from '../../core/coverage/prove-outcome-classifier.ts'
+import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+
 /** Spend, wall clock and kernel proves (any worker, any verdict) at one point of the run. */
 export interface RunwayMark {
   readonly spendUsd: number
@@ -87,5 +90,113 @@ export function renderProveRunway(r: ProveRunway): string {
   return (
     `usd_per_prove=${r.usdPerProve.toFixed(4)} sec_per_prove=${Math.round(r.secPerProve)} ` +
     `idle_since_tier0_progress=${renderMark(r.idle)} tier0_unattempted_cost=${renderMark(r.owed)}`
+  )
+}
+
+// ---- unexploited-runway host facts on a `finish_scan` reply (raw tallies, never a gate) -----------------------------
+
+/**
+ * Run-scoped tally of prove keys (`oracle` + protocol `opId`, else the verdict's `pathTemplate`) whose LATEST kernel
+ * verdict is a brokered-send transport failure: the typed `errorClass === 'http_error'` bucket, never a text read. Any
+ * later non-transport verdict on the same key (confirmed or a settled rejection) resolves it. One `Set` of open keys,
+ * bounded by the run's distinct prove keys and dropped with the run's agentic scope.
+ */
+export class ProveTransportErrorLedger {
+  private readonly open = new Set<string>()
+
+  /** Fold one non-dry-run prove verdict. */
+  settle(input: ProofScriptInput, outcome: ProofScriptOutcome): void {
+    const key = `${input.oracle} ${input.opId ?? outcome.pathTemplate ?? ''}`
+    if (outcome.errorClass === 'http_error') this.open.add(key)
+    else this.open.delete(key)
+  }
+
+  unresolved(): number {
+    return this.open.size
+  }
+}
+
+/** One machine reject code and the settled non-dry-run proves that ended on it. */
+export interface RejectClassCount {
+  readonly code: string
+  readonly count: number
+}
+
+/**
+ * Run-scoped tally of the machine reject code (`classifyProveSettlement` precedence: `reasonCode`, else `failedStage`,
+ * else `errorClass`) of every non-confirmed, non-dry-run prove verdict. One `Map` keyed by the distinct host reject
+ * codes, dropped with the run's agentic scope.
+ */
+export class ProveRejectTally {
+  private readonly counts = new Map<string, number>()
+
+  /** Fold one non-dry-run prove verdict (a confirmation, or a verdict with no machine code, tallies nothing). */
+  settle(outcome: ProofScriptOutcome): void {
+    if (outcome.confirmed) return
+    const { reasonCode } = classifyProveSettlement(outcome)
+    if (reasonCode !== null) this.counts.set(reasonCode, (this.counts.get(reasonCode) ?? 0) + 1)
+  }
+
+  /** Codes more than one prove ended on, most frequent first (ties in code order). */
+  repeated(): RejectClassCount[] {
+    return [...this.counts]
+      .filter(([, count]) => count > 1)
+      .map(([code, count]) => ({ code, count }))
+      .sort((a, b) => b.count - a.count || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
+  }
+}
+
+/** An open frontier obligation's ledger outcome + attempt count (structural subset of `RootFrontierLead`). */
+interface AttemptedLead {
+  readonly outcome: string
+  readonly attempts: number
+}
+
+/** Raw unexploited-runway facts of one `finish_scan` reply. */
+export interface FinishLedgerFacts {
+  /** Board seqs of `kovo-board lead` hand-offs no worker was spawned on since they were posted (board order). */
+  readonly unclaimed: readonly number[]
+  /** The open tier-0 frontier (`open` / `transient_error`). */
+  readonly tier0Open: readonly AttemptedLead[]
+  /** {@link ProveRejectTally.repeated}. */
+  readonly repeated: readonly RejectClassCount[]
+}
+
+// kovo-cap: render:lane=root_finish_facts — board lead seqs / reject codes inlined per list; the rest render as
+// `(+N more)` and count `root.finish_facts.<list>_truncated` (every lead stays on the board, every code in the tally).
+const FINISH_FACTS_LISTED = 5
+
+function renderListed(
+  label: string,
+  items: readonly string[],
+  counter: (name: string) => void,
+): string {
+  const omitted = items.length - Math.min(FINISH_FACTS_LISTED, items.length)
+  if (omitted > 0) counter(`root.finish_facts.${label}_truncated`)
+  return (
+    items.slice(0, FINISH_FACTS_LISTED).join(',') + (omitted === 0 ? '' : ` (+${omitted} more)`)
+  )
+}
+
+/**
+ * `[host facts] runway_unexploited: board_leads_unclaimed=<n> [#<seq>,..] tier0_open_rejected_agent_side=<n>
+ * repeated_reject_classes=<code>:<n>,..|none`. `tier0_open_rejected_agent_side` counts open (not `transient_error`)
+ * tier-0 obligations with attempts: every verdict on them classified `open` (a script / contract / setup error the
+ * worker can fix) — a kernel refutation would have settled them off the frontier.
+ */
+export function renderFinishLedgerFacts(
+  f: FinishLedgerFacts,
+  counter: (name: string) => void,
+): string {
+  const leads = f.unclaimed.map(seq => `#${seq}`)
+  const agentSide = f.tier0Open.filter(l => l.outcome === 'open' && l.attempts > 0).length
+  const codes = f.repeated.map(c => `${c.code}:${c.count}`)
+  const listedLeads =
+    leads.length === 0 ? '' : ` [${renderListed('board_leads_unclaimed', leads, counter)}]`
+  const listedCodes =
+    codes.length === 0 ? 'none' : renderListed('repeated_reject_classes', codes, counter)
+  return (
+    `[host facts] runway_unexploited: board_leads_unclaimed=${leads.length}${listedLeads} ` +
+    `tier0_open_rejected_agent_side=${agentSide} repeated_reject_classes=${listedCodes}`
   )
 }

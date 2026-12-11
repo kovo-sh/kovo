@@ -404,6 +404,7 @@ function orchestrator(f: {
     provesRun: () => ({ authz: (f.provesRun ?? 2) + landed, nonAuthz: 0 }),
     confirmed: () => ({ authz: f.confirmed ?? 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
+    repeatedRejectClasses: () => [],
     openFrontier: () => ({
       tier0Open: Array.from({ length: f.tier0Open ?? 3 }, (_, i) => ({
         method: 'GET',
@@ -411,6 +412,7 @@ function orchestrator(f: {
         oracleFamily: 'idor',
         handlerRef: null,
         attempts: landed > 0 ? 1 : 0,
+        outcome: 'open' as const,
       })),
     }),
     sourceModulesProgress: () => f.modules ?? { inspected: 1, total: 4 },
@@ -459,6 +461,8 @@ describe('C49 6B: one universal reflection on the first finish_scan', () => {
         'seconds_to_deadline=500 left=$1.50 (75%) / 500s active_children=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
         'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4\n' +
         '[host facts] tier0_open: GET /api/t0 oracle=idor; GET /api/t1 oracle=idor; GET /api/t2 oracle=idor\n' +
+        '[host facts] runway_unexploited: board_leads_unclaimed=0 tier0_open_rejected_agent_side=0 ' +
+        'repeated_reject_classes=none\n' +
         '[host facts] tier0_unattempted=3: finish_scan is applied once every tier-0 obligation was attempted, ' +
         'the runway left cannot fund one more prove at the realized usd_per_prove / sec_per_prove, or ' +
         'the runway spent since the last tier-0 attempt reaches tier0_unattempted_cost.',

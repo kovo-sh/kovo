@@ -42,6 +42,7 @@ const lead = (i: number, handlerRef: string | null = null): RootFrontierLead => 
   oracleFamily: 'idor',
   handlerRef,
   attempts: 0,
+  outcome: 'open',
 })
 const leads = (n: number, handlerRef: string | null = null) =>
   Array.from({ length: n }, (_, i) => lead(i, handlerRef))
@@ -72,6 +73,7 @@ function orchestrator(f: Facts) {
     },
     confirmed: () => f.confirmed ?? { authz: 0, nonAuthz: 0 },
     unresolvedTransportErrorProves: () => 0,
+    repeatedRejectClasses: () => [],
     // Once the Root proves, every listed tier-0 lead carries a settled attempt.
     openFrontier: () => ({
       tier0Open: (f.tier0Open ?? leads(3)).map(l => (landed > 0 ? { ...l, attempts: 1 } : l)),
@@ -127,7 +129,7 @@ describe('C49 6A (b): the one-shot reflection inlines raw frontier facts with ne
     const out = await finish()
     assert.equal(out.kind, 'output')
     const lines = (out.kind === 'output' ? out.text : '').split('\n')
-    assert.equal(lines.length, 3)
+    assert.equal(lines.length, 4)
     assert.match(
       lines[0]!,
       /^\[host facts\] finish_scan not applied yet \(one reflection per run\): /,
@@ -140,6 +142,10 @@ describe('C49 6A (b): the one-shot reflection inlines raw frontier facts with ne
     assert.equal(lines[1], `[host facts] tier0_open: ${tier0} (+2 more)`)
     assert.equal(
       lines[2],
+      '[host facts] runway_unexploited: board_leads_unclaimed=0 tier0_open_rejected_agent_side=0 repeated_reject_classes=none',
+    )
+    assert.equal(
+      lines[3],
       '[host facts] tier0_unattempted=12: finish_scan is applied once every tier-0 obligation was attempted, ' +
         'the runway left cannot fund one more prove at the realized usd_per_prove / sec_per_prove, or ' +
         'the runway spent since the last tier-0 attempt reaches tier0_unattempted_cost.',
@@ -160,6 +166,7 @@ describe('C49 6A (b): the one-shot reflection inlines raw frontier facts with ne
     const text = out.kind === 'output' ? out.text : ''
     assert.deepEqual(text.split('\n').slice(1), [
       '[host facts] tier0_open: none',
+      '[host facts] runway_unexploited: board_leads_unclaimed=0 tier0_open_rejected_agent_side=0 repeated_reject_classes=none',
       '[host facts] the next finish_scan call with an explicit disposition is accepted.',
     ])
     assert.equal(
