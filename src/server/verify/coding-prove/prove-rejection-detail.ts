@@ -3,7 +3,9 @@
  * author learns WHY a setup-level reject tripped without reading raw wire data:
  *   - `intervening_share_or_grant`: the offending grant hop(s) the kernel reason names (matched by host exchange id)
  *     and the redeemer probe, each as `#step persona [roleTag] METHOD masked-path -> status carriers[...]`, where every
- *     token-shaped path segment / query value / request JSON string leaf renders only as `<charset-class:length>`;
+ *     token-shaped path segment / query value / request JSON string leaf renders only as `<charset-class:length>`; a
+ *     named grant outside the round (a run-wide / earlier-round grant) resolves off the run fact log as
+ *     `run-wide <exchangeId> actor METHOD masked-path -> status` (the path only, never its query or body);
  *   - `guard_anchor_*` binding stages: the probe operation's nearest host-VERIFIED route guard (`relPath:line`, symbol,
  *     required role) from the mounted guard-anchor port, else the resolver's unresolved reason.
  * Request headers (credentials) are never read. Each line is clipped by the diagnostic renderer's console line budget.
@@ -13,6 +15,7 @@ import { GUARD_ANCHOR_STAGE_PREFIX } from '../leads/reject-lattice.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { ProveGuardAnchorPort } from './prove-host-core.ts'
+import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import {
   probeExchangeOf,
   type RecordedProveExchange,
@@ -27,6 +30,8 @@ export interface ProveRejectionDetailInput {
   /** The rejecting round's host-recorded exchanges (step numbers are 1-based indexes into this list). */
   readonly exchanges: readonly RecordedProveExchange[]
   readonly guardAnchors: ProveGuardAnchorPort
+  /** The run fact log binding: resolves a named grant recorded outside this round (`unbound`: none to resolve). */
+  readonly evidence: ProveEvidenceBinding
 }
 
 /**
@@ -96,15 +101,39 @@ function hopSummaryOf(ex: RecordedProveExchange, step: number): string {
   )
 }
 
+/** Named grant ids outside the round, resolved off the run fact log (secret-free: masked path, no query / body). */
+function runWideGrantLines(
+  named: ReadonlySet<string>,
+  exchanges: readonly RecordedProveExchange[],
+  evidence: ProveEvidenceBinding,
+): string[] {
+  const factLog = evidenceFactLog(evidence)
+  if (!factLog) return []
+  const inRound = new Set(exchanges.map(ex => ex.exchangeId))
+  return [...named].flatMap(id => {
+    const fact = inRound.has(id) ? undefined : factLog.getExchange(id)
+    if (!fact) return []
+    const path = fact.pathAndQuery.split('?', 1)[0]!
+    return [
+      `grant hop: run-wide ${id} ${fact.actor ?? 'unattributed'} ${fact.method} ${maskedPathOf(path)} -> ` +
+        `${fact.status ?? 'no-status'} (recorded outside this round)`,
+    ]
+  })
+}
+
 function grantContaminationLines(
   result: RejectedRoundResult,
   exchanges: readonly RecordedProveExchange[],
+  evidence: ProveEvidenceBinding,
 ): string[] {
   const named = new Set((result.hint ?? '').split(/[\s,;()'"`]+/))
   const grants = exchanges.flatMap((ex, i) =>
     named.has(ex.exchangeId) ? [{ ex, step: i + 1 }] : [],
   )
-  const lines = grants.map(g => `grant hop: ${hopSummaryOf(g.ex, g.step)}`)
+  const lines = [
+    ...grants.map(g => `grant hop: ${hopSummaryOf(g.ex, g.step)}`),
+    ...runWideGrantLines(named, exchanges, evidence),
+  ]
   if (lines.length === 0) {
     lines.push("grant hop: outside this round's transcript (a run-wide / earlier-round grant)")
   }
@@ -139,7 +168,7 @@ function nearestVerifiedGuardLines(
 export function proveRejectionDetailOf(input: ProveRejectionDetailInput): readonly string[] {
   const { result, exchanges } = input
   if (result.reasonCode === GRANT_CONTAMINATION_CODE) {
-    return grantContaminationLines(result, exchanges)
+    return grantContaminationLines(result, exchanges, input.evidence)
   }
   if (result.failedStage?.startsWith(GUARD_ANCHOR_STAGE_PREFIX)) {
     return nearestVerifiedGuardLines(input.guardAnchors, exchanges)
