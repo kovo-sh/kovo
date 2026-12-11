@@ -961,6 +961,7 @@
     "r305-gql-canonical-signature-string-whitespace-borrowed-control-fp",
     "r305-gql-string-control-char-borrowed-control-fp",
     "r305-rt-composite-review-bypass-fp",
+    "r305-retired-fix-predicate-multihop-zero-control-terminal-fp",
     "r305-retired-tier2-sync-own-tenant-flip-fp",
     "r305-same-persona-bac-numeric-id-create-fp",
     "r305-same-persona-bac-peer-decoy-control-fp",
