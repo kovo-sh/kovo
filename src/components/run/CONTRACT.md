@@ -79,11 +79,11 @@ const v = useVerdict() // B's headline + confidence (also the Findings strip and
   - `surface`: D's matrix model: `origins` (host, risk tier, tags, counts), `apex`, `cov[origin][category]`,
     `findingsByOrigin`, `findingsByCell[origin|category]`, `workersByOrigin`, `approvalsByOrigin`; helpers `cellKey`, `cellStatus`
   - `workflow`: `phases` (columns), `byPhase`, `edges` (`handoff` = input_assignment_id, `causal` = parent facts and
-    step dependencies), `upstream`/`downstream`; helper `lineage(model.workflow, id)` → `{ up, down }`
+    step dependencies), `upstream`/`downstream`
   - `coordinatorMessages`, `workerMessages`; `base` / `end` timestamps
   - helpers: `bySeriousness`, `worstSeverity`, `coverageCounts`, `trafficHistogram`
 - Vocabulary lives in `meta.ts` (`VIEWS`, `SEV*`, `normFStatus` (confirmed covers `static_verified`),
-  `stLabel`, `CATS`, `covCat`, `prettyCat`, `COV_L`, `RISK*`, `PHASE_LABEL`, `CHECK_HEADERS`); formatting in `format.ts`.
+  `stLabel`, `stepLabel` (chain-step / approval scope), `CATS`, `covCat`, `prettyCat`, `COV_L`, `RISK*`, `PHASE_LABEL`, `CHECK_HEADERS`); formatting in `format.ts`.
 
 ## 3. Selection, the inspector, cross-links
 
@@ -187,7 +187,7 @@ Palette: Views, Runs, Findings, Workers, Hosts and core Actions are built in. Ad
 - Inter, 13px/20px, tabular numerals (`.num`), mono via `.mono`. Rows are 36px, toolbars 42px, pane header 44px.
 - Display components (`display.tsx`): `Kbd`, `KbdGroup`, `Tag`, `EmptyState` (F's empty state), `Skeleton`,
   `HostLabel` (bold label + dimmed apex, middle truncation), `LinkRow`, `Seg`, `Section`, `Props`.
-  Glyphs (`glyphs.tsx`): `SevGlyph`, `StatusGlyph`, `EventGlyph`, `CovSwatch`, `PinGlyph`, `TierBars`, `PhaseTrack`.
+  Glyphs (`glyphs.tsx`): `SevGlyph`, `StatusGlyph`, `EventGlyph`, `CovSwatch`, `PinGlyph`, `TierBars`.
   Icons: `<Icon name="…" />` (one 1.5-stroke family).
 - Toolbar and list controls (`controls.tsx`, used by every list view): `Tabs` (F's toolbar tabs; what doesn't fit
   folds into "More · n"), `FilterBox` (`/` focuses, ↓/↵ jump to the first match, Esc clears then leaves), `Dropdown`

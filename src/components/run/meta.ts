@@ -57,8 +57,16 @@ export const ST_LABEL: Record<string, string> = {
   no_issue_found: 'No issue found', needs_follow_up: 'Needs follow-up', ruled_out: 'Ruled out',
   not_applicable: 'Not applicable', reported: 'Reported', untested: 'Not yet charted',
   approved: 'Approved', denied: 'Denied', expired: 'Expired',
+  infra_failed: 'Infrastructure failure', turn_capped: 'Turn limit reached', nudged_out: 'Stopped by coordinator',
+  rotated_partial: 'Rotated with partial progress', model_failure: 'Model failure',
 }
 export const stLabel = (s: string) => ST_LABEL[s] ?? (s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' '))
+
+/** Chain-step / approval `pending` means planned or undecided — never a finding awaiting verification. */
+const SCOPED_PENDING_LABEL = { step: 'Planned', approval: 'Awaiting decision' } as const
+/** Status label for a chain step or an approval request: `stLabel` with a scope-correct `pending`. */
+export const stepLabel = (s: string, scope: keyof typeof SCOPED_PENDING_LABEL) =>
+  s === 'pending' ? SCOPED_PENDING_LABEL[scope] : stLabel(s)
 
 /** Run status label for the run line, rail and palette: the canonical six-state lifecycle label. */
 export const runStatusLabel = (s: string) => runLifecycleLabel(s)

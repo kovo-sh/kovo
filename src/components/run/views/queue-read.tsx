@@ -198,7 +198,6 @@ export function CoordinatorContext({ origins, findings = [], category, excludeCo
   excludeCoverageId?: string
   follow?: boolean
 }) {
-  const { events } = useRun()
   const model = useRunModel()
   const links = useLinks()
   const d = model.detail
@@ -216,8 +215,6 @@ export function CoordinatorContext({ origins, findings = [], category, excludeCo
     .sort((a, b) => Number(b.category === category) - Number(a.category === category)).slice(0, follow ? 3 : 2)
     .forEach(x => items.push({ icon: 'surface', title: <>Coverage · {host(x.origin)} · {prettyCat(x.category)} · <b>{COV_L[x.status]}</b></>, body: x.summary, cell: [x.origin, x.category] }))
   const hs = [...set].map(host)
-  const pl = [...events].reverse().find(e => e.kind === 'planner.round' && typeof e.detail?.summary === 'string' && hs.some(h => (e.detail.summary as string).includes(h)))
-  if (pl) items.push({ icon: 'node', title: <>Planner · round {String(pl.detail.roundNo ?? '')}</>, body: String(pl.detail.summary) })
   if (!items.length) return <p>The coordinator has no other notes on {hs.length > 1 ? 'these origins' : 'this origin'} yet.</p>
   return <div className="flex flex-col divide-y divide-dashed divide-line">
     {items.slice(0, 5).map((c, i) => <div key={i} className="grid grid-cols-[18px_minmax(0,1fr)] gap-2 py-[7px] text-[12px] leading-[18px]">

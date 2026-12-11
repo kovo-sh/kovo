@@ -369,22 +369,6 @@ function buildWorkflow(d: Detail, ix: Pick<RunModel, 'workerById' | 'factById' |
   return { phases, byPhase, edges, upstream, downstream }
 }
 
-/** Full upstream and downstream lineage of a worker (transitive). */
-export function lineage(w: WorkflowModel, id: string) {
-  const walk = (start: string, next: Map<string, WorkflowEdge[]>, pick: (e: WorkflowEdge) => string) => {
-    const out = new Set<string>()
-    const stack = [start]
-    while (stack.length) {
-      for (const e of next.get(stack.pop()!) ?? []) {
-        const n = pick(e)
-        if (!out.has(n)) { out.add(n); stack.push(n) }
-      }
-    }
-    return out
-  }
-  return { up: walk(id, w.upstream, e => e.from), down: walk(id, w.downstream, e => e.to) }
-}
-
 // ---------------------------------------------------------------- the model
 
 export interface RunModel {

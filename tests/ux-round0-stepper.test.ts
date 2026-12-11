@@ -195,10 +195,8 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       'phase0.stage',
       'phase0.discovery',
       'phase0.completed',
-      'phase0.read_paged',
-      'phase0.privileged_surface',
-      'phase0.param_discovery',
-      'phase0.runtime_catalog',
+      'phase0.declared_surface',
+      'phase0.truncation',
     ]
     for (const kind of requiredKinds) {
       const label = fmtEventKind(kind)
@@ -307,7 +305,13 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
     assert.equal(historical.hosts[1]?.status403, 1)
     assert.equal(historical.hosts[1]?.status5xx, 1)
 
-    // 2. Live run WITH phase0.stage telemetry advancing through crawl -> templates -> auth -> ranking
+    // 2. Live run WITH the two real phase0.stage stages (static_ast -> host_fingerprint) -> ranking
+    const liveStatic = deriveRound0PipelineState(makeRound0Input({
+      events: [{ kind: 'phase0.stage', detail: { stage: 'static_ast', hostsDone: 0, hostsTotal: 27, endpointsDiscovered: 12 } }],
+    }))
+    assert.equal(liveStatic.activeStepIndex, 0)
+    assert.equal(liveStatic.stageBadge, 'Stage 1/5 · Fingerprint')
+
     const liveCrawl = deriveRound0PipelineState(makeRound0Input({
       assignment: { requestsUsed: 148 },
       detail: {
@@ -318,10 +322,10 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
       events: [
         {
           kind: 'phase0.stage',
-          message: 'Crawling SPA state graph on https://api.acme-cloud.example (14/27).',
+          message: 'Probed origin liveness for https://api.acme-cloud.example.',
           detail: {
-            stage: 'crawl_state_graph',
-            label: 'Crawling SPA state graph on https://api.acme-cloud.example (14/27).',
+            stage: 'host_fingerprint',
+            label: 'Probed origin liveness for https://api.acme-cloud.example.',
             origin: 'https://api.acme-cloud.example',
             hostsDone: 14,
             hostsTotal: 27,
@@ -336,35 +340,6 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
     assert.equal(liveCrawl.activeStepIndex, 1)
     assert.equal(liveCrawl.stageBadge, 'Stage 2/5 · Crawl')
     assert.equal(liveCrawl.currentOrigin, 'https://api.acme-cloud.example')
-
-    const liveTemplates = deriveRound0PipelineState(makeRound0Input({
-      assignment: { requestsUsed: 220 },
-      detail: { endpoints: sampleEndpoints, exchangesSummary, projection: { totals: { endpoints: 251, endpointParams: 44, exchanges: 220 } } },
-      events: [
-        { kind: 'phase0.stage', detail: { stage: 'api_templates', hostsDone: 18, hostsTotal: 27, requestsUsed: 220 } },
-      ],
-    }))
-    assert.equal(liveTemplates.activeStepIndex, 2)
-    assert.deepEqual(liveTemplates.steps.map(s => s.status), ['done', 'done', 'active', 'pending', 'pending'])
-
-    const liveAuth = deriveRound0PipelineState(makeRound0Input({
-      assignment: { requestsUsed: 290 },
-      detail: { endpoints: sampleEndpoints, exchangesSummary, projection: { totals: { endpoints: 251, endpointParams: 44, exchanges: 290 } } },
-      events: [
-        { kind: 'phase0.stage', detail: { stage: 'auth_privileged', hostsDone: 27, hostsTotal: 27, requestsUsed: 290 } },
-        {
-          kind: 'phase0.privileged_surface',
-          detail: {
-            origin: 'https://admin.acme-cloud.example',
-            routes: [{ method: 'DELETE', pathTemplate: '/admin/tenants/:id' }],
-          },
-        },
-      ],
-    }))
-    assert.equal(liveAuth.activeStepIndex, 3)
-    assert.deepEqual(liveAuth.steps.map(s => s.status), ['done', 'done', 'done', 'active', 'pending'])
-    assert.equal(liveAuth.counts.privileged, 3)
-    assert.match(liveAuth.steps[3]!.metric ?? '', /3 priv · 2 401\/403/)
 
     const liveRanking = deriveRound0PipelineState(makeRound0Input({
       assignment: { requestsUsed: 312 },
@@ -645,10 +620,10 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
           runRow.workspace_id,
           runId,
           'phase0.stage',
-          'Crawling SPA state graph on https://api.acme-cloud.example (14/27).',
+          'Probed origin liveness for https://api.acme-cloud.example.',
           JSON.stringify({
-            stage: 'crawl_state_graph',
-            label: 'Crawling SPA state graph on https://api.acme-cloud.example (14/27).',
+            stage: 'host_fingerprint',
+            label: 'Probed origin liveness for https://api.acme-cloud.example.',
             origin: 'https://api.acme-cloud.example',
             hostsDone: 14,
             hostsTotal: 27,

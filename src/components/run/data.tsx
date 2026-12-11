@@ -280,7 +280,6 @@ const SHELL_REFRESH_EXACT = new Set([
   'phase0.completed',
   'threat_model.saved',
   'threat_model.failed',
-  'verification.started',
   'retest.complete',
   'agent.script_proof_confirmed',
   'oob.receipt_confirmed',

@@ -247,16 +247,6 @@ export function TierBars({ tier, className }: { tier: RiskTier; className?: stri
   </span>
 }
 
-/** Run phase track: 4 segments, done / current (accent) / future. */
-export function PhaseTrack({ phase }: { phase: string }) {
-  const order = ['consent', 'threat_model', 'investigation', 'verification']
-  const map: Record<string, number> = { consent: 0, review: 0, discovery: 0, threat_model: 1, investigation: 2, verification: 3 }
-  const pi = map[phase] ?? 0
-  return <span className="inline-flex gap-0.5" aria-hidden="true">
-    {order.map((p, i) => <i key={p} className={cn('h-1 w-2.5 rounded-[2px]', phase === 'complete' || i < pi ? 'bg-fg-subtle' : i === pi ? 'bg-accent' : 'bg-line-2')} />)}
-  </span>
-}
-
 /** Pulsing live status indicator (accent when active, warn when paused). */
 export function LiveDot({ paused, className }: { paused?: boolean; className?: string }) {
   return <span className={cn('relative inline-block size-2 flex-none', className)} aria-hidden="true">
