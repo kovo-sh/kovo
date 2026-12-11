@@ -1174,6 +1174,12 @@ const FIELD_SCOPE_PINS: Readonly<Record<string, FieldScopePin>> = {
   'r305-c-bind-2f-review-field-scope-5xx-share-mask-window-fp': {
     canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
   },
+  'bh64-field-scope-hashless-persisted-mask-unobserved-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
+  'r305-bh64-review-field-scope-mixed-stale-and-credless-after-mask-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
 }
 
 function fieldScopeVerdict(c: Case): Verdict & { rejectedBy?: string } {

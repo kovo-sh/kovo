@@ -290,6 +290,10 @@
   "field_scope_rls/witness_session_unbound": [
     "k2a-field-scope-rls-r305-cross-origin-mask-fp"
   ],
+  "field_scope_rls/witness_session_unobserved": [
+    "bh64-field-scope-hashless-persisted-mask-unobserved-fp",
+    "r305-bh64-review-field-scope-mixed-stale-and-credless-after-mask-fp"
+  ],
   "field_scope_rls/witness_no_canary": [
     "v11-k2a-field-scope-typename-mismatch-fp"
   ],
