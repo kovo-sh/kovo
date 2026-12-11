@@ -71,9 +71,21 @@ test('emitted code-first schema projects each operation with kind, field, and fi
   const file = 'acme/server/schema.gql'
   assert.deepEqual(anchors, [
     { method: 'POST', pathTemplate: '/graphql', file, startLine: 1, endLine: 24 },
-    { method: 'POST', pathTemplate: '/graphql#gql:query:workspaceNote', file, startLine: 14, endLine: 14 },
+    {
+      method: 'POST',
+      pathTemplate: '/graphql#gql:query:workspaceNote',
+      file,
+      startLine: 14,
+      endLine: 14,
+    },
     { method: 'POST', pathTemplate: '/graphql#gql:query:notes', file, startLine: 18, endLine: 18 },
-    { method: 'POST', pathTemplate: '/graphql#gql:mutation:updateNote', file, startLine: 22, endLine: 22 },
+    {
+      method: 'POST',
+      pathTemplate: '/graphql#gql:mutation:updateNote',
+      file,
+      startLine: 22,
+      endLine: 22,
+    },
   ])
 })
 
@@ -86,7 +98,11 @@ test('repeated SDL root fields keep the first declaration only', () => {
 })
 
 test('declared-spec provider does not re-project SDL operations (single SDL path)', t => {
-  const delta = extractCodeRoutesDelta({ root: writeRepo(t) }, ['http://127.0.0.1:3000'], new AbortController().signal)
+  const delta = extractCodeRoutesDelta(
+    { root: writeRepo(t) },
+    ['http://127.0.0.1:3000'],
+    new AbortController().signal,
+  )
   assert.ok(delta)
   assert.deepEqual(delta.endpoints, [])
   assert.deepEqual(delta.params, [])
