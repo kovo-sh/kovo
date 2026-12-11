@@ -273,7 +273,10 @@ describe('kovo.bind / kovo.adopt fail closed and drive the diagnostics', () => {
     const adopt =
       (ex: RecordedProveExchange, pointer: string, minted = false) =>
       () =>
-        adoptRecordedValue(newProveRoundBindings(), [ex], 'x1', pointer, () => minted)
+        adoptRecordedValue(newProveRoundBindings(), [ex], 'x1', pointer, undefined, {
+          carriesMintedSecret: () => minted,
+          onCounter: () => {},
+        })
     assert.throws(
       adopt(recorded({}), '/pages/0/id'),
       (e: Error) =>

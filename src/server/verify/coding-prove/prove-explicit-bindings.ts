@@ -15,9 +15,12 @@
  *     that disagrees with `--args` or an earlier binding fails closed.
  *   - `kovo.bind({ guardAnchor: 'relPath:line', guardScope?: 'target' | 'sibling' })` is the in-script spelling of
  *     `--guard-anchor` / `--guard-scope`: the RBAC settlement host-verifies it per round exactly like the flag.
- *   - `kovo.adopt(exchange, pointer)` (RFC 6901 `/a/0/b` or dotted `a.0.b`, both root-relative) returns a target-generated scalar from a recorded authenticated, tenant-attributed
- *     2xx response and records its provenance, so settlement binds it as a `victim_baseline_id` anchored on that
- *     exact exchange instead of guessing which response produced it.
+ *   - `kovo.adopt(exchange, pointer, { from? })` (RFC 6901 `/a/0/b` or dotted `a.0.b`, both root-relative) returns a
+ *     target-generated scalar from a recorded authenticated, tenant-attributed response and records its provenance,
+ *     so settlement binds it as a `victim_baseline_id` anchored on that exact exchange instead of guessing which
+ *     response produced it. `from: 'body'` (the default on a 2xx) reads the parsed JSON body, never shadowed by the
+ *     `Location` header; `from: 'location'` reads the created-object `Location` of a `201` / `302` / `303`
+ *     (`/location/path/<i>`, `/location/query/<name>`); a PRG `302` / `303` defaults to its `Location`.
  *
  * The untouched confirmation kernel still judges every binding (tenancy, ordering, publicness, readbacks).
  */
@@ -27,7 +30,7 @@ import { isNamedTenant } from '../inline/live-tenancy-baseline-helpers.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import { prgLocationDocument, type PrgLocationDocument } from './prove-redirect-create.ts'
+import { createdLocationDocument, type CreatedLocationDocument } from './prove-redirect-create.ts'
 import { retagRecordedExchange } from './prove-wire-body.ts'
 
 /** Single-exchange settlement slots a script may bind (each holds at most one exchange per round). */
@@ -99,9 +102,14 @@ const KOVO_BIND_USAGE =
   'exchangeId or a kovo.http response of this round; params (or the same keys top-level: ' +
   `${[...CONFIGURE_PARAM_KINDS.keys()].join(', ')}) overlay kovo.args and must agree with --args`
 const KOVO_ADOPT_USAGE =
-  "kovo.adopt(exchangeIdOrResponse, '/id' | '/data/0/id' | 'data.0.id') -> string (RFC 6901 pointer or dotted " +
-  'path, relative to the parsed JSON response root; a scalar from a recorded authenticated tenant 2xx response, or ' +
-  "from a PRG 302 / 303 Location: '/location/path/<i>' | '/location/query/<name>')"
+  "kovo.adopt(exchangeIdOrResponse, '/id' | '/data/0/id' | 'data.0.id', { from?: 'body' | 'location' }) -> string " +
+  '(RFC 6901 pointer or dotted path, relative to the parsed JSON response root of a recorded authenticated tenant ' +
+  "2xx response; from: 'location' reads the created-object Location of a 201 / 302 / 303 (a PRG 302 / 303 " +
+  "defaults to it): '/location/path/<i>' | '/location/query/<name>')"
+/** Where `kovo.adopt` reads: the parsed JSON body, or the created-object `Location` header. */
+type ProveAdoptSource = 'body' | 'location'
+/** Seam Edge E4: a `kovo.adopt(..., { from: 'location' })` value read from a `201 Created` `Location`. */
+const ADOPT_LOCATION_201_COUNTER = 'prove.adopt.location_201'
 
 /** A script-adopted target-generated value and the recorded exchange it came from. */
 export interface ProveAdoptedValue {
@@ -439,8 +447,8 @@ function pointerMissFacts(json: unknown, rawPointer: string): string {
   return `; ${where} keys: [${keys.join(', ')}]${prefix}`
 }
 
-/** The pointers a PRG source exposes: `/location/path/<i>` per Location path segment, `/location/query/<name>`. */
-function prgPointerFacts(doc: PrgLocationDocument): string {
+/** The pointers a `Location` source exposes: `/location/path/<i>` per path segment, `/location/query/<name>`. */
+function locationPointerFacts(doc: CreatedLocationDocument): string {
   const { path, query } = doc.location
   return (
     `adopt from its Location via '/location/path/<i>' over ${path.length} segment(s) or ` +
@@ -474,32 +482,79 @@ function unusableResponseFacts(
   return `${head} preview=${preview}${clipped ? ` (first ${ADOPT_RESPONSE_SNIPPET_MAX_CHARS} of ${body.length} chars)` : ''}`
 }
 
+/** Host ports of one `kovo.adopt` call: the minted-secret detector and the run counter sink. */
+export interface ProveAdoptPorts {
+  readonly carriesMintedSecret: (text: string) => boolean
+  readonly onCounter: (name: string, delta: number) => void
+}
+
+/** `kovo.adopt`'s optional third argument: `{ from?: 'body' | 'location' }`; anything else fails closed. */
+function adoptSourceOf(raw: unknown): ProveAdoptSource | undefined {
+  if (raw === undefined) return undefined
+  const extra = isPlainObject(raw) ? Object.keys(raw).filter(k => k !== 'from') : []
+  const from = isPlainObject(raw) ? raw['from'] : null
+  if (extra.length === 0 && (from === undefined || from === 'body' || from === 'location'))
+    return from as ProveAdoptSource | undefined
+  throw new ProveSandboxApiMisuseError(
+    `kovo.adopt: options must be { from?: 'body' | 'location' } (got ${JSON.stringify(raw) ?? typeof raw})`,
+    KOVO_ADOPT_USAGE,
+  )
+}
+
 /**
- * `kovo.adopt(exchange, pointer)`: the scalar at `pointer` of a recorded authenticated, tenant-attributed 2xx
- * response of this round. A value carrying a host-minted plaintext is refused (`carriesMintedSecret`), so adoption
- * never leaks a minted secret into the script realm. Both refusals say what to do next: a response the host could
- * not parse as structured JSON reports its actual `Content-Type`, and a minted value says to omit `kovo.adopt`
- * because the minted handle already names the object under host custody.
+ * The document `kovo.adopt` reads: `from: 'location'` -> the created-object `Location` (`201` / `302` / `303`) or a
+ * refusal; `from: 'body'` -> the JSON body of a 2xx; omitted -> the JSON body of a 2xx (a `201` JSON `location` key is
+ * never shadowed), else a PRG `302` / `303` `Location`. A non-2xx without an adoptable `Location` fails closed.
+ */
+function adoptDocumentOf(
+  ex: RecordedProveExchange,
+  from: ProveAdoptSource | undefined,
+  carriesMintedSecret: (text: string) => boolean,
+): CreatedLocationDocument | null {
+  const ok = ex.status >= 200 && ex.status < 300
+  const located = from === 'body' || (from === undefined && ok) ? null : createdLocationDocument(ex)
+  if (from === 'location' && located === null) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.adopt: ${ex.exchangeId} names no adoptable created Location (${unusableResponseFacts(ex, carriesMintedSecret)}); ` +
+        "from: 'location' needs a 201 Created / 302 / 303 with exactly one same-origin, non-login Location header " +
+        '(never duplicated, clipped or cross-origin)',
+      KOVO_ADOPT_USAGE,
+      ADOPT_UNUSABLE_RESPONSE,
+    )
+  }
+  if (!ok && located === null) {
+    throw new ProveSandboxApiMisuseError(
+      `kovo.adopt: ${ex.exchangeId} answered HTTP ${ex.status}, not 2xx (${unusableResponseFacts(ex, carriesMintedSecret)}); ` +
+        'check res.status before adopting — a failed source never names a target-generated object',
+      KOVO_ADOPT_USAGE,
+      ADOPT_UNUSABLE_RESPONSE,
+    )
+  }
+  return located
+}
+
+/**
+ * `kovo.adopt(exchange, pointer, options)`: the scalar at `pointer` of a recorded authenticated, tenant-attributed
+ * response of this round (its JSON body, or its created-object `Location` per {@link adoptDocumentOf}). A value
+ * carrying a host-minted plaintext is refused (`carriesMintedSecret`), so adoption never leaks a minted secret into
+ * the script realm. Both refusals say what to do next: a response the host could not parse as structured JSON
+ * reports its actual `Content-Type` (and a `201` `Location` it could adopt instead), and a minted value says to omit
+ * `kovo.adopt` because the minted handle already names the object under host custody.
  */
 export function adoptRecordedValue(
   bindings: ProveRoundBindings,
   exchanges: readonly RecordedProveExchange[],
   rawExchange: unknown,
   rawPointer: unknown,
-  carriesMintedSecret: (text: string) => boolean,
+  rawOptions: unknown,
+  ports: ProveAdoptPorts,
 ): string {
+  const { carriesMintedSecret } = ports
   const id = exchangeIdOf(rawExchange, 'kovo.adopt', KOVO_ADOPT_USAGE)
   const ex = exchanges[indexOfRecorded(exchanges, id, 'kovo.adopt', KOVO_ADOPT_USAGE)]!
-  // A PRG 302 / 303 names the object it created in its same-origin `Location` (prove mode never follows redirects).
-  const prg = ex.status >= 200 && ex.status < 300 ? null : prgLocationDocument(ex)
-  if ((ex.status < 200 || ex.status >= 300) && prg === null) {
-    throw new ProveSandboxApiMisuseError(
-      `kovo.adopt: ${id} answered HTTP ${ex.status}, not 2xx (${unusableResponseFacts(ex, carriesMintedSecret)}); ` +
-        'check res.status before adopting — a failed source never names a target-generated object',
-      KOVO_ADOPT_USAGE,
-      ADOPT_UNUSABLE_RESPONSE,
-    )
-  }
+  const from = adoptSourceOf(rawOptions)
+  // Prove mode never follows redirects: a PRG 302 / 303 or a header-only 201 names its object in its `Location`.
+  const located = adoptDocumentOf(ex, from, carriesMintedSecret)
   if (ex.credentialFingerprint === null || !isNamedTenant(ex.actorTenant)) {
     throw new ProveSandboxApiMisuseError(
       `kovo.adopt: ${id} was not sent by an authenticated persona with a configured tenant`,
@@ -513,14 +568,19 @@ export function adoptRecordedValue(
     )
   }
   const segs = rawPointer === '' ? [] : pathSegmentsOf(rawPointer, 'kovo.adopt', KOVO_ADOPT_USAGE)
-  const v = valueAtPointer(prg ?? ex.responseJson, segs)
+  const v = valueAtPointer(located ?? ex.responseJson, segs)
   const value =
     typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null
-  if (prg === null && ex.responseJson === undefined) {
+  if (located === null && ex.responseJson === undefined) {
+    const hint =
+      from === undefined && createdLocationDocument(ex) !== null
+        ? `; its ${ex.status} names a created Location: kovo.adopt(res, '/location/path/<i>', { from: 'location' })`
+        : ''
     throw new ProveSandboxApiMisuseError(
       `kovo.adopt: ${id} response is not JSON (Content-Type: ${responseContentType(ex)}); kovo.adopt reads ` +
         'JSON responses only: resend the request with an Accept: application/json header, or omit kovo.adopt ' +
-        `(a minted handle or an id you already hold can name the object directly) [${unusableResponseFacts(ex, carriesMintedSecret)}]`,
+        `(a minted handle or an id you already hold can name the object directly)${hint} ` +
+        `[${unusableResponseFacts(ex, carriesMintedSecret)}]`,
       KOVO_ADOPT_USAGE,
       ADOPT_UNUSABLE_RESPONSE,
     )
@@ -528,8 +588,8 @@ export function adoptRecordedValue(
   if (value === null || value.length === 0) {
     throw new ProveSandboxApiMisuseError(
       `kovo.adopt: ${rawPointer || '""'} of ${id} is not a non-empty string or number ` +
-        (prg
-          ? `(PRG HTTP ${ex.status}: ${prgPointerFacts(prg)})`
+        (located
+          ? `(Location of HTTP ${ex.status}: ${locationPointerFacts(located)})`
           : `(Content-Type: ${responseContentType(ex)})${pointerMissFacts(ex.responseJson, rawPointer)}`),
       KOVO_ADOPT_USAGE,
     )
@@ -541,6 +601,7 @@ export function adoptRecordedValue(
       KOVO_ADOPT_USAGE,
     )
   }
+  if (located !== null && ex.status === 201) ports.onCounter(ADOPT_LOCATION_201_COUNTER, 1)
   bindings.adopted.push({ value, exchangeId: id, pointer: rawPointer })
   return value
 }

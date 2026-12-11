@@ -13,8 +13,13 @@
  *     can replay its submitted input from one-shot session flash for exactly one follow-up request;
  *   - no other persona or credential sent the canary before that readback (nobody else could have planted it).
  * The setup stays the mint exchange (the host never forges one); the untouched kernel judges every anchor and probe.
+ * `createdLocationDocument` is the ONE `kovo.adopt` view of a created-object `Location` (`201 Created` or PRG).
  */
-import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
+import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/transport/broker-response-custody.ts'
+import {
+  exchangeNamesCreatedLocation,
+  type CreatedLocation,
+} from '../../kernel/support/typed-outcome.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   decodedRequestOf,
@@ -90,8 +95,17 @@ export function redirectCreatedSetupOf<E extends RecordedProveExchange>(
   return setups.findLast(setup => provingReadbackOf(exchanges, setup, mint) !== undefined)
 }
 
-/** The `kovo.adopt` view of a PRG source: its same-origin `Location`'s decoded path segments and query values. */
-export interface PrgLocationDocument {
+/**
+ * Broker header custody a recorded response may carry: reader-attested raw `Location` line count (before the parser
+ * keeps one of a duplicated header) and the header-ceiling clip flag. Absent fields are unattested, never "clean".
+ */
+export interface LocationHeaderCustody {
+  readonly locationCount?: number
+  readonly headerTruncated?: boolean
+}
+
+/** The `kovo.adopt` view of a created-object `Location`: its decoded path segments and query values. */
+export interface CreatedLocationDocument {
   readonly location: {
     readonly path: readonly string[]
     readonly query: Readonly<Record<string, string>>
@@ -99,22 +113,63 @@ export interface PrgLocationDocument {
 }
 
 /**
- * The adoptable document of a PRG answer (the kernel's {@link exchangeIsPostRedirectGet}: a 302 / 303, not a login
- * sink, `Location` on the exchange's own origin), else null. A server-rendered create names its new object only here.
+ * The kernel's {@link exchangeNamesCreatedLocation} (`201` folding `ok`, or a `302` / `303`; exactly one comma-free,
+ * non-login-sink `Location` resolved against the effective request URI onto the exchange's own origin) under broker
+ * custody: a duplicated (`locationCount > 1`) or clipped (`headerTruncated`, or a value at the broker header ceiling)
+ * `Location` never names a target. `null` = fail closed.
  */
-export function prgLocationDocument(ex: RecordedProveExchange): PrgLocationDocument | null {
-  if (!exchangeIsPostRedirectGet(ex)) return null
-  const location = Object.entries(ex.responseHeaders).find(
-    ([k]) => k.toLowerCase() === 'location',
-  )?.[1]
-  if (location === undefined) return null
-  const target = new URL(location, new URL(ex.origin.trim()))
+function custodiedCreatedLocation(
+  ex: RecordedProveExchange & LocationHeaderCustody,
+): CreatedLocation | null {
+  if ((ex.locationCount ?? 0) > 1 || ex.headerTruncated === true) return null
+  const clipped = Object.entries(ex.responseHeaders).some(
+    ([k, v]) => k.trim().toLowerCase() === 'location' && v.length >= HEADER_VALUE_CEILING_CHARS,
+  )
+  return clipped ? null : exchangeNamesCreatedLocation(ex)
+}
+
+/**
+ * The adoptable document of a created-object `Location` (`201 Created`, empty body included, or a PRG `302` / `303`),
+ * else null. A server-rendered or header-only create names its new object only here.
+ */
+export function createdLocationDocument(
+  ex: RecordedProveExchange & LocationHeaderCustody,
+): CreatedLocationDocument | null {
+  const named = custodiedCreatedLocation(ex)
+  if (named === null) return null
   return {
     location: {
-      path: pathSegmentsOf(target.pathname).filter(s => s.length > 0),
-      query: Object.fromEntries(target.searchParams),
+      path: pathSegmentsOf(named.target.pathname).filter(s => s.length > 0),
+      query: Object.fromEntries(named.target.searchParams),
     },
   }
+}
+
+/**
+ * The owner `GET` readback of the object a write's created `Location` names: the latest same persona + credential +
+ * tenant 2xx read operation of exactly that resolved path, after `source` and before `probe`, outside the probe tag,
+ * whose response echoes `value` verbatim. Re-anchors an empty-body `201 Created` (or PRG) create on stored state.
+ */
+export function createdLocationReadbackOf<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  source: E,
+  probe: E,
+  value: string,
+): E | undefined {
+  const named = custodiedCreatedLocation(source)
+  if (named === null) return undefined
+  return exchanges.findLast(
+    e =>
+      e.seq > source.seq &&
+      e.seq < probe.seq &&
+      e.roleTag !== 'probe' &&
+      sameCredential(e, source) &&
+      isHttp2xx(e.status) &&
+      decodedRequestOf(e).isReadOperation &&
+      e.origin === named.target.origin &&
+      e.path === named.target.pathname &&
+      e.responseBody.includes(value),
+  )
 }
 
 /** Why the latest owner read echoing the canary after a PRG setup did not prove it (none echoes => undefined). */

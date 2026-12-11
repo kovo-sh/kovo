@@ -16,7 +16,7 @@ import {
   newProveRoundBindings,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
-import { prgLocationDocument } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
+import { createdLocationDocument } from '../src/server/verify/coding-prove/prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   adoptedVictimBinding,
@@ -25,6 +25,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 
 const ORIGIN = 'http://o'
+const PORTS = { carriesMintedSecret: () => false, onCounter: () => {} }
 const PERSONAS = [
   { id: 'lead', tenant: 'tenant-a', role: 'owner' },
   { id: 'reader', tenant: 'tenant-a', role: 'viewer' },
@@ -187,25 +188,25 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
     responseHeaders: { Location: '/projects/p-41?tab=main&ref=r-9' },
   })
 
-  test('prgLocationDocument: same-origin PRG only (never a login sink, cross-origin hop, 301 or a 2xx)', () => {
-    assert.deepEqual(prgLocationDocument(create), {
+  test('createdLocationDocument: same-origin PRG (never a login sink, cross-origin hop, 301 or a JSON-less 2xx)', () => {
+    assert.deepEqual(createdLocationDocument(create), {
       location: { path: ['projects', 'p-41'], query: { tab: 'main', ref: 'r-9' } },
     })
     const variants: Array<Partial<RecordedProveExchange>> = [
       { status: 302, responseHeaders: { location: '/login?next=/projects' } },
       { status: 302, responseHeaders: { location: 'http://elsewhere/projects/p-41' } },
       { status: 301, responseHeaders: { location: '/projects/p-41' } },
-      { status: 201, responseHeaders: { location: '/projects/p-41' } },
+      { status: 204, responseHeaders: { location: '/projects/p-41' } },
       { status: 303, responseHeaders: {} },
     ]
     for (const v of variants)
-      assert.equal(prgLocationDocument({ ...create, ...v }), null, JSON.stringify(v))
+      assert.equal(createdLocationDocument({ ...create, ...v }), null, JSON.stringify(v))
   })
 
   test('kovo.adopt reads the Location; a body pointer on a PRG source names the Location pointers', () => {
     const bindings = newProveRoundBindings()
     const adopt = (pointer: string) =>
-      adoptRecordedValue(bindings, [create], 'create', pointer, () => false)
+      adoptRecordedValue(bindings, [create], 'create', pointer, undefined, PORTS)
     assert.equal(adopt('/location/path/1'), 'p-41')
     assert.equal(adopt('location.query.ref'), 'r-9')
     assert.deepEqual(bindings.adopted, [
@@ -214,11 +215,11 @@ describe('b) PRG owner creates: Location adoption and echoing-read setups', () =
     ])
     assert.throws(
       () => adopt('/id'),
-      /PRG HTTP 303: adopt from its Location via '\/location\/path\/<i>' over 2 segment/,
+      /Location of HTTP 303: adopt from its Location via '\/location\/path\/<i>' over 2 segment/,
     )
     const login = { ...create, status: 302, responseHeaders: { location: '/login' } }
     assert.throws(
-      () => adoptRecordedValue(bindings, [login], 'create', '/location/path/0', () => false),
+      () => adoptRecordedValue(bindings, [login], 'create', '/location/path/0', undefined, PORTS),
       /answered HTTP 302, not 2xx/,
     )
   })
