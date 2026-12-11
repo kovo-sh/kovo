@@ -152,6 +152,9 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   // Micro-Kernel v2 Cut C3b: pure EvidenceFactGraph builder & live public-access veto (seeds the protocol codec walk).
   { file: 'src/server/kernel/fact-graph/builder.ts', symbols: ['buildEvidenceFactGraph'] },
   { file: 'src/server/kernel/fact-graph/predicates.ts', symbols: ['hasPublicAccessVeto'] },
+  // BH61: economic_conservation readback object binding, called from `hydrateV8OracleInput` (the registry stores
+  // `defaultV8FamilyHandler` as a value, so the call-graph walk never descends into v8 hydration).
+  { file: 'src/server/kernel/support/econ-binding.ts', symbols: ['refundOn', 'rbPair', 'ctlRead', 'ctlBound'] },
 ])
 
 /**
