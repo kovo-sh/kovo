@@ -28,7 +28,6 @@ test('Q2.6: worker/bridge.ts aligns just-bash maxExecutionTimeMs with bounded ti
   assert.match(bridgeSrc, /executionLimitProfile:\s*'hardened'/)
   assert.match(bridgeSrc, /executionLimits:\s*\{\s*maxExecutionTimeMs:\s*boundedExecutionTimeMs\s*,?\s*\}/)
   assert.match(bridgeSrc, /createSandbox\(effectiveTimeoutMs\)/)
-  assert.match(bridgeSrc, /createSandbox\(MAX_EXEC_TIMEOUT_MS\)/)
 
   // Verify zero unguarded `new RegExp(` in agent-session.ts.
   const sessionSrc = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/agent-session.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')

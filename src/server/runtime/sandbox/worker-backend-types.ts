@@ -16,31 +16,10 @@ import {
   MIN_SHELL_TIMEOUT_MS,
 } from '../../core/budgets/run-safety-budgets-shell.ts'
 
-export const pathSchema = z
+const pathSchema = z
   .string()
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}(?:\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}){0,3}$/)
-export const outputNameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/)
-const repoIdentifierSchema = z
-  .string()
-  .refine(
-    v =>
-      v === '.' ||
-      (/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}(?:\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}){0,3}$/.test(v) &&
-        !v.split('/').includes('..')),
-    'Invalid repository identifier.',
-  )
-const repoRelativePathSchema = z
-  .string()
-  .min(1)
-  .max(512)
-  .refine(
-    v =>
-      !v.startsWith('/') &&
-      !v.startsWith('\\') &&
-      !/[\0\r\n]/.test(v) &&
-      !v.split(/[\\/]+/).includes('..'),
-    'Invalid repository-relative path.',
-  )
+const outputNameSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/)
 export const workerNamespace = 'dev.kovo.workspace'
 // Attribution labels: a leaked container must identify its run/assignment/session.
 export const runNamespace = 'dev.kovo.run'
@@ -82,41 +61,6 @@ export const resultSchema = z.object({
   timedOut: z.boolean().optional(),
 })
 
-export const offlineScriptRequestSchema = z.object({
-  runtime: z.enum(['python', 'node']),
-  code: z
-    .string()
-    .min(1)
-    .max(256 * 1024),
-  timeoutMs: z.number().int().min(1_000).max(60_000).optional(),
-})
-export const offlineScriptResultSchema = z.object({
-  runtime: z.enum(['python', 'node']),
-  exitCode: z.number().int(),
-  stdout: z.string().max(256 * 1024),
-  stderr: z.string().max(256 * 1024),
-  durationMs: z.number().int().min(0),
-  timedOut: z.boolean(),
-})
-export const verifyScriptRequestSchema = z.object({
-  runtime: z.literal('ts'),
-  code: z
-    .string()
-    .min(1)
-    .max(256 * 1024),
-  nonce: z.string().regex(/^[a-f0-9]{16,128}$/i),
-  title: z.string().max(300).optional(),
-  timeoutMs: z.number().int().min(1_000).max(120_000).optional(),
-})
-export const verifyScriptResultSchema = z.object({
-  runtime: z.literal('ts'),
-  exitCode: z.number().int(),
-  result: z.unknown(),
-  stdout: z.string().max(256 * 1024),
-  stderr: z.string().max(256 * 1024),
-  durationMs: z.number().int().min(0),
-  timedOut: z.boolean(),
-})
 /**
  * Session `shell_exec` (`worker/shell-exec.ts`): real `/bin/bash -c` on the worker rootfs. Mirrors `worker/protocol.ts`
  * `ShellExecRequest` / `ShellExecResult` exactly (`.strict()`: any envelope drift fails closed, never silently drops).
@@ -176,43 +120,10 @@ export const shellExecResultSchema = z.discriminatedUnion('truncated', [
     })
     .strict(),
 ])
-export const astVerifyRequestSchema = z
-  .object({
-    repo: repoIdentifierSchema,
-    file: repoRelativePathSchema,
-    startLine: z.number().int().min(1),
-    endLine: z.number().int().min(1),
-    engine: z.enum(['opengrep', 'ast-grep']),
-    ruleOrPattern: z
-      .string()
-      .min(1)
-      .max(32 * 1024),
-    timeoutMs: z.number().int().min(5_000).max(60_000).optional(),
-  })
-  .refine(v => v.endLine >= v.startLine, 'endLine must be >= startLine.')
-export const astVerifyResultSchema = z.object({
-  verified: z.boolean(),
-  engine: z.enum(['opengrep', 'ast-grep']),
-  repo: z.string(),
-  file: z.string(),
-  startLine: z.number().int().min(1),
-  endLine: z.number().int().min(1),
-  matchedLines: z.array(z.number().int().min(1)),
-  codeExcerpt: z.string().max(4096),
-  matchCount: z.number().int().min(0),
-  durationMs: z.number().int().min(0),
-  reason: z.string().optional(),
-})
 export type WorkerJob = z.input<typeof jobSchema>
 export type WorkerResult = z.output<typeof resultSchema>
-export type OfflineScriptRequest = z.input<typeof offlineScriptRequestSchema>
-export type OfflineScriptResult = z.output<typeof offlineScriptResultSchema>
-export type VerifyScriptRequest = z.input<typeof verifyScriptRequestSchema>
-export type VerifyScriptResult = z.output<typeof verifyScriptResultSchema>
 export type ShellExecRequest = z.input<typeof shellExecRequestSchema>
 export type ShellExecResult = z.output<typeof shellExecResultSchema>
-export type AstVerifyRequest = z.input<typeof astVerifyRequestSchema>
-export type AstVerifyResult = z.output<typeof astVerifyResultSchema>
 export interface WorkerSessionOptions {
   reposDir?: string
   /** Optional run identifier used to share a single immutable per-run `/repos` snapshot across workers. */
@@ -365,8 +276,6 @@ export interface ContainerArgsInput {
   ipcDir?: string
   /** Per-container host dir mounted readonly at /kovo-ptc for warm-container PTC RPC. */
   ptcHostDir?: string
-  /** Per-run verify RPC root host dir mounted readonly at `/kovo-verify-root/rpc`. */
-  verifyRootHostDir?: string
   /** Optional environment override for sibling-container (DooD) mount resolution. */
   env?: NodeJS.ProcessEnv
 }
@@ -495,10 +404,6 @@ export interface WorkerHost {
     reposDir: string | undefined,
     options: { sessionId: string },
   ): PreparedReposMount | null
-  /** Wrap a Layer-3 `kovo_verify` script with the host SDK prelude. */
-  prepareVerifyScript(rawCode: string, runtime: 'ts', defaultTitle?: string): string
-  /** Read the host `kovo_verify` SDK files staged per verify call. */
-  readVerifySdkFiles(): Array<{ name: string; content: string }>
   /** Per-container `/kovo-ipc` host dir (tmpfs or DooD scratch) with owner/group-only modes. */
   makeOneShotIpcDir(sessionId: string | undefined): { ipcDir: string; cleanupDir: string }
   /** Worker image: explicit input, then `KOVO_WORKER_IMAGE`, then the pinned default tag. */

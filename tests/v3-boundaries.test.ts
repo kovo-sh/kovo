@@ -47,8 +47,6 @@ import { withEnv } from './helpers/with-env.ts'
 const exec = promisify(execFile)
 const repoRootDir = new URL('..', import.meta.url).pathname
 
-const RAW_AWS = 'AKIAIOSFODNN7EXAMPLE'
-
 // LabRunner starts lab targets with `--pull=never`, so the A2 live legs need the base image pre-pulled on this
 // Docker host. Absent image => skip with the reason; KOVO_REQUIRE_DOCKER_TESTS=1 fails closed instead.
 const LAB_BASE_IMAGE = 'node:24-bookworm-slim'
@@ -90,7 +88,7 @@ function baseFinding(overrides: Partial<Finding> = {}): Finding {
 // A1. Hardened air-gapped worker (kovo-worker:local v3) — real Docker
 // ============================================================================
 
-test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 10001, v3 limits, offline scripts, static AST', async t => {
+test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 10001, v3 limits, air-gapped shell_exec', async t => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-v3-worker-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const reposDir = join(root, 'repos')
@@ -133,64 +131,37 @@ test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 
   const actualMounts = (inspect.Mounts as Array<{ Destination: string; RW: boolean }>).map(m => [m.Destination, m.RW]).sort()
   assert.deepEqual(actualMounts, sessionMounts, 'only manifest session mounts may be bind-mounted')
 
-  // Traversal is rejected before the worker reads /repos.
-  const astProbe = { file: 'src/routes/search.ts', startLine: 1, endLine: 5, engine: 'ast-grep', ruleOrPattern: '$X' } as const
-  await assert.rejects(session.verifyStaticAst({ ...astProbe, repo: '../etc' }, AbortSignal.timeout(20_000)))
-  const escapingFile = { ...astProbe, repo: 'northstar-app', file: '../../etc/passwd' }
-  await assert.rejects(session.verifyStaticAst(escapingFile, AbortSignal.timeout(20_000)))
-
-  // Offline Python/Node: no sockets, UID 10001, /repos read-only, timeout enforced, stdout secret-masked.
-  const py = await session.runScript({
-    runtime: 'python',
-    code: [
-      'import os, socket',
-      'print("uid", os.getuid())',
-      's = socket.socket(); s.settimeout(1)',
-      'try:',
-      '    s.connect(("1.1.1.1", 80)); print("NET-REACHED")',
-      'except Exception as e:',
-      '    print("net-blocked", type(e).__name__)',
-      'try:',
-      '    open("/repos/northstar-app/pwned.txt", "w").write("x"); print("REPOS-WRITABLE")',
-      'except Exception as e:',
-      '    print("repos-readonly", type(e).__name__)',
-      `print("${RAW_AWS}")`,
-    ].join('\n'),
-  }, AbortSignal.timeout(60_000))
+  // Native shell_exec (python3 / node): no sockets, UID 10001, /repos read-only, timeout enforced.
+  const pyScript = [
+    'import os, socket',
+    'print("uid", os.getuid())',
+    's = socket.socket(); s.settimeout(1)',
+    'try:',
+    '    s.connect(("1.1.1.1", 80)); print("NET-REACHED")',
+    'except Exception as e:',
+    '    print("net-blocked", type(e).__name__)',
+    'try:',
+    '    open("/repos/northstar-app/pwned.txt", "w").write("x"); print("REPOS-WRITABLE")',
+    'except Exception as e:',
+    '    print("repos-readonly", type(e).__name__)',
+  ].join('\n')
+  const shell = session.shellExec!.bind(session)
+  const decoded = (src: string) => `"$(printf %s ${Buffer.from(src).toString('base64')} | base64 -d)"`
+  const py = await shell({ command: `python3 -c ${decoded(pyScript)}`, timeoutMs: 30_000 }, AbortSignal.timeout(60_000))
+  assert.equal(py.truncated, false)
   assert.match(py.stdout, /uid 10001/)
   assert.match(py.stdout, /net-blocked/)
   assert.ok(!py.stdout.includes('NET-REACHED'))
   assert.match(py.stdout, /repos-readonly/)
-  assert.ok(!py.stdout.includes(RAW_AWS), 'script stdout must be secret-masked')
 
-  const node = await session.runScript({
-    runtime: 'node',
-    code: "fetch('http://1.1.1.1', { signal: AbortSignal.timeout(1500) }).then(() => console.log('NET-REACHED'), () => console.log('net-blocked'))",
-  }, AbortSignal.timeout(60_000))
-  assert.match(node.stdout, /net-blocked/)
+  const nodeProbe =
+    "fetch('http://1.1.1.1', { signal: AbortSignal.timeout(1500) })" +
+    ".then(() => console.log('NET-REACHED'), () => console.log('net-blocked'))"
+  const node = await shell({ command: `node -e ${decoded(nodeProbe)}`, timeoutMs: 30_000 }, AbortSignal.timeout(60_000))
+  assert.match(node.truncated ? node.head : node.stdout, /net-blocked/)
 
-  const spin = await session.runScript({ runtime: 'python', code: 'while True:\n    pass', timeoutMs: 2_000 }, AbortSignal.timeout(60_000))
+  const spin = await shell({ command: 'python3 -c "while True: pass"', timeoutMs: 2_000 }, AbortSignal.timeout(60_000))
   assert.equal(spin.timedOut, true)
-
-  // static_ast_proof re-verification: real code lines verified; hallucinated ranges / files fail closed.
-  const positive = await session.verifyStaticAst({
-    repo: 'northstar-app', file: 'src/client/preview-frame.ts', startLine: 1, endLine: 8, engine: 'ast-grep', ruleOrPattern: '$EL.innerHTML = $V',
-  }, AbortSignal.timeout(60_000))
-  assert.equal(positive.verified, true, positive.reason ?? '')
-  assert.ok(positive.matchedLines.includes(5))
-  const wrongRange = await session.verifyStaticAst({
-    repo: 'northstar-app', file: 'src/client/preview-frame.ts', startLine: 1, endLine: 2, engine: 'ast-grep', ruleOrPattern: '$EL.innerHTML = $V',
-  }, AbortSignal.timeout(60_000))
-  assert.equal(wrongRange.verified, false)
-  await assert.rejects(session.verifyStaticAst({
-    repo: 'northstar-app', file: 'src/does-not-exist.ts', startLine: 1, endLine: 3, engine: 'ast-grep', ruleOrPattern: '$X',
-  }, AbortSignal.timeout(60_000)))
-
-  // Fresh one-shot container path used by ReplayVerifier.
-  const oneShot = await backend.verifyStaticAst(randomUUID(), {
-    repo: 'northstar-app', file: 'src/routes/search.ts', startLine: 1, endLine: 5, engine: 'ast-grep', ruleOrPattern: 'const sql = `$$$`',
-  }, AbortSignal.timeout(60_000), { reposDir })
-  assert.equal(oneShot.verified, true, oneShot.reason ?? '')
 })
 
 // ============================================================================

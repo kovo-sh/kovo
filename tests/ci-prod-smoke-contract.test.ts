@@ -539,10 +539,11 @@ test('docker-prod-smoke.sh drives >64 KiB /kovo-ipc spill through the EXEC=0 pro
     assert.ok(prelude.includes(needle), `probe prelude must include: ${needle}`)
   }
 
-  // Step 9: cold session spill with SHA-256 parity.
+  // Step 9: cold shell_exec session beside a one-shot `run` /kovo-ipc spill with SHA-256 parity.
   const session = /# --- 9\. kovo's own LinuxWorkerBackend([\s\S]*?)# --- 9b\./.exec(script)?.[1] ?? ''
   assert.ok(session, 'smoke must define step 9 (worker session) before 9b (prove spine)')
-  for (const needle of ['dockerRunner: countingRunner', 'backend.openSession(assignmentId', 'session.stage("spill.txt", spill',
+  for (const needle of ['dockerRunner: countingRunner', 'backend.openSession(assignmentId', 'session.shellExec({ command:',
+    'files: [{ name: "spill.txt", content: spill }]',
     'sha256(big.stdout) !== sha256(spill)', 'sha256(spilledFile) !== sha256(spill)', 'still-alive', 'left after session.close()',
     'docker exec call(s) issued', 'answered HTTP 403 by docker-proxy', 'leaked /dev/shm or /scratch dir(s)', '"$SPILL_BYTES" 2>&1)"']) {
     assert.ok(session.includes(needle), `worker session spill leg must include: ${needle}`)

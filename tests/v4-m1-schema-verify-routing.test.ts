@@ -135,47 +135,8 @@ function createJqBackend(onRun?: () => void): WorkerBackend {
         rmSync(dir, { recursive: true, force: true })
       }
     },
-    async verifyStaticAst(_assignmentId, req) {
-      const missing = req.ruleOrPattern.includes('MISSING_PATTERN')
-      return {
-        verified: !missing,
-        engine: req.engine,
-        repo: req.repo,
-        file: req.file,
-        startLine: req.startLine,
-        endLine: req.endLine,
-        matchedLines: missing ? [] : [req.startLine],
-        codeExcerpt: '',
-        matchCount: missing ? 0 : 1,
-        durationMs: 1,
-        reason: missing ? 'Pattern not matched' : undefined,
-      }
-    },
     async openSession() {
       return {
-        async stage(name) { return `/evidence/${name}` },
-        async exec() { return { exitCode: 0, stdout: '', stderr: '', outputs: {} as Record<string, string> } },
-        async analyze() { return {} },
-        async sast() {
-          return { repo: 'repo', enginesRun: [], engineStatus: {}, findings: [], totalFindings: 0, truncated: false, durationMs: 1 }
-        },
-        async runScript() {
-          return { runtime: 'node', exitCode: 0, stdout: '', stderr: '', durationMs: 1, timedOut: false }
-        },
-        async verifyStaticAst(req) {
-          return {
-            verified: true,
-            engine: req.engine,
-            repo: req.repo,
-            file: req.file,
-            startLine: req.startLine,
-            endLine: req.endLine,
-            matchedLines: [req.startLine],
-            codeExcerpt: '',
-            matchCount: 1,
-            durationMs: 1,
-          }
-        },
         async close() {},
       }
     },

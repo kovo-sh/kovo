@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -20,18 +20,10 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { Execution, FrontierWaveController } from '../src/server/execution.ts'
-import type {
-  VerifyScriptRequest,
-  VerifyScriptResult,
-  WorkerBackend,
-  WorkerSession,
-  WorkerSessionOptions,
-} from '../src/server/runtime/sandbox/worker-backend.ts'
 import { DEFAULT_ORIGIN_POLICY } from '../src/server/core/dedup/origin-policy.ts'
 import { isGenericSharedAuthOrUtilityEndpoint } from '../src/server/storage/repos/findings.ts'
 import { findings } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
-import { VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/core/ports/kernel-host-ports.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { eq } from 'drizzle-orm'
 
@@ -105,41 +97,6 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
     } catch {
       return null
     }
-  }
-
-  function rpcCall(
-    socketPath: string,
-    token: string,
-    nonce: string,
-    op: string,
-    args: Record<string, unknown>,
-  ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
-    const payload = JSON.stringify({ op, args })
-    return new Promise((resolvePromise, rejectPromise) => {
-      const req = httpRequest({
-        socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(payload),
-          'x-kovo-rpc-token': token,
-          'x-kovo-verify-nonce': nonce,
-        },
-      }, res => {
-        const chunks: Buffer[] = []
-        res.on('data', (c: Buffer) => chunks.push(c))
-        res.on('end', () => {
-          try {
-            resolvePromise(JSON.parse(Buffer.concat(chunks).toString('utf8')) as { ok: boolean; result?: unknown; error?: string })
-          } catch (err) {
-            rejectPromise(err)
-          }
-        })
-      })
-      req.on('error', rejectPromise)
-      req.end(payload)
-    })
   }
 
   async function startMultiHopTarget(): Promise<{ origin: string; close: () => Promise<void> }> {
@@ -231,40 +188,6 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
       close: async () => {
         server.closeAllConnections()
         await new Promise<void>(resolveClose => server.close(() => resolveClose()))
-      },
-    }
-  }
-
-  type RpcClient = (op: string, args: Record<string, unknown>) => Promise<{ ok: boolean; result?: unknown; error?: string }>
-
-  /** In-process fake WorkerBackend wired to the real VerifyRpcServer Unix socket (zero Docker). */
-  function makeRpcBackend(
-    handler: (req: VerifyScriptRequest, rpc: RpcClient) => Promise<VerifyScriptResult>,
-  ): WorkerBackend {
-    return {
-      async run() {
-        return { exitCode: 0, stdout: '', stderr: '', outputs: {} }
-      },
-      async verifyStaticAst() {
-        throw new Error('Fake verify backend does not support verifyStaticAst().')
-      },
-      async openSession(_assignmentId: string, _signal: AbortSignal, options?: WorkerSessionOptions): Promise<WorkerSession> {
-        const mountDir = options?.rpcMountDir ?? ''
-        const socketPath = join(mountDir, VERIFY_RPC_SOCKET_NAME)
-        const token = mountDir ? readFileSync(join(mountDir, VERIFY_RPC_TOKEN_NAME), 'utf8').trim() : ''
-        return {
-          async stage() { throw new Error('stage() not implemented') },
-          async exec() { throw new Error('exec() not implemented') },
-          async runScript() {
-            return { runtime: 'python', exitCode: 0, stdout: '', stderr: '', timedOut: false, durationMs: 0 }
-          },
-          async verifyStaticAst() { throw new Error('verifyStaticAst() not implemented') },
-          async verifyScript(req: VerifyScriptRequest): Promise<VerifyScriptResult> {
-            const rpc: RpcClient = (op, args) => rpcCall(socketPath, token, req.nonce, op, args)
-            return handler(req, rpc)
-          },
-          async close() { /* noop */ },
-        }
       },
     }
   }

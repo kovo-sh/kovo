@@ -1,6 +1,5 @@
 /**
- * Rung-1 guard (<5s) for five fail-closed fidelity fixes: raw proof-sandbox query bytes, typed proof-result-file
- * errors (worker bridge + local runner, never misblamed as `claims`), intact lab env values, run-scoped capped-out
+ * Rung-1 guard (<5s) for fail-closed fidelity fixes: raw proof-sandbox query bytes, intact lab env values, run-scoped capped-out
  * tail attribution, and recorded (not crashing / not silently dropped) unreadable route-IR walk entries.
  */
 import assert from 'node:assert/strict'
@@ -12,7 +11,6 @@ import { collectCappedOutGaps } from '../src/server/discovery/audit/coverage-gap
 import { walkRouteIRFiles } from '../src/server/discovery/route-ir/walker.ts'
 import { buildSyntheticEnvArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { substituteUrlHandles } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { runVerifyScript } from '../worker/bridge.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'sl4-fix-2-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -37,25 +35,6 @@ describe('proof sandbox URL handle substitution keeps raw query bytes', () => {
       mints,
     )
     assert.equal(href, 'http://127.0.0.1:9/api/x?flag&id=v%201%2F%26%2B&q=a+b&d=%2e')
-  })
-})
-
-describe('proof result file errors are typed, never a silent null', () => {
-  const nonce = 'ab'.repeat(16)
-  const bridgeRun = (code: string) =>
-    runVerifyScript({ runtime: 'ts', code, nonce, timeoutMs: 4_000 })
-  const writer = (expr: string) =>
-    `import { writeFileSync } from 'node:fs'\nwriteFileSync(process.env.KOVO_PROOF_RESULT_FILE ?? '', ${expr})\n`
-
-  test('worker bridge: unparseable, oversized, and absent results', async () => {
-    const [bad, big, none] = await Promise.all([
-      bridgeRun(writer(`'{not json'`)),
-      bridgeRun(writer(`'"' + 'x'.repeat(1024 * 1024) + '"'`)),
-      bridgeRun('void 0\n'),
-    ])
-    assert.equal((bad.result as { rejectedBy: string }).rejectedBy, 'proof_result_unparseable')
-    assert.equal((big.result as { rejectedBy: string }).rejectedBy, 'proof_result_oversized')
-    assert.equal(none.result, null)
   })
 })
 

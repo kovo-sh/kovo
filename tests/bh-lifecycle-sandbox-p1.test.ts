@@ -6,6 +6,9 @@
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { EventEmitter, getEventListeners } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
 import {
@@ -48,7 +51,7 @@ function silentSessionDocker() {
 }
 
 describe('runtime lifecycle + sandbox resource cleanup', () => {
-  test('verifyStaticAst releases its verify permit when repo staging throws', async t => {
+  test('an RPC-mounted session open releases its verify permit when repo staging throws', async t => {
     using _env = withEnv({ KOVO_WORKER_AUTO_PULL: undefined })
     class StagingThrowsBackend extends LinuxWorkerBackend {
       protected override acquireReposForCall(): never {
@@ -62,17 +65,11 @@ describe('runtime lifecycle + sandbox resource cleanup', () => {
       maxConcurrentVerifyContainers: 1,
     })
     t.after(() => backend.closeWarmPool())
-    const req = {
-      repo: 'acme/app',
-      file: 'src/a.ts',
-      startLine: 1,
-      endLine: 2,
-      engine: 'ast-grep' as const,
-      ruleOrPattern: 'foo($A)',
-    }
+    const rpcMountDir = mkdtempSync(join(tmpdir(), 'kovo-permit-rpc-'))
+    t.after(() => rmSync(rpcMountDir, { recursive: true, force: true }))
     for (let i = 0; i < 2; i += 1) {
       await assert.rejects(
-        backend.verifyStaticAst('asgn-ast', req, new AbortController().signal),
+        backend.openSession('asgn-permit', new AbortController().signal, { rpcMountDir }),
         /repo staging failed/,
       )
       assert.equal(backend.verifySemaphoreStats.activeCount, 0, 'permit released after throw')
@@ -138,12 +135,12 @@ describe('runtime lifecycle + sandbox resource cleanup', () => {
     const session = await backend.openSession('asgn-timeout', new AbortController().signal)
     const op = new AbortController()
     t.mock.timers.enable({ apis: ['setTimeout'] })
-    const pending = session.stage('a.txt', 'x', op.signal)
+    const pending = session.shellExec!({ command: 'true', timeoutMs: 1_000 }, op.signal)
     const rejected = assert.rejects(pending, /timed out/)
     for (let i = 0; i < 5 && getEventListeners(op.signal, 'abort').length === 0; i += 1)
       await Promise.resolve()
     assert.equal(getEventListeners(op.signal, 'abort').length, 1, 'listener armed while in flight')
-    t.mock.timers.tick(15_000)
+    t.mock.timers.tick(1_000 + 15_000)
     await rejected
     assert.equal(
       getEventListeners(op.signal, 'abort').length,

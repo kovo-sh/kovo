@@ -1,34 +1,21 @@
 /**
  * Worker backend core (Council 15 split of `worker-backend.ts`): per-backend container accounting, per-run
  * immutable `/repos` snapshot leases, per-policy warm-pool slots (bounded LRU across concurrent runs), and the
- * one-shot `run` / `verifyStaticAst` containers. Host policy (env, reaping, image identity, create args) is
+ * one-shot `run` container. Host policy (env, reaping, image identity, create args) is
  * injected through `WorkerHost`; `LinuxWorkerBackend` in `worker-backend.ts` is the public entry point.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { readMountedIpcRef } from './worker-ipc.ts'
-import { RunContainerPool, type RunContainerPoolStats } from './run-container-pool.ts'
-import { allocateVerifyRootDir, normalizePermissions } from './mount-manifest.ts'
-import {
-  DockerVerifySemaphore,
-  allocateSessionIpcDir,
-  clamp,
-  cleanupSessionSubdir,
-  disposePtcHostDir,
-  resolveWorkerSharedGid,
-} from './worker-backend-docker.ts'
+import { DockerVerifySemaphore, clamp, cleanupSessionSubdir } from './worker-backend-docker.ts'
 import { removeContainerConfirmed } from './worker-backend-portability.ts'
 import type { WarmWorkerPoolCore } from './worker-backend-helpers.ts'
 import {
-  astVerifyRequestSchema,
-  astVerifyResultSchema,
   jobSchema,
   normalizeReposDirKey,
   policyRunKey,
   resultSchema,
-  type AstVerifyRequest,
-  type AstVerifyResult,
   type DockerRunner,
   type RunRepoSnapshotLease,
   type WarmPoolSlot,
@@ -50,8 +37,6 @@ export interface LinuxWorkerBackendInput {
   runId?: string
   dockerRunner?: DockerRunner
   sessionSpawner?: (name: string) => ChildProcess
-  /** Attached spawner for per-run verify containers (defaults to `sessionSpawner`). */
-  verifyBridgeSpawner?: (containerName: string) => ChildProcess
   staleCreatedMs?: number
   foreignOwnerTtlMs?: number
   ownerPidNs?: string | null
@@ -95,7 +80,6 @@ export abstract class WorkerBackendCore {
   protected readonly spawnSession: (name: string) => ChildProcess
   protected readonly warmPools = new Map<string, WarmPoolSlot>()
   private readonly runRepoSnapshots = new Map<string, RunRepoSnapshotLease>()
-  protected readonly runVerifyPool: RunContainerPool
   protected readonly verifySemaphore: DockerVerifySemaphore
   private activeWarmPoolPolicy?: string
   private readonly maxWarmPools: number
@@ -127,7 +111,6 @@ export abstract class WorkerBackendCore {
       runId,
       dockerRunner,
       sessionSpawner,
-      verifyBridgeSpawner,
       cell,
       maxWarmPools,
       maxConcurrentVerifyContainers,
@@ -168,40 +151,6 @@ export abstract class WorkerBackendCore {
         .update(realpathSync(workspace.directory))
         .digest('hex')
     }
-    this.runVerifyPool = new RunContainerPool({
-      maxRuns: this.maxWarmPools,
-      docker: this.docker,
-      buildVerifyCreateArgs: ({ name, runKey, verifyRootHostDir, ipcDir, options: resOpts }) =>
-        host.workerContainerCreateArgs({
-          image: this.image,
-          name,
-          assignmentId: `verify-pool-${randomUUID()}`,
-          extraArgs: ['--session'],
-          runLabel: runKey,
-          ...(this.owner ? { owner: this.owner } : {}),
-          ...(this.cell ? { cell: this.cell } : {}),
-          warm: true,
-          ownerPid: process.pid,
-          poolInstanceId: this.instanceId,
-          options: resOpts,
-          verifyRootHostDir,
-          ipcDir,
-        }),
-      spawnAttached: verifyBridgeSpawner ?? this.spawnSession,
-      allocateVerifyRootDir: () => allocateVerifyRootDir(host),
-      disposeVerifyRootDir: dir => disposePtcHostDir(host, dir),
-      allocateIpcDir: () => allocateSessionIpcDir(host, 'verify-ipc'),
-      disposeIpcDir: dir => disposePtcHostDir(host, dir),
-      trackContainer: name => host.trackLiveContainer(name),
-      untrackContainer: name => {
-        host.liveContainers.delete(name)
-      },
-      normalizeAttemptPermissions: (path, kind) =>
-        normalizePermissions(path, kind, resolveWorkerSharedGid(host.env)),
-      onRunDisposed: disposedRunId => {
-        void this.evictRunWorkSlots(disposedRunId)
-      },
-    })
     this.installWarmPool(this.defaultWarmPolicy(), false)
   }
 
@@ -516,19 +465,19 @@ export abstract class WorkerBackendCore {
     }
   }
 
-  /** Evict and close all warm-pool containers, verify pool containers, and per-run repo snapshots owned by `runId`. */
+  /**
+   * Evict and close all warm-pool containers and per-run repo snapshots owned by `runId`. Run teardown owns the call
+   * (`execution-run-lifecycle.ts` actor drain / `releaseRunHostState`), with failures reported, never swallowed.
+   */
   async evictRunWarmPool(runId: string): Promise<void> {
-    await Promise.all([this.evictRunWorkSlots(runId), this.runVerifyPool.evictRun(runId)])
+    await this.evictRunWorkSlots(runId)
   }
 
-  /** Shutdown seam: remove idle work/verify containers and staged per-run repo snapshots across all run pools. */
+  /** Shutdown seam: remove idle work containers and staged per-run repo snapshots across all run pools. */
   async closeWarmPool(): Promise<void> {
     const slots = [...this.warmPools.values()]
     this.activeWarmPoolPolicy = undefined
-    await Promise.all([
-      ...slots.map(slot => this.retireSlot(slot, true)),
-      this.runVerifyPool.closeAll(),
-    ])
+    await Promise.all(slots.map(slot => this.retireSlot(slot, true)))
     for (const lease of [...this.runRepoSnapshots.values()]) this.retireRunRepoSnapshot(lease)
   }
 
@@ -544,10 +493,6 @@ export abstract class WorkerBackendCore {
   getWarmPoolStats(policy: string): WarmWorkerPoolCore['stats'] | undefined {
     return this.warmPools.get(policy.trim())?.pool.stats
   }
-  /** Per-run warm verify container pool stats (diagnostic seam; never contains secrets). */
-  get runVerifyPoolStats(): RunContainerPoolStats {
-    return this.runVerifyPool.stats
-  }
   /** Number of per-policy warm pools currently retained in this backend. */
   get activeWarmPoolCount(): number {
     return this.warmPools.size
@@ -555,12 +500,10 @@ export abstract class WorkerBackendCore {
 
   /** Container-reuse counters for the run's diagnostics event. */
   containerStats(): WorkerContainerStats {
-    const v = this.runVerifyPool.stats
-    let created =
-      this.retiredPoolStats.created + this.coldSessionCreates + v.verifyContainersCreated
-    let reused = this.retiredPoolStats.reused + v.verifyAttemptsReused
-    let idle = v.activeRuns
-    let capacity = v.activeRuns
+    let created = this.retiredPoolStats.created + this.coldSessionCreates
+    let reused = this.retiredPoolStats.reused
+    let idle = 0
+    let capacity = 0
     for (const slot of this.warmPools.values()) {
       const s = slot.pool.stats
       created += s.created
@@ -599,7 +542,6 @@ export abstract class WorkerBackendCore {
   abstract reclaimInactive(): Promise<void>
 
   protected removeContainer(name: string) {
-    if (this.runVerifyPool.ownsContainer(name)) return Promise.resolve()
     for (const slot of this.warmPools.values()) {
       if (slot.pool.owns(name)) return Promise.resolve()
     }
@@ -703,49 +645,6 @@ export abstract class WorkerBackendCore {
       repoAcquisition?.release()
       this.activeContainers.delete(name)
       this.host.liveContainers.delete(name)
-    }
-  }
-
-  async verifyStaticAst(
-    assignmentId: string,
-    rawReq: AstVerifyRequest,
-    signal: AbortSignal,
-    options?: WorkerSessionOptions,
-  ): Promise<AstVerifyResult> {
-    signal.throwIfAborted()
-    const req = astVerifyRequestSchema.parse(rawReq)
-    const payload = JSON.stringify({ op: 'ast_verify', ...req })
-    await this.host.ensureWorkerImageAvailable(this.image, this.docker, signal)
-    await this.reclaimInactive()
-    signal.throwIfAborted()
-    const releaseVerify = await this.verifySemaphore.acquire(signal) // released in `finally` below
-    const name = 'kovo-' + randomUUID()
-    let repoAcquisition: { mountDir: string; release: () => void } | null = null
-    try {
-      this.activeContainers.add(name)
-      this.host.trackLiveContainer(name)
-      const timeoutMs = (req.timeoutMs ?? 30_000) + 15_000
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
-      repoAcquisition = this.acquireReposForCall(options, `ast-${randomUUID()}`)
-      const effectiveOptions = repoAcquisition
-        ? { ...options, reposDir: repoAcquisition.mountDir }
-        : options
-      await this.docker(
-        this.containerCreateArgs(name, assignmentId, [], effectiveOptions),
-        deadline,
-      )
-      const result = await this.docker(
-        ['container', 'start', '--attach', '--interactive', name],
-        deadline,
-        payload,
-      )
-      return astVerifyResultSchema.parse(JSON.parse(result))
-    } finally {
-      await this.removeContainer(name)
-      repoAcquisition?.release()
-      this.activeContainers.delete(name)
-      this.host.liveContainers.delete(name)
-      releaseVerify()
     }
   }
 }

@@ -53,7 +53,7 @@ describe('MOUNTS table', () => {
     assert.equal(WORKER_SHARED_MOUNT_TARGET, MOUNTS.shared.target)
     assert.equal(MOUNTS.ipc.readonly, false)
     assert.equal(MOUNTS.scratch.readonly, false)
-    for (const ro of [MOUNTS.repos, MOUNTS.rpc, MOUNTS.verifyRoot, MOUNTS.ptc, MOUNTS.shared]) {
+    for (const ro of [MOUNTS.repos, MOUNTS.rpc, MOUNTS.ptc, MOUNTS.shared]) {
       assert.equal(ro.readonly, true)
     }
   })

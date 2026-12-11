@@ -51,8 +51,6 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'WORKER_SESSION_LABEL',
   'WarmWorkerPool',
   'WorkerOutputStreamError',
-  'astVerifyRequestSchema',
-  'astVerifyResultSchema',
   'classifyOwnerLiveness',
   'computeDockerVerifyHardwareCap',
   'currentPidNamespace',
@@ -64,20 +62,15 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'formatWorkerFailure',
   'installLiveExitHooks',
   'isOwnerPidAlive',
-  'offlineScriptRequestSchema',
-  'offlineScriptResultSchema',
   'prepareReposMount',
   'prepareSessionScratchDir',
   'readProcStartTicks',
-  'readVerifySdkFiles',
   'resolveDoodMountArg',
   'resolveDoodScratchConfig',
   'resolveWorkerSharedGid',
   'shellExecRequestSchema',
   'shellExecResultSchema',
   'stageReadableReposTree',
-  'verifyScriptRequestSchema',
-  'verifyScriptResultSchema',
   'warmPoolCapacity',
   'warmWorkersEnabled',
   'workerAutoPullEnabled',
@@ -133,7 +126,17 @@ function hermeticSessionDocker() {
           exit()
           continue
         }
-        const result = { exitCode: 0, stdout: `ran:${msg.command}`, stderr: '', outputs: {} }
+        const stdout = `ran:${msg.command}`
+        const result = {
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          durationMs: 1,
+          totalBytes: stdout.length,
+          truncated: false,
+          stdout,
+          stderr: '',
+        }
         child.stdout.write(JSON.stringify({ id: msg.id, ok: true, result }) + '\n')
       }
     })
@@ -206,7 +209,7 @@ describe('worker-backend split facade', () => {
       '11111111-1111-4111-8111-111111111111',
       new AbortController().signal,
     )
-    const result = await session.exec('echo hi', [], new AbortController().signal)
+    const result = await session.shellExec!({ command: 'echo hi' }, new AbortController().signal)
     assert.equal(result.stdout, 'ran:echo hi')
     assert.equal(docker.started.length, 1)
     const name = docker.started[0]!
@@ -224,7 +227,10 @@ describe('worker-backend split facade', () => {
       idle: 0,
       capacity: 0,
     })
-    await assert.rejects(session.exec('true', [], new AbortController().signal), /closed/)
+    await assert.rejects(
+      session.shellExec!({ command: 'true' }, new AbortController().signal),
+      /closed/,
+    )
   })
 
   it('classifies owner liveness three ways and both reapers honour every verdict', async () => {

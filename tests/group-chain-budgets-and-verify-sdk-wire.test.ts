@@ -32,7 +32,6 @@ import {
 } from '../src/server/execution.ts'
 import {
   ensureRpcMountReadable,
-  readVerifySdkFiles,
   WarmWorkerPool,
   workerContainerCreateArgs,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -69,10 +68,9 @@ describe('non-root Docker worker SDK and RPC mount permissions under umask 0077 
   const createServer = createNetServer // import alias: createServer from 'node:net' (name collides with a sibling block)
   // Regression tests for non-root Docker worker (UID 10001) permissions under host umask 0077.
   // Covers:
-  //   1. kovo_verify SDK reads (`readVerifySdkFiles`) on 0700/0600 host paths
-  //   2. `/kovo-rpc` bind-mount permission hardening (`ensureRpcMountReadable` / `workerContainerCreateArgs`)
-  //   3. Direct `WarmWorkerPool` staging of 0700/0600 `reposDir`
-  //   4. `worker/Dockerfile` chmod + non-root UID 10001 build-time readability/boot invariants
+  //   1. `/kovo-rpc` bind-mount permission hardening (`ensureRpcMountReadable` / `workerContainerCreateArgs`)
+  //   2. Direct `WarmWorkerPool` staging of 0700/0600 `reposDir`
+  //   3. `worker/Dockerfile` chmod + non-root UID 10001 build-time readability/boot invariants
 
   function withUmask077<T>(fn: () => T): T {
     const prev = process.umask(0o077)
@@ -91,30 +89,6 @@ describe('non-root Docker worker SDK and RPC mount permissions under umask 0077 
       process.umask(prev)
     }
   }
-
-  test('readVerifySdkFiles reads a 0o700/0o600 kovo_verify SDK under umask 0077 without touching host modes', () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'kovo-sdk-perms-'))
-    try {
-      withUmask077(() => {
-        const mockSdkDir = join(scratch, 'kovo_verify')
-        mkdirSync(mockSdkDir, { mode: 0o700 })
-        chmodSync(mockSdkDir, 0o700)
-        const mockSdkFile = join(mockSdkDir, 'kovo_verify.ts')
-        const sdkBody = 'export const KOVO_VERIFY_TEST_SDK = "ok"\n'
-        writeFileSync(mockSdkFile, sdkBody, { mode: 0o600 })
-        chmodSync(mockSdkFile, 0o600)
-        // The SDK is read host-side and staged per call (never bind-mounted), so restrictive modes are fine.
-        assert.deepEqual(readVerifySdkFiles(mockSdkDir), [{ name: 'kovo_verify.ts', content: sdkBody }])
-        withEnv({ KOVO_VERIFY_SDK_DIR: mockSdkDir }, () => {
-          assert.deepEqual(readVerifySdkFiles(), [{ name: 'kovo_verify.ts', content: sdkBody }])
-        })
-        assert.equal(statSync(mockSdkDir).mode & 0o777, 0o700)
-        assert.equal(statSync(mockSdkFile).mode & 0o777, 0o600)
-      })
-    } finally {
-      rmSync(scratch, { recursive: true, force: true })
-    }
-  })
 
   test('ensureRpcMountReadable & workerContainerCreateArgs make 0o700/0o600 rpcMountDir accessible to container UID 10001', async () => {
     const scratch = mkdtempSync(join(tmpdir(), 'kovo-rpc-perms-'))

@@ -37,6 +37,9 @@
     "src/server/composite-autodag.ts::augmentCompositeReceiptWithAutoDag",
     "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
+    "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
+    "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
+    "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/text/response-similarity.ts::responseSimilarity",
     "src/server/discovery/audit/data-access-obligations.ts::isRowIdentifierKey",
@@ -554,6 +557,24 @@
       "owner": "bl-del-k4-trim-composite-host-structural-diff",
       "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
+      "owner": "bl-w5-2-dead-verify-worker-bridge",
+      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
+      "expires": "2026-12-24"
+    },
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
+      "owner": "bl-w5-2-dead-verify-worker-bridge",
+      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
+      "expires": "2026-12-24"
+    },
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
+      "owner": "bl-w5-2-dead-verify-worker-bridge",
+      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
+      "expires": "2026-12-24"
     }
   ]
 }

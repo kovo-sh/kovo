@@ -8,10 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
-import { resolveAppAsset } from '../app-paths.ts'
 import { assertNever } from '../../run-status.ts'
 import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../../core/ports/runtime-and-boundary.ts'
-import { prepareVerifyScript } from '../../core/ports/runtime-execution-ports.ts'
 import * as sandboxDocker from './worker-backend-docker.ts'
 import { clamp, formatWorkerFailure } from './worker-backend-docker.ts'
 import { assertDaemonMountMode } from './daemon-profile.ts'
@@ -33,25 +31,20 @@ import {
   DEFAULT_FOREIGN_OWNER_TTL_MS, DEFAULT_STALE_CREATED_MS, WORKER_OWNER_PID_LABEL, WORKER_OWNER_PID_NS_LABEL, WORKER_OWNER_START_TIME_LABEL,
   WORKER_POOL_INSTANCE_LABEL, assignmentNamespace, cellNamespace, createdAtNamespace, maxDockerStderrBytes, runNamespace, sessionNamespace,
   warmNamespace, workerNamespace, workerOptionsSignature,
-  type AstVerifyRequest, type AstVerifyResult, type ContainerArgsInput, type DockerRunner,
-  type DoodScratchConfig, type OfflineScriptRequest, type OfflineScriptResult, type PreparedReadableMount, type PreparedReposMount,
+  type ContainerArgsInput, type DockerRunner, type DoodScratchConfig, type PreparedReadableMount, type PreparedReposMount,
   type InstalledLiveExitHooks, type LiveExitHookOptions, type SharedWarmPoolInput, type ShellExecRequest, type ShellExecResult,
-  type StageReposLimits, type VerifyScriptRequest,
-  type VerifyScriptResult, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult,
+  type StageReposLimits, type WorkerContainerStats, type WorkerHost, type WorkerJob, type WorkerResult,
   type WorkerSessionOptions as BaseWorkerSessionOptions,
 } from './worker-backend-types.ts'
 
 export {
   BoundedLineDecoder, DEFAULT_FOREIGN_OWNER_TTL_MS, MAX_WORKER_LINE_BYTES, WORKER_OWNER_PID_LABEL,
   WORKER_OWNER_PID_NS_LABEL, WORKER_OWNER_START_TIME_LABEL, WORKER_POOL_INSTANCE_LABEL,
-  astVerifyRequestSchema, astVerifyResultSchema, offlineScriptRequestSchema, offlineScriptResultSchema,
-  shellExecRequestSchema, shellExecResultSchema,
-  verifyScriptRequestSchema, verifyScriptResultSchema, workerOptionsSignature, WorkerOutputStreamError,
+  shellExecRequestSchema, shellExecResultSchema, workerOptionsSignature, WorkerOutputStreamError,
 } from './worker-backend-types.ts'
 export type {
-  AstVerifyRequest, AstVerifyResult, DockerRunner, DoodScratchConfig, OfflineScriptRequest,
-  OfflineScriptResult, PreparedReadableMount, PreparedReposMount,
-  ShellExecRequest, ShellExecResult, StageReposLimits, VerifyScriptRequest, VerifyScriptResult, WorkerContainerStats, WorkerJob,
+  DockerRunner, DoodScratchConfig, PreparedReadableMount, PreparedReposMount,
+  ShellExecRequest, ShellExecResult, StageReposLimits, WorkerContainerStats, WorkerJob,
   WorkerResult, InstalledLiveExitHooks, LiveExitHookOptions, LiveExitHookTarget,
 } from './worker-backend-types.ts'
 export type WorkerSessionOptions = BaseWorkerSessionOptions & WorkerScratchMountOptions
@@ -64,12 +57,8 @@ import type * as WorkerProtocol from '../../../../worker/protocol.ts' // compile
 type _WorkerProtocolParity = WorkerProtocol.AssertProtocolParity<[
   WorkerProtocol.ProtocolParity<WorkerJob, WorkerProtocol.WorkerJob>,
   WorkerProtocol.ProtocolParity<WorkerResult, WorkerProtocol.WorkerResult>,
-  WorkerProtocol.ProtocolParity<OfflineScriptRequest, WorkerProtocol.OfflineScriptRequest>,
-  WorkerProtocol.ProtocolParity<OfflineScriptResult, WorkerProtocol.OfflineScriptResult>,
-  WorkerProtocol.ProtocolParity<VerifyScriptRequest, WorkerProtocol.HostVerifyScriptRequest>,
-  WorkerProtocol.ProtocolParity<VerifyScriptResult, WorkerProtocol.VerifyScriptResult>,
-  WorkerProtocol.ProtocolParity<AstVerifyRequest, WorkerProtocol.AstVerifyRequest>,
-  WorkerProtocol.ProtocolParity<AstVerifyResult, WorkerProtocol.AstVerifyResult>,
+  WorkerProtocol.ProtocolParity<ShellExecRequest, WorkerProtocol.ShellExecRequest>,
+  WorkerProtocol.ProtocolParity<ShellExecResult, WorkerProtocol.ShellExecResult>,
 ]>
 
 const processSessionId = randomUUID()
@@ -170,8 +159,6 @@ const workerHost: WorkerHost = {
   warmPoolCapacity: () => warmPoolCapacity(),
   ensureWorkerImageAvailable: (image, dockerRunner, signal) => ensureWorkerImageAvailable(image, dockerRunner, signal),
   prepareReposMount: (reposDir, options) => prepareReposMount(reposDir, options),
-  prepareVerifyScript: (rawCode, runtime, defaultTitle) => prepareVerifyScript(rawCode, runtime, defaultTitle),
-  readVerifySdkFiles: () => readVerifySdkFiles(),
   makeOneShotIpcDir: sessionId => makeOneShotIpcDir(sessionId),
   resolveWorkerImage: explicitImage => resolveWorkerImage(explicitImage),
 }
@@ -181,22 +168,14 @@ export const WORKER_SESSION_LABEL = sessionNamespace
 
 export interface WorkerSession extends Partial<AsyncDisposable> {
   readonly ptcHostDir?: string
-  stage(name: string, content: string, signal: AbortSignal): Promise<string>
-  /** Legacy `just-bash` `exec` for existing callers until the Wave 3 cutover; `sandbox.execBash` routes to `shellExec`. */
-  exec(command: string, outputs: string[], signal: AbortSignal, timeoutMs?: number): Promise<WorkerResult>
-  /** Native `/bin/bash -c` (`shell_exec`) over the stdio bridge (`EXEC=0` safe); sole `sandbox.execBash` backend. */
+  /** Native `/bin/bash -c` (`shell_exec`) over the stdio bridge (`EXEC=0` safe); the session's only operation. */
   shellExec?(req: ShellExecRequest, signal: AbortSignal): Promise<ShellExecResult>
-  runScript(req: OfflineScriptRequest, signal: AbortSignal): Promise<OfflineScriptResult>
-  /** Layer-3 `kovo_verify` script; claims are oracle-checked host-side. */
-  verifyScript?(req: VerifyScriptRequest, signal: AbortSignal): Promise<VerifyScriptResult>
-  verifyStaticAst(req: AstVerifyRequest, signal: AbortSignal): Promise<AstVerifyResult>
   close(): Promise<void> // `[Symbol.asyncDispose]` (when present) = idempotent `close()` for `RunScope.use` reaping.
 }
 
 export interface WorkerBackend {
   run(job: WorkerJob, signal: AbortSignal, options?: WorkerSessionOptions): Promise<WorkerResult>
   openSession(assignmentId: string, signal: AbortSignal, options?: WorkerSessionOptions): Promise<WorkerSession>
-  verifyStaticAst(assignmentId: string, req: AstVerifyRequest, signal: AbortSignal, options?: WorkerSessionOptions): Promise<AstVerifyResult>
   /** Container image tag used by this backend (container-visible isolation input for warm-pool keying). */
   readonly workerImage?: string
   /** Immutable Docker image digest/ID (`sha256:...`), or `null` when unavailable. */
@@ -282,18 +261,6 @@ function makeOneShotIpcDir(sessionId?: string, env: NodeJS.ProcessEnv = process.
 function resolveWorkerImage(explicitImage: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
   const image = 'kovo-worker:v4'
   return explicitImage ?? (env.KOVO_WORKER_IMAGE?.trim() || image)
-}
-
-function resolveVerifySdkDir(sdkDir?: string): string {
-  return sdkDir ?? process.env.KOVO_VERIFY_SDK_DIR ?? resolveAppAsset('worker/kovo_verify', import.meta.url)
-}
-
-/**
- * The worker image predates the SDK, so the host stages it per call. This keeps the container
- * filesystem immutable and makes the SDK version auditable alongside the verifier that ran it.
- */
-export function readVerifySdkFiles(sdkDir?: string): Array<{ name: string; content: string }> {
-  return sandboxDocker.readVerifySdkFiles(resolveVerifySdkDir(sdkDir))
 }
 
 function docker(args: string[], signal: AbortSignal, input?: string) {
@@ -417,8 +384,7 @@ export function workerContainerCreateArgs(input: ContainerArgsInput & { options?
     '--tmpfs', `/tmp:rw,nosuid,nodev,noexec,size=${tmpfsMb}m,mode=1777`,
     ...resolveReposMountArgs(options?.reposDir, mountEnv),
     ...(options?.rpcMountDir ? resolveRpcMountArgs(ensureRpcMountReadable(options.rpcMountDir, sharedGid), mountEnv) : []),
-    ...(input.verifyRootHostDir ? toMountArg(MOUNTS.verifyRoot, realpathSync(input.verifyRootHostDir), mountEnv) : []),
-    ...(input.ptcHostDir && !options?.rpcMountDir && !input.verifyRootHostDir
+    ...(input.ptcHostDir && !options?.rpcMountDir
       ? toMountArg(MOUNTS.ptc, realpathSync(input.ptcHostDir), mountEnv)
       : []),
     ...(input.ipcDir

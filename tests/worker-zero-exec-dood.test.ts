@@ -5,24 +5,22 @@
  * docker CLI stub below fails ANY command containing `exec` the same way, and every "container" is
  * the REAL `worker/bridge.ts --session` process attached over stdio (exactly what
  * `docker container start --attach --interactive` provides), so these tests prove end to end:
- *   1. a >48 KiB `--session` response spills to the host-mounted `/kovo-ipc` dir and is hydrated with
- *      size + SHA-256 verification (then unlinked); tampered and symlinked pointers fail closed;
+ *   1. a >48 KiB `--session` `shell_exec` response (JSON-escaped control bytes) spills to the host-mounted
+ *      `/kovo-ipc` dir and is hydrated with size + SHA-256 verification (then unlinked); tampered and symlinked
+ *      pointers fail closed;
  *   2. warm-pool `close()` resets scratch in-band (`shutdown{resetScratch}`), empties the host IPC
  *      dir and recycles the container;
- *   3. the per-run `RunContainerPool` runs several concurrent `kovo_verify` attempts over ONE attached
- *      bridge (real async dispatch, overlapping execution, spilled results correlated by `msg.id`);
- *   4. the legacy `docker container cp` fallback parses an archive with the same invariants.
+ *   3. the legacy `docker container cp` fallback parses an archive with the same invariants.
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, test } from 'node:test'
-import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/core/ports/kernel-host-ports.ts'
 import { LinuxWorkerBackend, type DockerRunner } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { readArchivedIpcRef, readMountedIpcRef } from '../src/server/runtime/sandbox/worker-ipc.ts'
 
@@ -131,7 +129,7 @@ function fakeAttachedBridge(onLine: (msg: Record<string, unknown>, reply: (paylo
 describe('worker backend under an EXEC=0 docker socket proxy (zero docker exec)', () => {
   test('a >48 KiB --session response spills to the host /kovo-ipc mount and is SHA-256 verified', async t => {
     const docker = execForbiddenDocker()
-    const { spawner, attached } = realBridgeSpawner(docker)
+    const { spawner, attached } = realBridgeSpawner(docker, { KOVO_SCRATCH: tempDir(t, 'kovo-zx-scratch-') })
     const backend = new LinuxWorkerBackend({ dockerRunner: docker.runner, sessionSpawner: spawner })
     t.after(() => backend.closeWarmPool())
 
@@ -140,11 +138,15 @@ describe('worker backend under an EXEC=0 docker socket proxy (zero docker exec)'
     const ipcDir = mountSource(docker.createArgs.get(attached[0]!)!, '/kovo-ipc')!
     assert.ok(docker.createArgs.get(attached[0]!)!.includes('KOVO_IPC_DIR=/kovo-ipc'))
 
-    const big = 'kovo-spill-'.repeat(6_000)
-    assert.ok(Buffer.byteLength(big) > 60 * 1024)
-    await session.stage('big.txt', big, AbortSignal.timeout(20_000))
-    const result = await session.exec('cat /evidence/big.txt', [], AbortSignal.timeout(20_000))
+    // 30 000 inline bytes of \x01 JSON-escape to `\u0001` (6 bytes each): a ~180 KB NDJSON reply must spill.
+    const big = '\x01'.repeat(30_000)
+    assert.ok(Buffer.byteLength(JSON.stringify(big)) > 64 * 1024)
+    const result = await session.shellExec!(
+      { command: "head -c 30000 /dev/zero | tr '\\0' '\\1'", maxInlineBytes: 32_768 },
+      AbortSignal.timeout(20_000),
+    )
     assert.equal(result.exitCode, 0)
+    assert.equal(result.truncated, false)
     assert.equal(result.stdout, big, 'spilled payload hydrated intact through /kovo-ipc')
     assert.deepEqual(readdirSync(ipcDir), [], 'the spilled file is unlinked after it is read')
 
@@ -179,12 +181,12 @@ describe('worker backend under an EXEC=0 docker socket proxy (zero docker exec)'
     t.after(() => backend.closeWarmPool())
 
     const s1 = await backend.openSession('asgn-tamper', AbortSignal.timeout(5_000))
-    await assert.rejects(s1.exec('true', [], AbortSignal.timeout(5_000)), /checksum mismatch/)
+    await assert.rejects(s1.shellExec!({ command: 'true' }, AbortSignal.timeout(5_000)), /checksum mismatch/)
     await s1.close()
 
     mode = 'symlink'
     const s2 = await backend.openSession('asgn-symlink', AbortSignal.timeout(5_000))
-    await assert.rejects(s2.exec('true', [], AbortSignal.timeout(5_000)), /ELOOP|not a regular file/)
+    await assert.rejects(s2.shellExec!({ command: 'true' }, AbortSignal.timeout(5_000)), /ELOOP|not a regular file/)
     await s2.close()
     assert.equal(existsSync(secretFile), true, 'a symlinked pointer never touches the host target')
     assert.deepEqual(docker.execCalls(), [], 'zero docker exec calls')
@@ -221,53 +223,10 @@ describe('worker backend under an EXEC=0 docker socket proxy (zero docker exec)'
     const s2 = await backend.openSession('asgn-warm-2', AbortSignal.timeout(20_000), { warmPoolPolicy: 'run-zx:gen1', runId: 'run-zx' })
     assert.equal(attached[1], warmName, 'the recycled container serves the next assignment')
     assert.equal(backend.containerStats().reused, 1)
-    const res = await s2.exec('echo ok', [], AbortSignal.timeout(20_000))
-    assert.equal(res.stdout, 'ok\n')
+    const res = await s2.shellExec!({ command: 'echo ok' }, AbortSignal.timeout(20_000))
+    assert.equal(res.truncated ? res.head : res.stdout, 'ok\n')
     await s2.close()
     assert.equal(docker.calls.some(args => args[1] === 'rm' && args.includes(warmName)), false, 'never discarded')
-    assert.deepEqual(docker.execCalls(), [], 'zero docker exec calls')
-  })
-
-  test('RunContainerPool runs concurrent kovo_verify attempts over one attached bridge with spilled results', async t => {
-    const docker = execForbiddenDocker()
-    const { spawner, attached } = realBridgeSpawner(docker)
-    const runId = `run-zx-verify-${randomUUID().slice(0, 8)}`
-    const backend = new LinuxWorkerBackend({ runId, dockerRunner: docker.runner, verifyBridgeSpawner: spawner, maxConcurrentVerifyContainers: 4 })
-    t.after(() => backend.closeWarmPool())
-
-    const code = [
-      "import { writeFileSync } from 'node:fs'",
-      'const started = Date.now()',
-      'await new Promise(resolve => setTimeout(resolve, 400))',
-      "writeFileSync(process.env.KOVO_PROOF_RESULT_FILE!, JSON.stringify({ nonce: process.env.KOVO_VERIFY_NONCE, started, ended: Date.now(), pad: 'v'.repeat(60_000) }))",
-    ].join('\n')
-    const attempts = await Promise.all([0, 1, 2].map(async i => {
-      const rpcDir = tempDir(t, 'kovo-zx-rpc-')
-      const nonce = randomBytes(16).toString('hex')
-      writeFileSync(join(rpcDir, VERIFY_RPC_TOKEN_NAME), `tok-${i}\n`, { mode: 0o600 })
-      writeFileSync(join(rpcDir, VERIFY_RPC_CONTEXT_NAME), JSON.stringify({ nonce, runId }), { mode: 0o600 })
-      return { nonce, session: await backend.openSession(`asgn-zx-verify-${i}`, AbortSignal.timeout(20_000), { rpcMountDir: rpcDir }) }
-    }))
-    assert.equal(docker.createArgs.size, 1, 'one per-run verify container')
-    assert.equal(attached.length, 1, 'one attached bridge serves every attempt')
-    const verifyIpc = mountSource([...docker.createArgs.values()][0]!, '/kovo-ipc')!
-
-    const results = await Promise.all(attempts.map(a => a.session.verifyScript!({ runtime: 'ts', nonce: a.nonce, code, timeoutMs: 20_000 }, AbortSignal.timeout(30_000))))
-    const bodies = results.map((res, i) => {
-      assert.equal(res.exitCode, 0, res.stderr)
-      const body = res.result as { nonce: string; started: number; ended: number; pad: string }
-      assert.equal(body.nonce, attempts[i]!.nonce, 'each attempt receives its own (spilled) result')
-      assert.equal(body.pad.length, 60_000, 'a >48 KiB verify result is hydrated from /kovo-ipc')
-      return body
-    })
-    assert.ok(Math.max(...bodies.map(b => b.started)) < Math.min(...bodies.map(b => b.ended)), 'attempts executed concurrently, not serially')
-    assert.deepEqual(readdirSync(verifyIpc), [], 'spilled verify results are unlinked after reading')
-
-    await Promise.all(attempts.map(a => a.session.close()))
-    assert.equal(docker.procs.get(attached[0]!)?.exitCode, null, 'the shared bridge keeps running after attempts close')
-    assert.equal(backend.runVerifyPoolStats.verifyAttemptsServed, 3)
-    await backend.closeWarmPool()
-    assert.equal(existsSync(verifyIpc), false, 'verify /kovo-ipc host dir removed with the container')
     assert.deepEqual(docker.execCalls(), [], 'zero docker exec calls')
   })
 

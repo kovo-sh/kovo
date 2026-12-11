@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { KNOWN_CREDENTIAL_TOKEN_RE } from '../src/secret-redaction.ts'
+import { JWT_RE, KNOWN_CREDENTIAL_TOKEN_RE } from '../src/secret-redaction.ts'
 import { secretMask } from '../worker/bridge.ts'
 
 const body = (n: number): string => 'Ab3dE5gH7jK9mN2pQ4sT6vW8yZ0'.repeat(4).slice(0, n)
@@ -80,7 +80,7 @@ test('every host KNOWN_CREDENTIAL_TOKEN_RE alternative has a worker-masked sampl
       anchored.test(sample),
       `sample ${i} must be a full match of host alternative /${alt}/`,
     )
-    const masked = secretMask(`value=${sample} tail`, [])
+    const masked = secretMask(`value=${sample} tail`)
     assert.equal(
       masked.includes(sample),
       false,
@@ -91,4 +91,50 @@ test('every host KNOWN_CREDENTIAL_TOKEN_RE alternative has a worker-masked sampl
       'masking stays inside the token',
     )
   })
+})
+
+test('worker secretMask masks exactly the host JWT_RE shapes (2-segment and short-segment JWTs included)', () => {
+  const header = 'ey' + 'J' + body(8)
+  const samples = [
+    `${header}.${body(8)}`,
+    `${header}.${body(8)}.`,
+    `${header}.${body(12)}.${body(20)}`,
+  ]
+  for (const sample of samples) {
+    assert.ok(
+      new RegExp(`^(?:${JWT_RE.source})$`).test(sample),
+      `sample must be a full host JWT_RE match: ${sample}`,
+    )
+    assert.equal(
+      secretMask(`jwt=${sample} tail`).includes(sample),
+      false,
+      `worker must mask host JWT shape ${sample}`,
+    )
+  }
+  const nonJwt = `${header}.${body(7)}`
+  assert.equal(new RegExp(`^(?:${JWT_RE.source})$`).test(nonJwt), false)
+  assert.ok(
+    secretMask(`jwt=${nonJwt} tail`).includes(nonJwt),
+    'worker does not mask what the host JWT_RE rejects',
+  )
+})
+
+test('secretMask masks PEM private keys linearly: closed blocks whole, unclosed markers to end of line', () => {
+  const pem = [
+    '-----BEGIN RSA PRIVATE KEY-----',
+    'MIIEowIBAAKCAQEA',
+    '-----END RSA PRIVATE KEY-----',
+  ].join('\n')
+  assert.equal(secretMask(`a ${pem} b`), 'a [masked:private-key] b')
+  assert.equal(
+    secretMask('x -----BEGIN PRIVATE KEY----- MIIE tail\nnext'),
+    'x [masked:private-key]\nnext',
+  )
+  const cert = '-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----'
+  assert.equal(secretMask(cert), cert, 'public certificate blocks stay readable')
+  const unclosed = '-----BEGIN EC PRIVATE KEY-----\n'.repeat(100_000)
+  const started = performance.now()
+  const masked = secretMask(unclosed)
+  assert.ok(performance.now() - started < 1_000, 'unclosed BEGIN markers must not rescan the input')
+  assert.equal(masked, '[masked:private-key]\n'.repeat(100_000))
 })
