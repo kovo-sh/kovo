@@ -37,7 +37,7 @@ import { join } from 'node:path'
 import { after, describe, it, type TestContext } from 'node:test'
 import { failedCellPersisted } from '../scripts/lib/arena-race-cell.ts'
 import { buildScoreRows, failedCellResult } from '../scripts/lib/arena-scoring.ts'
-import { createSynthLlmServer, type SynthLlmServer } from '../scripts/lib/synth-llm/index.ts'
+import { createSynthLlmServer, type SynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import {
   BrokerCircuitOpen,

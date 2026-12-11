@@ -211,7 +211,8 @@ test('P0-3: Markdown and SARIF RPC downloads share KOVO_ZDR_MODE; unset falls ba
       new RegExp(PII_EMAIL.replace(/\./g, '\\.')),
       `${surface} under ZDR`,
     )
-    assert.match(content, /\[pii:email\]/, `${surface} under ZDR`)
+    // Markdown redacts raw copy before escaping, so its placeholder renders Markdown-escaped (`\[pii:email\]`).
+    assert.match(content, /\\?\[pii:email\\?\]/, `${surface} under ZDR`)
   }
   const zdrOff = withZdrEnv(undefined, download)
   for (const [surface, content] of Object.entries(zdrOff)) {

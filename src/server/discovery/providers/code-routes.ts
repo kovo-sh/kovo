@@ -5,8 +5,9 @@
  * `RouteGuardIR` records (OpenAPI / Swagger documents) of the run's repository (in-memory `StaticWorkspaceSnapshot`
  * sources when available, else a bounded walk of the repo root) onto the discovery surface — one `EndpointObservation`
  * per HTTP / server-action operation (with its `file:line` anchor) and one `DiscoveredParamCandidate` per declared
- * parameter slot. tRPC (`#trpc:`) and GraphQL (`#gql:`) operations have no standalone HTTP path and are not projected.
- * Zero network.
+ * parameter slot. The declared-spec producer emits HTTP operations only; GraphQL root operations (code-first servers
+ * included, via their emitted schema) reach the surface through the ONE SDL codec (`phase0/static-routes.ts`), each
+ * anchored at its declaring field `file:line`, so this provider never re-projects them. Zero network.
  *
  * Origin attribution: records are attributed only to a single approved origin; multi- or zero-origin targets report
  * the unattributed count as truncation telemetry. Every monorepo workspace unit stays in scope (the host never guesses
@@ -16,10 +17,11 @@ import { dottedModuleSegment } from '../../core/url/dotted-module-path.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type { UniversalParamLocation } from '../../../replay-spec.ts'
 import { extractDeclaredRouteIR } from '../route-ir/declared-spec-routes.ts'
-import type { RouteGuardIRRecord, RouteIRParamLocation, RouteIRResult } from '../route-ir/types.ts'
+import type { RouteGuardIRRecord, RouteIRParamLocation, RouteIRResult, RouteIRSourceFile } from '../route-ir/types.ts'
 import type { DiscoveredParamCandidate, EndpointObservation, Phase0TruncationRecord, SurfaceDelta } from '../spi.ts'
 
 const CODE_ROUTES_PROVIDER_ID = 'code-routes'
+const RUNTIME_SPEC_PROVIDER_ID = 'runtime-spec'
 
 const SLOT_LOCATION: Readonly<Record<RouteIRParamLocation, UniversalParamLocation>> = {
   path: 'path',
@@ -42,32 +44,36 @@ function canonicalHttpOrigin(raw: string): string | null {
   return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null
 }
 
-function projectRecord(origin: string, r: RouteGuardIRRecord): { endpoint: EndpointObservation; params: DiscoveredParamCandidate[] } {
+function projectRecord(
+  origin: string, r: RouteGuardIRRecord, providerId: string,
+): { endpoint: EndpointObservation; params: DiscoveredParamCandidate[] } {
   const method = r.method === 'ALL' ? 'GET' : r.method
   const routeTemplate = normalizeRouteTemplate(r.pathTemplate)
   const params = r.paramSlots.map(s => ({
-    origin, method, routeTemplate, name: s.name, location: SLOT_LOCATION[s.location], source: CODE_ROUTES_PROVIDER_ID,
+    origin, method, routeTemplate, name: s.name, location: SLOT_LOCATION[s.location], source: providerId,
   }))
   return { endpoint: { origin, method, routeTemplate, code: { file: r.sourceFile, line: r.line } }, params }
 }
 
 /** Project a `RouteIRResult` onto a `SurfaceDelta` for the approved origins (pure, no I/O). */
-function routeIRDelta(approvedOrigins: readonly string[], result: RouteIRResult): SurfaceDelta {
+function routeIRDelta(approvedOrigins: readonly string[], result: RouteIRResult, providerId: string): SurfaceDelta {
   const origins = [...new Set(approvedOrigins.map(canonicalHttpOrigin).filter((o): o is string => o !== null))]
   const http = result.records.filter(r =>
     (r.protocol === 'http' || r.protocol === 'server_action') && r.pathTemplate.startsWith('/') && !dottedModuleSegment(r.pathTemplate))
-  const truncations: Phase0TruncationRecord[] = result.truncated.map(t => ({ providerId: CODE_ROUTES_PROVIDER_ID, budget: t.budget, limit: t.limit, dropped: t.dropped, ...(t.reason ? { reason: t.reason } : {}) }))
+  const truncations: Phase0TruncationRecord[] = result.truncated.map(t => ({
+    providerId, budget: t.budget, limit: t.limit, dropped: t.dropped, ...(t.reason ? { reason: t.reason } : {}),
+  }))
   const endpoints: EndpointObservation[] = []
   const params: DiscoveredParamCandidate[] = []
   if (http.length > 0 && origins.length !== 1) {
     truncations.push({
-      providerId: CODE_ROUTES_PROVIDER_ID, budget: 'originAttribution', limit: 1, dropped: http.length,
+      providerId, budget: 'originAttribution', limit: 1, dropped: http.length,
       reason: origins.length === 0 ? 'no approved origin' : 'multi-origin target without a per-route origin mapping',
     })
   } else if (http.length > 0) {
     const seen = new Set<string>()
     for (const r of http) {
-      const projected = projectRecord(origins[0]!, r)
+      const projected = projectRecord(origins[0]!, r, providerId)
       const key = `${projected.endpoint.method} ${projected.endpoint.routeTemplate}`
       if (seen.has(key)) continue
       seen.add(key)
@@ -88,7 +94,16 @@ export function extractCodeRoutesDelta(source: CodeRoutesSource, origins: readon
   const result = source.files
     ? extractDeclaredRouteIR({ source: { kind: 'files', files: source.files }, signal })
     : extractDeclaredRouteIR({ source: { kind: 'root', root: source.root! }, signal })
-  return routeIRDelta(origins, result)
+  return routeIRDelta(origins, result, CODE_ROUTES_PROVIDER_ID)
+}
+
+/**
+ * Declared-spec route IR of ONE runtime-served OpenAPI / Swagger document, attributed to the origin that served it
+ * (same codec as the repo walk). A body that is not a structural spec document yields an empty delta.
+ */
+export function extractRuntimeSpecRoutesDelta(origin: string, document: RouteIRSourceFile, signal: AbortSignal): SurfaceDelta {
+  const result = extractDeclaredRouteIR({ source: { kind: 'files', files: [document] }, signal })
+  return routeIRDelta([origin], result, RUNTIME_SPEC_PROVIDER_ID)
 }
 
 /**

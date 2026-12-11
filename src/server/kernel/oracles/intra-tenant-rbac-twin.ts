@@ -252,10 +252,17 @@ export function evaluateDisposableTwin(
 
 /**
  * R3-05 review: before = 2xx read; before + after = ONE named non-attacker session (never a no-visibility persona's 404
- * or the attacker's view). Shared by the twin and static delete-effect readbacks.
+ * or the attacker's view). BH66: both on the probe's origin (another origin's 404 proves nothing). Shared by the twin and
+ * static delete-effect readbacks.
  */
 const custodySession = (bFact: FactExchange, aFact: FactExchange, pf: FactExchange): boolean => {
-  if (!bFact.isReadOperation || !ok2xx(bFact)) return false
+  if (
+    !bFact.isReadOperation ||
+    !ok2xx(bFact) ||
+    bFact.origin !== pf.origin ||
+    aFact.origin !== pf.origin
+  )
+    return false
   const who = bFact.canonicalActor,
     k = credKey(bFact)
   return !(
@@ -269,7 +276,7 @@ const custodySession = (bFact: FactExchange, aFact: FactExchange, pf: FactExchan
 
 /**
  * The before readback must be a 2xx read of the probe's own literal resource path (never the twin, never aliased). An RPC
- * probe has no resource path: the read must name the target (never the twin) and return it as a subject on the same origin.
+ * probe has no resource path: the read must name the target (never the twin) and return it as a subject.
  */
 export const twinReadbackBound = (
   bFact: FactExchange,
@@ -280,7 +287,6 @@ export const twinReadbackBound = (
   if (!custodySession(bFact, aFact, pf)) return false
   if (pf.transport !== 'rest') {
     return (
-      bFact.origin === pf.origin &&
       reqMentions(bFact, t.targetId) &&
       !reqMentions(bFact, t.privId) &&
       collectSubjectIds(bFact.responseJson).has(t.targetId)
@@ -313,7 +319,7 @@ export const deleteReadbackBound = (
   targetId: string | null,
   orgDelete: boolean,
 ): boolean => {
-  if (!custodySession(bFact, aFact, pf) || bFact.origin !== pf.origin) return false
+  if (!custodySession(bFact, aFact, pf)) return false
   if (pf.transport !== 'rest')
     return (
       targetId !== null &&

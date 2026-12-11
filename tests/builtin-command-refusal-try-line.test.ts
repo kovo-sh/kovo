@@ -38,9 +38,9 @@ describe('host builtin refusals name the cause and one runnable line', () => {
     ['kovo-run --help || true', /refused: a `\|\|` fallback/, 'try: kovo-run --help'],
     ['kovo-run --help &', /refused: a background `&`/, 'try: kovo-run --help'],
     [
-      'kovo-board note x && kovo-run --prove t | jq .confirmed',
+      'kovo-board note x && ls | rg ok',
       /refused: a pipe inside a command list/,
-      'try: `kovo-board note x` and `kovo-run --prove t | jq .confirmed` as separate bash calls',
+      'try: `kovo-board note x` and `ls | rg ok` as separate bash calls',
     ],
     [
       'kovo-run --prove t | jq . | rg foo',

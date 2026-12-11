@@ -98,6 +98,8 @@ export interface BoundaryRowsPort {
   projectAssetOrigins(projectId: string): Array<{ origin: string; thirdParty: boolean }>
   /** `runId` when it belongs to the project in this workspace, else `null`. */
   projectRunId(projectId: string, runId: string): string | null
+  /** Project run ids (any status) whose `approvedPersonaIds` include `personaId`, newest first. */
+  projectRunIdsApprovingPersona(projectId: string, personaId: string): string[]
   /** Non-terminal (not complete/stopped/failed) project run ids, newest first. */
   nonTerminalProjectRunIds(projectId: string): string[]
   /** Non-safe-method (write) exchanges recorded for the runs. */

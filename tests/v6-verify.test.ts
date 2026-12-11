@@ -12,7 +12,6 @@ import { createServer as createH2Server } from 'node:http2'
 import type { ServerHttp2Stream } from 'node:http2'
 import test from 'node:test'
 import { promisify } from 'node:util'
-import type { VerifyCanaryBroker } from '../src/server/verify-claims.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 
 const execFile = promisify(execFileCb)
@@ -104,25 +103,6 @@ test.after(async () => {
   await closeServer(fixture)
   await closeServer(h2Fixture)
 })
-
-const mintedTokens = new Set<string>()
-const canary: VerifyCanaryBroker = {
-  mintCanary(runId, label) {
-    const token = `kovo-canary-${randomUUID().replace(/-/g, '').slice(0, 24)}`
-    mintedTokens.add(token)
-    return { token, httpUrl: `http://canary.local/c/${token}`, url: `http://canary.local/c/${token}`, dnsHost: `${token}.canary.local`, label }
-  },
-  checkCanary(token) {
-    const hit = triggeredTokens.has(token)
-    return {
-      found: mintedTokens.has(token),
-      hit,
-      triggered: hit,
-      hits: hit ? [{ protocol: 'http', token, remoteIp: '127.0.0.1', timestamp: Date.now() }] : [],
-    }
-  },
-}
-const triggeredTokens = new Set<string>()
 
 // ---------------------------------------------------------------------------
 // Chunked IPC (Docker-gated): oversized outputs survive, timeouts do not kill the session.

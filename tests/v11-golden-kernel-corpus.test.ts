@@ -22,7 +22,6 @@ import {
   FAMILY_SPECS, FIXTURES_DIR, LEDGER_PATH, LEDGER_SIZE, expectedKernelTransport, findNonGenericWords, loadFixtures, loadLedger,
   replayFixture, summarizeLedger, validateFixtures, validateLedger, type GoldenFixture, type GoldenVerdict, type LedgerFamily,
 } from '../scripts/lib/golden-kernel-corpus.ts'
-import { formatPhaseBreakdown, summarizePhases } from '../scripts/v11-ledger-status.ts'
 
 const ledger = loadLedger()
 const fixtures = loadFixtures()
@@ -238,42 +237,4 @@ test('ledger status: kernel-ready vs phase ceilings and realized kernel confirma
   assert.deepEqual(status.drift, [])
   assert.equal(status.tpRealized, tps.filter(f => f.expectedCurrentConfirm).length)
   assert.equal(status.rows.reduce((n, r) => n + r.entries, 0), LEDGER_SIZE)
-})
-
-test('ledger status phase breakdown: phase 1 / phase 2 / overall ceiling realization, 0 FP, < 200ms', () => {
-  const started = performance.now()
-  const kernel = createKernel()
-  const fs = loadFixtures()
-  const verdicts = fs.map(f => replayFixture(f, kernel))
-  const b = summarizePhases(loadLedger(), fs, verdicts)
-  const lines = formatPhaseBreakdown(b)
-  const elapsedMs = performance.now() - started
-  assert.ok(elapsedMs < 200, `phase breakdown took ${elapsedMs.toFixed(0)}ms`)
-
-  assert.deepEqual(b.phases.map(p => [p.phase, p.ceiling]), [[1, 22], [2, 15], [3, 13]])
-  assert.equal(b.overall.ceiling, LEDGER_SIZE)
-  for (const p of [...b.phases, b.overall]) {
-    assert.equal(p.fpConfirmed, 0, 'HARD FAIL: clean twin confirmed')
-    assert.ok(p.realized <= p.covered && p.covered <= p.ceiling)
-    assert.equal(p.tpConfirmed + p.tpAwaitingUnlock, p.tpFixtures, 'every TP is either confirmed or awaiting an unlock')
-  }
-  for (const k of ['tpFixtures', 'tpConfirmed', 'fpFixtures', 'realized', 'covered'] as const) {
-    assert.equal(b.phases.reduce((n, p) => n + p[k], 0), b.overall[k], `phases sum to overall ${k}`)
-  }
-  assert.equal(b.overall.tpFixtures, tps.length)
-  assert.equal(b.overall.tpConfirmed, tps.filter(f => f.expectedCurrentConfirm).length)
-  const p2 = b.phases.find(p => p.phase === 2)!
-  // nested-connect-project-members-tp was promoted to `existing` (V11-M1 K1 ONF lift, 1e22e7a8), both owner-demotion
-  // TPs by the V11-M4 K3 lattice wiring and the three K2a field-mask TPs by the adjudicator v11 seam: `existing` realizes 7/7.
-  assert.ok((p2.byPrimitive.K3?.tpFixtures ?? 0) >= 4, 'phase 2 K3 coverage')
-  assert.equal(p2.byPrimitive.existing?.tpConfirmed, p2.byPrimitive.existing?.tpFixtures, 'phase 2 existing TPs all confirm')
-  assert.ok((p2.byPrimitive.existing?.tpConfirmed ?? 0) >= 7, 'nested-connect + owner-demotion + K2a promotions realized in phase 2')
-  assert.equal(p2.byPrimitive.K2a?.tpFixtures ?? 0, 0, 'every K2a field-mask TP is promoted')
-  assert.equal(p2.byPrimitive.K3?.tpConfirmed, 0)
-  const p3 = b.phases.find(p => p.phase === 3)!
-  // K4 identity binding (2 archetypes) + anti-abuse parity (2 archetypes) promoted through the adjudicator seam.
-  assert.ok((p3.byPrimitive.existing?.tpConfirmed ?? 0) >= 4, 'phase 3 K4 + anti-abuse promotions realized')
-  assert.equal(p3.byPrimitive.existing?.tpConfirmed, p3.byPrimitive.existing?.tpFixtures, 'phase 3 existing TPs all confirm')
-  assert.equal(p3.fpConfirmed, 0)
-  assert.ok(lines.some(l => l.startsWith('phase1 ')) && lines.some(l => l.startsWith('phase2 ')) && lines.some(l => l.startsWith('OVERALL ')))
 })

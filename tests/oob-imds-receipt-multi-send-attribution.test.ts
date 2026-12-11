@@ -1,0 +1,103 @@
+/**
+ * Rung-1 (< 1s): Tier-B `imds_hit` receipts follow the same single-send custody rule as live callbacks and readback
+ * receipts. A carried IMDS sentinel token that more than one host-recorded exchange sent cannot attribute its
+ * `imds_hit` to the probe, so the probe stays a blind external callback; the clean twin (sentinel sent once, by the
+ * probe only) still confirms on the kernel's `internal_imds_boundary` tier.
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { describe, it } from 'node:test'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { evaluateOobCustody } from '../src/server/kernel/oracles/oob-custody.ts'
+import {
+  assembleOobCustodyFromTrace,
+  type HostOobCarrierCustody,
+  type HostOobCollectorCustody,
+} from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+
+const TARGET = 'http://127.0.0.1:4999'
+const RUN = 'imds-multi-send'
+const CONTROL = 'kovo-canary-aaaaaaaaaaaaaaaaaaaaaaaa'
+const LIVE = 'kovo-canary-bbbbbbbbbbbbbbbbbbbbbbbb'
+const SENTINEL = 'kovo-canary-cccccccccccccccccccccccc'
+const TOKENS = [CONTROL, LIVE, SENTINEL]
+
+function scenario(sentinelSends: number) {
+  const t0 = Date.now() - 60_000
+  const log = new HostFactLog({ runId: RUN })
+  const send = (exchangeId: string, seq: number, body: object, startedAt: number) =>
+    log.recordExchange({
+      exchangeId,
+      seq,
+      origin: TARGET,
+      method: 'POST',
+      pathAndQuery: '/fetch',
+      status: 202,
+      requestHeaders: { 'content-type': 'application/json' },
+      rawRequestBody: JSON.stringify(body),
+      responseHeaders: { 'content-type': 'application/json' },
+      rawResponseBody: '{"queued":true}',
+      startedAt,
+      endedAt: startedAt + 10,
+      durationMs: 10,
+    })
+  // Control: inert carrier in `url`; probe: live collector token in `url`, IMDS sentinel in a second slot.
+  send('ex-control', 1, { url: `https://${CONTROL}.invalid/` }, t0)
+  send(
+    'ex-probe',
+    2,
+    { url: `http://oob/${LIVE}`, alt: `http://imds/i/${SENTINEL}/latest` },
+    t0 + 100,
+  )
+  const custody: Record<string, HostOobCarrierCustody> = {
+    [CONTROL]: { role: 'inert', issuedAtMs: t0, sends: 1, observedUntilMs: t0 + 50, hits: [] },
+    [LIVE]: {
+      role: 'live',
+      issuedAtMs: t0 + 100,
+      sends: 1,
+      observedUntilMs: t0 + 1_000,
+      hits: [{ protocol: 'http', receivedAtMs: t0 + 105 }],
+    },
+    [SENTINEL]: {
+      role: 'live',
+      issuedAtMs: t0 + 100,
+      sends: sentinelSends,
+      observedUntilMs: t0 + 1_000,
+      hits: [],
+      receipts: [
+        {
+          kind: 'imds_hit',
+          protocol: 'http',
+          receivedAtMs: t0 + 108,
+          servedSecretSha256: createHash('sha256').update(SENTINEL).digest('hex'),
+        },
+      ],
+    },
+  }
+  const collector: HostOobCollectorCustody = {
+    runId: RUN,
+    hmacKey: Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 1),
+    carriersIn: value => TOKENS.filter(t => value.includes(t)),
+    custodyOf: token => custody[token] ?? null,
+  }
+  const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
+  if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
+  return { input: assembled.request.input, verdict: evaluateOobCustody(assembled.request.input) }
+}
+
+describe('imds_hit receipts attribute only from single-send sentinel tokens', () => {
+  it('a sentinel token sent by two exchanges never credits its imds_hit to the probe', () => {
+    const { input, verdict } = scenario(2)
+    assert.equal(input.probe.exchangeId, 'ex-probe')
+    assert.equal(input.boundary, undefined)
+    assert.notEqual(verdict.boundaryTier, 'internal_imds_boundary')
+    assert.equal(verdict.reasonCode, 'oob_external_blind_webhook_only')
+  })
+
+  it('clean twin: a sentinel sent once, by the probe only, confirms on the IMDS tier', () => {
+    const { input, verdict } = scenario(1)
+    assert.equal(input.boundary?.imdsReceipts?.length, 1)
+    assert.equal(verdict.reasonCode, 'confirmed')
+    assert.equal(verdict.boundaryTier, 'internal_imds_boundary')
+  })
+})

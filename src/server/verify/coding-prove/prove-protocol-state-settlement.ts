@@ -515,7 +515,14 @@ function shapeSerialTwinRace(core: ProveHostCore, state: RoundState): ShapeOutco
 function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest | ShapeGap {
   const arms = [contractOf('authority_twin_mass_assign')]
   const first = (role: string) => firstRoleArm(state.exchanges, arms, role)
-  const arm = (ex: RecordedRoundExchange | undefined) => (ex ? protocolArmOf(core, ex) : null)
+  // Host wall-clock spans ride on every arm: seq is completion-ordered, so the kernel window veto also needs overlap.
+  const factLog = evidenceFactLog(core.evidence)
+  const timedArm = (ex: RecordedRoundExchange): ProtocolReadArm => {
+    const fact = factLog?.getExchange(ex.exchangeId)
+    const timing = { startedAtMs: fact?.startedAt ?? null, endedAtMs: fact?.endedAt ?? null }
+    return { ...protocolArmOf(core, ex), ...timing }
+  }
+  const arm = (ex: RecordedRoundExchange | undefined) => (ex ? timedArm(ex) : null)
   const [before, benign, twinRead, probe, after] = [
     first('beforeRead'),
     first('benignControl'),
@@ -555,8 +562,8 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
             ...(probeOpId ? { opId: probeOpId } : {}),
           },
           fieldPath: restrictedWritePath,
-          deniedBefore: protocolArmOf(core, denied),
-          grantedAfter: protocolArmOf(core, granted),
+          deniedBefore: timedArm(denied),
+          grantedAfter: timedArm(granted),
         }
       : null
   const request: NonAuthzCustodyRequest = {
@@ -576,6 +583,7 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
         cleanTwinReadback: arm(twinRead),
         probeWrite: arm(probe),
         afterReadback: arm(after),
+        transcript: state.exchanges.map(timedArm),
         writerAuthority:
           probe && writer?.authenticated
             ? {

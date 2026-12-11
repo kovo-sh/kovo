@@ -51,8 +51,10 @@
  *     `--fail-on-pending` exits 1 while ANY is open; it hard-gates default-ON flips
  *     (`scripts/verify-flip-gates.sh`) and `release-kovo` cuts. A closing commit that is a strict ancestor of
  *     the pending commit never counts (no pre-dated / reused-ID closures).
+ *   - Range mode (`--base`) also fails when the range deletes, renames away, or flips a corpus case cited by a
+ *     closure accepted at base, unless the review still closes at HEAD (e.g. a new closure lands in the range).
  *
- * Non-kernel diffs pass cleanly in milliseconds.
+ * Non-corpus, non-kernel diffs pass cleanly in milliseconds.
  *
  * Usage:
  *   node scripts/check-kernel-review.ts [--base <ref>] [--root <dir>] [--json] [-h|--help]
@@ -776,6 +778,7 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
   const nameStatus = gateGitRead(rootDir, ['diff', '--no-renames', '--name-status', range])
   const changedFiles: string[] = []
   const addedOrModifiedCorpusFiles: string[] = []
+  let corpusFileRemovedOrModified = false
 
   for (const line of nameStatus.split(/\r?\n/)) {
     const trimmed = line.trim()
@@ -788,6 +791,7 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     if (!status.startsWith('D') && isParityCorpusFile(file)) {
       addedOrModifiedCorpusFiles.push(file)
     }
+    if (!status.startsWith('A') && isParityCorpusFile(file)) corpusFileRemovedOrModified = true
   }
 
   const commitMessages = gateGitRead(rootDir, ['log', '--format=%B', range])
@@ -812,8 +816,12 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     headKernelFiles: headManifestFiles ?? manifest.files,
     expeditedSignatures: readExpeditedSignatureAttestations(rootDir, range),
   })
+  // Only a range that deletes / renames / edits an existing corpus file can invalidate an accepted closure.
+  const reopened = corpusFileRemovedOrModified ? findReopenedPostReviewClosures(rootDir, baseRef) : []
   return {
     ...evalRes,
+    ok: evalRes.ok && reopened.length === 0,
+    violations: [...evalRes.violations, ...reopened.map(formatReopenedClosureViolation)],
     manifestSource: manifest.source,
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
   }
@@ -889,11 +897,15 @@ interface CorpusCaseAtHead {
   rejectingFp: boolean
 }
 
-/** Reads every tracked `tests/parity/corpus/*.json` at HEAD (git objects, not the working tree). */
-function readCorpusAtHead(rootDir: string): Map<string, CorpusCaseAtHead> {
+/**
+ * Reads every tracked `tests/parity/corpus/*.json` at `ref` (git objects, not the working tree). `strict: false`
+ * (backlog scan): an unreadable corpus yields no closures, so open reviews stay open. `strict: true` (range guard,
+ * where an empty base corpus would hide every accepted closure): git read failures throw `GateGitReadError`.
+ */
+function readCorpusAt(rootDir: string, ref: string, strict: boolean): Map<string, CorpusCaseAtHead> {
   const out = new Map<string, CorpusCaseAtHead>()
-  // Probe: an unreadable corpus listing yields no closures (open reviews stay open = fail closed).
-  const ls = gateGitProbe(rootDir, ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'tests/parity/corpus'])
+  const lsArgs = ['ls-tree', '-r', '--name-only', ref, '--', 'tests/parity/corpus']
+  const ls = strict ? { ok: true, stdout: gateGitRead(rootDir, lsArgs) } : gateGitProbe(rootDir, lsArgs)
   if (!ls.ok) return out
   const files = ls.stdout.split('\n').map(f => f.trim()).filter(isParityCorpusFile)
   if (files.length === 0) return out
@@ -901,11 +913,12 @@ function readCorpusAtHead(rootDir: string): Map<string, CorpusCaseAtHead> {
   try {
     batch = execFileSync('git', ['cat-file', '--batch'], {
       cwd: rootDir,
-      input: files.map(f => `HEAD:${f}`).join('\n') + '\n',
+      input: files.map(f => `${ref}:${f}`).join('\n') + '\n',
       stdio: ['pipe', 'pipe', 'pipe'],
       maxBuffer: 64 * 1024 * 1024,
     })
-  } catch {
+  } catch (err) {
+    if (strict) throw new GateGitReadError(['cat-file', '--batch'], err instanceof Error ? err.message : String(err))
     return out
   }
   let offset = 0
@@ -992,22 +1005,53 @@ export function scanPostReviews(opts: ScanPostReviewsOptions = {}): PostReviewSc
   const window = resolvePostReviewWindow(rootDir, opts)
   if ('error' in window) return done({ ok: false, window: '(unresolved)', ...empty, violations: [window.error] })
 
-  let logText: string
+  let ledger: PostReviewLedger
   try {
-    logText = gateGitRead(rootDir, ['log', '-z', '--format=%H%x1f%ct%x1f%B', ...window.args])
+    ledger = readPostReviewLedger(rootDir, window.args)
   } catch (err) {
     if (!(err instanceof GateGitReadError)) throw err
     return done({ ok: false, window: window.label, ...empty, violations: [`${err.message}; post-review scan fails closed`] })
   }
+  const { pendings, closers, malformed } = ledger
+  const corpus = pendings.some(p => closers.has(p.reviewId)) ? readCorpusAt(rootDir, 'HEAD', false) : new Map()
+  const open: PostReviewEntry[] = []
+  const closed: PostReviewEntry[] = []
+  for (const { reviewId, commit } of pendings) {
+    const { closedBy, closeFailures } = resolvePostReviewClosure(rootDir, commit.sha, closers.get(reviewId) ?? [], corpus)
+    const entry: PostReviewEntry = {
+      reviewId,
+      commit: commit.sha,
+      committedAt: new Date(commit.committedAtSec * 1000).toISOString(),
+      ageHours: Math.max(0, Math.round(((nowMs / 1000 - commit.committedAtSec) / 3600) * 10) / 10),
+      closed: closedBy !== null,
+      closedBy: closedBy?.sha ?? null,
+      closeFailures: closedBy ? [] : closeFailures,
+    }
+    ;(closedBy ? closed : open).push(entry)
+  }
+
+  const scannedCommits = ledger.commits.length
+  return done({ ok: open.length === 0, window: window.label, scannedCommits, open, closed, malformed, violations: [] })
+}
+
+interface PostReviewLedger {
+  commits: ScannedCommit[]
+  pendings: Array<{ reviewId: string; commit: ScannedCommit }>
+  closers: Map<string, ScannedCommit[]>
+  malformed: PostReviewScanResult['malformed']
+}
+
+/** Pending obligations and candidate closers of the commits `git log <logArgs>` lists (throws `GateGitReadError`). */
+function readPostReviewLedger(rootDir: string, logArgs: readonly string[]): PostReviewLedger {
+  const logText = gateGitRead(rootDir, ['log', '-z', '--format=%H%x1f%ct%x1f%B', ...logArgs])
   const commits: ScannedCommit[] = []
   for (const record of logText.split('\0')) {
     const [sha, ct, message] = record.replace(/^\n+/, '').split('\x1f')
     if (!sha || !/^[0-9a-f]{7,64}$/.test(sha.trim())) continue
     commits.push({ sha: sha.trim(), committedAtSec: Number(ct), message: message ?? '' })
   }
-
   const malformed: PostReviewScanResult['malformed'] = []
-  const pendings: Array<{ reviewId: string; commit: ScannedCommit }> = []
+  const pendings: PostReviewLedger['pendings'] = []
   const closers = new Map<string, ScannedCommit[]>()
   for (const commit of commits) {
     const pending = parsePostReviewPendingTrailers(commit.message)
@@ -1021,35 +1065,78 @@ export function scanPostReviews(opts: ScanPostReviewsOptions = {}): PostReviewSc
     for (const trailer of pending.malformed) malformed.push({ commit: commit.sha, trailer: `Post-review: ${trailer}` })
     for (const trailer of closes.malformed) malformed.push({ commit: commit.sha, trailer: `Closes-post-review: ${trailer}` })
   }
+  return { commits, pendings, closers, malformed }
+}
 
-  const corpus = pendings.some(p => closers.has(p.reviewId)) ? readCorpusAtHead(rootDir) : new Map()
-  const open: PostReviewEntry[] = []
-  const closed: PostReviewEntry[] = []
-  for (const { reviewId, commit } of pendings) {
-    const closeFailures: string[] = []
-    let closedBy: string | null = null
-    for (const closer of closers.get(reviewId) ?? []) {
-      if (isStrictAncestorOrUnknown(rootDir, closer.sha, commit.sha)) {
-        closeFailures.push(`${closer.sha.slice(0, 12)}: closing commit predates (is an ancestor of) the pending commit, or ancestry is unknown`)
-        continue
-      }
-      const failures = closureReviewFailures(closer.message, corpus)
-      if (failures.length === 0) { closedBy = closer.sha; break }
-      closeFailures.push(...failures.map(f => `${closer.sha.slice(0, 12)}: ${f}`))
+/** First candidate that validly closes the post-review registered by `pendingSha` against `corpus`, plus every rejection. */
+function resolvePostReviewClosure(
+  rootDir: string,
+  pendingSha: string,
+  candidates: readonly ScannedCommit[],
+  corpus: ReadonlyMap<string, CorpusCaseAtHead>,
+): { closedBy: ScannedCommit | null; closeFailures: string[] } {
+  const closeFailures: string[] = []
+  for (const closer of candidates) {
+    if (isStrictAncestorOrUnknown(rootDir, closer.sha, pendingSha)) {
+      closeFailures.push(
+        `${closer.sha.slice(0, 12)}: closing commit predates (is an ancestor of) the pending commit, or ancestry is unknown`,
+      )
+      continue
     }
-    const entry: PostReviewEntry = {
-      reviewId,
-      commit: commit.sha,
-      committedAt: new Date(commit.committedAtSec * 1000).toISOString(),
-      ageHours: Math.max(0, Math.round(((nowMs / 1000 - commit.committedAtSec) / 3600) * 10) / 10),
-      closed: closedBy !== null,
-      closedBy,
-      closeFailures: closedBy ? [] : closeFailures,
-    }
-    ;(closedBy ? closed : open).push(entry)
+    const failures = closureReviewFailures(closer.message, corpus)
+    if (failures.length === 0) return { closedBy: closer, closeFailures }
+    closeFailures.push(...failures.map(f => `${closer.sha.slice(0, 12)}: ${f}`))
   }
+  return { closedBy: null, closeFailures }
+}
 
-  return done({ ok: open.length === 0, window: window.label, scannedCommits: commits.length, open, closed, malformed, violations: [] })
+const POST_REVIEW_TRAILER_GREP = '^(Post-review|Closes-post-review|Expedited-kernel-fix):'
+
+/** A post-review closure accepted at the range base that no longer closes the review at HEAD. */
+export interface ReopenedPostReviewClosure {
+  reviewId: string
+  pendingCommit: string
+  closingCommit: string
+  /** `Reviewed-by:` bypass cases that are rejecting FP corpus cases at base but deleted / renamed / flipped at HEAD. */
+  removedCaseIds: string[]
+}
+
+/**
+ * Range guard (merge-gate `--base` mode): every post-review closure accepted at `baseRef` (same closure rules as
+ * `--fail-on-pending`, over ALL of base's history: an accepted closure stays citable after it leaves the backlog
+ * window) must still close its review at HEAD, through the base closers or a new closure landed in
+ * `baseRef..HEAD`. A range that deletes or renames away a cited `Reviewed-by:` bypass case otherwise re-opens the
+ * review only at a later backlog scan. Git read failures throw `GateGitReadError` (fail closed).
+ */
+export function findReopenedPostReviewClosures(rootDir: string, baseRef: string): ReopenedPostReviewClosure[] {
+  // `--grep` only pre-selects candidate commits; `readPostReviewLedger` still reads trailers via `gitTrailerLines`.
+  const base = readPostReviewLedger(rootDir, ['-i', '-E', `--grep=${POST_REVIEW_TRAILER_GREP}`, baseRef])
+  if (!base.pendings.some(p => base.closers.has(p.reviewId))) return []
+  const baseCorpus = readCorpusAt(rootDir, baseRef, true)
+  const headCorpus = readCorpusAt(rootDir, 'HEAD', true)
+  const range = readPostReviewLedger(rootDir, [`${baseRef}..HEAD`])
+  const reopened: ReopenedPostReviewClosure[] = []
+  for (const { reviewId, commit } of base.pendings) {
+    const baseClosers = base.closers.get(reviewId) ?? []
+    const { closedBy } = resolvePostReviewClosure(rootDir, commit.sha, baseClosers, baseCorpus)
+    if (!closedBy) continue
+    const headCandidates = [...(range.closers.get(reviewId) ?? []), ...baseClosers]
+    if (resolvePostReviewClosure(rootDir, commit.sha, headCandidates, headCorpus).closedBy) continue
+    const removedCaseIds = parseReviewedByTrailers(closedBy.message).parsed
+      .map(r => r.bypassCaseId)
+      .filter(id => baseCorpus.get(id)?.rejectingFp === true && headCorpus.get(id)?.rejectingFp !== true)
+    reopened.push({ reviewId, pendingCommit: commit.sha, closingCommit: closedBy.sha, removedCaseIds })
+  }
+  return reopened
+}
+
+/** One merge-gate violation per re-opened closure, naming the case id(s), the review id, and the closing commit. */
+export function formatReopenedClosureViolation(r: ReopenedPostReviewClosure): string {
+  const cases = r.removedCaseIds.length > 0 ? r.removedCaseIds.map(id => `"${id}"`).join(', ') : '(cited case no longer valid)'
+  return `Corpus case ${cases} is cited by the accepted "Reviewed-by:" closure of kernel post-review "${r.reviewId}" `
+    + `(closing commit ${r.closingCommit.slice(0, 12)}, pending commit ${r.pendingCommit.slice(0, 12)}) and is deleted, renamed away, `
+    + `or no longer a rejecting FP case at HEAD. Restore the case, or land a new "Closes-post-review: ${r.reviewId}" `
+    + `+ "Reviewed-by: <model-id> <bypass-case-id>" closure citing a rejecting FP case in this range.`
 }
 
 export function formatPostReviewReport(result: PostReviewScanResult): string {
@@ -1071,6 +1158,10 @@ export function formatPostReviewReport(result: PostReviewScanResult): string {
 }
 
 export function formatKernelReviewReport(result: KernelReviewEvalResult): string {
+  if (!result.ok && !result.required) {
+    const head = `check-kernel-review [${result.sourceLabel}]: FAIL (0 confirmation-kernel files touched):`
+    return [head, ...result.violations.map(v => `  - ${v}`)].join('\n')
+  }
   const fmtEqFiles = result.formatEquivalentFiles ?? []
   const exempt = ([
     ['format-equivalent', fmtEqFiles, 'head === pinned oxfmt(base) + strict AST'],

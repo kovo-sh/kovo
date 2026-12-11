@@ -8,7 +8,6 @@
  *  - Full H-32 bypass corpus + legitimate claim/header/jsonpath/credential corpus parity
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 
 import {
@@ -16,11 +15,6 @@ import {
   MAX_CLAIM_REGEX_HAYSTACK,
   runUntrustedRegex,
 } from '../src/server/safe-regex.ts'
-import { TranscriptStore, evaluateClaim } from '../src/server/verify-claims.ts'
-
-function sha256Hex(input: string): string {
-  return createHash('sha256').update(input).digest('hex')
-}
 
 describe('R3-H-11: safe-regex analyzer bypass classes & flag hardening', () => {
   test('Class 1: rejects overlapping unbounded runs across group boundaries and alternations', () => {
@@ -286,61 +280,5 @@ describe('R3-H-11: safe-regex analyzer bypass classes & flag hardening', () => {
     assert.equal(capped.ok, true)
     assert.equal(capped.truncated, true)
     assert.equal(capped.matched, false)
-  })
-
-  test('verify-claims.ts header & jsonpath sinks reject all three R3-H-11 bypass classes rapidly', () => {
-    const store = new TranscriptStore()
-    const payload = `${'a'.repeat(400)}!`
-    const rec = store.record({
-      op: 'http',
-      startedAt: 1000,
-      durationMs: 4,
-      request: {
-        origin: 'http://127.0.0.1:4100',
-        method: 'GET',
-        pathAndQuery: '/api/token',
-        headers: {},
-        bodyBytes: 0,
-        bodySha256: sha256Hex(''),
-        nonce: 'n-r3-h11',
-      },
-      response: {
-        status: 200,
-        headers: {
-          'x-token': payload,
-          'x-auth': 'Bearer tok_valid.123',
-        },
-        bodyBytes: 512,
-        bodySha256: sha256Hex(JSON.stringify({ token: payload, status: 'ready' })),
-        mediaType: 'application/json',
-      },
-      body: JSON.stringify({ token: payload, status: 'ready' }),
-    })
-
-    const r3Bypasses = [
-      '(\\w+)(\\w+)(\\w+)(\\w+)$',
-      '\\w+-?\\w+-?\\w+-?\\w+$',
-      '\\w+\\W?\\w+\\W?\\w+\\W?\\w+$',
-      '\\w+-{0,3}\\w+$',
-      '\\w+-*\\w+$',
-      '[](a+)+$',
-      '[^](a+)+$',
-    ]
-
-    for (const pattern of r3Bypasses) {
-      const t0 = performance.now()
-      const h = evaluateClaim(store, { kind: 'header', exchangeId: rec.exchangeId, name: 'x-token', matches: pattern }, {})
-      const j = evaluateClaim(store, { kind: 'jsonpath', exchangeId: rec.exchangeId, path: '$.token', matches: pattern }, {})
-      const elapsed = performance.now() - t0
-      assert.equal(h.passed, false, `header sink must reject ${pattern}`)
-      assert.equal(j.passed, false, `jsonpath sink must reject ${pattern}`)
-      assert.ok(elapsed < 50, `sink rejection slow (${elapsed.toFixed(2)}ms) for ${pattern}`)
-    }
-
-    // Legitimate claims still pass.
-    const okHeader = evaluateClaim(store, { kind: 'header', exchangeId: rec.exchangeId, name: 'x-auth', matches: '^Bearer\\s+[A-Za-z0-9._-]+$' }, {})
-    assert.equal(okHeader.passed, true, okHeader.detail)
-    const okJson = evaluateClaim(store, { kind: 'jsonpath', exchangeId: rec.exchangeId, path: '$.status', matches: '^(?:ok|ready|settled)$' }, {})
-    assert.equal(okJson.passed, true, okJson.detail)
   })
 })

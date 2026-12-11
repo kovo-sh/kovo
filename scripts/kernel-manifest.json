@@ -158,8 +158,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -196,8 +195,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -234,8 +232,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -271,8 +268,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -298,8 +294,7 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessMfaBypass",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -335,8 +330,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -373,8 +367,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -411,8 +404,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -449,8 +441,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -474,8 +465,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -534,8 +524,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -546,8 +535,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -559,8 +547,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -625,8 +612,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -721,8 +707,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -752,8 +737,7 @@
         "src/server/oracle-invariants.ts::assessMfaBypass",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -819,8 +803,7 @@
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -878,8 +861,7 @@
         "evaluateComputeExprOracle"
       ],
       "reachableFrom": [
-        "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -902,8 +884,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1108,8 +1089,7 @@
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -1207,8 +1187,7 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1241,8 +1220,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1392,8 +1370,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1413,8 +1390,7 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1427,8 +1403,7 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1470,8 +1445,7 @@
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -1500,8 +1474,7 @@
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1530,8 +1503,7 @@
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1649,8 +1621,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -1676,8 +1647,7 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1701,8 +1671,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1738,8 +1707,7 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1757,8 +1725,7 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -1775,8 +1742,7 @@
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
         "src/server/oracle-invariants.ts::assessMarkupImpact",
-        "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -1827,8 +1793,7 @@
         "src/server/oracle-invariants.ts::assessPublicness",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1846,8 +1811,7 @@
         "src/server/oracle-invariants.ts::assessPublicness",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1868,8 +1832,7 @@
         "src/server/oracle-invariants.ts::assessPublicness",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1882,8 +1845,7 @@
         "verifyReceipt"
       ],
       "reachableFrom": [
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -1920,8 +1882,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -1958,8 +1919,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -1996,8 +1956,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -2034,8 +1993,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -2072,8 +2030,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -2110,8 +2067,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -2148,8 +2104,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -2179,8 +2134,7 @@
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -2217,8 +2171,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -2255,8 +2208,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -2293,8 +2245,7 @@
         "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -2327,8 +2278,7 @@
       "reachableFrom": [
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
-        "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -2372,8 +2322,7 @@
         "src/server/oracle-invariants.ts::assessMfaBypass",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -2395,19 +2344,15 @@
         "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/verify-claims.ts::evaluateClaims"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
       "file": "src/server/verify-claims.ts",
       "reasons": [
-        "call_graph_reachable",
-        "export_signature"
+        "call_graph_reachable"
       ],
-      "matchedExports": [
-        "evaluateClaims"
-      ],
+      "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"

@@ -42,6 +42,7 @@ function ppInput(probeBody: string): AuthorityTwinMassAssignInput {
       requestJson: JSON.parse(probeBody),
       responseJson: { ok: true },
     }),
+    transcript: [],
     afterReadback: arm('pp-after', 5, 'GET', {
       responseJson: { theme: 'dark', nickname: CANARY },
     }),

@@ -46,7 +46,19 @@ function ledgerParamLocation(row: OperationLedgerRow, slot: OperationLedgerRow['
   return ct.includes('xml') ? 'xml' : ct.startsWith('multipart/') || ct === 'application/x-www-form-urlencoded' ? 'form' : 'json'
 }
 
-function upsertSurfaceEndpoint(input: Phase0SurfaceFinalizeInput, origin: string, method: string, rawTemplate: string, source: EndpointSource, code?: { readonly file: string; readonly line: number }): string | null {
+/** What persisting a surface delta needs (the finalize input minus the route-IR sources). */
+type SurfacePersistInput = Pick<Phase0SurfaceFinalizeInput, 'runId' | 'grant' | 'storage' | 'scopeRevision' | 'mountedRepos'>
+
+/**
+ * Where a declared-spec delta came from: a repo document (`repo_ast` rows anchored at their `file:line`) or a document
+ * the origin served at runtime (`openapi` rows; the synthetic route-IR source path is not a repo location).
+ */
+type SurfaceDeltaProvenance = 'repo_declared_spec' | 'runtime_declared_spec'
+
+function upsertSurfaceEndpoint(
+  input: SurfacePersistInput, origin: string, method: string, rawTemplate: string, source: EndpointSource,
+  code?: { readonly file: string; readonly line: number },
+): string | null {
   const pathTemplate = normalizeRouteTemplate(rawTemplate)
   if (!input.grant.canRead(origin) || !pathTemplate.startsWith('/')) return null
   const codeLocation = code ? { ...repoRelativeCodeLocation(code.file, input.mountedRepos ?? []), startLine: Math.max(1, code.line), endLine: Math.max(1, code.line) + 3 } : null
@@ -85,10 +97,14 @@ export function foldOperationLedgerIntoSurface(input: Phase0SurfaceFinalizeInput
 }
 
 /** Upsert the declared-spec delta into `endpoints` / `endpoint_params`. */
-function persistSurfaceDelta(input: Phase0SurfaceFinalizeInput, delta: SurfaceDelta): Phase0SurfacePersisted['spi'] {
+function persistSurfaceDelta(
+  input: SurfacePersistInput, delta: SurfaceDelta, provenance: SurfaceDeltaProvenance,
+): Phase0SurfacePersisted['spi'] {
   const endpointIds = new Map<string, string>()
   for (const ep of delta.endpoints) {
-    const id = upsertSurfaceEndpoint(input, ep.origin, ep.method, ep.routeTemplate, 'repo_ast', ep.code)
+    const id = provenance === 'repo_declared_spec'
+      ? upsertSurfaceEndpoint(input, ep.origin, ep.method, ep.routeTemplate, 'repo_ast', ep.code)
+      : upsertSurfaceEndpoint(input, ep.origin, ep.method, ep.routeTemplate, 'openapi')
     if (id) endpointIds.set(`${ep.origin} ${ep.method.toUpperCase()} ${normalizeRouteTemplate(ep.routeTemplate)}`, id)
   }
   let params = 0
@@ -98,6 +114,11 @@ function persistSurfaceDelta(input: Phase0SurfaceFinalizeInput, delta: SurfaceDe
     if (param && upsertSurfaceParam(input.storage, param)) params += 1
   }
   return { endpoints: endpointIds.size, params }
+}
+
+/** Persist the declared-spec delta of a runtime-served OpenAPI / Swagger document (`runtime-spec-discovery.ts`). */
+export function persistRuntimeSpecSurface(input: SurfacePersistInput, delta: SurfaceDelta): Phase0SurfacePersisted['spi'] {
+  return persistSurfaceDelta(input, delta, 'runtime_declared_spec')
 }
 
 /** Value-free `phase0.surface_fold` truncation telemetry: one row per (provider, budget, reason), so the row count is bounded by the route-IR extraction budgets (never an ad-hoc cap). */
@@ -121,13 +142,16 @@ function summarizeSurfaceTruncations(truncations: readonly Phase0TruncationRecor
 /**
  * Phase-0 tail (call BEFORE `updateRunPhase0Completed`): fold the operation ledger and persist the declared-spec
  * RouteGuardIR surface so ledger operations / declared routes are in `endpoints` when Phase-0 is marked complete.
+ * Returns the persisted counts (the repo declared-spec rows feed the runtime-spec `static_coverage` decision).
  */
-export function finalizePhase0DiscoverySurface(input: Phase0SurfaceFinalizeInput): void {
+export function finalizePhase0DiscoverySurface(input: Phase0SurfaceFinalizeInput): Phase0SurfacePersisted {
   const ledger = foldOperationLedgerIntoSurface(input)
   const source = { ...(input.repoRoot ? { root: input.repoRoot } : {}), ...(input.sourceFiles ? { files: input.sourceFiles } : {}) }
   const delta = extractCodeRoutesDelta(source, input.origins, input.signal)
-  const persisted: Phase0SurfacePersisted = { ledger, spi: delta ? persistSurfaceDelta(input, delta) : { endpoints: 0, params: 0 } }
+  const spi = delta ? persistSurfaceDelta(input, delta, 'repo_declared_spec') : { endpoints: 0, params: 0 }
+  const persisted: Phase0SurfacePersisted = { ledger, spi }
   input.storage.event(input.runId, 'phase0.surface_fold', 'Phase-0 folded operation-ledger + declared RouteGuardIR surface into endpoints.', {
     ...persisted, ...summarizeSurfaceTruncations(delta?.truncations ?? []),
   })
+  return persisted
 }

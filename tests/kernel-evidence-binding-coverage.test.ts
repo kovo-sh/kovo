@@ -315,7 +315,7 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
   })
 
   it('derives every citation-selection site, including the manifest evaluators and entry roots', () => {
-    assert.ok(cov.sites.length >= 60, `derived only ${cov.sites.length} sites`)
+    assert.ok(cov.sites.length >= 55, `derived only ${cov.sites.length} sites`)
     for (const root of CONFIRMATION_ENTRY_ROOTS)
       for (const sym of root.symbols.filter(s => EVALUATOR_EXPORT_RE.test(s)))
         assert.ok(

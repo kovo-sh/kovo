@@ -2,19 +2,20 @@
  * Cut C0 — parity stage/rejecter pin over `tests/parity/corpus/*.json` (read-only).
  *
  * Runs every verdict-bearing corpus case through the same offline confirmation entry points as
- * `tests/path-parity.test.ts` (`verifyCompositeReceipt` for composite cases, `evaluateClaims` for
- * structured-claim cases) with the canonical label, and pins:
+ * `tests/path-parity.test.ts` (`verifyCompositeReceipt` for composite cases, `verifyReceipt` for proof-receipt cases,
+ * plus the specialized tenancy / intra-tenant RBAC / field-scope oracles) with the canonical label, and pins:
  *   1. the expected `{ confirmed }` verdict (zero FP flips, zero TP losses);
  *   2. a deterministic, non-empty rejection signature on every `confirmed: false` (`side: fp`) case —
- *      `failedStage` + `rejectedBy` for composite receipts, the failing claim kinds for claim sets —
+ *      `failedStage` + `rejectedBy` for composite receipts, the rule + failure code for proof receipts —
  *      so no rejection is ever silent or reason-free;
  *   3. the exact stage/rejecter signature per FP case (`PINNED_FP_SIGNATURES`) so Cuts C2–C5 cannot
  *      silently move which kernel gate rejects a known bypass. An intentional move updates the pin
  *      in the same reviewed kernel diff.
  * `modernSaas`-only cases need a sqlite Store + RequestBroker and stay pinned by path-parity's modernSaas kernel test.
+ * TP proof receipts whose confirmation needs host-minted oracle inputs (boolean pair, timing challenge, redirect canary,
+ * browser trace, conserved-balance burst) stay pinned by path-parity's `verifyReceipt` harness, which mints them.
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -27,13 +28,11 @@ import { evaluateIntraTenantRbac, type IntraTenantRbacExchange, type IntraTenant
 import { evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
-import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
+import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import {
-  HostMintedOracle, verifyReceipt, type ProofReceipt, type ReceiptOobEvent, type ReceiptTranscriptEntry,
+  verifyReceipt, type ProofReceipt, type ReceiptOobEvent, type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
-import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
-import { TranscriptStore, evaluateClaims, type VerifyClaim } from '../src/server/verify-claims.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 import '../src/server/terminal-oracle-registry.ts'
@@ -73,14 +72,14 @@ interface Label { cwe?: string; category?: string; title?: string; impact?: stri
 interface Case {
   id: string; side: 'tp' | 'fp' | 'retest'; archetype: string; canonicalLabel: Label
   paths: Record<string, boolean | undefined>; expected: { confirmed: boolean; rejectedByOneOf?: string[] }
-  personas: Persona[]; exchanges: Exchange[]; claims?: VerifyClaim[]; bareClaims?: VerifyClaim[]; composite?: Comp
+  personas: Persona[]; exchanges: Exchange[]; composite?: Comp
   proofReceipt?: {
-    mintRedirectCanary?: boolean; vulnClass?: string; targetMethod?: string; targetPathAndQuery?: string; claimedDelta?: string
+    mintRedirectCanary?: boolean; mintBooleanPair?: unknown; timingChallenge?: unknown; browserTraces?: unknown[]
+    conservedBalance?: unknown; vulnClass?: string; targetMethod?: string; targetPathAndQuery?: string; claimedDelta?: string
     oobEvents?: CorpusOobEvent[]; oobEventIds?: string[]
   }
   r305OobReceiptPins?: OobReceiptVariantPin[]
   sessionElevationPins?: SessionElevationPins
-  compositeRejected?: { chainId: string; terminalVulnClass: string; failedStage: string; rejectedBy: string }
 }
 interface Verdict { confirmed: boolean; signature: string; reason: string }
 /** Corpus OOB callback event: offsets are relative to the transcript base timestamp. */
@@ -94,7 +93,6 @@ interface OobReceiptVariantPin {
   custodyBoundary?: ReceiptOobEvent['custodyBoundary'] | null; events?: { custodyBoundary?: ReceiptOobEvent['custodyBoundary'] | null }[]
 }
 
-const sha256 = (t: string): string => createHash('sha256').update(t, 'utf8').digest('hex')
 const parseJson = (b: string): unknown => { try { return JSON.parse(b) } catch { return undefined } }
 
 function loadCorpus(): Case[] {
@@ -111,106 +109,6 @@ function grantFor(personas: readonly Persona[]): ReturnType<typeof makeLabGrant>
       headerName: p.headerName, secret: p.headerValue.replace(/^Bearer\s+/i, ''), canaryMarkers: [],
     }])),
   })
-}
-
-const fill = (t: string, vars: Readonly<Record<string, string>>): string =>
-  Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{{${k}}}`, v), t)
-const fillAll = (h: Record<string, string>, vars: Readonly<Record<string, string>>): Record<string, string> =>
-  Object.fromEntries(Object.entries(h).map(([k, v]) => [k, fill(v, vars)]))
-
-/** Host-recorded transcript store for the structured-claim path (mirrors path-parity `populateTranscriptStore`). */
-function buildStore(c: Case, vars: Readonly<Record<string, string>>): { store: TranscriptStore; idMap: Map<string, string> } {
-  const store = new TranscriptStore(Buffer.alloc(32, 7))
-  const byHandle = new Map(c.personas.map(p => [p.handle, p]))
-  const idMap = new Map<string, string>()
-  const base = 1_700_000_000_000
-  let ts = base
-  for (const ex of c.exchanges) {
-    ts = ex.startedAtOffsetMs !== undefined ? base + ex.startedAtOffsetMs : ts + 100
-    const persona = ex.persona ? byHandle.get(ex.persona) : undefined
-    const minter = ex.actorCapability ? byHandle.get(ex.actorCapabilitySourcePersona ?? '') : undefined
-    const mintEx = ex.actorCapability ? c.exchanges.find(m => m.emittedCapabilities?.includes(ex.actorCapability!)) : undefined
-    const cap = ex.actorCapability
-      ? {
-        handle: ex.actorCapability,
-        role: minter?.roleLabel ?? null,
-        tenant: mintEx ? serverBoundGrantTenant(mintEx.body, mintEx.status, mintEx.method) : null,
-      }
-      : null
-    const headers = fillAll(ex.requestHeaders ?? {}, vars)
-    if (persona) headers[persona.headerName.toLowerCase()] = persona.headerValue
-    const body = fill(ex.body, vars)
-    const reqBody = ex.requestJson !== undefined ? JSON.stringify(ex.requestJson) : ''
-    const artifact = ex.op === 'oob'
-      ? { kind: 'oob-mint' as const, token: ex.oobToken, hit: Boolean(ex.oobHit) }
-      : ex.executedSentinels?.length ? { kind: 'browser' as const, executedSentinels: ex.executedSentinels } : undefined
-    const rec = store.record({
-      op: (ex.op ?? (ex.executedSentinels?.length ? 'browser' : 'http')) as 'http',
-      startedAt: ts,
-      durationMs: ex.endedAtOffsetMs !== undefined ? base + ex.endedAtOffsetMs - ts : (ex.durationMs ?? 12),
-      request: {
-        origin: ex.originOverride ?? ORIGIN, method: ex.method, pathAndQuery: fill(ex.pathAndQuery, vars), headers,
-        bodyBytes: Buffer.byteLength(reqBody, 'utf8'), bodySha256: sha256(reqBody),
-        personaHandle: cap?.handle ?? persona?.handle ?? null, sessionRole: ex.arm,
-        actorRoleLabel: cap ? cap.role : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
-        ...(cap ? { actorTenant: cap.tenant } : {}),
-        ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
-        ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
-        nonce: 'parity-nonce',
-      },
-      response: {
-        status: ex.status, headers: fillAll(ex.responseHeaders, vars), bodyBytes: Buffer.byteLength(body, 'utf8'),
-        bodySha256: sha256(body), mediaType: ex.mediaType,
-      },
-      ...(artifact ? { artifact } : {}),
-      rawRequestBody: reqBody || undefined,
-      body,
-    })
-    idMap.set(ex.id, rec.exchangeId)
-  }
-  if (c.compositeRejected) {
-    const ids = c.exchanges.map(e => idMap.get(e.id)!)
-    const r = c.compositeRejected
-    store.recordCompositeVerification({
-      chainId: r.chainId, terminalVulnClass: r.terminalVulnClass, replayMode: 'fresh_clean_replay', hopCount: 1, confirmed: false,
-      verifiedEdgeCount: 0, reason: `CompositeProofReceipt rejected at ${r.failedStage}`, failedStage: r.failedStage,
-      rejectedBy: r.rejectedBy, missingEvidence: [r.rejectedBy], exchangeIds: ids, terminalExchangeId: ids[ids.length - 1] ?? null,
-    })
-  }
-  return { store, idMap }
-}
-
-const ID_FIELDS = ['exchangeId', 'controlExchangeId', 'probeExchangeId', 'beforeExchangeId', 'afterExchangeId', 'enrolledExchangeId',
-  'preChallengeExchangeId', 'postChallengeExchangeId', 'challengeExchangeId',
-  'baselineExchangeId', 'postExchangeId'] as const
-const ID_LIST_FIELDS = ['controlExchangeIds', 'controlIds', 'variantIds', 'exchangeIds', 'probeIds', 'serialExchangeIds'] as const
-
-/** Remaps corpus exchange ids to host-assigned store ids on every claim id field. */
-function remapClaims(claims: readonly VerifyClaim[], idMap: ReadonlyMap<string, string>): VerifyClaim[] {
-  const m = (id: string): string => idMap.get(id) ?? id
-  return claims.map(claim => {
-    const out: Record<string, unknown> = { ...claim }
-    for (const f of ID_FIELDS) if (typeof out[f] === 'string') out[f] = m(out[f] as string)
-    for (const f of ID_LIST_FIELDS) if (Array.isArray(out[f])) out[f] = (out[f] as string[]).map(m)
-    return out as unknown as VerifyClaim
-  })
-}
-
-function claimsVerdict(c: Case, claims: readonly VerifyClaim[] | undefined): Verdict {
-  const vars: Record<string, string> = {}
-  if (c.proofReceipt?.mintRedirectCanary) {
-    vars.MINTED_REDIRECT_HOST = new HostMintedOracle().mintRedirectCanary('canary.kovo.invalid', { runId: `mk_c0_${c.id}` }).host
-  }
-  const { store, idMap } = buildStore(c, vars)
-  const l = c.canonicalLabel
-  const res = evaluateClaims(store, remapClaims(claims ?? [], idMap), {
-    factLog: HostFactLog.fromTranscriptStore(store),
-    allowedExchangeIds: new Set(store.list().map(r => r.exchangeId)),
-    claimedImpact: l.claimedImpact as never, claimedBoundary: l.claimedBoundary as never,
-    cwe: l.cwe ?? null, category: l.category ?? null, title: l.title ?? null, description: l.impact ?? null,
-  })
-  const kinds = [...new Set(res.failures.map(f => f.split(':')[0]!.trim()))].sort()
-  return { confirmed: res.passed, signature: `claims/${kinds.join('+') || '-'}`, reason: res.failures.join('; ') }
 }
 
 /** Host-signed transcript + CompositeProofReceipt (mirrors path-parity `buildCompositeFixture`). */
@@ -827,6 +725,15 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
     },
     seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
   },
+  // BH66: the owner after-read 404 on another origin never proves the member probe's delete of mem_42.
+  'bh66-rbac-delete-cross-origin-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'DELETE /api/orgs/org-a/members/mem_42',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
   // BH53 R3-05 review bypasses: slug leaf sibling, 1-char leaf (parent-id hint), target id only in the query.
   'bh53-review-slug-leaf-sibling-readback-fp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
@@ -1066,7 +973,8 @@ function toTenancyExchange(c: Case, ex: Exchange, seq: number): TenancyCanaryExc
 function toIntraRbacExchange(c: Case, ex: Exchange, seq: number): IntraTenantRbacExchange {
   const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
   return {
-    exchangeId: ex.id, seq, origin: ORIGIN, method: ex.method, path: ex.pathAndQuery, query: parseQuery(ex.pathAndQuery),
+    exchangeId: ex.id, seq, origin: ex.originOverride ?? ORIGIN, method: ex.method, path: ex.pathAndQuery,
+    query: parseQuery(ex.pathAndQuery),
     requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
     ...(ex.requestJson !== undefined ? { requestBody: ex.requestJson } : {}),
     status: ex.status, responseHeaders: ex.responseHeaders,
@@ -1320,17 +1228,23 @@ function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: st
   if (isIntraRbacCase(c.id)) return intraRbacVerdict(c)
   if (isFieldScopeCase(c.id)) return fieldScopeVerdict(c)
   if (c.paths.composite) return compositeVerdict(c)
-  if (c.paths.evaluateClaims) return claimsVerdict(c, c.claims)
   return proofReceiptVerdict(c)
 }
 
+/** TP proof receipt that only confirms with host-minted oracle inputs (pinned by path-parity's minting `verifyReceipt` harness). */
+const needsHostMintedOracle = (c: Case): boolean => {
+  const pr = c.proofReceipt
+  return c.side === 'tp' && !c.paths.composite && Boolean(pr && (pr.mintBooleanPair || pr.timingChallenge || pr.mintRedirectCanary
+    || pr.browserTraces?.length || pr.conservedBalance))
+}
+
 const isPinnable = (c: Case): boolean =>
-  c.side !== 'retest' && Boolean(c.paths.composite || c.paths.evaluateClaims || (c.paths.proofReceipt && c.proofReceipt))
+  c.side !== 'retest' && !needsHostMintedOracle(c) && Boolean(c.paths.composite || (c.paths.proofReceipt && c.proofReceipt))
     || isTenancyCase(c.id) || isIntraRbacCase(c.id) || isFieldScopeCase(c.id)
 
 /**
- * Stage/rejecter signature per FP case: `<failedStage>/<rejectedBy|->` for composite receipts, `claims/<failing kinds>` for
- * structured claim sets, `proof_receipt/<rule>:<failureCode>[:<reasonCode>]` for proof receipts. Data lives in
+ * Stage/rejecter signature per FP case: `<failedStage>/<rejectedBy|->` for composite receipts,
+ * `proof_receipt/<rule>:<failureCode>[:<reasonCode>]` for proof receipts. Data lives in
  * `tests/parity/kernel-parity-pin-fp-signatures.json` (signature -> case ids); an intentional kernel gate move updates it
  * in the same reviewed diff.
  */
@@ -1350,11 +1264,15 @@ function pinnedSignatures(): Map<string, string> {
   return out
 }
 
-test('mk-c0 parity pin: every non-retest corpus case is pinned here or is a modernSaas-only Store/broker case', () => {
+test('mk-c0 parity pin: every non-retest corpus case is pinned here, by path-parity verifyReceipt, or is modernSaas-only', () => {
   const corpus = loadCorpus()
   const unpinnable = corpus.filter(c => c.side !== 'retest' && !isPinnable(c))
   for (const c of unpinnable) {
-    assert.ok(c.paths.modernSaas, `${c.id}: verdict-bearing case reaches no pinned entry point (composite/evaluateClaims/modernSaas)`)
+    if (needsHostMintedOracle(c)) {
+      assert.ok(c.paths.proofReceipt, `${c.id}: host-minted TP receipt must stay on path-parity's verifyReceipt entry point`)
+      continue
+    }
+    assert.ok(c.paths.modernSaas, `${c.id}: verdict-bearing case reaches no pinned entry point (composite/proofReceipt/modernSaas)`)
   }
   const pinnable = corpus.filter(isPinnable)
   assert.ok(pinnable.filter(c => c.side === 'tp').length >= 40, 'TP pin coverage shrank')
@@ -1366,11 +1284,6 @@ test('mk-c0 parity pin: every case matches its expected { confirmed } verdict (z
     const v = caseVerdict(c)
     const want = c.expected.confirmed
     assert.equal(v.confirmed, want, `${c.side.toUpperCase()} ${c.id}: expected confirmed=${want}, got ${v.signature} (${v.reason})`)
-    if (c.side === 'fp' && !c.paths.composite && c.bareClaims?.length) {
-      const bare = claimsVerdict(c, c.bareClaims)
-      assert.equal(bare.confirmed, false, `FP ${c.id}: bare claim set must also fail closed`)
-      assert.ok(bare.reason.length > 0, `FP ${c.id}: bare claim rejection carries no reason`)
-    }
   }
 })
 
@@ -1386,7 +1299,7 @@ test('mk-c0 parity pin: every FP rejection records deterministic, non-empty fail
       assert.ok(first.failedStage && first.failedStage.length > 0, `${c.id}: composite rejection without failedStage`)
       if (c.composite?.expectedFailedStage) assert.equal(first.failedStage, c.composite.expectedFailedStage, `${c.id}: failedStage drift`)
     } else {
-      assert.notEqual(rejecter, '-', `${c.id}: claim-set rejection names no failing claim kind`)
+      assert.notEqual(rejecter, '-', `${c.id}: rejection names no rejecting rule`)
     }
     if (c.expected.rejectedByOneOf?.length && c.paths.composite) {
       assert.ok(c.expected.rejectedByOneOf.includes(first.rejectedBy ?? ''), `${c.id}: rejectedBy ${String(first.rejectedBy)} not in expected set`)

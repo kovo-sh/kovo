@@ -13,7 +13,7 @@
  *            worker-chosen cookie capability named after a same-origin `SameSite=None` cookie ->
  *            NOT pure cookie, `isCrossSiteSendableCsrfRequest` is false, CSRF NOT confirmed.
  *  - R3-C-3: Broadened `[redacted...]` placeholder guard across `host-fact-log.ts`,
- *            `proof-receipt.ts`, and `verify-claims.ts` so bare `[redacted]` / `[redacted:...`
+ *            and `proof-receipt.ts` so bare `[redacted]` / `[redacted:...`
  *            placeholders in injection or markup request arms fail closed.
  *  - R3-C-4: `statusDifferentialRounds` in `proof-receipt.ts` routed through shared
  *            `verifyBooleanTriangleBinding` so integer-coercion triangles fail closed.
@@ -40,7 +40,7 @@ import {
 import { sha256Hex, verifyHostRecordSignature } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { HostMintedOracle, buildProofReceipt, verifyReceipt } from '../src/server/proof-receipt.ts'
-import { TranscriptStore, evaluateClaims } from '../src/server/verify-claims.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -178,7 +178,7 @@ test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER s
 // 3. R3-C-3: Broadened `[redacted...]` placeholder guard fails closed
 // ============================================================================
 
-test('R3-C-3: bare [redacted] and [redacted:...] placeholders in injection/markup request arms fail closed across host-fact-log, proof-receipt, and verify-claims', () => {
+test('R3-C-3: bare [redacted] / [redacted:...] placeholders in injection/markup arms fail closed in host-fact-log + proof-receipt', () => {
   // 1) Broadened regex & helpers in host-fact-log.ts
   for (const sample of ['[redacted]', '[redacted:alice]', '[redacted:cap:hop_1:tok]', '[redacted:truncated']) {
     assert.equal(VAULT_SCRUBBED_TOKEN_RE.test(sample), true, `regex must match ${sample}`)
@@ -259,32 +259,6 @@ test('R3-C-3: bare [redacted] and [redacted:...] placeholders in injection/marku
     ],
   }, { hostMintedOracle: oracle })
   assert.equal(sstiVerdict.confirmed, false, 'bare [redacted] in SSTI probe must fail closed')
-
-  // 5) verify-claims.ts: evaluateClaims fails closed for injection impact claim with bare [redacted]
-  const store = new TranscriptStore()
-  const cRec = store.record({
-    op: 'http',
-    startedAt: 1000,
-    durationMs: 10,
-    request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/search?token=safe', headers: {}, bodyBytes: 0, bodySha256: 'a', sessionRole: 'control', nonce: 'n1' },
-    response: { status: 200, headers: { 'content-type': 'application/json' }, bodyBytes: 11, bodySha256: 'b', mediaType: 'application/json' },
-    body: '{"ok":true}',
-  })
-  const pRec = store.record({
-    op: 'http',
-    startedAt: 1020,
-    durationMs: 10,
-    request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/search?token=[redacted]', headers: {}, bodyBytes: 0, bodySha256: 'c', sessionRole: 'probe', nonce: 'n1' },
-    response: { status: 200, headers: { 'content-type': 'application/json' }, bodyBytes: 56, bodySha256: 'd', mediaType: 'application/json' },
-    body: '{"error":"PG::SyntaxError: ERROR: syntax error at or near"}',
-  })
-  const claimRes = evaluateClaims(
-    store,
-    [{ kind: 'impact', impactClass: 'injection', probeExchangeId: pRec.exchangeId, controlExchangeIds: [cRec.exchangeId] }],
-    { claimedImpact: 'injection', injectionFamily: 'sqli' },
-  )
-  assert.equal(claimRes.passed, false, 'verify-claims impact injection check must fail closed on bare [redacted]')
-  assert.equal(claimRes.rejectedBy, 'redacted_request_plane')
 })
 
 // ============================================================================

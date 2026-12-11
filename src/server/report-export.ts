@@ -85,8 +85,7 @@ export function formatCompositeChainMarkdown(
 
   return renderCompositeChainMarkdown(
     receipts.map(raw => normalizeCompositeForMarkdown(raw, secrets, zdr)),
-    secrets,
-    zdr,
+    { secrets, zdr },
   )
 }
 
@@ -184,8 +183,8 @@ export function exportReportMarkdown(
   })
   const { secrets, zdr } = policy
 
-  const ctx = loadReportExportContext(storage, run, report, secrets)
-  const evidence = createReportEvidenceRegistry(ctx, policy)
+  const ctx = loadReportExportContext(storage, run, report, policy)
+  const evidence = createReportEvidenceRegistry(ctx)
   const view = projectReportFindingsView(ctx)
   const { body, approved, runSpecs, runRetests } = ctx
   const { findings } = view
@@ -277,7 +276,7 @@ export function exportReportText(
     extraSecrets: [],
     context: 'plain-text report export',
   })
-  const ctx = loadReportExportContext(storage, run, report, policy.secrets)
+  const ctx = loadReportExportContext(storage, run, report, policy)
   const content = redactExportText(renderReportPlainText(ctx, projectReportFindingsView(ctx)).join('\n'), policy)
   return { filename: reportExportFilename(run.id, report.version, 'txt'), content }
 }

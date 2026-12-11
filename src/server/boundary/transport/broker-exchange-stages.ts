@@ -453,6 +453,18 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     const template = routeCircuitKey(s.url.origin, s.hopRouteTemplate)
     const brick = this.authCustody.selfBrickDenial(brickKey, lease.method, template)
     if (brick) this.denyExchangeHop(s, req, grant, lease.method, brick)
+    // Own-principal mutation on the shared session (another principal / isolated session stays admitted).
+    const selfIds = this.authCustody.selfPrincipals
+    const ownCred =
+      brickKey && s.personaHandle && !req.authMutation
+        ? selfIds.ownPrincipalMutationDenial(
+            scopeRunKey,
+            s.personaHandle,
+            lease.method,
+            s.url.pathname,
+          )
+        : null
+    if (ownCred) this.denyExchangeHop(s, req, grant, lease.method, ownCred)
     // Effective-isolation re-check: admission saw only the DECLARED isolated session; a failed isolated mint rides the
     // shared persona headers, so its session end is denied here (same shared predicate, post-resolution truth).
     const ended = sessionDestructiveLogoutDenial(

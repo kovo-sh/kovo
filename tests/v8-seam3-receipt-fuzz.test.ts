@@ -5,7 +5,7 @@
  *   - `src/server/composite-receipt.ts` (all 4 causal edge bindings, DAG topology, signatures, provenance, Mode-A/B, terminal impact)
  *   - `src/server/v8-oracle-families.ts` (all 6 V8_ORACLE_FAMILIES)
  *   - `src/server/proof-receipt.ts` (single-hop ProofReceipt + `singleReceiptToComposite` bridge)
- *   - `src/server/verify-claims.ts` (`TranscriptStore`, `evaluateClaims`, `causalFingerprints`)
+ *   - `src/server/verify-claims.ts` (`TranscriptStore`, `causalFingerprints`)
  *   - `src/server/verify-rpc.ts` & `src/server/verify-runner.ts` (`VerifyRpcServer`, `verifyScript` dual-replay agreement, secret scrubbing)
  *
  * All fixtures are 100% generic (zero benchmark names or literals) and execute in < 3 seconds.
@@ -40,7 +40,7 @@ import { defaultHostMintedOracle, verifyReceipt } from '../src/server/proof-rece
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import type { ProofReceipt } from '../src/server/proof-receipt.ts'
 import type { V8OracleFamily } from '../src/server/v8-oracle-families.ts'
-import { TranscriptStore, evaluateClaims } from '../src/server/verify-claims.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -1587,7 +1587,7 @@ function tamperAndModeBSuite(includeKnownGap: boolean): void {
     assert.equal(res.failedStage, 'transcript_integrity')
   }
 
-  // M13: TranscriptStore signature & digest tamper detection + forged composite_receipt claim
+  // M13: TranscriptStore signature & digest tamper detection
   {
     const store = new TranscriptStore()
     const r1 = store.record({
@@ -1604,20 +1604,6 @@ function tamperAndModeBSuite(includeKnownGap: boolean): void {
     })
     const digestBefore = store.digest()
     assert.equal(store.verifySignatures(), true)
-
-    // Forged composite_receipt claim referencing unconfirmed host record fails
-    const evalRejected = evaluateClaims(store, [{
-      kind: 'composite_receipt', verificationId: comp.verificationId,
-      chainId: 'chain-1', terminalVulnClass: 'business_logic', exchangeIds: [r1.exchangeId],
-    }])
-    assert.equal(evalRejected.passed, false)
-
-    // Forged composite_receipt claim with fabricated verificationId fails
-    const evalGhost = evaluateClaims(store, [{
-      kind: 'composite_receipt', verificationId: 'gc-forged-id',
-      chainId: 'chain-1', terminalVulnClass: 'business_logic', exchangeIds: [r1.exchangeId],
-    }])
-    assert.equal(evalGhost.passed, false)
 
     // Mutate composite verification record in-place (confirmed: false -> true)
     ;(comp as { confirmed: boolean }).confirmed = true

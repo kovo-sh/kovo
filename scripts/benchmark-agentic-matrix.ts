@@ -40,6 +40,7 @@ import {
   CERTIFYING_MIN_HELDOUT_SEEDS,
   DEFAULT_LEDGER_PATH,
   EXPOSED_SEEDS_PATH,
+  HELDOUT_SEED_FLOOR,
   appendPerRunLedgerRow,
   assertNoBurnedSeeds,
   computeBenchmarkVersion,
@@ -58,7 +59,7 @@ import {
 } from './score-primitives.ts'
 import { recordMatrixSeedExposure, type HeldoutSeedDraw } from './lib/heldout-seed-exposure.ts'
 
-export { recordMatrixSeedExposure }
+export { HELDOUT_SEED_FLOOR, recordMatrixSeedExposure }
 
 export const MATRIX_KNOWN_APPS = ['acme-saas', 'shopflow', 'opsportal'] as const
 export const MATRIX_KNOWN_MODES = ['black-box', 'grey-box', 'white-box'] as const
@@ -69,7 +70,6 @@ export const DEFAULT_MATRIX_MAX_DURATION_MS = 15 * 60_000
 export const DEFAULT_MATRIX_CONCURRENCY = 3
 export const SMOKE_BUDGET_USD = 0.25
 export const SMOKE_MAX_DURATION_MS = 90_000
-export const HELDOUT_SEED_FLOOR = 1_000_000
 /** RAM watermark: do not launch a new cell below this MemAvailable. */
 export const DEFAULT_MIN_FREE_MEM_GB = 6
 /** Do not launch a new cell while this many cell-labeled workers are running. */
@@ -411,6 +411,10 @@ export function parseMatrixArgs(
     : parsePositiveInt(stringFlag('max-inflight-streams')!, '--max-inflight-streams', 256)
 
   const heldOutSeeds = seeds.filter(seed => seed >= HELDOUT_SEED_FLOOR)
+  const devSeeds = seeds.filter(seed => seed < HELDOUT_SEED_FLOOR)
+  if (certifyFlag && devSeeds.length > 0) {
+    fail(`--certify refuses public dev seeds (< ${HELDOUT_SEED_FLOOR}); certifying runs are held-out only: ${devSeeds.join(',')}`)
+  }
   if (heldOutSeeds.length && (env.KOVO_RB_HELDOUT_SALT ?? '').length < 16) {
     fail('held-out seeds (>= 1000000) require KOVO_RB_HELDOUT_SALT (>= 16 chars)')
   }
@@ -442,6 +446,9 @@ export function parseMatrixArgs(
   } else if (exposedSeeds.length > 0) {
     certifying = false
     nonCertifyingReason = `exposed-heldout-seed (${exposedSeeds.join(',')})`
+  } else if (devSeeds.length > 0 && heldOutSeeds.length > 0) {
+    certifying = false
+    nonCertifyingReason = `mixed-dev-seeds (${devSeeds.join(',')})`
   } else if (heldOutSeeds.length >= CERTIFYING_MIN_HELDOUT_SEEDS) {
     certifying = true
     nonCertifyingReason = null

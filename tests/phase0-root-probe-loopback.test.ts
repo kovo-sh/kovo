@@ -134,7 +134,11 @@ describe('phase0 root probe: liveness', () => {
     const run = await runPhase0(t, app.origin)
     assert.deepEqual(app.hits, ['/'])
     assert.deepEqual(run.exchanges, ['200 /'])
-    assert.deepEqual(run.result, { skippedDeadHosts: [], edgeProtectedOrigins: [] })
+    assert.deepEqual(run.result, {
+      skippedDeadHosts: [],
+      edgeProtectedOrigins: [],
+      activeDiscovery: { liveOrigins: [app.origin], staticRows: 0, prepassRequestsUsed: 1 },
+    })
     assert.ok(run.completedAt !== null, 'a finished Phase 0 is stamped complete')
     const discovery = run.events.find(e => e.kind === 'phase0.discovery')
     assert.equal(discovery?.detail.requestsUsed, 1)
@@ -188,7 +192,11 @@ describe('phase0 root probe: vendor-neutral edge wall', () => {
         .end(JSON.stringify({ error: 'unauthorized', path: req.url })),
     )
     const run = await runPhase0(t, app.origin)
-    assert.deepEqual(run.result, { skippedDeadHosts: [], edgeProtectedOrigins: [] })
+    assert.deepEqual(run.result, {
+      skippedDeadHosts: [],
+      edgeProtectedOrigins: [],
+      activeDiscovery: { liveOrigins: [app.origin], staticRows: 0, prepassRequestsUsed: 3 },
+    })
     assert.deepEqual(quarantine(app.origin, run.result), [])
   })
 
@@ -276,7 +284,11 @@ describe('phase0 root probe: abort', () => {
     })
     const run = await runPhase0(t, app.origin, { signal: controller.signal })
     assert.equal(run.completedAt, null)
-    assert.deepEqual(run.result, { skippedDeadHosts: [], edgeProtectedOrigins: [] })
+    assert.deepEqual(run.result, {
+      skippedDeadHosts: [],
+      edgeProtectedOrigins: [],
+      activeDiscovery: { liveOrigins: [], staticRows: 0, prepassRequestsUsed: 1 },
+    })
     assert.ok(app.hits.length <= 1)
     assert.ok(
       !run.events.some(e => e.kind === 'phase0.surface_fold'),
