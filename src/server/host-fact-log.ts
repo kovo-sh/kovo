@@ -484,13 +484,6 @@ const TRANSCRIPT_PASSTHROUGH_KEYS = [
   'carrierText',
 ] as const
 
-const SCRIPT_EXCHANGE_KEYS = [
-  ...COMMON_EXCHANGE_KEYS,
-  'sessionRole',
-  'consumedCapabilities',
-  'artifact',
-] as const
-
 const STORE_HOST_ENTRY_KEYS = [
   'armProvenance',
   'observedResponseDigests',
@@ -1662,41 +1655,6 @@ export class HostFactLog {
       log.rememberSignedEntry(entry)
     })
     log.recordSideChannels(transcript)
-    return log
-  }
-
-  /** Construct an immutable `HostFactLog` from host-recorded `ScriptProofExchange` items. */
-  static fromScriptExchanges(
-    exchanges: readonly ScriptProofExchange[],
-    oobEvents?: readonly ReceiptOobEvent[],
-    options?: HostFactLogOptions,
-  ): HostFactLog {
-    const log = new HostFactLog(options)
-    exchanges.forEach((ex, index) => {
-      log.recordExchange(
-        omitUndefined({
-          ...pickKeys(ex, SCRIPT_EXCHANGE_KEYS),
-          seq: seqOrIndex(ex.seq, index),
-          exchangeId: ex.exchangeId,
-          op: ex.op || undefined,
-          method: ex.method,
-          origin: ex.origin,
-          pathAndQuery: ex.pathAndQuery,
-          status: ex.status,
-          requestHeaders: ex.requestHeaders ?? null,
-          rawRequestBody: ex.requestBody ?? null,
-          responseHeaders: ex.responseHeaders ?? null,
-          rawResponseBody: ex.body ?? null,
-          actor: ex.personaHandle ?? null,
-          actorRoleLabel: ex.actorRoleLabel ?? null,
-          ambientAuth: ex.ambientAuth,
-          sameSite: ex.sessionSameSite,
-          durationMs: ex.durationMs ?? 0,
-          sessionId: resolveEntrySessionId(ex.sessionId, ex.wireCredentialProvenance),
-        }),
-      )
-    })
-    log.recordSideChannels({ oobEvents })
     return log
   }
 

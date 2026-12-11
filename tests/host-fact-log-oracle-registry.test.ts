@@ -25,12 +25,12 @@ import {
   classifyImpactDescriptor,
 } from '../src/server/oracle-invariants.ts'
 import {
-  buildAgentScriptReceipt,
   buildProofReceipt,
   defaultHostMintedOracle,
   proofReceiptMode as canonicalProofReceiptMode,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import {
   REGISTERED_V8_ORACLE_FAMILIES,
   SINGLE_HOP_ORACLE_RULES,

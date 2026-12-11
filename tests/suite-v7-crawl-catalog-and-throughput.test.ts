@@ -21,11 +21,11 @@ import { loadCorpus, runCorpus } from '../scripts/smoke-agentic.ts'
 import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
 import { assessAuthorizationImpact, type ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
-  buildAgentScriptReceipt,
   defaultHostMintedOracle,
   type ScriptProofExchange,
   verifyReceipt,
 } from '../src/server/proof-receipt.ts'
+import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { type AgentScriptProofRecord, Store, STORE_SCHEMA_VERSION } from '../src/server/store.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 

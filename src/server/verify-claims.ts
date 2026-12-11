@@ -50,7 +50,7 @@ import {
   stepHasRedactedRequestPlane,
 } from './host-fact-log.ts'
 import {
-  buildAgentScriptReceipt,
+  buildRaceConservationReceipt,
   diffRequestParams,
   exactPathnameOf,
   verifyHostExpressionProbe,
@@ -1666,14 +1666,12 @@ function verifyRaceConservation(
   const factLog =
     ctx.factLog ??
     HostFactLog.fromTranscriptStore(store, ctx.runId ? { runId: ctx.runId } : undefined)
-  const built = buildAgentScriptReceipt({
-    claims: [claim as unknown as Record<string, unknown>],
-    exchanges: [],
+  const built = buildRaceConservationReceipt(
+    claim,
     factLog,
-    origin: records[0]?.request?.origin ?? '',
-    title: ctx.title ?? 'race conserved_balance claim',
-    ...(ctx.runId ? { runId: ctx.runId } : {}),
-  })
+    records[0]?.request?.origin ?? '',
+    ctx.title ?? 'race conserved_balance claim',
+  )
   if (!built) {
     return failCheck(
       claim,

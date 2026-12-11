@@ -27,13 +27,13 @@ import type { CleanReplayScope } from '../src/server/kernel/receipts/composite-c
 import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
-  buildAgentScriptReceipt,
   buildProofReceipt,
   defaultHostMintedOracle,
   verifyReceipt,
   type HostMintedBooleanPairChallenge,
   type HostStampedBooleanPair,
 } from '../src/server/proof-receipt.ts'
+import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { evaluateSingleHopProductionEnvelope } from '../src/server/terminal-oracle-registry.ts'
 import {
   verifyBooleanTriangleBinding,

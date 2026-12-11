@@ -33,7 +33,6 @@ import {
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle,
-  buildAgentScriptReceipt,
   buildOobReceipt,
   buildProofReceipt,
   defaultHostMintedOracle,
@@ -47,6 +46,7 @@ import {
   type ReceiptTranscriptEntry,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import {
   TerminalOracleRegistry,
   sanitizeSingleHopReceiptForHostCustody,

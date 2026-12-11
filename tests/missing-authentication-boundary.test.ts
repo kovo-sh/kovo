@@ -10,11 +10,11 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { assessMissingAuthenticationDifferential } from '../src/server/kernel/support/missing-authentication.ts'
 import {
-  buildAgentScriptReceipt,
   receiptRuleFor,
   verifyReceipt,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
+import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const ORIGIN = 'https://app.example.invalid'

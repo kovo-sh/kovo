@@ -45,7 +45,6 @@ import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
 import { classifyImpactDescriptor, type BoundaryClass, type ImpactClass, type ImpactStep, type InjectionFamily, type RoleName } from '../src/server/oracle-invariants.ts'
 import {
   HostMintedOracle,
-  buildAgentScriptReceipt,
   buildProofReceipt,
   isUnverifiedTargetProbeStub,
   proofReceiptMode,
@@ -57,6 +56,7 @@ import {
   type ReceiptTranscript,
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
+import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import type { RetestFailureReason } from '../src/server/retest-health.ts'
 import {
