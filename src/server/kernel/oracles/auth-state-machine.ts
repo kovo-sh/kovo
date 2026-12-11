@@ -145,6 +145,18 @@ function requestSig(ex: FactExchange, param: string, skip: ReadonlySet<string>):
 const carriesParam = (ex: FactExchange, param: string): boolean =>
   requestSig(ex, param, NO_SKIP) !== requestSig(ex, '\u0000', NO_SKIP) ||
   hasReflectionInRequest(ex, param)
+/** Main's credential-plane view: credential / volatile headers (and `gone` header values) stripped, everything else raw. */
+const credHdrsOff = (
+  ex: FactExchange,
+  gone: (v: unknown) => boolean = () => false,
+): FactExchange => ({
+  ...ex,
+  requestHeaders: Object.fromEntries(
+    Object.entries(ex.requestHeaders).filter(
+      ([k, x]) => !CRED_SET.has(k) && !VOLATILE_HDRS.has(k) && !gone(x),
+    ),
+  ),
+})
 /** T's view off the credential plane: credential / volatile headers and every request field whose value is `held` (an
  * attacker-held secret: issued CSRF token / nonce, own session, login password) are never the flawed parameter (BH65). A
  * nested container holding such a value (a token envelope) or left empty is dropped with its key; content past the walk
@@ -170,26 +182,28 @@ function offCredPlane(
     if (kids.length > 0 && kept.length === 0) return undefined
     return keyed ? Object.fromEntries(kept) : kept.map(([, x]) => x)
   }
+  // Raw `&` segments are kept byte-for-byte: re-encoding (space -> `+`, JSON re-serialization) must never mint a needle
+  // the raw request lacks (R3-05: byte-identical arms confirmed via a whitespace-free re-serialized body).
   const form = (q: string): string =>
-    new URLSearchParams([...new URLSearchParams(q)].filter(e => !drop(e))).toString()
+    q
+      .split('&')
+      .filter(seg => [...new URLSearchParams(seg)].every(e => !drop(e)))
+      .join('&')
   const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
     qi = q.indexOf('?')
+  const fq = qi < 0 ? q : `${q.slice(0, qi)}?${form(q.slice(qi + 1))}`
   const json =
     ex.requestJson === undefined
       ? undefined
       : gone(ex.requestJson)
         ? null
         : (strip(ex.requestJson, 0) ?? null)
+  const jsonBody = serialize(json) === serialize(ex.requestJson) ? ex.requestBody : serialize(json)
   return {
-    ...ex,
-    pathAndQuery: qi < 0 ? q : `${q.slice(0, qi)}?${form(q.slice(qi + 1))}`,
-    requestHeaders: Object.fromEntries(
-      Object.entries(ex.requestHeaders).filter(
-        ([k, x]) => !CRED_SET.has(k) && !VOLATILE_HDRS.has(k) && !gone(x),
-      ),
-    ),
+    ...credHdrsOff(ex, gone),
+    pathAndQuery: fq === q ? ex.pathAndQuery : fq,
     requestJson: json,
-    requestBody: json !== undefined ? serialize(json) : ex.requestBody && form(ex.requestBody),
+    requestBody: json !== undefined ? jsonBody : ex.requestBody && form(ex.requestBody),
   }
 }
 const reqText = (ex: FactExchange): string =>
@@ -400,7 +414,8 @@ export function evaluateAuthStateMachineOracle(
     memo.set(id, h)
     return h
   }
-  if (!carriesParam(offCredPlane(t, held), param))
+  // Both views must carry the flaw: the held-stripped view never widens main's raw header-stripped view.
+  if (!carriesParam(credHdrsOff(t), param) || !carriesParam(offCredPlane(t, held), param))
     return reject('transition_missing_flawed_parameter', 'transition lacks flawed parameter', ctx)
   if (!sameOp(n, t)) return reject('control_not_paired', 'control is not the same transition', ctx)
   if (!nOp.bound) {
