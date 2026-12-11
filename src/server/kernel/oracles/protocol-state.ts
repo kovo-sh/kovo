@@ -505,9 +505,7 @@ export interface StepUpArm extends ProtocolReadArm {
 }
 type StepArm = StepUpArm | null | undefined
 
-export interface StepUpFactorBypassInput {
-  /** Durable effect at `statePath` (`stepUpPersisted`). */
-  readonly effect: 'factor_removal' | 'resource_deletion' | 'secret_rotation' | 'identity_rebind'
+interface StepUpArms {
   /** Own-property readback path of the effect leaf. */
   readonly statePath: H.JsonPath
   readonly beforeStateReadback: StepArm
@@ -518,6 +516,24 @@ export interface StepUpFactorBypassInput {
   /** Host-complete transcript: any mutation in the readback window vetoes. */
   readonly transcript: readonly StepArm[]
 }
+export type StepUpFactorBypassInput =
+  | (StepUpArms & {
+      /** Durable in-session effect at `statePath` (`stepUpPersisted`). */
+      readonly effect:
+        | 'factor_removal'
+        | 'resource_deletion'
+        | 'secret_rotation'
+        | 'identity_rebind'
+    })
+  | (StepUpArms & {
+      /** Login stage: a factor-less login elevates a factor-enrolled principal (`loginElevated`). */
+      readonly effect: 'session_elevation'
+      /** Enrolled principal's own readback (`statePath` === true) before every control. */
+      readonly enrollmentWitness: StepArm
+      /** Same readback right after the wrong-factor control: auth-denied. */
+      readonly wrongFactorReadback: StepArm
+    })
+type SessionElevationInput = Extract<StepUpFactorBypassInput, { effect: 'session_elevation' }>
 
 const STEP_REJECTS = {
   unknown_effect: ['declared_step_up_effect', 'Unknown step-up effect.'],
@@ -569,7 +585,23 @@ const STEP_EFFECTS: ReadonlySet<unknown> = new Set([
   'resource_deletion',
   'secret_rotation',
   'identity_rebind',
+  'session_elevation',
 ])
+const LOGIN_REJECTS = {
+  readback_mismatch: ['same_resource_read_readbacks', 'Login readbacks are not one read twin.'],
+  ordering: ['enrollment_wrong_readback_probe_order', 'Login-stage arms out of custody order.'],
+  session_custody: ['anonymous_pre_login_arms', 'A pre-login arm presented a session.'],
+  wrong_factor_accepted: ['wrong_factor_readback_denied', 'Wrong factor elevated a session.'],
+  wrong_factor_not_denied: ['wrong_factor_readback_denied', 'Wrong-factor readback not denied.'],
+  control_not_denied: ['pre_login_readback_denied', 'Pre-login readback not auth-denied.'],
+  before_not_active: ['enrolled_factor_witness', 'Enrollment witness proves no enrolled factor.'],
+  after_readback_not_ok: ['elevated_session_readback', 'Factor-less session not accepted.'],
+  after_readback_persona_mismatch: ['enrolled_principal_elevated', 'Another principal elevated.'],
+  readback_session_custody: ['fresh_probe_minted_session', 'Elevated credential not fresh.'],
+  state_not_persisted: ['factor_still_enrolled', 'Elevated readback lost the enrolled factor.'],
+} as const
+type LoginGap = keyof typeof LOGIN_REJECTS
+const loginFail = H.makeFail('step_up_bypass', LOGIN_REJECTS)
 
 const DENIAL_KINDS: ReadonlySet<string> = new Set(['unauthenticated', 'forbidden', 'refused'])
 /** Enforcement: 401/403/4xx refusal or 2xx structured failure (never 404, 5xx, throttle). */
@@ -633,6 +665,52 @@ function stepUpPersisted(
   return kind === 'not_found' || sessionGone || nulled ? null : 'state_not_persisted'
 }
 
+/** Login custody: witnesses join the readback twin, enrollment leads, pre-login arms are sessionless. */
+function loginCustody(
+  input: SessionElevationInput,
+  [before, wrong, unauth, probe, after]: readonly StepUpArm[],
+  origin: string,
+): ReadView[] | H.Reject | LoginGap {
+  const t = H.assessArmCustody({
+    enrollmentWitness: input.enrollmentWitness,
+    wrongFactorReadback: input.wrongFactorReadback,
+    ...{ before, wrong, unauth, probe, after },
+  })
+  if (H.isReject(t)) return t
+  const [enroll, wrongRb] = [input.enrollmentWitness!, input.wrongFactorReadback!]
+  const rb = [t.enrollmentWitness, t.wrongFactorReadback, t.before, t.after]
+  const views = readGroup([enroll, wrongRb, before!, after!], rb, origin)
+  if (!views) return 'readback_mismatch'
+  const leads = enroll.seq < Math.min(wrong!.seq, unauth!.seq)
+  if (!leads || wrongRb.seq <= wrong!.seq || wrongRb.seq >= probe!.seq) return 'ordering'
+  const sessionless = (x: StepUpArm) => !H.principal(x) && !H.fingerprint(x)
+  return [wrong!, wrongRb, before!, probe!].every(sessionless) ? views : 'session_custody'
+}
+
+/** Elevation: denied readbacks, enrolled principal re-read with a credential first seen after the probe. */
+function loginElevated(
+  input: SessionElevationInput,
+  sp: H.JsonPath,
+  views: readonly ReadView[],
+  prior: readonly StepUpArm[],
+): LoginGap | null {
+  const [enroll, wrongRb] = [input.enrollmentWitness!, input.wrongFactorReadback!]
+  const [before, after] = [input.beforeStateReadback!, input.afterStateReadback!]
+  if (H.isAccepted(wrongRb)) return 'wrong_factor_accepted'
+  if (!H.isAuthDenied(wrongRb.status)) return 'wrong_factor_not_denied'
+  if (H.isAccepted(before) || !H.isAuthDenied(before.status)) return 'control_not_denied'
+  const enrolled = (x: StepUpArm, v: ReadView) =>
+    H.isAccepted(x) && H.readPath(v.payload, sp).value === true
+  const p = H.principal(enroll)
+  if (!p || !enrolled(enroll, views[0]!)) return 'before_not_active'
+  if (!H.isAccepted(after)) return 'after_readback_not_ok'
+  if (H.principal(after) !== p) return 'after_readback_persona_mismatch'
+  const fp = H.fingerprint(after)
+  if (!fp || !H.fingerprint(enroll) || prior.some(x => H.fingerprint(x) === fp))
+    return 'readback_session_custody'
+  return enrolled(after, views[3]!) ? null : 'state_not_persisted'
+}
+
 export function evaluateStepUpFactorBypass(input: StepUpFactorBypassInput): H.ProtocolStateVerdict {
   const fail = H.makeFail('step_up_bypass', STEP_REJECTS)
   if (!STEP_EFFECTS.has(input?.effect)) return fail('unknown_effect')
@@ -668,8 +746,11 @@ export function evaluateStepUpFactorBypass(input: StepUpFactorBypassInput): H.Pr
   const rbTargets = [arms.beforeStateReadback, arms.afterStateReadback]
   const views = readGroup([before, after], rbTargets, t.origin)
   if (!views) return fail('readback_mismatch')
+  const login = input.effect === 'session_elevation' ? input : null
+  const lv = login ? loginCustody(login, [before, wrong, unauth, probe, after], t.origin) : []
+  if (!Array.isArray(lv)) return loginFail(lv)
   const actor = H.principal(probe)
-  if (!actor || [before, wrong, after].some(x => H.principal(x) !== actor))
+  if (!login && (!actor || [before, wrong, after].some(x => H.principal(x) !== actor)))
     return fail('session_custody')
   if (H.principal(unauth) || H.fingerprint(unauth)) return fail('unauth_control_has_session')
   if (wrong.stepUpFactor !== 'invalid' || probe.stepUpFactor !== 'omitted')
@@ -682,12 +763,14 @@ export function evaluateStepUpFactorBypass(input: StepUpFactorBypassInput): H.Pr
     return fail('ordering')
   }
   if (!Array.isArray(input.transcript)) return fail('missing_transcript')
-  const armIds = new Set([before, wrong, unauth, probe, after].map(x => H.cleanStr(x.exchangeId)))
+  const extra = login ? [login.enrollmentWitness!, login.wrongFactorReadback!] : []
+  const all = [before, wrong, unauth, probe, after, ...extra]
+  const armIds = new Set(all.map(x => H.cleanStr(x.exchangeId)))
+  const start = login ? login.enrollmentWitness!.seq : before.seq
   for (const ex of input.transcript) {
     const xt = H.targetOf(ex)
     if (!ex || !xt) return fail('missing_transcript')
-    if (armIds.has(H.cleanStr(ex.exchangeId)) || ex.seq <= before.seq || ex.seq >= after.seq)
-      continue
+    if (armIds.has(H.cleanStr(ex.exchangeId)) || ex.seq <= start || ex.seq >= after.seq) continue
     if (H.isMutating(xt)) return fail('intervening_mutation', { intervening: ex.exchangeId })
   }
   const ev = {
@@ -702,11 +785,18 @@ export function evaluateStepUpFactorBypass(input: StepUpFactorBypassInput): H.Pr
   if (!isExplicitDenial(wrong)) return fail('wrong_factor_not_denied', ev)
   if (!H.isAccepted(probe)) return fail('probe_rejected', ev)
   const prior = [
-    before,
-    wrong,
-    unauth,
+    ...all.filter(x => x.seq < probe.seq),
     ...input.transcript.filter((x): x is StepUpArm => !!x && x.seq < probe.seq),
   ]
+  if (login) {
+    const gap = loginElevated(login, sp, lv, prior)
+    if (gap) return loginFail(gap, ev)
+    return H.confirmVerdict(
+      'step_up_bypass',
+      'Factor-less login elevated a factor-enrolled principal; wrong-factor attempt and controls stayed denied.',
+      { ...ev, enrollment: login.enrollmentWitness!.exchangeId, statePath: sp.join('.') },
+    )
+  }
   const state = stepUpPersisted(
     input,
     sp,

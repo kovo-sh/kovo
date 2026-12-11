@@ -344,6 +344,7 @@
     "c13-fp-protocol-jwt-invalid-control-not-denied",
     "c13-fp-protocol-jwt-open-endpoint",
     "c13-fp-protocol-jwt-shape-mismatch",
+    "c53-stepup-session-elevation-fp",
     "cwe306-fp-public-read-route",
     "mk-c4a-auth-bypass-404-control-fp",
     "r305-fp-unauth-capability-key-path-segment",

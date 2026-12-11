@@ -23,6 +23,7 @@ import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-auto
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
+import { evaluateStepUpFactorBypass, type StepUpArm, type StepUpFactorBypassInput } from '../src/server/kernel/oracles/protocol-state.ts'
 import { evaluateIntraTenantRbac, type IntraTenantRbacExchange, type IntraTenantRbacInput, type IntraTenantRolePremise } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
@@ -74,6 +75,7 @@ interface Case {
     oobEvents?: CorpusOobEvent[]; oobEventIds?: string[]
   }
   r305OobReceiptPins?: OobReceiptVariantPin[]
+  sessionElevationPins?: SessionElevationPins
   compositeRejected?: { chainId: string; terminalVulnClass: string; failedStage: string; rejectedBy: string }
 }
 interface Verdict { confirmed: boolean; signature: string; reason: string }
@@ -1220,4 +1222,40 @@ test('mk-c0 parity pin: OOB proof receipts replay their recorded events; R3-05 c
     }
   }
   assert.deepEqual([...sides].sort(), ['fp', 'tp'], 'R3-05 OOB variant pins must carry both clean-twin (tp) and bypass (fp) sides')
+})
+
+/** C53-PMR-STEPUP-ELEVATION: login-stage `sessionElevationPins` (confirming twin + per-arm-patched clean twins). */
+const LOGIN_ARM_KEYS = ['enrollmentWitness', 'wrongFactorControl', 'wrongFactorReadback', 'unauthControl', 'beforeStateReadback', 'factorlessProbe', 'afterStateReadback'] as const
+type LoginPinArms = Partial<Record<string, Partial<StepUpArm> | null>>
+interface LoginPinControl {
+  id: string; side: 'fp'; patch: LoginPinArms; extraTranscript?: StepUpArm[]; expected: { confirmed: false; rejectedBy: string }
+}
+interface SessionElevationPins {
+  confirming: Record<(typeof LOGIN_ARM_KEYS)[number], StepUpArm> & { statePath: string[] }
+  clean_twin_negative_control: LoginPinControl[]
+}
+
+function sessionElevationInput(pins: SessionElevationPins, patch: LoginPinArms, extra: readonly StepUpArm[]): StepUpFactorBypassInput {
+  const arms = Object.fromEntries(LOGIN_ARM_KEYS.map(k => {
+    const p = patch[k], base = pins.confirming[k]
+    return [k, p === null ? null : { ...base, ...p }]
+  })) as Record<(typeof LOGIN_ARM_KEYS)[number], StepUpArm | null>
+  const transcript = [...LOGIN_ARM_KEYS.flatMap(k => arms[k] ?? []), ...extra].sort((a, b) => a.seq - b.seq)
+  return { effect: 'session_elevation', statePath: pins.confirming.statePath, ...arms, transcript }
+}
+
+test('mk-c0 parity pin: login-stage session_elevation pins confirm the clean twin and reject every negative control', () => {
+  const cases = loadCorpus().filter(c => c.sessionElevationPins)
+  assert.deepEqual(cases.map(c => c.id), ['c53-stepup-session-elevation-fp'])
+  for (const c of cases) {
+    assert.equal(c.side, 'fp')
+    const pins = c.sessionElevationPins!
+    const confirming = evaluateStepUpFactorBypass(sessionElevationInput(pins, {}, []))
+    assert.equal(confirming.confirmed, true, `${c.id}: confirming login-stage twin rejected (${String(confirming.rejectedBy)})`)
+    for (const ctl of pins.clean_twin_negative_control) {
+      const v = evaluateStepUpFactorBypass(sessionElevationInput(pins, ctl.patch, ctl.extraTranscript ?? []))
+      assert.equal(v.confirmed, false, `FP ${c.id}/${ctl.id} confirmed`)
+      assert.equal(v.rejectedBy, ctl.expected.rejectedBy, `${c.id}/${ctl.id}: rejecter drift`)
+    }
+  }
 })

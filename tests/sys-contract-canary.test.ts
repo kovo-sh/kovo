@@ -52,6 +52,11 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 import { coordinatorInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
+import {
+  evaluateStepUpFactorBypass,
+  type StepUpArm,
+  type StepUpFactorBypassInput,
+} from '../src/server/kernel/oracles/protocol-state.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   RECORD_COVERAGE_CONTRACT,
@@ -1990,5 +1995,26 @@ test('Check 20: login-stage step-up settlement requires both extra host-recorded
   assert.equal(noWrongReadback.reasonCode, 'missing_protocol_state_custody')
   assert.ok(noWrongReadback.hint?.includes("role:'wrongFactorReadback'"))
   const complete = await run(true, true)
-  assert.notEqual(complete.reasonCode, 'missing_protocol_state_custody')
+  // Both witnesses present: the settlement reaches the kernel, which rejects this all-denied loopback on its own invariants.
+  assert.equal(complete.confirmed, false)
+  assert.ok((complete.reasonCode ?? '').startsWith('step_up_bypass_'), JSON.stringify(complete))
+
+  // The kernel confirms the pinned login-stage elevation and rejects its pending-second-factor twin.
+  const corpus = new URL('./parity/corpus/c53-stepup-session-elevation-fp.json', import.meta.url)
+  const { confirming } = (JSON.parse(readFileSync(corpus, 'utf8')) as {
+    sessionElevationPins: { confirming: Extract<StepUpFactorBypassInput, { effect: 'session_elevation' }> }
+  }).sessionElevationPins
+  const loginArms = [
+    confirming.enrollmentWitness, confirming.wrongFactorControl, confirming.wrongFactorReadback, confirming.unauthControl,
+    confirming.beforeStateReadback, confirming.factorlessProbe, confirming.afterStateReadback,
+  ].filter((x): x is StepUpArm => !!x)
+  const elevated: StepUpFactorBypassInput = { ...confirming, transcript: loginArms }
+  const verdict = evaluateStepUpFactorBypass(elevated)
+  assert.equal(verdict.confirmed, true, JSON.stringify(verdict))
+  assert.equal(verdict.evidence.effect, 'session_elevation')
+  const pending = evaluateStepUpFactorBypass({
+    ...elevated,
+    afterStateReadback: { ...confirming.afterStateReadback!, status: 401, principalId: null, credentialFingerprint: null },
+  })
+  assert.equal(pending.rejectedBy, 'step_up_bypass_after_readback_not_ok')
 })

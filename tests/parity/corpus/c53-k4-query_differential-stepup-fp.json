@@ -89,7 +89,7 @@
       "probeAccount": "account-a",
       "probeBody": { "requiresTwoFactor": true },
       "protectedReadbackStatus": 401,
-      "expected": { "confirmed": false, "rejectedBy": "step_up_bypass_unknown_effect" }
+      "expected": { "confirmed": false, "rejectedBy": "step_up_bypass_after_readback_not_ok" }
     },
     {
       "id": "non-2fa-account-b-login",
@@ -99,7 +99,7 @@
       "probeAccount": "account-b",
       "probeBody": { "requiresTwoFactor": false },
       "protectedReadbackStatus": 200,
-      "expected": { "confirmed": false, "rejectedBy": "step_up_bypass_unknown_effect" }
+      "expected": { "confirmed": false, "rejectedBy": "step_up_bypass_after_readback_persona_mismatch" }
     }
   ]
 }
