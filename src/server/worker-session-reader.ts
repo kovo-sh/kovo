@@ -11,7 +11,8 @@ import { safeJsonParse } from './core/ports/store-primitives.ts'
 import { globalKillSwitch, KillSwitchTrippedError } from './kill-switch.ts'
 import type { GlobalKillSwitch } from './kill-switch.ts'
 import { describeLoginAdapter, detectSessionExpiry, PersonaAuthManager } from './boundary/auth/persona-auth.ts'
-import { calibrationForRequest, normalizeVerifyPath } from './boundary/auth/session-liveness.ts'
+import { calibrationForRequest, normalizeVerifyPath, SessionLivenessError } from './boundary/auth/session-liveness.ts'
+import { sessionLivenessRefusalError } from './boundary/auth/session-liveness-refusal.ts'
 import { personaSecrets, refreshPersonaSession, resolveRunPersonas } from './boundary/custody/vault.ts'
 import { loadKeyring, requireRedactionKeyring } from './core/result/stage-result.ts'
 import { redact } from './redact.ts'
@@ -567,8 +568,10 @@ export async function testPersonaAuth(
         if (err instanceof KillSwitchTrippedError) throw err
         if (ks.isActive(tenantId)) ks.assertAllowed(tenantId)
         const safeSecrets = personaSecrets(resolved)
-        const safeMsg = redact(err instanceof Error ? err.message : String(err), safeSecrets)
-        throw new Error(safeMsg)
+        const scrub = (message: string) => redact(message, safeSecrets)
+        // Liveness refusals keep their typed code/verdict and carry an actionable, secret-free message.
+        if (err instanceof SessionLivenessError) throw sessionLivenessRefusalError(err, scrub)
+        throw new Error(scrub(err instanceof Error ? err.message : String(err)))
       }
     }
 

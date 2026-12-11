@@ -1,6 +1,11 @@
 import type { PlaywrightPageLike } from './browser-session-auth-types.ts'
 import { SessionLivenessError, verifySessionLiveness } from './session-liveness.ts'
-import type { AuthLivenessSignature, LivenessProbeFn } from './session-liveness.ts'
+import type {
+  AuthLivenessSignature,
+  LivenessProbeFn,
+  LivenessProbeResult,
+} from './session-liveness.ts'
+import { sessionLivenessEvidence } from './session-liveness-refusal.ts'
 
 export interface BrowserDocumentResponse {
   url(): string
@@ -61,6 +66,7 @@ export async function assertBrowserSessionLive(params: {
     ...params.signature,
     verifyPath: params.verifyPath,
   }
+  const settled: { probe: LivenessProbeResult | null } = { probe: null }
   const probeFn: LivenessProbeFn = async () => {
     const startingUrl = page.url()
     const documentUrl = navigationUrl(startingUrl)
@@ -74,7 +80,7 @@ export async function assertBrowserSessionLive(params: {
     const finalUrl = page.url()
     const navigationStable =
       belongsToDocument && finalUrl === startingUrl && params.isNavigationCurrent?.() !== false
-    return {
+    settled.probe = {
       request:
         navigationStable && request && responseUrl
           ? {
@@ -89,7 +95,19 @@ export async function assertBrowserSessionLive(params: {
       body: navigationStable ? body : undefined,
       bodyIncomplete: body === undefined || !navigationStable,
     }
+    return settled.probe
   }
   const verdict = await verifySessionLiveness(probeFn, signature, params.isRevoked)
-  if (verdict.status !== 'alive') throw new SessionLivenessError(verdict)
+  if (verdict.status === 'alive') return
+  // Diagnostics only: `origin + pathname` and the bound status, never query/headers/body.
+  throw new SessionLivenessError(
+    verdict,
+    sessionLivenessEvidence({
+      status: settled.probe?.status,
+      finalUrl: settled.probe?.finalUrl ?? page.url(),
+      verifyPath: params.verifyPath,
+      requestOrigin: params.signature.requestOrigin,
+      loginUrl: signature.loginUrl,
+    }),
+  )
 }
