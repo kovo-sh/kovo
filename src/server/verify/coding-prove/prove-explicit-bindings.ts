@@ -22,6 +22,7 @@
  * The untouched confirmation kernel still judges every binding (tenancy, ordering, publicness, readbacks).
  */
 import type { ProofScriptGuardAnchor } from '../../core/ports/kovo-scan-runtime.ts'
+import { ADOPT_RESPONSE_SNIPPET_MAX_CHARS } from '../../core/budgets/run-safety-budgets-nonauthz.ts'
 import { isNamedTenant } from '../inline/live-tenancy-baseline-helpers.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -442,6 +443,26 @@ function responseContentType(ex: RecordedProveExchange): string {
   return hit?.[1].trim() || '(none)'
 }
 
+/** Reason code of a `kovo.adopt` refusal whose source response is non-2xx or not JSON (status + preview facts). */
+const ADOPT_UNUSABLE_RESPONSE = 'adopt_unusable_response'
+
+/**
+ * Structured facts of a response `kovo.adopt` cannot read: status, Content-Type, body length and a clipped preview
+ * (`ADOPT_RESPONSE_SNIPPET_MAX_CHARS`, the clip stated). A preview carrying a host-minted value is withheld.
+ */
+function unusableResponseFacts(
+  ex: RecordedProveExchange,
+  carriesMintedSecret: (text: string) => boolean,
+): string {
+  const body = ex.responseBody
+  const head = `status=${ex.status} content-type=${responseContentType(ex)} body=${body.length} chars`
+  if (body.length === 0) return head
+  if (carriesMintedSecret(body)) return `${head} preview=(withheld: carries a host-minted value)`
+  const clipped = body.length > ADOPT_RESPONSE_SNIPPET_MAX_CHARS
+  const preview = JSON.stringify(body.slice(0, ADOPT_RESPONSE_SNIPPET_MAX_CHARS))
+  return `${head} preview=${preview}${clipped ? ` (first ${ADOPT_RESPONSE_SNIPPET_MAX_CHARS} of ${body.length} chars)` : ''}`
+}
+
 /**
  * `kovo.adopt(exchange, pointer)`: the scalar at `pointer` of a recorded authenticated, tenant-attributed 2xx
  * response of this round. A value carrying a host-minted plaintext is refused (`carriesMintedSecret`), so adoption
@@ -460,8 +481,10 @@ export function adoptRecordedValue(
   const ex = exchanges[indexOfRecorded(exchanges, id, 'kovo.adopt', KOVO_ADOPT_USAGE)]!
   if (ex.status < 200 || ex.status >= 300) {
     throw new ProveSandboxApiMisuseError(
-      `kovo.adopt: ${id} answered HTTP ${ex.status}, not 2xx`,
+      `kovo.adopt: ${id} answered HTTP ${ex.status}, not 2xx (${unusableResponseFacts(ex, carriesMintedSecret)}); ` +
+        'check res.status before adopting — a failed source never names a target-generated object',
       KOVO_ADOPT_USAGE,
+      ADOPT_UNUSABLE_RESPONSE,
     )
   }
   if (ex.credentialFingerprint === null || !isNamedTenant(ex.actorTenant)) {
@@ -484,8 +507,9 @@ export function adoptRecordedValue(
     throw new ProveSandboxApiMisuseError(
       `kovo.adopt: ${id} response is not JSON (Content-Type: ${responseContentType(ex)}); kovo.adopt reads ` +
         'JSON responses only: resend the request with an Accept: application/json header, or omit kovo.adopt ' +
-        '(a minted handle or an id you already hold can name the object directly)',
+        `(a minted handle or an id you already hold can name the object directly) [${unusableResponseFacts(ex, carriesMintedSecret)}]`,
       KOVO_ADOPT_USAGE,
+      ADOPT_UNUSABLE_RESPONSE,
     )
   }
   if (value === null || value.length === 0) {

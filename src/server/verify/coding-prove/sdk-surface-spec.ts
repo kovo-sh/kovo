@@ -14,6 +14,7 @@ import { ARRAY_SLOTS, CONFIGURE_PARAM_KINDS, SINGLE_SLOTS } from './prove-explic
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
 import type { BooleanOperandFormat } from './prove-sandbox-api.ts'
+import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 
 /** One `kovo.mint(kind)`: TypeScript of its `opts` / return value (rendered verbatim) and its doc line. */
 export interface SdkMintSpec {
@@ -186,6 +187,15 @@ const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
 
 const member = (type: string, ...doc: string[]): SdkMemberSpec => ({ type, doc, optional: false })
 
+/** `kovo.ws` doc: the runtime's own call signature (`KOVO_WS_USAGE`) plus a worked graphql-ws recipe. */
+const KOVO_WS_RECIPE: readonly string[] = [
+  `Signature: ${KOVO_WS_USAGE}.`,
+  "Recipe: `const out = await kovo.ws(a.id, { url: '/graphql', protocol: 'graphql-transport-ws', initMessage: " +
+    "{ type: 'connection_init' }, subscribeMessage: { id: '1', type: 'subscribe', payload: { query } }, " +
+    "untilFirstNext: true, role: 'probe' })`",
+  'then read `out.connected`, `out.graphqlWs?.nextCount` and `out.frames` (plain sockets: `messages: [...]`).',
+]
+
 /** Every `kovo.*` member a proof / explore round exposes (pinned to the runtime by the contract test). */
 const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   round: member('0 | 1 | 2', '0 = explore round, 1 / 2 = proof rounds.'),
@@ -197,7 +207,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   origins: member('readonly string[]', 'Every origin the broker may reach.'),
   personas: member(
     'readonly KovoPersona[]',
-    'Run personas (`id` is what every `persona` argument takes).',
+    'Run personas (`id` is what every `persona` argument takes), then the unauthenticated `anonymous` entry LAST',
+    '(`authenticated: false`); pair RBAC roles by `rank` (declared role rank), never by array order.',
   ),
   http: member('KovoHttp', 'Brokered HTTP (the only way to reach the target).'),
   get: member('KovoVerb', '`kovo.http` with method GET.'),
@@ -215,7 +226,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Host-minted premise material, one overload per kind (see `KovoMintCatalog`).',
     'Unknown kinds or options fail closed as `sandbox_api_misuse`.',
   ),
-  ws: member('KovoWs', 'Host-brokered WebSocket conversation.'),
+  ws: member('KovoWs', 'Host-brokered WebSocket conversation.', ...KOVO_WS_RECIPE),
   defer: member(
     '(fn: () => unknown | Promise<unknown>) => void',
     'Cleanup run after the script ends (even on timeout / error).',
@@ -289,7 +300,8 @@ interface KovoHttpOptions {
   followRedirects?: boolean
 }
 
-interface KovoHttpRequest extends KovoHttpOptions { url: string }
+/** \`path\` is an alias of \`url\` (pass one). */
+type KovoHttpRequest = KovoHttpOptions & ({ url: string } | { path: string })
 /** Frozen, scrubbed response view. */
 interface KovoResponse {
   readonly status: number
@@ -322,9 +334,13 @@ interface KovoHttp {
 /** At most 3 arguments: role / json / headers go in the options object. */
 type KovoVerb = (persona: KovoPersonaId, url: string, opts?: Omit<KovoHttpOptions, 'method'>) => Promise<KovoResponse>
 
-/** A persona handle (\`kovo.personas[i].id\`) or \`'anonymous'\`. */
+/** A persona handle (\`kovo.personas[i].id\`) or \`'anonymous'\`; it is ALWAYS the 1st argument, before the url. */
 type KovoPersonaId = string
-interface KovoPersona { readonly id: string; readonly tenant: string | null; readonly role: string | null; readonly authenticated: boolean }
+interface KovoPersona {
+  readonly id: string; readonly tenant: string | null; readonly role: string | null; readonly authenticated: boolean
+  /** Host-declared role rank (higher outranks); \`null\` when undeclared and for \`anonymous\`. */
+  readonly rank: number | null
+}
 
 interface KovoFetchPageBundlesResult {
   readonly status: number; readonly pagePath: string; readonly bodyTruncated: boolean

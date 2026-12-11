@@ -32,7 +32,7 @@ const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
   'multipart?: [{ name, value? | base64?, filename?, contentType? }], skipOrigin?, role?, followRedirects?'
 const KOVO_HTTP_USAGE =
-  `kovo.http(persona, url | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | kovo.http(persona, { url, ... }) | ` +
+  `kovo.http(persona, url | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | kovo.http(persona, { url (or path), ... }) | ` +
   'kovo.http({ persona, url, ... })'
 export const KOVO_DEFER_USAGE = 'kovo.defer(fn: () => unknown | Promise<unknown>)'
 const KOVO_NOTE_USAGE = 'kovo.note(label: string, detail?: unknown)'
@@ -217,7 +217,9 @@ function normalizeBody(
 
 /** `'METHOD /path'` url-string sugar folded with optional 3rd-argument options; the url is passed exactly once. */
 function urlStringRequest(url: string, options: Record<string, unknown>): Record<string, unknown> {
-  if ('url' in options) throw misuse('pass the url once: as the 2nd argument, not also in options')
+  if ('url' in options || 'path' in options) {
+    throw misuse('pass the url once: as the 2nd argument, not also as options.url / options.path')
+  }
   const verb = /^([A-Za-z]+)\s+(\S.*)$/.exec(url.trim())
   if (!verb) return { ...options, url }
   const method = verb[1]!.toUpperCase()
@@ -227,6 +229,14 @@ function urlStringRequest(url: string, options: Record<string, unknown>): Record
     )
   }
   return { ...options, url: verb[2]!, method }
+}
+
+/** `{ path }` is the request-object alias of `{ url }` (one of the two, never both). */
+function urlFromPathAlias(raw: Record<string, unknown>): Record<string, unknown> {
+  if (!('path' in raw)) return raw
+  if ('url' in raw) throw misuse('pass the url once: "url" or its alias "path", not both')
+  const { path, ...rest } = raw
+  return { ...rest, url: path }
 }
 
 /** Resolve the accepted call shapes into `(persona, request object)`; anything else is a usage misuse. */
@@ -269,10 +279,11 @@ function normalizeHttpArgs(args: unknown[], byteBodies: boolean): NormalizedProv
   // Trailing `undefined`s are absent arguments (the host forwards optional parameters positionally).
   let argc = args.length
   while (argc > 1 && args[argc - 1] === undefined) argc--
-  const { persona, raw } = requestShapeOf(args.slice(0, argc))
+  const { persona, raw: shaped } = requestShapeOf(args.slice(0, argc))
   if (typeof persona !== 'string' || persona.trim().length === 0) {
     throw misuse('persona must be a non-empty string')
   }
+  const raw = urlFromPathAlias(shaped)
   const unknownKeys = Object.keys(raw).filter(k => !KOVO_HTTP_OPTION_KEYS.has(k))
   if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   const rawUrl = raw['url']

@@ -33,7 +33,7 @@ import {
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { frameProveHttpResponse } from './prove-response-helpers.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
+import { sandboxPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import {
   closeRoundSockets,
   newRoundExecLedgers,
@@ -109,7 +109,7 @@ export function openRoundSandbox(
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
-    ...sandboxScopeMetadataOf(core.targetOrigin, core.allowedOrigins, core.personaMap.values()),
+    ...sandboxScopeMetadataOf(core.targetOrigin, core.allowedOrigins, sandboxPersonasOf(core)),
     http,
     ...kovoHttpVerbs(http, io.bundleArchive ?? null),
     mint: roundMintApi(core, state, usedPlaintexts, input.mode),

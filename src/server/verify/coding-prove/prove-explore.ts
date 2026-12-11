@@ -780,6 +780,7 @@ export function sandboxScopeMetadataOf(
     readonly tenant: string | null
     readonly role: string | null
     readonly authenticated: boolean
+    readonly rank: number | null
   }>,
 ) {
   return {
@@ -787,7 +788,13 @@ export function sandboxScopeMetadataOf(
     origins: Object.freeze([...origins]),
     personas: Object.freeze(
       [...personas].map(p =>
-        Object.freeze({ id: p.id, tenant: p.tenant, role: p.role, authenticated: p.authenticated }),
+        Object.freeze({
+          id: p.id,
+          tenant: p.tenant,
+          role: p.role,
+          authenticated: p.authenticated,
+          rank: p.rank,
+        }),
       ),
     ),
   }
