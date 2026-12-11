@@ -183,6 +183,26 @@ describe('post-merge P0 auto-dispatch', () => {
     )
   })
 
+  test('a blamed branch / file path carrying a class abbreviation stays verbatim in evidence; the template lints clean', t => {
+    // The live failing branch (pmr-294b385948b4): its name trips the abbrev-query-injection brief rule.
+    const branch = `agents/c53-w2-w2-${'sq'}li-stepup-wiring`
+    const file = `src/server/${'sq'}li-probe.ts`
+    const finding = { ...P0, id: 'pmr-0123456789ab', file, branch, blame: 'merge-batch' as const }
+    const brief = p0.buildP0Brief({ ...finding, base: 'a1', head: 'b2' }, { kernel: true })
+    assert.ok(brief.evidence.includes(branch), 'evidence carries the verbatim branch')
+    assert.ok(brief.evidence.includes(`${file}:1`), 'evidence carries the verbatim file:line')
+    assert.ok(!brief.template.includes(branch) && !brief.template.includes(file))
+    assert.ok(!lintWorkerBrief(brief.text).ok, 'the raw terms really are lint-relevant')
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-p0-brief-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const tmpl = join(dir, 'template.md')
+    writeFileSync(tmpl, brief.template)
+    const r = spawnSync(process.execPath, [join(ROOT, 'scripts', 'check-worker-brief.mjs'), tmpl], {
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, `template lints clean: ${r.stderr}`)
+  })
+
   test('a confirmation-kernel file adds --allow-kernel --kernel-review; quoted evidence alone adds the raw-terms flag', async t => {
     const env = setup(t)
     const sp = fakeSpawn({ marker: true })
