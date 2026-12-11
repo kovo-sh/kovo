@@ -330,11 +330,16 @@ function changedHeaderTexts(after: ProbeWrite, before: ProbeWrite): string[] {
     .flatMap(([k, x]) => [k, x.toLowerCase()])
     .flatMap(t => [t, decodeLoose(t)])
 }
-/** A coercing reader's view of one header token: numeric forms equal the number; booleans also as `1` / `0`. */
+/** Boolean spellings common string -> boolean casters accept (Go ParseBool, Python strtobool, Spring, Rails). */
+const BOOL_TOKENS = {
+  true: ['true', '1', 't', 'y', 'yes', 'on'],
+  false: ['false', '0', 'f', 'n', 'no', 'off'],
+}
+/** A coercing reader's view of one header token: numeric forms equal the number; booleans in any caster spelling. */
 const tokenIs = (tok: string, v: number | boolean): boolean =>
   typeof v === 'number'
     ? tok !== '' && Number(tok) === v
-    : tok === String(v) || tok === (v ? '1' : '0')
+    : BOOL_TOKENS[v ? 'true' : 'false'].includes(tok)
 
 /**
  * R3-05: the after-readback reflects `v` unless it is the before-readback's own request (the caller binds the route):

@@ -571,6 +571,7 @@
     "sl2-05-worker-oracle-events-impact-label-fp",
     "c13-fp-protocol-bh51-control-operation-unbound",
     "c13-fp-protocol-bh76-review2-graphql-target-typed-echo",
+    "c13-fp-protocol-bh76-review3-bool-caster-header-echo",
     "c13-fp-protocol-cbind2-control-operation-unobserved",
     "c13-fp-protocol-r305-bh51-opaque-operation-sentinel",
     "c21-rbac-tenant-admin-no-sibling-guard-fp",

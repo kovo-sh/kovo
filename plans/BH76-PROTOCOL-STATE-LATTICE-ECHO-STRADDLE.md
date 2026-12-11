@@ -22,6 +22,14 @@
   reflecting is not matched; vetoing every changed header would reject rotated session cookies on vulnerable targets. Host side, a
   GET body that is neither JSON nor form reaches the kernel as `requestJson: undefined` (settlement shaper, off-lease).
 
+- R3-05 review 3: typed booleans in an added / changed header now match every common string-to-boolean caster
+  spelling (`true`/`1`/`t`/`y`/`yes`/`on`, `false`/`0`/`f`/`n`/`no`/`off`; Go `ParseBool`, Python `strtobool`, Spring,
+  Rails); `yes` / `on` / `t` confirmed a clean reflecting reader before. Pin:
+  `c13-fp-protocol-bh76-review3-bool-caster-header-echo`. Residuals: a double-percent-encoded header and a numeric
+  token a prefix parser (`parseInt('5px')`) would read stay unmatched; widening to prefix parsing would veto rotated
+  request ids / session tokens that merely start with the digit. A changed header holding any caster spelling vetoes
+  (F-class resupply, never poisons).
+
 - Residual (out of scope): `step_up_bypass` still calls `windowMutation(..., timed=false)`, so an uncited mutation
   with no host timing stays unvetoed. Production facts carry `startedAt` / `endedAt`; flipping to `timed=true` breaks
   untimed simulation transcripts and needs its own stream.
