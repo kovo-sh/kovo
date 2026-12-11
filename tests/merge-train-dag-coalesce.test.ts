@@ -25,11 +25,41 @@ type DrainSummary = {
   cycles: { dequeued: number; gateCalls: number; landings: number; settled: { failed: string[] } }[]
 }
 
+/**
+ * Every landing starts a DETACHED post-merge review child that appends to `<state>/post-merge-reviews.jsonl`;
+ * removing the fixture under a still-running child races its writes (ENOTEMPTY). Teardown waits until each
+ * `review_started` has its terminal `review_done`/`review_error` record and fails loudly if one never settles.
+ */
+function awaitPostMergeReviews(state: string, budgetMs = 20_000) {
+  const ledger = join(state, 'post-merge-reviews.jsonl')
+  const deadline = Date.now() + budgetMs
+  for (;;) {
+    const records = existsSync(ledger)
+      ? readFileSync(ledger, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map(line => JSON.parse(line) as { kind: string; reviewId: string })
+      : []
+    const pending = new Set(records.filter(r => r.kind === 'review_started').map(r => r.reviewId))
+    for (const r of records)
+      if (r.kind === 'review_done' || r.kind === 'review_error') pending.delete(r.reviewId)
+    if (!pending.size) return
+    assert.ok(
+      Date.now() < deadline,
+      `post-merge review(s) never settled: ${[...pending].join(',')}`,
+    )
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+  }
+}
+
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-dag-train-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
   const state = join(root, 'state')
+  t.after(() => {
+    awaitPostMergeReviews(state)
+    rmSync(root, { recursive: true, force: true })
+  })
   mkdirSync(repo)
   const gateTrace = join(root, 'gates')
   const env = {
@@ -44,6 +74,7 @@ function fixture(t: TestContext) {
     KOVO_GATE_STATE_DIR: state,
     KOVO_TMPDIR: join(root, 'tmp'),
     KOVO_GATE_CACHE_BYPASS: '1',
+    KOVO_POOL_OFF: '1',
     KOVO_MERGE_AUTO_PUSH: '0',
     KOVO_MERGE_AUTO_SYNC_FARM: '0',
     KOVO_MERGE_BATCH_GATE_CMD: '',

@@ -5,7 +5,7 @@
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { AuthenticateResult, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import {
-  checkResponseForCaptchaOrMfa,
+  captchaAbortMessage,
   decodeJwtPayload,
   getJsonPath,
   rejectUnexpectedRedirect,
@@ -14,7 +14,8 @@ import {
 import { assembleJsonLoginSession, buildJsonBearerSession } from './persona-auth-json-bundle.ts'
 import { cookiesToHeader, readSetCookieRecords } from './persona-auth-cookies.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
-import { normalizeVerifyPath } from './session-liveness.ts'
+import { classifyAuthState, normalizeVerifyPath } from './session-liveness.ts'
+import { CSRF_RESPONSE_HEADER_NAMES, extractCsrfFromBody } from '../../core/http/csrf-extract.ts'
 import type { JsonLoginReplayProbe } from './persona-auth-json-bundle.ts'
 import { credentialOriginHeaders, mergeBundleCookies } from './persona-cookie-jar.ts'
 import {
@@ -142,20 +143,39 @@ type CsrfDelivery =
   | { mode: 'body'; token: string; headerToken: string }
   | { mode: 'cookie-echo'; token: string }
 
-function csrfMetaToken(html: string): string | null {
-  for (const [tag] of html.matchAll(/<meta(?=\s|\/?>)(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi)) {
-    let isCsrf = false
-    let content: string | undefined
-    for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag.matchAll(
-      /(?<=\s)([^\s=/<>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/g,
-    )) {
-      if (name === undefined) continue
-      const value = doubleQuoted ?? singleQuoted ?? unquoted ?? ''
-      if (/^(?:name|property)$/i.test(name) && /^(?:csrf-token|xsrf-token|_csrf)$/i.test(value))
-        isCsrf = true
-      if (name.toLowerCase() === 'content') content = value
-    }
-    if (isCsrf && content) return content
+/**
+ * Typed MFA / CAPTCHA / lockout interstitial on a credential response, decided by the shared wire-auth-error
+ * envelope (`classifyAuthState`): never by body wording, so a 2xx login whose page or JSON merely mentions a
+ * challenge vendor or an MFA setting proceeds to session minting.
+ */
+function rejectBlockedCredentialResponse(
+  status: number,
+  text: string,
+  target: string,
+  email: string,
+  mfaAbortMessage: (email: string) => string,
+): void {
+  const state = classifyAuthState({ status, body: text })
+  if (state.status !== 'blocked') return
+  switch (state.reason) {
+    case 'captcha':
+      throw new PersonaAuthError('CAPTCHA_DETECTED', captchaAbortMessage(target))
+    case 'mfa':
+      throw new PersonaAuthError('MFA_REQUIRED', mfaAbortMessage(email))
+    case 'lockout':
+      throw new PersonaAuthError(
+        'AUTH_FAILED',
+        `Authentication aborted: ${target} reports the account locked.`,
+      )
+  }
+}
+
+const HTML_ATTR_RE = /(?<=\s)([^\s=/<>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+))/g
+
+function readHtmlAttr(tag: string, attrName: string): string | null {
+  for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag.matchAll(HTML_ATTR_RE)) {
+    if (name?.toLowerCase() === attrName)
+      return (doubleQuoted ?? singleQuoted ?? unquoted ?? '').trim()
   }
   return null
 }
@@ -185,27 +205,16 @@ function detectCsrfDelivery(
     return { mode: 'cookie-echo', token }
   }
 
-  let body: unknown
-  let metaToken: string | null = null
-  try {
-    body = text ? (JSON.parse(text) as unknown) : null
-  } catch {
-    metaToken = csrfMetaToken(text)
-  }
-
+  const bodyToken = extractCsrfFromBody(headers.get('content-type') ?? '', text, readHtmlAttr)
   const djangoCookie = cookies.get('csrftoken')
-  const djangoToken = headers.get('x-csrftoken') || (djangoCookie && (metaToken || djangoCookie))
+  const djangoToken =
+    headers.get('x-csrftoken') || (djangoCookie && (bodyToken?.value || djangoCookie))
   if (djangoToken) return { mode: 'header', header: 'X-CSRFToken', token: djangoToken }
-  const headerToken = headers.get('x-csrf-token') || headers.get('x-xsrf-token')
-  const bodyToken = getJsonPath(body, 'csrfToken') ?? getJsonPath(body, 'data.csrfToken')
-  if (bodyToken) return { mode: 'body', token: bodyToken, headerToken: headerToken || bodyToken }
-
-  const token =
-    headerToken ||
-    metaToken ||
-    getJsonPath(body, 'csrf_token') ||
-    getJsonPath(body, 'xsrfToken') ||
-    getJsonPath(body, 'token')
+  const headerToken = CSRF_RESPONSE_HEADER_NAMES.map(name => headers.get(name)).find(Boolean)
+  if (bodyToken?.sourceKind === 'json' && bodyToken.detectedName === 'csrfToken') {
+    return { mode: 'body', token: bodyToken.value, headerToken: headerToken || bodyToken.value }
+  }
+  const token = headerToken || bodyToken?.value
   return token ? { mode: 'header', header: 'X-CSRF-Token', token } : null
 }
 
@@ -264,7 +273,13 @@ export async function jsonLoginStrategy(
     )
     // kovo-cap: physical:CSRF_PREFETCH_BODY_OOM_GUARD — bytes of the CSRF pre-fetch body scanned for a token.
     const csrfText = (await csrfRes.text()).slice(0, 100_000)
-    checkResponseForCaptchaOrMfa(csrfText, config.csrfPrefetchUrl, email, deps.mfaAbortMessage)
+    rejectBlockedCredentialResponse(
+      csrfRes.status,
+      csrfText,
+      config.csrfPrefetchUrl,
+      email,
+      deps.mfaAbortMessage,
+    )
     if (!csrfRes.ok)
       throw new PersonaAuthError('AUTH_FAILED', `CSRF prefetch failed (${csrfRes.status}).`)
 
@@ -322,7 +337,7 @@ export async function jsonLoginStrategy(
 
   const rawText = await res.text()
   rejectUnexpectedRedirect(res, 'JSON login')
-  checkResponseForCaptchaOrMfa(rawText, loginUrl, email, deps.mfaAbortMessage)
+  rejectBlockedCredentialResponse(res.status, rawText, loginUrl, email, deps.mfaAbortMessage)
 
   let body: unknown = null
   try {

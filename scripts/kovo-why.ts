@@ -52,6 +52,10 @@ export class KovoWhyUnknownRunError extends Error {
     this.name = 'KovoWhyUnknownRunError'
   }
 }
+/** The DB is missing or SQLite cannot read it (exit 1); any other exception is a code bug and propagates. */
+class KovoWhyDbUnreadableError extends Error {
+  constructor(dbCode: string) { super(`kovo-why: cannot read database (${dbCode})`); this.name = 'KovoWhyDbUnreadableError' }
+}
 /** `--help`: this file's full header doc (the one source of the CLI's documentation). */
 function helpText(): string {
   const src = readFileSync(fileURLToPath(import.meta.url), 'utf8')
@@ -122,8 +126,9 @@ export function safeOpId(v: unknown): string {
 
 const hasTable = (db: DatabaseSync, name: string): boolean =>
   Boolean(db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?").get(name))
-const hasColumn = (db: DatabaseSync, table: string, column: string): boolean =>
-  hasTable(db, table) && (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some(c => c.name === column)
+/** Column names of `t` (empty for a missing table: `PRAGMA table_info` returns no rows). */
+const tableCols = (db: DatabaseSync, t: string): Set<string> =>
+  new Set((db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map(c => c.name))
 const countOf = (db: DatabaseSync, sql: string, ...args: Array<string | number>): number =>
   Number((db.prepare(sql).get(...args) as { c?: number } | undefined)?.c ?? 0)
 const runScope = (runId?: string) => ({
@@ -298,7 +303,8 @@ export async function legacyModeReport(dbPath: string, db: DatabaseSync, top: nu
   const byClass = new Map<string, number>()
   let findingsTotal = 0
   const findings = tableCols(db, 'findings')
-  if (findings.has('verification_class')) {
+  // A run-scoped report over a table without `run_id` cannot attribute rows to the run: count none (like events/leads).
+  if (findings.has('verification_class') && (!runId || findings.has('run_id'))) {
     const { filters, args } = runScope(runId)
     if (findings.has('superseded_by_finding_id') && findings.has('triage_status')) filters.push(COUNTED_FINDING_FILTER)
     const sql = `SELECT verification_class AS k, count(*) AS c FROM findings ${whereSql(filters)}GROUP BY verification_class`
@@ -308,12 +314,13 @@ export async function legacyModeReport(dbPath: string, db: DatabaseSync, top: nu
       findingsTotal += Number(r.c)
     }
   }
-  const exWhere = runId ? ' WHERE run_id = ?' : ''
-  const exArgs = runId ? [runId] : []
-  const exchanges = hasTable(db, 'broker_exchanges') ? {
-    total: countOf(db, `SELECT count(*) AS c FROM broker_exchanges${exWhere}`, ...exArgs),
-    withRequestBodyArtifact: hasColumn(db, 'broker_exchanges', 'req_body_artifact_id')
-      ? countOf(db, `SELECT count(*) AS c FROM broker_exchanges WHERE req_body_artifact_id IS NOT NULL${runId ? ' AND run_id = ?' : ''}`, ...exArgs)
+  const exCols = tableCols(db, 'broker_exchanges')
+  const ex = runScope(runId)
+  const exchanges = exCols.size > 0 && (!runId || exCols.has('run_id')) ? {
+    total: countOf(db, `SELECT count(*) AS c FROM broker_exchanges ${whereSql(ex.filters)}`, ...ex.args),
+    withRequestBodyArtifact: exCols.has('req_body_artifact_id')
+      ? countOf(db, `SELECT count(*) AS c FROM broker_exchanges ${whereSql(['req_body_artifact_id IS NOT NULL', ...ex.filters])}`,
+        ...ex.args)
       : null,
   } : { total: 0, withRequestBodyArtifact: null }
   return { ...events, findings: { total: findingsTotal, byVerificationClass: Object.fromEntries(byClass) }, exchanges }
@@ -339,8 +346,6 @@ export interface UnverifiedLeadsOracleGaps {
 }
 const EMPTY_GAPS: UnverifiedLeadsOracleGaps = { present: false, leads: 0, joinedSnapshots: 0, truncated: false, rows: [] }
 const firstCol = (cols: ReadonlySet<string>, names: readonly string[]): string | undefined => names.find(n => cols.has(n))
-const tableCols = (db: DatabaseSync, t: string): Set<string> =>
-  new Set((db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map(c => c.name))
 
 /** Use the explicit snapshot link where present, otherwise find the latest KIS row for the lead. */
 function snapshotJoinSql(lead: ReadonlySet<string>, kis: ReadonlySet<string>): string {
@@ -492,7 +497,7 @@ export type KovoWhyReport = KovoWhyReportBase & (
 
 /** Fail closed when `runId` has no `events` rows either (the KIS table already matched none). */
 function assertRunHasEvents(db: DatabaseSync, runId: string): void {
-  const runTables = ['kernel_input_snapshots', 'events'].filter(t => hasColumn(db, t, 'run_id'))
+  const runTables = ['kernel_input_snapshots', 'events'].filter(t => tableCols(db, t).has('run_id'))
   if (runTables.includes('events') && db.prepare('SELECT 1 FROM events WHERE run_id = ? LIMIT 1').get(runId)) return
   const union = runTables.map(t => `SELECT run_id FROM ${t} WHERE run_id IS NOT NULL`).join(' UNION ')
   const available = union ? countOf(db, `SELECT count(*) AS c FROM (${union})`) : 0
@@ -504,12 +509,12 @@ function assertRunHasEvents(db: DatabaseSync, runId: string): void {
   throw new KovoWhyUnknownRunError(runId, available, latestOf('events') ?? latestOf('kernel_input_snapshots') ?? null)
 }
 
-/** Safe SQLite / fs error code (`ERR_SQLITE_ERROR:26`, `sqlite_not_found`, ...), never a free-text message. */
-function dbErrorCode(err: unknown): string {
-  if (!(err instanceof Error)) return 'unknown'
+/** node:sqlite failures (`ERR_SQLITE_ERROR` + numeric `errcode`) -> a secret-free unreadable-DB error; anything else as-is. */
+function asDbUnreadable(err: unknown): unknown {
+  if (!(err instanceof Error)) return err
   const { code, errcode } = err as Error & { code?: unknown; errcode?: unknown }
-  if (typeof code === 'string') return `${safeCode(code)}${typeof errcode === 'number' ? `:${errcode}` : ''}`
-  return safeCode(err.message.split(':')[0])
+  if (code !== 'ERR_SQLITE_ERROR') return err
+  return new KovoWhyDbUnreadableError(`${code}${typeof errcode === 'number' ? `:${errcode}` : ''}`)
 }
 
 function kisCoverage(events: EventProjection, kis?: KisModeReport): number | null {
@@ -518,7 +523,7 @@ function kisCoverage(events: EventProjection, kis?: KisModeReport): number | nul
 }
 
 export async function kovoWhy(opts: KovoWhyOptions): Promise<KovoWhyReport> {
-  if (!existsSync(opts.db)) throw new Error('sqlite_not_found')
+  if (!existsSync(opts.db)) throw new KovoWhyDbUnreadableError('sqlite_not_found')
   const t0 = performance.now()
   const db = new DatabaseSync(opts.db, { readOnly: true })
   try {
@@ -616,7 +621,9 @@ export async function main(argv: readonly string[], io = { stdout: process.stdou
   let report: KovoWhyReport
   try { report = await kovoWhy(opts) } catch (err) {
     if (err instanceof KovoWhyUnknownRunError) { io.stderr.write(`${err.message}\n`); return 2 }
-    io.stderr.write(`kovo-why: cannot read database (${dbErrorCode(err)})\n`)
+    const unreadable = asDbUnreadable(err)
+    if (!(unreadable instanceof KovoWhyDbUnreadableError)) throw err // a code bug, not an unreadable DB
+    io.stderr.write(`${unreadable.message}\n`)
     return 1
   }
   io.stdout.write(`${opts.json ? JSON.stringify(report, null, 2) : renderText(report)}\n`)

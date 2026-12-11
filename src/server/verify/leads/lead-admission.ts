@@ -5,7 +5,7 @@
  * host-recorded witness holds. Every hard-drop path is fail-closed:
  *   - `refuted` / `integrity` / `glue` / `flash_suppliable` codes never admit;
  *   - a missing / non-probe / unsent / anonymous / non-2xx / SPA-catch-all / control-matched host probe never admits;
- *   - an `(origin, operationKey)` already confirmed in the run never admits.
+ *   - an operation confirmed in the run (same origin, template-covered either way) never admits.
  * Per class:
  *   - `premise_gap`: the UNCHANGED kernel must confirm the saved KIS with a host-bound role premise substituted, AND a
  *     P1 (same-tenant lower-role 403) / P2 (higher-rank principal state readback changed) / P3 (static guard
@@ -45,17 +45,27 @@ import {
 } from './premise-substitution.ts'
 import { classifyKernelRejectCode, isHardDropRejectClass } from './reject-lattice.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
 
 export type LeadCandidate = RejectedVerifyCandidate<KernelInputSnapshotV1>
+/** A canonical `(leadOrigin, leadOperationKey)` operation confirmed in the run (family-agnostic). */
+export interface ConfirmedLeadOperation {
+  readonly origin: string
+  readonly operationKey: string
+}
 export interface LeadAdmissionInput {
   readonly candidate: LeadCandidate
-  /** `confirmedOperationKeyOf(origin, operationKey)` of every operation confirmed in the run. */
-  readonly confirmedOperationKeys: ReadonlySet<string>
+  readonly confirmedOperations: readonly ConfirmedLeadOperation[]
 }
 
-/** Family-agnostic run key of a confirmed operation. */
-export const confirmedOperationKeyOf = (origin: string, operationKey: string): string =>
-  `${origin}|${operationKey}`
+/** A confirmed template (`/orgs/:id/x`) covers its concrete-path candidates and vice versa (opId-aware, BH16-04). */
+const coveredByConfirmed = (c: LeadCandidate, confirmed: readonly ConfirmedLeadOperation[]) =>
+  confirmed.some(
+    o =>
+      o.origin === c.origin &&
+      (leadOperationKeyCovers(o.operationKey, c.operationKey) ||
+        leadOperationKeyCovers(c.operationKey, o.operationKey)),
+  )
 
 const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
 const is2xx = (s: number): boolean => s >= 200 && s <= 299
@@ -393,9 +403,8 @@ export function evaluateLeadAdmission(input: LeadAdmissionInput): LeadAdmissionD
   const probe = probeOf(c)
   const cls = classifyLeadCandidate(c)
   if (isHardDropRejectClass(cls)) return drop(cls, 'hard_drop_reject_class')
-  if (input.confirmedOperationKeys.has(confirmedOperationKeyOf(c.origin, c.operationKey))) {
+  if (coveredByConfirmed(c, input.confirmedOperations))
     return drop(cls, 'operation_already_confirmed')
-  }
   if (
     !probe ||
     probe.kind !== 'probe' ||

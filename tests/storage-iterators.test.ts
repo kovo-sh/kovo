@@ -117,3 +117,57 @@ test('findExchangesWithRequestCarrier finds a request-side carrier at exchange #
   assert.deepEqual(store.findingsRepo.findExchangesWithRequestCarrier(runId, token, { approvedOrigins: new Set() }), [], 'empty approval set fails closed')
   assert.deepEqual(store.findingsRepo.findExchangesWithRequestCarrier(runId, '', {}), [], 'empty token matches nothing')
 })
+
+test('trackExchangeResources links a consumer endpoint ranked past the old 500-row listEndpoints page', t => {
+  const { store, runId } = makeStore(t, 'track')
+  store.transaction(() => {
+    for (let i = 0; i < 600; i += 1) {
+      store.upsertEndpoint({ runId, origin: ORIGIN, method: 'GET', pathTemplate: `/api/filler/${i}`, source: 'spa_crawl', riskScore: 90 })
+    }
+  })
+  const consumer = store.upsertEndpoint({
+    runId, origin: ORIGIN, method: 'GET', pathTemplate: '/api/items/:itemId', source: 'spa_crawl', riskScore: 0,
+  })
+  assert.ok(!store.listEndpoints(runId, { origin: ORIGIN }).some(ep => ep.id === consumer.id), 'consumer sits beyond the 500-row page')
+  const refs = store.findingsRepo.trackExchangeResources({
+    runId, scopeRevision: 1,
+    exchange: {
+      origin: ORIGIN, method: 'GET', pathAndQuery: '/api/items', status: 200, mediaType: 'application/json',
+      body: JSON.stringify({ itemId: 'itm_7001' }), respHeaders: {},
+    },
+  })
+  assert.ok(refs.length > 0)
+  const deps = store.findingsRepo.listApiDependencies(runId)
+  assert.ok(deps.some(dep => dep.consumerEndpointId === consumer.id), 'producer -> consumer edge recorded past the page cap')
+})
+
+test('searchExchanges SQL-pushes origin approval before LIMIT so newer unapproved rows never crowd out matches', t => {
+  const { store, runId, worker } = makeStore(t, 'search')
+  const base = (i: number, origin = ORIGIN) => ({
+    runId, assignmentId: worker.id, scopeRevision: 1, origin, finalOrigin: origin, redirectOrigins: [] as string[],
+    method: 'GET', pathAndQuery: `/api/zq/needle/${i}`, personaHandle: 'persona_a', status: 200, mediaType: 'application/json',
+    reqHeaders: {} as Record<string, string>, respHeaders: { 'content-type': 'application/json' }, body: '{"ok":true}', durationMs: 1,
+  })
+  const approvedId = store.recordExchange(base(0)).id
+  store.recordExchange({ ...base(1), redirectOrigins: [OTHER] })
+  for (let i = 2; i < 400; i += 1) store.recordExchange(base(i, OTHER))
+  store.flushNow()
+  const approvedOrigins = new Set([ORIGIN])
+  for (const query of ['', 'zq', 'needle']) {
+    const hits = store.findingsRepo.searchExchanges(runId, query, { approvedOrigins, limit: 5 })
+    assert.deepEqual(hits.map(ex => ex.id), [approvedId], `query=${JSON.stringify(query)}: approved match found; redirect hop excluded`)
+  }
+  assert.deepEqual(store.findingsRepo.searchExchanges(runId, 'needle', { origin: ORIGIN }).map(ex => ex.origin), [ORIGIN, ORIGIN])
+  assert.deepEqual(store.findingsRepo.searchExchanges(runId, '', { approvedOrigins: new Set() }), [], 'empty approval set fails closed')
+  const unscoped = store.findingsRepo.searchExchanges(runId, 'needle', { limit: 100 })
+  assert.equal(unscoped.length, 100)
+  assert.equal(unscoped[0]!.pathAndQuery, '/api/zq/needle/399', 'newest first')
+})
+
+test('prove-artifact sidecar round-trips per finding and reads null when absent', t => {
+  const { store, runId } = makeStore(t, 'prove-artifact')
+  const row = { version: 1, artifactJson: '{"v":1}', createdAt: 1 }
+  assert.equal(store.findingsRepo.proveArtifact(runId, 'finding-1'), null)
+  store.findingsRepo.recordProveArtifact(runId, 'finding-1', row)
+  assert.deepEqual(store.findingsRepo.proveArtifact(runId, 'finding-1'), row)
+})

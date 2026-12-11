@@ -1,38 +1,20 @@
 /**
- * Code-audit lead promotion reads structured fields only (kind / data.subkind / data.source / disposition enums /
- * mounted repos / taxonomy vulnClass) and fails closed when that structure is absent. Hermetic, no store or network.
+ * Structured category family / coverage key, and the retired deferred code-audit suspect chain: unconverted
+ * `code_audit_suspect` facts never hold the open-chain stop (nothing converts them into steps), and the dead
+ * `greybox-coverage.ts` module stays deleted. Hermetic, no network.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   confirmedCategoryFamily,
-  isPromotableCodeAuditFact,
+  openChainHoldForRun,
   structuredCoverageKey,
 } from '../src/server/orchestration/assignments/exec-dispatch.ts'
-import {
-  hasActiveSourceAuditContext,
-  isClosedOrRefutedAuditFact,
-} from '../src/server/orchestration/planner/greybox-coverage.ts'
-import type { Store } from '../src/server/store.ts'
+import type { Run, Store } from '../src/server/store.ts'
 
-const suspect = (
-  data: Record<string, unknown>,
-  extra: { kind?: string; summary?: string; tainted?: boolean } = {},
-) => ({
-  kind: extra.kind ?? 'policy_gap',
-  summary: extra.summary ?? 'Suspect',
-  tainted: extra.tainted ?? false,
-  data: {
-    subkind: 'code_audit_suspect',
-    file: 'svc/a.ts',
-    line: 10,
-    routeOrAction: '/api/v1/items/:id',
-    ...data,
-  },
-})
+const REPO_ROOT = resolve(import.meta.dirname, '..')
 
 describe('confirmedCategoryFamily maps via the canonical taxonomy', () => {
   test('registered ids and aliases share their dedupe family', () => {
@@ -64,116 +46,66 @@ describe('confirmedCategoryFamily maps via the canonical taxonomy', () => {
   })
 })
 
-describe('isClosedOrRefutedAuditFact reads structured closure only', () => {
-  test('closure booleans close', () => {
-    for (const data of [
-      { closed: true },
-      { ruledOut: true },
-      { vulnerable: false },
-      { confirmedSafe: true },
-    ])
-      assert.equal(isClosedOrRefutedAuditFact({ data }), true, JSON.stringify(data))
-  })
+describe('open-chain stop hold ignores unconverted code-audit suspects', () => {
+  const run = {
+    id: 'run_hold',
+    goalRevision: 1,
+    createdAt: Date.now(),
+    spentUsd: 0,
+    budgetUsd: 10,
+    spentRequests: 0,
+    budgetRequests: 100,
+  } as unknown as Run
+  const suspectFact = {
+    id: 'fact_s1',
+    kind: 'code_audit_suspect',
+    summary: 'Missing owner check on /api/items/:id',
+    tainted: false,
+    createdAt: 1,
+    data: {
+      subkind: 'code_audit_suspect',
+      file: 'svc/a.ts',
+      line: 3,
+      routeOrAction: 'GET /api/items/:id',
+    },
+  }
+  const storeWith = (steps: unknown[]) =>
+    ({
+      listFacts: (_runId: string, opts: { kind?: string }) =>
+        opts.kind === 'code_audit_suspect' ? [suspectFact] : [],
+      listChainSteps: () => steps,
+      capabilityLedger: () => ({ listCausalEdges: () => [], getCapability: () => null }),
+    }) as unknown as Store
 
-  test('closed dispositions and unrecognized recorded dispositions fail closed', () => {
-    for (const status of [
-      'ruled_out',
-      'Ruled-Out',
-      'benign',
-      'refuted',
-      'confirmed_safe',
-      'reviewed: guarded upstream',
-    ])
-      assert.equal(isClosedOrRefutedAuditFact({ data: { status } }), true, status)
-    assert.equal(isClosedOrRefutedAuditFact({ data: { verdict: 'hardened' } }), true)
-    assert.equal(isClosedOrRefutedAuditFact({ data: { resolution: 'not reproducible' } }), true)
-  })
-
-  test('open dispositions and absent dispositions stay open', () => {
-    for (const status of [
-      'open',
-      'Suspected',
-      'unverified',
-      'needs-verification',
-      'vulnerable',
-      '  ',
-    ])
-      assert.equal(isClosedOrRefutedAuditFact({ data: { status } }), false, status)
-    assert.equal(isClosedOrRefutedAuditFact({ data: {} }), false)
-    assert.equal(isClosedOrRefutedAuditFact({ data: null }), false)
+  test('an open suspect with no converted step releases the queue', () => {
+    assert.deepEqual(openChainHoldForRun(storeWith([]), run, { maxDurationMs: 600_000 }), {
+      hold: false,
+      reason: 'no_open_work',
+    })
   })
 })
 
-describe('isPromotableCodeAuditFact promotes only structured code_audit_suspect leads', () => {
-  test('explicit suspects by subkind or kind promote', () => {
-    assert.equal(isPromotableCodeAuditFact(suspect({})), true)
+describe('dead greybox-coverage module stays deleted', () => {
+  test('the module file is gone and nothing under src/ or worker/ imports it', () => {
     assert.equal(
-      isPromotableCodeAuditFact({ kind: 'code_audit_suspect', data: { routeOrAction: '/s/1' } }),
-      true,
-    )
-  })
-
-  test('general facts never promote, whatever their prose says', () => {
-    const general = {
-      kind: 'policy_gap',
-      summary: 'Missing ownership check: IDOR / cross-tenant read via downstream proxy webhook',
-      data: {
-        file: 'svc/a.ts',
-        line: 3,
-        endpoint: '/api/v1/a/b',
-        sinkKind: 'webhook',
-        hypothesis: 'auth bypass',
-      },
-    }
-    assert.equal(isPromotableCodeAuditFact(general), false)
-    assert.equal(isPromotableCodeAuditFact({ ...general, kind: 'note' }), false)
-  })
-
-  test('taint, unmounted source, engine source, non-defect subkind, and closure all fail closed', () => {
-    assert.equal(isPromotableCodeAuditFact(suspect({}, { tainted: true })), false)
-    assert.equal(isPromotableCodeAuditFact(suspect({}), { sourceMounted: false }), false)
-    assert.equal(isPromotableCodeAuditFact(suspect({ source: 'deterministic_engine' })), false)
-    assert.equal(
-      isPromotableCodeAuditFact(
-        suspect({ subkind: 'hop_checkpoint' }, { kind: 'code_audit_suspect' }),
-      ),
+      existsSync(join(REPO_ROOT, 'src/server/orchestration/planner/greybox-coverage.ts')),
       false,
     )
-    assert.equal(isPromotableCodeAuditFact(suspect({ status: 'ruled_out' })), false)
-    assert.equal(isPromotableCodeAuditFact(suspect({ outcome: 'looked fine after review' })), false)
-    assert.equal(isPromotableCodeAuditFact(suspect({ ruledOut: true })), false)
-  })
-})
-
-describe('hasActiveSourceAuditContext uses mounted repos, never worker titles', () => {
-  const withDataDir = (fn: (dir: string) => void) => {
-    const dir = mkdtempSync(join(tmpdir(), 'kovo-src-ctx-'))
-    try {
-      fn(dir)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
+    const offenders: string[] = []
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        if (name === 'node_modules') continue
+        const full = join(dir, name)
+        if (statSync(full).isDirectory()) walk(full)
+        else if (
+          /\.(?:ts|mts|tsx)$/.test(name) &&
+          readFileSync(full, 'utf8').includes('greybox-coverage')
+        )
+          offenders.push(full)
+      }
     }
-  }
-  const codeAuditWorker = { phase: 'threat_model', title: 'Source-First Code Audit' }
-  const storeFor = (directory: string) =>
-    ({ directory, workerList: () => [codeAuditWorker] }) as unknown as Store
-  const run = { id: 'run_ctx', projectId: 'proj_ctx' }
-
-  test('explicit caller flag wins', () => {
-    withDataDir(dir => {
-      assert.equal(hasActiveSourceAuditContext(storeFor(dir), run, true), true)
-      assert.equal(hasActiveSourceAuditContext(storeFor(dir), run, false), false)
-    })
-  })
-
-  test('a threat_model worker titled as a code audit grants nothing without mounted repos', () => {
-    withDataDir(dir => assert.equal(hasActiveSourceAuditContext(storeFor(dir), run), false))
-  })
-
-  test('a mounted repo grants source context', () => {
-    withDataDir(dir => {
-      mkdirSync(join(dir, 'repos', run.projectId, 'acme', 'shop'), { recursive: true })
-      assert.equal(hasActiveSourceAuditContext(storeFor(dir), run), true)
-    })
+    for (const root of ['src', 'worker'])
+      if (existsSync(join(REPO_ROOT, root))) walk(join(REPO_ROOT, root))
+    assert.deepEqual(offenders, [])
   })
 })

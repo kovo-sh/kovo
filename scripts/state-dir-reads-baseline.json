@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "generator": "node scripts/check-state-dir-reads.mts --update-baseline",
+  "description": "Direct host state-root joins outside scripts/lib/kovo-state-dir.mts. Down-only per-file ratchet: route readers through the resolver.",
+  "total": 31,
+  "files": {
+    "scripts/bug-hunt-gate.mjs": 1,
+    "scripts/ci-auto-heal.mjs": 1,
+    "scripts/dispatch-worker.mjs": 3,
+    "scripts/install-main-guard.sh": 1,
+    "scripts/kernel-redblue-loop.mjs": 2,
+    "scripts/kovo-dispatch.mjs": 1,
+    "scripts/lib/kernel-review-memo.mts": 1,
+    "scripts/lib/kovo-dispatch-dag.mjs": 1,
+    "scripts/lib/micro-exercise-graduation.ts": 1,
+    "scripts/lib/oss-corpus-manifest.mjs": 1,
+    "scripts/lib/pool-registry.mts": 1,
+    "scripts/lib/warm-farm-topology.mjs": 1,
+    "scripts/merge-batch.mjs": 1,
+    "scripts/merge-stream.sh": 1,
+    "scripts/opus-diff-review.mjs": 1,
+    "scripts/parallel-pulse.sh": 3,
+    "scripts/pool-join.sh": 1,
+    "scripts/pool-scheduler.mjs": 2,
+    "scripts/recall-feeder.mjs": 1,
+    "scripts/recall-merge-sweeper.mjs": 1,
+    "scripts/run-batch.mjs": 2,
+    "scripts/run-fast-tests.mjs": 1,
+    "src/server/core/config/kovo-paths.ts": 1,
+    "src/server/core/config/schema.ts": 1
+  }
+}

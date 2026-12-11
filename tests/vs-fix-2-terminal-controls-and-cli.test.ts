@@ -134,6 +134,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
       personas: [{ id: 'a', authenticated: true, tenant: null, role: null }],
       broker: { send: async () => ({ status: 200, headers: {}, body: '' }), factLogCount: () => 0 },
       kernel: {
+        postSourceLead: () => {}, // no durable run board in this harness
         prove: async i => ({
           confirmed: false,
           oracle: i.oracle,

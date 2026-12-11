@@ -7,7 +7,7 @@
  * depth / walk budget exhausted, unparseable form body) all fail closed and escalate to the
  * Safety Judge / human operator.
  */
-import { parseStrictJsonObject } from './policy.ts'
+import { parseStrictJson } from './policy-strict-json.ts'
 
 // Physical OOM/DoS ceilings for the walk, registered through the `run-safety-budgets.ts` facade
 // re-export. They live in this leaf so `approval-pattern.ts` keeps a pure runtime closure (arch-p1).
@@ -71,23 +71,13 @@ function walkJson(
 }
 
 function scanJsonBody(trimmed: string, visitor: LeaseBodyKeyVisitor): LeaseBodyScanResult {
-  let parsed: unknown
-  if (trimmed[0] === '{') {
-    parsed = parseStrictJsonObject(trimmed)
-    if (parsed === undefined) {
-      return {
-        kind: 'ambiguous',
-        reason: 'strict JSON object parse rejected (duplicate/escaped keys or malformed JSON)',
-      }
-    }
-  } else {
-    try {
-      parsed = JSON.parse(trimmed) as unknown
-    } catch (err) {
-      return {
-        kind: 'ambiguous',
-        reason: `JSON array parse failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+  // Object AND array roots go through the strict validator: `JSON.parse` keeps the last duplicate key,
+  // so `[{"k":"destructive","k":"benign"}]` would otherwise hide the destructive value from the visitor.
+  const parsed = parseStrictJson(trimmed)
+  if (parsed === undefined) {
+    return {
+      kind: 'ambiguous',
+      reason: 'strict JSON parse rejected (duplicate/escaped keys or malformed JSON)',
     }
   }
   return walkJson(parsed, 0, { steps: 0 }, visitor)

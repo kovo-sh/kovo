@@ -7,10 +7,10 @@ import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
+  buildProveDialectsCatalog,
   DEFAULT_PROVE_DIALECTS_CATALOG,
-  parseProveDialectsCatalog,
-  PROVE_DIALECTS_SCHEMA,
 } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
+import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import {
   CANONICAL_PROVE_ORACLES,
   describeOracles,
@@ -51,19 +51,20 @@ describe('auth_bypass prove route', async () => {
   })
 
   it('fails closed on a mint-free dialect that drops the anonymous denied control', () => {
-    const dialect = { id: 'x', oracle: 'auth_bypass', mode: 'm', mintKinds: [] }
+    const spec = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === 'auth_bypass')
+    assert.ok(spec)
+    const [mode] = spec.modes
+    assert.ok(mode)
+    const withAnon = (requiresAnonControl: boolean) => [
+      {
+        ...spec,
+        modes: [{ ...mode, requiredMints: [], requiresAnonControl, requiresHostWitness: false }],
+      },
+    ]
     assert.throws(
-      () =>
-        parseProveDialectsCatalog({
-          schema: PROVE_DIALECTS_SCHEMA,
-          dialects: [{ ...dialect, requiresAnonControl: false }],
-        }),
+      () => buildProveDialectsCatalog(withAnon(false)),
       /must require an anonymous denied control/,
     )
-    const ok = parseProveDialectsCatalog({
-      schema: PROVE_DIALECTS_SCHEMA,
-      dialects: [{ ...dialect, requiresAnonControl: true }],
-    })
-    assert.equal(ok.dialects.length, 1)
+    assert.equal(buildProveDialectsCatalog(withAnon(true)).dialects.length, 1)
   })
 })

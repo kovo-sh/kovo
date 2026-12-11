@@ -7,9 +7,8 @@
  *     terminals (`PATCH/POST/PUT -> GET` with verified pre-mutation denied control under same
  *     actor) + earliest clean pre-mutation denied control auto-selection when a post-mutation 2xx
  *     control was cited.
- *  2. Relaxed `winnerMut` for deeper `GET`-terminal causal-prefix supersession (both arrival
- *     orders) + exact-same-terminal multi-hop composite deduplication (`authz`/`privesc`/
- *     `economic`) with strict isolation across unrelated endpoints, origins, and injection/XSS/SSRF.
+ *  2. Same-terminal composite class compatibility (`authz`/`privesc`/`economic`) with strict
+ *     isolation from injection/XSS/SSRF classes.
  *  3. 1-hop signed-URL/header `GET`/`HEAD` capability provenance guard rejecting smuggled
  *     signature queries/headers without in-DAG provenance while preserving 2+ hop signed-URL chains
  *     and plain non-signed `GET` proofs.
@@ -18,19 +17,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { canonicalNonAuthQuery } from '../src/server/v8-oracle-hydrate.ts'
 import {
-  isSameTerminalCompositeClassCompatible,
-  matchCausalPrefixPartialChainSupersession,
-  matchSameTerminalCompositeDedup,
-  resolveCompositeSupersessionMatch,
-  type UpstreamSupersessionEndpointLike,
-} from '../src/server/core/dedup/composite-chain-dedup.ts'
-import {
   signHostRecord,
   verifyCompositeReceipt,
   type CompositeProofReceipt,
   type HostSignedTranscript,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
+import { isSameTerminalCompositeClassCompatible } from '../src/server/core/dedup/composite-chain-dedup.ts'
 import { resolveEntityLessReadStateTransition } from '../src/server/own-org-terminal-guard.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
@@ -332,158 +325,10 @@ test('1B: auto-selects earliest clean pre-mutation denied control when post-muta
 })
 
 // ============================================================================
-// 2. GET-Terminal Causal-Prefix Supersession + Same-Terminal Multi-Hop Dedup
+// 2. Same-Terminal Composite Class Compatibility
 // ============================================================================
 
-test('2A: deeper GET-terminal chain supersedes its shorter PATCH prefix in both arrival orders', () => {
-  const matchExact = (a: UpstreamSupersessionEndpointLike, b: UpstreamSupersessionEndpointLike) =>
-    a.origin === b.origin && a.method === b.method && a.normalizedEndpoint === b.normalizedEndpoint
-
-  const fullChain = {
-    chainId: 'full-vault-chain',
-    hops: [
-      { hopId: 'seed', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/comments' } },
-      { hopId: 'inbox', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/inbox/cmt_1' } },
-      { hopId: 'patch', target: { origin: ORIGIN, method: 'PATCH', pathAndQuery: '/v1/scim/users/usr_1' } },
-      { hopId: 'vault', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/audit/vault' } },
-    ],
-    terminalImpact: { terminalHopId: 'vault' },
-  }
-  const prefixChain = {
-    chainId: 'prefix-patch-chain',
-    hops: [
-      { hopId: 'seed', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/comments' } },
-      { hopId: 'inbox', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/inbox/cmt_1' } },
-      { hopId: 'patch', target: { origin: ORIGIN, method: 'PATCH', pathAndQuery: '/v1/scim/users/usr_1' } },
-    ],
-    terminalImpact: { terminalHopId: 'patch' },
-  }
-  const fullUp: UpstreamSupersessionEndpointLike[] = [
-    { origin: ORIGIN, method: 'POST', normalizedEndpoint: '/v1/comments' },
-    { origin: ORIGIN, method: 'GET', normalizedEndpoint: '/v1/inbox/:id' },
-    { origin: ORIGIN, method: 'PATCH', normalizedEndpoint: '/v1/scim/users/:id' },
-  ]
-  const prefixUp: UpstreamSupersessionEndpointLike[] = [
-    { origin: ORIGIN, method: 'POST', normalizedEndpoint: '/v1/comments' },
-    { origin: ORIGIN, method: 'GET', normalizedEndpoint: '/v1/inbox/:id' },
-  ]
-
-  // Direct causal-prefix match with GET winner
-  const direct = matchCausalPrefixPartialChainSupersession({
-    winnerReceipt: fullChain, winnerOrigin: ORIGIN, winnerUpstreamNonGeneric: fullUp,
-    partialReceipt: prefixChain, partialOrigin: ORIGIN, endpointsMatchExact: matchExact,
-  })
-  assert.ok(direct.length >= 1, 'Deeper GET-terminal chain must match its PATCH causal prefix')
-
-  // Forward arrival: prefix persisted first, full GET chain arrives second -> incoming_supersedes_earlier
-  const fwd = resolveCompositeSupersessionMatch({
-    incomingReceipt: fullChain, incomingOrigin: ORIGIN, incomingTerminalEndpoint: 'GET /v1/audit/vault',
-    incomingUpstreamNonGeneric: fullUp, earlierCompReceipt: prefixChain, earlierOrigin: ORIGIN,
-    earlierEndpoints: [...prefixUp, { origin: ORIGIN, method: 'PATCH', normalizedEndpoint: '/v1/scim/users/:id' }],
-    endpointsMatchExact: matchExact,
-  })
-  assert.equal(fwd.direction, 'incoming_supersedes_earlier')
-
-  // Reverse arrival: full GET chain persisted first, prefix arrives second -> earlier_supersedes_incoming
-  const rev = resolveCompositeSupersessionMatch({
-    incomingReceipt: prefixChain, incomingOrigin: ORIGIN, incomingTerminalEndpoint: 'PATCH /v1/scim/users/:id',
-    incomingUpstreamNonGeneric: prefixUp, earlierCompReceipt: fullChain, earlierOrigin: ORIGIN,
-    earlierEndpoints: [...fullUp, { origin: ORIGIN, method: 'GET', normalizedEndpoint: '/v1/audit/vault' }],
-    endpointsMatchExact: matchExact,
-  })
-  assert.equal(rev.direction, 'earlier_supersedes_incoming')
-})
-
-test('2B: exact-same-terminal multi-hop dedup supersedes shallower/weaker findings without merging distinct terminals or injection/XSS/SSRF', () => {
-  const matchExact = (a: UpstreamSupersessionEndpointLike, b: UpstreamSupersessionEndpointLike) =>
-    a.origin === b.origin && a.method === b.method && a.normalizedEndpoint === b.normalizedEndpoint
-
-  const deepSync = {
-    chainId: 'sync-4hop',
-    hops: [
-      { hopId: 'h1', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/search/projects' } },
-      { hopId: 'h2', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/projects/p1/webhooks' } },
-      { hopId: 'h3', target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/v1/projects/p1/webhooks/w1/deliveries' } },
-      { hopId: 'h4', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/integrations/registry/sync' } },
-    ],
-    causalEdges: [{}, {}, {}],
-    terminalImpact: { terminalHopId: 'h4' },
-  }
-  const shallowSync = {
-    chainId: 'sync-2hop',
-    hops: [
-      { hopId: 'h1', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/repos/p1/webhooks' } },
-      { hopId: 'h2', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/integrations/registry/sync' } },
-    ],
-    causalEdges: [{}],
-    terminalImpact: { terminalHopId: 'h2' },
-  }
-  const resDeeper = matchSameTerminalCompositeDedup({
-    incomingReceipt: deepSync, incomingOrigin: ORIGIN, earlierCompReceipt: shallowSync, earlierOrigin: ORIGIN, endpointsMatchExact: matchExact,
-  })
-  assert.equal(resDeeper.direction, 'incoming_supersedes_earlier')
-  const resShallower = matchSameTerminalCompositeDedup({
-    incomingReceipt: shallowSync, incomingOrigin: ORIGIN, earlierCompReceipt: deepSync, earlierOrigin: ORIGIN, endpointsMatchExact: matchExact,
-  })
-  assert.equal(resShallower.direction, 'earlier_supersedes_incoming')
-
-  // Equal depth (3 vs 3): formal v8 oracle (economic_conservation) beats non-oracle (broken_access_control) on same settle-race terminal
-  const settleAlt = {
-    chainId: 'settle-alt',
-    hops: [
-      { hopId: 'h1', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/invites/resolve' } },
-      { hopId: 'h2', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders' } },
-      { hopId: 'h3', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders/ord_1/settle-race' } },
-    ],
-    causalEdges: [{}, {}],
-    terminalImpact: { terminalHopId: 'h3' },
-  }
-  const settleEcon = {
-    chainId: 'settle-econ',
-    hops: [
-      { hopId: 'h1', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders' } },
-      { hopId: 'h2', target: { origin: ORIGIN, method: 'PATCH', pathAndQuery: '/v1/orders/ord_2/rebind' } },
-      { hopId: 'h3', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/orders/ord_2/settle-race' } },
-    ],
-    causalEdges: [{}, {}],
-    terminalImpact: { terminalHopId: 'h3' },
-  }
-  const econWins = resolveCompositeSupersessionMatch({
-    incomingReceipt: settleEcon, incomingOrigin: ORIGIN, incomingOracleFamily: 'economic_conservation',
-    incomingUpstreamNonGeneric: [{ origin: ORIGIN, method: 'POST', normalizedEndpoint: '/v1/orders' }],
-    earlierCompReceipt: settleAlt, earlierOrigin: ORIGIN, earlierOracleFamily: null, earlierEndpoints: [],
-    endpointsMatchExact: matchExact,
-  })
-  assert.equal(econWins.direction, 'incoming_supersedes_earlier')
-  assert.equal(econWins.sameTerminal, true)
-
-  // Complete tie -> earlier wins (later-created duplicate is superseded)
-  const tieRes = matchSameTerminalCompositeDedup({
-    incomingReceipt: settleEcon, incomingOrigin: ORIGIN, incomingOracleFamily: 'economic_conservation',
-    earlierCompReceipt: settleEcon, earlierOrigin: ORIGIN, earlierOracleFamily: 'economic_conservation',
-    endpointsMatchExact: matchExact,
-  })
-  assert.equal(tieRes.direction, 'earlier_supersedes_incoming')
-
-  // Distinct terminals (settle-race vs payouts/approve) -> NEVER merged
-  const payoutApprove = {
-    chainId: 'payout-approve',
-    hops: [
-      { hopId: 'h1', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/invites/resolve' } },
-      { hopId: 'h2', target: { origin: ORIGIN, method: 'POST', pathAndQuery: '/v1/payouts/pay_1/approve' } },
-    ],
-    terminalImpact: { terminalHopId: 'h2' },
-  }
-  assert.equal(matchSameTerminalCompositeDedup({
-    incomingReceipt: settleAlt, incomingOrigin: ORIGIN, earlierCompReceipt: payoutApprove, earlierOrigin: ORIGIN, endpointsMatchExact: matchExact,
-  }).direction, 'none')
-
-  // Distinct origins -> NEVER merged
-  assert.equal(matchSameTerminalCompositeDedup({
-    incomingReceipt: deepSync, incomingOrigin: ORIGIN, earlierCompReceipt: shallowSync, earlierOrigin: 'https://other.example.test', endpointsMatchExact: matchExact,
-  }).direction, 'none')
-
-  // Class compatibility: authz/privesc/economic compatible; SQLi/XSS/SSRF strictly excluded
+test('2B: same-terminal class compatibility admits authz/economic families and never injection/XSS/SSRF', () => {
   assert.equal(isSameTerminalCompositeClassCompatible({ cwe: 'CWE-863', vulnClass: 'broken_access_control' }, { vulnClass: 'economic_conservation', terminalOracleFamily: 'economic_conservation' }), true)
   assert.equal(isSameTerminalCompositeClassCompatible({ cwe: 'CWE-639', vulnClass: 'broken_access_control' }, { vulnClass: 'dual_tenant_abac', terminalOracleFamily: 'dual_tenant_abac' }), true)
   assert.equal(isSameTerminalCompositeClassCompatible({ cwe: 'CWE-89', vulnClass: 'sqli' }, { vulnClass: 'broken_access_control' }), false)

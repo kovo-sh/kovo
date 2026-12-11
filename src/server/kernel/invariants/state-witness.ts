@@ -28,9 +28,10 @@ import {
   isPreCreationNonexistenceControl,
   normalizeGuardPath,
   originsAgree,
-  readbackStateFingerprint,
 } from '../../v8-oracle-families.ts'
-import { codepointCmp } from './crypto-forgery.ts'
+import { hasBracketingBaselineDelta, preProbeBaselineFingerprints } from './crypto-forgery.ts'
+/** Single pre-probe baseline-delta implementation (shared with v8-oracle-hydrate via crypto-forgery). */
+export { hasBracketingBaselineDelta }
 import {
   canonicalNonAuthQuery,
   cleanExactPath,
@@ -45,10 +46,6 @@ const SEG_EXT_RE = /\.(?:json|xml|txt|html|yaml|yml|csv)$/
 const isFiniteTs = (ts: unknown): ts is number =>
   typeof ts === 'number' && Number.isFinite(ts) && ts >= 0
 const isOk = is2xx
-const normStr = (v: string | null | undefined): string => (typeof v === 'string' ? v.trim() : '')
-const normKey = (v: string | null | undefined): string => normStr(v).toLowerCase()
-const guardActorOf = (e: HydratableEntry): string | null =>
-  e.actorPersona !== undefined ? e.actorPersona : (e.step.actor.handle ?? null)
 
 // --- state_transition_binding witness -----------------------------------------------------------------------------
 
@@ -263,6 +260,11 @@ export function verifyStateTransitionWitness(
       return witnessFail(
         `Ablation "${abId}" actor "${abRaw ?? 'anon'}" mismatches toHop actor "${toRawActor}" [actor_mismatch].`,
       )
+    // An anonymous toHop's ablation must also be anonymous: a credentialed denial never proves the anon read depends on fromHop.
+    if (!toUsesNewCap && !toAuth && abRaw && !ANON_ACTOR_RE.test(abRaw))
+      return witnessFail(
+        `Ablation "${abId}" actor "${abRaw}" mismatches anonymous toHop actor "${toRawActor ?? 'anon'}" [actor_mismatch].`,
+      )
     if (denied) validAblation = ab
     else diags.push(`${abId}: status=${st ?? 'null'} not a denial (401/403/404/409/412/422)`)
   }
@@ -353,60 +355,6 @@ export function verifyReadOnlyStateTransitionGuard(
 
 // --- Pre-mutation baseline vs. post-mutation readback -------------------------------------------------------------
 
-function normalizedReadbackRoute(e: HydratableEntry): string {
-  const raw = normStr(e.step.pathAndQuery ?? e.step.route)
-  if (!raw) return ''
-  const [path = '', q = ''] = raw.split('?', 2),
-    cleanP = normalizeGuardPath(path),
-    qs = q.split('#', 1)[0] ?? ''
-  const pairs = [...new URLSearchParams(qs).entries()]
-    .map(([k, v]) => [k.trim().toLowerCase(), v.trim().toLowerCase()] as const)
-    .sort((a, b) => codepointCmp(a[0], b[0]) || codepointCmp(a[1], b[1]))
-  return pairs.length > 0 ? `${cleanP}?${pairs.map(([k, v]) => `${k}=${v}`).join('&')}` : cleanP
-}
-/** Readback `rb`'s state fingerprint plus those of every earlier (pre-probe) same-route/method/actor 2xx baseline read; null when `rb` has no fingerprintable state. */
-function preProbeBaselineFingerprints(
-  rb: HydratableEntry,
-  termEx: HydratableEntry | undefined,
-  entriesById: ReadonlyMap<string, HydratableEntry>,
-): { rbFp: string; baselines: Array<string | null> } | null {
-  const rbFp = readbackStateFingerprint(rb.step.json, rb.step.body),
-    rbRoute = normalizedReadbackRoute(rb)
-  if (!rbFp || !rbRoute) return null
-  const rbMeth = rb.step.method.toUpperCase(),
-    rbActor = normKey(guardActorOf(rb)),
-    baselines: Array<string | null> = []
-  const cutoff =
-    typeof termEx?.timestampMs === 'number' && Number.isFinite(termEx.timestampMs)
-      ? termEx.timestampMs
-      : typeof rb.timestampMs === 'number' && Number.isFinite(rb.timestampMs)
-        ? rb.timestampMs
-        : null
-  for (const pre of entriesById.values()) {
-    if (
-      pre.exchangeId === rb.exchangeId ||
-      pre.exchangeId === termEx?.exchangeId ||
-      !isOk(pre.step.status) ||
-      !stepReadsState(pre.step) ||
-      pre.step.method.toUpperCase() !== rbMeth
-    )
-      continue
-    if (
-      cutoff !== null &&
-      (typeof pre.timestampMs !== 'number' ||
-        !Number.isFinite(pre.timestampMs) ||
-        pre.timestampMs >= cutoff)
-    )
-      continue
-    if (
-      originsAgree(pre, rb) &&
-      normalizedReadbackRoute(pre) === rbRoute &&
-      normKey(guardActorOf(pre)) === rbActor
-    )
-      baselines.push(readbackStateFingerprint(pre.step.json, pre.step.body))
-  }
-  return { rbFp, baselines }
-}
 /** True when an earlier same-route/method/actor 2xx readback has IDENTICAL normalized state (zero persisted delta). */
 export function isZeroDeltaPostMutationReadback(
   rb: HydratableEntry,
@@ -415,15 +363,6 @@ export function isZeroDeltaPostMutationReadback(
 ): boolean {
   const b = preProbeBaselineFingerprints(rb, termEx, entriesById)
   return Boolean(b && b.baselines.includes(b.rbFp))
-}
-/** C1: `rb` brackets the probe with a host-observed persisted delta — a pre-probe same-route/method/actor baseline read exists and EVERY such baseline differs from `rb`. */
-export function hasBracketingBaselineDelta(
-  rb: HydratableEntry,
-  termEx: HydratableEntry | undefined,
-  entriesById: ReadonlyMap<string, HydratableEntry>,
-): boolean {
-  const b = preProbeBaselineFingerprints(rb, termEx, entriesById)
-  return Boolean(b && b.baselines.some(fp => fp !== null) && !b.baselines.includes(b.rbFp))
 }
 const resourcePathOf = (e: HydratableEntry): string =>
   normalizeGuardPath(e.step.pathAndQuery ?? e.step.route)

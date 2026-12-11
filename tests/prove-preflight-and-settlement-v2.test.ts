@@ -1,8 +1,8 @@
 /**
  * Rung-1 (<5s, $0) agent-devex v2 preflight + settlement contracts through the real `createSeamScanRuntime` ->
  * `CodingProveHost` -> untouched confirmation kernel, against one 127.0.0.1 app with a vulnerable and a clean twin:
- *   - semantic preflight: `kovo.args` writes and unawaited `kovo.*` request calls reject with 0 sends; role tags are
- *     never rejected, and dynamic scripts (computed roles, kept promises, extra labels) always pass;
+ *   - semantic preflight: `kovo.args` writes reject with 0 sends; role tags are never rejected, and dynamic scripts
+ *     (computed roles, kept promises, extra labels) and bare unawaited `kovo.*` requests (drained) always pass;
  *   - `runProofScript(input, { dryRun: true })`: preflight + registry contract checklist, 0 sends;
  *   - `xss_*` oracles route to the attested `browser_exec` settlement (never a weaker single-hop one);
  *   - protocol-state settlement reads `--args` merged with `kovo.bind({ params })` through `parseProveJsonPath`
@@ -170,7 +170,11 @@ function assertRejected(out: ProofScriptOutcome, label: string, code?: RegExp): 
     assert.match(out.reasonCode ?? '', code, `${label}: ${out.reasonCode} ${out.hint ?? ''}`)
 }
 
-const ROUTES = { routesOracle: () => true, listOracles: () => [] as const, tenantCount: 2 }
+const ROUTES = {
+  routesOracle: () => true,
+  oracleCapabilityStatus: () => ({ available: true as const }),
+  tenantCount: 2,
+}
 const lint = (script: string, oracle = 'csrf_bypass', mode?: string) =>
   lintProofScriptBeforeRun({ oracle, script, ...(mode ? { mode } : {}) }, ROUTES)
 
@@ -193,7 +197,7 @@ function countingHost() {
 const median = (xs: number[]): number => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!
 
 describe('semantic preflight (static, 0 sends)', () => {
-  it('rejects kovo.args writes and unawaited kovo.* request calls', () => {
+  it('rejects kovo.args writes; never rejects unawaited kovo.* requests (scope.drain records them)', () => {
     for (const script of [
       `kovo.args.statePath = '/coupon/balance'`,
       `kovo.args['effect'] = 'payout'`,
@@ -210,9 +214,7 @@ describe('semantic preflight (static, 0 sends)', () => {
       `kovo.browser.visit('alice', '/x')`,
       `kovo.ws('alice', '/socket')`,
     ]) {
-      const out = lint(script)
-      assert.equal(out?.diagnostic.code, 'preflight_unawaited_call', script)
-      assert.equal(out?.diagnostic.errorLine, 1, script)
+      assert.equal(lint(script), null, script)
     }
   })
 
@@ -238,13 +240,27 @@ describe('semantic preflight (static, 0 sends)', () => {
     assert.equal(lint(`await kovo.get('a', '/p', { role: 'afterread' })`, 'xss_dom'), null)
   })
 
-  it('the host rejects before any round and stays under the preflight budget', async () => {
+  it('an unawaited kovo.* request runs and its exchange is recorded (drained before settlement)', async () => {
     const { host, sent } = countingHost()
     const out = await host.runProofScript({
       oracle: 'csrf_bypass',
       script: `kovo.post('alice', '/profile', { json: {}, role: 'probe' })`,
     })
-    assert.equal(out.reasonCode, 'preflight_unawaited_call')
+    assert.notEqual(out.preflightRefused, true, JSON.stringify(out))
+    assert.ok(
+      sent.some(u => u.endsWith('/profile')),
+      `sent ${JSON.stringify(sent)}`,
+    )
+    assert.match((out.trace ?? []).join('\n'), /#1 alice \[probe\] POST \/profile -> 200/)
+  })
+
+  it('the host rejects before any round and stays under the preflight budget', async () => {
+    const { host, sent } = countingHost()
+    const out = await host.runProofScript({
+      oracle: 'csrf_bypass',
+      script: `kovo.args.statePath = '/x'\nawait kovo.post('alice', '/profile', { json: {}, role: 'probe' })`,
+    })
+    assert.equal(out.reasonCode, 'preflight_readonly_args_write')
     assert.equal(out.errorClass, 'script_error')
     assert.deepEqual(sent, [])
     const script = Array.from(

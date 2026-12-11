@@ -11,16 +11,11 @@ import {
 } from '../src/server/approval-pattern.ts'
 import { StateChangeApprovalLedger } from '../src/server/boundary/transport/approval-judge.ts'
 import { scanLeaseBody } from '../src/server/core/scope/lease-body-walk.ts'
-import { toTier3GroupGrant } from '../src/server/orchestration/run-actor-approvals.ts'
 import {
   LEASE_BODY_SCAN_MAX_DEPTH,
   LEASE_BODY_SCAN_MAX_STEPS,
 } from '../src/server/run-safety-budgets.ts'
-import {
-  consumeBurstInstance,
-  planTier3ApprovalTargets,
-  registerStateChangeGrant,
-} from '../src/server/tier3-approval.ts'
+import { consumeBurstInstance, registerStateChangeGrant } from '../src/server/tier3-approval.ts'
 import type { BurstApprovalInstances } from '../src/server/tier3-approval.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -165,23 +160,6 @@ describe('R2 L11 P0-1: Tier-3 grants are scoped to one assignment + header set',
     assert.equal(consumeBurstInstance(burst, raceInput(tenantA, 'worker-a')), true)
     assert.equal(consumeBurstInstance(burst, raceInput(tenantA, 'worker-a')), true)
     assert.equal(consumeBurstInstance(burst, raceInput(tenantA, 'worker-a')), false)
-  })
-
-  test('broker-group grants forward headersDigest + assignmentId', () => {
-    const plan = planTier3ApprovalTargets(RUN, [
-      {
-        origin: ORIGIN,
-        method: 'POST',
-        pathAndQuery: '/api/items',
-        headers: tenantA,
-        body: '{"a":1}',
-      },
-    ])
-    const target = plan.targets[0]!
-    const g = toTier3GroupGrant(target, false, 'worker-a', 'apr-1')
-    assert.equal(g.assignmentId, 'worker-a')
-    assert.equal(g.headersDigest, computeApprovalHeadersDigest(tenantA))
-    assert.equal(g.approvalId, 'apr-1')
   })
 
   test('HTTP/2 pseudo-headers are volatile and excluded from the digest', () => {

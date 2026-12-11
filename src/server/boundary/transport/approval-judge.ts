@@ -67,11 +67,7 @@ export type {
   SafetyJudgeLlmCall,
   Tier3ApprovalEvaluation,
 } from './approval-judge-types.ts'
-export {
-  detectMultipartRequest,
-  hasDeclaredMultipartContentType,
-  MAX_KEYWORD_SCAN_CHARS,
-} from './approval-judge-request-shape.ts'
+export { detectMultipartRequest, MAX_KEYWORD_SCAN_CHARS } from './approval-judge-request-shape.ts'
 export type { MultipartRequestKind } from './approval-judge-request-shape.ts'
 export {
   buildStateChangeFingerprint,

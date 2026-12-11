@@ -20,11 +20,16 @@
  *     transport-retryable kind) retires ALONE (`llm.failure.isolated`) and wakes the Root; siblings keep going. Any
  *     other child throw fails the run closed.
  *   - The run's peak live-agent count (the Root + running children) is recorded as `PEAK_CONCURRENCY_COUNTER`.
+ *   - `drain()` awaits live children while the run runs; once the run signal is aborted (deadline timer, stop, failure)
+ *     the unwind is bounded by the registered physical flush grace (`SWARM_DRAIN_FLUSH_GRACE_MS`): a child still
+ *     running then (e.g. a provider call that ignores the abort) is abandoned and counted `worker.drain_grace_expired`,
+ *     so the engine's `finally` always commits its stop reason and host summary.
  *
  * One `SwarmBoard` is the run's only board: the pool's `listen()` binding turns each non-Root note / confirmation into
  * a `wait()` wake (the passive run-facts ledger drains the same log).
  */
 import { join } from 'node:path'
+import { SWARM_DRAIN_FLUSH_GRACE_MS } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { isProfileFailoverStatus } from '../../core/ports/kovo-scan-runtime.ts'
 import { failureKindPolicy } from '../../runtime/llm/failure-policy.ts'
@@ -56,6 +61,30 @@ export function isolatableOutageStatus(error: unknown): number | null {
   const status = typed ? error.status : undefined
   if (status !== undefined) return isProfileFailoverStatus(status) ? status : null
   return typed && failureKindPolicy(error.kind).retryable ? 0 : null
+}
+
+/** Resolve when `work` settles or `signal` aborts, whichever is first (the abort listener is always removed). */
+function settledOrAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    const done = (): void => {
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    signal.addEventListener('abort', done, { once: true })
+    work.then(done, done)
+  })
+}
+
+/** `true` when `work` settles within `graceMs`, else `false` at the grace (the timer is always cleared). */
+function settledWithin(work: Promise<void>, graceMs: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => resolve(false), graceMs)
+    const done = (): void => {
+      clearTimeout(timer)
+      resolve(true)
+    }
+    work.then(done, done)
+  })
 }
 
 /** What woke `wait()` (a set per return: one entry per kind since the previous return). */
@@ -137,7 +166,8 @@ export interface SwarmWorkerPoolOptions {
   /** Shared run turn admission (abort + USD budget + deadline + operator turn budget). */
   readonly admitTurn: () => boolean
   readonly budgetUsd: number
-  readonly deadlineMs: number | null
+  /** The run's live deadline (`null`: none): re-read per heartbeat / launch, it moves with credited provider stalls. */
+  readonly deadlineMs: () => number | null
   readonly contextWindow: number
   readonly toolOutputMaxBytes: number
   /** Host scratch root: workspace-less workers keep their private dirs under it. */
@@ -171,6 +201,8 @@ export class SwarmWorkerPool {
   private readonly waiters = new Set<() => void>()
   /** Peak live agents so far (the Root is agent #1 from boot). */
   private peakAgents = 0
+  /** Set by `dispose()`: an abandoned child settling later never writes to the run's disposed board. */
+  private disposed = false
 
   constructor(o: SwarmWorkerPoolOptions) {
     this.o = o
@@ -232,8 +264,8 @@ export class SwarmWorkerPool {
   async wait(signal: AbortSignal, waitSec?: number): Promise<SwarmWaitResult> {
     if (waitSec !== undefined && (!Number.isFinite(waitSec) || waitSec <= 0))
       throw new RangeError('wait_for_workers: waitSec must be a positive finite number')
-    const remainingMs =
-      this.o.deadlineMs === null ? Infinity : Math.max(0, this.o.deadlineMs - this.o.now())
+    const deadlineMs = this.o.deadlineMs()
+    const remainingMs = deadlineMs === null ? Infinity : Math.max(0, deadlineMs - this.o.now())
     const heartbeatMs = Math.min(30_000, remainingMs / 6, (waitSec ?? Infinity) * 1000)
     let heartbeat = false
     while (!this.wakePending() && !signal.aborted) {
@@ -265,18 +297,35 @@ export class SwarmWorkerPool {
     return [...this.running].map(w => this.facts(w))
   }
 
-  /** Await every running sub-worker. */
+  /**
+   * Await every running sub-worker while the run is live; once the run signal is aborted, the rest of the unwind is
+   * bounded by the registered flush grace (a child still running then is abandoned: counted, dropped from the running
+   * set, never awaited again).
+   */
   async drain(): Promise<void> {
-    while (this.running.size > 0) await Promise.all([...this.running].map(w => w.done))
+    const { signal, counter } = this.o
+    while (this.running.size > 0 && !signal.aborted)
+      await settledOrAborted(this.settleRunning(), signal)
+    if (this.running.size === 0) return
+    if (await settledWithin(this.settleRunning(), SWARM_DRAIN_FLUSH_GRACE_MS)) return
+    // Abandoned once: a later drain (the engine's `finally`) never waits a second grace on the same wedged child.
+    counter('worker.drain_grace_expired', this.running.size)
+    this.running.clear()
   }
 
   /** Drop all run-scoped state (after `drain()`). */
   dispose(): void {
+    this.disposed = true
     this.workers.clear()
     this.running.clear()
     this.unreported = []
     this.wakeReasons.clear()
     for (const release of [...this.waiters]) release()
+  }
+
+  /** Every currently running child settled (launches made meanwhile are awaited by the caller's next loop). */
+  private async settleRunning(): Promise<void> {
+    await Promise.all([...this.running].map(w => w.done))
   }
 
   /** A stored event, or nothing running at all. */
@@ -303,6 +352,7 @@ export class SwarmWorkerPool {
     try {
       workspace = o.rt.openWorkspace ? await o.rt.openWorkspace(workerId, o.signal) : undefined
       const scratchDir = workspace?.scratchDir ?? join(o.scratchRoot, workerId)
+      const deadlineMs = o.deadlineMs() // its progress line at launch (the engine's stop gate enforces the live one)
       const result = await runMinimalCodingWorker({
         rt: observeWorkerRuntime(o.rt, w.activity, o.counter),
         llm: this.meteredLlm(w),
@@ -319,7 +369,7 @@ export class SwarmWorkerPool {
         signal: o.signal,
         admitTurn: o.admitTurn,
         budgetUsd: o.budgetUsd,
-        ...(o.deadlineMs !== null ? { deadlineMs: o.deadlineMs } : {}),
+        ...(deadlineMs !== null ? { deadlineMs } : {}),
         contextWindow: o.contextWindow,
         toolOutputMaxBytes: o.toolOutputMaxBytes,
         nowMs: o.now,
@@ -342,14 +392,21 @@ export class SwarmWorkerPool {
       }
     } finally {
       await workspace?.release()
-      o.board.releaseArea(workerId, area)
-      w.endedMs = o.now()
-      o.board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: w.status })
-      this.running.delete(w)
-      o.counter(`worker.stop.${w.status}`)
-      this.unreported.push(this.report(w))
-      this.notify('worker_exit')
+      if (!this.disposed) this.settle(w)
     }
+  }
+
+  /** Record a settled child: lease released, `stopped` on the board, its report queued, the Root woken. */
+  private settle(w: PoolWorker): void {
+    const o = this.o
+    const { workerId, area } = w.spec
+    o.board.releaseArea(workerId, area)
+    w.endedMs = o.now()
+    o.board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: w.status })
+    this.running.delete(w)
+    o.counter(`worker.stop.${w.status}`)
+    this.unreported.push(this.report(w))
+    this.notify('worker_exit')
   }
 
   private facts(w: PoolWorker): SwarmWorkerFacts {

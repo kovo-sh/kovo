@@ -187,7 +187,8 @@ describe('lab-runner facade split', () => {
         () => facade.safeResolveUnderRoot(root, 'escape/x.txt'),
         /Symlinked path rejected/,
       )
-      assert.equal(facade.safeResolveUnderRoot(root, 'b/src/app.ts'), join(root, 'src', 'app.ts'))
+      assert.equal(facade.safeResolveUnderRoot(root, 'src/app.ts'), join(root, 'src', 'app.ts'))
+      assert.equal(facade.safeResolveUnderRoot(root, 'b/Dockerfile'), join(root, 'b', 'Dockerfile'))
     })
   })
 

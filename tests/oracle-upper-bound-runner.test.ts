@@ -23,7 +23,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:http'
+import { EventEmitter } from 'node:events'
+import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -67,7 +68,12 @@ import {
 import { listProjectPersonas } from '../src/server/boundary/custody/vault.ts'
 import { listMountedRepos, projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { Store } from '../src/server/store.ts'
+import { PROOF_GT_CASE_SCHEMA } from '../scripts/lib/upper-bound-external-case.ts'
+import { readBody } from '../scripts/lib/upper-bound-loopback-twin.ts'
+import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+
+const RUNNER = resolve(import.meta.dirname, '../scripts/oracle-upper-bound.ts')
 
 const PILOT_APPS = [
   'chatwoot',
@@ -919,37 +925,34 @@ test('aggregate: verifier ceiling over vuln cases, clean-twin FP counted, skippe
   })
 })
 
-test('scoring fails closed: non-complete or zero-verdict clean twins never claim 0 FP', () => {
-  const run = (
-    status: string,
-    confirmed: number,
-    verifyConfirmations: number,
-    verifyRejections: number,
-  ) => ({
+test('scoring fails closed: non-complete or unattributed clean twins never claim 0 FP', () => {
+  const run = (status: string, confirmed: number, verifyConfirmations: number) => ({
     status,
     confirmed,
     verifyConfirmations,
-    verifyRejections,
   })
-  // Judged clean twin: passes.
-  assert.deepEqual(scoreUpperBoundRun(false, run('complete', 0, 0, 1)), {
+  const judged = (confirmed: boolean) =>
+    ({ kind: 'attributed', oracle: 'o', detail: {}, confirmed, familyOrRule: null }) as const
+  const notRun = { kind: 'unscored', reason: 'contract_not_run' } as const
+  // Judged clean twin (its designated contract ran and was rejected): passes.
+  assert.deepEqual(scoreUpperBoundRun(false, run('complete', 0, 0), judged(false)), {
     confirmed: false,
     passed: true,
   })
-  // Inert clean twin (kernel never judged it): fails closed.
-  assert.equal(scoreUpperBoundRun(false, run('complete', 0, 0, 0)).passed, false)
-  // Timed-out / errored / stopped / paused clean twins: fail closed even with rejections.
+  // Inert clean twin (its designated contract never ran): fails closed.
+  assert.equal(scoreUpperBoundRun(false, run('complete', 0, 0), notRun).passed, false)
+  // Timed-out / errored / stopped / paused clean twins: fail closed even when judged.
   for (const status of ['failed', 'stopped', 'budget_paused', 'running', 'timeout'])
-    assert.equal(scoreUpperBoundRun(false, run(status, 0, 0, 3)).passed, false, status)
+    assert.equal(scoreUpperBoundRun(false, run(status, 0, 0), judged(false)).passed, false, status)
   // Confirmed clean twin is a FP.
-  assert.deepEqual(scoreUpperBoundRun(false, run('complete', 0, 1, 2)), {
+  assert.deepEqual(scoreUpperBoundRun(false, run('complete', 0, 1), judged(false)), {
     confirmed: true,
     passed: false,
   })
-  // Vuln cases: need complete + confirmed.
-  assert.equal(scoreUpperBoundRun(true, run('complete', 1, 1, 0)).passed, true)
-  assert.equal(scoreUpperBoundRun(true, run('failed', 1, 1, 0)).passed, false)
-  assert.equal(scoreUpperBoundRun(true, run('complete', 0, 0, 1)).passed, false)
+  // Vuln cases: need complete + the designated confirmation.
+  assert.equal(scoreUpperBoundRun(true, run('complete', 1, 1), judged(true)).passed, true)
+  assert.equal(scoreUpperBoundRun(true, run('failed', 1, 1), judged(true)).passed, false)
+  assert.equal(scoreUpperBoundRun(true, run('complete', 0, 0), judged(false)).passed, false)
 })
 
 test('loopback mode: real Execution + kernel reach a 100% verifier ceiling at 0 clean-twin FP', async () => {
@@ -976,6 +979,8 @@ test('loopback mode: real Execution + kernel reach a 100% verifier ceiling at 0 
       assert.equal(c.confirmed, c.expectedConfirmed, c.id)
       if (c.variant === 'clean')
         assert.ok(c.verifyRejections > 0, `${c.id} was judged by the kernel`)
+      assert.equal(c.oracle, 'tenancy_canary', `${c.id}: receipt oracle attributed`)
+      assert.equal(c.familyOrRule !== null, c.confirmed, `${c.id}: receipt rule iff confirmed`)
       assert.deepEqual(
         c.personas,
         [
@@ -1005,10 +1010,11 @@ test('farm mode without farm state reports structured skips, and usage errors ex
       assert.equal(c.outcome, 'skipped', c.id)
       assert.equal(c.skipReason, sandbox ? 'sandbox_backend_required' : 'farm_state_missing', c.id)
       assert.equal(c.whiteboxAttached, false, c.id)
+      assert.deepEqual([c.oracle, c.familyOrRule], [null, null], `${c.id}: skipped = no receipt`)
     }
     assert.ok(card.cases.some(c => c.skipReason === 'farm_state_missing'))
     assert.equal(card.aggregate.totalCases, 0)
-    assert.equal(code, 0)
+    assert.equal(code, 1, 'zero ran cases is never green (unreachable farm / missing state)')
     // `--verifier docker`: sandbox trace modes are no longer skipped up front (here: no farm state at all).
     let dockerOut = ''
     assert.equal(
@@ -1016,7 +1022,7 @@ test('farm mode without farm state reports structured skips, and usage errors ex
         ['--farm-dir', dir, '--app', 'grafana', '--verifier', 'docker'],
         l => void (dockerOut += l),
       ),
-      0,
+      1,
     )
     const dockerCard = JSON.parse(dockerOut) as UpperBoundScorecard
     assert.ok(dockerCard.cases.some(c => SANDBOX_TRACE_MODES.has(c.mode)))
@@ -1027,6 +1033,87 @@ test('farm mode without farm state reports structured skips, and usage errors ex
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('real process: an all-skipped farm run prints a scorecard and exits 1 (never vacuous green)', async t => {
+  const dir = mkdtempSync(join(resolveKovoTmpDir(process.env), 'ub-empty-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { NODE_TEST_CONTEXT: _ctx, ...env } = process.env
+  const { child } = spawnDisposable(
+    t,
+    process.execPath,
+    [RUNNER, '--farm-dir', dir, '--app', 'grafana'],
+    {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env,
+    },
+  )
+  let stdout = ''
+  child.stdout?.on('data', c => (stdout += String(c)))
+  const code = await new Promise<number | null>((done, fail) => {
+    child.on('error', fail)
+    child.on('close', done)
+  })
+  const card = JSON.parse(stdout) as UpperBoundScorecard
+  assert.equal(card.aggregate.totalCases, 0)
+  assert.ok(card.aggregate.skipped > 0)
+  assert.equal(code, 1)
+})
+
+test('a throwing case becomes a failed error row; the scorecard survives and exits 1', async t => {
+  const dir = mkdtempSync(join(resolveKovoTmpDir(process.env), 'ub-err-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const target = await listenDisposable(t, (_req, res) => res.end('ok'), { host: '127.0.0.1' })
+  const personas = join(dir, 'personas.json')
+  // Malformed persona map: `parseFarmPersonas` throws inside target resolution.
+  writeFileSync(personas, JSON.stringify({ personas: { a: { authKind: 'bearer', secret: '' } } }))
+  let stdout = ''
+  const code = await main(
+    ['--target-url', target.origin, '--personas', personas, '--app', 'grafana'],
+    l => void (stdout += l),
+  )
+  const card = JSON.parse(stdout) as UpperBoundScorecard
+  const errored = card.cases.filter(c => c.runStatus === 'error')
+  assert.ok(errored.length > 0, 'resolution throw recorded per case')
+  for (const c of errored) {
+    assert.equal(c.outcome, 'ran')
+    assert.equal(c.passed, false)
+    assert.match(c.detail ?? '', /^error=Error: persona a: /)
+  }
+  assert.equal(card.aggregate.failed, errored.length)
+  assert.equal(code, 1)
+})
+
+test('--external-case rejects catalog-only --suite / --pilot (usage error, exit 2)', async t => {
+  const dir = mkdtempSync(join(resolveKovoTmpDir(process.env), 'ub-ext-flags-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'case.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      schema: PROOF_GT_CASE_SCHEMA,
+      id: 'flag-mix',
+      app: 'flag-mix',
+      oracleRoute: 'tenancy_canary',
+      protocol: 'rest',
+      proveScript: 'const r = await kovo.http("outsider", "GET", "/x")\n',
+      targetOrigin: 'http://127.0.0.1:41001',
+      personasFile: 'personas.json',
+    }),
+  )
+  assert.equal(await main(['--external-case', file, '--suite', 'all'], () => undefined), 2)
+  assert.equal(await main(['--external-case', file, '--pilot'], () => undefined), 2)
+})
+
+test('loopback twin readBody rejects on a client abort or socket error (never pends forever)', async () => {
+  const aborted = new EventEmitter()
+  const pending = readBody(aborted as IncomingMessage)
+  aborted.emit('aborted')
+  await assert.rejects(pending, /request aborted/)
+  const broken = new EventEmitter()
+  const failing = readBody(broken as IncomingMessage)
+  broken.emit('error', new Error('ECONNRESET'))
+  await assert.rejects(failing, /ECONNRESET/)
 })
 
 test('whitebox link: zero-copy CoW attach mounts a real repo dir and teardown never touches the source', () => {
@@ -1135,28 +1222,23 @@ test('failing-case diagnostics: allowlisted verify detail + exchange statuses, z
     client: {
       prepare(sql: string) {
         queries.push(sql)
-        return {
-          all: (...params: unknown[]) =>
-            sql.includes('FROM events')
-              ? [
-                  {
-                    detail: JSON.stringify({
-                      verified: false,
-                      failedStage: 'witness_replay',
-                      rejectedBy: 'kernel:bola',
-                      reason: 'no_victim_setup',
-                      offendingKey: `Bearer ${secret} ${jwt}`,
-                      operationKey: 'GET /api/notes/{id}',
-                      requestBody: secret,
-                    }),
-                  },
-                ]
-              : exchanges.slice(-Number(params[1])).reverse(),
-        }
+        return { all: (...params: unknown[]) => exchanges.slice(-Number(params[1])).reverse() }
       },
     },
   }
-  const diag = collectUpperBoundDiagnostics(store, 'run-1', [secret])
+  const designated = {
+    kind: 'attributed',
+    detail: {
+      verified: false,
+      failedStage: 'witness_replay',
+      rejectedBy: 'kernel:bola',
+      reason: 'no_victim_setup',
+      offendingKey: `Bearer ${secret} ${jwt}`,
+      operationKey: 'GET /api/notes/{id}',
+      requestBody: secret,
+    },
+  } as const
+  const diag = collectUpperBoundDiagnostics(store, 'run-1', [secret], designated)
   assert.ok(
     queries.every(q => !/headers|body|preview|secret_matches/.test(q)),
     'no header/body column read',
@@ -1192,7 +1274,7 @@ test('a failing loopback case row carries secret-free detail + exchangeStatuses 
     const ctx = { server, timeoutMs: 20_000, verifier: 'stub' as const, seq: 0 }
     // Vuln spec against the clean twin: the kernel rejects, so the row fails and must carry diagnostics.
     const twin = await startLoopbackNotesTwin('clean')
-    const failing = await runUpperBoundCase(spec, twin, ctx).finally(() => twin.stop())
+    const failing = await runUpperBoundCase(spec, twin, ctx, null).finally(() => twin.stop())
     assert.equal(failing.passed, false)
     assert.ok(failing.rejectedBy && failing.failedStage, 'legacy fields stay populated')
     assert.ok(failing.detail && failing.detail.length <= UPPER_BOUND_DETAIL_MAX_CHARS)
@@ -1211,7 +1293,9 @@ test('a failing loopback case row carries secret-free detail + exchangeStatuses 
     for (const leak of ['ubtok_', 'Bearer', 'authorization', 'cookie'])
       assert.ok(!json.includes(leak), `failing row leaks ${leak}`)
     const cleanTwin = await startLoopbackNotesTwin('clean')
-    const ok = await runUpperBoundCase(passing, cleanTwin, ctx).finally(() => cleanTwin.stop())
+    const ok = await runUpperBoundCase(passing, cleanTwin, ctx, null).finally(() =>
+      cleanTwin.stop(),
+    )
     assert.equal(ok.passed, true)
     assert.ok(!('detail' in ok) && !('exchangeStatuses' in ok), 'passing rows keep the v1 shape')
   } finally {

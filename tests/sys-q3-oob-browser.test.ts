@@ -4,11 +4,8 @@
  *      and zero eviction of unclaimed callbacks matching active `pending_oob` subscriptions.
  *   2. `oob-drain.ts` structured error diagnostics & explicit report coverage gaps on relay/SQLite
  *      failures (no silent swallowing as `0` in `drainPendingOob` or `scheduleFinalReport`).
- *   3. Headless Browser Pool resilience in `scoped-browser.ts`:
- *      - Crash lockout recovery (`disconnected` event + `isConnected()` check + atomic relaunch).
- *      - Cross-origin SPA credential attachment for allowlisted in-scope sibling origins with
- *        zero leakage to non-allowlisted, third-party, or passive asset origins.
- *      - Bounded semaphore wait/backpressure replacing silent LRU eviction bypass.
+ *   3. `scoped-browser.ts` cross-origin SPA credential attachment for allowlisted in-scope sibling
+ *      origins with zero leakage to non-allowlisted, third-party, or passive asset origins.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -33,7 +30,6 @@ import {
   ScopedBrowser,
   resolvePersonaForBrowserRequest,
   type PlaywrightBrowserLike,
-  type PlaywrightCdpSession,
 } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
 import { makeLabGrant, setupApprovedRun } from './v4-tier-helpers.ts'
@@ -96,12 +92,6 @@ function makeFakeBroker(
   } as unknown as RequestBroker
 }
 
-class FakeCdp implements PlaywrightCdpSession {
-  async send(): Promise<unknown> { return undefined }
-  on(): void { /* no-op */ }
-  async detach(): Promise<void> { /* no-op */ }
-}
-
 class FakeRoute {
   readonly reqUrl: string
   readonly reqMethod: string
@@ -136,7 +126,6 @@ class FakeRoute {
 }
 
 interface FakeBrowserHooks {
-  onNewContext?: (ctx: FakeContext) => Promise<void> | void
   onGoto?: (page: FakePage, url: string) => Promise<void> | void
 }
 
@@ -241,7 +230,6 @@ class FakeContext {
     this.pages.push(page)
     return page
   }
-  async newCDPSession(): Promise<PlaywrightCdpSession> { return new FakeCdp() }
   async close(): Promise<void> {
     this.closed = true
     for (const p of this.pages) p.closed = true
@@ -252,41 +240,18 @@ class FakeBrowser {
   connected = true
   closed = false
   readonly contexts: FakeContext[] = []
-  private readonly disconnectListeners = new Set<() => void>()
   private readonly hooks: FakeBrowserHooks
 
   constructor(hooks: FakeBrowserHooks = {}) {
     this.hooks = hooks
   }
 
-  /** Simulate a Chromium crash, optionally firing the Playwright `disconnected` event. */
-  simulateCrash(emitEvent = true): void {
-    this.connected = false
-    for (const ctx of this.contexts) {
-      ctx.closed = true
-      for (const page of ctx.pages) page.closed = true
-    }
-    if (emitEvent) {
-      for (const listener of [...this.disconnectListeners]) {
-        listener()
-      }
-    }
-  }
-
   asPlaywright(): PlaywrightBrowserLike {
     return {
-      isConnected: () => this.connected,
-      on: (_event: 'disconnected', listener: () => void) => {
-        this.disconnectListeners.add(listener)
-      },
-      off: (_event: 'disconnected', listener: () => void) => {
-        this.disconnectListeners.delete(listener)
-      },
       newContext: async () => {
         if (!this.connected) throw new Error('Target page, context or browser has been closed')
         const ctx = new FakeContext(this, this.hooks)
         this.contexts.push(ctx)
-        await this.hooks.onNewContext?.(ctx)
         return ctx as unknown as Awaited<ReturnType<PlaywrightBrowserLike['newContext']>>
       },
       close: async () => {
@@ -577,81 +542,8 @@ describe('Q3-2: oob-drain.ts surfaces relay/SQLite errors as explicit coverage g
 })
 
 // ---------------------------------------------------------------------------
-// 3. Headless Browser Pool crash recovery, cross-origin SPA auth, backpressure
+// 3. Cross-origin SPA auth on the isolated browser visit
 // ---------------------------------------------------------------------------
-
-describe('Q3-3A: ScopedBrowser pool Chromium crash recovery', () => {
-  test('restarts pool atomically when Chromium emits disconnected event', async (t: TestContext) => {
-    const launched: FakeBrowser[] = []
-    const browser = new ScopedBrowser(makeFakeBroker(), {
-      launchBrowser: async () => {
-        const fb = new FakeBrowser()
-        launched.push(fb)
-        return fb.asPlaywright()
-      },
-    })
-    t.after(() => browser.close())
-
-    const origin = 'https://crash-event.fixture.test'
-    const grant = makeLabGrant(origin, { tier: 2, allowLocalLab: false })
-
-    const [r1] = await browser.visitPages(
-      [{ origin, pathAndQuery: '/page-1', runId: 'run-crash-1', persona: 'admin' }],
-      grant,
-      AbortSignal.timeout(10_000),
-    )
-    assert.equal(r1?.status, 200)
-    assert.equal(launched.length, 1)
-    assert.equal(browser.getPoolStats().launches, 1)
-    assert.equal(browser.getPoolStats().activeContexts, 1)
-
-    // Simulate Chromium OOM/crash firing the Playwright disconnected event.
-    launched[0]!.simulateCrash(true)
-    assert.equal(browser.getPoolStats().activeContexts, 0, 'disconnect handler must reset pooled contexts atomically')
-    assert.equal(browser.getRunActiveLeases('run-crash-1'), 0)
-
-    // Next visit MUST cleanly relaunch Chromium and succeed without crash lockout.
-    const [r2] = await browser.visitPages(
-      [{ origin, pathAndQuery: '/page-2', runId: 'run-crash-1', persona: 'admin' }],
-      grant,
-      AbortSignal.timeout(10_000),
-    )
-    assert.equal(r2?.status, 200)
-    assert.equal(launched.length, 2, 'crashed Chromium must trigger atomic relaunch')
-    assert.equal(browser.getPoolStats().launches, 2)
-    assert.equal(browser.getPoolStats().activeContexts, 1)
-  })
-
-  test('detects dead browser via isConnected() === false even without disconnected event', async (t: TestContext) => {
-    const launched: FakeBrowser[] = []
-    const browser = new ScopedBrowser(makeFakeBroker(), {
-      launchBrowser: async () => {
-        const fb = new FakeBrowser()
-        launched.push(fb)
-        return fb.asPlaywright()
-      },
-    })
-    t.after(() => browser.close())
-
-    const origin = 'https://crash-silent.fixture.test'
-    const grant = makeLabGrant(origin, { tier: 2, allowLocalLab: false })
-
-    await browser.visitPages([{ origin, pathAndQuery: '/a', runId: 'run-silent' }], grant, AbortSignal.timeout(10_000))
-    assert.equal(launched.length, 1)
-
-    // Crash silently without emitting 'disconnected'.
-    launched[0]!.simulateCrash(false)
-
-    const [res] = await browser.visitPages(
-      [{ origin, pathAndQuery: '/b', runId: 'run-silent' }],
-      grant,
-      AbortSignal.timeout(10_000),
-    )
-    assert.equal(res?.status, 200)
-    assert.equal(launched.length, 2, 'isConnected() check must detect silent crash and relaunch')
-    assert.equal(browser.getPoolStats().launches, 2)
-  })
-})
 
 describe('Q3-3B: Cross-origin SPA persona credential attachment with zero leakage', () => {
   test('resolvePersonaForBrowserRequest attaches persona for allowlisted sibling API and refuses unauthorized origins', () => {
@@ -761,7 +653,7 @@ describe('Q3-3B: Cross-origin SPA persona credential attachment with zero leakag
     )
   })
 
-  test('pooled visitPages attaches persona to allowlisted sibling API subrequests and never leaks to non-allowlisted or third-party origins', async (t: TestContext) => {
+  test('visitPage attaches persona to allowlisted sibling API subrequests and never leaks to non-allowlisted or third-party origins', async (t: TestContext) => {
     const appOrigin = 'https://app.spa.fixture.test'
     const apiOrigin = 'https://api.spa.fixture.test'
     const otherInScope = 'https://unauthed.spa.fixture.test'
@@ -820,13 +712,13 @@ describe('Q3-3B: Cross-origin SPA persona credential attachment with zero leakag
       personas: new Map([['admin', adminPersona]]),
     }
 
-    const [res] = await browser.visitPages(
-      [{ origin: appOrigin, pathAndQuery: '/', runId: 'run-spa', persona: 'admin' }],
+    const res = await browser.visitPage(
+      { origin: appOrigin, pathAndQuery: '/', runId: 'run-spa', persona: 'admin' },
       grant,
       AbortSignal.timeout(10_000),
     )
 
-    assert.equal(res?.status, 200)
+    assert.equal(res.status, 200)
     const docCall = seenBrokerCalls.find(c => c.origin === appOrigin)
     const apiCall = seenBrokerCalls.find(c => c.origin === apiOrigin)
     const otherCall = seenBrokerCalls.find(c => c.origin === otherInScope)
@@ -836,131 +728,6 @@ describe('Q3-3B: Cross-origin SPA persona credential attachment with zero leakag
     assert.equal(apiCall?.persona, 'admin', 'allowlisted sibling API origin must carry persona (no credential stripping)')
     assert.equal(otherCall?.persona, undefined, 'in-scope origin outside persona.originAllowlist must NOT receive persona')
     assert.equal(evilCall, undefined, 'third-party out-of-scope origin must be aborted before broker')
-    assert.ok(res!.blockedOrigins.includes(evilOrigin), 'third-party origin must be recorded in blockedOrigins')
-  })
-})
-
-describe('Q3-3C: ScopedBrowser pool bounded semaphore backpressure', () => {
-  test('waits for an active slot to release instead of leaking unbounded contexts, and times out cleanly when saturated', async (t: TestContext) => {
-    const origins = [
-      'https://cap-1.fixture.test',
-      'https://cap-2.fixture.test',
-      'https://cap-3.fixture.test',
-      'https://cap-4.fixture.test',
-    ]
-
-    let ready1!: () => void
-    const pReady1 = new Promise<void>(r => { ready1 = r })
-    let release1!: () => void
-    const pGate1 = new Promise<void>(r => { release1 = r })
-
-    let ready2!: () => void
-    const pReady2 = new Promise<void>(r => { ready2 = r })
-    let release2!: () => void
-    const pGate2 = new Promise<void>(r => { release2 = r })
-
-    let maxSimultaneousOpen = 0
-    const fake = new FakeBrowser({
-      onNewContext: () => {
-        const openNow = fake.contexts.filter(c => !c.closed).length
-        maxSimultaneousOpen = Math.max(maxSimultaneousOpen, openNow)
-      },
-      onGoto: async (_page, url) => {
-        if (url.includes('cap-1.fixture.test')) { ready1(); await pGate1 }
-        if (url.includes('cap-2.fixture.test')) { ready2(); await pGate2 }
-      },
-    })
-
-    const browser = new ScopedBrowser(makeFakeBroker(), {
-      launchBrowser: async () => fake.asPlaywright(),
-      maxPooledContexts: 2,
-      maxActiveContexts: 2,
-      poolAcquireTimeoutMs: 250,
-    })
-    t.after(() => browser.close())
-
-    // Fill both active slots (2/2).
-    const v1 = browser.visitPages(
-      [{ origin: origins[0]!, pathAndQuery: '/', runId: 'run-cap-1' }],
-      makeLabGrant(origins[0]!, { tier: 2, allowLocalLab: false }),
-      AbortSignal.timeout(10_000),
-    )
-    const v2 = browser.visitPages(
-      [{ origin: origins[1]!, pathAndQuery: '/', runId: 'run-cap-2' }],
-      makeLabGrant(origins[1]!, { tier: 2, allowLocalLab: false }),
-      AbortSignal.timeout(10_000),
-    )
-    await Promise.all([pReady1, pReady2])
-    assert.equal(maxSimultaneousOpen, 2)
-
-    // 1. While both slots remain held past poolAcquireTimeoutMs (250 ms), visit #3 times out cleanly
-    //    WITHOUT evicting active contexts 0/1 and WITHOUT creating a 3rd simultaneous context!
-    await assert.rejects(
-      () => browser.visitPages(
-        [{ origin: origins[2]!, pathAndQuery: '/', runId: 'run-cap-3' }],
-        makeLabGrant(origins[2]!, { tier: 2, allowLocalLab: false }),
-        AbortSignal.timeout(10_000),
-      ),
-      /pool capacity exhausted/i,
-    )
-    assert.equal(fake.contexts[0]!.closed, false, 'active context 1 must never be evicted under backpressure')
-    assert.equal(fake.contexts[1]!.closed, false, 'active context 2 must never be evicted under backpressure')
-    assert.equal(maxSimultaneousOpen, 2, 'simultaneous open contexts must never exceed maxActiveContexts')
-
-    // 2. Start visit #4 while saturated, then release slot 1 before timeout -> visit #4 wakes,
-    //    evicts now-idle slot 1, and completes cleanly!
-    const v4 = browser.visitPages(
-      [{ origin: origins[3]!, pathAndQuery: '/', runId: 'run-cap-4' }],
-      makeLabGrant(origins[3]!, { tier: 2, allowLocalLab: false }),
-      AbortSignal.timeout(10_000),
-    )
-    setTimeout(() => { release1() }, 40)
-
-    const [res1, res4] = await Promise.all([v1, v4])
-    assert.equal(res1[0]?.status, 200)
-    assert.equal(res4[0]?.status, 200)
-    assert.equal(fake.contexts[0]!.closed, true, 'released idle context 1 must be evicted to admit waiting visit #4')
-    assert.equal(fake.contexts[1]!.closed, false, 'still-active context 2 must remain untouched')
-    assert.equal(maxSimultaneousOpen, 2, 'simultaneous open contexts must stay bounded at 2 throughout')
-
-    release2()
-    const [res2] = await v2
-    assert.equal(res2?.status, 200)
-  })
-
-  test('thundering herd of concurrent distinct origins never exceeds hard active context cap', async (t: TestContext) => {
-    let maxSimultaneousOpen = 0
-    const fake = new FakeBrowser({
-      onNewContext: async () => {
-        await new Promise(r => setTimeout(r, 15))
-        const openNow = fake.contexts.filter(c => !c.closed).length
-        maxSimultaneousOpen = Math.max(maxSimultaneousOpen, openNow)
-      },
-      onGoto: async () => {
-        await new Promise(r => setTimeout(r, 25))
-      },
-    })
-
-    const browser = new ScopedBrowser(makeFakeBroker(), {
-      launchBrowser: async () => fake.asPlaywright(),
-      maxPooledContexts: 2,
-      maxActiveContexts: 2,
-      poolAcquireTimeoutMs: 5_000,
-    })
-    t.after(() => browser.close())
-
-    const visits = Array.from({ length: 6 }, (_, i) => {
-      const origin = `https://herd-${i}.fixture.test`
-      return browser.visitPages(
-        [{ origin, pathAndQuery: '/', runId: `run-herd-${i}`, persona: `p${i}` }],
-        makeLabGrant(origin, { tier: 2, allowLocalLab: false }),
-        AbortSignal.timeout(10_000),
-      )
-    })
-
-    const results = await Promise.all(visits)
-    assert.equal(results.length, 6)
-    for (const [res] of results) assert.equal(res?.status, 200)
-    assert.ok(maxSimultaneousOpen <= 2, `expected <= 2 simultaneous open contexts, observed ${maxSimultaneousOpen}`)
+    assert.ok(res.blockedOrigins.includes(evilOrigin), 'third-party origin must be recorded in blockedOrigins')
   })
 })

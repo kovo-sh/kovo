@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, posix, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
@@ -1161,9 +1161,7 @@ test('WS-20 AST lint: zero unallowlisted non-literal RegExp calls in src/server/
     'src/server/patch-workflow.ts': 1,
     'src/server/proof-receipt.ts': 2,
     'src/server/replay-verifier.ts': 1,
-    'src/server/surface-engine.ts': 2,
     'src/server/v8-oracle-hydrate.ts': 1,
-    'src/server/verify-rpc.ts': 9,
   }
 
   const hitsByFile = new Map<string, string[]>()
@@ -1217,21 +1215,35 @@ test('WS-20 AST lint: EgressGateway direct egress* and loopback-proxy usage stay
   // (verify-rpc.ts has strictly 0 allowed bypasses after C-1 broker HTTP/2 migration).
   const egressCallAllowlist: Record<string, number> = {
     'src/server/egress-gateway.ts': Number.POSITIVE_INFINITY,
+    'src/server/boundary/egress/spi.ts': Number.POSITIVE_INFINITY,
     'src/server/broker.ts': Number.POSITIVE_INFINITY,
     'src/server/runtime/llm/provider.ts': Number.POSITIVE_INFINITY,
     'src/server/runtime/llm/cli-bridge-client.ts': 1,
     'src/server/persona-auth.ts': Number.POSITIVE_INFINITY,
     'src/server/verify-rpc.ts': 0,
+    'src/server/app/update-check.ts': 1,
+    'src/server/app/rpc/lab.ts': 1,
+    'src/server/orchestration/telemetry/telemetry.ts': 1,
   }
 
   const loopbackProxyAllowlist = new Set(
     [
       'src/server/egress-gateway.ts',
+      'src/server/boundary/egress/spi.ts',
       'src/server/persona-auth.ts',
       'src/server/browser-session-auth.ts',
       'src/server/scoped-browser.ts',
     ].flatMap(p => expandPathAliases(p, moveLedger)),
   )
+
+  // Named `egress*` imports count when the relative specifier resolves (from the importer) to any lineage
+  // alias of the gateway module, so ledger-recorded moves (e.g. boundary/egress/gateway.ts) stay covered.
+  const gatewayPaths = new Set(expandPathAliases('src/server/egress-gateway.ts', moveLedger))
+  const importsGateway = (importerRel: string, specifier: string): boolean => {
+    if (!specifier.startsWith('./') && !specifier.startsWith('../')) return false
+    const joined = posix.normalize(posix.join(posix.dirname(importerRel), specifier))
+    return gatewayPaths.has(/\.[cm]?tsx?$/.test(joined) ? joined : `${joined.replace(/\.[cm]?js$/, '')}.ts`)
+  }
 
   const egressHits = new Map<string, string[]>()
   const violations: string[] = []
@@ -1256,7 +1268,7 @@ test('WS-20 AST lint: EgressGateway direct egress* and loopback-proxy usage stay
       if (
         ts.isImportDeclaration(node) &&
         ts.isStringLiteral(node.moduleSpecifier) &&
-        /(?:^|\/)egress-gateway(?:\.ts)?$/.test(node.moduleSpecifier.text) &&
+        importsGateway(rel, node.moduleSpecifier.text) &&
         node.importClause?.namedBindings &&
         ts.isNamedImports(node.importClause.namedBindings)
       ) {

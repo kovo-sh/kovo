@@ -218,6 +218,7 @@ class ScriptedExchangeSession extends StoreSessionCore {
       ftsAvailable: false,
       ftsTableExists: false,
       listProjectPersonas: () => [],
+      busyDeadlineMs: undefined,
     })
     this.steps = steps
   }
@@ -229,6 +230,12 @@ class ScriptedExchangeSession extends StoreSessionCore {
     if (!step) throw new Error(`unscripted applyExchangeBatch call for [${tags.join(',')}]`)
     step(tags)
     for (const tag of tags) this.client.prepare('INSERT INTO applied (tag) VALUES (?)').run(tag)
+  }
+
+  readonly deadLetterCharges: Array<{ tag: string; error: string }> = []
+
+  protected applyDeadLetterAccounting(item: PendingExchangeWrite, error: string): void {
+    this.deadLetterCharges.push({ tag: item.eventMessage, error })
   }
 }
 
@@ -298,11 +305,60 @@ describe('exchange queue per-item fallback on BUSY', () => {
       'BUSY retries must not count toward the poison dead-letter budget',
     )
     assert.deepEqual(
+      session.deadLetterCharges,
+      [],
+      'BUSY retries never charge dead-letter accounting',
+    )
+    assert.deepEqual(
       client
         .prepare('SELECT tag FROM applied ORDER BY rowid')
         .all()
         .map(r => r.tag),
       ['a', 'c', 'd', 'b'],
+    )
+  })
+})
+
+describe('exchange queue dead-letter accounting', () => {
+  test('a repeated poison row is dead-lettered exactly once with a budget charge; siblings land', t => {
+    const client = new DatabaseSync(':memory:')
+    t.after(() => client.close())
+    client.exec('CREATE TABLE applied (tag TEXT)')
+    const poison = new Error('poison row')
+    const failBatch: Step = () => {
+      throw new Error('batch failed')
+    }
+    const throwPoison: Step = () => {
+      throw poison
+    }
+    const session = new ScriptedExchangeSession(client, [
+      // flush 1: [p,q] batch fails -> p poison (attempt 1, requeue), q ok
+      failBatch,
+      throwPoison,
+      () => {},
+      // flush 2: [p] batch fails -> p poison (attempt 2) -> dead-letter + accounting, no rethrow
+      failBatch,
+      throwPoison,
+    ])
+    session.enqueueExchange(exchange('p'))
+    session.enqueueExchange(exchange('q'))
+    assert.throws(
+      () => session.flushNow(),
+      e => e === poison,
+    )
+    assert.deepEqual(session.deadLetterCharges, [])
+    assert.doesNotThrow(() => session.flushNow())
+    assert.deepEqual(session.deadLetterCharges, [{ tag: 'p', error: 'poison row' }])
+    assert.deepEqual(
+      session.getDeadLetterExchanges().map(d => d.item.eventMessage),
+      ['p'],
+    )
+    assert.deepEqual(
+      client
+        .prepare('SELECT tag FROM applied ORDER BY rowid')
+        .all()
+        .map(r => r.tag),
+      ['q'],
     )
   })
 })

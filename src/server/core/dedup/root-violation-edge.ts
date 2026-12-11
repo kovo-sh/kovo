@@ -21,7 +21,7 @@ import { isRedactionCandidateHeader } from '../http/credential-headers.ts'
 import { isBodilessReadMethod } from '../http/method-semantics.ts'
 import { dedupeCweFamiliesFor, lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
 import { normalizeEndpointTemplate, normalizeOrigin } from './finding-fingerprint.ts'
-import { isSharedUtilityRoute } from './origin-policy.ts'
+import { isSharedUtilityEndpoint } from './origin-policy.ts'
 import type { VerifyTranscriptLike } from './origin-policy.ts'
 import type { DedupPolicy, DedupSubject } from './spi.ts'
 
@@ -82,9 +82,15 @@ const IMPACT_TIER_BY_CANONICAL_CWE: ReadonlyMap<string, number> = new Map([
   ['CWE-639', 2],
 ])
 
-/** True for shared auth/session/utility routes (`isSharedUtilityRoute`) that never make a shared root by themselves. */
+/**
+ * True for exact shared auth/session/utility endpoints that never make a shared root or a chain key by themselves.
+ * Reads the exact-endpoint layer of the single shared vocabulary (`isSharedUtilityEndpoint`): every segment must
+ * be a declared token, so open subtrees (`/api/public/invoices`, `/oauth/authorize`) and resource instances stay
+ * distinct, non-generic dedup keys and two findings on different data routes are never collapsed.
+ */
 export function isGenericSharedAuthOrUtilityEndpoint(normalizedEndpoint: string): boolean {
-  return normalizedEndpoint.trim() !== '' && isSharedUtilityRoute(normalizedEndpoint.trim())
+  const trimmed = normalizedEndpoint.trim()
+  return Boolean(trimmed) && isSharedUtilityEndpoint(trimmed)
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)

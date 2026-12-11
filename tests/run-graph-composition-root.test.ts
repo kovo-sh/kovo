@@ -3,7 +3,7 @@
  *   1. `RunGraph` (core port) declares every required run service and has ZERO optional `?` members.
  *   2. The legacy dual paths are gone: `orchestration/v9-cutover-helper.ts`, the `V9LiveSeamHost` bag, and the
  *      `Object.assign(verifier, { credentialProvenance })` smuggling.
- *   3. `composeRun` builds ONE frozen graph per run: one credential-provenance store, a canary registry bound to the
+ *   3. `composeRun` builds ONE frozen graph per run: a canary registry bound to the
  *      run id, one breaker / ledger / frontier descriptor, a once-only `FindingSink` slot, and fail-fast composition.
  */
 import assert from 'node:assert/strict'
@@ -27,7 +27,6 @@ const REQUIRED_SERVICES = [
   'storage',
   'broker',
   'canaryRegistry',
-  'credentialProvenance',
   'originBudgetBreaker',
   'frontierStore',
   'findingSink',
@@ -160,12 +159,11 @@ test('composeRun builds one frozen graph per run and fails fast instead of detac
   assert.equal(graph.frontierStore.db, storage.client, 'frontier persists on the run DB handle')
   assert.equal(graph.backend, null, 'absent backend is an explicit null, not an optional field')
   assert.equal(graph.trace.get('seam.compose.run'), 1)
-  assert.equal(graph.trace.get('seam.credprov.instances'), 1)
   assert.equal(graph.trace.get('seam.canary.detached'), 0)
   assert.notEqual(
-    composeRun(deps, run).credentialProvenance,
-    graph.credentialProvenance,
-    'each composed run owns its own store',
+    composeRun(deps, run).personaLedger,
+    graph.personaLedger,
+    'each composed run owns its own persona ledger',
   )
 
   const assignment = storage.makeWorker(run, 'investigation', run.candidates[0]!, 'graph', 'test')

@@ -160,7 +160,14 @@ describe('kovo-dispatch auto-merge default: kernel lane fails closed', () => {
       repoRoot: '/repo',
       say: (l: string) => said.push(l),
       readFile: () => JSON.stringify({ files: [KERNEL] }),
-      spawnSync: () => ({ status: 0, stdout: `${KERNEL}\nREADME.md\n` }),
+      // Stubbed git for branchOwnChanges: no mainline refs, one own commit touching KERNEL + README.
+      spawnSync: (_cmd: string, args: string[]) => {
+        const sub = args[2]
+        if (sub === 'diff-tree') return { status: 0, stdout: `${KERNEL}\0README.md\0`, stderr: '' }
+        if (sub === 'merge-base' || args.includes('--quiet'))
+          return { status: 1, stdout: '', stderr: '' }
+        return { status: 0, stdout: `${'c'.repeat(40)}\n`, stderr: '' }
+      },
     }
     const chain = () => {
       chainRan = true
@@ -233,10 +240,6 @@ const SPAWNERS: Record<
     decision: 'default',
     reason: '--mode research only: never merges',
   },
-  'scripts/lib/coverage-gap-oracle.mjs': {
-    decision: 'default',
-    reason: '--mode research only: never merges',
-  },
   'scripts/kovo-dispatch-greening.mjs': {
     decision: 'none',
     reason: 'writes a DAG + dry-run hint; never spawns',
@@ -274,6 +277,7 @@ const SPAWNERS: Record<
   },
   'scripts/merge-stream.sh': { decision: 'none', reason: 'shares the merge lock path (comment)' },
   'scripts/mjs-legacy-baseline.json': { decision: 'none', reason: 'ratchet baseline entry' },
+  'scripts/state-dir-reads-baseline.json': { decision: 'none', reason: 'ratchet baseline entry' },
 }
 
 describe('internal kovo-dispatch.mjs spawners are classified', () => {

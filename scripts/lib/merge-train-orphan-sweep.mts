@@ -9,12 +9,18 @@
  * file (or the diff is unknown: fail closed to the kernel lane), else `--model sol --pool local`.
  *
  * Ownership: the sweeper takes the stream's repair claim (proves no live owner and serializes concurrent
- * sweepers), records `orphanRepairAt` / `orphanRepairSha` under the queue lock, then releases the claim
- * BEFORE spawning so the dispatch's own resume claim succeeds. The sha record — not the claim — is what
- * bounds attempts to one per (branch, sha); a live dispatch is visible in the process table thereafter.
+ * sweepers), records a `orphanRepairPendingSha` / `orphanRepairPendingAt` marker under the queue lock, then
+ * releases the claim BEFORE spawning so the dispatch's own resume claim succeeds. Only a confirmed spawn (a
+ * child pid) promotes the marker to `orphanRepairAt` / `orphanRepairSha` — the record that bounds attempts to
+ * one per (branch, sha); a live dispatch is visible in the process table thereafter. Any failure between the
+ * marker and the spawn (kernel diff, manifest read, brief write, spawn) clears the pending marker, prints
+ * `ORPHAN_REPAIR_FAILED branch=… reason=…` and appends that record to `<state>/dispatch-rejections.jsonl`
+ * (the `merge-queue-daemon.mjs --status` silent-failure ledger), so the next sweep retries. A pending marker
+ * left by a sweeper that died mid-attempt goes stale after one sweep interval and is retried too.
  */
 import { spawn } from 'node:child_process'
 import {
+  appendFileSync,
   closeSync,
   mkdirSync,
   openSync,
@@ -26,6 +32,7 @@ import {
 import { join, resolve } from 'node:path'
 import { acquireRepairClaim, type RepairClaim } from './kovo-dispatch-repair-claim.mts'
 import { repairFailureFingerprint } from './kovo-dispatch-repair-brief.mts'
+import { resolveStateDir } from './post-merge-review-ledger.mts'
 
 type Env = Record<string, string | undefined>
 type Say = (line: string) => void
@@ -44,6 +51,8 @@ export interface QueueEntry {
   failure?: { readonly summary?: string } | null
   orphanRepairAt?: string
   orphanRepairSha?: string
+  orphanRepairPendingAt?: string
+  orphanRepairPendingSha?: string
 }
 interface Queue {
   entries: QueueEntry[]
@@ -71,7 +80,7 @@ const { readDispatchManifest } = (await import(sibling('./dispatch-title-why.mjs
 }
 const kernelReview = (await import(sibling('./kovo-dispatch-kernel-review.mjs'))) as {
   branchChangedFiles(repo: string, branch: string): string[] | null
-  kernelFilesTouched(changed: string[], kernel: Set<string>): string[]
+  kernelLaneFilesTouched(changed: string[], kernel: Set<string>): string[]
   loadKernelManifest(repo: string): Set<string>
 }
 
@@ -82,6 +91,8 @@ export const ORPHAN_REPAIR_STATUSES: readonly string[] = Object.freeze([
   'CONFLICT_DEFERRED',
 ])
 const LOG_TAIL_LINES = 60
+/** `DISPATCH_REJECTIONS_FILE` of merge-queue-silent-failures.mts (that module imports this one: no import back). */
+const FAILURE_LEDGER_FILE = 'dispatch-rejections.jsonl'
 const DISPATCH_SCRIPT_NAME = 'kovo-dispatch.mjs'
 const PROC_GONE = new Set(['ENOENT', 'ESRCH', 'EACCES', 'EPERM'])
 const errCode = (err: unknown) => (err as NodeJS.ErrnoException).code ?? ''
@@ -196,11 +207,12 @@ export function buildOrphanRepairBrief(
   ].join('\n')
 }
 
-/** Kernel files touched by `branch` vs main; null when the diff is unavailable. */
-function kernelDiff(repo: string, branch: string): string[] | null {
+/** Kernel-lane paths touched by `branch` vs main (manifest entries ∪ `src/server/kernel/**` ∪ the manifest);
+ *  null when the diff is unavailable. */
+export function kernelDiff(repo: string, branch: string): string[] | null {
   const changed = kernelReview.branchChangedFiles(repo, branch)
   if (!changed) return null
-  return kernelReview.kernelFilesTouched(changed, kernelReview.loadKernelManifest(repo))
+  return kernelReview.kernelLaneFilesTouched(changed, kernelReview.loadKernelManifest(repo))
 }
 
 /** kovo-dispatch argv (after the script path) for one orphan repair. */
@@ -220,10 +232,11 @@ export interface DispatchLaunch {
   readonly repo: string
   readonly args: readonly string[]
   readonly logFile: string
+  readonly say: Say
 }
 
 /** Detached `node <repo>/scripts/kovo-dispatch.mjs ...` with output to `logFile`; returns its pid. */
-function spawnDetachedDispatch({ repo, args, logFile }: DispatchLaunch): number | undefined {
+function spawnDetachedDispatch({ repo, args, logFile, say }: DispatchLaunch): number | undefined {
   const fd = openSync(logFile, 'a')
   try {
     const script = join(repo, 'scripts', DISPATCH_SCRIPT_NAME)
@@ -232,6 +245,8 @@ function spawnDetachedDispatch({ repo, args, logFile }: DispatchLaunch): number 
       detached: true,
       stdio: ['ignore', fd, fd],
     })
+    // A failed exec surfaces asynchronously as 'error' (pid undefined, already recorded as a failed attempt).
+    child.once('error', err => say(`merge-train: ORPHAN_REPAIR_SPAWN_ERROR ${errText(err)}`))
     child.unref()
     return child.pid
   } finally {
@@ -239,15 +254,52 @@ function spawnDetachedDispatch({ repo, args, logFile }: DispatchLaunch): number 
   }
 }
 
-/** Test-and-set the (branch, sha) attempt marker under the queue lock; false when no longer eligible. */
-function markOrphanRepair(file: string, entry: QueueEntry, at: string): boolean {
+const pendingFresh = (e: QueueEntry, nowMs: number, intervalMs: number) =>
+  e.orphanRepairPendingSha === e.sha &&
+  nowMs - Date.parse(e.orphanRepairPendingAt ?? '') < intervalMs
+
+/** Test-and-set the (branch, sha) pending marker under the queue lock; false when no longer eligible. */
+function markOrphanRepairPending(
+  file: string,
+  entry: QueueEntry,
+  { nowMs, intervalMs }: { nowMs: number; intervalMs: number },
+): boolean {
   return withQueue(file, q => {
     const e = q.entries.find(x => x.branch === entry.branch)
     if (!e || e.sha !== entry.sha || e.state !== 'failed' || e.orphanRepairSha === e.sha)
       return false
-    Object.assign(e, { orphanRepairAt: at, orphanRepairSha: e.sha })
+    if (pendingFresh(e, nowMs, intervalMs)) return false
+    Object.assign(e, {
+      orphanRepairPendingAt: new Date(nowMs).toISOString(),
+      orphanRepairPendingSha: e.sha,
+    })
     return true
   })
+}
+
+/** Promote (spawned) or clear (failed) this sweep's pending marker; a newer sha's state is never touched. */
+function settleOrphanRepair(file: string, entry: QueueEntry, spawnedAt: string | null): void {
+  withQueue(file, q => {
+    const e = q.entries.find(x => x.branch === entry.branch)
+    if (!e || e.orphanRepairPendingSha !== entry.sha) return
+    delete e.orphanRepairPendingAt
+    delete e.orphanRepairPendingSha
+    if (spawnedAt !== null && e.sha === entry.sha)
+      Object.assign(e, { orphanRepairAt: spawnedAt, orphanRepairSha: e.sha })
+  })
+}
+
+/** Append one ORPHAN_REPAIR_FAILED record to the --status silent-failure ledger (a write failure is printed). */
+function recordOrphanRepairFailure(env: Env, rec: Record<string, unknown>, say: Say): void {
+  const dir = resolveStateDir(env as NodeJS.ProcessEnv)
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    appendFileSync(join(dir, FAILURE_LEDGER_FILE), `${JSON.stringify(rec)}\n`, { mode: 0o600 })
+  } catch (err) {
+    say(
+      `merge-train: ORPHAN_REPAIR_LEDGER_WRITE_FAILED dir=${dir} error=${errCode(err) || errText(err)}`,
+    )
+  }
 }
 
 /** Failed entries eligible by status, age and attempt marker (ownership is checked separately). */
@@ -260,6 +312,7 @@ export function orphanCandidates(
       e.state === 'failed' &&
       ORPHAN_REPAIR_STATUSES.includes(String(e.status)) &&
       e.orphanRepairSha !== e.sha &&
+      !pendingFresh(e, nowMs, intervalMs) &&
       nowMs - Date.parse(e.updatedAt) >= intervalMs,
   )
 }
@@ -283,7 +336,7 @@ export interface OrphanRepairJob {
   readonly kernel: boolean
   readonly args: readonly string[]
   readonly promptFile: string
-  readonly pid: number | undefined
+  readonly pid: number
 }
 
 /** One sweep: dispatch a repair for every unowned orphan (injectable deps for tests). */
@@ -312,31 +365,76 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
     if (live.streams.has(entry.stream)) continue
     const claim = acquireClaim(entry.stream)
     if (!claim) continue
-    let job: Omit<OrphanRepairJob, 'pid'>
+    let marked = false
     try {
-      if (!markOrphanRepair(file, entry, new Date(nowMs).toISOString())) continue
-      const kernelFiles = diff(entry.branch)
-      const kernel = kernelFiles === null || kernelFiles.length > 0
-      mkdirSync(dir, { recursive: true })
-      const promptFile = resolve(dir, `${entry.stream}-${entry.sha.slice(0, 12)}.md`)
-      const brief = buildOrphanRepairBrief(entry, {
-        tail: logTail(entry.logPath),
-        kernelFiles: kernelFiles ?? [],
-      })
-      writeFileSync(promptFile, brief)
-      const args = orphanDispatchArgs({ stream: entry.stream, promptFile, kernel })
-      job = { stream: entry.stream, branch: entry.branch, sha: entry.sha, kernel, args, promptFile }
-    } finally {
-      claim.release() // before spawn: the dispatch takes the claim itself
+      let job: Omit<OrphanRepairJob, 'pid'>
+      try {
+        marked = markOrphanRepairPending(file, entry, { nowMs, intervalMs })
+        if (!marked) continue
+        job = prepareJob(entry, dir, diff(entry.branch))
+      } finally {
+        claim.release() // before spawn: the dispatch takes the claim itself
+      }
+      out.push({ ...job, pid: spawnJob(entry, job) })
+    } catch (err) {
+      if (!marked) throw err // queue lock / claim failure: nothing pending, the caller logs ORPHAN_SWEEP_FAILED
+      failed(entry, err)
     }
-    const pid = launch({ repo, args: job.args, logFile: join(dir, `${entry.stream}.log`) })
-    out.push({ ...job, pid })
+  }
+  return out
+
+  function spawnJob(entry: QueueEntry, job: Omit<OrphanRepairJob, 'pid'>): number {
+    const pid = launch({ repo, args: job.args, logFile: join(dir, `${entry.stream}.log`), say })
+    if (typeof pid !== 'number') throw new Error('dispatch spawn returned no pid')
+    settleOrphanRepair(file, entry, new Date(nowMs).toISOString())
     say(
       `merge-train: ORPHAN_REPAIR stream=${job.stream} branch=${job.branch} sha=${job.sha.slice(0, 12)} ` +
         `status=${entry.status} route=${routeLabel(job)} pid=${pid}`,
     )
+    return pid
   }
-  return out
+
+  function failed(entry: QueueEntry, err: unknown): void {
+    const reason = errText(err)
+    say(`merge-train: ORPHAN_REPAIR_FAILED branch=${entry.branch} reason=${JSON.stringify(reason)}`)
+    const at = new Date(nowMs).toISOString()
+    recordOrphanRepairFailure(
+      env,
+      {
+        ts: at,
+        stream: entry.stream,
+        streams: [entry.stream],
+        reason: 'ORPHAN_REPAIR_FAILED',
+        message: reason,
+        branch: entry.branch,
+        sha: entry.sha,
+        pid: process.pid,
+      },
+      say,
+    )
+    settleOrphanRepair(file, entry, null) // next sweep retries this (branch, sha)
+  }
+}
+
+/** Brief + argv for one marked orphan (kernel diff unknown => kernel lane). */
+function prepareJob(
+  entry: QueueEntry,
+  dir: string,
+  kernelFiles: string[] | null,
+): Omit<OrphanRepairJob, 'pid'> {
+  const kernel = kernelFiles === null || kernelFiles.length > 0
+  mkdirSync(dir, { recursive: true })
+  // A stream may carry `/` (e.g. `agents/x` when enqueued with an explicit stream): flatten it so the brief
+  // always lands directly in `dir` instead of an unmade subdirectory (ENOENT retry loop).
+  const fileStem = entry.stream.replace(/[^A-Za-z0-9._-]/g, '-')
+  const promptFile = resolve(dir, `${fileStem}-${entry.sha.slice(0, 12)}.md`)
+  const brief = buildOrphanRepairBrief(entry, {
+    tail: logTail(entry.logPath),
+    kernelFiles: kernelFiles ?? [],
+  })
+  writeFileSync(promptFile, brief)
+  const args = orphanDispatchArgs({ stream: entry.stream, promptFile, kernel })
+  return { stream: entry.stream, branch: entry.branch, sha: entry.sha, kernel, args, promptFile }
 }
 
 const routeLabel = (job: { kernel: boolean }) => (job.kernel ? 'opus+kernel' : 'sol/local')

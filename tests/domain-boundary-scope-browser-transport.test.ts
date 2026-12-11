@@ -23,11 +23,9 @@ import {
   isAssetOriginAllowed,
   isReadOnlyGraphqlOperation,
   type PlaywrightBrowserLike,
-  type PlaywrightCdpSession,
   ScopedBrowser,
   type ScopedBrowserOptions,
 } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { isReadOnlyProtocolPost } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import {
   authorizeStateChange,
@@ -689,8 +687,8 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
   /**
    * v6 Phase 2 Layer-1 SPA runtime tests.
    *
-   * Covers pooled per-persona Playwright contexts, HttpOnly cookie + web-storage hydration,
-   * passive asset-origin hydration, CDP WebSocket observation, per-origin soft-404 calibration,
+   * Covers isolated-visit HttpOnly cookie + web-storage hydration,
+   * passive asset-origin hydration, per-origin soft-404 calibration,
    * and read-only GraphQL/RPC POST
    * classification below Tier 3.
    *
@@ -709,21 +707,6 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
   }
 
   type FakeFulfill = { url: string; status?: number; contentType?: string; body?: string | Buffer }
-
-  class FakeCdp implements PlaywrightCdpSession {
-    readonly sent: string[] = []
-    private readonly listeners = new Map<string, Array<(payload: Record<string, unknown>) => void>>()
-    async send(method: string): Promise<unknown> { this.sent.push(method); return undefined }
-    on(event: string, listener: (payload: Record<string, unknown>) => void): void {
-      const list = this.listeners.get(event) ?? []
-      list.push(listener)
-      this.listeners.set(event, list)
-    }
-    emit(event: string, payload: Record<string, unknown>): void {
-      for (const listener of this.listeners.get(event) ?? []) listener(payload)
-    }
-    async detach(): Promise<void> { /* no-op */ }
-  }
 
   class FakeRoute {
     private readonly spec: FakeRequestSpec
@@ -814,10 +797,6 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
       this.runtime.pages.push(page)
       return page
     }
-    async newCDPSession(): Promise<FakeCdp> {
-      this.runtime.cdp = new FakeCdp()
-      return this.runtime.cdp
-    }
     async close(): Promise<void> { this.closed = true }
   }
 
@@ -829,7 +808,6 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
     readonly browser: FakeBrowser
     timeoutCalls = 0
     extraRequests: FakeRequestSpec[] = []
-    cdp: FakeCdp | null = null
     onGoto: ((page: FakePage) => void | Promise<void>) | null = null
     domHtml = '<html><body><div id="app">fixture</div></body></html>'
     links: string[] = []
@@ -936,40 +914,10 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
   }
 
   // ---------------------------------------------------------------------------------------------
-  // 1. Pooled contexts
+  // 1. Session hydration
   // ---------------------------------------------------------------------------------------------
 
-  describe('v6 browser: pooled per-persona contexts', () => {
-    test('reuses one Chromium and one context per persona across navigations', async (t: TestContext) => {
-      const { broker, executed } = makeFakeBroker()
-      const { browser, fake, launches } = await withBrowser(t, { broker })
-
-      const results = await browser.visitPages([
-        { origin: appOrigin, pathAndQuery: '/' },
-        { origin: appOrigin, pathAndQuery: '/dashboard', persona: 'admin' },
-        { origin: appOrigin, pathAndQuery: '/reports', persona: 'admin' },
-        { origin: appOrigin, pathAndQuery: '/profile', persona: 'viewer' },
-      ], baseGrant(), AbortSignal.timeout(30_000))
-
-      assert.equal(results.length, 4)
-      assert.equal(launches(), 1, 'one Chromium launch for the whole run')
-      assert.equal(fake.runtime.contexts.length, 3, 'one BrowserContext per persona (plus anonymous)')
-      assert.equal(fake.runtime.pages.length, 3, 'pages are reused, not recreated per visit')
-      assert.ok(fake.runtime.loadStateCalls.filter(state => state === 'networkidle').length >= 4,
-        'each visit waits for network-idle instead of a fixed 120 ms sleep')
-      assert.equal(fake.runtime.timeoutCalls, 0, 'no fixed settle sleeps when network-idle is available')
-      assert.equal(executed.filter(req => req.origin === appOrigin).length, 4, 'every navigation stays broker-proxied')
-
-      assert.equal(browser.getPoolStats().launches, 1)
-      assert.equal(browser.getPoolStats().activeContexts, 3)
-
-      await browser.close()
-      assert.equal(fake.closed, true, 'Chromium is closed by cleanup')
-      assert.ok(fake.runtime.contexts.every(context => context.closed), 'no pooled context survives cleanup')
-      assert.equal(browser.getPoolStats().activeContexts, 0)
-      assert.equal(browser.getPoolStats().contextsClosed, 3)
-    })
-
+  describe('v6 browser: isolated-visit session hydration', () => {
     test('hydrates HttpOnly cookies and localStorage/sessionStorage into the persona context', async (t: TestContext) => {
       const { broker } = makeFakeBroker()
       const { browser, fake } = await withBrowser(t, { broker })
@@ -985,9 +933,11 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
         sessionStorage: { step: '2' },
       }
 
-      const [visit] = await browser.visitPages([
+      const visit = await browser.visitPage(
         { origin: appOrigin, pathAndQuery: '/admin', persona: 'admin', sessionBundle: bundle },
-      ], baseGrant(), AbortSignal.timeout(30_000))
+        baseGrant(),
+        AbortSignal.timeout(30_000),
+      )
 
       const context = fake.runtime.contexts[0]!
       assert.equal(context.cookies.length, 1)
@@ -1000,53 +950,6 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
       assert.ok(initScript.includes('step'), 'sessionStorage seed key is installed')
       assert.deepEqual(visit.localStorageKeys, ['kovo_session', 'tenant'])
       assert.deepEqual(visit.sessionStorageKeys, ['step'])
-    })
-
-    test('seeds pooled contexts from the v6-auth persona browser attachment (HttpOnly + storage)', async (t: TestContext) => {
-      const { chmodSync } = await import('node:fs')
-      const dir = mkdtempSync(join(tmpdir(), 'kovo-v6-attach-'))
-      t.after(() => rmSync(dir, { recursive: true, force: true }))
-      const sessionPath = join(dir, 'session.json')
-      writeFileSync(sessionPath, JSON.stringify({
-        headerType: 'cookie',
-        value: 'legacy-cookie-value',
-        adapterUsed: 'manual',
-        bundle: {
-          cookies: [{
-            name: '__session', value: 'vault-cookie-value', domain: 'app.fixture.test', path: '/',
-            httpOnly: true, secure: true,
-          }],
-          storage: { localStorage: { vaultKey: 'vault-value' }, sessionStorage: { vaultStep: '1' } },
-        },
-      }), 'utf8')
-      chmodSync(sessionPath, 0o600)
-      const persona: ResolvedPersona = {
-        id: 'persona-admin',
-        handle: 'admin',
-        roleLabel: 'Admin',
-        originAllowlist: [appOrigin],
-        authKind: 'login',
-        headerName: null,
-        secret: 'legacy-cookie-value',
-        canaryMarkers: [],
-        sessionPath,
-      }
-
-      const { broker } = makeFakeBroker()
-      const { browser, fake } = await withBrowser(t, { broker })
-      fake.runtime.localStorageKeys = ['vaultKey']
-      fake.runtime.sessionStorageKeys = ['vaultStep']
-
-      const [visit] = await browser.visitPages([
-        { origin: appOrigin, pathAndQuery: '/admin', persona: 'admin' },
-      ], baseGrant({ personas: new Map([['admin', persona]]) }), AbortSignal.timeout(30_000))
-
-      const context = fake.runtime.contexts[0]!
-      assert.equal(context.cookies.length, 1, 'vault attachment contributes Playwright-ready cookies')
-      assert.equal(context.cookies[0]!.name, '__session')
-      assert.equal(context.cookies[0]!.httpOnly, true, 'HttpOnly is preserved from the vault attachment')
-      assert.ok(context.initScripts.join('\n').includes('vaultKey'), 'vault storage hydration script is installed')
-      assert.deepEqual(visit.sessionStorageKeys, ['vaultStep'])
     })
   })
 
@@ -1064,9 +967,11 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
         { url: `${cdnOrigin}/api/mutate`, method: 'POST', resourceType: 'fetch', body: '{"op":"write"}' },
       ]
 
-      const [visit] = await browser.visitPages([
+      const visit = await browser.visitPage(
         { origin: appOrigin, pathAndQuery: '/' },
-      ], baseGrant(), AbortSignal.timeout(30_000))
+        baseGrant(),
+        AbortSignal.timeout(30_000),
+      )
 
       const executedOrigins = executed.map(req => `${req.method} ${req.origin}`)
       assert.ok(executedOrigins.includes(`GET ${cdnOrigin}`), 'CDN asset GET is hydrated through the broker')
@@ -1089,43 +994,6 @@ describe('scoped SPA browser runtime (formerly v6-browser)', () => {
       assert.equal(isAssetOriginAllowed('ftp://cdn.fixture.test', { origins: ['cdn.fixture.test'] }), false)
       assert.equal(isAssetOriginAllowed(evilOrigin, { origins: [cdnOrigin] }), false)
       assert.equal(isAssetOriginAllowed(evilOrigin, undefined), false)
-    })
-  })
-
-  // ---------------------------------------------------------------------------------------------
-  // 3. WebSocket capture
-  // ---------------------------------------------------------------------------------------------
-
-  describe('v6 browser: WebSocket discovery', () => {
-    test('captures CDP Network.webSocket* events and merges them into discovery', async (t: TestContext) => {
-      const { broker } = makeFakeBroker()
-      const { browser, fake } = await withBrowser(t, { broker })
-      fake.runtime.onGoto = () => {
-        const cdp = fake.runtime.cdp
-        assert.ok(cdp, 'CDP session attached to the pooled page')
-        cdp.emit('Network.webSocketCreated', { requestId: 'ws-1', url: 'wss://app.fixture.test/socket' })
-        cdp.emit('Network.webSocketWillSendHandshakeRequest', {
-          requestId: 'ws-1', request: { headers: { 'Sec-WebSocket-Protocol': 'graphql-ws' } },
-        })
-        cdp.emit('Network.webSocketHandshakeResponseReceived', { requestId: 'ws-1', response: { status: 101 } })
-        cdp.emit('Network.webSocketFrameReceived', { requestId: 'ws-1', response: { opcode: 1, payloadData: '{"type":"welcome"}' } })
-        cdp.emit('Network.webSocketFrameSent', { requestId: 'ws-1', response: { opcode: 1, payloadData: '{"type":"subscribe"}' } })
-      }
-
-      const [visit] = await browser.visitPages([
-        { origin: appOrigin, pathAndQuery: '/realtime' },
-      ], baseGrant(), AbortSignal.timeout(30_000))
-
-      assert.ok(visit.webSockets && visit.webSockets.length === 1, 'socket observed through CDP')
-      const socket = visit.webSockets![0]!
-      assert.equal(socket.origin, appOrigin)
-      assert.equal(socket.handshakeStatus, 101)
-      assert.equal(socket.protocol, 'graphql-ws')
-      assert.equal(socket.frameCount, 2)
-      assert.deepEqual(socket.frames.map(frame => frame.direction), ['received', 'sent'])
-      assert.ok(visit.allRequests?.some(rec => rec.resourceType === 'websocket' && rec.origin === appOrigin),
-        'socket is merged into discovery request records')
-      assert.ok(fake.runtime.cdp!.sent.includes('Network.enable'), 'CDP Network domain enabled')
     })
   })
 
@@ -1853,7 +1721,7 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
       new URL(`ws://127.0.0.1:${port}/socket`),
       localAddr,
       {
-        egress: { proxy: null, mtls: null },
+        egress: { proxy: null, mtls: null }, maxBufferedBytes: 64 * 1024,
         cookie: 'sid=v6-session',
         headers: { Origin: `http://127.0.0.1:${port}` },
         timeoutMs: 5_000,

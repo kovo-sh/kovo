@@ -182,7 +182,7 @@ describe('structured BLOCKED_OPUS_REVIEW capture', () => {
     assert.equal(results.classifyMergeFailure(out['agents/s'].summary).reason, 'opus-review')
   })
 
-  it('runDeferredMerges saves a compact findings JSON under the Kovo tmp dir; merge-stream text is parsed too', async () => {
+  it('runRepairMerge saves a compact findings JSON under the Kovo tmp dir; merge-stream text is parsed too', async () => {
     const dir = tmp()
     const env = { KOVO_TMPDIR: join(dir, 'kt') }
     const summary = {
@@ -193,15 +193,16 @@ describe('structured BLOCKED_OPUS_REVIEW capture', () => {
       opusFindings: [{ branch: 'agents/s', sha: '1', findings: FINDINGS }],
     }
     const say: string[] = []
-    const merges = await results.runDeferredMerges(['agents/s', 'agents/t'], {
+    const merge = await results.runRepairMerge('agents/s', {
       repoRoot: dir,
       lockDir: join(dir, 'lock'),
       env,
       exists: () => true,
+      requireBatch: true,
       say: (l: string) => say.push(l),
       spawnSync: () => ({ status: 1, stdout: JSON.stringify(summary), stderr: '' }),
     })
-    const path = merges['agents/s'].opusFindingsPath
+    const path = merge.opusFindingsPath
     assert.ok(path.startsWith(join(dir, 'kt', vel.OPUS_FINDINGS_DIRNAME)))
     assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {
       branch: 'agents/s',
@@ -502,6 +503,7 @@ function salvageFixture({
     localWorktree: wt,
     out: null,
     autoMerge: true,
+    deferMerge: true,
   }
   const ctxFile = join(root, 'ctx.json')
   writeFileSync(
@@ -579,10 +581,8 @@ describe('summary-time exit-42 salvage', () => {
       new RegExp(`SALVAGED_CLEAN_COMMIT job=s sha=${tip.slice(0, 8)} reason=summary-exit-42`),
     )
     assert.ok(!existsSync(join(fx.wt, '.kovo-handoff.json')), 'handoff state cleared')
-    assert.deepEqual(merges, [
-      ['oxfmt'],
-      ['bash', 'scripts/merge-stream.sh', 'agents/s', '--remote-gate', 'auto'],
-    ])
+    assert.deepEqual(merges, [['oxfmt']], 'the hook only pre-gates; the merge train lands it')
+    assert.equal(result.mergePending, true)
     assert.equal(
       git(fx.repo, 'worktree', 'list', '--porcelain')
         .split('\n')

@@ -6,7 +6,12 @@ import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { validateExperimentsDir } from '../scripts/check-experiments.ts'
-import { buildScoreRows, formatArenaScorecard, parseArenaArgs } from '../scripts/arena-race.ts'
+import {
+  buildScoreRows,
+  formatArenaScorecard,
+  main as arenaMain,
+  parseArenaArgs,
+} from '../scripts/arena-race.ts'
 import type { ArenaScoreRow } from '../scripts/arena-race.ts'
 import {
   registerExperimentEngine,
@@ -14,6 +19,8 @@ import {
   listExperimentEngines,
 } from '../src/server/experiments/registry.ts'
 import type { ExperimentManifest, KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { runCliMain } from './helpers/run-cli-main.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const NOW = Date.parse('2026-12-07T00:00:00Z')
@@ -142,15 +149,7 @@ describe('validateExperimentsDir structural invariants', () => {
     )
   })
 
-  it('the real repo tree passes', () => {
-    const srcDir = join(ROOT, 'src/server')
-    const r = validateExperimentsDir({
-      experimentsDir: join(srcDir, 'experiments'),
-      srcDir,
-      nowMs: Date.now(),
-    })
-    assert.deepEqual(r.errors, [])
-  })
+  // The real repo tree is validated by the `check-experiments.ts` phase in scripts/worker-gate.sh (not re-walked here).
 })
 
 describe('experiment registry is strictly single-selector', () => {
@@ -260,7 +259,7 @@ describe('arena scorecard', () => {
 })
 
 describe('arena-race --dry-run', () => {
-  it('prints a placement plan on each target home node without running scans', () => {
+  it('prints a placement plan on each target home node without running scans', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-arena-'))
     tmpRoots.push(dir)
     const topo = join(dir, 'topology.json')
@@ -306,14 +305,9 @@ describe('arena-race --dry-run', () => {
         ['app1-twin', 'twin', 'kovo-worker-1'],
       ],
     )
-    const bad = spawnSync(
-      process.execPath,
-      ['scripts/arena-race.ts', '--engines', 'a+b', '--apps', 'app1', '--dry-run'],
-      {
-        cwd: ROOT,
-        encoding: 'utf8',
-        env: { ...process.env, KOVO_WARM_FARM_TOPOLOGY: topo },
-      },
+    // The spawn above is arena-race's real-process CLI smoke; the usage-error contract runs in-process.
+    const bad = await withEnv({ KOVO_WARM_FARM_TOPOLOGY: topo }, () =>
+      runCliMain(arenaMain, ['--engines', 'a+b', '--apps', 'app1', '--dry-run']),
     )
     assert.notEqual(bad.status, 0)
   })

@@ -6,15 +6,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  normalizeSeedBundle,
-  personaSessionBundle,
-} from '../src/server/boundary/browser/scoped-browser-session-bundle.ts'
+import { normalizeSeedBundle } from '../src/server/boundary/browser/scoped-browser-session-bundle.ts'
 import {
   CREDENTIAL_PROVENANCE_BUDGET,
   PERSONA_TOKEN_DISCOVERY_BUDGET,
 } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 
 const MAX_CHARS = CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars
 const MAX_ENTRIES = PERSONA_TOKEN_DISCOVERY_BUDGET.maxNodes
@@ -131,13 +127,5 @@ describe('normalizeSeedBundle atomic budget rejection', () => {
         }),
       rejected('header_control_chars'),
     )
-  })
-
-  test('legacy persona session material propagates the rejection', () => {
-    const personas = new Map([
-      ['alice', { sessionBundle: { headers: { Authorization: 'h'.repeat(MAX_CHARS + 1) } } }],
-    ])
-    const grant = { personas } as unknown as Grant
-    assert.throws(() => personaSessionBundle(grant, 'alice'), rejected('char_budget_exceeded'))
   })
 })

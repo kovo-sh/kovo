@@ -30,7 +30,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   createMemoryLeaseStore,
   leasesDisabled,
-  leasesToInflight,
   readLeaseSnapshot,
   releasePlacementLease,
   renewPlacementLease,
@@ -41,10 +40,11 @@ import { leaseTtlMs } from './lib/pool-profiles.mjs'
 import {
   DEFAULT_JOB_KIND,
   DEFAULT_SSH_TIMEOUT_MS,
-  MIN_HEADROOM,
+  GATE_PRIORITY_ADMISSION_RATIO,
   PoolConfigError,
+  STANDARD_ADMISSION_RATIO,
   computeHeadroom,
-  inflightWeight,
+  leaseInflight,
   loadPoolConfig,
   probePool,
   resolveProfile,
@@ -110,21 +110,21 @@ function leaseView(l) {
 }
 
 /**
- * Select + record one placement as a single pool-leases transaction over `state` (a probePool result).
+ * Select + record one placement as a single pool-leases transaction over `state` (a probePool result), under the
+ * SAME admission policy as `pick` / run-batch: `selectNode` gets the `jobKind` string (gate-priority tier, coordinator
+ * reserve, benchmark aversion) and the per-request cost profile `prof` via `opts.profile`; no floor override.
  * Returns the HTTP-shaped decision: { ok: true, action: 'place', leaseId, ... } | { ok: false, action: 'wait', ... }.
  */
-function placeOnLedger({
-  state, prof, jobKind, requestedNode, caller, pid, ttlSec, minHeadroom = MIN_HEADROOM, ledger, now = Date.now(),
-}) {
+function placeOnLedger({ state, prof, jobKind, requestedNode, caller, pid, ttlSec, ledger, now = Date.now() }) {
   const candidates = requestedNode
     ? state.nodes.filter((n) => n.name === requestedNode || n.host === requestedNode)
     : state.nodes
   const { decision, lease } = transactPlacement({
     ...ledger,
     now,
-    weight: inflightWeight,
+    jobKind,
     select: ({ inflightByNode, lastPlacedAt, leases }) =>
-      selectNode({ nodes: withContainerReservations(candidates, leases, now) }, prof, inflightByNode, { minHeadroom, lastPlacedAt }),
+      selectNode(withContainerReservations(candidates, leases, now), jobKind, inflightByNode, { profile: prof, lastPlacedAt }),
     lease: () => ({
       jobKind, caller, pid, ttlMs: Math.round(ttlSec * 1000), cores: prof.cores, ramGb: prof.ramGb, containers: prof.containers,
     }),
@@ -227,7 +227,6 @@ export function createPoolDaemonServer({
   sshTimeoutMs = DEFAULT_SSH_TIMEOUT_MS,
   probeCacheMs = DEFAULT_PROBE_CACHE_MS,
   defaultTtlSec,
-  minHeadroom = MIN_HEADROOM,
   env = process.env,
   ledger = ledgerOptionsFor(env, {
     store: leasesDisabled(env, process.execArgv) ? createMemoryLeaseStore() : undefined,
@@ -279,7 +278,7 @@ export function createPoolDaemonServer({
       const state = await getPoolState({ fresh: url.searchParams.get('fresh') === '1' })
       const t = now()
       const { leases, lastPlacedAt } = readLeaseSnapshot({ ...ledger, now: t })
-      const inflight = leasesToInflight(leases, t, { weight: inflightWeight })
+      const inflight = leaseInflight(leases, t)
       const nodesOut = withContainerReservations(state.nodes, leases, t).map((n) =>
         n.online ? { ...n, headroom: computeHeadroom(n, inflight[n.name]) } : n,
       )
@@ -289,7 +288,8 @@ export function createPoolDaemonServer({
         startedAt,
         port: actualPort,
         probedAt: state.probedAt,
-        minHeadroom,
+        minHeadroom: STANDARD_ADMISSION_RATIO,
+        gateMinHeadroom: GATE_PRIORITY_ADMISSION_RATIO,
         nodes: nodesOut,
         leases: leases.map(leaseView),
         inflightByNode: inflight,
@@ -321,7 +321,7 @@ export function createPoolDaemonServer({
       // Owner = the caller's PID when it sent one (crashed callers are pruned at once), else this daemon
       // (the lease then lives until its TTL unless heartbeated).
       const pid = bodyPid(body.pid) ?? process.pid
-      sendJson(res, 200, placeOnLedger({ state, prof, jobKind, requestedNode, caller, pid, ttlSec, minHeadroom, ledger, now: now() }))
+      sendJson(res, 200, placeOnLedger({ state, prof, jobKind, requestedNode, caller, pid, ttlSec, ledger, now: now() }))
       return
     }
 

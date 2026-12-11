@@ -437,7 +437,7 @@ export class LabRunner extends LabRunnerBase {
     }
 
     const mergedEnv: Record<string, string> = { ...(isPrimary ? labConfig.env : undefined), ...(service.env ?? {}) }
-    const dbKind = detectLabDatabaseKind({ image: imageName, command: cmd, env: mergedEnv })
+    const dbKind = detectLabDatabaseKind({ image: imageName, env: mergedEnv })
     if (dbKind === 'sqlite' && mergedEnv.DATABASE_URL) {
       mergedEnv.DATABASE_URL = rewriteSqliteDatabaseUrl(mergedEnv.DATABASE_URL)
     }
@@ -608,7 +608,7 @@ export class LabRunner extends LabRunnerBase {
         containerIds.push(launched.containerId)
         volumes.push(...launched.volumes)
         if (launched.builtImage) builtImages.push(launched.imageName)
-        const sidecarKind = detectLabDatabaseKind({ image: sidecar.image, command: sidecar.command, env: sidecar.env })
+        const sidecarKind = detectLabDatabaseKind({ image: sidecar.image, env: sidecar.env })
         const sidecarPort = sidecar.internalPort ?? defaultLabDatabasePort(sidecarKind ?? 'sqlite')
         if (sidecarPort) {
           if (!sidecarKind) baseUrls[sidecar.name] = `http://${sidecar.name}:${sidecarPort}`

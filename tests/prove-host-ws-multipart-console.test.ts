@@ -696,7 +696,13 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
       targetOrigin: lb.origin,
       send: loopbackSend,
       personas: [{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }],
-      sendWebsocket: { kind: 'bound', send: sendWebsocket },
+      sendWebsocket: {
+        kind: 'bound',
+        send: (persona, req, quiesce) => {
+          assert.equal(quiesce.kind, 'hop_lease', 'an explore kovo.ws hop holds no round lease')
+          return sendWebsocket(persona, req, { kind: 'hop_lease' })
+        },
+      },
     })
     const out = await host.runExploreScript({
       args: { bearer: BEARER },
@@ -746,7 +752,9 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
 
     // Run abort tears the port down before any further dial.
     run.abort(new Error('run aborted'))
-    await assert.rejects(sendWebsocket!(null, { origin: lb.origin, pathAndQuery: '/graphql' }))
+    await assert.rejects(
+      sendWebsocket!(null, { origin: lb.origin, pathAndQuery: '/graphql' }, { kind: 'hop_lease' }),
+    )
     assert.equal(lb.dials.length, 1)
   } finally {
     await lb.close()

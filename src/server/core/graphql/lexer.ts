@@ -99,8 +99,10 @@ export type GraphqlDocumentParseResult =
       readonly selected: GraphqlSelectedOp | GraphqlAmbiguousOp
       readonly anyMutation: boolean
       readonly literalSpans: readonly GraphqlLiteralSpan[]
-      /** Spec-lexed significant tokens (ignored tokens dropped) for consumers that walk the document tree. */
+      /** Spec-lexed significant tokens (ignored tokens dropped): the whitespace/comment-blind document signature. */
       readonly tokens: readonly GraphqlToken[]
+      /** The parsed executable-definition tree (operations in document order, fragments by name). */
+      readonly definitions: GraphqlDefinitions
     }
   | { readonly ok: false; readonly reason: GraphqlParseFailure; readonly truncated: boolean }
 
@@ -355,19 +357,64 @@ function lexDocument(
   return { ok: true, tokens }
 }
 
-type RawSelection =
-  | { readonly kind: 'field'; readonly field: string; readonly responseKey: string }
-  | { readonly kind: 'spread'; readonly name: string }
-  | { readonly kind: 'inline'; readonly selections: readonly RawSelection[] }
+/** Input value; `number` keeps its lexeme, `enum` is a bare name other than `true` / `false` / `null`. */
+export type GraphqlValue =
+  | { readonly kind: 'variable' | 'string' | 'number' | 'enum'; readonly text: string }
+  | { readonly kind: 'boolean'; readonly value: boolean }
+  | { readonly kind: 'null' }
+  | { readonly kind: 'list'; readonly items: readonly GraphqlValue[] }
+  | { readonly kind: 'object'; readonly fields: readonly GraphqlArgument[] }
+/** An argument or an input-object field (duplicates kept in source order). */
+export interface GraphqlArgument {
+  readonly name: string
+  readonly value: GraphqlValue
+}
+export interface GraphqlDirective {
+  readonly name: string
+  readonly args: readonly GraphqlArgument[]
+}
+export type GraphqlSelection =
+  | {
+      readonly kind: 'field'
+      readonly field: string
+      readonly responseKey: string
+      readonly args: readonly GraphqlArgument[]
+      readonly directives: readonly GraphqlDirective[]
+      readonly selections: readonly GraphqlSelection[]
+    }
+  | {
+      readonly kind: 'spread'
+      readonly name: string
+      readonly directives: readonly GraphqlDirective[]
+    }
+  | {
+      readonly kind: 'inline'
+      readonly typeCondition: string | null
+      readonly directives: readonly GraphqlDirective[]
+      readonly selections: readonly GraphqlSelection[]
+    }
 
 interface RawDefinition {
-  readonly selections: readonly RawSelection[]
+  readonly directives: readonly GraphqlDirective[]
+  readonly selections: readonly GraphqlSelection[]
   /** Fragment names spread anywhere inside the definition (any depth). */
   readonly spreads: ReadonlySet<string>
 }
-interface RawOperation extends RawDefinition {
+export interface GraphqlOperationNode extends RawDefinition {
   readonly type: GraphqlOperationType
   readonly name: string | null
+  /** `$name` definitions in source order; `defaultValue` is the const default, `null` when absent. */
+  readonly variables: ReadonlyArray<{
+    readonly name: string
+    readonly defaultValue: GraphqlValue | null
+  }>
+}
+export interface GraphqlFragmentNode extends RawDefinition {
+  readonly typeCondition: string
+}
+export interface GraphqlDefinitions {
+  readonly operations: readonly GraphqlOperationNode[]
+  readonly fragments: ReadonlyMap<string, GraphqlFragmentNode>
 }
 
 /** Unwinds the recursive descent with a structured failure; caught only by `parseGraphqlExecutableDocument`. */
@@ -387,8 +434,8 @@ const numberLiteralValue = (token: Token): number | string => {
 
 /** Recursive descent over the executable-definition grammar; depth-bounded by `maxNestingDepth`. */
 class ExecutableDocumentParser {
-  readonly operations: RawOperation[] = []
-  readonly fragments = new Map<string, RawDefinition>()
+  readonly operations: GraphqlOperationNode[] = []
+  readonly fragments = new Map<string, GraphqlFragmentNode>()
   readonly literalSpans: GraphqlLiteralSpan[] = []
   private readonly tokens: readonly Token[]
   private pos = 0
@@ -406,7 +453,8 @@ class ExecutableDocumentParser {
       this.spreads = new Set<string>()
       if (tok.kind === 'punct' && tok.value === '{') {
         const selections = this.parseSelectionSet()
-        this.operations.push({ type: 'query', name: null, selections, spreads: this.spreads })
+        const shorthand = { type: 'query', name: null, variables: [], directives: [] } as const
+        this.operations.push({ ...shorthand, selections, spreads: this.spreads })
       } else if (tok.kind === 'name' && OPERATION_TYPES.has(tok.value)) {
         this.parseOperation()
       } else if (tok.kind === 'name' && tok.value === 'fragment') {
@@ -460,37 +508,41 @@ class ExecutableDocumentParser {
   private parseOperation(): void {
     const type = this.expectName() as GraphqlOperationType
     const name = this.atName() ? this.expectName() : null
-    if (this.atPunct('(')) this.parseVariableDefinitions()
-    this.parseDirectives(false)
+    const variables = this.atPunct('(') ? this.parseVariableDefinitions() : []
+    const directives = this.parseDirectives(false)
     const selections = this.parseSelectionSet()
-    this.operations.push({ type, name, selections, spreads: this.spreads })
+    this.operations.push({ type, name, variables, directives, selections, spreads: this.spreads })
   }
 
   private parseFragment(): void {
     this.pos += 1
     const name = this.expectName()
     if (name === 'on' || this.expectName() !== 'on') throw new GraphqlParseAbort('unexpected_token')
-    this.expectName()
-    this.parseDirectives(false)
+    const typeCondition = this.expectName()
+    const directives = this.parseDirectives(false)
     const selections = this.parseSelectionSet()
     if (this.fragments.has(name)) throw new GraphqlParseAbort('duplicate_fragment_name')
-    this.fragments.set(name, { selections, spreads: this.spreads })
+    this.fragments.set(name, { typeCondition, directives, selections, spreads: this.spreads })
   }
 
-  private parseVariableDefinitions(): void {
+  private parseVariableDefinitions(): GraphqlOperationNode['variables'] {
+    const variables: Array<GraphqlOperationNode['variables'][number]> = []
     this.expectPunct('(')
     do {
       this.expectPunct('$')
-      this.expectName()
+      const name = this.expectName()
       this.expectPunct(':')
       this.parseType()
+      let defaultValue: GraphqlValue | null = null
       if (this.atPunct('=')) {
         this.pos += 1
-        this.parseValue(true, null)
+        defaultValue = this.parseValue(true, null)
       }
+      variables.push({ name, defaultValue })
       this.parseDirectives(false)
     } while (!this.atPunct(')'))
     this.pos += 1
+    return variables
   }
 
   private parseType(): void {
@@ -507,22 +559,26 @@ class ExecutableDocumentParser {
   }
 
   /** `record`: directives inside a selection set contribute literal spans; operation/fragment-level ones do not. */
-  private parseDirectives(record: boolean): void {
+  private parseDirectives(record: boolean): GraphqlDirective[] {
+    const directives: GraphqlDirective[] = []
     while (this.atPunct('@')) {
       this.pos += 1
-      this.expectName()
-      if (this.atPunct('(')) this.parseArguments(record)
+      const name = this.expectName()
+      directives.push({ name, args: this.atPunct('(') ? this.parseArguments(record) : [] })
     }
+    return directives
   }
 
-  private parseArguments(record: boolean): void {
+  private parseArguments(record: boolean): GraphqlArgument[] {
+    const args: GraphqlArgument[] = []
     this.expectPunct('(')
     do {
-      const arg = this.expectName()
+      const name = this.expectName()
       this.expectPunct(':')
-      this.parseValue(false, record ? [arg] : null)
+      args.push({ name, value: this.parseValue(false, record ? [name] : null) })
     } while (!this.atPunct(')'))
     this.pos += 1
+    return args
   }
 
   private recordLiteral(
@@ -544,53 +600,64 @@ class ExecutableDocumentParser {
     this.literalSpans.push({ keyPath, start: tok.start, end: tok.end, value, valueKind })
   }
 
-  private parseValue(isConst: boolean, keyPath: readonly string[] | null): void {
+  private parseValue(isConst: boolean, keyPath: readonly string[] | null): GraphqlValue {
     const tok = this.peek()
     this.pos += 1
-    if (tok.kind === 'string') return this.recordLiteral(keyPath, tok, tok.value)
-    if (tok.kind === 'int' || tok.kind === 'float')
-      return this.recordLiteral(keyPath, tok, numberLiteralValue(tok))
+    if (tok.kind === 'string') {
+      this.recordLiteral(keyPath, tok, tok.value)
+      return { kind: 'string', text: tok.value }
+    }
+    if (tok.kind === 'int' || tok.kind === 'float') {
+      this.recordLiteral(keyPath, tok, numberLiteralValue(tok))
+      return { kind: 'number', text: tok.value }
+    }
     if (tok.kind === 'name') {
-      if (tok.value === 'true' || tok.value === 'false')
+      if (tok.value === 'true' || tok.value === 'false') {
         this.recordLiteral(keyPath, tok, tok.value === 'true')
-      else if (tok.value === 'null') this.recordLiteral(keyPath, tok, null)
-      return
+        return { kind: 'boolean', value: tok.value === 'true' }
+      }
+      if (tok.value !== 'null') return { kind: 'enum', text: tok.value }
+      this.recordLiteral(keyPath, tok, null)
+      return { kind: 'null' }
     }
-    if (tok.value === '$' && !isConst) {
-      this.expectName()
-      return
-    }
+    if (tok.value === '$' && !isConst) return { kind: 'variable', text: this.expectName() }
     if (tok.value === '[') return this.parseListValue(isConst, keyPath)
     if (tok.value === '{') return this.parseObjectValue(isConst, keyPath)
     throw new GraphqlParseAbort('unexpected_token')
   }
 
-  private parseListValue(isConst: boolean, keyPath: readonly string[] | null): void {
+  private parseListValue(isConst: boolean, keyPath: readonly string[] | null): GraphqlValue {
     this.enter()
-    let index = 0
-    while (!this.atPunct(']')) {
-      this.parseValue(isConst, keyPath === null ? null : [...keyPath, String(index)])
-      index += 1
-    }
+    const items: GraphqlValue[] = []
+    while (!this.atPunct(']'))
+      items.push(
+        this.parseValue(isConst, keyPath === null ? null : [...keyPath, String(items.length)]),
+      )
     this.pos += 1
     this.leave()
+    return { kind: 'list', items }
   }
 
-  private parseObjectValue(isConst: boolean, keyPath: readonly string[] | null): void {
+  private parseObjectValue(isConst: boolean, keyPath: readonly string[] | null): GraphqlValue {
     this.enter()
+    const fields: GraphqlArgument[] = []
     while (!this.atPunct('}')) {
-      const field = this.expectName()
+      const name = this.expectName()
       this.expectPunct(':')
-      this.parseValue(isConst, keyPath === null ? null : [...keyPath, field])
+      fields.push({
+        name,
+        value: this.parseValue(isConst, keyPath === null ? null : [...keyPath, name]),
+      })
     }
     this.pos += 1
     this.leave()
+    return { kind: 'object', fields }
   }
 
-  private parseSelectionSet(): RawSelection[] {
+  private parseSelectionSet(): GraphqlSelection[] {
     this.enter()
     this.expectPunct('{')
-    const selections: RawSelection[] = []
+    const selections: GraphqlSelection[] = []
     do selections.push(this.parseSelection())
     while (!this.atPunct('}'))
     this.pos += 1
@@ -598,21 +665,21 @@ class ExecutableDocumentParser {
     return selections
   }
 
-  private parseSelection(): RawSelection {
+  private parseSelection(): GraphqlSelection {
     if (this.atPunct('...')) {
       this.pos += 1
       if (this.atName() && this.peek().value !== 'on') {
         const name = this.expectName()
         this.spreads.add(name)
-        this.parseDirectives(true)
-        return { kind: 'spread', name }
+        return { kind: 'spread', name, directives: this.parseDirectives(true) }
       }
+      let typeCondition: string | null = null
       if (this.atName()) {
         this.pos += 1
-        this.expectName()
+        typeCondition = this.expectName()
       }
-      this.parseDirectives(true)
-      return { kind: 'inline', selections: this.parseSelectionSet() }
+      const directives = this.parseDirectives(true)
+      return { kind: 'inline', typeCondition, directives, selections: this.parseSelectionSet() }
     }
     const responseKey = this.expectName()
     let field = responseKey
@@ -620,10 +687,10 @@ class ExecutableDocumentParser {
       this.pos += 1
       field = this.expectName()
     }
-    if (this.atPunct('(')) this.parseArguments(true)
-    this.parseDirectives(true)
-    if (this.atPunct('{')) this.parseSelectionSet()
-    return { kind: 'field', field, responseKey }
+    const args = this.atPunct('(') ? this.parseArguments(true) : []
+    const directives = this.parseDirectives(true)
+    const selections = this.atPunct('{') ? this.parseSelectionSet() : []
+    return { kind: 'field', field, responseKey, args, directives, selections }
   }
 }
 
@@ -652,7 +719,7 @@ function validateDefinitions(parser: ExecutableDocumentParser): GraphqlParseFail
 
 /** Root fields with inline fragments flattened and (acyclic) fragment spreads resolved, within the expansion budget. */
 function flattenRootSelections(
-  raw: readonly RawSelection[],
+  raw: readonly GraphqlSelection[],
   fragments: ReadonlyMap<string, RawDefinition>,
   budget: { remaining: number },
   out: GraphqlRootSelection[] = [],
@@ -719,5 +786,6 @@ export function parseGraphqlExecutableDocument(
     anyMutation: operations.some(op => op.type === 'mutation'),
     literalSpans: parser.literalSpans,
     tokens: lexed.tokens,
+    definitions: { operations: parser.operations, fragments: parser.fragments },
   }
 }

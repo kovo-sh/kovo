@@ -1,9 +1,17 @@
 /**
  * Bounded run-detail projection + cursor-paged event history for the run workspace (`runData`,
- * `readRunEventsPage`, `readRunDetailSlice`, `runShellData` in `src/actions.ts`).
+ * `readRunEventsPage`, `runShellData` in `src/actions.ts`).
  */
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import { MERGED_DUPLICATE_PLACEMENT, projectRunFindings, runFindingsScopeContext } from '../../../findings-view.ts'
+import type {
+  CanonicalSeverity,
+  FindingDisposition,
+  FindingPlacementExclusion,
+  FindingsViewInputRow,
+  RunScopeInput,
+} from '../../../findings-view.ts'
 import {
   autoAdmitAnchorForOrigin,
   matchesAutoAdmitAnchor,
@@ -11,6 +19,7 @@ import {
 } from '../../discovery/surface/subdomain-discovery.ts'
 import { modelReady } from '../../runtime/llm/model-settings.ts'
 import * as tables from '../../storage/schema.ts'
+import { toClientProject } from '../../storage/store-projects-core.ts'
 import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
 import { serializeLabTarget } from './lab.ts'
@@ -58,6 +67,54 @@ export interface SerializableRunEvent {
   createdAt: number
 }
 
+/**
+ * Server-authoritative `projectRunFindings` placement of one persisted finding row, attached to every
+ * `runData` finding so headless clients (`kovo runs`, `kovo mcp`) never re-derive report/SARIF buckets.
+ * `merged_duplicate` marks a row folded into another row by chain dedupe or baseline-header collapse;
+ * `projectRunFindings` skips such rows so the UI's re-projection of `runData` stays idempotent.
+ */
+export interface RunFindingProjection {
+  disposition: FindingDisposition
+  effectiveSeverity: CanonicalSeverity
+  excludedReason: FindingPlacementExclusion | null
+}
+
+/** Attach the run-scoped `projectRunFindings` placement (same scope context as the UI headline + SARIF). */
+export function attachFindingProjections<T extends FindingsViewInputRow>(
+  findings: readonly T[],
+  run: RunScopeInput,
+  facts: Parameters<typeof runFindingsScopeContext>[1],
+): Array<T & { projection: RunFindingProjection }> {
+  const scope = runFindingsScopeContext(run, facts)
+  // Surviving rows ship the projected (chain-merged / header-collapsed) row the projection describes, so
+  // status, replaySpecId and evidence always agree with the disposition and with the UI's view.
+  const placed = new Map<string, T & { projection: RunFindingProjection }>()
+  for (const item of projectRunFindings(findings, scope).items) {
+    placed.set(item.finding.id, {
+      ...item.finding,
+      projection: {
+        disposition: item.disposition,
+        effectiveSeverity: item.effectiveSeverity,
+        excludedReason: item.excludedReason ?? null,
+      },
+    })
+  }
+  return findings.map(f => {
+    const own = placed.get(f.id)
+    if (own) return own
+    // Folded into a surviving row: keep the row's own placement, never list it on its own.
+    const solo = projectRunFindings([f], scope).items[0]!
+    return {
+      ...f,
+      projection: {
+        disposition: solo.disposition,
+        effectiveSeverity: solo.effectiveSeverity,
+        excludedReason: solo.excludedReason ?? MERGED_DUPLICATE_PLACEMENT,
+      },
+    }
+  })
+}
+
 export interface RunProjectionQueryDeps extends ScopeRankingDeps {
   tables: typeof tables
   and: typeof and
@@ -91,7 +148,7 @@ export function buildBoundedRunProjection(
   }
 
   // Ascending append-only feeds (chat, board, facts, evidence) project their NEWEST `cap` rows, still in
-  // ascending order, so post #cap+1 onward stays visible; older rows page in via `readRunDetailSlice`.
+  // ascending order, so post #cap+1 onward stays visible; older rows page in via an offset-paged `runDetail` read.
   db.flushNow()
   const newestWindow = (
     table: typeof deps.tables.messages | typeof deps.tables.boardMessages | typeof deps.tables.facts | typeof deps.tables.evidence,
@@ -170,6 +227,8 @@ export function buildBoundedRunProjection(
 
   return {
     ...detail,
+    project: toClientProject(detail.project),
+    findings: attachFindingProjections(detail.findings, detail.run, detail),
     subdomainDiscoveryPending,
     includeSubdomainOrigins,
     scopePersonaOrigins,
@@ -190,7 +249,7 @@ export function buildBoundedRunProjection(
         events: totals.events > caps.events,
       },
       // Offsets where the next OLDER page continues: newest-first exchanges resume after the inline page; the
-      // ascending newest-N feeds resume below their window start (`readRunDetailSlice` with offset < cursor).
+      // ascending newest-N feeds resume below their window start (an offset-paged `runDetail` read below the cursor).
       cursors: {
         eventsHead: detail.cursor,
         exchangesOffset: detail.exchangesSummary.length,
@@ -312,49 +371,6 @@ function readRunEventsPage(
   )
 }
 
-interface RunDetailSliceInput {
-  runId: string
-  section: 'exchanges' | 'messages' | 'facts' | 'evidence' | 'endpoints' | 'boardMessages'
-  offset: number
-  limit: number
-}
-
-function readRunDetailSlice({ store }: ActionContext, data: RunDetailSliceInput) {
-  const db = store()
-  const page = { offset: data.offset, limit: data.limit }
-  const detail = db.runDetail(data.runId, {
-    includeTotals: true,
-    evidence: data.section === 'evidence' ? page : { limit: 1 },
-    facts: data.section === 'facts' ? page : { limit: 1 },
-    exchanges: data.section === 'exchanges' ? page : { limit: 1 },
-    endpoints: data.section === 'endpoints' ? page : { limit: 1 },
-    messages: data.section === 'messages' ? page : { limit: 1 },
-    boardMessages: data.section === 'boardMessages' ? page : { limit: 1 },
-  })
-  const totals = detail.paging?.totals
-  const items = data.section === 'exchanges'
-    ? detail.exchangesSummary
-    : data.section === 'messages'
-      ? detail.messages
-      : data.section === 'facts'
-        ? detail.facts
-        : data.section === 'evidence'
-          ? detail.evidence
-          : data.section === 'endpoints'
-            ? detail.endpoints
-            : detail.boardMessages
-  const totalCount = totals ? totals[data.section] : items.length
-  const nextOffset = data.offset + items.length
-  return {
-    section: data.section,
-    items,
-    totalCount,
-    offset: data.offset,
-    nextOffset,
-    hasMore: nextOffset < totalCount,
-  }
-}
-
 // Run workspace shell: the run switcher (every run in the workspace, newest first, with
 // project names) and true totals for lists the run detail caps (exchanges, events).
 function runShellData({ store }: ActionContext, data: { runId: string }) {
@@ -365,6 +381,5 @@ function runShellData({ store }: ActionContext, data: { runId: string }) {
 export const runProjectionRpc = Object.freeze({
   runData,
   readRunEventsPage,
-  readRunDetailSlice,
   runShellData,
 })

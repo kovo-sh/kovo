@@ -10,8 +10,10 @@
  * scraping in `storage-maintenance.ts`:
  *  - optional tables/columns are detected explicitly via `PRAGMA table_info` (a missing optional
  *    table is a legitimate "nothing to protect"; a missing REQUIRED table is a `schema_missing` fault);
- *  - the snapshot runs inside ONE `BEGIN IMMEDIATE` transaction that also pins every evidence row of
- *    an active run (`reason = 'active_run'`) and releases stale active-run pins;
+ *  - a SHORT `BEGIN IMMEDIATE` write transaction pins every evidence row of an active run
+ *    (`reason = 'active_run'`), releases stale active-run pins, and prunes expired pins; the full-table
+ *    liveness scans then run inside ONE read (`BEGIN DEFERRED`) transaction, so they observe a single
+ *    consistent WAL snapshot (including the pins just committed) without holding the write lock;
  *  - ANY liveness query error (SQLITE_BUSY after bounded retry, corrupt reference JSON, ...) returns a
  *    `fault` StageResult. Callers MUST then abort GC with zero rows/files deleted.
  *
@@ -183,8 +185,10 @@ export interface GcLivenessOptions {
   isRunEligibleForGc: (status: string) => boolean
   /** Tenant id -> on-disk blob partition segment. */
   tenantSegment: (tenantId: string) => string
-  /** Executes `fn` inside ONE `BEGIN IMMEDIATE` write transaction (Store.transaction). */
+  /** Executes `fn` inside ONE `BEGIN IMMEDIATE` write transaction (Store.transaction): active-run pin sync only. */
   inWriteTransaction: <T>(fn: () => T) => T
+  /** Executes `fn` inside ONE read (`BEGIN DEFERRED`) transaction: every full-table liveness scan. */
+  inReadTransaction: <T>(fn: () => T) => T
   /** Bounded SQLITE_BUSY retry attempts for the whole snapshot transaction. Default 3. */
   maxBusyAttempts?: number
   now?: number
@@ -224,7 +228,31 @@ function extractEvidenceIds(raw: string, table: string): string[] {
   return out
 }
 
-function readSnapshot(client: DatabaseSync, options: GcLivenessOptions, now: number): GcLivenessSnapshot {
+interface PinSyncPhase {
+  /** In-memory active runs plus `status = 'running'` rows observed under the write lock. */
+  activeRunIds: Set<string>
+  pins: { pinned: number; released: number; expired: number }
+}
+
+function assertRequiredTables(cols: (table: string) => Set<string>): void {
+  for (const table of REQUIRED_TABLES) {
+    if (cols(table).size === 0) throw new StageError('schema_missing', `Required liveness table ${table} is missing.`)
+  }
+}
+
+/** Write phase: the ONLY liveness writes (pin sync). Indexed lookups only, so the write lock is held briefly. */
+function syncPins(client: DatabaseSync, options: GcLivenessOptions, now: number): PinSyncPhase {
+  assertRequiredTables(table => tableColumns(client, table))
+  const activeRunIds = new Set<string>()
+  for (const id of options.inMemoryActiveRunIds ?? []) if (id) activeRunIds.add(id)
+  for (const row of client.prepare("SELECT id FROM runs WHERE status = 'running'").all() as Array<{ id: string | null }>) {
+    if (row.id) activeRunIds.add(row.id)
+  }
+  const pins = new EvidencePinsRepository(client).syncActiveRunPins(activeRunIds, now)
+  return { activeRunIds, pins }
+}
+
+function readSnapshot(client: DatabaseSync, options: GcLivenessOptions, now: number, pinPhase: PinSyncPhase): GcLivenessSnapshot {
   const columns = new Map<string, Set<string>>()
   const cols = (table: string): Set<string> => {
     let found = columns.get(table)
@@ -234,12 +262,10 @@ function readSnapshot(client: DatabaseSync, options: GcLivenessOptions, now: num
     }
     return found
   }
-  for (const table of REQUIRED_TABLES) {
-    if (cols(table).size === 0) throw new StageError('schema_missing', `Required liveness table ${table} is missing.`)
-  }
+  assertRequiredTables(cols)
 
-  const activeRunIds = new Set<string>()
-  for (const id of options.inMemoryActiveRunIds ?? []) if (id) activeRunIds.add(id)
+  // A run that started after the pin phase is still protected via `status = 'running'` below.
+  const activeRunIds = new Set<string>(pinPhase.activeRunIds)
   const allRunRows = client.prepare('SELECT id, status FROM runs').all() as Array<{ id: string; status: string }>
   const liveRunIds = new Set<string>()
   const protectedRunIds = new Set<string>()
@@ -305,7 +331,6 @@ function readSnapshot(client: DatabaseSync, options: GcLivenessOptions, now: num
   }
 
   const pinsRepo = new EvidencePinsRepository(client)
-  const pins = pinsRepo.syncActiveRunPins(activeRunIds, now)
   const pinnedEvidenceIds = pinsRepo.listPinnedEvidenceIds(now)
   const pinnedRunIds = pinsRepo.listPinnedRunIds(now)
   for (const id of pinnedEvidenceIds) {
@@ -324,13 +349,14 @@ function readSnapshot(client: DatabaseSync, options: GcLivenessOptions, now: num
     referencedBlobs,
     pinnedEvidenceIds,
     pinnedRunIds,
-    pins,
+    pins: pinPhase.pins,
   }
 }
 
 /**
- * Take the authoritative GC liveness snapshot inside ONE write transaction. Any query error (after a
- * bounded SQLITE_BUSY retry of the whole transaction) yields a `fault`: GC callers MUST delete nothing.
+ * Take the authoritative GC liveness snapshot: a short write transaction syncs active-run pins, then ONE read
+ * transaction scans every liveness table. Any query error (after a bounded SQLITE_BUSY retry of both phases)
+ * yields a `fault`: GC callers MUST delete nothing.
  */
 export function collectGcLivenessSnapshot(
   client: DatabaseSync,
@@ -339,7 +365,10 @@ export function collectGcLivenessSnapshot(
   const now = options.now ?? Date.now()
   return attempt(
     'gc.liveness',
-    () => options.inWriteTransaction(() => readSnapshot(client, options, now)),
+    () => {
+      const pinPhase = options.inWriteTransaction(() => syncPins(client, options, now))
+      return options.inReadTransaction(() => readSnapshot(client, options, now, pinPhase))
+    },
     { maxAttempts: options.maxBusyAttempts ?? 3 },
   )
 }

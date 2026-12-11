@@ -48,9 +48,9 @@ function withTempStore(fn: (ctx: { dir: string; store: Store }) => Promise<void>
   }
 }
 
-test('listProjectMountedRepos returns empty list when unset and inspects git + non-git repos', withTempDir(dir => {
+test('listProjectMountedRepos returns empty list when unset and inspects git + non-git repos', withTempDir(async dir => {
   const projectId = randomUUID()
-  assert.deepEqual(listProjectMountedRepos(dir, projectId), [])
+  assert.deepEqual(await listProjectMountedRepos(dir, projectId), [])
 
   const reposDir = projectReposDir(dir, projectId)
   const gitRepoDir = join(reposDir, 'acme', 'api-service')
@@ -67,7 +67,7 @@ test('listProjectMountedRepos returns empty list when unset and inspects git + n
   mkdirSync(plainRepoDir, { recursive: true })
   writeFileSync(join(plainRepoDir, 'package.json'), '{"name":"web-app"}\n')
 
-  const listed = listProjectMountedRepos(dir, projectId)
+  const listed = await listProjectMountedRepos(dir, projectId)
   assert.equal(listed.length, 2)
   assert.equal(listed[0].fullName, 'acme/api-service')
   assert.equal(listed[0].mountPath, '/repos/acme/api-service')
@@ -209,6 +209,19 @@ test('updateProjectSpecInStore updates name, kind, origin, content in place with
   assert.equal(fetched.kind, 'routes')
   assert.equal(fetched.origin, null)
   assert.equal(fetched.content, '# Updated routes\nGET /v2/health\n')
+
+  // Spec edits redact values structurally: JSON stays parseable and path keys survive.
+  updateProjectSpecInStore(store, {
+    requestId: randomUUID(),
+    projectId: project.id,
+    specId: imported.id,
+    name: 'renamed-routes.md',
+    kind: 'openapi',
+    origin: null,
+    content: '{"paths":{"/v1/secret":{"get":{"x":"api_key=AKIAIOSFODNN7EXAMPLE"}}}}',
+  })
+  const editedSpec = JSON.parse(store.getProjectSpec(project.id, imported.id).content)
+  assert.deepEqual(editedSpec, { paths: { '/v1/secret': { get: { x: '[redacted]' } } } })
 
   // Reject colliding rename against another spec in the same project
   assert.throws(

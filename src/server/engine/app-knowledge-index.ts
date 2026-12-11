@@ -3,31 +3,28 @@
  *
  * `buildProtocolSurface` resolves the host-known protocol picture of the target from the run session's inputs (live
  * routes, policy role-guard leads, GraphQL SDL operations, runtime Server Actions, observed tenant headers, host role
- * premises, route-bound sink hypotheses) into ONE frozen, byte-stable `ProtocolSurface`. Both turn sources record it
+ * premises) into ONE frozen, byte-stable `ProtocolSurface`. Both turn sources record it
  * (`session.protocol_surface` telemetry) and the REPL exploration catalog (`buildExploreProtocolSurface`) reads it.
  *
  * Strictly read-only: it never enqueues work and never pre-harvests the repo. Ranking is purely structural (guard
- * evidence, sink counts, stable ordering) — no vocabulary lists or semantic regexes.
+ * evidence, stable ordering) — no vocabulary lists or semantic regexes.
  */
 import type { GraphqlSdlOperation } from '../discovery/audit/data-access-obligations.ts'
 import {
   bindServerActionsToPolicyLeads,
   type MissingRoleGuardLead,
 } from '../discovery/audit/policy-model-extractor.ts'
-import type { CompiledSinkHypothesis } from '../discovery/audit/sink-hypothesis-compiler.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { rankGraphqlOperations, type RankedGraphqlOperation } from './graphql-op-priority.ts'
 import { resolveGraphqlSurface } from './matrix-sweep-graphql-ops.ts'
 import type { RuntimeServerAction } from './probing-helpers.ts'
 import type { GridRoute } from './proxy-grid.ts'
-import { sinkHypothesisRisk } from './swarm-blackboard.ts'
-import { orderHypothesisUnitsByFamilyDiversity } from './swarm-hypothesis-unit-order.ts'
 import { resolveTrpcMountPrefix } from './trpc-mount-prefix.ts'
 import {
   buildHostRolePremisesFromPolicy,
   type IntraTenantRolePremise,
-} from '../verify/inline/live-tenancy-verifier.ts'
+} from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 
 /**
  * Structural subset of the run session's `SessionStaticSurface` (`orchestration/session-static-surface.ts`) the live
@@ -44,8 +41,6 @@ export interface BriefingServerAction {
   readonly page?: string
   /** A white-box role-guard lead binds to this action (`bindServerActionsToPolicyLeads`). */
   readonly policyBound: boolean
-  /** Route-bound sink hypotheses whose entrypoint is this action (absent when none). */
-  readonly sinkHypotheses?: number
 }
 
 export interface BriefingTrpcProcedure {
@@ -78,8 +73,6 @@ export interface ProtocolSurface {
   /** Tenant-context header names observed on the wire / persona ledger (lower-cased, sorted, deduped). */
   readonly tenantHeaders: readonly string[]
   readonly rolePremises: readonly BriefingRolePremise[]
-  /** Route-bound sink hypotheses, risk-ranked (`sinkHypothesisRisk`); Tier-0 `hyp/*` units + dossiers read these. */
-  readonly sinkHypotheses: readonly CompiledSinkHypothesis[]
 }
 
 export interface ProtocolSurfaceInput {
@@ -89,7 +82,6 @@ export interface ProtocolSurfaceInput {
   readonly serverActions?: readonly RuntimeServerAction[]
   readonly observedTenantHeaders?: readonly string[]
   readonly hostRolePremises?: readonly IntraTenantRolePremise[]
-  readonly sinkHypotheses?: readonly CompiledSinkHypothesis[]
 }
 
 const TRPC_SCHEME = 'trpc:'
@@ -191,28 +183,6 @@ function surfaceRolePremises(
   )
 }
 
-/**
- * Family-diversified sink hypothesis order (the Tier-0 unit invariant, `orderHypothesisUnitsByFamilyDiversity`, applied
- * per hypothesis): round-robin across sink families, rarest family first, riskiest (`sinkHypothesisRisk`) then `id`
- * within a family. A bulk family (dozens of ORM rows) can never bury a single CWE-306 lead on every downstream surface
- * (index, Turn-1 briefing, architecture map, dossiers). Byte-stable for identical input.
- */
-export function orderSinkHypothesesByFamilyDiversity<
-  T extends Pick<
-    CompiledSinkHypothesis,
-    'id' | 'family' | 'hops' | 'unboundParams' | 'operationKey' | 'requestShapeHint'
-  >,
->(hs: readonly T[]): T[] {
-  const groups = hs.map(h => ({
-    h,
-    module: h.id,
-    family: h.family,
-    risk: sinkHypothesisRisk(h),
-    ids: 1,
-  }))
-  return orderHypothesisUnitsByFamilyDiversity(groups).map(g => g.h)
-}
-
 /** Runtime Server Actions deduplicated by normalized `actionId` (first wins; later rows fill missing export/page). */
 function dedupeServerActions(list: readonly RuntimeServerAction[]): RuntimeServerAction[] {
   const byId = new Map<string, RuntimeServerAction>()
@@ -236,16 +206,6 @@ export function buildProtocolSurface(input: ProtocolSurfaceInput): ProtocolSurfa
   const boundIds = new Set(
     leads.map(l => l.nextActionId?.trim().toLowerCase()).filter((id): id is string => !!id),
   )
-  const sinkHypotheses = orderSinkHypothesesByFamilyDiversity(input.sinkHypotheses ?? [])
-  // Sink hypotheses per live action entrypoint (`#next-action:<id>`).
-  const sinksAt = new Map<string, number>()
-  for (const h of sinkHypotheses) {
-    const mark = h.operationKey.indexOf('#next-action:')
-    if (h.entrypointKind !== 'server_action' || mark < 0) continue
-    const key = `id:${h.operationKey.slice(mark + '#next-action:'.length).toLowerCase()}`
-    sinksAt.set(key, (sinksAt.get(key) ?? 0) + 1)
-  }
-  const sinkCount = (n: number | undefined) => (n ? { sinkHypotheses: n } : {})
   const live: BriefingServerAction[] = actions.map(a => {
     const page = a.pageRoute ?? a.pagePath
     const id = a.actionId.trim().toLowerCase()
@@ -255,12 +215,10 @@ export function buildProtocolSurface(input: ProtocolSurfaceInput): ProtocolSurfa
       ...(a.exportName ? { exportName: a.exportName } : {}),
       ...(page ? { page } : {}),
       policyBound: boundIds.has(id),
-      ...sinkCount(sinksAt.get(`id:${id}`)),
     }
   })
-  // Risk-ranked: role-guard-bound, then sink-bound (more hypotheses first).
-  const risk = (a: BriefingServerAction): number =>
-    (a.policyBound ? 1_000 : 0) + (a.sinkHypotheses ?? 0) * 10
+  // Risk-ranked: role-guard-bound first.
+  const risk = (a: BriefingServerAction): number => (a.policyBound ? 1 : 0)
   const serverActions = live.sort(
     (a, b) => risk(b) - risk(a) || cmp(a.page ?? '', b.page ?? '') || cmp(a.actionId, b.actionId),
   )
@@ -289,6 +247,5 @@ export function buildProtocolSurface(input: ProtocolSurfaceInput): ProtocolSurfa
     graphqlOperations: Object.freeze(graphqlOperations),
     tenantHeaders: Object.freeze(tenantHeaders),
     rolePremises: Object.freeze(rolePremises),
-    sinkHypotheses: Object.freeze(sinkHypotheses),
   })
 }

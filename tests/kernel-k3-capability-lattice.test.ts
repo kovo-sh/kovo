@@ -322,3 +322,39 @@ test('K3 opus-review FP: before/after readbacks must be byte-identical requests 
   assert.equal(evaluateSuperiorTargetMutation({ ...base, facts: fs, mutationExchangeId: raws[3]!.exchangeId, beforeExchangeId: raws[2]!.exchangeId,
     afterExchangeId: raws[4]!.exchangeId }).ok, false)
 })
+
+// ---- BL-Kernel P2: no silent leaf truncation (fail closed) ----------------------------------------------
+
+const nestedPast = (leaf: unknown, depth = 20): unknown => (depth === 0 ? leaf : { n: nestedPast(leaf, depth - 1) })
+
+const LEAF_BUDGET = { ok: false, rejectedBy: 'leaf_walk_budget_exhausted', failedStage: 'capability_lattice' }
+
+test('K3 bounded-leaves FP: a privilege change naming a principal only past the leaf-depth ceiling fails closed', () => {
+  const deepPromote = ex('o', T1, 'PATCH', '/api/org/members/bulk', 200, { ok: true, updated: 1 },
+    { requestJson: { level: 'x2', targets: nestedPast('p') } })
+  const pre = [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit'), deepPromote]
+  assert.deepEqual(verdict({ pre }), LEAF_BUDGET)
+  const shallowOther = ex('o', T1, 'PATCH', '/api/org/members/bulk', 200, { ok: true, updated: 1 },
+    { requestJson: { level: 'x2', targets: { n: 'r' } } })
+  const control = [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit'), shallowOther]
+  assert.equal(verdict({ pre: control }).ok, true, 'a fully seen change naming neither principal keeps the evidence')
+})
+
+test('K3 bounded-leaves FP: a subject seen only past the leaf-depth ceiling never binds the mutation', () => {
+  const mutation = ex('p', T1, 'POST', '/api/org/seats', 200, { ok: true, seat: { id: 's1' } },
+    { requestJson: { member: nestedPast('q') } })
+  assert.deepEqual(verdict({ mutation }), { ok: false, rejectedBy: 'mutation_not_target_bound', failedStage: 'mutation' })
+})
+
+// R3-05 review (r305-k3-lattice-deep-body-epoch-counter-drop-fp): advancing the epoch on an unseen body would ALSO drop
+// pre-epoch counter cells, so a peer pair with a real counter cell would confirm from the post-epoch witness alone.
+test('K3 bounded-leaves FP: an unseen deep-body write never erases pre-epoch counter evidence', () => {
+  const counter = [okGet('p', T1, '/api/billing/export'), deny('q', T1, '/api/billing/export')]
+  const write = (requestJson: unknown) => ex('z', T1, 'PATCH', '/api/org/prefs', 200, { ok: true, updated: 1 }, { requestJson })
+  const witness = [okGet('q', T1, '/api/admin/audit'), deny('p', T1, '/api/admin/audit')]
+  assert.deepEqual(verdict({ pre: [...counter, write(nestedPast('zz')), ...witness] }), LEAF_BUDGET)
+  assert.deepEqual(verdict({ pre: [...counter, write({ n: 'zz' }), ...witness] }),
+    { ok: false, rejectedBy: 'actor_not_strictly_inferior', failedStage: 'capability_lattice' }, 'seen unrelated write keeps the counter')
+  assert.deepEqual(verdict({ pre: [...counter, write({ n: 'q', deep: nestedPast('zz') }), ...witness] }).ok, true,
+    'a write provably naming a principal is a real epoch, even when the rest of its body is unseen')
+})

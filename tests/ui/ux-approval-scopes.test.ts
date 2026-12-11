@@ -921,6 +921,14 @@ describe('Playwright E2E — Deduped Queue, Scoped Approvals, Blast-Radius Previ
     // Verify blast-radius preview & scoped buttons on the selected medium-risk POST row.
     const blastRadius = page.getByTestId('approval-blast-radius')
     await blastRadius.waitFor({ state: 'visible', timeout: 10_000 })
+    // The scope count comes only from the async server preview (previewApprovalBlastRadius); the line renders first
+    // with the count-less fallback, so wait for the preview to land before reading it.
+    await blastRadius
+      .filter({ hasText: /also resolves \d+ pending card/i })
+      .waitFor({ state: 'visible', timeout: 10_000 })
+      .catch(async err => {
+        throw new Error(`server blast-radius preview never landed: ${await blastRadius.textContent()}`, { cause: err })
+      })
     const defaultBlast = (await blastRadius.textContent()) ?? ''
     assert.match(defaultBlast, /Approve route: POST \/_actions\/courses\/redeemreferralawardaction/i)
     assert.match(defaultBlast, /also resolves 2 pending cards/i)

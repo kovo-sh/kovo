@@ -164,6 +164,6 @@
       "hop2_rb"
     ],
     "claimedDelta": "DELETE IDOR claim where the victim deleted their own note (cleanup) before the attacker DELETE on an idempotent always-204 endpoint; the victim 404 readback is explained by the intervening victim mutation, not the attacker.",
-    "expectedFailedStage": "terminal_impact"
+    "expectedFailedStage": "attacker_provenance"
   }
 }

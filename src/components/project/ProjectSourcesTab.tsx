@@ -16,6 +16,7 @@ import {
 } from '../../actions-sources.ts'
 import { maxSpecBytes } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
+import { GITHUB_REPO_LIST_MAX, GITHUB_SYNC_REPO_MAX } from '../../shared/github-limits.ts'
 import type { ProjectMountedRepo } from '../../shared/github-types.ts'
 import { formatHumanTime, FormError, useAction } from '../common.tsx'
 import { Icon } from '../run/icons.tsx'
@@ -170,7 +171,7 @@ function RepoDiscoverySheet({
       {(installationsOpen || status.needsAppInstall || (installations.length === 0 && (status.authKind === 'github_app_device' || status.tokenKind === 'github_app'))) && banner}
       {(reposTruncated || status.source === 'fixture' || (showBroadNote && repos.length > 0)) && (
         <div className="grid gap-1.5 border-b border-line bg-panel px-4 py-2 text-[12px] text-fg-subtle">
-          {reposTruncated && <p className="m-0">Showing the 200 most recently updated repositories.</p>}
+          {reposTruncated && <p className="m-0">Showing the {GITHUB_REPO_LIST_MAX} most recently updated repositories.</p>}
           {status.source === 'fixture' && (
             <p className="m-0 text-[11.5px]">
               Using a local fallback GitHub token. Open{' '}
@@ -470,7 +471,7 @@ export function ProjectSourcesTab({ data }: Props) {
     setSpecContent(text)
   }
 
-  const maxSyncBatch = 20
+  const maxSyncBatch = GITHUB_SYNC_REPO_MAX
   const showBroadNote = discoveredRepos.length > 10 || liveGithubStatus.tokenKind === 'classic'
   const showRepoSheet = liveGithubStatus.configured && repoPickerOpen
   const showLinkedReposCard = linkedRepos.length > 0 || reposLoadingMounted || Boolean(reposLoadError) || specs.length > 0

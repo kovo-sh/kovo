@@ -1,21 +1,76 @@
 /**
- * White-box polyglot repo-walk ceilings (v10 / v10 P3), split from
- * `run-safety-budgets.ts`. Every default, hard ceiling, and env key is read from the tables that file owns.
+ * White-box polyglot repo-walk ceilings (v10 / v10 P3). This module owns these budget tables and their resolvers;
+ * `run-safety-budgets.ts` re-exports them.
  */
-import type * as Policy from '../../run-safety-budgets.ts'
 import { clampBoundedInt, resolveBoundedBudgetCap } from './run-safety-budgets-bounds.ts'
 import { defaultRuntimeEnv } from '../fx/runtime-env.ts'
 
-/** White-box / repo-walk budget tables owned by `run-safety-budgets.ts`. */
-export type WhiteBoxBudgetTables = Pick<
-  typeof Policy,
-  | 'DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS'
-  | 'DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS'
-  | 'DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS'
-  | 'POLICY_MODEL_SCAN_DEFAULTS'
-  | 'POLICY_MODEL_SCAN_HARD_CEILINGS'
-  | 'POLICY_MODEL_SCAN_ENV_KEYS'
->
+// ---- v10: Polyglot data-access obligation scan ceilings (repo-root walk; OOM / wall-clock bounded) ----
+
+/**
+ * Default `maxFiles` is 20k: the Phase 1 KVM run showed 4k truncating large monorepos (e.g. `twenty`) before the
+ * `packages/*server*` tree was reached (0 obligations at 4k vs 81 at 20k). `maxTotalBytes` scales with it (64 MiB)
+ * so the byte ceiling does not become the new silent truncation point; the hard ceilings keep operator headroom
+ * above the default (`KOVO_DAO_MAX_FILES` up to 50k) while staying OOM-bounded by `maxTotalBytes` <= 128 MiB.
+ */
+export const DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS = {
+  maxFiles: 20_000,
+  maxFileBytes: 256 * 1024,
+  maxTotalBytes: 64 * 1024 * 1024,
+  maxDepth: 14,
+  maxObligations: 600,
+  maxSitesPerFile: 200,
+} as const
+export const DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS = {
+  maxFiles: 50_000,
+  maxFileBytes: 1024 * 1024,
+  maxTotalBytes: 128 * 1024 * 1024,
+  maxDepth: 24,
+  maxObligations: 4_000,
+  maxSitesPerFile: 1_000,
+} as const
+export const DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS = {
+  maxFiles: 'KOVO_DAO_MAX_FILES',
+  maxTotalBytes: 'KOVO_DAO_MAX_TOTAL_BYTES',
+  maxObligations: 'KOVO_DAO_MAX_OBLIGATIONS',
+} as const
+
+// ---- v10 P3: Polyglot policy-model extractor ceilings (repo-root walk + rule / lead / premise / resource caps) ----
+
+/**
+ * The policy extractor reuses the bounded, secret-free repo source walk (`buildRepoSourceIndex`), so its walk ceilings
+ * (`maxFiles`, `maxTotalBytes`) fall back to the resolved `KOVO_DAO_*` obligation-scan caps when no `KOVO_POLICY_*`
+ * override is set (one operator knob widens both passes on large monorepos). The model caps bound the in-memory
+ * policy model; hitting any of them sets `PolicyModel.truncated` (never silent). `maxGuardLevelLeads` bounds the
+ * in-memory weak-guard tier leads separately from the LLM-facing `maxLeads` (`missingGuardLeads` -> `policyLeads`).
+ */
+export const POLICY_MODEL_SCAN_DEFAULTS = {
+  maxFiles: DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS.maxFiles,
+  maxTotalBytes: DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS.maxTotalBytes,
+  maxRules: 5_000,
+  maxLeads: 200,
+  maxPremises: 1_000,
+  maxResources: 1_000,
+  maxGuardLevelLeads: 2_000,
+} as const
+export const POLICY_MODEL_SCAN_HARD_CEILINGS = {
+  maxFiles: DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS.maxFiles,
+  maxTotalBytes: DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS.maxTotalBytes,
+  maxRules: 50_000,
+  maxLeads: 2_000,
+  maxPremises: 10_000,
+  maxResources: 10_000,
+  maxGuardLevelLeads: 20_000,
+} as const
+export const POLICY_MODEL_SCAN_ENV_KEYS = {
+  maxFiles: 'KOVO_POLICY_MAX_FILES',
+  maxTotalBytes: 'KOVO_POLICY_MAX_TOTAL_BYTES',
+  maxRules: 'KOVO_POLICY_MAX_RULES',
+  maxLeads: 'KOVO_POLICY_MAX_LEADS',
+  maxPremises: 'KOVO_POLICY_MAX_PREMISES',
+  maxResources: 'KOVO_POLICY_MAX_RESOURCES',
+  maxGuardLevelLeads: 'KOVO_POLICY_MAX_GUARD_LEVEL_LEADS',
+} as const
 
 type BudgetEnv = Readonly<Record<string, string | undefined>>
 
@@ -39,15 +94,9 @@ export interface DataAccessObligationScanBudgets {
 }
 
 /** Resolve the obligation scan ceilings: explicit > `KOVO_DAO_*` env > default, each clamped to its hard ceiling. */
-export function resolveDataAccessObligationScanBudgetsWith(
-  tables: WhiteBoxBudgetTables,
+export function resolveDataAccessObligationScanBudgets(
   input: DataAccessObligationScanInput = {},
 ): DataAccessObligationScanBudgets {
-  const {
-    DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS,
-    DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS,
-    DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS,
-  } = tables
   const env = input.env ?? defaultRuntimeEnv().env,
     o = input.overrides ?? {},
     d = DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS,
@@ -97,21 +146,15 @@ export type PolicyModelScanOverrides = Partial<
  * Resolve the policy-model ceilings: explicit > `KOVO_POLICY_*` env > fallback, each clamped to `[1, hardCeiling]`.
  * Walk fallbacks are the resolved `KOVO_DAO_*` caps; model-cap fallbacks are `POLICY_MODEL_SCAN_DEFAULTS`.
  */
-export function resolvePolicyModelScanBudgetWith(
-  tables: WhiteBoxBudgetTables,
+export function resolvePolicyModelScanBudget(
   input: PolicyModelScanInput = {},
 ): PolicyModelScanBudget {
-  const {
-    POLICY_MODEL_SCAN_DEFAULTS,
-    POLICY_MODEL_SCAN_ENV_KEYS,
-    POLICY_MODEL_SCAN_HARD_CEILINGS,
-  } = tables
   const env = input.env ?? defaultRuntimeEnv().env,
     o = input.overrides ?? {},
     d = POLICY_MODEL_SCAN_DEFAULTS,
     h = POLICY_MODEL_SCAN_HARD_CEILINGS
   const k = POLICY_MODEL_SCAN_ENV_KEYS,
-    dao = resolveDataAccessObligationScanBudgetsWith(tables, { env })
+    dao = resolveDataAccessObligationScanBudgets({ env })
   return {
     walk: {
       ...dao,

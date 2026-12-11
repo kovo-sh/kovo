@@ -11,6 +11,7 @@
  * rejection) is untouched.
  */
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
+import { runtimeConfigEnv, type ConfigEnv } from './index.ts'
 
 export const LOOPBACK_CANARY_HOST = '127.0.0.1'
 export const DOCKER_DESKTOP_CANARY_HOST = 'host.docker.internal'
@@ -27,7 +28,7 @@ export interface CanaryHostResolution {
 }
 
 export interface CanaryHostInput {
-  readonly env: Readonly<Record<string, string | undefined>>
+  readonly env: ConfigEnv
   /** True when the run drives Dockerized / non-loopback targets (e.g. `--verifier docker` farm mode). */
   readonly dockerTargets: boolean
   /** Injectable for tests; defaults to `os.networkInterfaces()`. */
@@ -64,33 +65,18 @@ export function resolveCanaryHost(input: CanaryHostInput): CanaryHostResolution 
 }
 
 /**
- * Export the resolution to the env the canary broker reads (`KOVO_CANARY_HOST` / `KOVO_CANARY_ADVERTISE_HOST`).
- * An explicit operator setting is never overwritten.
- */
-export function applyCanaryHostResolution(
-  env: Record<string, string | undefined>,
-  resolution: CanaryHostResolution,
-): void {
-  if (resolution.source === 'explicit' || resolution.source === 'loopback') return
-  env.KOVO_CANARY_HOST = resolution.bindHost
-  if (resolution.advertiseHost !== resolution.bindHost)
-    env.KOVO_CANARY_ADVERTISE_HOST = resolution.advertiseHost
-}
-
-/**
  * Listener hosts the canary broker reads at bind time: `KOVO_CANARY_HOST` (default strict loopback) and the optional
  * `KOVO_CANARY_ADVERTISE_HOST` minted into callback URLs when the bind is a wildcard address.
  */
-export function canaryListenerHosts(overrides: { host?: string; advertiseHost?: string } = {}): {
+export function canaryListenerHosts(
+  overrides: { host?: string; advertiseHost?: string } = {},
+  env: ConfigEnv = runtimeConfigEnv(),
+): {
   host: string
   advertiseHost: string
 } {
-  const host = (overrides.host ?? process.env.KOVO_CANARY_HOST ?? LOOPBACK_CANARY_HOST).trim()
-  const advertiseHost = (
-    overrides.advertiseHost ??
-    process.env.KOVO_CANARY_ADVERTISE_HOST ??
-    ''
-  ).trim()
+  const host = (overrides.host ?? env.KOVO_CANARY_HOST ?? LOOPBACK_CANARY_HOST).trim()
+  const advertiseHost = (overrides.advertiseHost ?? env.KOVO_CANARY_ADVERTISE_HOST ?? '').trim()
   return { host: host || LOOPBACK_CANARY_HOST, advertiseHost }
 }
 
@@ -101,8 +87,11 @@ export function canaryUrlHost(boundAddress: string, advertiseHost: string): stri
 }
 
 /** Operator-configured internal metadata base (`KOVO_OOB_IMDS_BASE_URL`); the broker validates it is private/internal. */
-export function canaryImdsBaseUrl(override?: string): string | null {
-  return (override ?? process.env.KOVO_OOB_IMDS_BASE_URL)?.trim() || null
+export function canaryImdsBaseUrl(
+  override?: string,
+  env: ConfigEnv = runtimeConfigEnv(),
+): string | null {
+  return (override ?? env.KOVO_OOB_IMDS_BASE_URL)?.trim() || null
 }
 
 /**
@@ -112,7 +101,7 @@ export function canaryImdsBaseUrl(override?: string): string | null {
  */
 export function canaryImdsListenerConfig(
   override?: { host?: string; port?: number; advertiseHost?: string },
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  env: ConfigEnv = runtimeConfigEnv(),
 ): { host?: string; port?: number; advertiseHost?: string } | null {
   if (override) return override
   const host = env.KOVO_OOB_IMDS_HOST?.trim() || undefined

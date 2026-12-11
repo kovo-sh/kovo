@@ -4,7 +4,8 @@
  *   open   `createRunSessionLeadEscrow` binds ONE `ReviewLeadEscrow` per session; its structured `v9.lead.*` events go to
  *          the run event log and the `seam.lead.*` trace counters.
  *   during kernel rejections reach the escrow only through the silent rejection tap (`verify/leads/rejection-tap.ts`);
- *          confirmations reach it through the run's `FindingSink` (`observeLeadConfirmed`).
+ *          confirmations reach it through the run's `FindingSink` (`observeLeadConfirmed`) and suppress covered leads
+ *          inside the escrow's admission, before the lead ceiling is applied.
  *   close  `settleRunSessionLeads` (called by `closeRunSession` after every worker settled and BEFORE the run status /
  *          report is written) flushes the escrow through the pure admission and upserts each admitted lead into the
  *          finding-free `verification_leads` store.
@@ -18,7 +19,7 @@ import {
   type ReviewLeadEscrow,
   type ReviewLeadEscrowEvent,
 } from '../verify/leads/lead-escrow.ts'
-import { leadOperationCovers, leadOperationKey, leadOrigin } from '../verify/leads/rejection-tap.ts'
+import { leadOperationKey, leadOrigin } from '../verify/leads/rejection-tap.ts'
 
 /** Secret-free per-escrow admission tally (finite enum keys only), read once by `settleRunSessionLeads`. */
 interface LeadSettlementTally {
@@ -81,17 +82,6 @@ export function createRunSessionLeadEscrow(
   return escrow
 }
 
-/** Confirmed `(origin, operationKey)` pairs per session escrow (template-aware suppression at settlement). */
-const confirmedOps = new WeakMap<object, Array<{ origin: string; op: string }>>()
-
-const coveredByConfirmed = (escrow: object, lead: VerificationLead): boolean =>
-  (confirmedOps.get(escrow) ?? []).some(
-    c =>
-      c.origin === lead.origin &&
-      (leadOperationCovers(c.op, lead.operationKey) ||
-        leadOperationCovers(lead.operationKey, c.op)),
-  )
-
 /** FindingSink confirm hook: an operation confirmed in the run suppresses every lead on it (`C19-E7`, opId-aware). */
 export function observeLeadConfirmed(
   escrow: Pick<ReviewLeadEscrow, 'observeConfirmed'>,
@@ -102,11 +92,7 @@ export function observeLeadConfirmed(
   opId?: string,
 ): void {
   // BH16-04: a multiplexed opId is part of the identity, so `POST /graphql#gql:A` never suppresses `#gql:B`.
-  const confirmed = { origin: leadOrigin(origin), op: leadOperationKey(method, path, opId) }
-  escrow.observeConfirmed(confirmed.origin, confirmed.op)
-  const list = confirmedOps.get(escrow) ?? []
-  list.push(confirmed)
-  confirmedOps.set(escrow, list)
+  escrow.observeConfirmed(leadOrigin(origin), leadOperationKey(method, path, opId))
   trace.count('seam.lead.confirmed_observed')
 }
 
@@ -124,9 +110,9 @@ const leadExchangeIds = (lead: VerificationLead): string[] => [
 export interface RunSessionLeadSettlement {
   /** Escrowed candidates the pure admission evaluated at flush (one `v9.lead.evaluated` event each). */
   readonly evaluated: number
-  /** Admitted leads handed to persistence (after confirmed-operation suppression). */
+  /** Admitted leads handed to persistence. */
   readonly admitted: number
-  /** Admitted leads dropped because an operation confirmed in the run covers them (`C19-E7`). */
+  /** Evaluated candidates the admission dropped because a confirmed operation covers them (`C19-E7`). */
   readonly suppressedByConfirmed: number
   readonly persisted: number
   readonly failed: number
@@ -153,9 +139,7 @@ export function settleRunSessionLeads(
     return { evaluated: 0, admitted: 0, suppressedByConfirmed: 0, persisted: 0, failed: 0 }
   }
   settledEscrows.add(escrow)
-  const flushed = escrow.flush()
-  // A confirmed template operation (`/orgs/:id/...`) also suppresses its concrete-path leads.
-  const leads = flushed.filter(lead => !coveredByConfirmed(escrow, lead))
+  const leads = escrow.flush()
   graph.trace.count('seam.lead.flushed')
   let persisted = 0
   const failures: string[] = []
@@ -196,7 +180,7 @@ export function settleRunSessionLeads(
   const settlement: RunSessionLeadSettlement = {
     evaluated: tally?.evaluated ?? 0,
     admitted: leads.length,
-    suppressedByConfirmed: flushed.length - leads.length,
+    suppressedByConfirmed: tally?.dropReasons.get('operation_already_confirmed') ?? 0,
     persisted,
     failed: failures.length,
   }

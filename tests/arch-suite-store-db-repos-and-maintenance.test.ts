@@ -822,158 +822,6 @@ describe('S1+S2 store database contracts', () => {
       assert.throws(() => store.getProjectTenant(foreignProjId), /Unknown project/)
       assert.deepEqual(store.listProjectsForTenant('tenant-beta').map(p => p.id), [alphaProj.id])
     }))
-  test('S1: store.forTenant(tenantId) enforces strict repository boundary across reads, writes, and child IDs', t =>
-    withTempStore(t, ({ store }) => {
-      const tenantA = store.forTenant('tenant-a')
-      const tenantB = store.forTenant('tenant-b')
-      const defaultScope = store.forTenant('default')
-      const projA = tenantA.createProject(newProject.parse({
-        requestId: randomUUID(),
-        name: 'Tenant A Portal',
-        environment: 'public',
-        seeds: ['https://a.example.test'],
-      }))
-      const projB = tenantB.createProject(newProject.parse({
-        requestId: randomUUID(),
-        name: 'Tenant B Portal',
-        environment: 'public',
-        seeds: ['https://b.example.test'],
-      }))
-      const projDefault = store.createProject(newProject.parse({
-        requestId: randomUUID(),
-        name: 'Desktop Single-Tenant App',
-        environment: 'public',
-        seeds: ['https://cli.example.test'],
-      }))
-      assert.equal(tenantA.getProjectTenant(projA.id), 'tenant-a')
-      assert.equal(tenantB.getProjectTenant(projB.id), 'tenant-b')
-      assert.equal(defaultScope.getProjectTenant(projDefault.id), 'default')
-      const runARef = tenantA.createRun(newRun.parse({
-        requestId: randomUUID(),
-        projectId: projA.id,
-        goal: 'Audit Tenant A',
-        capabilityTier: 1,
-      }))
-      tenantA.command({ requestId: randomUUID(), runId: runARef.id, action: 'discover', consent: true })
-      const discA = tenantA.run(runARef.id)
-      tenantA.command({
-        requestId: randomUUID(),
-        runId: runARef.id,
-        action: 'scope',
-        assetIds: discA.candidates.map(c => c.id),
-        expectedScopeRevision: discA.scopeRevision,
-        consent: true,
-        saveProject: true,
-        capabilityTier: 1,
-      })
-      const runA = tenantA.run(runARef.id)
-      const workerA = tenantA.makeWorker(runA, 'investigation', runA.candidates[0], 'Worker A', 'Inspect A')
-      const stepA = tenantA.addChainStep(runA, {
-        title: 'Step A',
-        hypothesis: 'Check access controls',
-        targetAssetIds: [runA.candidates[0]!.id],
-      })
-      const approvalA = tenantA.createApprovalRequest(runA, workerA, {
-        origin: 'https://a.example.test',
-        method: 'POST',
-        pathAndQuery: '/api/items',
-        rationale: 'Verify state transition',
-        requestPreview: 'POST /api/items',
-      })
-      const exA = tenantA.recordExchange({
-        runId: runA.id,
-        assignmentId: workerA.id,
-        scopeRevision: runA.scopeRevision,
-        origin: 'https://a.example.test',
-        finalOrigin: 'https://a.example.test',
-        redirectOrigins: [],
-        method: 'GET',
-        pathAndQuery: '/api/secret-a',
-        status: 200,
-        mediaType: 'application/json',
-        reqHeaders: {},
-        respHeaders: {},
-        body: '{"tenant":"alpha-only-payload"}',
-        durationMs: 12,
-      })
-      const findingA: Finding = {
-        id: randomUUID(),
-        origin: 'https://a.example.test',
-        title: 'Tenant A Proposed Finding',
-        status: 'pending',
-        severity: 'medium',
-        category: 'broken-access-control',
-        cwe: 'CWE-639',
-        reason: 'Proposed access issue',
-        remediation: 'Enforce ownership checks',
-        evidenceIds: [],
-        exchangeIds: [exA.id],
-        scopeRevision: runA.scopeRevision,
-      }
-      const specA = tenantA.createReplaySpec(runA, workerA, findingA.id, {
-        version: 1,
-        kind: 'http_chain',
-        origin: 'https://a.example.test',
-        title: findingA.title,
-        category: 'broken-access-control',
-        cwe: 'CWE-639',
-        severity: 'medium',
-        severityRationale: 'Cross-account read',
-        impact: 'Unauthorized disclosure',
-        remediation: 'Enforce ownership checks',
-        recheckInstructions: 'Replay request',
-        assertionsJq: '.status == 200',
-        spaCatchallControl: false,
-        steps: [{
-          id: 'probe-1',
-          role: 'probe',
-          description: 'Fetch secret endpoint',
-          request: {
-            origin: 'https://a.example.test',
-            method: 'GET',
-            pathAndQuery: '/api/secret-a',
-            followRedirects: false,
-          },
-        }],
-      }, ['https://a.example.test'])
-      tenantA.upsertChainFinding(runA, runA.candidates[0]!.id, findingA, specA.id, ['https://a.example.test'])
-      // Dashboard & listing views only surface the caller's own tenant.
-      assert.deepEqual(tenantA.listWorkspace().projects.map(p => p.id), [projA.id])
-      assert.deepEqual(tenantB.listWorkspace().projects.map(p => p.id), [projB.id])
-      assert.deepEqual(defaultScope.listWorkspace().projects.map(p => p.id), [projDefault.id])
-      assert.deepEqual(tenantA.workspaceSummary().recentRuns.map(r => r.id), [runA.id])
-      assert.deepEqual(tenantB.workspaceSummary().recentRuns, [])
-      assert.deepEqual(tenantA.runShellSummary(runA.id).runs.map(r => r.id), [runA.id])
-      // Every cross-tenant read/write/child-ID operation from Tenant B fails closed with TenantIsolationError.
-      const expectDenied = (fn: () => unknown, label: string) => {
-        assert.throws(
-          fn,
-          (err: unknown) => err instanceof TenantIsolationError && err.code === 'TENANT_ISOLATION_DENIED',
-          `Expected TenantIsolationError for ${label}`,
-        )
-      }
-      expectDenied(() => tenantB.project(projA.id), 'project')
-      expectDenied(() => tenantB.projectDetail(projA.id), 'projectDetail')
-      expectDenied(() => tenantB.run(runA.id), 'run')
-      expectDenied(() => tenantB.runDetail(runA.id), 'runDetail')
-      expectDenied(() => tenantB.runShellSummary(runA.id), 'runShellSummary')
-      expectDenied(() => tenantB.updateRun(runA.id, { phase: 'complete' }), 'updateRun')
-      expectDenied(() => tenantB.updateWorker(workerA.id, { status: 'canceled' }), 'updateWorker')
-      expectDenied(() => tenantB.updateChainStep(stepA.id, { status: 'canceled' }), 'updateChainStep')
-      expectDenied(() => tenantB.listBoardMessages(runA.id), 'listBoardMessages')
-      expectDenied(() => tenantB.getApprovalRequest(runA.id, approvalA.id), 'getApprovalRequest')
-      expectDenied(() => tenantB.getExchange(runA.id, exA.id), 'getExchange')
-      expectDenied(() => tenantB.searchExchanges(runA.id, 'alpha'), 'searchExchanges')
-      expectDenied(() => tenantB.triageFinding(findingA.id, { status: 'false_positive' }), 'triageFinding')
-      expectDenied(() => tenantB.deleteRun(runA.id), 'deleteRun')
-      expectDenied(() => tenantB.deleteProject(projA.id), 'deleteProject')
-      expectDenied(() => tenantB.createRun(newRun.parse({
-        requestId: randomUUID(),
-        projectId: projA.id,
-        goal: 'Cross-tenant hijack attempt',
-        capabilityTier: 1,
-      })), 'createRun on foreign project')
-    }))
   test('S1: tenant-partitioned blobs isolate Tenant A from Tenant B without cross-tenant directory scans', t =>
     withTempStore(t, ({ dir, store }) => {
       const a = makeProjectAndRun(store, 'Blob Tenant A', 'https://blob-a.example.test', 'tenant-a')
@@ -1040,10 +888,10 @@ describe('S1+S2 store database contracts', () => {
       assert.equal(existsSync(join(dir, 'artifacts', `${exA.bodyArtifactId}.txt`)), false, 'must not write flat blob')
       assert.equal(existsSync(join(dir, 'artifacts', a.runId, 'blobs', expectedBucketA, `${exA.bodyArtifactId}.txt`)), false)
       // Tenant A can read its own blob.
-      assert.equal(store.forTenant('tenant-a').readBlob(exA.bodyArtifactId), bodyA)
+      assert.equal(store.readBlob(exA.bodyArtifactId, undefined, 'tenant-a'), bodyA)
       assert.equal(store.readBlob(exA.bodyArtifactId, a.runId), bodyA)
       // Tenant B (and unscoped default) must NEVER traverse Tenant A's directory to read Tenant A's blob.
-      assert.throws(() => store.forTenant('tenant-b').readBlob(exA.bodyArtifactId!), /Artifact not found/)
+      assert.throws(() => store.readBlob(exA.bodyArtifactId!, undefined, 'tenant-b'), /Artifact not found/)
       assert.throws(() => store.readBlob(exA.bodyArtifactId!, b.runId), /Artifact not found/)
       assert.throws(() => store.readBlob(exA.bodyArtifactId!), /Artifact not found/)
       assert.throws(
@@ -1060,7 +908,7 @@ describe('S1+S2 store database contracts', () => {
       assert.equal(pruned.blobs, 2)
       assert.equal(existsSync(sharedPathA), false, 'Tenant A blob removed after pruning Tenant A')
       assert.equal(existsSync(sharedPathB), true, 'Tenant B blob must remain untouched')
-      assert.equal(store.forTenant('tenant-b').readBlob(exSharedB.bodyArtifactId!), sharedBody)
+      assert.equal(store.readBlob(exSharedB.bodyArtifactId!, undefined, 'tenant-b'), sharedBody)
       // Legacy flat path migration fallback still works for default tenant when not owned by another tenant.
       const legacyId = 'blob-' + 'a'.repeat(64)
       writeFileSync(join(dir, 'artifacts', `${legacyId}.txt`), 'legacy-flat-content', { mode: 0o600 })

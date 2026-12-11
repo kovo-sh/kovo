@@ -18,6 +18,7 @@
  *      raw-secret SHA-256 digests or acts as a byte-level extraction oracle (fixes C-3/H-10).
  */
 import type { DerivedCapabilityMeta, DerivedCapabilityVault } from '../custody/derived.ts'
+import type { KernelEgressChannel } from '../../core/ports/kernel-host-ports.ts'
 import { vaultScrubDescriptors } from '../custody/derived.ts'
 import {
   DEFAULT_MAX_EXACT_SECRETS,
@@ -35,13 +36,8 @@ import type { RedactedWireBody } from '../../../shared/brands.ts'
 
 export { SENSITIVE_HTTP_HEADER_RE, buildSecretEncodingVariants }
 
-export type EgressChannel =
-  | 'llm_context'
-  | 'llm_tool_args'
-  | 'worker_rpc'
-  | 'browser_result'
-  | 'storage_log'
-  | 'export'
+/** Single definition lives in the kernel host port so the kernel and the sanitizer cannot drift. */
+export type EgressChannel = KernelEgressChannel
 
 /** Every channel except `llm_tool_args` gets heuristic redaction and therefore yields Plane-2 `RedactedWireBody`. */
 export type EgressWireChannel = Exclude<EgressChannel, 'llm_tool_args'>

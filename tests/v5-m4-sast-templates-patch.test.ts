@@ -4,10 +4,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { parseDependencyManifests } from '../src/server/cve-broker.ts'
 import { generateAndReviewPatch } from '../src/server/remediation/patch-workflow.ts'
-import { runSafeTemplates } from '../src/server/surface-engine.ts'
 import {
   loadSafeTemplates,
   selectTemplatesForTech,
@@ -18,7 +16,6 @@ import {
   techTagsFromManifests,
   techTagsFromResponse,
 } from '../src/templates/tech-tags.ts'
-import { makeLabGrant, startHttpFixture, withEnv } from './v4-tier-helpers.ts'
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const compiledDir = join(repoRoot, 'src', 'templates', 'compiled')
@@ -128,56 +125,6 @@ test('M4-T6: Gates 4 and 6 never pass offline; a route-disabling patch is never 
   assert.equal(breaking.gates[3]?.passed, false)
   assert.equal(breaking.gates[5]?.passed, false)
   assert.equal(breaking.dynamicRetestVerdict, 'skipped')
-})
-
-// ============================================================================
-// M4-T7: Dynamic template placeholders target real 401/403 routes
-// ============================================================================
-
-test('M4-T7: runSafeTemplates resolves {{discovered_protected_path}} and skips it when discovery is empty', async (t) => {
-  const dir = join(repoRoot, 'src', 'templates', 'nextjs')
-  const fx = await startHttpFixture(t, (req, _body, res) => {
-    const isProbe = Boolean(req.headers['x-middleware-subrequest'])
-    if (req.url === '/admin' && isProbe) {
-      res.statusCode = 200
-      res.setHeader('content-type', 'text/html')
-      res.end('<!doctype html><html><body>admin dashboard</body></html>')
-      return
-    }
-    res.statusCode = req.url === '/admin' ? 403 : 404
-    res.end('forbidden')
-  })
-
-  const withDiscovery = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => runSafeTemplates(
-    {
-      origin: fx.origin,
-      techFingerprint: ['nextjs'],
-      templatesDir: dir,
-      maxTemplates: 8,
-      discoveredPaths: { protectedPaths: ['/admin'] },
-    },
-    new RequestBroker({ rejectUnauthorized: false }),
-    makeLabGrant(fx.origin, { tier: 2 }),
-    undefined,
-    AbortSignal.timeout(20_000),
-  ))
-  assert.ok(withDiscovery.matches.some(m => m.templateId === 'nextjs-middleware-subrequest-bypass'), `expected dynamic-path match; skipped=${JSON.stringify(withDiscovery.skipped.slice(0, 3))}`)
-  assert.ok(fx.requests.some(r => r.url === '/admin' && r.headers['x-middleware-subrequest']), 'probe must target the discovered protected route')
-
-  const withoutDiscovery = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () => runSafeTemplates(
-    {
-      origin: fx.origin,
-      techFingerprint: ['nextjs'],
-      templatesDir: dir,
-      maxTemplates: 8,
-    },
-    new RequestBroker({ rejectUnauthorized: false }),
-    makeLabGrant(fx.origin, { tier: 2 }),
-    undefined,
-    AbortSignal.timeout(20_000),
-  ))
-  assert.equal(withoutDiscovery.matches.length, 0)
-  assert.ok(withoutDiscovery.skipped.some(s => s.id === 'nextjs-middleware-subrequest-bypass' && /discovered path/i.test(s.reason)))
 })
 
 // ============================================================================

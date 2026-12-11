@@ -448,6 +448,8 @@ export abstract class RunsExchangesRepository extends RunsStepsAuditRepository {
         } catch {
           return false
         }
+        // Fail closed: an ended run's leases never authorize traffic, even if a row is still `active`.
+        if (isTerminalRunStatus(run.status)) return false
         const effectiveEnvMode = context?.environmentMode ?? run.environmentMode
         const rows = this.session.db
           .select()

@@ -177,7 +177,8 @@ export function providerOf(profile) {
 /**
  * Sanitized `{ status, errorCode }` for a failed call. Only the HTTP status, the shared classifier's typed failure
  * `kind`, or a trailing `(snake_code)` egress/transport code survive; free-text messages never do, and any token
- * overlapping the key is masked.
+ * overlapping the key is masked. A 2xx failure without a typed kind (the status line succeeded but the body did not
+ * parse as the protocol's response) is `invalid_response_shape`, never a misleading `http_2xx`.
  */
 export function sanitizeCanaryError(err, profile) {
   const status = typeof err?.status === 'number' ? err.status : null
@@ -187,6 +188,7 @@ export function sanitizeCanaryError(err, profile) {
   else if (typeof err?.kind === 'string' && TOKEN_RE.test(err.kind)) errorCode = err.kind
   else if (status === 0)
     errorCode = /\(([a-z][a-z0-9_]*)\)$/.exec(message)?.[1] ?? 'transport_failure'
+  else if (status !== null && status >= 200 && status < 300) errorCode = 'invalid_response_shape'
   else if (status !== null) errorCode = `http_${status}`
   else
     errorCode = typeof err?.name === 'string' && TOKEN_RE.test(err.name) ? err.name : 'invoke_error'
@@ -239,15 +241,17 @@ export function productionInvoke({ testSeams, transportRetryBaseMs } = {}) {
       thinkingLevel: request.thinkingLevel,
       ...(transportRetryBaseMs !== undefined ? { transportRetryBaseMs } : {}),
     })
-    const { models, model } = provider(profile, 'preflight-canary', options, testSeams)
+    const { models, model, lastFailure } = provider(profile, 'preflight-canary', options, testSeams)
     const stream = models.stream(model, buildCanaryContext(model, request))
     for await (const _event of stream);
     const result = await stream.result()
     if (result.stopReason === 'error' || result.stopReason === 'aborted') {
       const status = recorded?.status ?? 0
       const raw = String(result.errorMessage ?? '')
-      const kind = status > 0 ? (classifyProviderFailure(raw, { status })?.kind ?? null) : null
-      throw new CanaryCallError(status, kind, raw)
+      // The transport's typed attempt failure (e.g. an in-stream `error` frame on HTTP 200 -> `stream_drop`) wins over
+      // re-classifying the surfaced provider prose, which carries no status.
+      const typed = lastFailure() ?? (status > 0 ? classifyProviderFailure(raw, { status }) : null)
+      throw new CanaryCallError(status, typed?.kind ?? null, raw)
     }
     if (!recorded) throw new CanaryCallError(0, null, 'provider recorded no outbound request')
     return { payload: recorded.request }

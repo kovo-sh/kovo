@@ -25,8 +25,9 @@ interface TargetSpec {
   confirmed: number
   ok: number
   total: number
-  paired?: number
-  sourceOnly?: number
+  /** Retired Turn-0 Server Action pairing counters an older DB may still carry (must be ignored). */
+  legacyPaired?: number
+  legacySourceOnly?: number
   rejections?: Record<string, number>
   tools?: Record<string, number>
   turns?: number
@@ -64,14 +65,14 @@ function makeDb(name: string, spec: TargetSpec): string {
   const insE = db.prepare(
     'INSERT INTO events (run_id, kind, message, detail, created_at) VALUES (?, ?, ?, ?, 0)',
   )
-  if (spec.paired !== undefined) {
+  if (spec.legacyPaired !== undefined) {
     insE.run(
       'r1',
       'session.static_surface.built',
       BODY_MARKER,
       JSON.stringify({
-        serverActionsPaired: spec.paired,
-        serverActionsSourceOnly: spec.sourceOnly,
+        serverActionsPaired: spec.legacyPaired,
+        serverActionsSourceOnly: spec.legacySourceOnly,
         tenantHeaders: 2,
       }),
     )
@@ -105,8 +106,8 @@ makeDb('formbricks', {
   confirmed: 0,
   ok: 120,
   total: 200,
-  paired: 9,
-  sourceOnly: 162,
+  legacyPaired: 9,
+  legacySourceOnly: 162,
   tools: { run_sandbox_script: 40, repo_bash: 25, verify_finding: 5 },
   turns: 80,
 })
@@ -114,12 +115,19 @@ makeDb('documenso', {
   confirmed: 0,
   ok: 1,
   total: 239,
-  paired: 3,
-  sourceOnly: 1,
+  legacyPaired: 3,
+  legacySourceOnly: 1,
   rejections: { missing_role_restriction_premise: 14, status_mismatch: 2 },
   turns: 60,
 })
-makeDb('healthy-app', { confirmed: 4, ok: 85, total: 100, paired: 10, sourceOnly: 2, turns: 40 })
+makeDb('healthy-app', {
+  confirmed: 4,
+  ok: 85,
+  total: 100,
+  legacyPaired: 10,
+  legacySourceOnly: 2,
+  turns: 40,
+})
 
 const UB_JSON = join(ROOT, 'ub.json')
 writeFileSync(
@@ -144,11 +152,9 @@ interface Target {
   target: string
   confirmed: number
   agentic2xxRate: number | null
-  pairedActions: number | null
-  sourceOnlyActions: number | null
-  pairedActionRatio: number | null
+  tenantHeadersObserved: number | null
   turnsTotal: number
-  turnSpendByTool: Array<{ tool: string; count: number }>
+  toolCallsByTool: Array<{ tool: string; count: number }>
   top3Rejections: Array<{ reasonCode: string; count: number }>
   ubCeiling: number | null
   triggers: string[]
@@ -172,15 +178,16 @@ describe('recall-death-map funnel extraction', () => {
     ])
   })
 
-  it('flags the Formbricks-like paired-action cliff', () => {
+  it('ignores retired Turn-0 Server Action pairing counters (no paired-action cliff)', () => {
     const t = by('formbricks')
     assert.equal(t.confirmed, 0)
-    assert.equal(t.pairedActions, 9)
-    assert.equal(t.sourceOnlyActions, 162)
-    assert.ok(t.triggers.includes('FUNNEL_CLIFF'))
-    assert.deepEqual(t.cliffReasons, ['low_paired_action_ratio'])
-    assert.deepEqual(t.turnSpendByTool[0], { tool: 'run_sandbox_script', count: 40 })
-    assert.equal(t.turnSpendByTool.length, 3)
+    for (const retired of ['pairedActions', 'sourceOnlyActions', 'pairedActionRatio'])
+      assert.ok(!(retired in t), `${retired} must not be projected`)
+    assert.equal(t.tenantHeadersObserved, 2)
+    assert.deepEqual(t.triggers, [])
+    assert.deepEqual(t.cliffReasons, [])
+    assert.deepEqual(t.toolCallsByTool[0], { tool: 'run_sandbox_script', count: 40 })
+    assert.equal(t.toolCallsByTool.length, 3)
     assert.equal(t.turnsTotal, 80)
   })
 

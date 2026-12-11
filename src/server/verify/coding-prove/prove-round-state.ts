@@ -25,13 +25,15 @@ import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbo
 import type { BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import { ProveWsRequestError } from './prove-ws-external.ts'
 
-/** Every `kovo.mint(kind)` name the host admits: the catalog kinds plus the composite `booleanOperands` mint. */
-export type ProveMintKind = CatalogProveMintKind | 'booleanOperands'
+/**
+ * Every `kovo.mint(kind)` name the host admits: the catalog kinds plus the composite `booleanOperands` mint and the
+ * `browser_exec` sink nonce (`browserExecNonce`, settled from host-recorded `kovo.browser` attestations).
+ */
+export type ProveMintKind = CatalogProveMintKind | 'booleanOperands' | 'browserExecNonce'
 
 /**
- * Ledger-only mint kinds: the per-arm plaintexts of a composite mint and host-minted `browser_exec` sink nonces.
- * They live in `RoundState.mints` (so handle substitution, blanking and scrubbing cover them) but are never a
- * `kovo.mint(kind)` argument.
+ * Ledger-only mint kinds: the per-arm plaintexts of a composite mint. They live in `RoundState.mints` (so handle
+ * substitution, blanking and scrubbing cover them) but are never a `kovo.mint(kind)` argument.
  */
 export type RoundLedgerMintKind =
   | 'mathBenign'
@@ -41,7 +43,6 @@ export type RoundLedgerMintKind =
   | 'booleanOperandA'
   | 'booleanOperandEqual'
   | 'booleanOperandUnequal'
-  | 'browserExecNonce'
 
 interface MintEntry {
   readonly handle: string
@@ -59,22 +60,29 @@ export interface BrowserExecNonceMintRecord {
 }
 
 /**
+ * Provenance of the first host-verified C-8 binding callback of a navigation, straight from the host attestor:
+ * the origin of the Playwright source frame that called the binding with the armed nonce, and the host clock.
+ * Never derived from the page URL (a redirect or a foreign iframe would otherwise borrow the target origin).
+ */
+export interface BrowserAttestedCallback {
+  readonly frameOrigin: string
+  readonly attestedAtMs: number
+}
+
+/**
  * Host-attested C-8 execution snapshot of one `kovo.browser.visit` / `session` navigation that armed the isolated
- * attestation binding with `attestationNonce` (`attested` = the binding received exactly that nonce).
+ * attestation binding with `attestationNonce`.
  */
 export interface BrowserAttestationRecord {
   readonly navigationId: string
   /** Requested (handle-resolved) navigation URL, fragment included. */
   readonly url: string
-  /** Post-redirect URL the page settled on (the frame the binding call came from). */
-  readonly finalUrl: string
   readonly persona: string
   /** Settlement slot of the navigation (`probe`, `control`, ...); `null` = untagged. */
   readonly roleTag: string | null
   readonly attestationNonce: string
-  readonly attested: boolean
-  /** Host clock when the attested callback was observed; `null` when `attested` is false. */
-  readonly attestedAtMs: number | null
+  /** The verified callback's frame provenance; `null` = no verified callback (or its provenance is absent). */
+  readonly callback: BrowserAttestedCallback | null
   /** Host-counted binding callbacks that carried the armed nonce from an admitted frame (relayed verbatim). */
   readonly callbackCount: number
   /** Host-counted rejected binding calls (wrong / missing nonce, foreign or opaque frame), relayed verbatim. */

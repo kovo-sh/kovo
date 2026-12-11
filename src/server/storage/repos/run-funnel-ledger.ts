@@ -1,21 +1,17 @@
 /**
- * Coverage-loop funnel ledger: secret-free Stage-0 / Stage-1 recall-funnel persistence for gap analysis.
+ * Coverage-loop funnel ledger: secret-free Stage-0 recall-funnel persistence for gap analysis.
  *
- *   - `static_surface_rows` (Stage 0): one row per route IR record / compiled sink hypothesis of the run's static
- *     surface, keyed by hashed `sink_key` / `line_key` (`discovery/audit/sink-digest.ts`) plus structural metadata;
- *   - `swarm_unit_ledger` (Stage 1): the last lifecycle state of every swarm work unit
- *     (`planned | claimed | completed | dropped | starved`, `engine/swarm-unit-telemetry.ts`).
+ * `static_surface_rows`: one row per route IR record / compiled sink hypothesis of the run's static surface, keyed by
+ * hashed `sink_key` / `line_key` (`discovery/audit/sink-digest.ts`) plus structural metadata.
  *
  * Zero source text, code slices, HTTP bodies, or secrets: every column is a hash, an enum, a count, or a structural
- * route / file coordinate. Both tables are additive and lazy (`CREATE TABLE IF NOT EXISTS` on first write, like
+ * route / file coordinate. The table is additive and lazy (`CREATE TABLE IF NOT EXISTS` on first write, like
  * `evidence_pins` / `nonces`), cascade with their run, and are column-verified at store open when present
  * (`verifyStoreSchema`). Rows past the workload-scaled `resolveFunnelLedgerRowCap` are counted, never silently lost.
  */
 import type { DatabaseSync } from 'node:sqlite'
 import { resolveFunnelLedgerRowCap } from '../../core/budgets/run-safety-budgets-storage.ts'
-import type { RunScope } from '../../core/fx/run-scope.ts'
 import { attempt, stageFailureTelemetry } from '../../core/result/stage-result.ts'
-import { deferRunCleanup, liveRunScope } from '../../run-disposers.ts'
 
 export type StaticSurfaceRowKind = 'route' | 'sink_hypothesis'
 
@@ -51,25 +47,6 @@ export interface StaticSurfaceIndex {
   }
 }
 
-export type SwarmUnitStatus = 'planned' | 'claimed' | 'completed' | 'dropped' | 'starved'
-
-/** One Stage-1 swarm work-unit ledger row (last lifecycle state wins). */
-export interface SwarmUnitLedgerRow {
-  /** SHA-256 of the unit claim key (no target origin). */
-  readonly unitId: string
-  /** SHA-256 of the `hyp/<family>/<cluster>` module of a sink-hypothesis unit; `null` otherwise. */
-  readonly hypKey: string | null
-  readonly track: string
-  readonly module: string
-  readonly tier: number | null
-  /** Route module the unit hunts (`routeModuleOf` of a static row's `operation_key` joins it). */
-  readonly operationKey: string | null
-  readonly status: SwarmUnitStatus
-  readonly workerId: string | null
-  readonly turnsSpent: number
-  readonly updatedAt: number
-}
-
 /** Outcome of one capped ledger write (structured truncation telemetry). */
 export interface FunnelLedgerWrite {
   /** Rows SQLite actually changed (`changes`), never the attempted count. */
@@ -97,22 +74,9 @@ export const FUNNEL_LEDGER_TABLE_COLUMNS: Readonly<Record<string, readonly strin
     'sink_line',
     'truncated',
   ],
-  swarm_unit_ledger: [
-    'run_id',
-    'unit_id',
-    'hyp_key',
-    'track',
-    'module',
-    'tier',
-    'operation_key',
-    'status',
-    'worker_id',
-    'turns_spent',
-    'updated_at',
-  ],
 }
 
-/** Create both funnel tables (idempotent, additive). */
+/** Create the funnel table (idempotent, additive). */
 function initRunFunnelLedgerSchema(client: DatabaseSync): void {
   client.exec(`
     CREATE TABLE IF NOT EXISTS static_surface_rows (
@@ -131,21 +95,6 @@ function initRunFunnelLedgerSchema(client: DatabaseSync): void {
       PRIMARY KEY (run_id, row_kind, op_id, line_key)
     );
     CREATE INDEX IF NOT EXISTS static_surface_rows_sink ON static_surface_rows (run_id, sink_key);
-    CREATE TABLE IF NOT EXISTS swarm_unit_ledger (
-      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-      unit_id TEXT NOT NULL,
-      hyp_key TEXT,
-      track TEXT NOT NULL,
-      module TEXT NOT NULL,
-      tier INTEGER,
-      operation_key TEXT,
-      status TEXT NOT NULL CHECK (status IN ('planned', 'claimed', 'completed', 'dropped', 'starved')),
-      worker_id TEXT,
-      turns_spent INTEGER NOT NULL DEFAULT 0,
-      updated_at INTEGER NOT NULL,
-      PRIMARY KEY (run_id, unit_id)
-    );
-    CREATE INDEX IF NOT EXISTS swarm_unit_ledger_status ON swarm_unit_ledger (run_id, status);
   `)
 }
 
@@ -219,47 +168,6 @@ export class RunFunnelLedgerRepository {
       truncated: dropped > 0,
     }
   }
-
-  /** Upsert the run's Stage-1 unit rows (last state wins); rows past the workload-scaled cap are counted. */
-  upsertSwarmUnits(
-    runId: string,
-    rows: readonly SwarmUnitLedgerRow[],
-    workload: number,
-  ): FunnelLedgerWrite {
-    this.ensureSchema()
-    const rowCap = resolveFunnelLedgerRowCap(workload)
-    const kept = rows.length > rowCap ? rows.slice(0, rowCap) : rows
-    const persisted = this.inSavepoint(() => {
-      const upsert = this.client.prepare(
-        `INSERT INTO swarm_unit_ledger (run_id, unit_id, hyp_key, track, module, tier, operation_key, status,
-           worker_id, turns_spent, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (run_id, unit_id) DO UPDATE SET status = excluded.status, worker_id = excluded.worker_id,
-           turns_spent = excluded.turns_spent, updated_at = excluded.updated_at`,
-      )
-      let n = 0
-      for (const r of kept) {
-        const info = upsert.run(
-          runId,
-          r.unitId,
-          r.hypKey,
-          r.track,
-          r.module,
-          r.tier,
-          r.operationKey,
-          r.status,
-          r.workerId,
-          r.turnsSpent,
-          r.updatedAt,
-        )
-        n += Number(info.changes ?? 0)
-      }
-      return n
-    })
-    const dropped = rows.length - kept.length
-    const collisions = kept.length - new Set(kept.map(r => r.unitId)).size
-    return { persisted, collisions, dropped, rowCap, truncated: dropped > 0 }
-  }
 }
 
 export type FunnelLedgerEmit = (
@@ -314,33 +222,23 @@ function persistStaticSurfaceIndex(
   })
 }
 
-/** The run's funnel ledger, attached to its `RunScope` (dropped by session release or run-scope teardown). */
-const ledgersByScope = new WeakMap<RunScope, RunFunnelLedgerRepository>()
-
 export interface RunFunnelLedgerBinding {
-  /** Persist the run's projected Stage-0 index (`persistStaticSurfaceIndex`). */
+  /** Persist the run's projected Stage-0 index (`persistStaticSurfaceIndex`); a no-op once released. */
   persistStaticSurface(index: StaticSurfaceIndex, emit: FunnelLedgerEmit): void
-  /** Unbind (idempotent; a newer binding of the same run is kept). Called by the run session's surface release. */
+  /** Detach (idempotent): later persists write nothing. Called by the run session's surface release. */
   release(): void
 }
 
-/** Bind the run's funnel ledger for the life of its run session (the swarm's unit ledger flushes through it). */
+/** Bind the run's funnel ledger for the life of its run session. */
 export function bindRunFunnelLedger(
   runId: string,
   storage: { readonly client?: DatabaseSync },
 ): RunFunnelLedgerBinding {
-  const ledger = storage.client ? new RunFunnelLedgerRepository(storage.client) : null
-  const scope = runId.trim() ? liveRunScope(runId) : undefined
-  if (scope && ledger) {
-    ledgersByScope.set(scope, ledger)
-    deferRunCleanup(runId, 'run-funnel-ledger', () => {
-      ledgersByScope.delete(scope)
-    })
-  }
+  let ledger = storage.client ? new RunFunnelLedgerRepository(storage.client) : null
   return {
     persistStaticSurface: (index, emit) => persistStaticSurfaceIndex(ledger, runId, index, emit),
     release: () => {
-      if (scope && ledger && ledgersByScope.get(scope) === ledger) ledgersByScope.delete(scope)
+      ledger = null
     },
   }
 }

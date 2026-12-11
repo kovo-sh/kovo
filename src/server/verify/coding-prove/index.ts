@@ -1,16 +1,11 @@
 export {
   CodingProveHost,
   createCodingProveHost,
-  DEFAULT_PROVE_DIALECTS_CATALOG,
   DEFAULT_PROVE_ROUND_TIMEOUT_MS,
-  parseProveDialectsCatalog,
-  PROVE_DIALECTS_SCHEMA,
   type CodingProveHostOptions,
   type CodingProvePersonaInfo,
-  type ProveDialectEntry,
-  type ProveDialectsCatalog,
-  type ProveMintKind,
 } from './prove-host.ts'
+export { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
 
 export type { ProveOriginQuiescePort } from './prove-host-core.ts'
 export type { CodingProveWsSend } from './prove-ws-external.ts'

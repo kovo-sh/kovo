@@ -3,10 +3,17 @@
  * egress, scope pinning, custody stamping, round recording), the mandatory anonymous control replay (an anonymous
  * WebSocket upgrade for a `kovo.ws` probe), and brokered `kovo.ws` conversations.
  */
+import { setTimeout as delay } from 'node:timers/promises'
 import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { encodeWsFramesJson } from '../../protocol/index.ts'
+import {
+  decodeProtocolRequest,
+  encodeWsFramesJson,
+  joinWsFrameTexts,
+} from '../../protocol/operation-ir.ts'
 import { attestedAnonReplayHeaders } from '../../boundary/transport/broker-request-send.ts'
+import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
+import { TARGET_LOAD_POLICY_DEFAULTS } from '../../target-load-policy.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../../proof-kernel/reflection.ts'
 import { proveExchangeStamper } from './prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -44,11 +51,11 @@ import {
   type CodingProveWsOutcome,
   type CodingProveWsSend,
 } from './prove-ws-external.ts'
+import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.ts'
 import {
   credentialFingerprintOf,
   dispatchPersonaOf,
   personaInfoOf,
-  roundQuiesceLeaseOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
 import {
@@ -58,6 +65,35 @@ import {
   scrubMintedSecretsFromBody,
   type RoundState,
 } from './prove-round-state.ts'
+
+/**
+ * A pre-wire `BrokerThrottled` deferral (zero bytes left — typically an explore burst's 429 cooldown on the origin) is
+ * pacing, never a round failure: the hop waits out `retryAfterMs` (else one circuit backoff base) inside its own round
+ * deadline — still holding its `EXCLUSIVE_PROVE` lease — then re-admits with a fresh custody stamp. A round whose
+ * deadline lapses mid-wait surfaces the typed `BROKER_THROTTLED` fact, never an untyped `transport_error`.
+ */
+async function sendThroughThrottle<T>(
+  core: ProveHostCore,
+  signal: AbortSignal,
+  send: () => Promise<T>,
+): Promise<T> {
+  for (;;) {
+    try {
+      return await send()
+    } catch (err) {
+      const throttle = brokerThrottleOf(err)
+      if (throttle === null) throw err
+      core.onCounter?.('coding_prove.broker_throttled_wait')
+      const waitMs =
+        throttle.retryAfterMs > 0
+          ? throttle.retryAfterMs
+          : TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffBaseMs
+      await delay(waitMs, undefined, { signal }).catch(() => {
+        throw throttle
+      })
+    }
+  }
+}
 
 export async function dispatchExchange(
   core: ProveHostCore,
@@ -118,35 +154,37 @@ export async function dispatchExchange(
   const resolvedBody = resolvedWireBody
     ? proveWireBodyRequestText(resolvedWireBody)
     : substituteBodyHandles(rawBody, state.mints)
+  if (preProbeControlDue(state, rawReq.role, method, resolvedUrl, resolvedHeaders, resolvedBody))
+    await sendPreProbeAnonControl(core, state, method, resolvedHref, resolvedHeaders, resolvedBody)
   let res: RuntimeHttpResponse
   try {
     // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
     // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
-    const leaseToken = state.explore
-      ? null
-      : await roundQuiesceLeaseOf(core, state.session, resolvedUrl.origin, signal)
-    res = await core.sendFn(
-      persona,
-      {
-        method,
-        url: resolvedHref,
-        headers: resolvedHeaders,
-        ...(resolvedWireBody ?? {}),
-        ...(!wireBody && resolvedBody !== undefined ? { body: resolvedBody } : {}),
-        ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
-        ...(followRedirects ? { followRedirects } : {}),
-        session: state.session,
-        ...(leaseToken !== null ? { leaseToken } : {}),
-      },
-      signal,
-      // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
-      state.explore
-        ? undefined
-        : proveExchangeStamper(
-            core.mintOracle,
-            custodyMintsOf(state, usedHandles),
-            resolvedWireBody?.multipartParts,
-          ),
+    const quiesce = await roundHopQuiesceOf(core, state, resolvedUrl.origin, signal)
+    res = await sendThroughThrottle(core, signal, () =>
+      core.sendFn(
+        persona,
+        {
+          method,
+          url: resolvedHref,
+          headers: resolvedHeaders,
+          ...(resolvedWireBody ?? {}),
+          ...(!wireBody && resolvedBody !== undefined ? { body: resolvedBody } : {}),
+          ...(rawReq.skipOrigin !== undefined ? { skipOrigin: rawReq.skipOrigin } : {}),
+          ...(followRedirects ? { followRedirects } : {}),
+          session: state.session,
+          ...(quiesce.kind === 'round_lease' ? { leaseToken: quiesce.leaseToken } : {}),
+        },
+        signal,
+        // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
+        state.explore
+          ? undefined
+          : proveExchangeStamper(
+              core.mintOracle,
+              custodyMintsOf(state, usedHandles),
+              resolvedWireBody?.multipartParts,
+            ),
+      ),
     )
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -200,42 +238,145 @@ export async function dispatchExchange(
   return recorded
 }
 
+/**
+ * Where a same-operation anonymous control must sit relative to its probe for the kernel that judges it:
+ * `after_probe` (read / write tenancy, secondary FK: a post-probe replay), `before_probe` (destructive delete: only the
+ * control sent ahead of the probe at dispatch, {@link sendPreProbeAnonControl}, can still reach the victim object;
+ * settlement never sends one after it), `any` (the caller's kernel orders the control itself).
+ */
+export type AnonControlPlacement = 'any' | 'after_probe' | 'before_probe'
+
+/** `keepSecrets`: host-minted plaintexts the control keeps verbatim (the victim object id, the probe's mutation canary). */
+export interface AnonControlPlan {
+  readonly placement: AnonControlPlacement
+  readonly keepSecrets: readonly string[]
+}
+
+const ANY_ANON_CONTROL: AnonControlPlan = { placement: 'any', keepSecrets: [] }
+
+function placedFor(placement: AnonControlPlacement, seq: number, probeSeq: number): boolean {
+  switch (placement) {
+    case 'any':
+      return true
+    case 'after_probe':
+      return seq > probeSeq
+    case 'before_probe':
+      return seq < probeSeq
+    default:
+      return assertNever(placement, 'AnonControlPlacement')
+  }
+}
+
+/** Blank every host-minted secret from a control body except the plan's kept plaintexts. */
+function blankUnkeptSecrets(
+  body: string | undefined,
+  state: RoundState,
+  keep: readonly string[],
+): string | undefined {
+  const kept = new Set(keep)
+  const mints = new Map([...state.mints].filter(([, m]) => !kept.has(m.plaintext)))
+  return blankMintedSecrets(body, { ...state, mints })
+}
+
+/**
+ * A destructive tenancy probe's same-object anonymous control must reach the wire BEFORE the probe (the kernel's delete
+ * E1 witness sits between anchor and probe; afterwards the object is gone). Host custody facts only: a proof-round
+ * `role: 'probe'` request the shared protocol decoder reads as a mutating operation (an opaque Server Action never
+ * counts), in a round holding a victimCanary mint and no mutationCanary mint (a write proof always mints one; a delete
+ * proof never does).
+ */
+function preProbeControlDue(
+  state: RoundState,
+  role: string | undefined,
+  method: string,
+  url: URL,
+  headers: Readonly<Record<string, string>>,
+  body: string | undefined,
+): boolean {
+  if (state.explore || role !== 'probe') return false
+  const kinds = new Set(state.canaries.map(c => c.kind))
+  if (!kinds.has('victimCanary') || kinds.has('mutationCanary')) return false
+  const decoded = decodeProtocolRequest({
+    origin: url.origin,
+    method,
+    path: url.pathname,
+    query: queryRecordOf(url),
+    headers,
+    body: tryParseJson(body) ?? body,
+  })
+  return !decoded.isReadOperation && decoded.transport !== 'next-action'
+}
+
+/**
+ * The pre-probe anonymous control: the probe's resolved request minus credential headers, every host-minted secret
+ * blanked from the body except the round's victim canaries (the victim object id the probe addresses). A failed send
+ * is counted, never silent, and never blocks the probe; settlement judges the missing control.
+ */
+async function sendPreProbeAnonControl(
+  core: ProveHostCore,
+  state: RoundState,
+  method: string,
+  url: string,
+  probeHeaders: Readonly<Record<string, string>>,
+  probeBody: string | undefined,
+): Promise<void> {
+  const victimIds = state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.plaintext)
+  const { headers } = attestedAnonReplayHeaders(probeHeaders, undefined, AUTH_OR_BYPASS_HEADER_RE)
+  const body = blankUnkeptSecrets(probeBody, state, victimIds)
+  core.onCounter?.('coding_prove.anon_control.pre_probe')
+  try {
+    await dispatchExchange(core, state, ANONYMOUS_PERSONA, {
+      method,
+      url,
+      headers,
+      ...(body !== undefined ? { body } : {}),
+      role: 'anon',
+    })
+  } catch (err) {
+    const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
+    core.onCounter?.(`coding_prove.anon_control_failed.${kind}`)
+  }
+}
+
 export async function ensureAnonControl(
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedRoundExchange,
-  methodOverride?: string,
-  afterProbe = false,
-  keepSecret?: string,
+  plan: AnonControlPlan = ANY_ANON_CONTROL,
 ): Promise<void> {
   // A `kovo.ws` probe's control is an anonymous WebSocket upgrade of its own plan, never an HTTP request.
-  if (probe.method === WS_METHOD)
-    return ensureWsAnonControl(core, state, probe, afterProbe, keepSecret)
-  const targetMethod = (methodOverride ?? probe.method).toUpperCase()
+  if (probe.method === WS_METHOD) return ensureWsAnonControl(core, state, probe, plan)
+  const targetMethod = probe.method.toUpperCase()
   // Multiplexed endpoints (GraphQL, tRPC, Server Actions) share one URL: only an anon call of the probe's own
   // canonical operation counts, so an earlier anonymous login on `POST /graphql` never suppresses the control.
   const targetOp = proveOperationKeyOf({ ...probe, method: targetMethod })
-  // Read-mode tenancy judges only a post-probe same-object anon replay: a script's earlier anon call never counts.
+  // Only a control on the plan's side of the probe counts: a script's earlier anon call never stands in for a
+  // post-probe one, nor a post-probe call for a delete's pre-probe one.
   const hasSameOpAnon = state.exchanges.some(
     e =>
       e.actorPersona === 'anonymous' &&
-      (!afterProbe || e.seq > probe.seq) &&
+      placedFor(plan.placement, e.seq, probe.seq) &&
       e.method === targetMethod &&
       e.pathAndQuery === probe.pathAndQuery &&
       proveOperationKeyOf(e) === targetOp,
   )
   if (hasSameOpAnon) return
+  if (plan.placement === 'before_probe') {
+    // The destructive probe already ran: a replay now can never witness the object; the kernel judges the gap.
+    core.onCounter?.('coding_prove.anon_control.pre_probe_missing')
+    return
+  }
   // Protocol-faithful control: the probe's headers minus credentials (static auth/bypass names, broker-attested
   // injected names, persona-credential-bearing values) and its body envelope with every host-minted secret blanked
-  // (except `keepSecret`: the probe's own attacker mutation canary, which non-REST same-object controls need
-  // byte-identical), so any framework's framing / legitimacy checks still pass on a public endpoint.
+  // except `keepSecrets` (the victim object id and the probe's own attacker mutation canary, which same-object
+  // controls need byte-identical), so any framework's framing / legitimacy checks still pass on a public endpoint.
   const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
   const replay = attestedAnonReplayHeaders(probe.requestHeaders, fact, AUTH_OR_BYPASS_HEADER_RE)
   const { headers, attested } = replay
   core.onCounter?.(`coding_prove.anon_control.${attested ? 'attested' : 'unattested'}_replay`)
   const body = isReplaySafeReadMethod(targetMethod)
     ? undefined
-    : blankMintedSecrets(probe.requestBody, state, keepSecret)
+    : blankUnkeptSecrets(probe.requestBody, state, plan.keepSecrets)
   try {
     await dispatchExchange(core, state, 'anonymous', {
       method: targetMethod,
@@ -292,7 +433,8 @@ export async function runProveWebsocket(
   }
   let res: Awaited<ReturnType<CodingProveWsSend>>
   try {
-    res = await wsSend(req.persona ?? null, req)
+    const quiesce = await wsQuiesceOf(core, state, req.origin)
+    res = await wsSend(req.persona ?? null, req, quiesce)
   } catch (err) {
     // Broker refusals (scope, admission, tarpit circuit) are catchable script errors with a structured code.
     const msg = err instanceof Error ? err.message : String(err)
@@ -306,6 +448,7 @@ export async function runProveWebsocket(
 /**
  * Record a `kovo.ws` conversation as a round exchange (`method: 'WS'`, upgrade status, frames, role tag) carrying the
  * handles its outbound pieces substituted; a canary it carried is owner-attributed exactly like a `kovo.http` write.
+ * Bodies are the joined frame texts; `requestJson` / `responseJson` carry the frame boundaries (`encodeWsFramesJson`).
  */
 function recordWebsocketExchange(
   core: ProveHostCore,
@@ -319,7 +462,7 @@ function recordWebsocketExchange(
   const frames = (dir: 'sent' | 'received') =>
     (res.frames ?? []).filter(f => f.direction === dir).map(f => f.data)
   const [sentFrames, receivedFrames] = [frames('sent'), frames('received')]
-  const [sent, received] = [sentFrames.join('\n'), receivedFrames.join('\n')]
+  const [sent, received] = [joinWsFrameTexts(sentFrames), joinWsFrameTexts(receivedFrames)]
   const seq = ++state.seq
   const pInfo = personaInfoOf(core, persona)
   const url = new URL(req.pathAndQuery, req.origin)
@@ -369,7 +512,7 @@ function recordWebsocketExchange(
 /**
  * The anonymous control of a `kovo.ws` probe (`kovo.http` control parity): the probe's own conversation re-planned
  * without persona, its URL and framing headers byte-identical (credential / bypass header names stripped), every
- * host-minted secret blanked from its frames (except `keepSecret`, the probe's own mutation canary), upgraded via
+ * host-minted secret blanked from its frames (except the plan's `keepSecrets`), upgraded via
  * `wsSend(null, ...)` and recorded as an `anon` WS exchange. A failed upgrade is counted, never silent; settlement
  * still judges the missing control.
  */
@@ -377,17 +520,20 @@ async function ensureWsAnonControl(
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedRoundExchange,
-  afterProbe: boolean,
-  keepSecret: string | undefined,
+  plan: AnonControlPlan,
 ): Promise<void> {
   const hasAnon = state.exchanges.some(
     e =>
       e.actorPersona === ANONYMOUS_PERSONA &&
       e.method === WS_METHOD &&
-      (!afterProbe || e.seq > probe.seq) &&
+      placedFor(plan.placement, e.seq, probe.seq) &&
       e.pathAndQuery === probe.pathAndQuery,
   )
   if (hasAnon) return
+  if (plan.placement === 'before_probe') {
+    core.onCounter?.('coding_prove.anon_control.pre_probe_missing')
+    return
+  }
   const planned = wsInputsByRound.get(state)?.get(probe.exchangeId)
   if (planned === undefined) {
     core.onCounter?.('coding_prove.anon_control_failed.ws_unplanned')
@@ -404,13 +550,9 @@ async function ensureWsAnonControl(
   }
   const scope = { targetOrigin: core.targetOrigin, allowedOrigins: core.allowedOrigins }
   const resolve = (t: string): string => replaceHandlesRaw(t, state.mints)
-  const blank = (t: string): string => blankMintedSecrets(resolve(t), state, keepSecret) ?? ''
+  const blank = (t: string): string => blankUnkeptSecrets(resolve(t), state, plan.keepSecrets) ?? ''
   core.onCounter?.('coding_prove.anon_control.ws_upgrade')
   try {
-    const signal = effectiveRoundSignal(state.signal)
-    if (signal.aborted) {
-      throw new ProveHttpTransportError(`round ${state.round} aborted`, 'round_aborted')
-    }
     const wsSend = boundWebsocketSendOf(core.ws)
     const { origin, pathAndQuery, headers: framing } = planProveWebsocket(input, scope, resolve)
     const req: BrokerWsRequest = {
@@ -419,7 +561,7 @@ async function ensureWsAnonControl(
       pathAndQuery,
       ...(framing ? { headers: framing } : {}),
     }
-    const res = await wsSend(null, req)
+    const res = await wsSend(null, req, await wsQuiesceOf(core, state, origin))
     recordWebsocketExchange(core, state, ANONYMOUS_PERSONA, input, req, res, new Set())
   } catch (err) {
     const transport = err instanceof ProveHttpTransportError || err instanceof ProveWsRequestError
@@ -428,6 +570,22 @@ async function ensureWsAnonControl(
 }
 
 type BrokerWsRequest = Parameters<CodingProveWsSend>[1]
+
+/**
+ * A `kovo.ws` hop's origin quiesce admission (probe or its anonymous control): the round's shared
+ * {@link roundHopQuiesceOf}, after an aborted round fails the hop closed.
+ */
+async function wsQuiesceOf(
+  core: ProveHostCore,
+  state: RoundState,
+  origin: string,
+): Promise<ProveHopQuiesce> {
+  const signal = effectiveRoundSignal(state.signal)
+  if (signal.aborted) {
+    throw new ProveHttpTransportError(`round ${state.round} aborted`, 'round_aborted')
+  }
+  return roundHopQuiesceOf(core, state, origin, signal)
+}
 
 /** Recorded-exchange method of a `kovo.ws` conversation. */
 const WS_METHOD = 'WS'

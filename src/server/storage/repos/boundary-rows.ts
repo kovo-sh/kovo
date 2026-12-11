@@ -4,7 +4,7 @@
  * auth scope resolution (`boundary/auth/persona-auth.ts`) and the canary broker
  * (`boundary/transport/canary-broker.ts`) read and write these tables only through this repository.
  */
-import { and, desc, eq, inArray, notInArray } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import type {
   BoundaryRowsPort,
   CanaryRow,
@@ -12,11 +12,10 @@ import type {
   PersonaRowInsert,
   RunWriteExchangeColumns,
 } from '../../core/ports/storage-boundary-ports.ts'
+import { isTerminalRunStatus } from '../../../shared/run-status.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { brokerExchanges, canaries, personas, projectAssets, runs } from '../schema.ts'
 import type { StoreDb } from '../store-session-types.ts'
-
-const TERMINAL_RUN_STATUSES = ['complete', 'stopped', 'failed'] as const
-const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS', 'TRACE', 'get', 'head', 'options', 'trace']
 
 export class BoundaryRowsRepository implements BoundaryRowsPort {
   /** The owning facade; `db` is read per query so a replaced `store.db` handle is always honoured. */
@@ -60,7 +59,10 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
   }
 
   deletePersona(personaId: string): void {
-    this.db.delete(personas).where(eq(personas.id, personaId)).run()
+    this.db
+      .delete(personas)
+      .where(and(eq(personas.id, personaId), eq(personas.workspaceId, this.workspaceId)))
+      .run()
   }
 
   listProjectPersonaRows(projectId: string): PersonaRow[] {
@@ -95,22 +97,19 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
     return match?.id ?? null
   }
 
+  /** Newest-first project runs the canonical `isTerminalRunStatus` (incl. legacy aliases) leaves non-terminal. */
   nonTerminalProjectRunIds(projectId: string): string[] {
     return this.db
-      .select({ id: runs.id })
+      .select({ id: runs.id, status: runs.status })
       .from(runs)
-      .where(
-        and(
-          eq(runs.projectId, projectId),
-          eq(runs.workspaceId, this.workspaceId),
-          notInArray(runs.status, [...TERMINAL_RUN_STATUSES]),
-        ),
-      )
+      .where(and(eq(runs.projectId, projectId), eq(runs.workspaceId, this.workspaceId)))
       .orderBy(desc(runs.createdAt))
       .all()
+      .filter(row => !isTerminalRunStatus(row.status))
       .map(row => row.id)
   }
 
+  /** State-changing exchanges of `runIds` (the canonical `isStateChangingMethod`: case-insensitive, fail closed). */
   runWriteExchanges(runIds: readonly string[]): RunWriteExchangeColumns[] {
     if (runIds.length === 0) return []
     return this.db
@@ -123,13 +122,9 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
         reqHeaders: brokerExchanges.reqHeaders,
       })
       .from(brokerExchanges)
-      .where(
-        and(
-          inArray(brokerExchanges.runId, [...runIds]),
-          notInArray(brokerExchanges.method, SAFE_METHODS),
-        ),
-      )
+      .where(inArray(brokerExchanges.runId, [...runIds]))
       .all()
+      .filter(row => isStateChangingMethod(row.method))
   }
 
   insertCanary(

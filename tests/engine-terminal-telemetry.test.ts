@@ -35,10 +35,7 @@ import { stopReasonOf } from '../src/server/engine/coding-swarm/types.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  RunFunnelLedgerRepository,
-  type SwarmUnitLedgerRow,
-} from '../src/server/storage/repos/run-funnel-ledger.ts'
+import { RunFunnelLedgerRepository } from '../src/server/storage/repos/run-funnel-ledger.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 
 const dirs: string[] = []
@@ -57,6 +54,7 @@ const ZERO_TERMINAL = {
   unprobedSinkLeads: 0,
   tier0Open: 0,
   personaAuthDegradedActive: 0,
+  wireIndexFrames: 0,
 }
 
 describe('counters checkpoint writer', () => {
@@ -147,7 +145,11 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
           multiTenant: false,
         },
       ],
-      swarmRuntime: { factLog: new HostFactLog(), personas: new Map([['victim', {}]]) },
+      swarmRuntime: {
+        persistSwarmLead: () => {},
+        factLog: new HostFactLog(),
+        personas: new Map([['victim', {}]]),
+      },
       transcript: { directory: dir, sessionId: 'session-1' },
     }
     return { events, seam: seam as unknown as V9Option7ExecutionSeam }
@@ -257,6 +259,7 @@ describe('coordinator host summary survives every exit', () => {
       'frontier.unprobed_sink_leads',
       'frontier.tier0_open',
       'persona_auth.degraded_active',
+      'wire_index_frames',
       'workers_stopped',
     ])
       assert.equal(counters[`host_summary.${name}`], 0, name)
@@ -310,18 +313,6 @@ describe('host summary always emits the terminal facts', () => {
 })
 
 describe('funnel ledger write accounting', () => {
-  const row = (unitId: string, turnsSpent: number): SwarmUnitLedgerRow => ({
-    unitId,
-    hypKey: null,
-    track: 't',
-    module: 'm',
-    tier: 0,
-    operationKey: null,
-    status: 'completed',
-    workerId: 'w1',
-    turnsSpent,
-    updatedAt: 1,
-  })
   function db(): DatabaseSync {
     const client = new DatabaseSync(':memory:')
     client.exec('CREATE TABLE runs (id TEXT PRIMARY KEY)')
@@ -347,23 +338,5 @@ describe('funnel ledger write accounting', () => {
     const out = repo.replaceStaticSurfaceRows('r1', [r, r, { ...r, opId: 'op2' }])
     assert.equal(out.persisted, 2)
     assert.equal(out.collisions, 1)
-  })
-
-  test('unit rows: last write wins, intra-batch collisions, real changes', () => {
-    const client = db()
-    const repo = new RunFunnelLedgerRepository(client)
-    const out = repo.upsertSwarmUnits('r1', [row('u1', 1), row('u1', 2), row('u2', 1)], 3)
-    assert.equal(out.persisted, 3)
-    assert.equal(out.collisions, 1)
-    const rows = client
-      .prepare('SELECT unit_id, turns_spent FROM swarm_unit_ledger ORDER BY unit_id')
-      .all() as { unit_id: string; turns_spent: number }[]
-    assert.deepEqual(
-      rows.map(r => [r.unit_id, r.turns_spent]),
-      [
-        ['u1', 2],
-        ['u2', 1],
-      ],
-    )
   })
 })

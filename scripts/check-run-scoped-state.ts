@@ -80,7 +80,6 @@ export const BASELINED_UNREGISTERED_RUN_SCOPED_STATE: readonly string[] = [
   'src/server/orchestration/assignments/oob-drain.ts::activeFinalizingRuns',
   'src/server/remediation/patch-workflow.ts::gate6RunLocks',
   'src/server/verify/inline/exec-verify.ts::ExecVerifier.fallbackVaults',
-  'src/server/verify/script/verify-support.ts::runBrowserRegistry',
 ] as const
 
 export const BASELINE_MAX_UNREGISTERED = BASELINED_UNREGISTERED_RUN_SCOPED_STATE.length

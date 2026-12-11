@@ -4,6 +4,9 @@
  * anonymous GitHub request. Hermetic: every network call goes through an injected `fetchImpl`.
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import {
   DEFAULT_TIMEOUT_MS,
@@ -196,6 +199,43 @@ test('checkForKovoUpdate: offline / 403 / 500 / timeout / bad JSON fail silently
     clock += 2
     await checkForKovoUpdate(opts)
     assert.equal(calls.length, 2, `${code}: retried after 30m`)
+  }
+})
+
+test('checkForKovoUpdate: a transient failure keeps the last known release (with the failure code) for 30m', async () => {
+  store = createUpdateCheckStore()
+  let clock = 9_000
+  let fail = false
+  const { fetchImpl, calls } = fakeFetch(() => (fail ? new Response('rate limited', { status: 403 }) : release('v0.0.7')))
+  const opts = { store, fetchImpl, now: () => clock, currentVersion: '0.0.6' }
+  assert.equal((await checkForKovoUpdate(opts)).latestVersion, '0.0.7')
+  fail = true
+  clock += TTL_MS + 1
+  const kept = await checkForKovoUpdate(opts)
+  assert.equal(calls.length, 2)
+  assert.equal(kept.error, 'http_403')
+  assert.equal(kept.latestVersion, '0.0.7', 'cached release info survives the transient error')
+  assert.equal(kept.updateAvailable, true)
+  assert.equal(kept.releaseUrl, 'https://github.com/kovo-sh/kovo/releases/tag/v0.0.7')
+  clock += FAILURE_TTL_MS - 1
+  await checkForKovoUpdate(opts)
+  assert.equal(calls.length, 2, 'the failure still uses the 30m retry TTL')
+  fail = false
+  clock += 2
+  const recovered = await checkForKovoUpdate(opts)
+  assert.equal(calls.length, 3)
+  assert.equal(recovered.error, undefined)
+})
+
+test('getCurrentKovoVersion: package.json reads are memoized per file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-update-check-'))
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '1.2.3' }))
+    assert.equal(getCurrentKovoVersion({ KOVO_APP_ROOT: root }), '1.2.3')
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '9.9.9' }))
+    assert.equal(getCurrentKovoVersion({ KOVO_APP_ROOT: root }), '1.2.3', 'second read served from the memo')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
 

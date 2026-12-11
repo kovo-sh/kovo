@@ -12,16 +12,12 @@
 
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { once } from 'node:events'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
 import { resolveGitState } from '../scripts/bench-ledger.ts'
 import {
   parseRealisticArgs,
@@ -30,7 +26,6 @@ import {
   writeRealisticCellLedgerRow,
 } from '../scripts/benchmark-realistic.ts'
 import { loadPersonaFile } from '../scripts/cli.ts'
-import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import type { ApprovedEndpointPattern } from '../src/domain.ts'
 import {
   createBrowserSessionPersona,
@@ -52,21 +47,20 @@ import type {
 } from '../src/server/composite-receipt.ts'
 import type { EnginePersona } from '../src/server/discovery/detectors/deterministic-engine.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { actorFromPersona, assessImpactEvidence, resolvePersonaIdentity } from '../src/server/oracle-invariants.ts'
+import { assessImpactEvidence, resolvePersonaIdentity } from '../src/server/oracle-invariants.ts'
 import type {
+  ActorIdentity,
   ImpactStep,
-  PersonaCredentialSource,
   PersonaIdentityFallbackCounter,
   PersonaIdentityInput,
 } from '../src/server/oracle-invariants.ts'
 import { Store, STORE_SCHEMA_VERSION } from '../src/server/store.ts'
-import { hydrateV8OracleInput, resolveEntryIdentity } from '../src/server/v8-oracle-hydrate.ts'
-import { evaluateClaims, TranscriptStore } from '../src/server/verify-claims.ts'
+import { hydrateV8OracleInput } from '../src/server/v8-oracle-hydrate.ts'
+import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
-import { VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER, VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
-import { makeLabGrant } from './v4-tier-helpers.ts'
+import { readPersonaFormModalSource } from './helpers/persona-form-modal-source.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -86,6 +80,14 @@ describe('R2-17 typed persona identity', () => {
   }
 
   /** Count label fallbacks the single authoritative resolver records for the given typed/label persona inputs. */
+  type PersonaCredentialSource = PersonaIdentityInput & { handle: string; authKind?: string | null }
+  /** Builds a bearer-auth actor from the persona's resolved identity (typed fields first, label fallback). */
+  const actorFromPersona = (handle: string, personas: readonly PersonaCredentialSource[]): ActorIdentity => {
+    const identity = resolvePersonaIdentity(personas.find(persona => persona.handle === handle) ?? { handle })
+    const multi = identity.tenants.length > 1 ? { tenants: identity.tenants } : {}
+    return { handle, role: identity.privilege, tenant: identity.tenant, ...multi, auth: 'bearer', sameSite: null }
+  }
+
   function countLabelFallbacks(inputs: readonly (PersonaIdentityInput | null | undefined)[]): number {
     const counter = makeFallbackCounter()
     for (const input of inputs) resolvePersonaIdentity(input, { counter })
@@ -444,7 +446,7 @@ describe('R2-17 typed persona identity', () => {
     assert.doesNotMatch(patchSrc, /return\s*\{\s*handle:\s*personaHandle,\s*role:\s*'member'/)
 
     // PersonaFormModal exposes typed privilege & tenantRef inputs without reintroducing handle/canaryMarkers.
-    const modalSrc = readRepo('src/components/project/PersonaFormModal.tsx')
+    const modalSrc = readPersonaFormModalSource()
     assert.match(modalSrc, /name="privilege"/)
     assert.match(modalSrc, /name="tenantRef"/)
     assert.doesNotMatch(modalSrc, /name=["']handle["']/)
@@ -476,220 +478,6 @@ describe('R2-17 typed persona identity', () => {
     assert.equal(parsed.roleLabel, 'User A')
     assert.equal(parsed.tenantRef, 'acme')
     assert.equal(parsed.privilege, 'owner')
-  })
-
-  function collectServerTsFiles(dirAbs: string, out: string[] = []): string[] {
-    for (const entry of readdirSync(dirAbs, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) continue
-      const full = join(dirAbs, entry.name)
-      if (entry.isDirectory()) collectServerTsFiles(full, out)
-      else if (entry.isFile() && entry.name.endsWith('.ts')) out.push(full)
-    }
-    return out
-  }
-
-  function countAstParseRoleLabelCalls(filePath: string): number {
-    const sourceText = readFileSync(filePath, 'utf8')
-    const sf = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-    let count = 0
-    const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node)) {
-        const expr = node.expression
-        if (
-          (ts.isIdentifier(expr) && expr.text === 'parseRoleLabel')
-          || (ts.isPropertyAccessExpression(expr) && expr.name.text === 'parseRoleLabel')
-        ) {
-          count += 1
-        }
-      }
-      ts.forEachChild(node, visit)
-    }
-    visit(sf)
-    return count
-  }
-
-  function sendRpc(server: VerifyRpcServer, op: string, args: Record<string, unknown>): Promise<{ ok: boolean; result?: unknown; error?: string }> {
-    return new Promise((resolvePromise, reject) => {
-      const body = JSON.stringify({ op, args })
-      const req = httpRequest({
-        socketPath: server.socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(body),
-          [VERIFY_RPC_HEADER]: server.token,
-          [VERIFY_NONCE_HEADER]: server.nonce,
-        },
-      }, res => {
-        let data = ''
-        res.setEncoding('utf8')
-        res.on('data', chunk => { data += chunk })
-        res.on('end', () => {
-          try { resolvePromise(JSON.parse(data) as { ok: boolean; result?: unknown; error?: string }) } catch (err) { reject(err) }
-        })
-      })
-      req.on('error', reject)
-      req.end(body)
-    })
-  }
-
-  test('R3-19: monotone AST ratchet enforces ZERO direct parseRoleLabel() calls outside oracle-invariants.ts', () => {
-    // Strictly zero allowlist: all deferred parseRoleLabel() call sites in src/server/ are closed.
-    const serverDir = join(REPO_ROOT, 'src', 'server')
-    const actualCounts: Record<string, number> = {}
-    let totalOutsideInvariants = 0
-    for (const absPath of collectServerTsFiles(serverDir).sort()) {
-      const rel = relative(REPO_ROOT, absPath).replace(/\\/g, '/')
-      if (rel === 'src/server/oracle-invariants.ts') continue
-      const calls = countAstParseRoleLabelCalls(absPath)
-      if (calls > 0) {
-        actualCounts[rel] = calls
-        totalOutsideInvariants += calls
-      }
-    }
-
-    for (const [rel, calls] of Object.entries(actualCounts)) {
-      assert.equal(
-        calls,
-        0,
-        `R3-19 ratchet violated: ${rel} has ${calls} parseRoleLabel() call(s), max allowed is 0`,
-      )
-    }
-    assert.equal(
-      totalOutsideInvariants,
-      0,
-      `R3-19 ratchet violated: total parseRoleLabel() calls outside oracle-invariants.ts = ${totalOutsideInvariants}, max allowed is 0`,
-    )
-    // Every R3-19 kernel file (including exec-verify & agent-script-proof) must have 0 direct parseRoleLabel() calls.
-    for (const migrated of [
-      resolveCanonicalPath('src/server/verify-rpc.ts', loadRepoMoveLedger(REPO_ROOT)),
-      'src/server/verify-claims.ts',
-      'src/server/v8-oracle-hydrate.ts',
-      'src/server/host-fact-log.ts',
-      'src/server/composite-receipt.ts',
-      resolveCanonicalPath('src/server/floor-recipe-engine.ts', loadRepoMoveLedger(REPO_ROOT)),
-      resolveCanonicalPath('src/server/exec-verify.ts', loadRepoMoveLedger(REPO_ROOT)),
-      resolveCanonicalPath('src/server/agent-script-proof.ts', loadRepoMoveLedger(REPO_ROOT)),
-    ]) {
-      assert.equal(actualCounts[migrated] ?? 0, 0, `${migrated} must route through resolvePersonaIdentity (0 direct parseRoleLabel calls)`)
-    }
-    assert.equal(readRepo(resolveCanonicalPath('src/server/exec-verify.ts', loadRepoMoveLedger(REPO_ROOT))).includes('default_tenant'), false, 'exec-verify.ts must not collapse unknown tenants into default_tenant')
-  })
-
-  test('R3-19: VerifyRpcServer stamps host-signed actorTenant & actorPrivilege strictly from ResolvedPersona and confirms opaque-label cross-tenant claims with 0 fallbacks', async t => {
-    const srv = createServer((req, res) => {
-      const auth = String(req.headers.authorization ?? '')
-      res.setHeader('content-type', 'application/json')
-      if (req.url === '/api/invoices/inv-99') {
-        if (auth === 'Bearer tok-alpha' || auth === 'Bearer tok-beta') {
-          res.statusCode = 200
-          res.end(JSON.stringify({ id: 'inv-99', tenantId: 'acme', ownerEmail: 'alice@acme.test', totalCents: 12500 }))
-          return
-        }
-        res.statusCode = 403
-        res.end(JSON.stringify({ error: 'forbidden' }))
-        return
-      }
-      res.statusCode = 404
-      res.end(JSON.stringify({ error: 'not_found' }))
-    })
-    srv.listen(0, '127.0.0.1')
-    await once(srv, 'listening')
-    t.after(() => srv.close())
-    const port = (srv.address() as AddressInfo).port
-    const origin = `http://127.0.0.1:${port}`
-
-    const grant = makeLabGrant(origin, {
-      tier: 3,
-      personas: new Map([
-        ['acct_alpha', {
-          id: 'p-alpha', handle: 'acct_alpha', roleLabel: 'Account 1', tenantRef: 'acme', privilege: 'owner',
-          originAllowlist: [origin], authKind: 'bearer', headerName: 'authorization', secret: 'tok-alpha', canaryMarkers: [],
-        }],
-        ['acct_beta', {
-          id: 'p-beta', handle: 'acct_beta', roleLabel: 'Account 2', tenantRef: 'globex', privilege: 'member',
-          originAllowlist: [origin], authKind: 'bearer', headerName: 'authorization', secret: 'tok-beta', canaryMarkers: [],
-        }],
-        ['acct_gamma', {
-          id: 'p-gamma', handle: 'acct_gamma', roleLabel: 'Account 3', tenantRef: 'globex', privilege: 'viewer',
-          originAllowlist: [origin], authKind: 'bearer', headerName: 'authorization', secret: 'tok-gamma', canaryMarkers: [],
-        }],
-      ]),
-    })
-    const broker = new RequestBroker()
-    const rpc = new VerifyRpcServer({ broker, grant, runId: `r3-19-${randomUUID()}`, assignmentId: 'asgn-r3-19' })
-    await rpc.start()
-    t.after(async () => { await rpc.close() })
-
-    // Attempt to spoof worker-supplied actorTenant/actorPrivilege/actorRoleLabel — host MUST ignore worker input!
-    const ctlEntitled = await sendRpc(rpc, 'http', {
-      origin, method: 'GET', pathAndQuery: '/api/invoices/inv-99', persona: 'acct_alpha', arm: 'control',
-      actorTenant: 'spoofed-tenant', actorPrivilege: 'viewer', actorRoleLabel: 'viewer (spoofed)',
-    })
-    const ctlDenied = await sendRpc(rpc, 'http', {
-      origin, method: 'GET', pathAndQuery: '/api/invoices/inv-99', persona: 'acct_gamma', arm: 'control',
-    })
-    const probe = await sendRpc(rpc, 'http', {
-      origin, method: 'GET', pathAndQuery: '/api/invoices/inv-99', persona: 'acct_beta', arm: 'probe',
-      actorTenant: 'acme', actorPrivilege: 'owner',
-    })
-    assert.equal(ctlEntitled.ok, true)
-    assert.equal(ctlDenied.ok, true)
-    assert.equal(probe.ok, true)
-
-    const entitledId = (ctlEntitled.result as { exchangeId: string }).exchangeId
-    const deniedId = (ctlDenied.result as { exchangeId: string }).exchangeId
-    const probeId = (probe.result as { exchangeId: string }).exchangeId
-
-    // Inspect signed TranscriptStore records: host-signed actorTenant & actorPrivilege come strictly from ResolvedPersona.
-    const recAlpha = rpc.transcript.get(entitledId)!
-    const recBeta = rpc.transcript.get(probeId)!
-    assert.equal(recAlpha.request?.actorRoleLabel, 'Account 1')
-    assert.equal(recAlpha.request?.actorTenant, 'acme')
-    assert.equal(recAlpha.request?.actorPrivilege, 'owner')
-    assert.equal(recBeta.request?.actorRoleLabel, 'Account 2')
-    assert.equal(recBeta.request?.actorTenant, 'globex')
-    assert.equal(recBeta.request?.actorPrivilege, 'member')
-
-    // Evaluate claims via both raw TranscriptStore (verify-claims.ts) AND HostFactLog.fromTranscriptStore (host-fact-log.ts).
-    const claim = {
-      kind: 'impact' as const,
-      impactClass: 'authorization' as const,
-      probeExchangeId: probeId,
-      controlExchangeIds: [entitledId, deniedId],
-      resourceTenant: 'acme',
-    }
-    const directVerdict = evaluateClaims(rpc.transcript, [claim])
-    assert.equal(directVerdict.passed, true, 'verify-claims must confirm opaque-label cross-tenant BOLA via host-signed typed meta')
-
-    const hostTranscript = rpc.buildHostSignedTranscript()
-    const factLog = HostFactLog.fromTranscriptStore(rpc.transcript, { hostTranscript })
-    const factBeta = factLog.getExchange(probeId)!
-    assert.equal(factBeta.actorTenant, 'globex')
-    assert.equal(factBeta.actorRole, 'member')
-    assert.equal(factBeta.actorPrivilege, 'member')
-    const factVerdict = evaluateClaims(rpc.transcript, [claim], { factLog })
-    assert.equal(factVerdict.passed, true, 'HostFactLog-backed evaluateClaims must confirm opaque-label cross-tenant BOLA')
-
-    // Check host-signed transcript entries + v8-oracle-hydrate resolveEntryIdentity with 0 fallbacks.
-    const signedBeta = hostTranscript.entries!.find(e => e.exchangeId === probeId)!
-    assert.equal(signedBeta.actorTenant, 'globex')
-    assert.equal(signedBeta.actorPrivilege, 'member')
-    assert.equal(rpc.verifyHostSignature(signedBeta), true)
-    assert.deepEqual(resolveEntryIdentity(signedBeta), {
-      privilege: 'member',
-      role: 'member',
-      tenant: 'globex',
-      tenants: ['globex'],
-      source: 'typed',
-      usedLabelFallback: false,
-    })
-    assert.equal(
-      countLabelFallbacks(hostTranscript.entries!.map(entryIdentityInput)),
-      0,
-      'end-to-end opaque-label typed kernel path must incur ZERO label fallbacks',
-    )
   })
 
   test('R3-19: engine persona identity removes legacy-mock shim, legacy untyped fallback stays counted, and composite/hydrate honor typed meta', () => {

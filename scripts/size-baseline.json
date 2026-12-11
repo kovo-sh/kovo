@@ -6,18 +6,18 @@
   "filesOver4000Lines": 3,
   "files": {
     "src/server/composite-receipt.ts": 3961,
-    "src/server/oracle-invariants.ts": 5980,
-    "src/server/proof-receipt.ts": 6383,
+    "src/server/oracle-invariants.ts": 5381,
+    "src/server/proof-receipt.ts": 6202,
     "src/server/public-suffix-list.ts": 9049,
     "src/server/v8-oracle-families.ts": 3678,
-    "src/server/v8-oracle-hydrate.ts": 3841,
-    "src/server/verify-claims.ts": 3507
+    "src/server/v8-oracle-hydrate.ts": 3840,
+    "src/server/verify-claims.ts": 3462
   },
   "functions": {
     "src/server/composite-receipt.ts::verifyAttackerProvenance": 619,
     "src/server/composite-receipt.ts::verifyTerminalImpactGate": 603,
     "src/server/kernel/oracles/tenancy-canary.ts::canaryCore": 635,
     "src/server/proof-receipt.ts::buildAgentScriptReceipt": 792,
-    "src/server/proof-receipt.ts::verifyReceipt": 1473
+    "src/server/proof-receipt.ts::verifyReceipt": 1468
   }
 }

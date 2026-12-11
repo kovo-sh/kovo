@@ -5,14 +5,12 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { toBrokerRequest, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import type { WireTemplateCatalog } from '../src/server/engine/wire-template-catalog.ts'
 import {
   SyntheticWireTargetError,
   translateSyntheticWireTarget,
 } from '../src/server/protocol/wire-target.ts'
-import { VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4010'
@@ -204,57 +202,5 @@ describe('entrypoint 1: live toBrokerRequest', () => {
       () => {},
     )
     assert.equal(brokerReq.pathAndQuery, '/x#foo')
-  })
-})
-
-describe('entrypoint 2: verify RPC parseHttpArgs', () => {
-  const rpc = new VerifyRpcServer({
-    broker: {} as RequestBroker,
-    grant: makeLabGrant(ORIGIN, { tier: 3 }),
-    runId: 'run-wire-target-rpc',
-    assignmentId: 'asg-wire-target',
-    targetOrigins: [ORIGIN],
-  })
-  const parse = (args: Record<string, unknown>) =>
-    (
-      rpc as unknown as {
-        parseHttpArgs(a: Record<string, unknown>): {
-          brokerRequest: { pathAndQuery: string; headers?: Record<string, string> }
-          requestMeta: { pathAndQuery: string }
-        }
-      }
-    ).parseHttpArgs(args)
-
-  test('#gql: (empty query arg) strips to the wire path in both broker request and transcript meta', () => {
-    const out = parse({
-      origin: ORIGIN,
-      method: 'POST',
-      path: '/graphql#gql:query:tables',
-      query: {},
-      body: GQL_BODY,
-    })
-    assert.equal(out.brokerRequest.pathAndQuery, '/graphql')
-    assert.equal(out.requestMeta.pathAndQuery, '/graphql')
-  })
-
-  test('#next-action: via a full url sets Next-Action; POST #gql: without a document fails closed', () => {
-    const out = parse({
-      url: `${ORIGIN}/dash#next-action:${ACTION_ID}`,
-      method: 'POST',
-      body: '[]',
-    })
-    assert.equal(out.brokerRequest.pathAndQuery, '/dash')
-    assert.equal(out.brokerRequest.headers?.['Next-Action'], ACTION_ID)
-    assert.throws(
-      () => parse({ origin: ORIGIN, method: 'POST', path: '/graphql#gql:query:tables' }),
-      /SYNTHETIC_OPKEY_NEEDS_GQL_BODY/,
-    )
-  })
-
-  test('unknown #foo is left untouched', () => {
-    assert.equal(
-      parse({ origin: ORIGIN, method: 'GET', path: '/x#foo' }).brokerRequest.pathAndQuery,
-      '/x#foo',
-    )
   })
 })

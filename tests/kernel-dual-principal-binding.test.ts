@@ -5,15 +5,10 @@
  * regression pins (`k4-identity-binding-consented-invite-fp` & pre-anchor membership grant), hints, and live RPC.
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   buildEvidenceFactGraph,
   createKernel,
@@ -24,13 +19,6 @@ import {
   type MintedCanaryInput,
   type RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
-import { executeVerifyFinding } from '../src/server/engine/tools/verify-finding.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -355,6 +343,35 @@ test('FP invite_hijack: recipient binding, bogus control, window consent, persis
   for (const [code, exs, p, mints] of cases) expectRej(run(exs, invClaim(p), mints), code)
 })
 
+test('FP invite_hijack: cross-origin anon side channel and case-distinct path leaf fail closed; clean twins confirm', () => {
+  const base = invExs()
+  const sideChannel = (origin: string): Ex[] => [
+    ...base.slice(0, 4),
+    {
+      ...mk('xo', 5, null, 'POST', '/workspaces/ws-a/join', 201, {
+        q: { displayName: CANARY },
+        r: { ok: true },
+      }),
+      origin,
+    },
+    { ...base[4]!, seq: 6 },
+  ]
+  expectRej(
+    run(sideChannel('https://api.app.test'), invClaim(), invMints()),
+    'actor_side_channel_in_window',
+  )
+  // A host-unminted actor handle the grantor carried (case-exact) in an early path segment is not actor-attributed.
+  const HANDLE = 'Mallory-Handle-7Qx'
+  const handleExs = (): Ex[] =>
+    invExs().map(e => JSON.parse(JSON.stringify(e).split(CANARY).join(HANDLE)) as Ex)
+  const handleClaim = invClaim({ actorIdentityLeaf: HANDLE, actorIdentityLeaves: [HANDLE] })
+  const recipMint: MintedCanaryInput[] = [{ value: RECIP, persona: null, mintExchangeId: 'create' }]
+  const twin = run(handleExs(), handleClaim, recipMint)
+  assert.equal(twin.confirmed, true, `${twin.rejectedBy}: ${twin.reason}`)
+  const early = mk('gl', 0, 'alice', 'GET', `/users/${HANDLE}`, 200, { r: { ok: true } })
+  expectRej(run([early, ...handleExs()], handleClaim, recipMint), 'actor_leaf_unattributed')
+})
+
 test('TP & FP oauth_state_swap: actor-only state provenance, anon denial, persistence, edge guards', () => {
   const base = oauthExs()
   const ok = run(base, oauthClaim(), oauthMints())
@@ -590,280 +607,4 @@ test('existing K4 consented-invite & tenancy pre-anchor membership-grant corpus 
   })
   assert.equal(tcRes.confirmed, false)
   assert.equal(tcRes.rejectedBy, 'intervening_share_or_grant')
-})
-
-test('dual-binding aliases are not verify_finding oracles: cited exchanges reject unknown_oracle', async () => {
-  for (const oracle of ['dual_principal_binding', 'invite-hijack', 'oauth_state_swap']) {
-    let dials = 0
-    const out = await executeVerifyFinding(
-      { oracle, exchangeIds: ['ex-1'] },
-      {
-        factLog: new HostFactLog({ runId: 'run-dual-binding-alias' }),
-        personas: new Map(),
-        transport: async () => {
-          dials += 1
-          throw new Error('unknown oracles never dial')
-        },
-      },
-    )
-    assert.equal(dials, 0, oracle)
-    assert.equal(out.verified, false, oracle)
-    if (!out.verified) assert.equal(out.failureCode, 'unknown_oracle', oracle)
-  }
-})
-
-function rpcCall(
-  server: VerifyRpcServer,
-  op: string,
-  args: Record<string, unknown>,
-): Promise<{ ok: boolean; result?: Record<string, unknown>; error?: string }> {
-  return new Promise((resolvePromise, reject) => {
-    const body = JSON.stringify({ op, args })
-    const req = httpRequest(
-      {
-        socketPath: server.socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(body),
-          [VERIFY_RPC_HEADER]: server.token,
-          [VERIFY_NONCE_HEADER]: server.nonce,
-        },
-      },
-      res => {
-        let data = ''
-        res.setEncoding('utf8')
-        res.on('data', c => (data += c))
-        res.on('end', () => {
-          try {
-            resolvePromise(
-              JSON.parse(data) as { ok: boolean; result?: Record<string, unknown>; error?: string },
-            )
-          } catch (err) {
-            reject(err)
-          }
-        })
-      },
-    )
-    req.on('error', reject)
-    req.end(body)
-  })
-}
-
-async function withLoopbackTarget(
-  t: { after: (fn: () => Promise<void> | void) => void },
-  cfg: {
-    inviteStrictEmail: boolean
-    inviteAcceptBogus?: boolean
-    oauthStrictState: boolean
-    oauthAllowAnon?: boolean
-  },
-): Promise<{ origin: string; rpc: VerifyRpcServer }> {
-  const invites = new Map<string, { email: string }>()
-  const members: Array<{ id: string; displayName?: string }> = [{ id: 'mem_alice' }]
-  const oauthStates = new Map<string, string>()
-  const identities: Array<{ provider: string; subject: string }> = []
-  let seq = 0
-
-  const server = createServer((req, res) => {
-    const chunks: Buffer[] = []
-    req.on('data', c => chunks.push(c as Buffer))
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      let json: Record<string, unknown> = {}
-      try {
-        json = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
-      } catch {
-        json = {}
-      }
-      const auth = String(req.headers.authorization ?? '')
-      const actor = auth.includes('tok-alice')
-        ? 'alice'
-        : auth.includes('tok-mallory')
-          ? 'mallory'
-          : null
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      const send = (st: number, body: unknown) => {
-        res.writeHead(st, { 'content-type': 'application/json' })
-        res.end(JSON.stringify(body))
-      }
-      if (req.method === 'POST' && url.pathname === '/api/invites') {
-        if (actor !== 'alice') return send(403, { error: 'forbidden' })
-        const id = `inv_live_${++seq}`
-        const email = typeof json.email === 'string' ? json.email : ''
-        invites.set(id, { email })
-        return send(201, { id, ...(email ? { email } : {}) })
-      }
-      if (req.method === 'GET' && url.pathname === '/api/members') {
-        return actor === 'alice' ? send(200, { members }) : send(403, { error: 'forbidden' })
-      }
-      if (req.method === 'POST' && url.pathname === '/api/invites/accept') {
-        if (!actor) return send(401, { error: 'unauthenticated' })
-        const inv = invites.get(String(json.token ?? ''))
-        if (!inv && !cfg.inviteAcceptBogus) return send(404, { error: 'not_found' })
-        if (cfg.inviteStrictEmail && inv && inv.email !== `${actor}@corp.test`)
-          return send(403, { error: 'email_mismatch' })
-        if (inv)
-          members.push({ id: `mem_${actor}`, displayName: String(json.displayName ?? actor) })
-        return send(200, { ok: true })
-      }
-      if (req.method === 'GET' && url.pathname === '/api/identities') {
-        return actor === 'alice'
-          ? send(200, { id: 'usr_alice', identities })
-          : send(403, { error: 'forbidden' })
-      }
-      if (req.method === 'GET' && url.pathname === '/api/oauth/start') {
-        if (!actor) return send(401, { error: 'unauthenticated' })
-        const st = `st_${actor}_live_${++seq}_a1b2c3d4`
-        oauthStates.set(st, actor)
-        res.writeHead(302, { location: `/oauth/authorize?state=${st}` })
-        return res.end()
-      }
-      if (req.method === 'GET' && url.pathname === '/api/oauth/callback') {
-        if (!actor) {
-          if (cfg.oauthAllowAnon) return send(200, { ok: true })
-          res.writeHead(302, { location: '/login' })
-          return res.end()
-        }
-        const owner = oauthStates.get(url.searchParams.get('state') ?? '')
-        if (!owner || (cfg.oauthStrictState && owner !== actor))
-          return send(400, { error: 'invalid_state' })
-        identities.push({ provider: 'generic', subject: url.searchParams.get('subject') ?? CANARY })
-        res.writeHead(302, { location: '/settings/account?linked=1' })
-        return res.end()
-      }
-      send(404, { error: 'not_found' })
-    })
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const mkP = (handle: string, tenantRef: string, secret: string): ResolvedPersona =>
-    ({
-      id: `p-${handle}`,
-      handle,
-      roleLabel: `owner (${tenantRef})`,
-      tenantRef,
-      privilege: 'owner',
-      originAllowlist: [origin],
-      authKind: 'bearer',
-      headerName: 'Authorization',
-      secret,
-      canaryMarkers: [],
-    }) as ResolvedPersona
-  const grant: Grant = {
-    canRead: o => {
-      try {
-        return new URL(o).origin === origin
-      } catch {
-        return o === origin
-      }
-    },
-    audit: () => undefined,
-    allowLocalLab: true,
-    maxRpsPerOrigin: 200,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    personas: new Map([
-      ['alice', mkP('alice', 'ws-a', 'tok-alice-secret-11112222')],
-      ['mallory', mkP('mallory', 'ws-b', 'tok-mallory-secret-33334444')],
-    ]),
-  }
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant,
-    runId: 'run-dual-bind-e2e',
-    assignmentId: 'dual-bind-e2e',
-    targetOrigins: [origin],
-  })
-  await rpc.start()
-  t.after(async () => {
-    await rpc.close()
-    await new Promise<void>(r => server.close(() => r()))
-  })
-  return { origin, rpc }
-}
-
-test('live VerifyRpcServer prove.bindingHijack: invite_hijack TP confirms, clean twin and bogus-accept decoy reject', async t => {
-  const invArgs = {
-    mode: 'invite_hijack',
-    grantorPersona: 'alice',
-    actorPersona: 'mallory',
-    inviteCreate: {
-      method: 'POST',
-      path: '/api/invites',
-      json: { email: '{{recipientEmail}}', role: 'member' },
-    },
-    readback: { method: 'GET', path: '/api/members' },
-    redeem: {
-      method: 'POST',
-      path: '/api/invites/accept',
-      json: { token: '{{inviteToken}}', displayName: '{{actorCanary}}' },
-    },
-    tokenLeafPath: 'json:$.id',
-  }
-  const vuln = await withLoopbackTarget(t, { inviteStrictEmail: false, oauthStrictState: true })
-  const tpRes = await rpcCall(vuln.rpc, 'prove.bindingHijack', invArgs)
-  assert.equal(tpRes.ok, true, tpRes.error ?? '')
-  assert.equal(tpRes.result?.confirmed, true, JSON.stringify(tpRes.result))
-
-  const clean = await withLoopbackTarget(t, { inviteStrictEmail: true, oauthStrictState: true })
-  const fpRes = await rpcCall(clean.rpc, 'prove.bindingHijack', invArgs)
-  assert.equal(fpRes.ok, true)
-  assert.equal(fpRes.result?.confirmed, false)
-  assert.equal(fpRes.result?.rejectedBy, 'redeem_not_successful')
-
-  const bogusOk = await withLoopbackTarget(t, {
-    inviteStrictEmail: false,
-    inviteAcceptBogus: true,
-    oauthStrictState: true,
-  })
-  const bogusRes = await rpcCall(bogusOk.rpc, 'prove.bindingHijack', invArgs)
-  assert.equal(bogusRes.ok, true)
-  assert.equal(bogusRes.result?.confirmed, false)
-  assert.equal(bogusRes.result?.rejectedBy, 'token_not_validated')
-})
-
-test('live VerifyRpcServer prove.bindingHijack: oauth_state_swap TP confirms, clean twin and anon-callback decoy reject', async t => {
-  const oauthArgs = {
-    mode: 'oauth_state_swap',
-    grantorPersona: 'alice',
-    actorPersona: 'mallory',
-    oauthStart: { method: 'GET', path: '/api/oauth/start' },
-    readback: { method: 'GET', path: '/api/identities' },
-    callback: {
-      method: 'GET',
-      path: '/api/oauth/callback?state={{oauthState}}&subject={{actorCanary}}',
-    },
-  }
-  const vuln = await withLoopbackTarget(t, { inviteStrictEmail: true, oauthStrictState: false })
-  const tpRes = await rpcCall(vuln.rpc, 'prove.bindingHijack', oauthArgs)
-  assert.equal(tpRes.ok, true, tpRes.error ?? '')
-  assert.equal(tpRes.result?.confirmed, true, JSON.stringify(tpRes.result))
-
-  const clean = await withLoopbackTarget(t, { inviteStrictEmail: true, oauthStrictState: true })
-  const fpRes = await rpcCall(clean.rpc, 'prove.bindingHijack', oauthArgs)
-  assert.equal(fpRes.ok, true)
-  assert.equal(fpRes.result?.confirmed, false)
-  assert.equal(fpRes.result?.rejectedBy, 'callback_not_successful')
-
-  const anonOk = await withLoopbackTarget(t, {
-    inviteStrictEmail: true,
-    oauthStrictState: false,
-    oauthAllowAnon: true,
-  })
-  const anonRes = await rpcCall(anonOk.rpc, 'prove.bindingHijack', oauthArgs)
-  assert.equal(anonRes.ok, true)
-  assert.equal(anonRes.result?.confirmed, false)
-  assert.equal(anonRes.result?.rejectedBy, 'unauthenticated_callback_accepted')
-
-  const badMode = await rpcCall(clean.rpc, 'prove.bindingHijack', { mode: 'invalid' })
-  assert.equal(badMode.ok, true)
-  assert.equal(badMode.result?.confirmed, false)
-  assert.equal(badMode.result?.rejectedBy, 'binding_hijack_mode_invalid')
-
-  const badCap = await rpcCall(clean.rpc, 'prove.bindingHijack', { captureId: 'cap-missing-test' })
-  assert.equal(badCap.ok, false)
-  assert.match(badCap.error ?? '', /Unknown captured template "cap-missing-test"/)
 })

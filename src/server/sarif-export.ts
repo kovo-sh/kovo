@@ -11,6 +11,7 @@ import {
   buildPortableCompositeReceiptRecord,
   extractStoreCompositeReceipts,
   isPortableCompositeReceiptRecord,
+  loadRetestCompositeArtifacts,
 } from './receipt-export.ts'
 import type {
   CompositeReceiptExportInput,
@@ -308,7 +309,8 @@ export function exportReportSarif(
     enrichedFindings.map(f => [f.id, { title: f.title, severity: f.severity, cwe: f.cwe ?? null }]),
   )
   const compositeReceipts: SarifCompositeReceiptInput[] = [
-    ...extractStoreCompositeReceipts(specRows, retestRows, findingsMetaById),
+    // Structured retest artifacts carry `patchBrokeHopId`/`compositeVerdict`; parity with Markdown + receipt bundle.
+    ...extractStoreCompositeReceipts(specRows, retestRows, findingsMetaById, loadRetestCompositeArtifacts(storage, run.id, retestRows)),
     ...(options.compositeReceipts ?? []),
   ]
 

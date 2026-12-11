@@ -4,7 +4,8 @@
  * Matches host-minted `booleanOperands` records (or `booleanPair` records, via `resolveBooleanPairArms`) to the
  * round's recorded exchanges and enforces strict byte-envelope + same-actor parity before any kernel dispatch:
  *   - order: a record's baseline was sent strictly BEFORE both of its arms (`baseline.seq < true.seq / false.seq`);
- *   - record isolation: an exchange matched by one record (arm or baseline) is never re-matched by another record;
+ *   - record isolation: an exchange a VALIDATED record used (arm or baseline) is never re-matched by another record,
+ *     and a record that fails validation never shadows a valid later record;
  *   - role-tag fallback: a `trueArm` / `falseArm` tag only matches a request carrying one of THAT record's handles;
  *   - same actor: every compared arm (both pairs + baseline) shares one persona + credential fingerprint. The host's
  *     replayed second pair re-sends each arm as its own recorded persona, so it inherits the checked actor.
@@ -115,134 +116,116 @@ function matchOperandRow(
   return { rec, trueEx, falseEx, baselineEx }
 }
 
-/** Match records in mint order; every exchange a matched record used is claimed away from later records. */
-function matchOperandRows(
-  records: readonly BooleanOperandsMintRecord[],
-  exchanges: readonly RecordedProveExchange[],
-): CandidateRow[] {
-  const claimed = new Set<RecordedProveExchange>()
-  return records.map(rec => {
-    const row = matchOperandRow(rec, exchanges, claimed)
-    if (row.trueEx && row.falseEx) {
-      claimed.add(row.trueEx)
-      claimed.add(row.falseEx)
-      if (row.baselineEx) claimed.add(row.baselineEx)
-    }
-    return row
-  })
+const armsRejection = (
+  path: string | undefined,
+  reasonCode: string,
+  hint: string,
+): ArmsRejection => ({ ok: false, path, failedStage: reasonCode, reasonCode, hint })
+
+const missingOperandArms = (row: CandidateRow | undefined): ArmsRejection => {
+  const missingArms = [row?.trueEx ? null : 'trueArm', row?.falseEx ? null : 'falseArm']
+  return armsRejection(
+    undefined,
+    'missing_minted_operand_handle',
+    `Missing minted operand arm(s): ${missingArms.filter(Boolean).join(', ')} — no request carried that ` +
+      'arm. trueArm needs ops.a and ops.bEqual; falseArm needs ops.a and ops.bUnequal. Place the minted ' +
+      'handles directly in the target query/JSON value slot.',
+  )
 }
 
-/** Match minted `booleanOperands` records to round exchanges and enforce `verifyByteEnvelopeArmParity`. */
+const missingBaseline = (path: string): ArmsRejection =>
+  armsRejection(
+    path,
+    'missing_baseline_exchange',
+    'Missing arm: base — send the clean baseline request (role: "baseline", same method and persona as ' +
+      'trueArm) before sending trueArm and falseArm.',
+  )
+
+/**
+ * Validate one armed row: its own baseline (else the first validated row's shared clean baseline, when that precedes
+ * both arms), byte-envelope parity, and, for a second pair, the same actor as the first pair.
+ */
+function validateRow(
+  row: CandidateRow & {
+    readonly trueEx: RecordedProveExchange
+    readonly falseEx: RecordedProveExchange
+  },
+  first: MatchedBooleanOperandsRow | undefined,
+  targetOrigin: string,
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): { readonly ok: true; readonly row: MatchedBooleanOperandsRow } | ArmsRejection {
+  const { rec, trueEx, falseEx } = row
+  const sharedBaseline =
+    first && precedesArms(first.baselineEx, trueEx, falseEx) ? first.baselineEx : undefined
+  const baselineEx = row.baselineEx ?? sharedBaseline
+  if (!baselineEx) return missingBaseline(trueEx.path)
+  const parity = verifyByteEnvelopeArmParity({
+    baselineReq: byteParityRequestOf(baselineEx),
+    trueReq: byteParityRequestOf(trueEx),
+    falseReq: byteParityRequestOf(falseEx),
+    handleSpans: {
+      trueHandles: [
+        { slot: 'ops.a', handle: rec.aHandle },
+        { slot: 'ops.bEqual', handle: rec.bEqualHandle },
+      ],
+      falseHandles: [
+        { slot: 'ops.a', handle: rec.aHandle },
+        { slot: 'ops.bUnequal', handle: rec.bUnequalHandle },
+      ],
+    },
+    targetOrigin,
+    onCounter,
+  })
+  // Both pairs the kernel compares come from ONE actor (each pair alone passed same-actor parity).
+  const failure = parity.ok ? first && armActorParityFailure([first.trueEx, trueEx]) : parity
+  if (failure) return armsRejection(trueEx.path, failure.reasonCode, failure.detail)
+  return { ok: true, row: { rec, baselineEx, trueEx, falseEx } }
+}
+
+/**
+ * Match minted `booleanOperands` records (mint order) to round exchanges and enforce `verifyByteEnvelopeArmParity`.
+ * A record claims its exchanges only once it fully validates, and the kernel pairs are the first one or two VALID
+ * records: a record matched only by the role-tag fallback that lacks a baseline or fails parity never claims the
+ * tagged baseline nor shadows a valid later record. With no valid record, the first armed record's rejection
+ * (else the first record's missing arms) is reported.
+ */
 function resolveBooleanOperandArms(
   records: readonly BooleanOperandsMintRecord[],
   exchanges: readonly RecordedProveExchange[],
   targetOrigin: string,
   onCounter?: (name: string, delta?: number) => void,
 ): ResolveBooleanOperandsResult {
-  const rows = matchOperandRows(records, exchanges)
-  const first = rows.find(r => r.trueEx && r.falseEx) ?? rows[0]!
-  if (!first.trueEx || !first.falseEx) {
+  const claimed = new Set<RecordedProveExchange>()
+  const valid: MatchedBooleanOperandsRow[] = []
+  let rejection: ArmsRejection | undefined
+  let unarmed: CandidateRow | undefined
+  for (const rec of records) {
+    if (valid.length === 2) break
+    const row = matchOperandRow(rec, exchanges, claimed)
+    const { trueEx, falseEx } = row
+    if (!trueEx || !falseEx) {
+      unarmed ??= row
+      continue
+    }
+    const checked = validateRow({ ...row, trueEx, falseEx }, valid[0], targetOrigin, onCounter)
+    if (!checked.ok) {
+      rejection ??= checked
+      continue
+    }
+    valid.push(checked.row)
+    for (const e of [trueEx, falseEx, checked.row.baselineEx]) claimed.add(e)
+  }
+  const [first, second] = valid
+  if (!first) {
+    if (rejection) return rejection
     onCounter?.('coding_prove.byte_envelope_parity_checked')
-    const missingArms = [first.trueEx ? null : 'trueArm', first.falseEx ? null : 'falseArm']
-    return {
-      ok: false,
-      failedStage: 'missing_minted_operand_handle',
-      reasonCode: 'missing_minted_operand_handle',
-      hint:
-        `Missing minted operand arm(s): ${missingArms.filter(Boolean).join(', ')} — no request carried that ` +
-        'arm. trueArm needs ops.a and ops.bEqual; falseArm needs ops.a and ops.bUnequal. Place the minted ' +
-        'handles directly in the target query/JSON value slot.',
-    }
+    return missingOperandArms(unarmed)
   }
-  const missingBaseline = (path: string): ArmsRejection => ({
-    ok: false,
-    path,
-    failedStage: 'missing_baseline_exchange',
-    reasonCode: 'missing_baseline_exchange',
-    hint:
-      'Missing arm: base — send the clean baseline request (role: "baseline", same method and persona as ' +
-      'trueArm) before sending trueArm and falseArm.',
-  })
-  if (!first.baselineEx) return missingBaseline(first.trueEx.path)
-
-  const checkRow = (row: MatchedBooleanOperandsRow): ArmsRejection | null => {
-    const parity = verifyByteEnvelopeArmParity({
-      baselineReq: byteParityRequestOf(row.baselineEx),
-      trueReq: byteParityRequestOf(row.trueEx),
-      falseReq: byteParityRequestOf(row.falseEx),
-      handleSpans: {
-        trueHandles: [
-          { slot: 'ops.a', handle: row.rec.aHandle },
-          { slot: 'ops.bEqual', handle: row.rec.bEqualHandle },
-        ],
-        falseHandles: [
-          { slot: 'ops.a', handle: row.rec.aHandle },
-          { slot: 'ops.bUnequal', handle: row.rec.bUnequalHandle },
-        ],
-      },
-      targetOrigin,
-      onCounter,
-    })
-    return parity.ok
-      ? null
-      : {
-          ok: false,
-          path: row.trueEx.path,
-          failedStage: parity.reasonCode,
-          reasonCode: parity.reasonCode,
-          hint: parity.detail,
-        }
-  }
-
-  const matchedFirst: MatchedBooleanOperandsRow = {
-    rec: first.rec,
-    baselineEx: first.baselineEx,
-    trueEx: first.trueEx,
-    falseEx: first.falseEx,
-  }
-  const p1 = checkRow(matchedFirst)
-  if (p1) return p1
-
-  const second = rows.find(r => r !== first && r.trueEx && r.falseEx)
-  let matchedSecond: MatchedBooleanOperandsRow | undefined
-  if (second?.trueEx && second.falseEx) {
-    // A shared clean baseline still has to precede the second pair's arms.
-    const base2 =
-      second.baselineEx ??
-      (precedesArms(first.baselineEx, second.trueEx, second.falseEx) ? first.baselineEx : undefined)
-    if (!base2) return missingBaseline(second.trueEx.path)
-    matchedSecond = {
-      rec: second.rec,
-      baselineEx: base2,
-      trueEx: second.trueEx,
-      falseEx: second.falseEx,
-    }
-    const p2 = checkRow(matchedSecond)
-    if (p2) return p2
-    // Both pairs the kernel compares come from ONE actor (each pair alone passed same-actor parity above).
-    const cross = armActorParityFailure([first.trueEx, second.trueEx])
-    if (cross) {
-      return {
-        ok: false,
-        path: second.trueEx.path,
-        failedStage: cross.reasonCode,
-        reasonCode: cross.reasonCode,
-        hint: cross.detail,
-      }
-    }
-  }
-
   const inUrlOrBody = [first.rec.aHandle, first.rec.bEqualHandle].some(
     h =>
-      first.trueEx!.rawRequestUrl.includes(h) ||
-      (first.trueEx!.rawRequestBody?.includes(h) ?? false),
+      first.trueEx.rawRequestUrl.includes(h) || (first.trueEx.rawRequestBody?.includes(h) ?? false),
   )
-  return {
-    ok: true,
-    first: matchedFirst,
-    ...(matchedSecond ? { second: matchedSecond } : {}),
-    inUrlOrBody,
-  }
+  return { ok: true, first, ...(second ? { second } : {}), inUrlOrBody }
 }
 
 export type ResolveQueryDiffArmsResult =

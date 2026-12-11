@@ -8,7 +8,6 @@ import { buildEvidenceFactGraph, createKernel } from '../../src/server/kernel/in
 import { createHostVerifiedExchangeWitness } from '../../src/server/kernel/index.ts'
 import { evaluateStepUpFactorBypass as stepUp } from '../../src/server/kernel/index.ts'
 import { evaluateTemporalRevocation as revocation } from '../../src/server/kernel/index.ts'
-import { createHostRevocationWitness } from '../../src/server/kernel/oracles/temporal-revocation.ts'
 import { sealWitnessedWireExchange } from '../../src/server/kernel/wire-leaves.ts'
 import { decodeProtocolResponse } from '../../src/server/protocol/operation-ir.ts'
 import { ORIGIN, PERSONAS, ROUTE_WORDS } from './clean-world-reference-app.ts'
@@ -249,25 +248,36 @@ function bindRevocations(facts: WorldFacts, wire: readonly WireExchange[], out: 
   for (const rev of facts.revocations) {
     const bound = (w: WireExchange) => w.credentialFingerprint === rev.fp
     const reads = wire.filter(w => bound(w) && w.seq < rev.seq && w.src.method === 'GET')
-    const base = last(reads.filter(w => w.status === 200))
-    const surface = (w: WireExchange) => !!base && routeOf(w) === routeOf(base)
-    const replay = wire.find(w => w.seq > rev.seq && bound(w) && surface(w))
-    const anon = wire.find(w => by(null)(w) && surface(w))
+    const later = (b: WireExchange) => (w: WireExchange) =>
+      w.seq > rev.seq && bound(w) && routeOf(w) === routeOf(b)
+    const anonOf = (b: WireExchange) => wire.find(w => by(null)(w) && routeOf(w) === routeOf(b))
+    // Most TP-shaped arms: the last bindable baseline, and a witnessed effect (same binding, another read route).
+    const base = reads.findLast(b => b.status === 200 && wire.some(later(b)) && anonOf(b))
+    const replay = base && wire.find(later(base))
+    const anon = base && anonOf(base)
     const event = wire.find(w => w.exchangeId === rev.exchangeId)
     if (!base || !replay || !anon || !event) continue
-    const fresh = wire.find(w => w.seq > rev.seq && by(rev.principal)(w) && !bound(w) && surface(w))
-    if (rev.kind === 'role_downgrade' && !fresh) continue
-    const claims = { revocationEventId: rev.exchangeId, revokedCredentialFingerprint: rev.fp }
-    const attested = { ...claims, principal: rev.principal }
-    const witness = createHostRevocationWitness(`rw_${rev.exchangeId}`, attested)
+    const pairs = reads
+      .filter(w => w.status === 200 && routeOf(w) !== routeOf(base))
+      .map(b => {
+        const after = wire.filter(later(b))
+        return [b, after.find(w => w.status === 401) ?? after[0]] as const
+      })
+    const [before, after] = pairs.findLast(([, x]) => x) ?? []
+    const effect = before && after ? [before, after] : []
     const kind = { mode: 'same_surface_reuse', revocationKind: rev.kind }
+    const fp = { revokedCredentialFingerprint: rev.fp }
     const arms = { baselineAuthRead: base, revocationEvent: event, postRevokeReplay: replay }
     const all = { ...arms, anonControl: anon }
     const sealed = Object.fromEntries(Object.entries(all).map(([k, w]) => [k, toWitnessed(w)]))
-    const downgrade = fresh ? { downgradedRoleControl: toWitnessed(fresh) } : {}
-    const input = { ...kind, ...claims, ...sealed, ...downgrade, revocationWitness: witness }
-    const ids = idsOf([...Object.values(all), ...(fresh ? [fresh] : [])])
-    out.push({ oracle: 'temporal_revocation', arms: ids, input })
+    const [b, a] = effect.map(toWitnessed)
+    const revocationEffect = b && a ? { before: b, after: a } : null
+    const input = { ...kind, ...fp, ...sealed, revocationEffect }
+    out.push({
+      oracle: 'temporal_revocation',
+      arms: idsOf([...Object.values(all), ...effect]),
+      input,
+    })
   }
 }
 const kernel = createKernel() // the REAL confirmation kernel facade

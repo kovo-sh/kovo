@@ -19,19 +19,30 @@ Key fields returned on `RUN_FULL`:
 
 ## 2. Batch Manifest & Lens Prompt Contract
 
+Before dispatching, the **host** MUST precompute Lens A's delta files into the run's scratch directory — `--mode research`
+is strictly read-only (`Read`/`Grep`/`Glob`, **no shell**), so a worker told to run `git log` or `git diff` returns empty findings:
+
 ```bash
+SCRATCH="scratch/bug-hunt/<short-sha>" && mkdir -p "$SCRATCH"
+git log --no-merges --format='%h %s' <range> -- src scripts packages worker > "$SCRATCH/delta-commits.txt"
+git diff -w <range> -- src scripts packages worker ':!**/*.test.*' ':!tests' > "$SCRATCH/delta.diff"
+```
+
+Dispatch **Lens A with `--pool local`** (remote pool workers cannot see untracked local scratch files unless shipped
+with the job, and `kovo-dispatch.mjs` applies `--pool` at the CLI level rather than per DAG job) in parallel with
+Lenses B–C in `--dag` on `--pool auto` (or pass `--pool local` to a single combined `--dag` if running all three locally):
+
+```bash
+# Lens A: local read-only audit over host-precomputed delta files
+node scripts/kovo-dispatch.mjs --stream "bh-delta-<short-sha>" --prompt-file "$SCRATCH/lens-a.md" \
+  --model opus --mode research --out "$SCRATCH/lens-a.out.md" --pool local
+
+# Lenses B–C: remote-eligible rotating split-brain batch
 node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto
 ```
 
 ```json
 [
-  {
-    "stream": "bh-delta-<short-sha>",
-    "promptFile": "lens-a.md",
-    "model": "opus",
-    "mode": "research",
-    "out": "lens-a.out.md"
-  },
   {
     "stream": "bh-<lens0>-<short-sha>",
     "promptFile": "lens-b.md",
@@ -52,8 +63,14 @@ node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto
 Every lens prompt MUST:
 
 - frame as defensive QA review of Kovo's own code (no target apps, no live scans);
-- state exact `range` / lens scope and list `knownOpenFingerprints` + `knownFixedFingerprints`;
-- enforce slice-only reads (grep first, 50–150 line ranges; zero raw debug dumps, benchmark logs, or concrete probe strings);
+- **never tell a `--mode research` worker to run shell commands** (`git log`, `git diff`, `rg`, etc. — `--mode research`
+  only exposes read-only `Read`/`Grep`/`Glob` tools with no shell);
+- for **Lens A**, point directly at the host-precomputed `$SCRATCH/delta-commits.txt` and `$SCRATCH/delta.diff` paths to
+  inspect via `Read`/`Grep` (never `git diff <range>`);
+- state exact `range` / lens scope, inline a short changed-file / commit list for delta-weighted Lenses B–C (so remote
+  workers need neither shell nor local scratch files), and list `knownOpenFingerprints` + `knownFixedFingerprints`;
+- enforce slice-only reads (`Grep`/`Glob` first, `Read` in 50–150 line ranges; zero raw debug dumps, benchmark logs, or
+  concrete probe strings);
 - return structured rows only:
   `{ severity: P0|P1|P2, file, line, symbol, class, summary, failureScenario, confidence }`
   (`class` = short kebab-case failure class: `lost-update`, `lease-leak`, `silent-catch`, `unbounded-cap`, ...).
@@ -62,7 +79,7 @@ Every lens prompt MUST:
 
 Only when explicitly requested or after a major council landing (not recurring cadence):
 
-- Lens A (delta since `lastAuditedSha` or named milestone base);
+- Lens A (delta since `lastAuditedSha` or named milestone base — precompute `$SCRATCH/delta-commits.txt` + `$SCRATCH/delta.diff` on host and dispatch with `--pool local`, per §2);
 - all 6 split-brain lenses at once (alternating `opus` / `fable`);
 - 2 cross-family read-only seats: Gemini 4 Carbon High + Gemini 4 Neon XHigh (same structured prompt);
 - 100-seed Synth-LLM soak (`--seeds 50` per policy: `chaos-fuzzer`, `adversarial-liar`).

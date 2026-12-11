@@ -20,14 +20,12 @@ import type {
   PlaywrightPage,
   BrowserDomSinkTrace,
   BrowserVisitRequest,
-  BrowserSessionBundle,
+  AssetOriginScope,
   BrowserVisitResult,
   ScopedBrowserOptions,
 } from './scoped-browser-types.ts'
 import { isBrowserConnectPortAllowed } from './scoped-browser-launch-guards.ts'
 import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
-import { normalizeSeedBundle, personaSessionBundle } from './scoped-browser-session-bundle.ts'
-import { ScopedBrowserPooledVisits } from './scoped-browser-pooled-visits.ts'
 import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
 import type { IsolatedBrowserHost, ScopedBrowserVisitHelpers, VisitLoopbackProxyParams } from './scoped-browser-isolated-visit.ts'
 
@@ -48,13 +46,11 @@ export type {
   BrowserExecutionAttestation,
   BrowserVisitResult,
   PlaywrightBindingSource,
-  PlaywrightCdpSession,
   PlaywrightBrowserLike,
   ScopedBrowserOptions,
   PlaywrightWebSocketRoute,
   HostExecutionAttestor,
   BrowserRequestClassification,
-  BrowserPoolStats,
 } from './scoped-browser-types.ts'
 export {
   isBrowserConnectPortAllowed,
@@ -73,12 +69,9 @@ export {
   isReadOnlyGraphqlOperation,
   classifyBrowserHttpRequest,
 } from './scoped-browser-request-policy.ts'
-export { waitForBrowserSettle } from './scoped-browser-context-capture.ts'
-export type { BrowserWebSocketFrame, BrowserWebSocketRecord } from './scoped-browser-context-capture.ts'
 export { formatChromiumSandboxError, isChromiumSandboxFailure, isInsecureNoSandboxEnabled }
 export type { PlaywrightChromiumLaunchOptions }
 export { filterCookiesForOrigin, originLockInitScript }
-export { personaSessionBundle }
 
 /** A cookie lifted from a persona session bundle; `httpOnly` is preserved for real hydration. */
 export interface BrowserSeedCookie {
@@ -327,45 +320,26 @@ const SCOPED_BROWSER_VISIT_HELPERS: ScopedBrowserVisitHelpers = Object.freeze({
   executionAttestationBinding: KOVO_EXECUTION_ATTESTATION_BINDING,
 })
 
-export class ScopedBrowser extends ScopedBrowserPooledVisits implements AsyncDisposable {
-  protected get visitHelpers(): ScopedBrowserVisitHelpers {
-    return SCOPED_BROWSER_VISIT_HELPERS
+/** Broker-proxied browser: every visit is one-shot isolated (dedicated Chromium + context, torn down after). */
+export class ScopedBrowser {
+  private readonly broker: RequestBroker
+  private readonly options: ScopedBrowserOptions
+  /** In-flight isolated visits (each owns a Chromium + loopback proxy); entries leave the set when the visit settles. */
+  private readonly inFlight = new Map<AbortController, Promise<unknown>>()
+  private closed = false
+
+  constructor(broker: RequestBroker, options: ScopedBrowserOptions = {}) {
+    this.broker = broker
+    this.options = options
   }
 
-  protected async ensurePoolProxy(): Promise<EgressLoopbackProxy> {
-    this.assertPoolOpen()
-    if (this.poolProxy) return this.poolProxy
-    if (!this.poolProxyLaunch) {
-      this.poolProxyLaunch = (async () => {
-        try {
-          // C5: The shared loopback proxy itself fails closed on default credentials; every pooled
-          // BrowserContext registers its own random Proxy-Authorization credential + isolated policy
-          // via `registerContextPolicy` so concurrent contexts NEVER union `allowLocalLab` or origins!
-          const proxy = await EgressGateway.createLoopbackProxy({
-            allowLocalLab: false,
-            allowOrigin: () => ({
-              allowed: false,
-              reason: 'Pooled browser proxy requires per-context Proxy-Authorization credentials.',
-            }),
-            ...(this.options.proxyResolveHost ? { resolveHost: this.options.proxyResolveHost } : {}),
-          })
-          // close() may have outlived its in-flight settle deadline while the proxy was binding:
-          // never publish (and leak) a proxy into a disposed pool.
-          try {
-            this.assertPoolOpen()
-          } catch (err) {
-            await proxy.close()
-            throw err
-          }
-          this.poolProxy = proxy
-          return proxy
-        } catch (err) {
-          this.poolProxyLaunch = null
-          throw err
-        }
-      })()
+  private assetScopeFor(req: Pick<BrowserVisitRequest, 'assetOrigins'>): AssetOriginScope | undefined {
+    const origins = [...(this.options.assetOrigins ?? []), ...(req.assetOrigins ?? [])]
+    if (origins.length === 0 && !this.options.assetOriginAllowlist) return undefined
+    return {
+      ...(origins.length > 0 ? { origins } : {}),
+      ...(this.options.assetOriginAllowlist ? { allowlist: this.options.assetOriginAllowlist } : {}),
     }
-    return await this.poolProxyLaunch
   }
 
   private async createVisitLoopbackProxy(params: VisitLoopbackProxyParams): Promise<EgressLoopbackProxy> {
@@ -423,24 +397,6 @@ export class ScopedBrowser extends ScopedBrowserPooledVisits implements AsyncDis
     })
   }
 
-  protected async resolveBundle(req: BrowserVisitRequest, grant: Grant, origin: string): Promise<BrowserSessionBundle | null> {
-    if (req.sessionBundle) return normalizeSeedBundle(req.sessionBundle)
-    // v6-auth: composite bundle (HttpOnly cookies, headers, persisted web storage) is the default
-    // seeding source; legacy `headerType`/`value` sessions still resolve through the same helper.
-    const fromVault = personaSessionBundle(grant, req.persona, origin)
-    if (fromVault) return fromVault
-    if (this.options.resolveSessionBundle && req.persona) {
-      try {
-        const resolved = await this.options.resolveSessionBundle(req.persona, origin)
-        const bundle = normalizeSeedBundle(resolved)
-        if (bundle) return bundle
-      } catch {
-        // No bundle available; context is seeded with broker jar cookies only.
-      }
-    }
-    return null
-  }
-
   private isolatedHost(): IsolatedBrowserHost {
     return {
       broker: this.broker,
@@ -453,6 +409,26 @@ export class ScopedBrowser extends ScopedBrowserPooledVisits implements AsyncDis
 
   /** One-shot isolated visit: dedicated Chromium + context behind a per-visit loopback proxy, torn down after. */
   async visitPage(req: BrowserVisitRequest, grant: Grant, signal: AbortSignal): Promise<BrowserVisitResult> {
-    return await runIsolatedVisit(this.isolatedHost(), req, grant, signal)
+    if (this.closed) throw new Error('ScopedBrowser was closed; no new browser visit can start.')
+    const owner = new AbortController()
+    const visit = runIsolatedVisit(this.isolatedHost(), req, grant, AbortSignal.any([signal, owner.signal]))
+    this.inFlight.set(owner, visit)
+    try {
+      return await visit
+    } finally {
+      this.inFlight.delete(owner)
+    }
+  }
+
+  /**
+   * Owner teardown (`Execution.stop()`): rejects new visits, aborts every in-flight visit (its abort handler closes
+   * that visit's Chromium + loopback proxy) and waits for them to settle. Idempotent.
+   */
+  async close(): Promise<void> {
+    this.closed = true
+    const visits = [...this.inFlight]
+    this.inFlight.clear()
+    for (const [owner] of visits) owner.abort(new Error('ScopedBrowser was closed during an in-flight visit.'))
+    await Promise.allSettled(visits.map(([, visit]) => visit))
   }
 }

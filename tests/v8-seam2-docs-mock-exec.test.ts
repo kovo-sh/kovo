@@ -29,7 +29,6 @@ import ts from 'typescript'
 
 import type { Finding, InlineVerifyFeedback } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { formatDerivedCapabilityHandle } from './helpers/capability-handles.ts'
 import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { events, findings } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
@@ -40,7 +39,6 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SDK_TS_PATH = join(REPO_ROOT, 'worker/kovo_verify/kovo_verify.ts')
 const DERIVED_CUSTODY_PATH = join(REPO_ROOT, resolveCanonicalPath('src/server/derived-custody.ts', loadRepoMoveLedger(REPO_ROOT)))
-const VERIFY_RPC_PATH = join(REPO_ROOT, 'src/server/verify/rpc/verify-rpc.ts')
 // The DERIVED_SECRET_KINDS allowlist that verify-rpc.ts applies via normalizeDerivedSecretKind now
 // lives in the shared egress sanitizer (capability seal & RPC metadata helpers).
 const RPC_SEAL_KINDS_PATH = join(REPO_ROOT, 'src/server/boundary/egress/sanitizer.ts')
@@ -167,14 +165,6 @@ function extractSealKindLiterals(text: string): string[] {
 test('Part A.1: DerivedSecretKind enum stays in exact 3-way parity across SDK, derived-custody.ts, and verify-rpc.ts', () => {
   const sdkKinds = extractInterfaceUnionKinds(parseTsFile(SDK_TS_PATH), 'SealCapabilityInput', 'kind')
   const custodyKinds = extractTypeAliasUnion(parseTsFile(DERIVED_CUSTODY_PATH), 'DerivedSecretKind')
-  const importedFromSanitizer = parseTsFile(VERIFY_RPC_PATH).statements.some(stmt =>
-    ts.isImportDeclaration(stmt)
-    && ts.isStringLiteral(stmt.moduleSpecifier)
-    && stmt.moduleSpecifier.text.endsWith('/boundary/egress/sanitizer.ts')
-    && !!stmt.importClause?.namedBindings
-    && ts.isNamedImports(stmt.importClause.namedBindings)
-    && stmt.importClause.namedBindings.elements.some(el => el.name.text === 'normalizeDerivedSecretKind'))
-  assert.equal(importedFromSanitizer, true, 'verify-rpc.ts must route seal kinds through the shared DERIVED_SECRET_KINDS normalizer')
   const rpcKinds = extractConstSetLiterals(parseTsFile(RPC_SEAL_KINDS_PATH), 'DERIVED_SECRET_KINDS')
 
   assert.ok(sdkKinds.length >= 8, `Expected >= 8 DerivedSecretKind entries, got ${sdkKinds.length}`)
@@ -306,17 +296,12 @@ test('Part B.1: 12 concurrent async tasks writing events, facts, artifacts, capa
         await yieldTick()
       }
 
-      const capHandle = formatDerivedCapabilityHandle(`chaos_${label}`, 'tok')
-      storage.capabilityLedger(runId).addCapability({
-        capId: capHandle,
-        kind: 'scoped_token',
-        provenance: 'derived_hop',
-        tenantScope: 'tenant_beta',
-        actorPersona: 'member_b',
-        serviceOrigin: origin,
-        surface: 'http',
-        artifactDigest: createHash('sha256').update(`digest-${label}`).digest('hex'),
-        artifactSummary: `Derived handle from ${label}`,
+      storage.capabilityLedger(runId).recordNegativeEdge({
+        preconditionCapIds: [`cap:hop_chaos_${label}:tok`],
+        targetSurfaceKey: `${origin}|http|/api/v1/items/${label}`,
+        hypothesisClass: 'cross_tenant_read',
+        falsifiedByExchangeIds: [`ex-${label}`],
+        reason: 'control_blocked_cleanly',
       })
       await yieldTick()
 
@@ -360,7 +345,7 @@ test('Part B.1: 12 concurrent async tasks writing events, facts, artifacts, capa
 
   const chaosEvents = storage.eventsAfter(runId, 0, 500).filter(e => e.kind === 'chaos.worker.tick')
   const allFacts = storage.listFacts(runId, { includeTainted: false, limit: 200 })
-  const allCaps = storage.capabilityLedger(runId).listCapabilities()
+  const allCaps = storage.capabilityLedger(runId).listNegativeEdges()
   const allFindings = storage.db.select().from(findings).where(eq(findings.runId, runId)).all()
 
   assert.equal(chaosEvents.length, workerCount * 5, 'all 60 concurrent events must persist cleanly')

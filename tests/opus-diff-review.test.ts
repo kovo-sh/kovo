@@ -5,11 +5,13 @@
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { spawnDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -125,7 +127,9 @@ process.exit(42)
   const codex = join(env.aux, 'codex-call')
   return {
     env: { PATH: `${bin}:${process.env.PATH}`, CLAUDE_CALLS: claude, CODEX_CALL: codex, KOVO_RUSH_MODE: '1',
-      KOVO_OPUS_REVIEW_CMD: '', KOVO_OPUS_REVIEW_CACHE_DIR: join(env.aux, 'cache') },
+      KOVO_OPUS_REVIEW_CMD: '', KOVO_OPUS_REVIEW_LOCAL: '1', KOVO_OPUS_REVIEW_CACHE_DIR: join(env.aux, 'cache'),
+      // Presence-only auth signal for the post-merge pre-spawn probe (claudeAuthWarning); the shim never reads it.
+      CLAUDE_CODE_OAUTH_TOKEN: 'shim-presence-only' },
     claudeCalls: (): string[][] => existsSync(claude) ? readFileSync(claude, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [],
     usedCodex: () => existsSync(codex),
   }
@@ -261,6 +265,7 @@ describe('opus-diff-review CLI', () => {
     const reviewerEnv = {
       PATH: `${env.aux}:${process.env.PATH}`,
       KOVO_OPUS_REVIEW_CMD: '',
+      KOVO_OPUS_REVIEW_LOCAL: '1',
       KOVO_RUSH_MODE: '0',
       KOVO_OPUS_REVIEW_CACHE_DIR: join(env.aux, 'cache'),
     }
@@ -300,6 +305,20 @@ describe('opus-diff-review CLI', () => {
     assert.equal(q[0].ruleId, 'R2')
   })
 
+  test('a Review-override covers only files its own commit changed (one branch never overrides another)', (t) => {
+    const env = setup(t)
+    const a = env.commit({ 'src/a.ts': 'export const a = 1\n' }, 'branch a\n\nReview-override: R2 protocol framing parser')
+    env.commit({ 'src/b.ts': 'export const b = 1\n' }, 'branch b')
+    const { overrides } = odr.parseOverrides(env.repo, env.base)
+    assert.deepEqual(overrides, [{ ruleId: 'R2', reason: 'protocol framing parser', commit: a, files: ['src/a.ts'] }])
+    const p0 = (file: string) => ({ severity: 'P0', ruleId: 'R2', file, line: 1, proof: 'p' })
+    const applied = odr.applyOverrides([p0('./src/a.ts'), p0('src/b.ts')], overrides)
+    const covered = applied.findings.map((f: { file: string; overridden: boolean }) => [f.file, f.overridden])
+    assert.deepEqual(covered, [['./src/a.ts', true], ['src/b.ts', false]])
+    assert.equal(applied.findings[0].overrideCommit, a)
+    assert.equal(applied.verdict, 'BLOCK')
+  })
+
   test('placeholder or too-short override reasons fail closed', (t) => {
     const env = setup(t)
     env.commit({ 'src/feature.ts': 'export const f = 1\n' }, 'feature\n\nReview-override: R2 tbd\nReview-override: R2 <reason>\nReview-override: R1 protocol framing parser')
@@ -336,6 +355,19 @@ describe('opus-diff-review CLI', () => {
 })
 
 describe('opus-diff-review helpers', () => {
+  test('runReviewDriver: an aborted signal kills the driver group and resolves with the abort reason', async () => {
+    const o = { cwd: REPO_ROOT, env: process.env, backstopMs: 60_000, graceMs: 500 }
+    const ac = new AbortController()
+    const t0 = Date.now()
+    const running = odr.runReviewDriver(['-e', 'setInterval(() => {}, 1000)'], { ...o, signal: ac.signal })
+    setTimeout(() => ac.abort('review child terminated by SIGTERM'), 100)
+    assert.deepEqual(await running, { code: null, out: '', reason: 'review child terminated by SIGTERM' })
+    assert.ok(Date.now() - t0 < 3000)
+    const pre = new AbortController()
+    pre.abort('already gone')
+    assert.equal((await odr.runReviewDriver(['-e', 'setInterval(() => {}, 1000)'], { ...o, signal: pre.signal })).reason, 'already gone')
+  })
+
   test('isProdFile scopes to src/worker/scripts minus tests, docs and script JSON', () => {
     for (const f of ['src/server/a.ts', 'worker/x.mjs', 'scripts/merge-batch.mjs', 'src/data/table.json', 'worker/package-lock.json']) assert.equal(odr.isProdFile(f), true, f)
     for (const f of ['tests/a.test.ts', 'src/skills/a.md', 'scripts/baseline.json', 'docs/a.ts', 'README.md', 'benchmarks/x.ts']) assert.equal(odr.isProdFile(f), false, f)
@@ -437,7 +469,7 @@ describe('opus-diff-review helpers', () => {
     assert.equal(entries.length, odr.QUEUE_MAX_ENTRIES)
     assert.equal(entries.at(-1).i, 599)
     assert.equal(entries[0].i, 600 - odr.QUEUE_MAX_ENTRIES)
-    assert.equal(existsSync(`${file}.lock`), false)
+    assert.equal(spawnSync('flock', ['-n', `${file}.lock`, 'true']).status, 0, 'the flock is released')
   })
 })
 
@@ -484,8 +516,32 @@ describe('opus-diff-review shared review queue', () => {
       assert.equal(r.status, 0, r.stderr)
       assert.match(r.stderr, /not a valid queue file .*refusing to overwrite, 1 audit entry not recorded/)
       assert.equal(readFileSync(file, 'utf8'), raw)
-      assert.equal(existsSync(`${file}.lock`), false)
+      assert.equal(spawnSync('flock', ['-n', `${file}.lock`, 'true']).status, 0, 'the flock is released')
     }
+  })
+
+  test('appendQueue waits on a held (even mtime-stale) flock: never steals it, never writes unlocked', async (t) => {
+    const file = join(qdir(t), 'q.json')
+    const lock = `${file}.lock`
+    let fd = openSync(lock, 'a')
+    t.after(() => { if (fd >= 0) closeSync(fd) })
+    assert.equal(spawnSync('flock', ['-n', '3'], { stdio: ['ignore', 'ignore', 'ignore', fd] }).status, 0)
+    utimesSync(lock, 0, 0)
+    const append = `m.appendQueue(${JSON.stringify(file)}, [{ type: 'P1_FINDING' }])`
+    const src = `import(${JSON.stringify(pathToFileURL(SCRIPT).href)}).then((m) => { console.log('ready'); ${append} })`
+    const { child } = spawnDisposable(t, process.execPath, ['--input-type=module', '-e', src], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let stderr = ''
+    child.stderr!.on('data', (c) => { stderr += c })
+    const exited = new Promise<number | null>((done) => child.on('close', done))
+    await new Promise((ready) => child.stdout!.once('data', ready))
+    await delay(500)
+    assert.equal(existsSync(file), false, 'no write while another process holds the lock')
+    assert.equal(existsSync(lock), true, 'a stale-looking held lock is never removed')
+    closeSync(fd)
+    fd = -1
+    assert.equal(await exited, 0, stderr)
+    assert.deepEqual(readJson(file).entries, [{ type: 'P1_FINDING' }])
+    assert.equal(stderr, '')
   })
 
 })
@@ -676,8 +732,7 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
   }
 
   test('rush merge-batch CLI lands first, then the detached review invokes pinned Claude Opus once', async (t) => {
-    assert.equal(mb.parseArgs(['a', '--review-model=opus']).reviewModel, 'opus')
-    assert.throws(() => mb.parseArgs(['a', '--review-model', 'sol-fast']), /--review-model must be opus/)
+    assert.throws(() => mb.parseArgs(['a', '--review-model', 'opus']), /unknown flag: --review-model/)
     const env = setup(t)
     env.commit({ 'scripts/kernel-manifest.json': readFileSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), 'utf8') }, 'manifest')
     env.git('branch', 'review-base')
@@ -685,7 +740,7 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
     env.git('branch', 'feature')
     const reviewer = installReviewerShims(env)
     const result = spawnSync(process.execPath,
-      [MERGE_SCRIPT, 'feature', '--base', 'review-base', '--remote-gate', 'off', '--review-model', 'opus', '--json'], {
+      [MERGE_SCRIPT, 'feature', '--base', 'review-base', '--remote-gate', 'off', '--json'], {
         cwd: env.repo, encoding: 'utf8', timeout: 5000,
         env: { ...GIT_ENV, ...reviewer.env, STUB_MODE: 'pass', KOVO_TMPDIR: env.aux, KOVO_GATE_STATE_DIR: env.aux,
           KOVO_MERGE_BATCH_GATE_CMD: 'test -f src/a.ts', KOVO_NO_OPUS_REVIEW: '0', KOVO_REVIEW_QUEUE_FILE: env.queueFile,
@@ -751,6 +806,13 @@ describe('merge-batch post-merge Opus review (detached, ledgered; never blocks t
     assert.deepEqual(s.merged, ['a'])
     assert.equal(s.postMergeReview.skipped, 'no_prod_files')
     assert.equal(existsSync(calls), false)
-    assert.equal(existsSync(join(stateOf(env), 'post-merge-reviews.jsonl')), false)
+    // pmr-c0083969e332: an intentional skip is still ledgered (review_skipped), never a silent gap.
+    const { readLedger, ledgerPath } = await import('../scripts/lib/post-merge-review-ledger.mts')
+    const { records, malformed } = readLedger(ledgerPath(stateOf(env)))
+    assert.equal(malformed, 0)
+    assert.deepEqual(
+      records.map((r) => (r.kind === 'review_skipped' ? [r.kind, r.reason, r.landed] : [r.kind])),
+      [['review_skipped', 'no_prod_files', ['a']]],
+    )
   })
 })

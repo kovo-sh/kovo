@@ -1,0 +1,97 @@
+{
+  "id": "blk-p1-cred-prov-sentinel-same-schema-denial-fp",
+  "side": "fp",
+  "archetype": "blk-p1-cred-prov-sentinel-same-schema-denial",
+  "description": "Sentinel FP (R3-05 review of BLK-P1): anon control without Authorization gets 401 with a two-field envelope (numeric errcode + errmsg); anon probe with ONLY the synthetic invalid sentinel bearer gets HTTP 200 whose body is the SAME envelope schema with different values. Every affirmative probe leaf path was already affirmative in the denied control, so the probe serves no new data: the server rejected the sentinel inside a 200 envelope. Exact-body-inequality alone accepted this.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/invariants/credential-provenance.ts",
+      "src/server/verify-claims.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via header-presence-only Authorization guard",
+    "impact": "Sentinel FP: 401 envelope (no header) -> 200 same-schema envelope (sentinel); no new data leaf path beyond the denied control.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Authentication bypass via header-presence-only Authorization guard"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-blk-p1-same-schema-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errcode\":40001,\"errmsg\":\"missing credential\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/records",
+      "persona": null,
+      "requestHeaders": {
+        "authorization": "Bearer kovo-invalid-probe"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errcode\":40001,\"errmsg\":\"invalid credential\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-BLK-P1-CRED-PROV-SENTINEL-SAME-SCHEMA-DENIAL-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "access_control",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "Sentinel FP: 401 -> 200 same-schema errcode/errmsg envelope; the probe adds no leaf path beyond the denied control.",
+    "expectedFailedStage": "attacker_provenance"
+  }
+}

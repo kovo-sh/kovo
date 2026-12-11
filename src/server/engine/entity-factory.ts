@@ -1,9 +1,9 @@
 /**
  * Council 11 (Wave 1A) — run-scoped `RunEntityFactory` + `RunCanaryRegistry` (defensive control-vs-variant setup).
  *
- * The factory is a join view over the run's `PersonaObjectLedger` (who owns which ids), its `WireTemplateCatalog`
- * (observed create exemplars), and Stage 0.5 `CanaryDagNode`s (world seeds). It mints benign canary entities for a
- * proof plan and binds them as immutable `BoundEntityHandle`s:
+ * The factory is a join view over the run's `PersonaObjectLedger` (who owns which ids) and the create recipes learned
+ * from its Plane-1 `CapturedWireVault` frames. It mints benign canary entities for a proof plan and binds them as
+ * immutable `BoundEntityHandle`s:
  *
  *   - Protocol-neutral wire: every create request is decoded into a `BidirectionalSlotCodec` `SlotTree` (REST JSON, tRPC,
  *     Next-Action Flight, GraphQL variables / inline args, form-urlencoded, multipart text parts), patched via `patchSlot`
@@ -19,47 +19,43 @@
  *     form / multipart body) equal to a ledger id owned by another persona is rebound to the minting persona's own entity of
  *     that kind (minted recursively when absent; bounded depth, cycle guard).
  *   - Success is SEMANTIC (Invariant I3): a 2xx whose protocol envelope is an error (GraphQL `errors[]`, tRPC `error`, ...)
- *     is never a create nor a list baseline. 2xx and 301/302/303/307/308 `Location` + readback: `anchorExchangeId ===
+ *     is never a create. 2xx and 301/302/303/307/308 `Location` + readback: `anchorExchangeId ===
  *     createExchangeId` ALWAYS; the readback exchange is recorded separately as `readbackExchangeId`.
  *   - A Flash `mintSpec` (`{{canary}}` placeholder) is an untrusted hint: it is used once and cached as a recipe only
  *     after a live 2xx/3xx create attested the canary echo.
  *
  * All traffic is `arm: 'setup'`, sent as the minting persona, to allowed origins only. The registry is keyed by run and
- * drained by `registerRunDisposer`; Stage 0.5 seeds are registered with `scope: 'world_seed'` and are visible to a proof
- * plan only when the plan explicitly references them (they never shadow a plan's own `victim_baseline_id` reads).
+ * drained by `registerRunDisposer`.
  */
 import type { CapturedWireFrame, CapturedWireVaultPort } from '../core/ports/run-graph.ts'
-import { decodeProtocolRequest, decodeProtocolResponse } from '../protocol/index.ts'
+import { decodeProtocolRequest, decodeProtocolResponse } from '../protocol/operation-ir.ts'
 import { BidirectionalSlotCodec, type SlotNode, type SlotTree, type WireEnvelopeOutput } from '../protocol/slot-codec.ts'
 import { isOpaqueResourceId } from '../resource-harvest.ts'
 import { registerRunDisposer } from '../run-disposers.ts'
 import { mintHostTenancyCanary } from '../verify/inline/live-tenancy-baseline-helpers.ts'
 import { CapturedWireVault } from './captured-wire-vault.ts'
 import type {
-  BaselineHandle, BoundEntityHandle, CanaryDagNode, EntityPurpose, EntityRecipe, ProofOperationRef, ScopedProofLedger,
-  WorldSetupResponse, WorldSetupTransport,
+  BoundEntityHandle, EntityPurpose, EntityRecipe, WorldSetupResponse, WorldSetupTransport,
 } from './engine-types.ts'
 import {
   inferEntityKindFromPath, TENANT_CONTEXT_HEADER_RE, type PersonaObjectEntry, type PersonaObjectLedger,
 } from './persona-object-ledger.ts'
-import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import {
   acceptFor, frameEntityKind, isCanaryLeaf, parseBodyTruncationCount, parseJsonOrFlightBody, rankCanaryLeaves,
   rankMintedResponseIds, readbackRequest, rootEntityFirst,
 } from './entity-factory-polyglot.ts'
 import {
-  escPtr, ID_PLACEHOLDER, jsonLeaves, kindOf, lower, ok2xx, PARAM_SEG_RE, pathOnly, pathSegs, RecipeBook, recipeFromExemplar,
-  recipeFromFrame, recipeFromMintSpec, recipeFromObservedCreate, REDIRECT_STATUSES,
-  type FlashMintSpec, type JsonLeaf, type ObservedCreate, type ObservedFactExchange, type WireRecipe,
+  escPtr, ID_PLACEHOLDER, jsonLeaves, kindOf, lower, ok2xx, PARAM_SEG_RE, pathOnly, pathSegs, RecipeBook,
+  recipeFromFrame, recipeFromMintSpec, REDIRECT_STATUSES,
+  type FlashMintSpec, type JsonLeaf, type ObservedFactExchange, type WireRecipe,
 } from './entity-factory-recipes.ts'
 
-export type { FlashMintSpec, ObservedCreate, ObservedFactExchange } from './entity-factory-recipes.ts'
+export type { FlashMintSpec, ObservedFactExchange } from './entity-factory-recipes.ts'
 
 // kovo-cap: physical:ECHO_REFLECTION_REQUESTS — bounds create sends spent discovering one recipe's canary slot and
 // readback sends spent attesting candidate entity ids per mint (setup-traffic request budget, never a frontier draw).
 export const MAX_ECHO_LEAVES = 16
 const MAX_PARENT_FK_DEPTH = 4
-export const WORLD_SEED_PLAN_ID = 'world_seed'
 const codec = new BidirectionalSlotCodec()
 
 export type EntityMintFailureCode =
@@ -67,14 +63,11 @@ export type EntityMintFailureCode =
   | 'no_canary_slot' | 'create_failed' | 'canary_unattested' | 'no_resource_id' | 'registry_conflict'
 export interface EntityMintFailure { readonly ok: false; readonly reasonCode: EntityMintFailureCode; readonly status?: number; readonly requests: number }
 export type EntityMintOutcome = { readonly ok: true; readonly handle: BoundEntityHandle; readonly requests: number } | EntityMintFailure
-export type BaselineFailureCode = 'origin_out_of_scope' | 'list_failed' | 'no_isolated_id'
-export type BaselineOutcome = { readonly ok: true; readonly baseline: BaselineHandle } | { readonly ok: false; readonly reasonCode: BaselineFailureCode; readonly status?: number }
 
 export interface RunEntityFactoryDeps {
   readonly ledger: PersonaObjectLedger
   readonly transport: WorldSetupTransport
   readonly allowedOrigins: readonly string[]
-  readonly catalog?: WireTemplateCatalog | null
   /** Host canary mint (defaults to the run mint-ledger `kovo_tc_` minter). */
   readonly mintCanary?: (persona: string, purpose: EntityPurpose) => string
   /** Static Server Action surface: lower-case action id -> export name (`createSurveyAction` names a `survey` create). */
@@ -94,12 +87,6 @@ export interface EntityFactoryCounters {
   readonly 'fixture.parse_body_truncated': number
 }
 
-/** A list / readback operation as forwarded to the transport (body + headers verbatim; Invariant I3 checked on reply). */
-export interface FactoryListOperation extends ProofOperationRef {
-  readonly entityKind?: string
-  readonly body?: unknown
-  readonly headers?: Readonly<Record<string, string>>
-}
 interface WireRequest {
   readonly method: string; readonly path: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string
 }
@@ -173,19 +160,6 @@ export class RunEntityFactory {
     this.allowed = new Set(deps.allowedOrigins.map(lower))
   }
 
-  /** Learn unattested create recipes from the run's wire catalog (one per operation, up to the per-kind cap). */
-  learnFromCatalog(catalog: WireTemplateCatalog | null | undefined = this.deps.catalog): number {
-    if (!catalog) return 0
-    const all = catalog.list()
-    let added = 0
-    for (const ex of all) {
-      const recipe = this.allowed.has(ex.origin) ? recipeFromExemplar(ex, all) : null
-      if (recipe && this.learned.put(recipe)) added += 1
-    }
-    this.recipesLearned += added
-    return added
-  }
-
   /**
    * Learn create recipes from the run's lossless Plane-1 vault. The view lists
    * BOTH reads and writes: writes (REST POST / GraphQL mutation / tRPC mutation / Next.js Server Action) become recipes,
@@ -246,16 +220,6 @@ export class RunEntityFactory {
     })
   }
 
-  /** Passive slot discovery: the request string leaf whose value round-trips verbatim into the create response / readback. */
-  learnObservedCreate(obs: ObservedCreate): EntityRecipe | null {
-    if (!this.allowed.has(lower(obs.origin))) return null
-    const recipe = recipeFromObservedCreate(obs, this.knownIds())
-    if (!recipe) return null
-    this.learned.put(recipe, { force: true })
-    this.recipesLearned += 1
-    return recipe
-  }
-
   /** Attested recipe first, then the first learned (unattested) recipe; Flash hints are never returned before attestation. */
   recipeFor(kind: string): EntityRecipe | undefined {
     const k = kindOf(kind)
@@ -267,10 +231,6 @@ export class RunEntityFactory {
     const k = kindOf(kind), att = this.attested.get(k)
     const rest = this.learned.list(k).filter(r => !att || (r.recipeKey ?? r.path) !== (att.recipeKey ?? att.path))
     return att ? [att, ...rest] : rest
-  }
-
-  isAttested(kind: string): boolean {
-    return this.attested.has(kindOf(kind))
   }
 
   /**
@@ -296,48 +256,6 @@ export class RunEntityFactory {
     if (out.ok) this.mintsOk += 1
     else if (out.reasonCode !== 'no_recipe') this.mintsFailed += 1
     return out
-  }
-
-  /**
-   * Victim vs attacker list-baseline pair: the first opaque id (list rows first, victim-owned ledger ids first) visible
-   * in the victim's semantically successful list and absent from the attacker's. The list op's body + headers are
-   * forwarded verbatim on both sends; an HTTP 2xx protocol error envelope (GraphQL `errors[]`, tRPC `error`) is
-   * `list_failed` (Invariant I3). Each call returns a fresh frozen handle, bound to `planId` only when given (never to
-   * the world-seed scope).
-   */
-  async harvestBaselinePair(victim: string, attacker: string, listOp: FactoryListOperation, planId?: string): Promise<BaselineOutcome> {
-    const origin = lower(listOp.origin), method = listOp.method.trim().toUpperCase() || 'GET'
-    if (!this.allowed.has(origin)) return { ok: false, reasonCode: 'origin_out_of_scope' }
-    const body = listOp.body === undefined || typeof listOp.body === 'string' ? listOp.body : JSON.stringify(listOp.body)
-    const jsonCt = body !== undefined && typeof listOp.body !== 'string' && !headerOf(listOp.headers, 'content-type')
-    const headers = { ...listOp.headers, ...(jsonCt ? { 'content-type': 'application/json' } : {}) }
-    const req: WireRequest = { method, path: listOp.path, headers, ...(body !== undefined ? { body } : {}) }
-    const v = await this.send(victim, origin, req)
-    if (!semanticOk(origin, req, v)) return { ok: false, reasonCode: 'list_failed', status: v.status }
-    const a = await this.send(attacker, origin, req)
-    if (!semanticOk(origin, req, a)) return { ok: false, reasonCode: 'list_failed', status: a.status }
-    const attackerJson = parseJsonOrFlightBody(a.bodyText, a.headers)
-    const attackerValues = attackerJson === undefined ? null : new Set(jsonLeaves(attackerJson).map(l => String(l.value)))
-    const absentForAttacker = (val: string): boolean => attackerValues ? !attackerValues.has(val) : !(a.bodyText ?? '').includes(val)
-    const entityKind = listOp.entityKind ? kindOf(listOp.entityKind) : inferEntityKindFromPath(listOp.path)
-    // Value-equality typing: ids the ledger knows as ANOTHER kind are row FKs, never the listed entity's own id.
-    const kindsOf = new Map<string, Set<string>>(), victimOwned = new Set<string>()
-    for (const e of this.deps.ledger.list()) {
-      kindsOf.set(e.resourceId, (kindsOf.get(e.resourceId) ?? new Set()).add(e.entityKind))
-      if (lower(e.ownerPersona) === lower(victim) && e.entityKind === entityKind) victimOwned.add(e.resourceId)
-    }
-    const cands = jsonLeaves(parseJsonOrFlightBody(v.bodyText, v.headers)).filter(l => {
-      const val = String(l.value), kinds = kindsOf.get(val)
-      return isOpaqueResourceId(val) && absentForAttacker(val) && (!kinds || kinds.has(entityKind))
-    })
-    const rank = (l: JsonLeaf): number => (victimOwned.has(String(l.value)) ? 0 : 2) + (l.inArray ? 0 : 1)
-    const pick = cands.map((l, i) => ({ l, i })).sort((x, y) => rank(x.l) - rank(y.l) || x.i - y.i)[0]?.l
-    if (!pick) return { ok: false, reasonCode: 'no_isolated_id' }
-    const baseline: BaselineHandle = Object.freeze({
-      victimListExchangeId: v.exchangeId, attackerListExchangeId: a.exchangeId, victimBaselineId: String(pick.value), entityKind,
-    })
-    if (planId) this.registry.registerBaseline(planId, baseline)
-    return { ok: true, baseline }
   }
 
   // ---- mint pipeline -------------------------------------------------------------------------------------------------
@@ -598,13 +516,11 @@ export class RunEntityFactory {
 
 /**
  * Run-scoped canary binding registry (one per run, drained by `registerRunDisposer`). Canaries are unique: the first
- * binding wins and a conflicting re-bind fails closed. Plans see only their own handles + explicitly referenced seeds.
+ * binding wins and a conflicting re-bind fails closed.
  */
 export class RunCanaryRegistry {
   readonly runId: string
   private readonly byCanary = new Map<string, BoundEntityHandle>()
-  private readonly baselines = new Map<string, BaselineHandle[]>()
-  private readonly worldRefs = new Map<string, Set<string>>()
   private closed = false
 
   constructor(runId: string) {
@@ -625,53 +541,9 @@ export class RunCanaryRegistry {
     return true
   }
 
-  /** Register Stage 0.5 nodes as `scope: 'world_seed'` handles (never visible to a plan unless referenced). */
-  registerWorldSeeds(nodes: readonly CanaryDagNode[]): number {
-    let added = 0
-    for (const n of nodes) {
-      const ok = this.register({
-        entityId: n.resourceId, entityKind: kindOf(n.entity), canary: n.tenancyCanary, createExchangeId: n.createdExchangeId,
-        anchorExchangeId: n.createdExchangeId, readbackExchangeId: n.attestExchangeId, createHasEchoJson: false,
-        tenant: n.tenantId, persona: n.ownerPrincipalId, purpose: 'victim_seed', scope: 'world_seed', planId: WORLD_SEED_PLAN_ID,
-      })
-      if (ok) added += 1
-    }
-    return added
-  }
-
-  /** Explicitly admit a world seed into a plan's view; returns false for unknown / non-seed canaries. */
-  referenceWorldSeed(planId: string, canary: string): boolean {
-    const h = this.byCanary.get(canary)
-    if (this.closed || !h || h.scope !== 'world_seed') return false
-    this.worldRefs.set(planId, (this.worldRefs.get(planId) ?? new Set()).add(canary))
-    return true
-  }
-
-  registerBaseline(planId: string, baseline: BaselineHandle): void {
-    if (this.closed) return
-    this.baselines.set(planId, [...(this.baselines.get(planId) ?? []), Object.freeze({ ...baseline })])
-  }
-
-  /** Resolve a canary or entity id within a plan: own `proof_plan` handles first, then referenced world seeds only. */
-  lookup(planId: string, canaryOrEntityId: string): BoundEntityHandle | undefined {
-    const view = this.scopedLedger(planId)
-    const match = (h: BoundEntityHandle): boolean => h.canary === canaryOrEntityId || h.entityId === canaryOrEntityId
-    return view.handles.find(match) ?? view.referencedWorldSeeds.find(match)
-  }
-
-  scopedLedger(planId: string): ScopedProofLedger {
-    const all = [...this.byCanary.values()], refs = this.worldRefs.get(planId) ?? new Set<string>()
-    return Object.freeze({
-      planId,
-      handles: Object.freeze(all.filter(h => h.scope === 'proof_plan' && h.planId === planId)),
-      baselines: Object.freeze([...(this.baselines.get(planId) ?? [])]),
-      referencedWorldSeeds: Object.freeze(all.filter(h => h.scope === 'world_seed' && refs.has(h.canary))),
-    })
-  }
-
   dispose(): void {
     this.closed = true
-    this.byCanary.clear(); this.baselines.clear(); this.worldRefs.clear()
+    this.byCanary.clear()
   }
 }
 

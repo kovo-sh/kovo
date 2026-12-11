@@ -32,16 +32,26 @@ node scripts/bug-hunt-gate.mjs --json
 
 ## Step 2 — 4-lens cadence dispatch (`RUN_FULL`)
 
-Dispatch Claude Lenses A–C in ONE batch (`node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto`,
-zero Gemini burn on recurring cadence; [`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)) while
-running Lens D locally (`$0`):
+First precompute the delta files on the **host** before dispatching — `--mode research` is strictly read-only
+(`Read`/`Grep`/`Glob`, **no shell**), so lenses can never run `git log`/`git diff`:
 
-| Lens | Seat                       | Scope                                                                            |
-| :--- | :------------------------- | :------------------------------------------------------------------------------- |
-| A    | `opus`, `--mode research`  | Exact delta audit of `range` (`git diff <range> -- src scripts packages worker`) |
-| B    | `opus`, `--mode research`  | `lenses[0].lens` rotating split-brain lens (whole subsystem, delta-weighted)     |
-| C    | `fable`, `--mode research` | `lenses[1].lens` rotating split-brain lens (whole subsystem, delta-weighted)     |
-| D    | `$0` CLI                   | 50-seed Synth-LLM soak (`chaos-fuzzer` + `adversarial-liar`, 25 seeds each)      |
+```bash
+SCRATCH="scratch/bug-hunt/<short-sha>" && mkdir -p "$SCRATCH"
+git log --no-merges --format='%h %s' <range> -- src scripts packages worker > "$SCRATCH/delta-commits.txt"
+git diff -w <range> -- src scripts packages worker ':!**/*.test.*' ':!tests' > "$SCRATCH/delta.diff"
+```
+
+Dispatch **Lens A with `--pool local`** (remote pool workers cannot see untracked local scratch files unless shipped
+with the job; `--pool` is a CLI flag, not a per-job DAG JSON field) alongside Lenses B–C in ONE `--dag` batch
+(`--pool auto`, zero Gemini burn on recurring cadence; [`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract))
+while running Lens D locally (`$0`). Never instruct any `--mode research` lens (A, B, or C) to run shell commands.
+
+| Lens | Seat                                      | Scope                                                                                              |
+| :--- | :---------------------------------------- | :------------------------------------------------------------------------------------------------- |
+| A    | `opus`, `--mode research`, `--pool local` | Exact delta audit — reads host-precomputed `$SCRATCH/delta-commits.txt` & `$SCRATCH/delta.diff`    |
+| B    | `opus`, `--mode research`                 | `lenses[0].lens` rotating split-brain lens (whole subsystem; inline changed-file summary in brief) |
+| C    | `fable`, `--mode research`                | `lenses[1].lens` rotating split-brain lens (whole subsystem; inline changed-file summary in brief) |
+| D    | `$0` CLI                                  | 50-seed Synth-LLM soak (`chaos-fuzzer` + `adversarial-liar`, 25 seeds each)                        |
 
 ```bash
 node scripts/synth-llm.ts soak --seeds 25 --policy chaos-fuzzer --out "$SCRATCH/soak-chaos.json"
@@ -63,10 +73,10 @@ read-only Gemini seats (`gemini-4-carbon-high` + `gemini-4-neon-xhigh`) + 100-se
    ([`reference.md` §4](reference.md#4-ledger-recording--closing-commands)).
 2. **Disjoint auto-fix (re-check `activeLeaseFiles` first):** only indisputable P0/P1 bugs not intersecting
    `activeLeaseFiles`; one branch per fix, disjoint lease, `<5s` class regression guard, `0.0%` clean-twin FP:
-   - **Non-kernel / non-harness / non-agent-doc:**
-     `node scripts/kovo-dispatch.mjs --stream bh-fix-<slug> --prompt-file <brief> --model opus --auto-merge --auto-repair 2`
-   - **Confirmation kernel (`src/server/kernel/**` / `scripts/kernel-manifest.json`):** **NEVER `--auto-merge`.** Dispatch without it and follow [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) (`Reviewed-by: claude-opus-5-5 <bypass-case-id>`, rejecting FP bypass pin, `node scripts/check-kernel-review.ts --fail-on-pending` clean before `scripts/merge-stream.sh`).
-   - **Human-only governance ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)):** NEVER auto-dispatch changes to Harness Design Laws, compaction, KV-prefix middleware, concurrency architecture, turn/phase gating, or proposed non-budget caps; record `open` and emit a human-only `<pino-action>` card with no `recommended` option.
+   - **Non-kernel / non-agent-doc (including Law-preserving harness bug fixes):**
+     `node scripts/kovo-dispatch.mjs --stream bh-fix-<slug> --prompt-file <brief> --model opus --auto-repair 2` (auto-merges by default; pass `--hold` for staged or held branches).
+   - **Confirmation kernel (`src/server/kernel/**` / `scripts/kernel-manifest.json`):** **NEVER blind-land.** Pass `--hold --allow-kernel` (or route strictly through R3-05 `--allow-kernel --kernel-review`) and follow [`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) (`Reviewed-by: claude-opus-5-5 <bypass-case-id>`, rejecting FP bypass pin, `node scripts/check-kernel-review.ts --fail-on-pending` clean before `scripts/merge-stream.sh`).
+   - **Human-only governance ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)):** NEVER auto-dispatch edits to the Harness Design Laws themselves, changes that introduce/expand/weaken mid-history compaction/context rewriting, KV-prefix mutation, static concurrency cages, or rigid turn/phase gating, or proposed non-budget caps; record `open` and emit a human-only `<pino-action>` card with no `recommended` option. Bug fixes, governor/parser fixes, and deleting dead KV middleware/cages that keep all six Laws intact may auto-dispatch normally.
    - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** route ONLY to Gemini Neon ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
    - Overlapping lease, ambiguous, or design-level → keep `open` and report in Step 5.
 3. **Close:** run `bug-hunt-gate.mjs --mark-audited <headSha> --advance-rotation 2 --summary …` using Step 1's `headSha`

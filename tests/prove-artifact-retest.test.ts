@@ -41,7 +41,7 @@ import {
   settlementTransportRejection,
 } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
-import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
+import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
 import {
   classifyKernelRejectCode,
@@ -171,6 +171,7 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {
+          persistSwarmLead: () => {}, // no durable run board in this harness
           factLog,
           // The run's FindingSink: persists a confirmed finding row and reports its id.
           persistHostConfirmedReceipt: bindHostReceiptPersistence({

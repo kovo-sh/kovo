@@ -109,12 +109,62 @@ export const FUNNEL_EVENT_KINDS = Object.freeze([
   'v11.kis.persist_failed',
 ])
 
-const EVENT_KINDS_SQL = `SELECT kind, detail FROM events
+const eventKindsSql = runCol => `SELECT kind, detail, ${runCol} AS run_id FROM events
   WHERE kind IN (${FUNNEL_EVENT_KINDS.map(k => `'${k}'`).join(', ')})
     OR kind LIKE 'autorize.harvest.%'
     OR (json_valid(detail) AND (json_extract(detail, '$.tool') IS NOT NULL
       OR json_extract(detail, '$.toolName') IS NOT NULL))
   ORDER BY rowid`
+
+/** Run-counter snapshot events: each carries the run's CUMULATIVE `engineCounters` (never a delta). */
+const COUNTER_SNAPSHOT_KINDS = new Set(['v9.option7.completed', 'v9.option7.counters_checkpoint'])
+/** Coding-swarm tool-call counters (`coding_swarm[_minimal].tool.<name>`, `engine/coding-swarm/worker-loop.ts`). */
+const SWARM_TOOL_COUNTER_RE = /^coding_swarm(?:_minimal)?\.tool\.([A-Za-z0-9_.:-]+)$/
+/** Per-worker first-prove histogram bucket (`core/budgets/turn-gate.ts`): one `+1` per worker at its turn. */
+const FIRST_PROVE_AT_RE = /(?:^|\.)turns_to_first_prove_at\.(\d+)$/
+
+/** Fold one cumulative snapshot: per `(run, counter)` the latest (= max) value wins; runs are summed later. */
+function foldCounterSnapshot(byRun, runId, counters) {
+  if (!counters || typeof counters !== 'object' || Array.isArray(counters)) return
+  const run = byRun.get(runId) ?? new Map()
+  for (const [name, value] of Object.entries(counters))
+    if (num(value) !== null) run.set(name, Math.max(run.get(name) ?? 0, value))
+  byRun.set(runId, run)
+}
+
+function sumRuns(byRun) {
+  const totals = new Map()
+  for (const run of byRun.values()) for (const [name, v] of run) bump(totals, name, v)
+  return totals
+}
+
+/**
+ * Exact per-worker first-prove turns from the histogram buckets: `{ workers, sum, min, max }`, or `null` when no
+ * worker proved. Never derived from the run-wide additive sum alone (that is not a per-worker value).
+ */
+function firstProveOf(totals) {
+  const at = []
+  for (const [name, count] of totals) {
+    const m = FIRST_PROVE_AT_RE.exec(name)
+    if (m && count > 0) at.push([Number(m[1]), count])
+  }
+  if (!at.length) return null
+  at.sort((a, b) => a[0] - b[0])
+  return {
+    workers: at.reduce((n, [, c]) => n + c, 0),
+    sum: at.reduce((n, [turn, c]) => n + turn * c, 0),
+    min: at[0][0],
+    max: at.at(-1)[0],
+  }
+}
+
+/** Coding-swarm tool counters -> the tool-call histogram (tool CALLS, never turns). */
+function bumpSwarmTools(tools, totals) {
+  for (const [name, count] of totals) {
+    const m = SWARM_TOOL_COUNTER_RE.exec(name)
+    if (m) bump(tools, sanitizeCode(m[1]), count)
+  }
+}
 
 /** Rejection stages: each source table / event kind is its own histogram (never summed into one map). */
 export const REJECTION_STAGES = Object.freeze({
@@ -206,12 +256,13 @@ function readLifecycle(kind, d, acc) {
 function readEvents(db, acc) {
   const cols = tableColumns(db, 'events')
   if (!cols || !cols.has('kind') || !cols.has('detail')) return
-  for (const row of db.prepare(EVENT_KINDS_SQL).iterate()) {
+  const sql = eventKindsSql(cols.has('run_id') ? 'run_id' : 'NULL')
+  for (const row of db.prepare(sql).iterate()) {
     const d = parseJsonObject(row.detail) ?? {}
     const kind = row.kind
+    if (COUNTER_SNAPSHOT_KINDS.has(kind))
+      foldCounterSnapshot(acc.engineCounters, row.run_id ?? '', d.engineCounters)
     if (kind === 'session.static_surface.built') {
-      acc.paired = maxOf(acc.paired, num(d.serverActionsPaired))
-      acc.sourceOnly = maxOf(acc.sourceOnly, num(d.serverActionsSourceOnly))
       const th = num(d.tenantHeaders) ?? num(d.tenantHeadersObserved) ?? num(d.tenantHeaderHints)
       acc.tenantHeaders = maxOf(acc.tenantHeaders, th)
     } else if (kind === 'autorize.ledger.tenant_headers_hydrated') {
@@ -254,21 +305,28 @@ const countedFindingClause = cols =>
     ? ` AND ${COUNTED_FINDING_FILTER}`
     : ''
 
+/** Why a confirmed-findings count could not be read (the count is unknown, never `0`). */
+const FINDINGS_UNAVAILABLE = Object.freeze({
+  tableMissing: 'findings_table_missing',
+  schemaUnknown: 'findings_schema_unknown',
+})
+
+/**
+ * Confirmed-finding count with provenance. A missing `findings` table or a schema without a status column is
+ * `{ status: 'unavailable', reason }`, never a silent `0`: a broken / partial DB must not read as a 0-FP clean twin.
+ */
 function readFindings(db) {
   const cols = tableColumns(db, 'findings')
-  if (!cols) return 0
+  if (!cols) return { status: 'unavailable', reason: FINDINGS_UNAVAILABLE.tableMissing }
   const counted = countedFindingClause(cols)
-  if (cols.has('status'))
-    return db
-      .prepare(`SELECT COUNT(*) AS n FROM findings WHERE status = 'confirmed'${counted}`)
-      .get().n
-  if (cols.has('finding'))
-    return db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM findings WHERE json_extract(finding, '$.status') = 'confirmed'${counted}`,
-      )
-      .get().n
-  return 0
+  const where = cols.has('status')
+    ? "status = 'confirmed'"
+    : cols.has('finding')
+      ? "json_extract(finding, '$.status') = 'confirmed'"
+      : null
+  if (where === null) return { status: 'unavailable', reason: FINDINGS_UNAVAILABLE.schemaUnknown }
+  const n = db.prepare(`SELECT COUNT(*) AS n FROM findings WHERE ${where}${counted}`).get().n
+  return { status: 'ok', confirmed: n }
 }
 
 /** Counts only: `path_and_query` is aggregated inside SQLite and never returned. */
@@ -402,22 +460,27 @@ export async function readFunnel(path) {
   const db = await openReadOnly(path)
   try {
     const acc = {
-      paired: null,
-      sourceOnly: null,
       tenantHeaders: null,
       harvestEvent: null,
       rejections: new Map(),
       tools: new Map(),
+      engineCounters: new Map(),
       lifecycle: newLifecycle(),
     }
-    const confirmed = readFindings(db)
+    const findings = readFindings(db)
     readEvents(db, acc)
     readStageRejections(db, acc.rejections)
+    const { engineCounters, ...rest } = acc
+    const counterTotals = sumRuns(engineCounters)
+    bumpSwarmTools(acc.tools, counterTotals)
     return {
-      ...acc,
+      ...rest,
       rejections: sortedTuples(acc.rejections),
       lifecycle: finishLifecycle(acc.lifecycle),
-      confirmed,
+      // `null` = unknown (missing table / unknown schema), never a silent 0; `findings` carries the provenance.
+      confirmed: findings.status === 'ok' ? findings.confirmed : null,
+      findings,
+      firstProve: firstProveOf(counterTotals),
       exchanges: readExchanges(db),
       turns: readTurns(db),
       stageRows: {

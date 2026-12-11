@@ -14,12 +14,13 @@
  * `git merge-tree --write-tree` of the branch against main; a conflict that survives the drivers prints
  * `merge-stream: PRECHECK_CONFLICT <files>` and exits 3 WITHOUT enqueueing (dispatch one rebase repair instead
  * of burning the train's re-queue budget).
- * Exit: 0 landed (MERGED / NOOP), 1 rejected / unresolved / precheck error, 2 usage, 3 precheck conflict.
+ * Exit: 0 landed (MERGED / NOOP), 1 rejected / unresolved / STILL_QUEUED (ticket not landed by the
+ * KOVO_MERGE_LOCK_WAIT_SEC deadline) / precheck error, 2 usage, 3 precheck conflict.
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { spawn, spawnSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+import { spawnSync } from 'node:child_process'
 import { installGeneratedJsonMergeDriver } from './merge-driver-generated-json.mts'
 import { createDagMergeTrain } from './merge-train-queue.mjs'
 
@@ -30,7 +31,6 @@ const LAND_POLL_MS = 2000
 const DIGEST_LINES = 15
 const BASE_REF = 'main'
 export const PRECHECK_CONFLICT_EXIT = 3
-const EXPORT_RADAR = fileURLToPath(new URL('../merge-train-export-radar.mts', import.meta.url))
 
 type LandOptions = {
   branch: string
@@ -104,52 +104,6 @@ function readTail(path: string | undefined): string[] {
   }
 }
 
-function mainSha(repo: string): string | null {
-  const r = spawnSync('git', ['rev-parse', '--verify', `${BASE_REF}^{commit}`], {
-    cwd: repo,
-    encoding: 'utf8',
-  })
-  return r.status === 0 ? r.stdout.trim() : null
-}
-
-/**
- * After a MERGED landing, spawn the export radar detached (never blocks landing): it flags in-flight branches
- * importing an export this landing removed. Hermetic tests without KOVO_STATE_DIR never touch the real logs.
- */
-function launchExportRadar(
-  repo: string,
-  before: string | null,
-  branch: string,
-  deps: { env: Env; say: (l: string) => void },
-) {
-  if (deps.env.NODE_TEST_CONTEXT && !deps.env.KOVO_STATE_DIR) return
-  const after = mainSha(repo)
-  if (!before || !after)
-    return deps.say(
-      `merge-stream: export radar skipped — cannot resolve ${BASE_REF} (before=${before} after=${after})`,
-    )
-  if (before === after) return
-  const args = [
-    EXPORT_RADAR,
-    '--repo',
-    repo,
-    '--before',
-    before,
-    '--after',
-    after,
-    '--branch',
-    branch,
-  ]
-  const child = spawn(process.execPath, args, {
-    cwd: repo,
-    env: deps.env,
-    detached: true,
-    stdio: 'ignore',
-  })
-  child.on('error', err => deps.say(`merge-stream: export radar spawn failed: ${err.message}`))
-  child.unref()
-}
-
 export type PrecheckResult =
   | { kind: 'clean' }
   | { kind: 'conflict'; files: string[] }
@@ -205,9 +159,7 @@ async function landViaMergeTrain(
     lockPollMs: LAND_POLL_MS,
   })
   deps.say(`merge-stream: enqueue ${o.branch} onto the coalescing merge train (base=main)`)
-  const preMain = mainSha(deps.repo)
   const r = await train.enqueue(o.branch, { stream: o.branch, preflightVerified: false })
-  if (r.exit === 0 && r.status === 'MERGED') launchExportRadar(deps.repo, preMain, o.branch, deps)
   const elapsed = Math.round((Date.now() - t0) / 1000)
   const reason = r.exit === 0 ? '' : r.line
   const log = r.logPath ? `, log=${r.logPath}` : ''

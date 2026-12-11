@@ -4,7 +4,9 @@
  * kernel lane, BEFORE any merge) on the job's local worktree:
  *   1. `bash scripts/worker-gate.sh --preflight` (static / AST / size / tsc / unwired) in the worktree.
  *      Both the gate (`KOVO_GATE_BASE_REF`) and the review diff against `preflightReviewBase(job)`: the
- *      `--target-branch` tip when set (integration-branch streams), else `main`.
+ *      `--target-branch` tip when set (integration-branch streams), else `main`. The gate and the step-3
+ *      repair session run on a pool node (`post-job-placement.mts`, kinds `preflight-review` / `kernel-review`;
+ *      repair commits are pulled back onto the branch), on this host only when no remote is eligible.
  *   2. `scripts/opus-diff-review.mjs --json` over `merge-base(<base>, branch)..branch` (8-Rule seam gate).
  *   3. A failing preflight, or any un-overridden P0 finding / P1 R1–R6 finding, triggers at most
  *      MAX_SELF_REPAIR focused repair turns (pinned Opus dispatch-worker on the same worktree); then
@@ -26,6 +28,14 @@ import { buildReviewerArgv, runKernelReviewChain } from './kovo-dispatch-kernel-
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { citedSeamRuleIds, renderSeamReviewerRules } from './seam-rules-contract.mts'
 import { PREMERGE_NOTES_REF, formatPremergeReviewNote } from './merge-train-queue.mjs'
+import { recordDispatchRejection } from './dispatch-rejections.mts'
+import {
+  POST_JOB_KIND,
+  logPostJobFallback,
+  postJobGateSpec,
+  remoteFallbackReason,
+} from './post-job-placement.mts'
+import { runPostJobSession, withPostJobPlacement } from './post-job-placement.mts'
 
 /** Default review / gate base; a `--target-branch` integration ref replaces it (`preflightReviewBase`). */
 export const PREFLIGHT_REVIEW_BASE = 'main'
@@ -63,6 +73,8 @@ const NOTE_ID = {
 const SHA_RE = /^[0-9a-f]{40}$/
 const TAIL_LINES = 20
 const MAX_PROOF_CHARS = 300
+/** Claim prefix on each `PREFLIGHT_FINDING` log line (the full proof lands in the dispatch-rejections ledger). */
+const FINDING_LOG_CHARS = 200
 
 export const PREFLIGHT_REVIEW_USAGE = `  --preflight-review     implement jobs that exit 0 (after the R3-05 lane, before any merge): worker-gate.sh
                          --preflight + the opus-diff-review.mjs seam review on agents/<stream> (diffed against
@@ -119,6 +131,28 @@ export function repairFindings(review) {
       (f.severity === 'P0' || (f.severity === 'P1' && REPAIR_P1_RULES.includes(f.ruleId))),
   )
 }
+
+/** One single-line `PREFLIGHT_FINDING` per finding of a non-clean round (never only a count). */
+function preflightFindingLines(stream, round, findings) {
+  return findings.map(f => {
+    const at = f.line ? `${f.file}:${f.line}` : f.file
+    const claim = String(f.proof ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, FINDING_LOG_CHARS)
+    return `[kovo-dispatch] PREFLIGHT_FINDING job=${stream} round=${round} sev=${f.severity} rule=${f.ruleId} file=${at} ${claim}`
+  })
+}
+
+/** The structured findings a PREFLIGHT_REVIEW_FAILED ledger record carries. */
+const ledgerFindings = findings =>
+  findings.map(f => ({
+    severity: f.severity,
+    ruleId: f.ruleId,
+    file: f.file,
+    line: f.line ?? null,
+    summary: String(f.proof ?? ''),
+  }))
 
 /** `{ clean, gateFailed, findings }` for one preflight + review round. */
 export function classifyRound({ gate, review }) {
@@ -295,36 +329,66 @@ export function spawnAllSync(specs, { spawnSync = nodeSpawnSync, env = process.e
   )
 }
 
-/** Default runners (all synchronous: runJobDone calls the pre-merge seam without awaiting). */
-function defaultRunners(deps) {
+/**
+ * Default runners (all synchronous: runJobDone calls the pre-merge seam without awaiting). The gate and the
+ * self-repair session are placed on the pool (`post-job-placement.mts`); the seam review is an API call and
+ * stays here. A custom KOVO_PREFLIGHT_GATE_CMD may name host-local paths, so it runs where it was configured.
+ */
+function defaultRunners(job, deps) {
   const spawnSync = deps.spawnSync ?? nodeSpawnSync
   const env = ensureKovoTmpEnv(deps.env ?? process.env)
   const opts = { env, encoding: 'utf8', maxBuffer: 64 << 20 }
-  const runGate = ({ worktree, base }) => runPreflightGate({ worktree, base, env, spawnSync })
+  const post = { repoRoot: deps.repoRoot, env, say: deps.say, spawnSync }
+  const gatePin = env[PREFLIGHT_GATE_CMD_ENV] ? `${PREFLIGHT_GATE_CMD_ENV} is host-local` : null
+  const remoteGate = { baseRef: preflightReviewBase(job), gateCmd: PREFLIGHT_GATE_CMD.join(' ') }
+  const gateSpec = (range, p) =>
+    p.where === 'remote'
+      ? postJobGateSpec(
+          p,
+          { ...range, ...remoteGate, timeoutMs: PREFLIGHT_GATE_TIMEOUT_SEC * 1000 },
+          post,
+        )
+      : preflightGateSpec({ ...range, env })
+  // A remote unreachable before the gate ran falls back to the local gate; a remote gate FAIL never does.
+  const settleGate = (r, p, range) => {
+    const why = p.where === 'remote' ? remoteFallbackReason(r) : null
+    if (why === null) return gateResult(r)
+    logPostJobFallback(job, POST_JOB_KIND.gate, p, why, post)
+    return runPreflightGate({ ...range, env, spawnSync })
+  }
+  const placedGate = run => withPostJobPlacement(job, POST_JOB_KIND.gate, post, run, gatePin)
   const runReview = range => {
     const { cmd, args, opts: o } = reviewSpec({ ...range, env })
     return reviewResult(spawnSync(cmd, args, o))
   }
   return {
-    runGate,
+    runGate: range =>
+      placedGate(p => {
+        const s = gateSpec(range, p)
+        return settleGate(spawnSync(s.cmd, s.args, s.opts), p, range)
+      }),
     runReview,
     /** Both children launched together (`spawnAllSync`), joined before `classifyRound`. */
-    runGateAndReview: range => {
-      const specs = [preflightGateSpec({ ...range, env }), reviewSpec({ ...range, env })]
-      const [g, r] = spawnAllSync(specs, { spawnSync, env })
-      return { gate: gateResult(g), review: reviewResult(r) }
-    },
+    runGateAndReview: range =>
+      placedGate(p => {
+        const specs = [gateSpec(range, p), reviewSpec({ ...range, env })]
+        const [g, r] = spawnAllSync(specs, { spawnSync, env })
+        return { gate: settleGate(g, p, range), review: reviewResult(r) }
+      }),
     runRepair: ({ worktree, prompt }) => {
-      const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-preflight-repair-'))
-      try {
-        const promptFile = join(tmp, 'repair.md')
-        writeFileSync(promptFile, prompt, { mode: 0o600 })
-        const argv = buildReviewerArgv({ worktree, promptFile })
-        const r = spawnSync(process.execPath, argv, { ...opts, cwd: deps.repoRoot })
-        return { ok: r.status === 0, exit: r.status, tail: tail(r) }
-      } finally {
-        rmSync(tmp, { recursive: true, force: true })
+      const runLocal = () => {
+        const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-preflight-repair-'))
+        try {
+          const promptFile = join(tmp, 'repair.md')
+          writeFileSync(promptFile, prompt, { mode: 0o600 })
+          const argv = buildReviewerArgv({ worktree, promptFile })
+          return spawnSync(process.execPath, argv, { ...opts, cwd: deps.repoRoot })
+        } finally {
+          rmSync(tmp, { recursive: true, force: true })
+        }
       }
+      const r = runPostJobSession(job, { prompt, argv: buildReviewerArgv, runLocal }, post)
+      return { ok: r.status === 0, exit: r.status, tail: tail(r) }
     },
   }
 }
@@ -386,7 +450,7 @@ function resolveRange(repoRoot, branch, reviewBase) {
 export function runPreflightReviewChain(job, deps) {
   const { repoRoot, env = process.env, say = () => {} } = deps
   const spawnSync = deps.spawnSync ?? nodeSpawnSync
-  const injected = { ...defaultRunners(deps), ...pickRunners(deps) }
+  const injected = { ...defaultRunners(job, deps), ...pickRunners(deps) }
   // An injected (hermetic) runGate / runReview is an opaque sync function: the pair then runs through it in order.
   const run =
     deps.runGate || deps.runReview
@@ -395,14 +459,30 @@ export function runPreflightReviewChain(job, deps) {
           runGateAndReview: a => ({ gate: injected.runGate(a), review: injected.runReview(a) }),
         }
       : injected
+  const reviewBase = preflightReviewBase(job)
+  /** Last round's head / gate / findings: the ledger record names what is still dirty. */
+  let last = { head: null, gateOk: null, verdict: null, findings: [] }
   const fail = reason => {
     say(`[kovo-dispatch] PREFLIGHT_REVIEW_FAILED job=${job.stream} ${reason}`)
+    // THE dispatch-rejection writer (dir 0700 / file 0600, DISPATCH_REJECTED line, write failure reported, never thrown).
+    const findings = ledgerFindings(last.findings)
+    const preflight = { detail: reason, branch: job.branch, base: reviewBase, ...last, findings }
+    const input = {
+      reason: PREFLIGHT_REVIEW_FAILED,
+      streams: [job.stream],
+      promptFiles: [],
+      ruleIds: findings.map(f => f.ruleId),
+      message: reason,
+      argv: [],
+      preflight,
+    }
+    const stderr = { write: line => say(String(line).replace(/\n$/, '')) }
+    recordDispatchRejection(input, { env, cwd: repoRoot, stderr, now: () => new Date() })
     return { ok: false, detail: PREFLIGHT_REVIEW_FAILED, reason }
   }
   if (!ensureWorktree(job, { repoRoot, env, spawnSync, exists: deps.exists ?? existsSync }))
     return fail('worktree re-attach failed')
   const worktree = job.localWorktree
-  const reviewBase = preflightReviewBase(job)
   let repaired = 0
   for (;;) {
     const range = resolveRange(repoRoot, job.branch, reviewBase)
@@ -413,6 +493,8 @@ export function runPreflightReviewChain(job, deps) {
     say(
       `[kovo-dispatch] PREFLIGHT_REVIEW job=${job.stream} base=${reviewBase} head=${range.head.slice(0, 12)} ${what}`,
     )
+    for (const line of preflightFindingLines(job.stream, repaired + 1, round.findings)) say(line)
+    last = { head: range.head, gateOk: gate.ok, verdict: review.verdict, findings: round.findings }
     if (round.clean) return finishClean(job, { ...range, review, repaired }, { ...deps, say })
     if (repaired >= MAX_SELF_REPAIR)
       return fail(`still dirty after ${repaired} self-repair(s): ${what}`)
@@ -473,7 +555,7 @@ export function runTargetPreflightGate(job, deps) {
     return fail('worktree re-attach failed')
   const range = resolveRange(repoRoot, job.branch, reviewBase)
   if (!range) return fail(`cannot resolve ${reviewBase}...${job.branch}`)
-  const runGate = deps.runGate ?? (a => runPreflightGate({ ...a, env, spawnSync }))
+  const runGate = deps.runGate ?? defaultRunners(job, { ...deps, env, say }).runGate
   const gate = runGate({ worktree: job.localWorktree, ...range })
   if (!gate.ok)
     return fail(`head=${range.head.slice(0, 12)} gate=FAIL\n${gate.tail || '(no output)'}`)

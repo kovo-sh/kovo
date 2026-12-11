@@ -19,6 +19,8 @@ export const MERGE_STATUS = Object.freeze({
   NOOP: 'NOOP',
   PASS: 'PASS',
   PASS_DRY_RUN: 'PASS_DRY_RUN',
+  /** Merge-train ticket still queued / in flight at the dispatcher's wait deadline: not landed. */
+  STILL_QUEUED: 'STILL_QUEUED',
   TRAIN_ABORTED: 'TRAIN_ABORTED',
   TRAIN_FAILED: 'TRAIN_FAILED',
   TRAIN_PARTIAL: 'TRAIN_PARTIAL',
@@ -59,18 +61,18 @@ export const BOUNCE_STATUSES: readonly MergeStatus[] = Object.freeze([
   S.KERNEL_REVIEW_FAILED,
   S.LOCK_TIMEOUT,
 ])
+/** Queue re-queue outcomes, bounded by MAX_ATTEMPTS (FF_FAILED: the gate passed but the landing lost a ref race). */
 export const RETRY_STATUSES: readonly MergeStatus[] = Object.freeze([
   S.CONFLICT_DEFERRED,
   S.BASE_MOVED,
+  S.FF_FAILED,
   S.GATE_UNAVAILABLE,
   S.UNRESOLVED,
 ])
-/** These outcomes do not spend a queued branch's retry attempt (MAIN_RED: the gate's failing tests fail on base too). */
+/** Queue outcomes that do not spend a ticket's retry attempt (MAIN_RED: the gate's failing tests fail on base too).
+ *  Only merge-batch verdicts (BATCH_STATUSES) reach the queue's settlement. */
 export const NEUTRAL_STATUSES: readonly MergeStatus[] = Object.freeze([
   S.BLOCKED_RED_MAIN,
-  S.LOCKED_RED,
   S.MAIN_RED,
-  S.LOCK_TIMEOUT,
   S.WOULD_MERGE,
-  S.PASS_DRY_RUN,
 ])

@@ -16,8 +16,8 @@ import {
   type Assignment,
   type Run,
 } from '../store-session.ts'
+import { settleTerminalRunEntitiesSql } from './lifecycle-persistence.ts'
 import {
-  NON_TERMINAL_ASSIGNMENT_STATUSES,
   RunsLifecycleRepository,
   deriveDefaultEnvironmentMode,
   terminalAssignmentOutcome,
@@ -305,34 +305,6 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .get()
   }
 
-  private settleTerminalAssignments(
-    runId: string,
-    terminalStatus: 'complete' | 'stopped' | 'failed',
-  ): void {
-    const fallbackOutcome = terminalAssignmentOutcome(terminalStatus)
-    const whereClause =
-      terminalStatus === 'complete'
-        ? and(
-            eq(tables.assignments.runId, runId),
-            inArray(tables.assignments.status, [...NON_TERMINAL_ASSIGNMENT_STATUSES]),
-            sql`${tables.assignments.phase} != 'retest'`,
-          )
-        : and(
-            eq(tables.assignments.runId, runId),
-            inArray(tables.assignments.status, [...NON_TERMINAL_ASSIGNMENT_STATUSES]),
-          )
-    this.session.db
-      .update(tables.assignments)
-      .set({
-        status: 'canceled',
-        lease: null,
-        leaseExpiresAt: null,
-        outcome: sql`COALESCE(NULLIF(${tables.assignments.outcome}, ''), ${fallbackOutcome})`,
-      })
-      .where(whereClause)
-      .run()
-  }
-
   updateRun(runId: string, state: Partial<Run>) {
     this.assertTenantRun(runId)
     const terminalStatus: 'complete' | 'stopped' | 'failed' | null =
@@ -352,7 +324,14 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
         .get()
       if (!updated) throw new RunNotFoundError()
       if (terminalStatus) {
-        this.settleTerminalAssignments(runId, terminalStatus)
+        const outcome = terminalAssignmentOutcome(terminalStatus)
+        settleTerminalRunEntitiesSql(
+          this.session.client,
+          runId,
+          terminalStatus,
+          Date.now(),
+          outcome,
+        )
       }
       return updated
     }

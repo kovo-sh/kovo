@@ -318,6 +318,7 @@ export async function runGraphqlWsExchange(
   const subprotocol = graphqlWsSubprotocol(plan.dialect)
   const session = await WebSocketSession.connect(url, address, {
     egress: options.egress,
+    maxBufferedBytes: options.maxBytes,
     headers: options.headers,
     subprotocols: [subprotocol],
     rejectUnauthorized: options.rejectUnauthorized,

@@ -7,6 +7,7 @@
  *   - `RunWorkspacePort` (`docker_pool` | `unavailable`) and `RunLlmBinding` (`disabled_no_llm`) fail closed on an
  *     out-of-contract variant via `assertNever`, and an unavailable workspace binds nothing.
  */
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -166,7 +167,7 @@ function seamLlm(pool: readonly ResolvedModelProfile[]): V9SeamLlm {
     pool,
     secrets: [],
     metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },
-    deadlineMs: Date.now() + 30_000,
+    horizon: testRunHorizon(Date.now() + 30_000),
     turnTimeouts: { firstEventTimeoutMs: 1_000, idleTimeoutMs: 1_000, totalTimeoutMs: 2_000 },
     checkRunLimit: () => null,
     assertRunLimit: () => undefined,
@@ -189,6 +190,7 @@ function bridgeSeam(v9Llm: V9SeamLlm | null): V9Option7ExecutionSeam {
     browser: null,
     allowedOrigins: [TARGET],
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       factLog: { size: 0, orderedExchanges: () => [], getExchange: () => undefined },
     },
     transcript: { directory: dir, sessionId: 'session-1' },
@@ -273,8 +275,10 @@ describe('canonical LLM counters: live turn driver -> seam LLM port -> seam brid
     const counters = new Map<string, number>()
     const sink = (name: string, delta: number): void =>
       void counters.set(name, (counters.get(name) ?? 0) + delta)
-    // One profile: the driver re-sends to the SAME profile once (a retry, never a failover).
-    const solo = profile('s', await provider([{ status: 429, headers: { 'retry-after': '1' } }]), 1)
+    // One profile: the driver re-sends a transient 429 to the SAME profile (a retry, never a failover) until a
+    // non-transient 401 ends the horizon-bounded re-sends.
+    const replies = [{ status: 429, headers: { 'retry-after': '1' } }, { status: 401 }]
+    const solo = profile('s', await provider(replies), 1)
     const port = createSeamLlmPort(seamLlm([solo]), [TARGET], sink)
     const err = await port.complete(ask).then(
       () => assert.fail('a pool-exhausted turn must throw'),
@@ -286,7 +290,7 @@ describe('canonical LLM counters: live turn driver -> seam LLM port -> seam brid
       (counters.get(LLM_COUNTERS.retryWaitMs) ?? 0) > 0,
       'the honored Retry-After wait is metered',
     )
-    assert.equal(counters.get(LLM_COUNTERS.http429), 2)
+    assert.equal(counters.get(LLM_COUNTERS.http429), 1)
     assert.equal(counters.get(LLM_COUNTERS.profileFailovers), undefined)
     assert.equal(counters.get(LLM_COUNTERS.calls), undefined, 'no completed response')
     assert.deepEqual(readTurnLlmCounters(err), Object.fromEntries(counters))
@@ -323,7 +327,7 @@ describe('seam ADTs fail closed', () => {
   const observeNothing = { observeSandbox: () => ({}) }
 
   it('RunWorkspacePort: no worker shell pool is a named unavailable variant that binds nothing', async () => {
-    const port = resolveRunWorkspacePort({})
+    const port = resolveRunWorkspacePort({ persistSwarmLead: () => {} })
     assert.deepEqual(port, { kind: 'unavailable', reason: 'no_worker_shell_pool' })
     const st = state()
     const binding = bindSeamWorkspace(st, port, () => undefined)
@@ -334,7 +338,11 @@ describe('seam ADTs fail closed', () => {
 
   it('RunWorkspacePort: a worker shell pool binds docker workspaces under the run scratch root', async () => {
     const pool = { acquire: async () => assert.fail('no lease before a command') }
-    const port = resolveRunWorkspacePort({ workerShellPool: pool as never, runScratchDir: null })
+    const port = resolveRunWorkspacePort({
+      persistSwarmLead: () => {},
+      workerShellPool: pool as never,
+      runScratchDir: null,
+    })
     assert.equal(port.kind, 'docker_pool')
     assert.equal(runWorkspaceCounter(port), 'seam.workspace.docker_pool')
     const binding = bindSeamWorkspace(state(), port, () => undefined)

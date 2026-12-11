@@ -52,6 +52,20 @@ export function restoreVerifiedPatchDiffs(
 }
 
 /**
+ * Hashed evidence blocks (digest line + fenced JSON) are emitted as opaque tokens so the whole-document prose
+ * redaction pass never edits bytes after they were hashed; the JSON was already redacted structurally under the
+ * same export policy (`createReportEvidenceRegistry`). Swaps each token back verbatim after that pass.
+ */
+export function restoreHashedEvidenceBlocks(
+  redactedContent: string,
+  hashedBlocks: ReadonlyMap<string, string>,
+): string {
+  let content = redactedContent
+  for (const [token, block] of hashedBlocks) content = content.split(token).join(block)
+  return content
+}
+
+/**
  * Remediation plan, verified patch diffs, open proof gaps, and the OWASP coverage matrix.
  * Returns the verified-diff token map the caller must pass to `restoreVerifiedPatchDiffs` after redaction.
  */
@@ -161,14 +175,19 @@ export function appendRemediationSections(
   return verifiedDiffs
 }
 
-/** Baseline host coverage, retests, coverage gaps, methodology, and the numbered evidence appendices. */
+/**
+ * Baseline host coverage, retests, coverage gaps, methodology, and the numbered evidence appendices.
+ * Returns the hashed-block token map the caller must pass to `restoreHashedEvidenceBlocks` after redaction.
+ */
 export function appendCoverageAndEvidenceSections(
   lines: string[],
   ctx: ReportExportContext,
   view: ReportFindingsView,
   evidence: ReportEvidenceRegistry,
   inputs: ReportTailInputs,
-) {
+): ReadonlyMap<string, string> {
+  const hashedBlocks = new Map<string, string>()
+  const tokenNonce = randomUUID().slice(0, 8)
   const { run, secrets, body, approved, runRetests } = ctx
   const { findings } = view
   const { attachments, evidenceLinks } = evidence
@@ -247,12 +266,13 @@ export function appendCoverageAndEvidenceSections(
       `${label} · ${inline(entry.origin, secrets)}`,
       '',
       ...(entry.sources?.length ? ['**Inputs** ' + entry.sources.map(linkTo).join(' · '), ''] : []),
-      `**SHA-256 of the JSON below** \`${sha}\``,
-      '',
-      '~~~json',
-      entry.json,
-      '~~~',
-      '',
     )
+    const token = `[[kovo-hashed-evidence ${tokenNonce} ${hashedBlocks.size}]]`
+    hashedBlocks.set(
+      token,
+      [`**SHA-256 of the JSON below** \`${sha}\``, '', '~~~json', entry.json, '~~~'].join('\n'),
+    )
+    lines.push(token, '')
   }
+  return hashedBlocks
 }

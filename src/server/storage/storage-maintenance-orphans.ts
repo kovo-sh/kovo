@@ -14,6 +14,7 @@
 import { lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import type { ArtifactId, BlobRef, RunId, SessionId } from '../../shared/brands.ts'
+import { ORPHAN_SWEEP_WALK_MAX_ENTRIES } from '../core/budgets/run-safety-budgets-storage.ts'
 import {
   parseArtifactId,
   parseBlobRef,
@@ -38,9 +39,6 @@ export interface OrphanSweepHost {
     skippedSymlink: boolean
   }
 }
-
-// kovo-cap: physical:ORPHAN_SWEEP_WALK_OOM_GUARD — directory entries visited per sweep root (bounds lstat/readdir work).
-const MAX_WALK_ENTRIES = 50_000
 
 type LiveDirMatcher = (name: string, full: string) => boolean
 type NameMatcher = (name: string) => boolean
@@ -153,6 +151,7 @@ export function sweepStaleTree(
   symlinksSkipped: number
   skippedActive: number
   scratchEacces: number
+  walkTruncated: boolean
 } {
   let scratchEacces = 0
   const noteError = (error: unknown): void => {
@@ -163,6 +162,7 @@ export function sweepStaleTree(
   let bytesFreed = 0
   let symlinksSkipped = 0
   let skippedActive = 0
+  let walkTruncated = false
   let seen = 0
 
   const walk = (dir: string, isRoot: boolean): boolean => {
@@ -186,7 +186,8 @@ export function sweepStaleTree(
     let removedAnyChild = false
     for (const entry of entries) {
       seen += 1
-      if (seen > MAX_WALK_ENTRIES) {
+      if (seen > ORPHAN_SWEEP_WALK_MAX_ENTRIES) {
+        walkTruncated = true
         remaining += 1
         continue
       }
@@ -260,7 +261,15 @@ export function sweepStaleTree(
   }
 
   walk(root, true)
-  return { filesDeleted, dirsRemoved, bytesFreed, symlinksSkipped, skippedActive, scratchEacces }
+  return {
+    filesDeleted,
+    dirsRemoved,
+    bytesFreed,
+    symlinksSkipped,
+    skippedActive,
+    scratchEacces,
+    walkTruncated,
+  }
 }
 
 function parseSessionIdFromFileName(name: string): SessionId | null {
@@ -330,6 +339,7 @@ export function sweepOrphansWithSnapshot(
     report.symlinksSkipped += swept.symlinksSkipped
     report.skippedActiveRuns += swept.skippedActive
     report.scratchEacces += swept.scratchEacces
+    report.walkTruncated ||= swept.walkTruncated
   }
 
   // 2. Sweep stale unreferenced artifacts under <dataDir>/artifacts/.
@@ -384,7 +394,10 @@ function sweepArtifactsDir(
   let seen = 0
   for (const entry of entries) {
     seen += 1
-    if (seen > MAX_WALK_ENTRIES) break
+    if (seen > ORPHAN_SWEEP_WALK_MAX_ENTRIES) {
+      report.walkTruncated = true
+      break
+    }
     if (!isSafePathSegment(entry.name)) continue
     const full = join(artifactsRoot, entry.name)
     let info
@@ -459,6 +472,7 @@ function sweepArtifactsDir(
     report.symlinksSkipped += swept.symlinksSkipped
     report.skippedActiveRuns += swept.skippedActive
     report.scratchEacces += swept.scratchEacces
+    report.walkTruncated ||= swept.walkTruncated
   }
 }
 
@@ -570,7 +584,10 @@ function sweepAgentSessionsDir(
   let seen = 0
   for (const entry of entries) {
     seen += 1
-    if (seen > MAX_WALK_ENTRIES) break
+    if (seen > ORPHAN_SWEEP_WALK_MAX_ENTRIES) {
+      report.walkTruncated = true
+      break
+    }
     if (!isSafePathSegment(entry.name)) continue
     const full = join(sessionsRoot, entry.name)
     let info
@@ -601,6 +618,7 @@ function sweepAgentSessionsDir(
       report.symlinksSkipped += swept.symlinksSkipped
       report.skippedActiveRuns += swept.skippedActive
       report.scratchEacces += swept.scratchEacces
+      report.walkTruncated ||= swept.walkTruncated
       continue
     }
     if (!info.isFile()) continue

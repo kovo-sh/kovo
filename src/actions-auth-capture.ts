@@ -6,7 +6,15 @@
  */
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
-import { id, personaHandle, personaPrivilegeSchema, personaTenantRefSchema, scopedAssetOrigin, shortText } from './domain.ts'
+import {
+  httpHeaderNameSchema,
+  id,
+  personaHandle,
+  personaPrivilegeSchema,
+  personaTenantRefSchema,
+  scopedAssetOrigin,
+  shortText,
+} from './domain.ts'
 
 const MAX_STORAGE_STATE_JSON_CHARS = 2 * 1024 * 1024
 
@@ -38,10 +46,10 @@ const storageStatePayloadSchema = z.union([
   ),
 ])
 
-const observedHeadersSchema = z.record(
-  z.string().trim().regex(/^[A-Za-z0-9-]{1,64}$/),
-  z.string().max(8192),
-).optional()
+const observedHeadersSchema = z.record(httpHeaderNameSchema, z.string().max(8192)).optional()
+
+/** IdP origins the session hops through; persisted in the same request as the persona (no follow-up meta call). */
+const idpOriginsSchema = z.array(scopedAssetOrigin).max(64)
 
 export const createBrowserSessionPersonaSchema = z.object({
   requestId: id,
@@ -54,7 +62,9 @@ export const createBrowserSessionPersonaSchema = z.object({
   captureToken: captureTokenSchema.optional(),
   storageState: storageStatePayloadSchema.optional(),
   observedHeaders: observedHeadersSchema,
+  verifyOrigin: scopedAssetOrigin.optional(),
   verifyPath: optionalVerifyPath,
+  idpOrigins: idpOriginsSchema.optional(),
   refreshIntervalSec: z.number().int().min(15).max(3600).optional(),
   canaryMarkers: z.array(shortText).max(16).default([]),
 }).superRefine((data, ctx) => {
@@ -78,7 +88,11 @@ export const updateBrowserSessionPersonaSchema = z.object({
   captureToken: captureTokenSchema.optional(),
   storageState: storageStatePayloadSchema.optional(),
   observedHeaders: observedHeadersSchema,
+  /** `null` clears the stored verify origin; omitted keeps the captured/prior value. */
+  verifyOrigin: scopedAssetOrigin.nullable().optional(),
   verifyPath: optionalVerifyPath,
+  /** `null` (or `[]`) clears the stored IdP origins; omitted keeps the captured/prior value. */
+  idpOrigins: idpOriginsSchema.nullable().optional(),
   refreshIntervalSec: z.number().int().min(15).max(3600).optional(),
   canaryMarkers: z.array(shortText).max(16).optional(),
 })

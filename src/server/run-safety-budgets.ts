@@ -6,9 +6,9 @@
  * (`derived-custody.ts`, `verify-rpc.ts`, and callers) never drift onto hardcoded
  * micro-caps while still enforcing strict finite memory/CPU bounds.
  *
- * This module is the single home of every budget TABLE (defaults, hard ceilings, env keys, count caps). The resolver
- * logic lives in `src/server/core/budgets/run-safety-budgets-*.ts` and receives these tables through the frozen
- * `*_TABLES` bindings below, so the public exports (and every call site) are unchanged.
+ * This facade is the single import surface for every budget. Each `src/server/core/budgets/run-safety-budgets-*.ts`
+ * sub-module owns its tables (defaults, hard ceilings, env keys) together with the resolvers that read them and is
+ * re-exported here, so call sites import from one place and no resolver takes its tables as a parameter.
  */
 import { RunAsyncPollBudgetLedgerBase } from './core/budgets/run-safety-budgets-async-poll.ts'
 import type { AsyncPollBudgetLedgerOptions, AsyncPollLedgerTables } from './core/budgets/run-safety-budgets-async-poll.ts'
@@ -17,57 +17,17 @@ import {
   parseBoundedBudgetEnv,
   resolveBoundedBudgetCap,
 } from './core/budgets/run-safety-budgets-bounds.ts'
-import { resolveBranchEconomyBudgetsWith, resolveBranchMaxTurnsWith } from './core/budgets/run-safety-budgets-branch-economy.ts'
-import type { BranchEconomyBudgetInput, BranchEconomyBudgetTables } from './core/budgets/run-safety-budgets-branch-economy.ts'
 import { runBoundedParallel, runKeyedExclusive, settledValuesOrThrow } from './core/budgets/run-safety-budgets-parallel.ts'
-import { resolveAssignmentLeaseBudgetWith, resolveRunSafetyBudgetsWith } from './core/budgets/run-safety-budgets-run-scale.ts'
-import type {
-  AssignmentLeaseBudgetInput,
-  AssignmentLeaseKind,
-  ResolvedAssignmentLeaseBudget,
-  RunSafetyBudgetOptions,
-  RunSafetyBudgets,
-  RunScaleBudgetTables,
-} from './core/budgets/run-safety-budgets-run-scale.ts'
-import {
-  resolveDataAccessObligationScanBudgetsWith,
-  resolvePolicyModelScanBudgetWith,
-} from './core/budgets/run-safety-budgets-whitebox.ts'
-import type {
-  DataAccessObligationScanBudgets,
-  DataAccessObligationScanInput,
-  PolicyModelScanBudget,
-  PolicyModelScanInput,
-  WhiteBoxBudgetTables,
-} from './core/budgets/run-safety-budgets-whitebox.ts'
-import {
-  resolvePrepassRequestCeilingWith,
-  resolveRunWallClockBudgetWith,
-  resolveRunWorkerConcurrencyWith,
-  resolveSwarmTurnWindowWith,
-  resolveV9GlobalTurnBudgetWith,
-  withPrepassRequestCeilingWith,
-} from './core/budgets/run-safety-budgets-workload.ts'
-import type {
-  PrepassRequestCeilingInput,
-  PrepassRequestStopInput,
-  ResolvedPrepassRequestCeiling,
-  ResolvedRunWallClockBudget,
-  ResolvedRunWorkerConcurrency,
-  ResolvedSwarmTurnWindow,
-  ResolvedV9GlobalTurnBudget,
-  RunWallClockBudgetInput,
-  RunWorkerConcurrencyInput,
-  SwarmTurnWindowInput,
-  V9GlobalTurnBudgetInput,
-  WorkloadBudgetTables,
-} from './core/budgets/run-safety-budgets-workload.ts'
+import { RUN_SAFETY_BUDGET_DEFAULTS, RUN_SAFETY_BUDGET_HARD_CEILINGS } from './core/budgets/run-safety-budgets-run-scale.ts'
 
 export { DEFAULT_MAX_TUNNEL_LIFETIME_MS, parseBoundedBudgetEnv, resolveBoundedBudgetCap }
 export { runBoundedParallel, runKeyedExclusive, settledValuesOrThrow }
 export type { AsyncPollBudgetLedgerOptions, AsyncPollBudgetUsage } from './core/budgets/run-safety-budgets-async-poll.ts'
-export type { BranchEconomyBudgetInput } from './core/budgets/run-safety-budgets-branch-economy.ts'
 export type { BoundedSettled } from './core/budgets/run-safety-budgets-parallel.ts'
+export {
+  RUN_SAFETY_BUDGET_DEFAULTS, RUN_SAFETY_BUDGET_ENV_KEYS, RUN_SAFETY_BUDGET_HARD_CEILINGS, resolveAssignmentLeaseBudget,
+  resolveRunSafetyBudgets,
+} from './core/budgets/run-safety-budgets-run-scale.ts'
 export type {
   AssignmentLeaseKind,
   ResolvedAssignmentLeaseBudget,
@@ -75,13 +35,25 @@ export type {
   RunSafetyBudgetOverrides,
   RunSafetyBudgets,
 } from './core/budgets/run-safety-budgets-run-scale.ts'
+export {
+  DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS, DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS, DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS,
+  POLICY_MODEL_SCAN_DEFAULTS, POLICY_MODEL_SCAN_ENV_KEYS, POLICY_MODEL_SCAN_HARD_CEILINGS,
+  resolveDataAccessObligationScanBudgets, resolvePolicyModelScanBudget,
+} from './core/budgets/run-safety-budgets-whitebox.ts'
 export type {
   DataAccessObligationScanBudgets,
   PolicyModelScanBudget,
   PolicyModelScanOverrides,
 } from './core/budgets/run-safety-budgets-whitebox.ts'
+export {
+  PREPASS_REQUEST_SHARE_DEFAULTS,
+  RUN_WALL_CLOCK_BUDGET_DEFAULTS, RUN_WALL_CLOCK_BUDGET_ENV_KEYS, RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS,
+  RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_ENV_KEYS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
+  V9_GLOBAL_TURN_BUDGET_DEFAULTS, V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS,
+  resolvePrepassRequestCeiling, resolveRunWallClockBudget, resolveRunWorkerConcurrency, resolveSwarmTurnWindow,
+  resolveV9GlobalTurnBudget,
+} from './core/budgets/run-safety-budgets-workload.ts'
 export type {
-  PrepassRequestStopInput,
   ResolvedPrepassRequestCeiling,
   ResolvedRunWallClockBudget,
   ResolvedRunWorkerConcurrency,
@@ -91,91 +63,6 @@ export type {
   RunWallClockBudgetSource,
   RunWorkerConcurrencySource,
 } from './core/budgets/run-safety-budgets-workload.ts'
-
-export const RUN_SAFETY_BUDGET_DEFAULTS = {
-  maxCompositeVerifiesPerRun: 1_024,
-  maxSealsPerRun: 4_096,
-  maxSealsPerEndpoint: 256,
-  maxVaultEntries: 4_096,
-  maxSealAttempts: 8_192,
-  /** R4-H-19: per-run active redaction registry capacity (lifecycle-aware; scales with run workload). */
-  maxRedactedSecretsPerRun: 5_000,
-  /** R4-H-11 (WS-10): per-origin quarantine thresholds replacing the global 240-row hair-trigger. */
-  originQuarantineMin52xCount: 3,
-  originQuarantineMin401Count: 3,
-  originQuarantineMinDistinctPaths: 2,
-  originQuarantineWindowMs: 300_000,
-  /** R4-H-15 (WS-11): per-call host `search_repo` wall-clock deadline, byte and file-count budgets (host-resolved). */
-  searchRepoDeadlineMs: 2_500,
-  searchRepoMaxBytes: 8 * 1024 * 1024,
-  searchRepoMaxFiles: 4_000,
-  /** R4-H-20 (WS-14): OOB callback retention & ingest quotas. */
-  oobMaxCallbacksPerToken: 64,
-  oobMaxCallbacksPerRun: 2_048,
-  oobMaxProtectedCallbacks: 1_024,
-  oobMaxCallbacksPerIpWindow: 120,
-  /** R3-07: Centralized assignment claim lease & orphan-reaper budgets. */
-  assignmentLeaseMs: 10 * 60_000,
-  investigationLeaseMs: 30 * 60_000,
-  patchRetestLeaseMs: 15 * 60_000,
-  assignmentReaperGraceMs: 5_000,
-  /** R3-17: Bounded publicness replay request budgets (strictly read-only GET/HEAD; respects prod_readonly). */
-  maxPublicnessReplaysPerRun: 64,
-  maxPublicnessReplaysPerRoute: 2,
-} as const
-
-/** Hard finite OOM ceilings that neither run-scaling nor env/caller overrides may exceed. */
-export const RUN_SAFETY_BUDGET_HARD_CEILINGS = {
-  maxCompositeVerifiesPerRun: 10_000,
-  maxSealsPerRun: 16_384,
-  maxSealsPerEndpoint: 4_096,
-  maxVaultEntries: 10_000,
-  maxSealAttempts: 100_000,
-  maxRedactedSecretsPerRun: 50_000,
-  originQuarantineMin52xCount: 32,
-  originQuarantineMin401Count: 32,
-  originQuarantineMinDistinctPaths: 16,
-  originQuarantineWindowMs: 3_600_000,
-  searchRepoDeadlineMs: 15_000,
-  searchRepoMaxBytes: 32 * 1024 * 1024,
-  searchRepoMaxFiles: 16_000,
-  oobMaxCallbacksPerToken: 512,
-  oobMaxCallbacksPerRun: 16_384,
-  oobMaxProtectedCallbacks: 8_192,
-  oobMaxCallbacksPerIpWindow: 2_048,
-  assignmentLeaseMs: 60 * 60_000,
-  investigationLeaseMs: 120 * 60_000,
-  patchRetestLeaseMs: 60 * 60_000,
-  assignmentReaperGraceMs: 5 * 60_000,
-  maxPublicnessReplaysPerRun: 512,
-  maxPublicnessReplaysPerRoute: 8,
-} as const
-
-export const RUN_SAFETY_BUDGET_ENV_KEYS = {
-  maxCompositeVerifiesPerRun: 'KOVO_MAX_COMPOSITE_VERIFIES_PER_RUN',
-  maxSealsPerRun: 'KOVO_MAX_SEALS_PER_RUN',
-  maxSealsPerEndpoint: 'KOVO_MAX_SEALS_PER_ENDPOINT',
-  maxVaultEntries: 'KOVO_MAX_VAULT_ENTRIES',
-  maxSealAttempts: 'KOVO_MAX_SEAL_ATTEMPTS',
-  maxRedactedSecretsPerRun: 'KOVO_MAX_REDACTED_SECRETS_PER_RUN',
-  originQuarantineMin52xCount: 'KOVO_ORIGIN_QUARANTINE_MIN_52X_COUNT',
-  originQuarantineMin401Count: 'KOVO_ORIGIN_QUARANTINE_MIN_401_COUNT',
-  originQuarantineMinDistinctPaths: 'KOVO_ORIGIN_QUARANTINE_MIN_DISTINCT_PATHS',
-  originQuarantineWindowMs: 'KOVO_ORIGIN_QUARANTINE_WINDOW_MS',
-  searchRepoDeadlineMs: 'KOVO_SEARCH_REPO_DEADLINE_MS',
-  searchRepoMaxBytes: 'KOVO_SEARCH_REPO_MAX_BYTES',
-  searchRepoMaxFiles: 'KOVO_SEARCH_REPO_MAX_FILES',
-  oobMaxCallbacksPerToken: 'KOVO_OOB_MAX_CALLBACKS_PER_TOKEN',
-  oobMaxCallbacksPerRun: 'KOVO_OOB_MAX_CALLBACKS_PER_RUN',
-  oobMaxProtectedCallbacks: 'KOVO_OOB_MAX_PROTECTED_CALLBACKS',
-  oobMaxCallbacksPerIpWindow: 'KOVO_OOB_MAX_CALLBACKS_PER_IP_WINDOW',
-  assignmentLeaseMs: 'KOVO_ASSIGNMENT_LEASE_MS',
-  investigationLeaseMs: 'KOVO_INVESTIGATION_LEASE_MS',
-  patchRetestLeaseMs: 'KOVO_PATCH_RETEST_LEASE_MS',
-  assignmentReaperGraceMs: 'KOVO_ASSIGNMENT_REAPER_GRACE_MS',
-  maxPublicnessReplaysPerRun: 'KOVO_MAX_PUBLICNESS_REPLAYS_PER_RUN',
-  maxPublicnessReplaysPerRoute: 'KOVO_MAX_PUBLICNESS_REPLAYS_PER_ROUTE',
-} as const
 
 export const DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN = RUN_SAFETY_BUDGET_DEFAULTS.maxCompositeVerifiesPerRun
 export const DEFAULT_MAX_SEALS_PER_RUN = RUN_SAFETY_BUDGET_DEFAULTS.maxSealsPerRun
@@ -188,73 +75,6 @@ export const HARD_MAX_SEALS_PER_RUN = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealsPe
 export const HARD_MAX_SEALS_PER_ENDPOINT = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealsPerEndpoint
 export const HARD_MAX_VAULT_ENTRIES = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxVaultEntries
 export const HARD_MAX_SEAL_ATTEMPTS = RUN_SAFETY_BUDGET_HARD_CEILINGS.maxSealAttempts
-
-// ---- C2-B: Workload-scaled run wall-clock budget (replaces the unscaled 600s fallback) ----
-
-/**
- * Scaling coefficients for the run wall-clock budget. A 1-host / 0-repo / `$1` scan keeps the
- * historical 10-minute window; each extra approved host, mounted repo, and USD of run budget
- * adds bounded time so a 21-host / 15-repo / `$25` autonomous scan gets ~36 minutes instead of
- * being aborted at 10 minutes with most of its budget unspent.
- */
-export const RUN_WALL_CLOCK_BUDGET_DEFAULTS = {
-  baseMs: 600_000,
-  perExtraHostMs: 45_000,
-  perRepoMs: 30_000,
-  perUsdAboveOneMs: 10_000,
-} as const
-
-/** Hard finite ceiling that neither scaling nor env/caller overrides may exceed (4h). */
-export const RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS = {
-  maxDurationMs: 4 * 3_600_000,
-  /** Finite ceiling for an operator-requested duration floor (`requestedMaxDurationMs`, e.g. CLI `--timeout-sec`): 3h. */
-  requestedMaxDurationMs: 180 * 60_000,
-} as const
-
-export const RUN_WALL_CLOCK_BUDGET_ENV_KEYS = {
-  maxDurationMs: 'KOVO_MAX_DURATION_MS',
-} as const
-
-// ---- v10: Polyglot data-access obligation scan ceilings (repo-root walk; OOM / wall-clock bounded) ----
-
-/**
- * Default `maxFiles` is 20k: the Phase 1 KVM run showed 4k truncating large monorepos (e.g. `twenty`) before the
- * `packages/*server*` tree was reached (0 obligations at 4k vs 81 at 20k). `maxTotalBytes` scales with it (64 MiB)
- * so the byte ceiling does not become the new silent truncation point; the hard ceilings keep operator headroom
- * above the default (`KOVO_DAO_MAX_FILES` up to 50k) while staying OOM-bounded by `maxTotalBytes` <= 128 MiB.
- */
-export const DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS = {
-  maxFiles: 20_000, maxFileBytes: 256 * 1024, maxTotalBytes: 64 * 1024 * 1024, maxDepth: 14, maxObligations: 600, maxSitesPerFile: 200,
-} as const
-export const DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS = {
-  maxFiles: 50_000, maxFileBytes: 1024 * 1024, maxTotalBytes: 128 * 1024 * 1024, maxDepth: 24, maxObligations: 4_000, maxSitesPerFile: 1_000,
-} as const
-export const DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS = {
-  maxFiles: 'KOVO_DAO_MAX_FILES', maxTotalBytes: 'KOVO_DAO_MAX_TOTAL_BYTES', maxObligations: 'KOVO_DAO_MAX_OBLIGATIONS',
-} as const
-
-// ---- v10 P3: Polyglot policy-model extractor ceilings (repo-root walk + rule / lead / premise / resource caps) ----
-
-/**
- * The policy extractor reuses the bounded, secret-free repo source walk (`buildRepoSourceIndex`), so its walk ceilings
- * (`maxFiles`, `maxTotalBytes`) fall back to the resolved `KOVO_DAO_*` obligation-scan caps when no `KOVO_POLICY_*`
- * override is set (one operator knob widens both passes on large monorepos). The model caps bound the in-memory
- * policy model; hitting any of them sets `PolicyModel.truncated` (never silent). `maxGuardLevelLeads` bounds the
- * in-memory weak-guard tier leads separately from the LLM-facing `maxLeads` (`missingGuardLeads` -> `policyLeads`).
- */
-export const POLICY_MODEL_SCAN_DEFAULTS = {
-  maxFiles: DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS.maxFiles, maxTotalBytes: DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS.maxTotalBytes,
-  maxRules: 5_000, maxLeads: 200, maxPremises: 1_000, maxResources: 1_000, maxGuardLevelLeads: 2_000,
-} as const
-export const POLICY_MODEL_SCAN_HARD_CEILINGS = {
-  maxFiles: DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS.maxFiles, maxTotalBytes: DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS.maxTotalBytes,
-  maxRules: 50_000, maxLeads: 2_000, maxPremises: 10_000, maxResources: 10_000, maxGuardLevelLeads: 20_000,
-} as const
-export const POLICY_MODEL_SCAN_ENV_KEYS = {
-  maxFiles: 'KOVO_POLICY_MAX_FILES', maxTotalBytes: 'KOVO_POLICY_MAX_TOTAL_BYTES', maxRules: 'KOVO_POLICY_MAX_RULES',
-  maxLeads: 'KOVO_POLICY_MAX_LEADS', maxPremises: 'KOVO_POLICY_MAX_PREMISES', maxResources: 'KOVO_POLICY_MAX_RESOURCES',
-  maxGuardLevelLeads: 'KOVO_POLICY_MAX_GUARD_LEVEL_LEADS',
-} as const
 
 // C19 W0: post-settlement review-lead escrow. `maxLeads = explicit > env > max(floor, workload * perWorkload)` clamped
 // to the hard ceiling; `maxObserved` bounds the rejected candidates held in memory before `flush`.
@@ -357,53 +177,6 @@ export function resolveStartupConcurrency(
   )
 }
 
-/**
- * Worker-concurrency scaling. Small 1–3 host / <6 repo runs keep the historical 6 slots as the CEILING; every 3
- * extra approved hosts and every 6 mounted repos add one slot, bounded by the run's USD budget
- * (one slot per `usdPerSlot`, never below `base`) and clamped to `[base, maxScaled]`. The Root Agent's scaled
- * sub-worker count is `min(maxScaled, budget / usdPerInitialLane, window / secPerInitialLane)` (`resolveMaxSubWorkers`).
- */
-export const RUN_WORKER_CONCURRENCY_DEFAULTS = {
-  base: 6,
-  freeHosts: 3,
-  hostsPerSlot: 3,
-  reposPerSlot: 6,
-  usdPerSlot: 1,
-  maxScaled: 28,
-  usdPerInitialLane: 0.15,
-  secPerInitialLane: 80,
-} as const
-
-/** Hard ceiling shared with `maxWorkerConcurrency` in `src/domain.ts`. */
-export const RUN_WORKER_CONCURRENCY_HARD_CEILINGS = {
-  maxWorkerConcurrency: 32,
-} as const
-
-export const RUN_WORKER_CONCURRENCY_ENV_KEYS = {
-  workerConcurrency: 'KOVO_WORKER_CONCURRENCY',
-} as const
-
-/**
- * v9 Option 7 global LLM turn safety ceiling (Wave-2 KVM forensics: a flat 1200-turn clamp paused $8.00 / 30m
- * DeepSeek Flash scans at ~$0.60 with >91% of the USD budget and >18m of wall clock unspent). The logical turn
- * count is only a finite runaway / OOM backstop — the USD budget and the wall-clock deadline govern termination.
- *   - Duration-scaled base (unbudgeted / legacy): `turnsPerSecond` per second of run window in `[minTurns, baseMaxTurns]`.
- *   - Budgeted runs: up to `turnsPerUsd` turns per USD, bounded by `budgetedTurnsPerSecond` of run window (parallel
- *     lead branches run concurrently) and the `maxTurns` hard ceiling, never below the duration-scaled base.
- */
-export const V9_GLOBAL_TURN_BUDGET_DEFAULTS = {
-  minTurns: 480,
-  baseMaxTurns: 1_200,
-  turnsPerSecond: 1.2,
-  budgetedTurnsPerSecond: 4,
-  turnsPerUsd: 1_000,
-  defaultDurationMs: 30 * 60_000,
-} as const
-
-export const V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS = {
-  maxTurns: 6_000,
-} as const
-
 export { WITNESS_CAPTURED_READBACK_MAX_CANDIDATES } from './core/budgets/run-safety-budgets-swarm.ts'
 
 // ---- C17: Option 7 investigator turn-output & dossier render ceilings (UTF-16 chars) ----
@@ -462,16 +235,8 @@ export type { LlmTurnTimeoutBudgets } from './core/budgets/run-safety-budgets-ll
 
 // ---- Council 12 Wave 1A: finite branch turns & proof-compiler ceilings ----
 
-/** Identical verify rejects per branch ceiling. */
-export const MAX_IDENTICAL_REJECTS_PER_BRANCH = 2
-/** Total verify rejects per branch ceiling. */
-export const MAX_TOTAL_REJECTS_PER_BRANCH = 6
-/** C11 Proof Compiler: request/response exchanges one compiled proof plan may carry. */
+/** C11 Proof Compiler: request/response exchanges one compiled proof plan (and one receipt) may carry. */
 export const MAX_PLAN_EXCHANGES = 64
-/** C11 Proof Compiler: echo/readback leaves one compiled plan may assert. */
-export const MAX_ECHO_LEAVES = 32
-/** C11 EntityFactory: foreign-key hops followed when minting a dependent entity chain. */
-export const MAX_FK_DEPTH = 4
 /**
  * C20 non-AuthZ verify: JSON nesting depth walked when projecting request/readback scalar leaves into kernel custody.
  * A body nested deeper fails closed (`payload_leaf_depth_exceeded`) instead of silently dropping the deeper fields.
@@ -500,10 +265,7 @@ export const PATCH_RETEST_SLOT_WALK_BUDGETS = {
 export { RSC_FLIGHT_PROJECTION_BUDGETS, WITNESS_REPLAY_RECOVERY_BUDGETS } from './core/budgets/run-safety-budgets-witness.ts'
 export { OOB_PERSONA_HINT_BUDGETS, RESPONSE_DIFF_MAX_TOKENS } from './core/budgets/run-safety-budgets-nonauthz.ts'
 export { PHASE0_ROOT_PROBE_BUDGETS } from './core/budgets/run-safety-budgets-transport.ts'
-export { FIELD_AUTHORITY_SCAN_BUDGETS, POLICY_ROLE_KEY_SCAN_BUDGETS } from './core/budgets/run-safety-budgets-policy-grammar.ts'
-/** C11 EntityFactory: proof-entity mints per run at the minimum run workload (scales with run workload, see below). */
-export const MAX_PROOF_MINTS_PER_RUN = 256
-
+export { POLICY_ROLE_KEY_SCAN_BUDGETS } from './core/budgets/run-safety-budgets-policy-grammar.ts'
 /**
  * C20 Phase-0 discovery parse ceilings: physical OOM/CPU bounds on one fetched body. A clipped harvest is reported
  * through Phase-0 `noteTruncation` or the static parser's structured warning / `truncated` flag, never silently dropped.
@@ -516,71 +278,6 @@ export const DISCOVERY_PARSE_CEILINGS = {
   /** Lines of one `const <builder> = <base>.use(...)` tRPC / safe-action builder definition (`policy_builder_definition`). */
   policyBuilderDefinitionLines: 64,
 } as const
-// C21 physical OOM ceilings: entrypoint->sink call levels (entry + 2 hops), reached functions per entrypoint (bounds
-// the per-entry AST walk), declared OpenAPI operations.
-export const MAX_SINK_CALL_DEPTH = 5
-export const SINK_REACH_FANOUT_MAX = 128
-export const BRANCH_ECONOMY_DEFAULTS = {
-  /** Finite branch turn curve: `baseTurns + turnsPerWorkloadUnit * workload`, clamped to the hard ceiling. */
-  baseTurns: 24,
-  turnsPerWorkloadUnit: 2,
-  /** Proof mints per unit of run workload (in-scope operations) above the {@link MAX_PROOF_MINTS_PER_RUN} floor. */
-  proofMintsPerRunWorkloadUnit: 4,
-} as const
-
-/**
- * Hard finite ceilings neither workload scaling nor env/caller overrides may exceed. The branch turn ceiling matches the
- * live driver's global `minTurns` runaway floor ({@link V9_GLOBAL_TURN_BUDGET_DEFAULTS}); it replaced the former
- * unbudgeted-only branch backstop, so every Option 7 branch (budgeted or not) is finite.
- */
-export const BRANCH_ECONOMY_HARD_CEILINGS = {
-  maxTurns: V9_GLOBAL_TURN_BUDGET_DEFAULTS.minTurns,
-  maxIdenticalRejects: 8,
-  maxTotalRejects: 64,
-  maxPlanExchanges: 512,
-  maxEchoLeaves: 256,
-  maxFkDepth: 16,
-  maxProofMints: 4_096,
-} as const
-
-export const BRANCH_ECONOMY_ENV_KEYS = {
-  maxTurns: 'KOVO_BRANCH_MAX_TURNS',
-  maxIdenticalRejects: 'KOVO_MAX_IDENTICAL_REJECTS_PER_BRANCH',
-  maxTotalRejects: 'KOVO_MAX_TOTAL_REJECTS_PER_BRANCH',
-  maxPlanExchanges: 'KOVO_MAX_PLAN_EXCHANGES',
-  maxEchoLeaves: 'KOVO_MAX_ECHO_LEAVES',
-  maxFkDepth: 'KOVO_MAX_FK_DEPTH',
-  maxProofMints: 'KOVO_MAX_PROOF_MINTS_PER_RUN',
-} as const
-
-export type BranchEconomyBudgetKey = keyof typeof BRANCH_ECONOMY_HARD_CEILINGS
-export type BranchEconomyBudgets = { readonly [K in BranchEconomyBudgetKey]: number }
-
-// ---- Pre-investigator request share (Phase-0 live recon + the $0-LLM matrix sweep / baseline seeder) ----
-
-/**
- * Deterministic pre-investigator stages (Phase-0 live recon, then the agentic run's $0-LLM matrix sweep + baseline
- * seeder) may together spend at most `share` of the run's `budgetRequests`, measured on the run-total request
- * counter. The remainder is reserved for agentic investigation and kernel verification, so a large static surface can
- * never exhaust the run before the investigator takes a turn. `budgetRequests <= 0` (unlimited) => no ceiling.
- */
-export const PREPASS_REQUEST_SHARE_DEFAULTS = { share: 0.5 } as const
-
-/** Stop reason a pre-investigator stage records when the run-share ceiling halts it. */
-export const PREPASS_REQUEST_CEILING_STOP_REASON = 'prepass_request_ceiling'
-
-/**
- * Matrix-sweep confirmation grace: sweep slots stop `reserve` ms BEFORE the run deadline so kernel confirmation of the
- * anomalies they already found starts on a live run (the run transport refuses sends past the deadline). The reserve is
- * `min(graceMs, share * lane window)`, so short runs keep most of their window for the sweep; no deadline => no reserve.
- */
-export const MATRIX_SWEEP_CONFIRM_GRACE_DEFAULTS = { graceMs: 45_000, share: 0.25 } as const
-/** Stop reason the sweep slots record when they yield the reserved confirmation window. */
-export const MATRIX_SWEEP_CONFIRM_RESERVE_STOP_REASON = 'confirm_grace_reserved'
-export function resolveMatrixSweepConfirmReserveMs(laneWindowMs: number): number {
-  const d = MATRIX_SWEEP_CONFIRM_GRACE_DEFAULTS
-  return Number.isFinite(laneWindowMs) && laneWindowMs > 0 ? Math.min(d.graceMs, Math.floor(laneWindowMs * d.share)) : 0
-}
 
 // ---- C24 Autorize: Plane-1 CapturedWireVault, browser harvest navigation & tenant-header swap ceilings ----
 
@@ -596,7 +293,7 @@ export const CAPTURED_WIRE_VAULT_MAX_BYTES = 16 * 1024 * 1024
  */
 export const PROBE_COVERAGE_PLANE_MAX_BYTES = 4 * 1024 * 1024
 
-// ---- Table bindings for the resolver sub-modules (`src/server/core/budgets/run-safety-budgets-*.ts`) ----
+// ---- Async-poll ledger table binding (`src/server/core/budgets/run-safety-budgets-async-poll.ts`) ----
 
 const ASYNC_POLL_LEDGER_TABLES: AsyncPollLedgerTables = Object.freeze({
   DEFAULT_MAX_ASYNC_POLL_CALLS_PER_RUN, HARD_MAX_ASYNC_POLL_CALLS_PER_RUN,
@@ -604,111 +301,6 @@ const ASYNC_POLL_LEDGER_TABLES: AsyncPollLedgerTables = Object.freeze({
   DEFAULT_MAX_TRACKED_ASYNC_POLL_RUNS, HARD_MAX_TRACKED_ASYNC_POLL_RUNS,
   ASYNC_POLL_CALLS_ENV_KEY, ASYNC_POLL_ATTEMPTS_ENV_KEY, ASYNC_POLL_TRACKED_RUNS_ENV_KEY,
 })
-
-const RUN_SCALE_TABLES: RunScaleBudgetTables = Object.freeze({
-  RUN_SAFETY_BUDGET_DEFAULTS, RUN_SAFETY_BUDGET_HARD_CEILINGS, RUN_SAFETY_BUDGET_ENV_KEYS,
-  DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN, DEFAULT_MAX_SEALS_PER_RUN, DEFAULT_MAX_SEALS_PER_ENDPOINT,
-  DEFAULT_MAX_VAULT_ENTRIES, DEFAULT_MAX_SEAL_ATTEMPTS,
-  HARD_MAX_COMPOSITE_VERIFIES_PER_RUN, HARD_MAX_SEALS_PER_RUN, HARD_MAX_SEALS_PER_ENDPOINT,
-  HARD_MAX_VAULT_ENTRIES, HARD_MAX_SEAL_ATTEMPTS,
-})
-
-const WHITEBOX_TABLES: WhiteBoxBudgetTables = Object.freeze({
-  DATA_ACCESS_OBLIGATION_SCAN_DEFAULTS, DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS, DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS,
-  POLICY_MODEL_SCAN_DEFAULTS, POLICY_MODEL_SCAN_HARD_CEILINGS, POLICY_MODEL_SCAN_ENV_KEYS,
-})
-
-const WORKLOAD_TABLES: WorkloadBudgetTables = Object.freeze({
-  RUN_WALL_CLOCK_BUDGET_DEFAULTS, RUN_WALL_CLOCK_BUDGET_HARD_CEILINGS, RUN_WALL_CLOCK_BUDGET_ENV_KEYS,
-  RUN_WORKER_CONCURRENCY_DEFAULTS, RUN_WORKER_CONCURRENCY_HARD_CEILINGS, RUN_WORKER_CONCURRENCY_ENV_KEYS,
-  V9_GLOBAL_TURN_BUDGET_DEFAULTS, V9_GLOBAL_TURN_BUDGET_HARD_CEILINGS,
-  PREPASS_REQUEST_SHARE_DEFAULTS, PREPASS_REQUEST_CEILING_STOP_REASON,
-})
-
-const BRANCH_ECONOMY_TABLES: BranchEconomyBudgetTables = Object.freeze({
-  BRANCH_ECONOMY_DEFAULTS, BRANCH_ECONOMY_HARD_CEILINGS, BRANCH_ECONOMY_ENV_KEYS,
-  MAX_IDENTICAL_REJECTS_PER_BRANCH, MAX_TOTAL_REJECTS_PER_BRANCH, MAX_PLAN_EXCHANGES, MAX_ECHO_LEAVES,
-  MAX_FK_DEPTH, MAX_PROOF_MINTS_PER_RUN,
-})
-
-// ---- Public resolvers (same signatures as before the split; docs live on each `*With` implementation) ----
-
-/** Unified run-scaled DoS safety budgets bounded by strict finite OOM ceilings (`resolveRunSafetyBudgetsWith`). */
-export function resolveRunSafetyBudgets(options: RunSafetyBudgetOptions = {}): RunSafetyBudgets {
-  return resolveRunSafetyBudgetsWith(RUN_SCALE_TABLES, options)
-}
-
-/** Bounded assignment claim lease duration with clamping telemetry (`R3-07`, `resolveAssignmentLeaseBudgetWith`). */
-export function resolveAssignmentLeaseBudget(
-  kind: AssignmentLeaseKind = 'default',
-  options: AssignmentLeaseBudgetInput = {},
-): ResolvedAssignmentLeaseBudget {
-  return resolveAssignmentLeaseBudgetWith(RUN_SCALE_TABLES, kind, options)
-}
-
-/** Workload-scaled run wall-clock budget (`resolveRunWallClockBudgetWith`). */
-export function resolveRunWallClockBudget(input: RunWallClockBudgetInput = {}): ResolvedRunWallClockBudget {
-  return resolveRunWallClockBudgetWith(WORKLOAD_TABLES, input)
-}
-
-/** Data-access obligation scan ceilings (`resolveDataAccessObligationScanBudgetsWith`). */
-export function resolveDataAccessObligationScanBudgets(input: DataAccessObligationScanInput = {}): DataAccessObligationScanBudgets {
-  return resolveDataAccessObligationScanBudgetsWith(WHITEBOX_TABLES, input)
-}
-
-/**
- * Code Auditor `$0` sink-index walk: the DAO walk whose `maxFiles` FALLBACK is the hard ceiling (Twenty's ~23k source
- * files hit the 20k default). Precedence is the shared one: explicit > `KOVO_DAO_MAX_FILES` > fallback, clamped to the
- * hard ceiling. `maxTotalBytes` stays the OOM bound; the index reports which ceiling truncated it.
- */
-export function resolveCodeAuditorSinkScanBudgets(input: DataAccessObligationScanInput = {}): DataAccessObligationScanBudgets {
-  const hard = DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS.maxFiles
-  const envKey = DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS.maxFiles
-  const maxFiles = resolveBoundedBudgetCap(input.overrides?.maxFiles, envKey, hard, hard, input.env)
-  return { ...resolveDataAccessObligationScanBudgets(input), maxFiles }
-}
-
-/** Policy-model extractor ceilings (`resolvePolicyModelScanBudgetWith`). */
-export function resolvePolicyModelScanBudget(input: PolicyModelScanInput = {}): PolicyModelScanBudget {
-  return resolvePolicyModelScanBudgetWith(WHITEBOX_TABLES, input)
-}
-
-/** Workload-scaled run worker concurrency (`resolveRunWorkerConcurrencyWith`). */
-export function resolveRunWorkerConcurrency(input: RunWorkerConcurrencyInput = {}): ResolvedRunWorkerConcurrency {
-  return resolveRunWorkerConcurrencyWith(WORKLOAD_TABLES, input)
-}
-
-/** v9 global turn ceiling from the run window and optional USD budget (`resolveV9GlobalTurnBudgetWith`). */
-export function resolveV9GlobalTurnBudget(input: V9GlobalTurnBudgetInput = {}): ResolvedV9GlobalTurnBudget {
-  return resolveV9GlobalTurnBudgetWith(WORKLOAD_TABLES, input)
-}
-
-/** Swarm-start turn window: pre-swarm wall clock never crushes the global turn ceiling (`resolveSwarmTurnWindowWith`). */
-export function resolveSwarmTurnWindow(input: SwarmTurnWindowInput): ResolvedSwarmTurnWindow {
-  return resolveSwarmTurnWindowWith(WORKLOAD_TABLES, input)
-}
-
-/** Finite, workload-scaled per-branch turn ceiling (`resolveBranchMaxTurnsWith`). */
-export function resolveBranchMaxTurns(workload: number | Omit<BranchEconomyBudgetInput, 'runWorkload'> = 1): number {
-  return resolveBranchMaxTurnsWith(BRANCH_ECONOMY_TABLES, workload)
-}
-
-/** Every branch-economy ceiling (`resolveBranchEconomyBudgetsWith`). */
-export function resolveBranchEconomyBudgets(input: BranchEconomyBudgetInput = {}): BranchEconomyBudgets {
-  return resolveBranchEconomyBudgetsWith(BRANCH_ECONOMY_TABLES, input)
-}
-
-/** Pre-investigator request ceiling; `null` for unlimited / unknown budgets (`resolvePrepassRequestCeilingWith`). */
-export function resolvePrepassRequestCeiling(input: PrepassRequestCeilingInput): ResolvedPrepassRequestCeiling | null {
-  return resolvePrepassRequestCeilingWith(WORKLOAD_TABLES, input)
-}
-
-/** Compose a stage's `shouldStop` with the pre-investigator run-share ceiling (`withPrepassRequestCeilingWith`). */
-export function withPrepassRequestCeiling<R extends string>(
-  input: PrepassRequestStopInput<R>,
-): { readonly shouldStop?: () => R | typeof PREPASS_REQUEST_CEILING_STOP_REASON | null } {
-  return withPrepassRequestCeilingWith(WORKLOAD_TABLES, input)
-}
 
 // ---- C47-MWPI W0-S1: multi-worker origin isolation physical ceilings (`boundary/transport/origin-quiesce-barrier.ts`) ----
 /** Physical deadlock guard: the longest one hop may wait at the origin quiesce barrier before failing closed. */

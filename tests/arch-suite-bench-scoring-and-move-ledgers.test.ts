@@ -1369,7 +1369,7 @@ describe('W0-A ratchet move ledger and path aliases', () => {
       const ticketed = runFunctionGrowthCheck({
         rootDir: root,
         ...LIMITS,
-        commitMessages: ['refactor: urgent fix\n\nSplit-ticket: W0-A-123'],
+        commitMessages: ['refactor: urgent fix\n\nSplit-ticket: W0-A-123 src/server/moved.ts'],
         writeBaseline: true,
       })
       assert.equal(ticketed.ok, true, ticketed.error ?? '')

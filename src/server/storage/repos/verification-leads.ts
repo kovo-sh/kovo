@@ -10,9 +10,11 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { OPERATOR_NOTE_MAX_CHARS } from '../../core/budgets/run-safety-budgets-storage.ts'
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { canonicalizeLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import { redact } from '../../redact.ts'
 import { verificationLeads } from '../schema.ts'
 import { InvariantError } from '../store-session.ts'
 import type { StoreDb } from '../store-session-types.ts'
@@ -79,6 +81,18 @@ function assertDisposition(value: string, leadId: string): VerificationLeadDispo
     'invariant.verification_lead_disposition',
     `Lead ${leadId} has unknown operator disposition "${value}".`,
   )
+}
+
+/** Operator free text is redacted before it is stored; an over-ceiling note fails closed (never truncated). */
+function storedOperatorNote(note: string | null | undefined, leadId: string): string | null {
+  const cleaned = redact(note ?? '').trim()
+  if (cleaned.length > OPERATOR_NOTE_MAX_CHARS) {
+    throw new InvariantError(
+      'invariant.verification_lead_note_too_long',
+      `Lead ${leadId} operator note is ${cleaned.length} chars; the ceiling is ${OPERATOR_NOTE_MAX_CHARS}.`,
+    )
+  }
+  return cleaned || null
 }
 
 const parseJson = <T>(text: string, column: string, id: string): T => {
@@ -262,7 +276,7 @@ export class VerificationLeadsRepository {
       .update(t)
       .set({
         operatorDisposition: assertDisposition(disposition, leadId),
-        operatorNote: note ?? null,
+        operatorNote: storedOperatorNote(note, leadId),
         updatedAt: Date.now(),
       })
       .where(and(eq(t.runId, runId), eq(t.id, leadId)))

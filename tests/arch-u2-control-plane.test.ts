@@ -36,6 +36,7 @@ import {
 import { Store } from '../src/server/store.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { readPersonaFormModalSource } from './helpers/persona-form-modal-source.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const localRequire = createRequire(import.meta.url)
@@ -423,7 +424,7 @@ test('actions-auth-capture.ts has zero top-level ./server/* imports and PersonaF
     'auth-capture RPC delegates to the boundary/auth browser-session module',
   )
 
-  const modalSrc = readFileSync(join(REPO_ROOT, 'src/components/project/PersonaFormModal.tsx'), 'utf8')
+  const modalSrc = readPersonaFormModalSource()
   assert.match(modalSrc, /captureToken/)
   assert.doesNotMatch(modalSrc, /payload\.bundle/, 'PersonaFormModal must not expect raw payload.bundle from /complete')
   assert.match(modalSrc, /\/_kovo\/auth\/status/, 'PersonaFormModal must check /_kovo/auth/status on capture stream errors')
@@ -691,16 +692,28 @@ function loadPanelErrorBoundary() {
       jsx: ts.JsxEmit.ReactJSX,
     },
   }).outputText
-  const MockIcon = ({ name }: { name: string }) => React.createElement('svg', { 'data-icon': name })
-  const mockRunBtn = () => 'btn'
+  const MockButton = (props: Record<string, unknown>) => React.createElement('button', props)
+  // Mirrors StatePanel's contract: title/description, actions, then collapsed details (+ copy when copyDetails).
+  const MockStatePanel = (p: Record<string, React.ReactNode> & { copyDetails?: boolean; details?: string }) =>
+    React.createElement(
+      'div',
+      { 'data-kind': p.kind, role: p.role },
+      React.createElement('h2', null, p.title),
+      React.createElement('p', null, p.description),
+      p.action,
+      p.secondaryAction,
+      p.details ? React.createElement('pre', { 'data-copy': String(Boolean(p.copyDetails)) }, p.details) : null,
+    )
+  const mockErrorMessage = (error: unknown) => (error instanceof Error ? error.message : typeof error === 'string' ? error : '')
   const mod = { exports: {} as Record<string, unknown> }
   const factory = new Function(
     'require',
     'exports',
     'module',
     'Component',
-    'Icon',
-    'runBtn',
+    'Button',
+    'StatePanel',
+    'errorMessage',
     `${js}\nreturn { PanelErrorBoundary };`,
   )
   return factory(
@@ -708,8 +721,9 @@ function loadPanelErrorBoundary() {
     mod.exports,
     mod,
     React.Component,
-    MockIcon,
-    mockRunBtn,
+    MockButton,
+    MockStatePanel,
+    mockErrorMessage,
   ) as {
     PanelErrorBoundary: typeof React.Component<{
       panelName: string
@@ -768,28 +782,32 @@ test('PanelErrorBoundary isolates panel crashes, offers Reload panel recovery, a
 
   const crashHtml = renderToStaticMarkup(boundary.render())
   assert.match(crashHtml, /data-testid="panel-error-boundary"/)
+  assert.match(crashHtml, /data-kind="error" role="alert"/)
   assert.match(crashHtml, /This panel encountered an error/)
   assert.match(crashHtml, /Inspector panel \(finding:f-1\)/)
   assert.match(crashHtml, /Live updates and other panels remain active/)
-  assert.match(crashHtml, /Cannot read properties of undefined/)
+  // Diagnostics ride StatePanel's collapsed details + shared copy (with visible failure state).
+  assert.match(
+    crashHtml,
+    /<pre data-copy="true">Panel: Inspector panel\nEntity: finding:f-1\nError: Cannot read properties of undefined[^<]*\nStack:\nat FindingsInspector\nat PaneContent<\/pre>/,
+  )
   assert.match(crashHtml, /data-testid="panel-error-reload"[^>]*>Reload panel<\/button>/)
-  assert.match(crashHtml, /data-testid="panel-error-copy"[^>]*>Copy diagnostic<\/button>/)
   assert.match(crashHtml, /data-testid="panel-error-close"[^>]*>Close panel<\/button>/)
 
   // 3. Clicking "Reload panel" resets error state and increments retryNonce
   boundary.handleReload()
-  assert.equal(boundary.state.hasError, false)
+  assert.equal(boundary.state.failure, null)
   assert.equal(boundary.state.retryNonce, 1)
   const reloadedHtml = renderToStaticMarkup(boundary.render())
   assert.match(reloadedHtml, /Recovered content/)
 
   // 4. Changing resetKey automatically clears an active error state (switching finding/view)
   boundary.state = { ...boundary.state, ...PanelErrorBoundary.getDerivedStateFromError(boom) }
-  assert.equal(boundary.state.hasError, true)
+  assert.notEqual(boundary.state.failure, null)
   const prevProps = { ...boundary.props }
   boundary.props = { ...boundary.props, resetKey: 'run-1:finding:f-2', entityId: 'finding:f-2' }
   boundary.componentDidUpdate(prevProps)
-  assert.equal(boundary.state.hasError, false)
+  assert.equal(boundary.state.failure, null)
 })
 
 test('shell.tsx wraps both <View /> and right-hand <aside> pane in PanelErrorBoundary and probes HEAD /_kovo/auth/status on reconnect', async t => {

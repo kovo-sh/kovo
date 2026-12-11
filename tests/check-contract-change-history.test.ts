@@ -269,6 +269,12 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     'src/server/causal-proof-compiler.ts',
     'src/server/kernel/support/boolean-pair.ts',
   ])
+  // BLK-P1: the prod-dead floor verdict halves were deleted outright (no move-ledger destination); historical
+  // corpus entries citing them stay valid evidence of the fail-closed cases they pinned.
+  const DELETED_KERNEL_FILES: ReadonlySet<string> = new Set([
+    'src/server/kernel/floor/engine-verdicts.ts',
+    'src/server/kernel/floor/recipe-verdicts.ts',
+  ])
 
   const coveredKernelFiles = new Set<string>()
   for (const [id, meta] of cases) {
@@ -277,7 +283,7 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     assert.ok(meta.covers.classes.length > 0, `corpus case ${id} must declare non-empty covers.classes`)
     for (const f of meta.covers.files) {
       assert.ok(
-        manifestFiles.has(f) || isLiveDemotionShim(f) || C2_EJECTED_KERNEL_FILES.has(f),
+        manifestFiles.has(f) || isLiveDemotionShim(f) || C2_EJECTED_KERNEL_FILES.has(f) || DELETED_KERNEL_FILES.has(f),
         `corpus case ${id} covers.files entry "${f}" is not in scripts/kernel-manifest.json`,
       )
       coveredKernelFiles.add(f)
@@ -666,10 +672,25 @@ test('R3-04 Kernel-change: loosening requires BOTH TP and FP cases, supports Rev
   assert.equal(badOverride.ok, false)
   assert.equal(badOverride.overridden, false)
 
-  // Audited operator override passes and formats an explicit OVERRIDE report line.
+  // An override without an independent Reviewed-by (A-9) is rejected.
+  const unreviewedOverride = evaluateParityGate({
+    diffText: diff,
+    commitMessages: 'hotfix\n\nKernel-gate-override: INC-2026-99 urgent auth bypass hotfix reviewed post-merge\n',
+    mode: 'strict',
+    rootDir: REPO_ROOT,
+  })
+  assert.equal(unreviewedOverride.ok, false)
+  assert.equal(unreviewedOverride.overridden, false)
+
+  // Audited + reviewed operator override passes and formats an explicit OVERRIDE report line.
   const goodOverride = evaluateContractChange({
     diffText: diff,
-    commitMessages: 'hotfix(oracle): urgent production bypass fix\n\nKernel-gate-override: INC-2026-99 urgent auth bypass hotfix reviewed post-merge\n',
+    commitMessages: [
+      'hotfix(oracle): urgent production bypass fix',
+      '',
+      'Kernel-gate-override: INC-2026-99 urgent auth bypass hotfix reviewed post-merge',
+      'Reviewed-by: claude-opus-5-5 cross-tenant-bola-public-fp',
+    ].join('\n'),
     mode: 'strict',
     sourceLabel: 'hotfix',
     rootDir: REPO_ROOT,
@@ -690,11 +711,11 @@ test('R3-04 Kernel-change: loosening requires BOTH TP and FP cases, supports Rev
 // 5. Semantic @kernel / @fixes test tag protection
 // ============================================================================
 
-test('R3-04 semantic test tags: 14/14 r4-*.test.ts suites carry @kernel+@fixes and are protected regardless of filename', (t) => {
+test('R3-04 semantic test tags: 13/13 r4-*.test.ts suites carry @kernel+@fixes and are protected regardless of filename', (t) => {
   const r4Files = readdirSync(join(REPO_ROOT, 'tests'))
     .filter(f => f.startsWith('r4-') && f.endsWith('.test.ts'))
     .sort()
-  assert.equal(r4Files.length, 14, `expected 14 r4-*.test.ts suites, found ${r4Files.length}`)
+  assert.equal(r4Files.length, 13, `expected 13 r4-*.test.ts suites, found ${r4Files.length}`)
 
   for (const file of r4Files) {
     const rel = `tests/${file}`

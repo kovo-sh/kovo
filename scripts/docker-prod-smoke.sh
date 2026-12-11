@@ -40,11 +40,9 @@
 #      0 `docker exec` calls / 0 HTTP 403s, and leaves 0 containers and 0 /dev/shm or /scratch dirs. A
 #      0-LLM scan never opens worker sessions (the source audit + agentic lanes require a model profile),
 #      so this drives the exact production spawn primitive directly;
-#   9. (E2E) a real `kovo_verify` warm verify session through the EXEC=0 proxy: a VerifyRpcServer (Unix
-#      socket on the scratch volume) + the per-run RunContainerPool attached `bridge.ts --session`
-#      container run an oracle-verified benign canary against the fixture, a > 64 KiB spilled verify
-#      result, and a second attempt that REUSES the same verify container; 0 `docker exec` calls, 0 HTTP
-#      403s, 0 leaked containers or /dev/shm / /scratch dirs after eviction;
+#   9. (E2E) the production `kovo-run --prove` spine (in-process `CodingProveHost` over the run's real
+#      in-process seam) runs a `compute_expr` benign canary against the clean fixture: real brokered 200
+#      exchanges are recorded and the kernel REFUTES the claim (0 FP);
 #  10. (E2E, browser-sandbox-e2e) the real "Sign in with browser" capture path
 #      (`startInteractiveLoginCapture` -> `launchPlaywrightChromium`) runs inside the hardened production
 #      container with KOVO_INSECURE_NO_SANDBOX unset: Chromium launches with `chromiumSandbox: true` (no
@@ -145,7 +143,7 @@ Options:
   --boot-timeout <sec>     Max seconds to wait for GET /health == 200 (default: 45)
   --scan-timeout <sec>     `kovo scan --timeout-sec` for the 0-LLM E2E scan (default: 90)
   --quick                  Skip the E2E legs (fixture scan, real worker session + /kovo-ipc spill,
-                           kovo_verify warm verify session, browser-sandbox-e2e, SSR run viewer)
+                           kovo-run --prove spine, browser-sandbox-e2e, SSR run viewer)
   --dry-run                Print the smoke plan and exit without touching Docker
   -h, --help               Show this help message
 EOF
@@ -198,7 +196,6 @@ NO_SANDBOX_PROBE="${RUN_ID}-default-seccomp"
 NETWORK="${RUN_ID}-net"
 PROXY="${RUN_ID}-docker-proxy"
 PROXY_NETWORK="${RUN_ID}-docker-socket-net"
-VERIFY_RUN_ID="${RUN_ID}-verify"
 DATA_VOLUME="${RUN_ID}-data"
 SCRATCH_VOLUME="${RUN_ID}-scratch"
 LABEL_KEY="kovo.ci-prod-smoke"
@@ -261,9 +258,8 @@ Docker prod smoke plan
        sibling through the EXEC=0 proxy (UID 10001, --network none, read-only, scratch volume, /kovo-ipc),
        stage + exec + ${SPILL_BYTES}-byte /kovo-ipc spill with SHA-256 parity, close; 0 docker exec, 0 HTTP 403,
        0 leaked containers or /dev/shm / /scratch dirs.
- 11. [e2e] kovo_verify warm verify session through the EXEC=0 proxy (VerifyRpcServer + RunContainerPool):
-       oracle-verified benign canary, > 64 KiB spilled verify output, container reuse on a second attempt;
-       0 docker exec, 0 HTTP 403, 0 leaked containers or /dev/shm / /scratch dirs after eviction.
+ 11. [e2e] production kovo-run --prove spine (in-process CodingProveHost + seam broker): compute_expr benign
+       canary against the clean fixture => recorded 200 exchanges, kernel-refuted (confirmed=false).
  12. [e2e] browser-sandbox-e2e: login fixture $LOGIN_FIXTURE ($LOGIN_ALIAS:$LOGIN_PORT on $NETWORK), then
        docker exec (KOVO_INSECURE_NO_SANDBOX unset): startInteractiveLoginCapture launches Chromium with
        chromiumSandbox: true (no --no-sandbox, renderers in nested PID namespaces), signs in via forwarded
@@ -289,7 +285,6 @@ cleanup() {
   leftovers="$( {
     docker ps -aq --filter "label=${LABEL}"
     [[ -n "$ASSIGNMENT_ID" ]] && docker ps -aq --filter "label=dev.kovo.assignment=${ASSIGNMENT_ID}"
-    docker ps -aq --filter "label=dev.kovo.run=${VERIFY_RUN_ID}"
     docker ps -aq --filter "volume=${SCRATCH_VOLUME}"
     docker ps -aq --filter "volume=${DATA_VOLUME}"
     docker ps -aq --filter "network=${NETWORK}"
@@ -944,7 +939,7 @@ http.createServer((req, res) => {
   say "0-LLM kovo scan OK in $(( $(date +%s) - scan_started ))s (run complete, ${scan_assignments} assignments complete, 0 confirmed, ${scan_findings} informational-only findings, sqlite ${scan_journal})"
 
   # --- 9. kovo's own LinuxWorkerBackend spawns a real sibling worker session (EXEC=0 proxy) ---
-  # Shared probe helpers (prepended to the step 9 + 9b probes): every Docker CLI call LinuxWorkerBackend
+  # Shared probe helpers (prepended to the step 9 probe): every Docker CLI call LinuxWorkerBackend
   # makes goes through the production runner (DOCKER_HOST=docker-proxy) and is recorded so the probe can
   # prove 0 `docker exec` calls and 0 HTTP 403s; /dev/shm + /scratch snapshots catch leaked host dirs.
   PROBE_PRELUDE='
@@ -1037,99 +1032,73 @@ http.createServer((req, res) => {
   grep -q '^KOVO_WORKER_SESSION_OK ' <<<"$session_out" || fail "worker session probe did not report success."
   say "kovo LinuxWorkerBackend session through docker-proxy EXEC=0 OK: $(grep -m1 '^KOVO_WORKER_SESSION_OK ' <<<"$session_out" | sed 's/^KOVO_WORKER_SESSION_OK //')"
 
-  # --- 9b. Real kovo_verify warm verify session through the EXEC=0 proxy ----------------------
-  # A VerifyRpcServer (Unix socket on the scratch volume) brokers a benign canary request to the clean
-  # fixture; the per-run RunContainerPool serves the attempt from ONE attached `bridge.ts --session`
-  # container (no keepalive exec), returns a > 64 KiB spilled verify output via /kovo-ipc, and a second
-  # attempt must REUSE that container. Eviction must leave 0 containers and 0 host dirs behind.
-  say "running a real kovo_verify warm verify session through the EXEC=0 docker-proxy..."
-  if ! verify_out="$(timeout 180 docker exec -e KOVO_ALLOW_LOCAL_LAB=1 -w /app "$CONTAINER" node "${NODE_HARDENING_FLAGS[@]}" --input-type=module -e "$PROBE_PRELUDE"'
-    const [runId, expectedImage, scratchVolume, origin, spillBytesRaw] = process.argv.slice(1)
-    delete process.env.KOVO_WARM_WORKERS
-    const spillBytes = Number(spillBytesRaw)
-    const { randomUUID } = await import("node:crypto")
-    const { RequestBroker } = await import("/app/src/server/boundary/transport/broker.ts")
-    const { VerifyRpcServer } = await import("/app/src/server/verify/rpc/verify-rpc.ts")
-    const { evaluateClaims } = await import("/app/src/server/verify-claims.ts")
-    const port = Number(new URL(origin).port)
-    const grant = {
-      origin, tier: 2, allowLocalLab: true, allowedPorts: [port], maxRpsPerOrigin: 20,
-      personas: new Map(), canRead: candidate => candidate === origin, audit: () => {},
-    }
-    const byRun = flag => docker(["ps", flag, "--no-trunc", "--filter", `label=dev.kovo.run=${runId}`]).split("\n").filter(Boolean)
-    const before = snapshot()
-    const backend = new LinuxWorkerBackend({ runId, workspace: { id: "kovo-prod-smoke", directory: process.env.KOVO_DATA_DIR || "/data" }, dockerRunner: countingRunner })
-    const canaryScript = `
-import { defineVerification, runVerification } from "./kovo_verify.ts"
-
-runVerification(defineVerification({
-  async verify(ctx) {
-    const home = await ctx.http("/")
-    ctx.expect.status(home, 200)
-    return ctx.result({ title: "kovo prod smoke benign canary", severity: "info" })
-  },
-}))
-`
-    const attempt = async (server, code, nonce) => {
-      const session = await backend.openSession(randomUUID(), AbortSignal.timeout(90_000), { rpcMountDir: server.hostDir, runId })
-      try {
-        if (typeof session.verifyScript !== "function") fail("worker session does not expose verifyScript")
-        return await session.verifyScript({ runtime: "ts", nonce, code }, AbortSignal.timeout(90_000))
-      } finally {
-        await session.close()
-      }
-    }
-    const servers = []
-    const startServer = async () => {
-      const server = new VerifyRpcServer({ broker: new RequestBroker(), grant, runId, assignmentId: randomUUID(), targetOrigins: [origin] })
-      servers.push(server)
-      await server.start()
-      if (!server.hostDir.startsWith("/scratch/")) fail("verify RPC dir is not on the shared scratch volume")
-      return server
-    }
+  # --- 9b. Production `kovo-run --prove` spine: benign canary against the clean fixture --------
+  # The production verification path runs a proof script in-process (`CodingProveHost` node:vm realm) over
+  # the run's real in-process seam (Store, RequestBroker, CanaryBroker, local-lab grant) and settles it on the
+  # kernel. A `compute_expr` benign canary against the clean fixture must record real brokered 200 exchanges
+  # and be REFUTED (0 FP). Args: <app root> <origin> <scratch base>; tests run the same probe on loopback twins.
+  PROVE_SPINE_PROBE='
+    const [appRoot, origin, scratchBase] = process.argv.slice(1)
+    const fail = msg => { throw new Error("FAIL " + msg) }
+    const fs = await import("node:fs")
+    const path = await import("node:path")
+    const src = rel => import(`${appRoot}/src/${rel}`)
+    const { maxRpsPerOriginCeiling } = await src("domain/primitives.ts")
+    const { Store } = await src("server/store.ts")
+    const { RequestBroker } = await src("server/boundary/transport/broker.ts")
+    const { CanaryBroker } = await src("server/boundary/transport/canary-broker.ts")
+    const { PersonaAuthManager } = await src("server/boundary/auth/persona-auth.ts")
+    const { saveModelProfile } = await src("server/runtime/llm/model-settings.ts")
+    const { createInProcessExecutionSeam } = await src("server/app/in-process-execution-seam.ts")
+    const { buildCodingSwarmRuntimeFromSeam } = await src("server/engine/coding-swarm/seam-runtime-bridge.ts")
+    process.env.KOVO_ALLOW_LOCAL_LAB = "1"
+    const dataDir = fs.mkdtempSync(path.join(scratchBase, "kovo-prove-smoke-"))
+    const storage = new Store(dataDir)
+    const canaryBroker = new CanaryBroker({ storage })
+    let cell = null
+    let bridge = null
     let summary = ""
     try {
-      const first = await startServer()
-      const proof = await attempt(first, canaryScript, first.nonce)
-      if (proof.exitCode !== 0) fail(`kovo_verify canary exit=${proof.exitCode}`)
-      const oracle = evaluateClaims(first.transcript, proof.result?.claims ?? [])
-      if (!oracle.passed) fail("kovo_verify transcript oracle rejected the benign canary: " + oracle.failures.slice(0, 2).join("; "))
-      if (first.transcript.size < 1) fail("kovo_verify recorded no brokered exchange")
-      const ids = byRun("-q")
-      if (ids.length !== 1) fail(`expected exactly 1 warm verify container for the run, found ${ids.length}`)
-      const [c] = JSON.parse(docker(["inspect", ids[0]]))
-      assertHardenedWorker(c, expectedImage, scratchVolume)
-      if (!(c.Config.Cmd || []).includes("--session")) fail("verify container is not an attached bridge --session")
-      const second = await startServer()
-      const big = await attempt(second, `console.log("k".repeat(${spillBytes}))\n`, second.nonce)
-      if (big.exitCode !== 0) fail(`spilled kovo_verify exit=${big.exitCode}`)
-      if (big.stdout.trim().length !== spillBytes) fail(`spilled kovo_verify stdout ${big.stdout.trim().length} bytes (expected ${spillBytes})`)
-      const again = byRun("-q")
-      if (again.length !== 1 || again[0] !== ids[0]) fail("second kovo_verify attempt did not reuse the warm verify container")
-      const stats = backend.runVerifyPoolStats
-      if (stats.verifyContainersCreated !== 1 || stats.verifyAttemptsReused < 1) fail(`verify pool created=${stats.verifyContainersCreated} reused=${stats.verifyAttemptsReused}`)
-      summary = `exchanges=${first.transcript.size} oracle=passed spill=${spillBytes} verifyContainers=${stats.verifyContainersCreated} reused=${stats.verifyAttemptsReused}`
+      await saveModelProfile({ name: "prove-smoke-inert", endpoint: "http://127.0.0.1:9/v1", model: "kovo-prove-smoke-inert",
+        protocol: "responses", key: "sk-prove-smoke-inert-000000000000", priority: 100, enabled: true, contextWindow: 128000,
+        maxTokens: 4096, thinkingLevel: "medium", roleAffinity: "tactical", inputCostPerMtok: 0, cachedInputCostPerMtok: 0,
+        outputCostPerMtok: 0 }, storage, { skipConnectionCheck: true })
+      cell = await createInProcessExecutionSeam({
+        storage, repo: { kind: "blackbox" }, target: origin, environment: "local-lab", capabilityTier: 2,
+        services: { broker: new RequestBroker({ storage, canaryBroker }), personaAuth: new PersonaAuthManager(), canaryBroker },
+        goal: "kovo prod smoke benign canary", personas: [], budgetUsd: 1, maxRpsPerOrigin: maxRpsPerOriginCeiling,
+        maxDurationMs: 60000, signal: AbortSignal.timeout(90000),
+      })
+      bridge = buildCodingSwarmRuntimeFromSeam(cell.seam, { id: cell.run.id })
+      const out = await bridge.runtime.kernel.runProofScript({ oracle: "compute_expr", mode: "ssti", script: `
+        const m = kovo.mint("mathChallenge")
+        await kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.benign), { role: "benignControl" })
+        await kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.expr), { role: "probe" })` })
+      if (out.confirmed !== false) fail("production prove spine confirmed a finding on the clean fixture")
+      if (out.reasonCode !== "challenge_unsolved") fail(`kernel did not refute the benign canary (reason=${out.reasonCode})`)
+      if (out.expectedRoles?.missing?.length !== 0) fail("prove settlement is missing required step roles")
+      const exchanges = storage.searchExchanges(cell.run.id, "", { origin })
+      if (exchanges.length < 2) fail(`prove spine recorded ${exchanges.length} brokered exchange(s) with the fixture`)
+      const statuses = [...new Set(exchanges.map(x => x.status))].sort().join(",")
+      if (statuses !== "200") fail(`fixture exchanges answered ${statuses}`)
+      summary = `oracle=compute_expr confirmed=false reason=${out.reasonCode} exchanges=${exchanges.length} statuses=${statuses}`
     } finally {
-      await backend.evictRunWarmPool(runId).catch(() => undefined)
-      await backend.closeWarmPool().catch(() => undefined)
-      for (const server of servers) await server.close().catch(() => undefined)
+      await bridge?.close().catch(() => undefined)
+      await cell?.dispose().catch(() => undefined)
+      storage.close()
+      fs.rmSync(dataDir, { recursive: true, force: true })
     }
-    const left = byRun("-aq")
-    if (left.length) fail(`${left.length} verify container(s) left after evicting the run`)
-    if (execCalls()) fail(`${execCalls()} docker exec call(s) issued (docker-proxy has EXEC=0)`)
-    if (forbidden) fail(`${forbidden} Docker API call(s) answered HTTP 403 by docker-proxy`)
-    const leaked = leakedDirs(before)
-    if (leaked.length) fail(`${leaked.length} leaked /dev/shm or /scratch dir(s): ${leaked.slice(0, 3).join(" ")}`)
-    console.log(`KOVO_VERIFY_SESSION_OK ${summary} dockerCalls=${dockerCalls.length} exec=0 http403=0 leakedContainers=0 leakedDirs=0`)
+    console.log(`KOVO_PROVE_SPINE_OK ${summary}`)
     process.exit(0)
-  ' "$VERIFY_RUN_ID" "$WORKER_IMAGE" "$SCRATCH_VOLUME" "http://${FIXTURE_ALIAS}:${FIXTURE_PORT}" "$SPILL_BYTES" 2>&1)"; then
-    printf '%s\n' "$verify_out" | grep -E 'FAIL|Error|fail' | head -n 5 | sanitize_stream >&2
-    fail_with_logs "kovo_verify warm verify session failed through the EXEC=0 docker-proxy."
+  '
+  say "running the production kovo-run --prove spine (benign canary) against the clean fixture..."
+  if ! prove_out="$(timeout 180 docker exec -e KOVO_ALLOW_LOCAL_LAB=1 -w /app "$CONTAINER" node "${NODE_HARDENING_FLAGS[@]}" \
+    --input-type=module -e "$PROVE_SPINE_PROBE" /app "http://${FIXTURE_ALIAS}:${FIXTURE_PORT}" /scratch 2>&1)"; then
+    printf '%s\n' "$prove_out" | grep -E 'FAIL|Error|fail' | head -n 5 | sanitize_stream >&2
+    fail_with_logs "production kovo-run --prove spine failed against the clean fixture."
   fi
-  grep -q '^KOVO_VERIFY_SESSION_OK ' <<<"$verify_out" || fail "kovo_verify probe did not report success."
-  [[ -z "$(docker ps -aq --filter "label=dev.kovo.run=${VERIFY_RUN_ID}")" ]] \
-    || fail "kovo_verify left verify containers behind (host view)."
-  say "kovo_verify warm verify session through docker-proxy EXEC=0 OK: $(grep -m1 '^KOVO_VERIFY_SESSION_OK ' <<<"$verify_out" | sed 's/^KOVO_VERIFY_SESSION_OK //')"
+  grep -q '^KOVO_PROVE_SPINE_OK ' <<<"$prove_out" || fail "kovo-run --prove spine probe did not report success."
+  say "kovo-run --prove spine OK: $(grep -m1 '^KOVO_PROVE_SPINE_OK ' <<<"$prove_out" | sed 's/^KOVO_PROVE_SPINE_OK //')"
 
   # --- 10. browser-sandbox-e2e: real "Sign in with browser" with chromiumSandbox: true -------
   # Hermetic login fixture (same hardened kovo-image pattern as the scan fixture) on the ephemeral
@@ -1351,7 +1320,7 @@ http.createServer((req, res) => {
   say "SSR UI GET /runs/<runId> -> 200 on the CLI-written store ($(wc -c <"$RUN_HTML" | tr -d ' ') bytes)"
   docker rm -f "$VIEWER" >/dev/null 2>&1 || true
 else
-  say "--quick: skipping E2E legs (0-LLM scan, real worker session + spill, kovo_verify, browser-sandbox-e2e, SSR run viewer)"
+  say "--quick: skipping E2E legs (0-LLM scan, real worker session + spill, kovo-run --prove spine, browser-sandbox-e2e, SSR run viewer)"
 fi
 
 # --- 12. Server stayed healthy -------------------------------------------------------------

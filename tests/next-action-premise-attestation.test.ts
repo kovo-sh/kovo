@@ -26,10 +26,6 @@ import {
   attestSiblingRolePremise,
   resolveVerifiedRolePremise,
 } from '../src/server/discovery/audit/sibling-role-attestation.ts'
-import {
-  autoResolvedRolePremises,
-  resolveHostRolePremises,
-} from '../src/server/engine/tools/verify-finding-premises.ts'
 
 type Files = Readonly<Record<string, string>>
 
@@ -168,7 +164,6 @@ const twin = (deleteAccess: string): Files => ({
   ),
 })
 const VULN = twin(orgAccess(`'owner'`))
-const CLEAN = twin(mixedAccess)
 
 // ---- 1. HOF-wrapped builder chains ---------------------------------------------------------------------------------
 
@@ -295,40 +290,6 @@ test('org-only privileged roles bind their floor; a mixed OR-grant access array 
   )
 })
 
-// ---- 4. page-agnostic next-action premise lookup -------------------------------------------------------------------
-
-test('a next-action premise paired on / or env A binds a probe posted from env B (action id, case-insensitive)', () => {
-  for (const page of ['/', ENV_A]) {
-    const m = modelOf(VULN, ACTIONS_AT(page))
-    const hit = resolveVerifiedRolePremise(m, ENV_B_KEY(DELETE_ID))
-    assert.equal(hit?.requiredRole, 'owner', `paired on ${page}`)
-    const sibling = resolveVerifiedRolePremise(m, ENV_B_KEY(ROTATE_ID))
-    assert.equal(sibling?.kind, 'sibling_handler_premise', 'attested sibling divergence binds too')
-    assert.equal(sibling?.requiredRole, 'manager')
-    assert.equal(
-      resolveVerifiedRolePremise(m, ENV_B_KEY(REORDER_ID)),
-      undefined,
-      'unguarded, no premise',
-    )
-    assert.equal(
-      resolveVerifiedRolePremise(m, `POST ${ENV_A}#next-action:${'9'.repeat(40)}`),
-      undefined,
-      'a different action id never binds',
-    )
-    withRepo(VULN, root => {
-      const auto = autoResolvedRolePremises(root, ENV_B_KEY(DELETE_ID), ACTIONS_AT(page))
-      assert.ok(auto.premises.length > 0, `auto-resolved on ${page}`)
-      assert.ok(auto.premises.every(p => p.operationKey === ENV_B_KEY(DELETE_ID)))
-    })
-  }
-  withRepo(CLEAN, root => {
-    assert.deepEqual(
-      autoResolvedRolePremises(root, ENV_B_KEY(DELETE_ID), ACTIONS_AT(ENV_A)).premises,
-      [],
-    )
-  })
-})
-
 // ---- 5. sibling attestation refs + fallback -----------------------------------------------------------------------
 
 test('attestSiblingRolePremise binds runtime Server Actions via file#symbol and #next-action refs', () => {
@@ -356,35 +317,5 @@ test('attestSiblingRolePremise binds runtime Server Actions via file#symbol and 
       opts,
     )
     assert.deepEqual(wrongFile, { attested: false, reason: 'sibling_not_found' })
-  })
-})
-
-test('resolveHostRolePremises falls back to the own premise on omitted oracle / handler_not_weaker (clean twin: 0)', () => {
-  const refs = {
-    handlerRef: `${ACTIONS}#deleteOrganizationAction`,
-    siblingRef: `${ACTIONS}#updateOrganizationNameAction`,
-  }
-  const replay = { operationKey: ENV_B_KEY(DELETE_ID), rounds: [] }
-  withRepo(VULN, root => {
-    const attest = attestSiblingRolePremise(root, refs.handlerRef, refs.siblingRef, {
-      model: extractPolicyModel({ repoRoot: root, runtimeServerActions: ACTIONS_AT(ENV_A) }),
-      operationKey: replay.operationKey,
-    })
-    assert.deepEqual(attest, { attested: false, reason: 'handler_not_weaker' })
-    for (const oracle of [undefined, 'intra_tenant_rbac_bfla']) {
-      const deps = { repoRoot: root, runtimeServerActions: ACTIONS_AT(ENV_A) }
-      const bound = resolveHostRolePremises(refs, deps, replay, oracle)
-      assert.ok(bound.premises.length > 0, `vuln twin binds its own owner guard (oracle ${oracle})`)
-      assert.ok(bound.premises.every(p => p.operationKey === replay.operationKey))
-      assert.equal(bound.routerSiblingGuard, undefined)
-    }
-    const deps = { repoRoot: root, runtimeServerActions: ACTIONS_AT(ENV_A) }
-    assert.deepEqual(resolveHostRolePremises(refs, deps, replay, 'idor').premises, [])
-  })
-  withRepo(CLEAN, root => {
-    const deps = { repoRoot: root, runtimeServerActions: ACTIONS_AT(ENV_A) }
-    const bound = resolveHostRolePremises(refs, deps, replay, undefined)
-    assert.deepEqual(bound.premises, [], 'clean twin (mixed OR grant) binds no premise')
-    assert.equal(bound.routerSiblingGuard, undefined)
   })
 })

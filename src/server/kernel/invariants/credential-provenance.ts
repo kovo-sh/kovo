@@ -13,7 +13,14 @@ import {
   matchesNormalizedDotSegmentPath,
   type TerminalContractKind,
 } from '../../v8-oracle-hydrate.ts'
-import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
+import {
+  isHttpAuthDenied,
+  isHttpDeniedOrNotFound,
+  isObjectIdKey,
+  isSubstantiveMetaKey,
+  isSubstantiveSuccess,
+} from '../fact-graph/predicates.ts'
 import {
   controlDefect,
   evaluateStalePrivilegeUseGuard,
@@ -21,7 +28,7 @@ import {
   type StalePrivilegeEntry,
   type StalePrivilegeGuardParams,
 } from '../support/stale-privilege-guard.ts'
-import { sha256Hex } from './crypto-forgery.ts'
+import { codepointCmp, sha256Hex } from './crypto-forgery.ts'
 
 const ANON_ACTOR_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
 /** Fixed low-entropy anon header-presence-only guard differential sentinel (local to preserve kernel -> boundary DAG). */
@@ -65,35 +72,6 @@ const INLINE_CRED_ASSIGN_RES: readonly RegExp[] = [
 const SHA256_PREFIX_RE = /^[0-9a-f]{12,64}$/i
 const AUTH_SCHEME_PREFIX_RE = /^(?:Bearer|Basic|Token|ApiKey|Key)\s+/i
 const FORBIDDEN_MAP_KEY_RE = /^(?:__proto__|constructor|prototype)$/i
-const THROTTLE_OR_WAF_RES: readonly RegExp[] = [
-  /\b(?:rate[-_\s]?limit(?:ed|ing)?|too\s+many\s+requests|throttl(?:ed|ing)|quota\s+exceeded|slow\s+down|retry[-_\s]?after)\b/i,
-  /\b(?:bot\s+(?:detected|blocked|challenge|protection)|captcha|cloudflare|just\s+a\s+moment|attention\s+required)\b/i,
-  /\b(?:access\s+blocked\s+by\s+(?:waf|firewall)|web\s+application\s+firewall|waf\s+(?:block|challenge|denied))\b/i,
-  /\b(?:ddos\s+protection|automated\s+(?:traffic|requests?)|suspicious\s+activity)\b/i,
-]
-const SENTINEL_DENIED_VAL_RES: readonly RegExp[] = [
-  /^(?:denied|forbidden|unauthorized|unauthorised|unauthenticated|rejected|refused|failed|error|not_?found|blocked|disallowed|skipped)$/i,
-  /^(?:not[_\s-]?(?:authed|authenticated|allowed|authorized)|invalid[_\s-]?(?:token|auth(?:entication)?|credentials?))$/i,
-  /^(?:token[_\s-]?(?:expired|invalid)|access[_\s-]?denied|authentication[_\s-]?required|login[_\s-]?required)$/i,
-]
-const SENTINEL_INVALID_TOKEN_BODY_RES: readonly RegExp[] = [
-  /\b(?:invalid[_\s-]?(?:token|auth(?:entication)?|credentials?)|not[_\s-]?(?:authed|authenticated)|unauthenticated)\b/i,
-  /\b(?:token[_\s-]?(?:expired|invalid)|authentication[_\s-]?required|login[_\s-]?required|please\s+log\s*in)\b/i,
-  /\b(?:jwt\s+(?:malformed|expired|invalid)|unauthorized|forbidden|access[_\s-]?denied)\b/i,
-]
-const SENTINEL_HTML_PASSWORD_INPUT_RE =
-  /<input\b[^>]{0,1024}\btype\s*=\s*(?:"password"|'password'|password(?=[\s/>]|$))/i
-const SENTINEL_HTML_META_TAG_RE = /<meta\b[^>]{0,2048}/gi
-const SENTINEL_HTML_REFRESH_RE = /\bhttp-equiv\s*=\s*["']?refresh["']?/i
-const SENTINEL_HTML_META_LOGIN_RE =
-  /\bcontent\s*=\s*["'][^"']{0,512}\/(?:log[-_]?in|sign[-_]?in|auth|sso|oauth)(?:[/?#"'&\s;]|$)/i
-const SENTINEL_HTML_FORM_TAG_RE = /<form\b[^>]{0,1024}/gi
-const SENTINEL_HTML_FORM_ACTION_RE =
-  /\baction\s*=\s*["']?[^"'>\s]{0,512}\/(?:log[-_]?in|sign[-_]?in|auth|sso|oauth)(?:[/?#"'\s>]|$)/i
-const SENTINEL_HTML_SSO_RES: readonly RegExp[] = [
-  /<(?:button|a|h1|h2|title)\b[^>]{0,256}>\s*(?:sign\s*in|log\s*in)(?:\s+with\s+\w+)?\b/i,
-  /<(?:button|a|h1|h2|title)\b[^>]{0,256}>\s*(?:continue\s+with\s+(?:sso|okta|google|github|microsoft|saml|oidc)|single\s+sign[- ]on)\b/i,
-]
 const UNAUTH_SKIP_HDR_NAMES: ReadonlySet<string> = new Set(
   'host accept accept-encoding accept-language content-type content-length connection user-agent origin referer cache-control pragma'.split(
     ' ',
@@ -104,26 +82,10 @@ const HOP_BY_HOP_HDR_NAMES: ReadonlySet<string> = new Set([
   'connection',
   'accept-encoding',
 ])
-const DENIAL_FALSE_KEYS = [
-  'ok',
-  'success',
-  'authenticated',
-  'allowed',
-  'authorized',
-  'permitted',
-  'granted',
-] as const
-const DENIAL_TRUE_KEYS = [
-  'denied',
-  'forbidden',
-  'unauthorized',
-  'unauthenticated',
-  'rejected',
-  'failed',
-] as const
 const MAX_REQ_WALK_DEPTH = 16
 const MAX_REQ_WALK_TOKENS = 2048
 const MAX_REQ_BODY_CHARS = 65_536
+/** Anon denied control freshness window (ms); a control older than this cannot bind the sentinel probe (fail closed). */
 const MAX_ANON_CONTROL_AGE_MS = 300_000
 const READ_ONLY_HTTP_METHOD_RE = /^(?:GET|HEAD|OPTIONS)$/i
 
@@ -707,7 +669,7 @@ function canonicalFullQuery(rawPath: string): string {
     if (k) pairs.push([k.toLowerCase(), v])
   })
   return pairs
-    .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]))
+    .sort((a, b) => codepointCmp(a[0], b[0]) || codepointCmp(a[1], b[1]))
     .map(([k, v]) => `${k}=${v}`)
     .join('&')
 }
@@ -737,101 +699,101 @@ function combinedResponseText(e: HostTranscriptEntry): string | null {
   return parts.join('\n')
 }
 
-function isErrorOrDeniedSentinelObj(obj: Record<string, unknown>, depth = 0): boolean {
-  if (DENIAL_FALSE_KEYS.some(k => obj[k] === false) || DENIAL_TRUE_KEYS.some(k => obj[k] === true))
-    return true
-  if (
-    obj.error === true ||
-    (typeof obj.error === 'string' && obj.error.trim().length > 0) ||
-    (obj.error !== null && typeof obj.error === 'object') ||
-    (Array.isArray(obj.errors) && obj.errors.length > 0)
-  )
-    return true
-  for (const [k, v] of Object.entries(obj)) {
-    const lk = k.toLowerCase()
-    if (
-      typeof v === 'number' &&
-      v >= 400 &&
-      v <= 599 &&
-      /^(?:status|status_?code|http_?status|code)$/.test(lk)
-    )
-      return true
-    if (
-      typeof v === 'string' &&
-      /^(?:status|state|result|outcome|reason|code)$/.test(lk) &&
-      matchesAny(SENTINEL_DENIED_VAL_RES, v.trim())
-    )
-      return true
-    if (
-      typeof v === 'string' &&
-      /^(?:message|detail|msg)$/.test(lk) &&
-      (matchesAny(SENTINEL_DENIED_VAL_RES, v.trim()) ||
-        matchesAny(SENTINEL_INVALID_TOKEN_BODY_RES, v))
-    )
-      return true
-    if (
-      depth === 0 &&
-      (lk === 'data' || lk === 'result') &&
-      v !== null &&
-      typeof v === 'object' &&
-      !Array.isArray(v)
-    ) {
-      if (isErrorOrDeniedSentinelObj(v as Record<string, unknown>, 1)) return true
-    }
-  }
-  return false
+/** True when a JSON node asserts >= 1 affirmative leaf (non-empty string, finite number, `true`); `false` / `null` do not. */
+function hasJsonDataLeaf(node: unknown, depth = 0): boolean {
+  if (depth > MAX_REQ_WALK_DEPTH) return false
+  if (typeof node === 'string') return node.trim().length > 0
+  if (typeof node === 'number') return Number.isFinite(node)
+  if (node === true) return true
+  if (node === null || typeof node !== 'object') return false
+  return Object.values(node).some(v => hasJsonDataLeaf(v, depth + 1))
 }
 
-function hasHtmlLoginChallenge(body: string): boolean {
-  if (SENTINEL_HTML_PASSWORD_INPUT_RE.test(body) || matchesAny(SENTINEL_HTML_SSO_RES, body))
-    return true
-  for (const m of body.matchAll(SENTINEL_HTML_META_TAG_RE))
-    if (SENTINEL_HTML_REFRESH_RE.test(m[0]) && SENTINEL_HTML_META_LOGIN_RE.test(m[0])) return true
-  for (const m of body.matchAll(SENTINEL_HTML_FORM_TAG_RE))
-    if (SENTINEL_HTML_FORM_ACTION_RE.test(m[0])) return true
-  return false
+/** Response JSON of an entry (recorded `json`, else parsed body); `undefined` when absent or unparseable. */
+function entryResponseJson(e: HostTranscriptEntry): unknown {
+  if (e.step.json !== undefined || typeof e.step.body !== 'string') return e.step.json
+  try {
+    return JSON.parse(e.step.body)
+  } catch {
+    return undefined
+  }
 }
 
-function isSyntheticSentinelDenialResponse(e: HostTranscriptEntry): boolean {
-  let parsed: unknown = e.step.json
-  if (
-    parsed === undefined &&
-    typeof e.step.body === 'string' &&
-    /^[\[{]/.test(e.step.body.trim())
-  ) {
-    try {
-      parsed = JSON.parse(e.step.body)
-    } catch {
-      /* inspect raw text below */
-    }
-  }
-  if (
-    parsed !== null &&
-    typeof parsed === 'object' &&
-    !Array.isArray(parsed) &&
-    isErrorOrDeniedSentinelObj(parsed as Record<string, unknown>)
+/** Affirmative-leaf JSON paths (keys JSON-quoted, array indices folded to `[]`); the probe-vs-control structural diff. */
+function affirmativeLeafPaths(
+  node: unknown,
+  path = '$',
+  out = new Set<string>(),
+  depth = 0,
+): Set<string> {
+  if (depth > MAX_REQ_WALK_DEPTH) return out
+  if (Array.isArray(node))
+    for (const v of node) affirmativeLeafPaths(v, `${path}[]`, out, depth + 1)
+  else if (node !== null && typeof node === 'object')
+    for (const [k, v] of Object.entries(node))
+      affirmativeLeafPaths(v, `${path}.${JSON.stringify(k)}`, out, depth + 1)
+  else if (hasJsonDataLeaf(node)) out.add(path)
+  return out
+}
+
+/**
+ * A 2xx JSON envelope re-announcing a denial in-band: a metadata (non-object-id) key at the root or one object level
+ * down holding a 401 / 403 / 404 status integer (e.g. `{ statusCode: 401, hint }`, `{ result: { code: 403 } }`).
+ */
+function hasEnvelopeDenialStatus(node: unknown, depth = 0): boolean {
+  if (depth > 1 || node === null || typeof node !== 'object' || Array.isArray(node)) return false
+  return Object.entries(node).some(
+    ([k, v]) =>
+      (isSubstantiveMetaKey(k) &&
+        !isObjectIdKey(k) &&
+        (typeof v === 'number' || (typeof v === 'string' && v.trim().length > 0)) &&
+        isHttpDeniedOrNotFound(Number(v))) ||
+      hasEnvelopeDenialStatus(v, depth + 1),
   )
-    return true
-  const combined = combinedResponseText(e)
-  if (combined === null || (combined && matchesAny(SENTINEL_INVALID_TOKEN_BODY_RES, combined)))
-    return true
-  let hasCT = false,
-    isHtml = false
-  for (const [k, v] of Object.entries(e.step.responseHeaders ?? {})) {
-    if (k.trim().toLowerCase() !== 'content-type') continue
-    hasCT = true
-    if (/\b(?:text\/html|application\/xhtml\+xml)\b/i.test(strOf(v))) {
-      isHtml = true
-      break
-    }
-  }
-  if (
-    !hasCT &&
-    typeof e.step.body === 'string' &&
-    /^\s*(?:<!doctype\s+html|<html\b|<head\b|<body\b|<meta\b|<form\b)/i.test(e.step.body)
-  )
-    isHtml = true
-  return isHtml && typeof e.step.body === 'string' && hasHtmlLoginChallenge(e.step.body)
+}
+
+/**
+ * Sentinel probe disclosure from wire facts only: the shared fact-graph fold (protocol envelope, status) reports a
+ * substantive 2xx success, and the response is a JSON document asserting >= 1 affirmative leaf. Login pages,
+ * plain-text notices and all-`false` / `null` flag envelopes are not a header-presence-only disclosure (fail closed).
+ */
+function isSentinelProbeWireDisclosure(e: HostTranscriptEntry): boolean {
+  const json = entryResponseJson(e)
+  if (json === null || typeof json !== 'object' || !hasJsonDataLeaf(json)) return false
+  if (hasEnvelopeDenialStatus(json)) return false
+  const [fact] = buildEvidenceFactGraph({
+    exchanges: [
+      {
+        exchangeId: e.exchangeId,
+        seq: 0,
+        origin: e.origin ?? null,
+        method: e.step.method,
+        pathAndQuery: e.step.pathAndQuery ?? e.step.route ?? null,
+        arm: 'probe',
+        status: e.step.status,
+        requestHeaders: e.step.requestHeaders ?? null,
+        ...(e.step.requestBody !== undefined ? { requestBody: e.step.requestBody } : {}),
+        ...(e.step.requestJson !== undefined ? { requestJson: e.step.requestJson } : {}),
+        responseHeaders: e.step.responseHeaders ?? null,
+        ...(typeof e.step.body === 'string' ? { responseBody: e.step.body } : {}),
+        responseJson: json,
+      },
+    ],
+  }).exchanges
+  return fact !== undefined && isSubstantiveSuccess(fact)
+}
+
+/**
+ * Control diff (wire structure, not prose): the probe's 2xx body re-serves (or is unreadable beside) the denied
+ * control's, or every affirmative JSON leaf path it asserts was already affirmative in the control (no new data).
+ */
+function probeEchoesControlDenial(c: HostTranscriptEntry, probe: HostTranscriptEntry): boolean {
+  const cText = combinedResponseText(c)
+  if (cText === null || cText === combinedResponseText(probe)) return true
+  const pPaths = affirmativeLeafPaths(entryResponseJson(probe))
+  if (pPaths.size === 0) return false
+  const cPaths = affirmativeLeafPaths(entryResponseJson(c))
+  return [...pPaths].every(p => cPaths.has(p))
 }
 
 function isThrottledOrWafControl(c: HostTranscriptEntry): boolean {
@@ -848,8 +810,7 @@ function isThrottledOrWafControl(c: HostTranscriptEntry): boolean {
       return true
     if ((lk === 'x-ratelimit-remaining' || lk === 'ratelimit-remaining') && lv === '0') return true
   }
-  const combined = combinedResponseText(c)
-  return combined === null || (combined.length > 0 && matchesAny(THROTTLE_OR_WAF_RES, combined))
+  return combinedResponseText(c) === null
 }
 
 function isBoundAnonDeniedControl(
@@ -895,7 +856,7 @@ function isBoundAnonDeniedControl(
     )
       return false
   }
-  if (isThrottledOrWafControl(c)) return false
+  if (isThrottledOrWafControl(c) || probeEchoesControlDenial(c, probe)) return false
   if (
     hasSmuggledRequestCredential(c, options) ||
     hasSmuggledRequestCredential(probe, options, { allowSyntheticSentinel: probeUsesSentinel })
@@ -987,7 +948,7 @@ export function canAllowCredentiallessRootWithoutAuthHop(p: {
       return false
     if (
       !isSyntheticSentinelCredentiallessEntry(rootProbe) ||
-      isSyntheticSentinelDenialResponse(rootProbe)
+      !isSentinelProbeWireDisclosure(rootProbe)
     )
       return false
     return ctrlPool.some(id =>

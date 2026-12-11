@@ -240,9 +240,16 @@ describe('Oracle 2: evaluateSignedUrlUploadPolicy (@kernel)', () => {
     })).confirmed, true)
   })
 
-  it('FP #1 (SU-H1): rejects admin1, orgAdmin, alice without personaPrivilege, and anon without wireCredentialProvenance.authenticated === false', () => {
-    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({ handler: { unauthenticatedMint: false }, exchange: { persona: 'admin1', personaPrivilege: 'unprivileged' } })).rejectedBy, 'signed_url_privileged_persona_rejected')
-    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({ handler: { unauthenticatedMint: false }, exchange: { persona: 'orgAdmin', personaPrivilege: 'unprivileged' } })).rejectedBy, 'signed_url_privileged_persona_rejected')
+  it('FP #1 (SU-H1): rejects attested privileged personas, alice without personaPrivilege, and anon without '
+    + 'wireCredentialProvenance.authenticated === false', () => {
+    // The host-attested personaPrivilege is the sole authority; persona handles are opaque labels (no name wordlist).
+    const byPersona = (persona: string, personaPrivilege: SignedUrlUploadPolicyInput['exchange']['personaPrivilege']) =>
+      evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
+        handler: { unauthenticatedMint: false },
+        exchange: { persona, personaPrivilege },
+      }))
+    assert.equal(byPersona('user-b', 'privileged').rejectedBy, 'signed_url_invalid_persona_privilege')
+    assert.equal(byPersona('admin1', 'unprivileged').confirmed, true)
     assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({ handler: { unauthenticatedMint: false }, exchange: { persona: 'alice', personaPrivilege: undefined as unknown as 'unprivileged' } })).rejectedBy, 'signed_url_invalid_persona_privilege')
     assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({ exchange: { personaPrivilege: 'anon', wireCredentialProvenance: { ...ANON_PROVENANCE, authenticated: true } } })).rejectedBy, 'signed_url_anon_wire_provenance_missing')
   })
@@ -291,6 +298,61 @@ describe('Oracle 2: evaluateSignedUrlUploadPolicy (@kernel)', () => {
       exchange: { mintedUrl: evilUrl, responseJson: { url: evilUrl } },
     }))
     assert.equal(badBucket.rejectedBy, 'signed_url_bucket_not_in_allowlist')
+  })
+
+  it('FP #6 (clean twin): rejects read-only GET download presigns that sign read-compatible x-amz-*/x-goog-* headers', () => {
+    const s3Get = (signedHeaders: string, extra = '') =>
+      'https://demo-uploads.s3.amazonaws.com/reports/a.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256'
+      + `&X-Amz-Date=${VALID_ISO_DATE}&X-Amz-Expires=900&X-Amz-SignedHeaders=${signedHeaders}${extra}`
+      + `&X-Amz-Signature=${HIGH_ENTROPY_SIG}`
+    const gcsGet = (signedHeaders: string) =>
+      'https://storage.googleapis.com/demo-uploads/reports/a.pdf?X-Goog-Algorithm=GOOG4-RSA-SHA256'
+      + `&X-Goog-Date=${VALID_ISO_DATE}&X-Goog-Expires=900&X-Goog-SignedHeaders=${signedHeaders}`
+      + `&X-Goog-Signature=${HIGH_ENTROPY_SIG}`
+    const evalUrl = (url: string) => evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
+      exchange: { mintedMethod: null, mintedUrl: url, responseJson: { downloadUrl: url } },
+    }))
+    for (const url of [
+      s3Get('host%3Bx-amz-request-payer'),
+      s3Get('host%3Bx-amz-expected-bucket-owner%3Bx-amz-security-token'),
+      s3Get('host%3Bx-amz-server-side-encryption-customer-algorithm%3Bx-amz-server-side-encryption-customer-key'),
+      s3Get('host%3Bx-amz-checksum-mode'),
+      s3Get('host', '&partNumber=2'),
+      s3Get('host', '&uploadId=abc123'),
+      gcsGet('host%3Bx-goog-user-project'),
+      gcsGet('host%3Bx-goog-encryption-key%3Bx-goog-encryption-key-sha256'),
+    ]) {
+      const res = evalUrl(url)
+      assert.equal(res.confirmed, false)
+      assert.equal(res.rejectedBy, 'signed_url_missing_upload_intent', url)
+    }
+    // Twin TPs: protocol write-only signed headers / UploadPart sub-resource / hoisted write header still carry intent.
+    for (const url of [
+      s3Get('host%3Bx-amz-acl'),
+      s3Get('host%3Bx-amz-meta-owner'),
+      s3Get('host', '&uploadId=abc123&partNumber=2'),
+      s3Get('host', '&x-amz-storage-class=STANDARD'),
+      gcsGet('host%3Bx-goog-resumable'),
+    ]) {
+      assert.equal(evalUrl(url).confirmed, true, url)
+    }
+  })
+
+  it('TP: non-v4 schemes (Azure SAS, POST policy) carry no protocol 7-day expiry cap (v4 X-Amz-Expires cap pinned in FP #5)', () => {
+    const azUrl = `https://demoacct.blob.core.windows.net/uploads/a.bin?sv=2022-11-02&se=2026-07-01T00:00:00Z&sp=cw&sig=${HIGH_ENTROPY_SIG}`
+    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
+      handler: { allowedBuckets: ['demoacct/uploads'] },
+      exchange: { mintedMethod: undefined, mintedUrl: azUrl, responseJson: { url: azUrl } },
+    })).confirmed, true)
+    const policy = b64({ expiration: '2026-07-01T00:00:00Z', conditions: [{ bucket: 'media-bucket' }] })
+    assert.equal(evaluateSignedUrlUploadPolicy(makeSignedUrlInput({
+      handler: { allowedBuckets: ['media-bucket'] },
+      exchange: {
+        mintedMethod: 'POST', mintedUrl: 'https://media-bucket.s3.amazonaws.com/',
+        fields: { key: 'uploads/a.bin', 'X-Amz-Signature': HIGH_ENTROPY_SIG, policy },
+        responseJson: { url: 'https://media-bucket.s3.amazonaws.com/', fields: { key: 'uploads/a.bin', policy } },
+      },
+    })).confirmed, true)
   })
 
   it('FP #5 (Med/Low): rejects expired, future-dated, >7d expiry, AWS example credential, double-encoded SignedHeaders, unbranded witness, and non-string mintedUrl', () => {
@@ -408,7 +470,8 @@ describe('Oracle 3: evaluateXffRateLimitBypass (@kernel)', () => {
     const diffRealIp = evaluateXffRateLimitBypass(makeXffInput({
       spoofed: makeXffExchange({ hostWitness: witness('ri-s1'), ts: NOW_MS + 3000, requestHeaders: { 'content-type': 'application/json', 'X-Real-IP': '198.51.100.77', 'X-Forwarded-For': '198.51.100.77' }, responseHeaders: { 'RateLimit-Limit': '10', 'RateLimit-Remaining': '9' } }),
     }))
-    assert.equal(diffRealIp.rejectedBy, 'xff_alt_ip_header_asymmetry')
+    assert.equal(diffRealIp.rejectedBy, 'xff_request_headers_asymmetric')
+    assert.equal(diffRealIp.evidence.header, 'x-real-ip')
 
     const diffBody = evaluateXffRateLimitBypass(makeXffInput({
       spoofed: makeXffExchange({ hostWitness: witness('bd-s1'), ts: NOW_MS + 3000, requestBodyHash: '22222222222222222222222222222222', requestHeaders: { 'content-type': 'application/json', 'X-Forwarded-For': '198.51.100.77' }, responseHeaders: { 'RateLimit-Limit': '10', 'RateLimit-Remaining': '9' } }),

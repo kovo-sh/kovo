@@ -186,6 +186,8 @@ export interface PortableCompositeReceiptRecord {
     claimedImpact: string
     preChainControlExchangeIds: string[]
     postChainReadbackExchangeIds: string[]
+    /** Foreign-owner text-export readbacks (dedicated kernel channel); omitted when none, keeping legacy digests stable. */
+    textExportCorroborationExchangeIds?: string[]
     modeAFailureExchangeId: string | null
   }
   patchBrokeHopId: string | null

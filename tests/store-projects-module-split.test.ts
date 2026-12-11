@@ -61,6 +61,14 @@ const PRE_SPLIT_METHODS = [
   'setProjectTenant',
   'getProjectTenant',
   'listProjectsForTenant',
+  // Post-split helpers (BL-Final-C W1): delete quiescence, public re-validation, asset batching.
+  'deletableProjectRow',
+  'liveProjectRuns',
+  'projectRunIdsForDelete',
+  'assertScopeFitsPublic',
+  'requireProjectAsset',
+  'assetIdBatches',
+  'matchProjectAssets',
 ]
 
 const CHAIN = [

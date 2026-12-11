@@ -66,8 +66,3 @@ export function resolveBoundedBudgetCap(
 
 export const finiteNonNegative = (value: number | undefined): number =>
   value !== undefined && Number.isFinite(value) && value > 0 ? value : 0
-
-/** Workload as a finite integer `>= 1` (`NaN`, `±Infinity`, `0`, negatives => `1`). */
-export function finiteWorkload(value: number | undefined): number {
-  return Math.max(1, Math.floor(finiteNonNegative(value)))
-}

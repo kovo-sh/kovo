@@ -21,7 +21,7 @@
  *   - `WORDLIST-REGEX` (d) — in `src/server/engine/**` and `src/server/discovery/**`, a regex literal or
  *     `RegExp('..')` with a single alternation holding > 6 bare words.
  *
- * `scripts/**\/*.{ts,mjs}` (minus this checker and tests) is a second ratcheted scope holding rule (b) only, with the
+ * `scripts/**\/*.{ts,mts,cts,mjs}` (minus this checker, tests and `.d.*ts`) is a second ratcheted scope holding rule (b) only, with the
  * name set widened to `*_LIMIT` and TTL names (`*_TTL_*`, never physical): briefs and tooling must not invent count /
  * TTL / LOC hard caps either (`NO-ARBITRARY-CAPS-PROPOSALS`, AGENTS.md); prefer structural invariants + telemetry.
  *
@@ -31,8 +31,10 @@
  * Ratchet (`scripts/arbitrary-caps-baseline.json`): per-file, per-rule counts move DOWN only. A new hit in a file
  * absent from the baseline, or any per-rule count above its baseline, fails (exit 1); decreases pass and are
  * reported as lowerable. `--update-baseline` rewrites the baseline downward and refuses increases unless
- * `--force-init` (initial bootstrap only). The baseline's `scopes` lists the ratcheted scan roots (absent = `src/server`);
- * files under a scope the base baseline does not list yet are bootstrapped once, then move down only.
+ * `--force-init` (initial bootstrap only). The baseline's `scopes` lists the ratcheted scan roots (absent = `src/server`)
+ * and `scriptExts` the ratcheted `scripts/` extensions (absent = `ts`, `mjs`); files under a scope / extension the base
+ * baseline does not list yet are bootstrapped once, then move down only. With `KOVO_GATE_BASE_REF` set, the committed
+ * baseline may not raise any count above the base ref's baseline (`scripts/lib/ratchet-base-compare.ts`).
  *
  * Render-exemption blind-spot audit (`--audit-render-exemptions`, diagnostic; `--strict-render` makes hits fail).
  * Inventories what the ratchet cannot see, without changing the default gate verdict:
@@ -48,11 +50,11 @@
  *
  * Exit codes: 0 = PASS, 1 = violations / refused update, 2 = usage/IO error.
  */
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
+import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 
 export type ArbitraryCapRule = 'ARBITRARY-SLICE' | 'COUNT-CAP-CONST' | 'UNPAGED-STORE-READ' | 'WORDLIST-REGEX'
 export const ARBITRARY_CAP_RULES: readonly ArbitraryCapRule[] = ['ARBITRARY-SLICE', 'COUNT-CAP-CONST', 'UNPAGED-STORE-READ', 'WORDLIST-REGEX']
@@ -86,8 +88,14 @@ const GUARD_ID_RE = /^[A-Za-z][A-Za-z0-9_.:-]*$/
 const BARE_WORD_RE = /^[A-Za-z][A-Za-z_-]{2,}$/
 /** RFC 9110 / 5789 method tokens are wire grammar, not domain vocabulary: never counted toward a word list. */
 const HTTP_METHOD_TOKENS: ReadonlySet<string> = new Set(['get', 'head', 'post', 'put', 'delete', 'connect', 'options', 'trace', 'patch'])
-const SKIP_FILE_RE = /(?:\.test|\.spec)\.[^./\\]+$|\.d\.ts$/i
-const scopeExts = (scope: ScanScope): RegExp => (scope === SCAN_ROOT_REL ? /\.ts$/ : /\.(?:ts|mjs)$/)
+const SKIP_FILE_RE = /(?:\.test|\.spec)\.[^./\\]+$|\.d\.[cm]?ts$/i
+/** Extensions scanned under `scripts/` (every script dialect `check-no-new-mjs` admits, plus the legacy `.mjs`). */
+export const SCRIPT_SCAN_EXTS: readonly string[] = ['ts', 'mts', 'cts', 'mjs']
+/** `scripts/` extensions ratcheted by a baseline that predates `scriptExts`. */
+const LEGACY_SCRIPT_EXTS: readonly string[] = ['ts', 'mjs']
+const fileExt = (name: string): string => name.slice(name.lastIndexOf('.') + 1)
+const scopeScans = (scope: ScanScope, name: string): boolean =>
+  scope === SCAN_ROOT_REL ? fileExt(name) === 'ts' : SCRIPT_SCAN_EXTS.includes(fileExt(name))
 
 /** Methods whose result is a string regardless of receiver (or whose receiver must already be a string). */
 const STRING_RESULT_METHODS: ReadonlySet<string> = new Set([
@@ -120,6 +128,8 @@ export interface ArbitraryCapBaseline {
   readonly description?: string
   /** Ratcheted scan roots (absent = `[SCAN_ROOT_REL]`, the pre-`scripts/` baseline). */
   readonly scopes?: readonly string[]
+  /** Ratcheted `scripts/` file extensions (absent = {@link LEGACY_SCRIPT_EXTS}, the pre-`.mts` baseline). */
+  readonly scriptExts?: readonly string[]
   /** Repo-relative POSIX path -> per-rule count (only non-zero rules / files listed). */
   readonly files: Readonly<Record<string, Readonly<Partial<Record<ArbitraryCapRule, number>>>>>
 }
@@ -180,6 +190,7 @@ export function numericValue(expr: ts.Expression): number | undefined {
       case ts.SyntaxKind.AsteriskToken: return l * r
       case ts.SyntaxKind.SlashToken: return l / r
       case ts.SyntaxKind.AsteriskAsteriskToken: return l ** r
+      case ts.SyntaxKind.LessThanLessThanToken: return l << r
       default: return undefined
     }
   }
@@ -621,7 +632,7 @@ function collectTsFiles(dirPath: string, relPrefix: string, out: string[], scope
       if (entry.name === 'node_modules' || entry.name === '__tests__') continue
       if (excluded.some(p => `${rel}/`.startsWith(p))) continue
       collectTsFiles(join(dirPath, entry.name), `${rel}/`, out, scope)
-    } else if (entry.isFile() && scopeExts(scope).test(entry.name) && !SKIP_FILE_RE.test(entry.name)
+    } else if (entry.isFile() && scopeScans(scope, entry.name) && !SKIP_FILE_RE.test(entry.name)
       && !excluded.includes(rel)) {
       out.push(rel)
     }
@@ -652,7 +663,12 @@ export function parseBaseline(raw: string, label: string): ArbitraryCapBaseline 
   if (scopes !== undefined && !(Array.isArray(scopes) && scopes.every(knownScope))) {
     throw new Error(`malformed arbitrary-caps baseline scopes ${JSON.stringify(scopes)}: ${label}`)
   }
-  return { version: 1, description: parsed.description, ...(scopes ? { scopes } : {}), files: parsed.files }
+  const { scriptExts } = parsed
+  if (scriptExts !== undefined && !(Array.isArray(scriptExts) && scriptExts.every(e => SCRIPT_SCAN_EXTS.includes(e)))) {
+    throw new Error(`malformed arbitrary-caps baseline scriptExts ${JSON.stringify(scriptExts)}: ${label}`)
+  }
+  const optional = { ...(scopes ? { scopes } : {}), ...(scriptExts ? { scriptExts } : {}) }
+  return { version: 1, description: parsed.description, ...optional, files: parsed.files }
 }
 
 /**
@@ -661,6 +677,8 @@ export function parseBaseline(raw: string, label: string): ArbitraryCapBaseline 
  */
 export function compareBaselineToBase(base: ArbitraryCapBaseline, candidate: ArbitraryCapBaseline): string[] {
   const raised = ratchetedScopes(base).filter(s => !ratchetedScopes(candidate).includes(s)).map(s => `scope ${s} dropped`)
+  const dropped = ratchetedScriptExts(base).filter(e => !ratchetedScriptExts(candidate).includes(e))
+  raised.push(...dropped.map(e => `scripts extension .${e} dropped`))
   for (const file of Object.keys(candidate.files).sort()) {
     for (const rule of ARBITRARY_CAP_RULES) {
       const cur = candidate.files[file]?.[rule] ?? 0
@@ -673,30 +691,11 @@ export function compareBaselineToBase(base: ArbitraryCapBaseline, candidate: Arb
 
 /** Scan roots a baseline already ratchets (a baseline without `scopes` predates `scripts/` and covers `src/server`). */
 const ratchetedScopes = (b: ArbitraryCapBaseline): readonly string[] => b.scopes ?? [SCAN_ROOT_REL]
-/** A file under a scope the baseline does not ratchet yet: its first counts are a one-time bootstrap, then down-only. */
+const ratchetedScriptExts = (b: ArbitraryCapBaseline): readonly string[] => b.scriptExts ?? LEGACY_SCRIPT_EXTS
+/** A file under a scope / `scripts/` extension the baseline does not ratchet yet: one-time bootstrap, then down-only. */
 const isBootstrapFile = (b: ArbitraryCapBaseline, file: string): boolean =>
   !ratchetedScopes(b).some(s => file.startsWith(`${s}/`))
-
-export type BaseBaselineLoad =
-  | { kind: 'ok'; baseline: ArbitraryCapBaseline }
-  | { kind: 'absent' }
-  | { kind: 'error'; message: string }
-
-/** Read `<baseRef>:<baselineRel>` from git (`absent` when the base predates the baseline; `error` fails closed). */
-export function loadBaseBaseline(root: string, baseRef: string, baselineRel: string): BaseBaselineLoad {
-  const git = (...gitArgs: string[]) => spawnSync('git', ['-C', root, ...gitArgs], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-  const ref = git('rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`)
-  if (ref.status !== 0) return { kind: 'error', message: `KOVO_GATE_BASE_REF ${baseRef} does not resolve to a commit` }
-  const spec = `${ref.stdout.trim()}:./${baselineRel.split('\\').join('/')}`
-  if (git('cat-file', '-e', spec).status !== 0) return { kind: 'absent' }
-  const shown = git('show', spec)
-  if (shown.status !== 0) return { kind: 'error', message: `git show ${spec} failed` }
-  try {
-    return { kind: 'ok', baseline: parseBaseline(shown.stdout, `${baseRef}:${baselineRel}`) }
-  } catch (err) {
-    return { kind: 'error', message: err instanceof Error ? err.message : String(err) }
-  }
-}
+  || (file.startsWith(`${SCRIPTS_SCAN_ROOT_REL}/`) && !ratchetedScriptExts(b).includes(fileExt(file)))
 
 export function runArbitraryCapsCheck(root: string, baseline: ArbitraryCapBaseline): ArbitraryCapReport {
   const started = Date.now()
@@ -781,6 +780,7 @@ export function nextBaseline(prev: ArbitraryCapBaseline, counts: ArbitraryCapRep
       version: 1,
       description: prev.description ?? 'Generated by scripts/check-no-arbitrary-caps.ts --update-baseline. Per-file, per-rule counts only move down.',
       scopes: ARBITRARY_CAP_SCOPES,
+      scriptExts: SCRIPT_SCAN_EXTS,
       files,
     },
     refused,
@@ -796,7 +796,8 @@ export function serializeBaseline(baseline: ArbitraryCapBaseline): string {
   })
   const files = entries.length === 0 ? '{}' : `{\n${entries.join(',\n')}\n  }`
   const scopes = baseline.scopes ? `\n  "scopes": ${JSON.stringify(baseline.scopes)},` : ''
-  return `{\n  "version": 1,\n  "description": ${JSON.stringify(baseline.description ?? '')},${scopes}\n  "files": ${files}\n}\n`
+  const exts = baseline.scriptExts ? `\n  "scriptExts": ${JSON.stringify(baseline.scriptExts)},` : ''
+  return `{\n  "version": 1,\n  "description": ${JSON.stringify(baseline.description ?? '')},${scopes}${exts}\n  "files": ${files}\n}\n`
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -832,26 +833,11 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     console.error(`${TAG}: ${err instanceof Error ? err.message : String(err)}`)
     return 2
   }
-  const baseRef = (process.env.KOVO_GATE_BASE_REF ?? '').trim()
-  if (baseRef && !update) {
-    const baselineRel = relative(root, baselinePath)
-    const base = loadBaseBaseline(root, baseRef, baselineRel)
-    if (base.kind === 'error') {
-      console.error(`${TAG}: ${base.message}`)
-      return 2
-    }
-    if (base.kind === 'ok') {
-      if (baseline === null) {
-        console.error(`${TAG}: baseline ${baselineRel} exists at ${baseRef} but was deleted on this branch; the ratchet cannot be removed`)
-        return 2
-      }
-      const raised = compareBaselineToBase(base.baseline, baseline)
-      if (raised.length > 0) {
-        for (const r of raised) console.error(`${TAG}: baseline raised above ${baseRef}: ${r}`)
-        console.error(`${TAG}: FAIL (the baseline only moves down relative to the base ref; fix the new hits, do not raise the allowance)`)
-        return 1
-      }
-    }
+  if (!update) {
+    const compare = compareBaselineToBase
+    const gate = enforceBaseRatchet({ root, baselineRel: relative(root, baselinePath), candidate: baseline, parse: parseBaseline, compare })
+    for (const m of gate.messages) console.error(`${TAG}: ${m}`)
+    if (gate.exitCode !== 0) return gate.exitCode
   }
   if (baseline === null && !(update && forceInit)) {
     console.error(`${TAG}: baseline ${baselinePath} missing (bootstrap with --update-baseline --force-init)`)

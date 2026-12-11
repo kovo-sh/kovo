@@ -16,6 +16,7 @@ import {
   TenantIsolationError,
   isSafePathSegment,
   resolvePageLimit,
+  type Run,
   type WorkspaceProjectLatestRun,
   type WorkspaceRecentRunSummary,
   type WorkspaceSummary,
@@ -29,6 +30,16 @@ export {
   type AssetReclassificationResult,
 } from './store-projects-classification.ts'
 
+/** Live run state re-read inside the project-delete transaction. */
+export interface ProjectDeleteLiveRun {
+  readonly id: string
+  readonly status: Run['status']
+  readonly runningAssignments: number
+}
+
+/** In-transaction project-delete precondition: throws to abort (roll back) the delete. */
+export type ProjectDeletePrecondition = (liveRuns: readonly ProjectDeleteLiveRun[]) => void
+
 export class ProjectsRepository extends ProjectsRepositoryInventory {
   /** Typed workspace dashboard summary (projects with run/host/latest-run rollups + recent runs). */
   workspaceSummary(recentLimit = 15): WorkspaceSummary {
@@ -36,74 +47,47 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
     const workspaceId = workspaceList.workspace.id
     const safeRecentLimit = resolvePageLimit(recentLimit, 15)
     const tenantId = this.session.tenantId
+    // Scoped tenants see only runs whose effective tenant (run override, else project) matches.
+    const runTenantSql = (alias: string) =>
+      tenantId ? `and COALESCE(NULLIF(${alias}.tenant_id, 'default'), p.tenant_id, 'default') = ?` : ''
+    const tenantArgs = tenantId ? [tenantId] : []
+    const query = <T>(sql: string, ...args: (string | number)[]) =>
+      this.session.client.prepare(sql).all(...args) as unknown as T[]
 
-    const runCountRows = tenantId
-      ? (this.session.client.prepare(`
-          select r.project_id as projectId, count(*) as runCount
-          from runs r
-          join projects p on p.id = r.project_id
-          where r.workspace_id = ?
-            and COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') = ?
-          group by r.project_id
-        `).all(workspaceId, tenantId) as { projectId: string; runCount: number }[])
-      : (this.session.client.prepare(`
-          select project_id as projectId, count(*) as runCount
-          from runs
-          where workspace_id = ?
-          group by project_id
-        `).all(workspaceId) as { projectId: string; runCount: number }[])
+    const runCountRows = query<{ projectId: string; runCount: number }>(`
+      select r.project_id as projectId, count(*) as runCount
+      from runs r
+      join projects p on p.id = r.project_id
+      where r.workspace_id = ? ${runTenantSql('r')}
+      group by r.project_id
+    `, workspaceId, ...tenantArgs)
     const runCounts = new Map(runCountRows.map(r => [r.projectId, Number(r.runCount)]))
 
-    const hostCountRows = tenantId
-      ? (this.session.client.prepare(`
-          select a.project_id as projectId, count(*) as hostCount
-          from project_assets a
-          join projects p on p.id = a.project_id
-          where p.workspace_id = ? and p.tenant_id = ?
-          group by a.project_id
-        `).all(workspaceId, tenantId) as { projectId: string; hostCount: number }[])
-      : (this.session.client.prepare(`
-          select a.project_id as projectId, count(*) as hostCount
-          from project_assets a
-          join projects p on p.id = a.project_id
-          where p.workspace_id = ?
-          group by a.project_id
-        `).all(workspaceId) as { projectId: string; hostCount: number }[])
+    const hostCountRows = query<{ projectId: string; hostCount: number }>(`
+      select a.project_id as projectId, count(*) as hostCount
+      from project_assets a
+      join projects p on p.id = a.project_id
+      where p.workspace_id = ? ${tenantId ? 'and p.tenant_id = ?' : ''}
+      group by a.project_id
+    `, workspaceId, ...tenantArgs)
     const hostCounts = new Map(hostCountRows.map(r => [r.projectId, Number(r.hostCount)]))
 
     const opConfirmedSql = operatorConfirmedFindingPredicateSql('f')
-    const latestRunRows = tenantId
-      ? (this.session.client.prepare(`
-          select r.id as id, r.project_id as projectId, r.goal as goal, r.status as status, r.phase as phase,
-            r.created_at as startedAt,
-            (select count(*) from findings f where f.run_id = r.id and ${opConfirmedSql}) as confirmedCount,
-            (select count(*) from findings f where f.run_id = r.id and f.superseded_by_finding_id is null) as findingCount
-          from runs r
-          join projects p on p.id = r.project_id
-          where r.workspace_id = ?
-            and COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') = ?
-            and r.id = (
-              select r2.id from runs r2
-              where r2.project_id = r.project_id and r2.workspace_id = r.workspace_id
-                and COALESCE(NULLIF(r2.tenant_id, 'default'), p.tenant_id, 'default') = ?
-              order by r2.created_at desc, r2.rowid desc
-              limit 1
-            )
-        `).all(workspaceId, tenantId, tenantId) as unknown as (WorkspaceProjectLatestRun & { projectId: string })[])
-      : (this.session.client.prepare(`
-          select r.id as id, r.project_id as projectId, r.goal as goal, r.status as status, r.phase as phase,
-            r.created_at as startedAt,
-            (select count(*) from findings f where f.run_id = r.id and ${opConfirmedSql}) as confirmedCount,
-            (select count(*) from findings f where f.run_id = r.id and f.superseded_by_finding_id is null) as findingCount
-          from runs r
-          where r.workspace_id = ?
-            and r.id = (
-              select r2.id from runs r2
-              where r2.project_id = r.project_id and r2.workspace_id = r.workspace_id
-              order by r2.created_at desc, r2.rowid desc
-              limit 1
-            )
-        `).all(workspaceId) as unknown as (WorkspaceProjectLatestRun & { projectId: string })[])
+    const latestRunRows = query<WorkspaceProjectLatestRun & { projectId: string }>(`
+      select r.id as id, r.project_id as projectId, r.goal as goal, r.status as status, r.phase as phase,
+        r.created_at as startedAt,
+        (select count(*) from findings f where f.run_id = r.id and ${opConfirmedSql}) as confirmedCount,
+        (select count(*) from findings f where f.run_id = r.id and f.superseded_by_finding_id is null) as findingCount
+      from runs r
+      join projects p on p.id = r.project_id
+      where r.workspace_id = ? ${runTenantSql('r')}
+        and r.id = (
+          select r2.id from runs r2
+          where r2.project_id = r.project_id and r2.workspace_id = r.workspace_id ${runTenantSql('r2')}
+          order by r2.created_at desc, r2.rowid desc
+          limit 1
+        )
+    `, workspaceId, ...tenantArgs, ...tenantArgs)
     const latestRuns = new Map<string, WorkspaceProjectLatestRun>(latestRunRows.map(r => [r.projectId, {
       id: r.id,
       goal: r.goal,
@@ -114,30 +98,17 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
       findingCount: Number(r.findingCount),
     }]))
 
-    const recentRunRows = tenantId
-      ? (this.session.client.prepare(`
-          select r.id as id, r.project_id as projectId, p.name as projectName, r.goal as goal,
-            r.status as status, r.phase as phase, r.created_at as startedAt,
-            (select count(*) from findings f where f.run_id = r.id and ${opConfirmedSql}) as confirmedCount,
-            (select count(*) from findings f where f.run_id = r.id and f.superseded_by_finding_id is null) as findings
-          from runs r
-          join projects p on p.id = r.project_id
-          where r.workspace_id = ?
-            and COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') = ?
-          order by r.created_at desc, r.rowid desc
-          limit ?
-        `).all(workspaceId, tenantId, safeRecentLimit) as unknown as WorkspaceRecentRunSummary[])
-      : (this.session.client.prepare(`
-          select r.id as id, r.project_id as projectId, p.name as projectName, r.goal as goal,
-            r.status as status, r.phase as phase, r.created_at as startedAt,
-            (select count(*) from findings f where f.run_id = r.id and ${opConfirmedSql}) as confirmedCount,
-            (select count(*) from findings f where f.run_id = r.id and f.superseded_by_finding_id is null) as findings
-          from runs r
-          join projects p on p.id = r.project_id
-          where r.workspace_id = ?
-          order by r.created_at desc, r.rowid desc
-          limit ?
-        `).all(workspaceId, safeRecentLimit) as unknown as WorkspaceRecentRunSummary[])
+    const recentRunRows = query<WorkspaceRecentRunSummary>(`
+      select r.id as id, r.project_id as projectId, p.name as projectName, r.goal as goal,
+        r.status as status, r.phase as phase, r.created_at as startedAt,
+        (select count(*) from findings f where f.run_id = r.id and ${opConfirmedSql}) as confirmedCount,
+        (select count(*) from findings f where f.run_id = r.id and f.superseded_by_finding_id is null) as findings
+      from runs r
+      join projects p on p.id = r.project_id
+      where r.workspace_id = ? ${runTenantSql('r')}
+      order by r.created_at desc, r.rowid desc
+      limit ?
+    `, workspaceId, ...tenantArgs, safeRecentLimit)
 
     return {
       workspace: workspaceList.workspace,
@@ -157,41 +128,65 @@ export class ProjectsRepository extends ProjectsRepositoryInventory {
   }
 
   /**
+   * Tenant-checked project row (the delete guard's pre-read and the in-tx delete share it): `null`
+   * when the project is absent; throws `TenantIsolationError` for a foreign project or for a run
+   * reassigned to a foreign tenant (fail closed before any dispose, row, or file deletion).
+   */
+  private deletableProjectRow(projectId: string): { name: string; tenant: string } | null {
+    const existing = this.session.db.select({ name: tables.projects.name, tenantId: tables.projects.tenantId })
+      .from(tables.projects)
+      .where(and(eq(tables.projects.id, projectId), eq(tables.projects.workspaceId, this.session.workspace.id)))
+      .get()
+    if (!existing) return null
+    const tenant = existing.tenantId || 'default'
+    if (!this.session.tenantId) return { name: existing.name, tenant }
+    if (tenant !== this.session.tenantId) throw new TenantIsolationError(this.session.tenantId, tenant, projectId)
+    const foreignRun = this.session.client.prepare(`
+      SELECT r.id AS id, COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') AS tenant
+      FROM runs r
+      LEFT JOIN projects p ON p.id = r.project_id
+      WHERE r.project_id = ? AND r.workspace_id = ?
+        AND COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') != ?
+      LIMIT 1
+    `).get(projectId, this.session.workspace.id, this.session.tenantId) as { id: string; tenant: string } | undefined
+    if (foreignRun) throw new TenantIsolationError(this.session.tenantId, foreignRun.tenant, foreignRun.id)
+    return { name: existing.name, tenant }
+  }
+
+  private liveProjectRuns(projectId: string): ProjectDeleteLiveRun[] {
+    return this.session.client.prepare(`
+      SELECT r.id AS id, r.status AS status,
+        (SELECT count(*) FROM assignments a WHERE a.run_id = r.id AND a.status = 'running') AS runningAssignments
+      FROM runs r
+      WHERE r.project_id = ? AND r.workspace_id = ?
+    `).all(projectId, this.session.workspace.id).map(row => {
+      const live = row as { id: string; status: Run['status']; runningAssignments: number }
+      return { id: live.id, status: live.status, runningAssignments: Number(live.runningAssignments) }
+    })
+  }
+
+  /** Run ids the active-run delete guard must quiesce, or `null` when the project is already gone. */
+  projectRunIdsForDelete(projectId: string): string[] | null {
+    if (!this.deletableProjectRow(projectId)) return null
+    return this.liveProjectRuns(projectId).map(run => run.id)
+  }
+
+  /**
    * Delete a project, cascading all runs (and their child rows), specs, personas, assets,
    * on-disk run artifacts/sessions, local 0600 persona credentials, and synced repo cache dir.
+   * `inTxPrecondition` re-reads live run state under the IMMEDIATE write lock and throws to roll back.
    */
-  deleteProject(projectId: string): { deleted: boolean; projectId: string; deletedRuns: number } {
+  deleteProject(
+    projectId: string,
+    inTxPrecondition: ProjectDeletePrecondition | null = null,
+  ): { deleted: boolean; projectId: string; deletedRuns: number } {
     this.session.flushNow()
     const committed = this.session.transaction(() => {
-      const existing = this.session.db.select({
-        id: tables.projects.id,
-        name: tables.projects.name,
-        tenantId: tables.projects.tenantId,
-      })
-        .from(tables.projects)
-        .where(and(eq(tables.projects.id, projectId), eq(tables.projects.workspaceId, this.session.workspace.id)))
-        .get()
+      const existing = this.deletableProjectRow(projectId)
       if (!existing) return null
-      const projectTenant = existing.tenantId || 'default'
-      if (this.session.tenantId && projectTenant !== this.session.tenantId) {
-        throw new TenantIsolationError(this.session.tenantId, projectTenant, projectId)
-      }
-      if (this.session.tenantId) {
-        // Fail closed before any row/file deletion if a run was reassigned to a foreign tenant.
-        const foreignRun = this.session.client.prepare(`
-          SELECT r.id AS id, COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') AS tenant
-          FROM runs r
-          LEFT JOIN projects p ON p.id = r.project_id
-          WHERE r.project_id = ? AND r.workspace_id = ?
-            AND COALESCE(NULLIF(r.tenant_id, 'default'), p.tenant_id, 'default') != ?
-          LIMIT 1
-        `).get(projectId, this.session.workspace.id, this.session.tenantId) as { id: string; tenant: string } | undefined
-        if (foreignRun) throw new TenantIsolationError(this.session.tenantId, foreignRun.tenant, foreignRun.id)
-      }
-      const runRows = this.session.db.select({ id: tables.runs.id })
-        .from(tables.runs)
-        .where(and(eq(tables.runs.projectId, projectId), eq(tables.runs.workspaceId, this.session.workspace.id)))
-        .all()
+      const projectTenant = existing.tenant
+      const runRows = this.liveProjectRuns(projectId)
+      inTxPrecondition?.(runRows)
       const personaRows = this.session.db.select({ credentialId: tables.personas.credentialId })
         .from(tables.personas)
         .where(and(eq(tables.personas.projectId, projectId), eq(tables.personas.workspaceId, this.session.workspace.id)))

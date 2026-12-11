@@ -3,23 +3,19 @@
  *
  * - `captureV9ExchangeCustody`: the single authoritative v9 broker-exchange custody capture. It records two planes:
  *   strict broker-observed custody metadata (`meta.brokerReqHeaders`, never overlaid) and the host-only causal TRACE
- *   plane fed to `trace-proof-compiler.ts`. CA-W2 D2a: the trace plane keeps non-secret query params and caller headers
+ *   plane fed to `core/ports/recorded-exchange.ts`. CA-W2 D2a: the trace plane keeps non-secret query params and caller headers
  *   verbatim. It does not take the heuristic broker `redact()` view, which turns token/sessionId/CSRF-style keys into
  *   literal `[redacted]` placeholders that the compiler would replay as-is. It scrubs only EXACT named secrets.
  * - `stripNamedSecrets`: exact named-secret scrub (no heuristic key/shape erasure).
  * - `decodeRecordedResponseJson`: record-time Next.js Server Action RSC Flight decode, so every downstream consumer
  *   (tenancy verifier, baseline-id registry, transcript adjudicator) reads the same structured `responseJson`.
  */
-import {
-  normalizeCapabilityHandleKey,
-  type CredentialProvenanceStore,
-} from '../core/auth/credential-provenance.ts'
 import { extractNextActionFlightData } from '../core/http/next-flight.ts'
 import type { WireCredentialProvenance } from '../boundary/transport/broker.ts'
 import { REDACTION_SENTINEL_RE } from '../boundary/custody/derived.ts'
 import type { SignedUrlPersonaPrivilege } from '../kernel/index.ts'
 import type { NamedSecret } from '../redact.ts'
-import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 
 export interface HostExchangeCustodyMeta {
   readonly bodySha256?: string
@@ -60,33 +56,24 @@ export function decodeRecordedResponseJson(
   return parsed !== undefined ? parsed : extractNextActionFlightData(headers, body, origin)
 }
 
-/** Recorded v9 exchange plus derived-credential custody read by `transcript-adjudicator` provenance enrichment. */
+/** Recorded v9 exchange plus the consumed `cap:` handles read by the transcript adjudicator. */
 type V9RecordedExchange = RecordedRequestExchange & {
   readonly consumedCapabilities?: readonly string[]
-  readonly derivedCredentialId?: string
-  readonly injectedRequestDigests?: readonly string[]
 }
 
-/**
- * Capability-authenticated send (`capabilityId`, never persona-injected): the consumed `cap:` handle plus, when the
- * run's `CredentialProvenanceStore` tracks it, the derived credential context id and its injected value digest.
- */
+/** Canonical `cap:`-prefixed capability handle key ('' for a blank handle). */
+function normalizeCapabilityHandleKey(handle: string): string {
+  const t = handle.trim()
+  if (!t) return ''
+  return t.startsWith('cap:') ? t : `cap:${t}`
+}
+
+/** Capability-authenticated send (`capabilityId`, never persona-injected): the consumed `cap:` handle. */
 function capabilityCustody(
   capabilityId: string | null | undefined,
-  provenance: CredentialProvenanceStore | null | undefined,
-): Pick<
-  V9RecordedExchange,
-  'consumedCapabilities' | 'derivedCredentialId' | 'injectedRequestDigests'
-> {
+): Pick<V9RecordedExchange, 'consumedCapabilities'> {
   const handle = typeof capabilityId === 'string' ? normalizeCapabilityHandleKey(capabilityId) : ''
-  if (!handle) return {}
-  const ctx = provenance?.resolveByCapabilityHandle(handle) ?? null
-  return {
-    consumedCapabilities: [handle],
-    ...(ctx
-      ? { derivedCredentialId: ctx.contextId, injectedRequestDigests: [ctx.valueDigest] }
-      : {}),
-  }
+  return handle ? { consumedCapabilities: [handle] } : {}
 }
 
 const lowerKeys = (headers: Readonly<Record<string, string>>): Record<string, string> =>
@@ -100,8 +87,6 @@ export function captureV9ExchangeCustody(input: {
   readonly principalTier?: string | null
   /** Engine `capabilityId` (vault id or `cap:` handle) whose value the send carried; stamped as `consumedCapabilities`. */
   readonly capabilityId?: string | null
-  /** Run-scoped derived-credential store (the SAME instance World Builder registers into) for `derivedCredentialId`. */
-  readonly credentialProvenance?: CredentialProvenanceStore | null
   /** Filtered headers actually passed to broker (`brokerReq.headers`, already stripped of persona-owned headers when `usePersona`). */
   readonly sentRequestHeaders?: Readonly<Record<string, string>>
   /** Pre-redaction `brokerReq.pathAndQuery` (D2a). When set, it is recorded on the trace plane with exact named secrets scrubbed. */
@@ -185,7 +170,7 @@ export function captureV9ExchangeCustody(input: {
     responseBody: input.responseBody,
     ...(input.responseJson !== undefined ? { responseJson: input.responseJson } : {}),
     timestampMs: input.timestampMs,
-    ...capabilityCustody(input.capabilityId, input.credentialProvenance),
+    ...capabilityCustody(input.capabilityId),
   }
   return { recorded, meta }
 }

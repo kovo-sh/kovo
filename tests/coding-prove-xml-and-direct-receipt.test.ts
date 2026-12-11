@@ -17,16 +17,13 @@ import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/se
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { CANONICAL_PROVE_ORACLES } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import {
-  frameProveHttpResponse,
-  parseStructuredProveResponse,
-} from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
+import { parseStructuredProveResponse } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import {
   evaluateSingleHopProof,
   settleSingleHopProve,
 } from '../src/server/verify/coding-prove/prove-single-hop.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
-import { structuredResponseField } from '../src/server/verify/inline/xml-response-projection.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
 const XML = { 'Content-Type': 'application/xml; charset=utf-8' }
@@ -70,17 +67,13 @@ describe('(a) XML wire codec', () => {
       '<ok><id>1</id></ko>',
     ]) {
       assert.equal(decodeXmlWireBody(XML, body), null, body)
-      assert.deepEqual(structuredResponseField({ responseHeaders: XML, responseBody: body }), {})
     }
   })
 
-  it('a denial document projects faithfully through prove json() and the verifier projection', () => {
+  it('a denial document projects faithfully through prove json()', () => {
     const body = '<error code="403"><message>Access denied</message></error>'
     const denial = { error: { message: 'Access denied', code: '403' } }
     assert.deepEqual(parseStructuredProveResponse(body, XML), denial)
-    assert.deepEqual(structuredResponseField({ responseHeaders: XML, responseBody: body }), {
-      responseJson: denial,
-    })
     const framed = frameProveHttpResponse(
       { status: 403, responseHeaders: XML, exchangeId: 'gx-1' },
       body,

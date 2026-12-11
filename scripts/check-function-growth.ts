@@ -8,7 +8,9 @@
  *     or function > 600L
  *   - `--baseline`: monotone shrink-only ratchet against `scripts/size-baseline.json`:
  *       * Fails on any NEW over-limit file/function or line-count growth above baseline,
- *         UNLESS the commit range carries a `Split-ticket: <id>` trailer.
+ *         UNLESS the commit range carries a `Split-ticket: <id> <path>...` trailer naming the grown
+ *         file (path-scoped; see scripts/lib/split-ticket-scope.mts). The range is `--base <ref>..HEAD`
+ *         (default `$KOVO_GATE_BASE_REF`; unresolvable base fails closed), else the tip commit only.
  *       * Fails (`prune-fail`) if any baselined file/function shrunk or dropped below limit
  *         without pruning the baseline via `--write-baseline`.
  *   - `--write-baseline`: strictly removal/shrink-only update of `scripts/size-baseline.json`
@@ -25,6 +27,7 @@
  * Usage:
  *   node scripts/check-function-growth.ts                     # warn-only (exit 0)
  *   node scripts/check-function-growth.ts --baseline          # enforce monotone size ratchet
+ *   node scripts/check-function-growth.ts --baseline --base main   # Split-tickets from main..HEAD
  *   node scripts/check-function-growth.ts --write-baseline    # shrink-only baseline prune
  *   node scripts/check-function-growth.ts --json              # machine-readable JSON output
  *   node scripts/check-function-growth.ts --baseline --current-wave W2   # also fail expired shims
@@ -45,6 +48,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { ledgerLinkedGroup, loadRepoMoveLedger, validateLedgerEntries } from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
+import { runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
+import {
+  extractSplitTicketScopes,
+  readSplitTicketCommitMessages,
+  splitTicketsCoveringFile,
+  type SplitTicketScope,
+} from './lib/split-ticket-scope.mts'
 
 export interface FunctionSpan {
   file: string
@@ -97,8 +107,11 @@ export interface LedgerMassGroupEval {
 export interface SizeBaselineEval {
   baselinePath: string
   baselineExists: boolean
+  /** Ticket ids that waived at least one grown key (path-scoped `Split-ticket: <id> <path>`). */
   splitTickets: string[]
   allowedBySplitTicket: boolean
+  /** Grown file/function keys waived by a `Split-ticket:` whose scope covers the key's file. */
+  ticketedGrowthKeys: string[]
   grownFiles: SizeDeltaRecord[]
   grownFunctions: SizeDeltaRecord[]
   shrunkFiles: SizeDeltaRecord[]
@@ -152,7 +165,6 @@ export const DEFAULT_MAX_FILE_LINES = 2000
 export const DEFAULT_MAX_FN_LINES = 600
 export const DEFAULT_TOP_N = 15
 export const DEFAULT_BASELINE_FILE = 'scripts/size-baseline.json'
-export const SPLIT_TICKET_TRAILER_RE = /^\s*Split-ticket:\s*([A-Za-z0-9][A-Za-z0-9._:/-]{1,80})(?:\s+.*)?$/gim
 
 function resolveFunctionName(node: ts.FunctionLikeDeclarationBase): string {
   if ('name' in node && node.name) {
@@ -283,41 +295,6 @@ function collectTsFiles(dir: string): string[] {
   return results
 }
 
-/** Extract all valid `Split-ticket: <id>` trailer values from commit message bodies. */
-export function extractSplitTickets(commitMessages: readonly string[]): string[] {
-  const tickets: string[] = []
-  const seen = new Set<string>()
-  for (const msg of commitMessages) {
-    SPLIT_TICKET_TRAILER_RE.lastIndex = 0
-    for (const match of msg.matchAll(SPLIT_TICKET_TRAILER_RE)) {
-      const id = match[1]?.trim()
-      if (id && !seen.has(id)) {
-        seen.add(id)
-        tickets.push(id)
-      }
-    }
-  }
-  return tickets
-}
-
-function readGitCommitMessages(rootDir: string, baseRef?: string | null): string[] {
-  try {
-    const args = baseRef
-      ? ['-C', rootDir, 'log', '--format=%B%x00', `${baseRef}..HEAD`]
-      : ['-C', rootDir, 'log', '-1', '--format=%B%x00']
-    const raw = execFileSync('git', args, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-    return raw
-      .split('\0')
-      .map(s => s.trim())
-      .filter(Boolean)
-  } catch {
-    return []
-  }
-}
-
 export function loadSizeBaseline(baselinePath: string): SizeBaseline | null {
   if (!existsSync(baselinePath)) return null
   const parsed = JSON.parse(readFileSync(baselinePath, 'utf8')) as SizeBaseline
@@ -424,7 +401,7 @@ function compareAgainstBaseline(
   oversizedFunctions: readonly FunctionSpan[],
   allFileLineMap: ReadonlyMap<string, number>,
   allFnLineMap: ReadonlyMap<string, number>,
-  splitTickets: string[],
+  splitTicketScopes: readonly SplitTicketScope[],
   ledger: PathMoveLedger,
 ): SizeBaselineEval {
   const grownFiles: SizeDeltaRecord[] = []
@@ -498,9 +475,18 @@ function compareAgainstBaseline(
   shrunkFiles.sort((a, b) => a.key.localeCompare(b.key))
   shrunkFunctions.sort((a, b) => a.key.localeCompare(b.key))
 
-  const totalGrowth = grownFiles.length + grownFunctions.length
-  const allowedBySplitTicket = totalGrowth > 0 && splitTickets.length > 0
-  const unticketedGrowthCount = allowedBySplitTicket ? 0 : totalGrowth
+  // Split-ticket waivers are path-scoped: each grown key is waived only by a ticket naming its file.
+  const splitTicketSet = new Set<string>()
+  const ticketedGrowthKeys: string[] = []
+  for (const d of [...grownFiles, ...grownFunctions]) {
+    const ids = splitTicketsCoveringFile(splitTicketScopes, fileOfSizeKey(d.key))
+    if (ids.length === 0) continue
+    ticketedGrowthKeys.push(d.key)
+    for (const id of ids) splitTicketSet.add(id)
+  }
+  const splitTickets = [...splitTicketSet]
+  const allowedBySplitTicket = ticketedGrowthKeys.length > 0
+  const unticketedGrowthCount = grownFiles.length + grownFunctions.length - ticketedGrowthKeys.length
   const unprunedShrinkCount = shrunkFiles.length + shrunkFunctions.length
 
   return {
@@ -508,6 +494,7 @@ function compareAgainstBaseline(
     baselineExists: true,
     splitTickets,
     allowedBySplitTicket,
+    ticketedGrowthKeys,
     grownFiles,
     grownFunctions,
     shrunkFiles,
@@ -597,6 +584,7 @@ export function runFunctionGrowthCheck(options: FunctionGrowthOptions = {}): Fun
       baselineExists: existing !== null,
       splitTickets: [],
       allowedBySplitTicket: false,
+      ticketedGrowthKeys: [],
       grownFiles: [],
       grownFunctions: [],
       shrunkFiles: [],
@@ -627,7 +615,7 @@ export function runFunctionGrowthCheck(options: FunctionGrowthOptions = {}): Fun
       if (existing) {
         // Honor the same allowances as `--baseline`: Split-ticket trailers in the commit range and
         // ledger-conserved moves/splits; any other growth is refused (shrink/removal-only).
-        const commitMessages = options.commitMessages ?? readGitCommitMessages(rootDir, options.baseRef)
+        const commitMessages = options.commitMessages ?? readSplitTicketCommitMessages(rootDir, options.baseRef)
         const evalRes = compareAgainstBaseline(
           existing,
           relBase,
@@ -635,7 +623,7 @@ export function runFunctionGrowthCheck(options: FunctionGrowthOptions = {}): Fun
           oversizedFunctions,
           allFileLineMap,
           allFnLineMap,
-          extractSplitTickets(commitMessages),
+          extractSplitTicketScopes(commitMessages),
           ledger,
         )
         if (evalRes.unticketedGrowthCount > 0) {
@@ -647,7 +635,7 @@ export function runFunctionGrowthCheck(options: FunctionGrowthOptions = {}): Fun
             error:
               `Refusing --write-baseline: baseline is strictly shrink/removal-only, but ` +
               `${evalRes.grownFiles.length} file(s) and ${evalRes.grownFunctions.length} function(s) grew above baseline ` +
-              `(no Split-ticket: trailer in the commit range and not a ledger-conserved move/split).`,
+              `(no path-scoped Split-ticket: <id> <path> trailer in the commit range and not a ledger-conserved move/split).`,
             durationMs: Date.now() - t0,
           }
         }
@@ -672,8 +660,7 @@ export function runFunctionGrowthCheck(options: FunctionGrowthOptions = {}): Fun
         durationMs: Date.now() - t0,
       }
     }
-    const commitMessages = options.commitMessages ?? readGitCommitMessages(rootDir, options.baseRef)
-    const splitTickets = extractSplitTickets(commitMessages)
+    const commitMessages = options.commitMessages ?? readSplitTicketCommitMessages(rootDir, options.baseRef)
     const baselineEval = compareAgainstBaseline(
       existing,
       relBase,
@@ -681,7 +668,7 @@ export function runFunctionGrowthCheck(options: FunctionGrowthOptions = {}): Fun
       oversizedFunctions,
       allFileLineMap,
       allFnLineMap,
-      splitTickets,
+      extractSplitTicketScopes(commitMessages),
       ledger,
     )
     const ok = baselineEval.unticketedGrowthCount === 0 && baselineEval.unprunedShrinkCount === 0
@@ -922,6 +909,12 @@ function parseArgs(argv: string[]): FunctionGrowthOptions & { json: boolean; sug
     else if (arg === '--max-file-lines' && argv[i + 1]) opts.maxFileLines = Number(argv[++i]!)
     else if (arg === '--max-fn-lines' && argv[i + 1]) opts.maxFnLines = Number(argv[++i]!)
     else if (arg === '--current-wave' && argv[i + 1]) opts.currentWave = argv[++i]!
+    else if (arg === '--base' && argv[i + 1]) opts.baseRef = argv[++i]!
+    else throw new Error(`check-function-growth: unknown or valueless argument '${arg}'`)
+  }
+  // Merge-train / CI export the gate base; the Split-ticket lookup then spans the whole branch range.
+  if (opts.baseRef === undefined && process.env.KOVO_GATE_BASE_REF?.trim()) {
+    opts.baseRef = process.env.KOVO_GATE_BASE_REF.trim()
   }
   if (opts.currentWave === undefined && process.env.KOVO_CURRENT_WAVE?.trim()) {
     opts.currentWave = process.env.KOVO_CURRENT_WAVE.trim()
@@ -930,7 +923,13 @@ function parseArgs(argv: string[]): FunctionGrowthOptions & { json: boolean; sug
 }
 
 export function main(): void {
-  const opts = parseArgs(process.argv.slice(2))
+  let opts: ReturnType<typeof parseArgs>
+  try {
+    opts = parseArgs(process.argv.slice(2))
+  } catch (err) {
+    console.error((err as Error).message)
+    process.exit(2)
+  }
   if (opts.suggest) {
     const suggest = buildHeadroomSuggestions({
       rootDir: opts.rootDir,
@@ -971,20 +970,19 @@ export function main(): void {
           `${g.absorbedKeys.length > 0 ? ` (absorbed ${g.absorbedKeys.length} delta(s))` : ''}`,
       )
     }
+    const tagOf = (key: string): string => (ev.ticketedGrowthKeys.includes(key) ? 'TICKETED-GROWTH' : 'FAIL-GROWTH')
     if (ev.grownFiles.length > 0) {
-      const tag = ev.allowedBySplitTicket ? 'TICKETED-GROWTH' : 'FAIL-GROWTH'
       console.log(`\nOver-limit file growth (${ev.grownFiles.length}):`)
       for (const d of ev.grownFiles) {
         const base = d.baselineLines === null ? `NEW(>${report.maxFileLines})` : String(d.baselineLines)
-        console.log(`  ${tag}  ${d.key}: ${base} -> ${d.actualLines} (+${d.delta}L)`)
+        console.log(`  ${tagOf(d.key)}  ${d.key}: ${base} -> ${d.actualLines} (+${d.delta}L)`)
       }
     }
     if (ev.grownFunctions.length > 0) {
-      const tag = ev.allowedBySplitTicket ? 'TICKETED-GROWTH' : 'FAIL-GROWTH'
       console.log(`\nOver-limit function growth (${ev.grownFunctions.length}):`)
       for (const d of ev.grownFunctions) {
         const base = d.baselineLines === null ? `NEW(>${report.maxFnLines})` : String(d.baselineLines)
-        console.log(`  ${tag}  ${d.key}: ${base} -> ${d.actualLines} (+${d.delta}L)`)
+        console.log(`  ${tagOf(d.key)}  ${d.key}: ${base} -> ${d.actualLines} (+${d.delta}L)`)
       }
     }
     if (ev.shrunkFiles.length > 0 || ev.shrunkFunctions.length > 0) {
@@ -1025,5 +1023,6 @@ export function main(): void {
 
 const isMain = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 if (isMain) {
-  main()
+  // An unresolvable `--base` / KOVO_GATE_BASE_REF fails closed (exit 3) instead of reading zero Split-tickets.
+  process.exit(runGateFailingClosedOnGitRead('check-function-growth', process.argv.includes('--json'), () => (main(), 0)))
 }

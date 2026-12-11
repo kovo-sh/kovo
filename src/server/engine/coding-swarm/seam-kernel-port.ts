@@ -1,7 +1,7 @@
 /**
  * The seam bridge's `kernel` port (extracted from `seam-runtime-bridge.ts`, C38 W3 S8c). Every `CodingProveHost` /
  * kernel confirmation settles ONCE and persists directly through the run's `FindingSink`
- * (`swarmRuntime.persistHostConfirmedReceipt`); nothing re-settles through `verifyFinding`:
+ * (`swarmRuntime.persistHostConfirmedReceipt`); nothing re-settles it:
  *
  *   - `prove`          -> the shared single-hop primitive (`settleSingleHopProve`, hosted runtime parity) over the seam
  *                         fact log and the port's bound confirmation kernel; a kernel confirmation persists as a
@@ -19,15 +19,18 @@
  *                         port (`guardAnchors`: `--guard-anchor`, `kovo.bind({ guardAnchor })` or the auto-resolved
  *                         route guard), both judged inside the host round by the untouched kernel.
  *   - Rejected rounds  -> the run's lead tap (structured codes + host exchange ids only), never only a counter.
+ *   - Source leads     -> `postSourceLead` hands each worker `kovo-board lead` / child final reply to the run's
+ *                         durable board (`swarmRuntime.persistSwarmLead`) at emission time; a seam without a swarm
+ *                         runtime or a refused write is counted + evented (`coding_swarm.source_lead.*`), never silent.
  *   - KIS              -> every host RBAC kernel evaluation persists its Kernel-Input Snapshot (`liveKisSink`, the
- *                         capsule `verify_finding` writes): the lead tap's `premise_gap` admission replays it.
+ *                         secret-free capsule): the lead tap's `premise_gap` admission replays it.
  *   - Verdict events   -> every final `prove` / `runProofScript` verdict emits ONE `v9.option7.verify_result` event.
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
  *   - Prove artifacts -> a host-confirmed script that the FindingSink persisted is stored as the finding's versioned
  *                         `PersistedProveArtifact` (no minted values) via `swarmRuntime.persistProveArtifact`.
  *   - `runExploreScript` -> one zero-custody `kovo.round === 0` round on the same prove host: it never settles and never
- *                         reaches `verifyFinding` / the `FindingSink`.
+ *                         reaches the `FindingSink`.
  *   - Round custody   -> the prove host's origin quiesce port is the run broker's (`seam.v9ProveRoundBroker`, C47-MWPI
  *                         W1-S3a): a proof round's first hop on an origin acquires its `EXCLUSIVE_PROVE` lease, every
  *                         hop carrying the round's `leaseToken` re-enters it on the broker (`workerId` + token), and
@@ -44,12 +47,13 @@ import type {
   RuntimeHttpResponse,
   RuntimeProveInput,
   RuntimeProveResult,
+  RuntimeSourceLead,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
-  CANONICAL_PROVE_ORACLES,
   createCodingProveHost,
   resolveOracleRoute,
   type CodingProvePersonaInfo,
+  type CodingProveWsSend,
 } from '../../verify/coding-prove/index.ts'
 import type {
   CodingProveHostOptions,
@@ -66,18 +70,22 @@ import {
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import type {
+  ProveBrowserBinding,
   ProveKernelSnapshotPort,
   ProveOriginQuiescePort,
+  ProveWebsocketPort,
 } from '../../verify/coding-prove/prove-host-core.ts'
+import type { ProveHopQuiesce } from '../../verify/coding-prove/prove-round-quiesce.ts'
+import { withBrowserQuiesce } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { ProveFsSentinelPort } from '../../verify/coding-prove/prove-host-ports.ts'
 import { liveKernelKisTaps } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
 import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
-import type { V9QuiesceHold } from '../live-egress.ts'
+import type { V9QuiesceHold, V9WsQuiesce } from '../live-egress.ts'
 import { brokerSessionHandle } from '../live-wire-body.ts'
-import { ALL_VERIFY_FINDING_ORACLES } from '../tools/verify-finding.ts'
 import type { HostConfirmedProofReceipt } from './seam-host-receipt.ts'
 import { assertNever } from './seam-contracts.ts'
+import type { VerifySettlementSource } from './swarm-floor.ts'
 
 /**
  * Where the run's `kovo.mint('fsSentinel')` plants: `mounted_lab` hands the containerized target's lab mount port
@@ -150,37 +158,20 @@ export interface SeamKernelState {
   bump(name: string, delta?: number): void
 }
 
-const VERIFY_FINDING_ORACLES: ReadonlySet<string> = new Set(ALL_VERIFY_FINDING_ORACLES)
-
 /**
- * The `verify_finding` family id for an engine-facing prove oracle name (the lead tap keys on it). `listOracles()`
- * advertises the prove-route canonicals (`cross_tenant_read`, ...), which `verify_finding` does not know: resolve
- * through the shared route table (the route's own names first, then a sibling route with the same settlement + kernel
- * vulnClass). An unroutable name passes through unchanged.
+ * The lead-tap family of an engine-facing prove oracle name: its registered route canonical (`ORACLE_SPEC_REGISTRY`
+ * via `resolveOracleRoute`, so an alias such as `tenancy_canary` keys the same family as `cross_tenant_read`). A name
+ * the registry does not route (a kernel v8 family id) passes through unchanged.
  */
-function verifyFindingOracleOf(oracle: string): string {
+function routeFamilyOf(oracle: string): string {
   const given = oracle.trim()
-  if (VERIFY_FINDING_ORACLES.has(given)) return given
-  const route = resolveOracleRoute(given)
-  if (!route) return given
-  const siblings = CANONICAL_PROVE_ORACLES.map(resolveOracleRoute).filter(
-    r =>
-      r !== null &&
-      r !== route &&
-      r.settlement === route.settlement &&
-      r.kernelVulnClass === route.kernelVulnClass,
-  )
-  for (const r of [route, ...siblings]) {
-    const hit = [r!.canonical, ...r!.aliases].find(n => VERIFY_FINDING_ORACLES.has(n))
-    if (hit) return hit
-  }
-  return given
+  return resolveOracleRoute(given)?.canonical ?? given
 }
 
 /**
  * A route alias the catalog also settles as its own dialect mode (the `protocol_state` sub-oracles, `sqli_error`,
  * `open_redirect`, ...): a distinct settlement, never a synonym, so it keys its own lead instead of collapsing onto
- * whichever sibling alias `verifyFindingOracleOf` meets first. `null` when neither name is such an alias.
+ * its route canonical. `null` when neither name is such an alias.
  */
 function settledSubOracleOf(names: readonly (string | null)[]): string | null {
   for (const raw of names) {
@@ -191,15 +182,14 @@ function settledSubOracleOf(names: readonly (string | null)[]): string | null {
   return null
 }
 
-/** The `verify_finding` family of a rejected proof round (known mode, then settled sub-oracle, then route oracle). */
+/** The lead-tap family of a rejected proof round (settled sub-oracle, then the route canonical). */
 export function rejectionFamilyOf(r: CodingProveRejection): string {
-  if (r.mode && VERIFY_FINDING_ORACLES.has(r.mode)) return r.mode
-  return settledSubOracleOf([r.mode, r.oracle]) ?? verifyFindingOracleOf(r.oracle)
+  return settledSubOracleOf([r.mode, r.oracle]) ?? routeFamilyOf(r.oracle)
 }
 
 /**
  * The run's KIS store as the prove host's kernel-snapshot tap: each host RBAC kernel evaluation persists the same
- * secret-free capsule `verify_finding` writes (`liveKisSink`), so the lead tap's `premise_gap` admission replays it.
+ * secret-free capsule (`liveKisSink`), so the lead tap's `premise_gap` admission replays it.
  */
 function seamKernelSnapshotPort(st: SeamKernelState): ProveKernelSnapshotPort {
   const personas = st.seam.swarmRuntime?.personas
@@ -247,14 +237,48 @@ function tapRoundRejection(st: SeamKernelState, r: CodingProveRejection): void {
   st.bump('kernel.script_rejection_tapped')
 }
 
+/** One worker source lead -> the run's durable board (auxiliary to every verdict: a refusal is counted + evented). */
+function persistSourceLead(st: SeamKernelState, lead: RuntimeSourceLead): void {
+  const runtime = st.seam.swarmRuntime
+  const detail = { workerId: lead.workerId, mode: lead.mode, source: lead.source }
+  if (!runtime) {
+    st.bump('coding_swarm.source_lead.unbound')
+    st.seam.storage.event(
+      st.runId,
+      'coding_swarm.source_lead.unbound',
+      'Source lead not persisted',
+      detail,
+    )
+    return
+  }
+  try {
+    runtime.persistSwarmLead(lead)
+    st.bump('coding_swarm.source_lead.persisted')
+  } catch (err) {
+    st.bump('coding_swarm.source_lead.persist_failed')
+    const error = err instanceof Error ? err.message : String(err)
+    st.seam.storage.event(
+      st.runId,
+      'coding_swarm.source_lead.persist_failed',
+      'Source lead not persisted',
+      {
+        ...detail,
+        error,
+      },
+    )
+  }
+}
+
 /**
  * One final seam verdict -> the run's structured verdict event (`v9.option7.verify_result`, the same secret-free
- * stream `verifyFinding` feeds), so run forensics / recall / coverage readers see every prove-host and single-hop
- * settlement. Codes and ids only (never request / response material); the event never alters the verdict.
+ * secret-free stream), so run forensics / recall / coverage readers see every prove-host and single-hop
+ * settlement. Codes and ids only (never request / response material); the event never alters the verdict. `source`
+ * tags the caller (`floor` single-hop differential vs. `agent_prove` proof script) so readers never conflate them.
  */
 function reportSeamVerdict(
   st: SeamKernelState,
   mode: HostConfirmedProofReceipt['settlement'],
+  source: VerifySettlementSource,
   v: {
     readonly confirmed: boolean
     readonly oracle: string
@@ -267,11 +291,19 @@ function reportSeamVerdict(
     'v9.option7.verify_result',
     `${v.oracle} ${v.confirmed ? 'confirmed' : 'rejected'}`,
     v.confirmed
-      ? { verified: true, outcome: 'confirmed', mode, oracleId: v.oracle, findingId: v.findingId }
+      ? {
+          verified: true,
+          outcome: 'confirmed',
+          mode,
+          source,
+          oracleId: v.oracle,
+          findingId: v.findingId,
+        }
       : {
           verified: false,
           outcome: 'rejected',
           mode,
+          source,
           oracleId: v.oracle,
           failedStage: v.failedStage,
           rejectedBy: v.reasonCode ?? 'kernel_rejected',
@@ -280,11 +312,64 @@ function reportSeamVerdict(
   )
 }
 
-/** A proof round's broker custody: the lease-forwarding prove send, the round-end jar disposal, the quiesce port. */
+/**
+ * A proof round's broker custody: the lease-forwarding prove send, `kovo.ws` port and `kovo.browser` binding, the
+ * round-end jar disposal, the quiesce port.
+ */
 export interface SeamRoundCustody {
   readonly send: SeamProveSend
+  readonly sendWebsocket: ProveWebsocketPort
+  readonly browser: ProveBrowserBinding
   readonly endSession: ProveSessionEnd
   readonly originQuiesce: ProveOriginQuiescePort
+}
+
+/**
+ * A round broker entry's admission on the run broker: a proof hop's `round_lease` token rides the round broker's worker
+ * (the barrier refuses a token presented under another worker), exactly as the round `send` forwards an HTTP hop's
+ * lease; a hop lease passes.
+ */
+function seamHopQuiesce(
+  quiesce: ProveHopQuiesce,
+  workerId: string | null,
+  api: string,
+): V9WsQuiesce {
+  switch (quiesce.kind) {
+    case 'hop_lease':
+      return quiesce
+    case 'round_lease':
+      // An unbound round custody exposes an `unavailable` quiesce port, so no round lease can exist without a worker.
+      if (workerId === null) throw new Error(`${api}: a round lease without the seam round broker`)
+      return { kind: 'round_lease', hold: { workerId, leaseToken: quiesce.leaseToken } }
+    default:
+      return assertNever(quiesce, 'ProveHopQuiesce')
+  }
+}
+
+/** The seam's `kovo.ws` port: every conversation enters on its round admission ({@link seamHopQuiesce}). */
+function seamWebsocketPort(st: SeamKernelState, workerId: string | null): ProveWebsocketPort {
+  const ws = st.seam.v9WebSocketTransport ?? null
+  if (!ws) return { kind: 'unavailable', reason: 'seam_websocket_transport_absent' }
+  const send: CodingProveWsSend = async (persona, req, quiesce) =>
+    ws(persona, req, seamHopQuiesce(quiesce, workerId, 'kovo.ws'))
+  return { kind: 'bound', send }
+}
+
+/**
+ * The seam's `kovo.browser` binding: each round opens the run's ONE broker-proxied `ScopedBrowser` on its own quiesce
+ * admission, so a page subrequest to an origin the round holds re-enters the round's lease ({@link seamHopQuiesce})
+ * instead of parking behind it until the visit aborts.
+ */
+function seamBrowserBinding(st: SeamKernelState, workerId: string | null): ProveBrowserBinding {
+  const browser = st.seam.browser
+  if (!browser) return { kind: 'unavailable', reason: 'seam_browser_absent' }
+  return {
+    kind: 'bound',
+    forRound: quiesceOf =>
+      withBrowserQuiesce(browser, async origin =>
+        seamHopQuiesce(await quiesceOf(origin), workerId, 'kovo.browser'),
+      ),
+  }
 }
 
 /**
@@ -302,6 +387,8 @@ export function createSeamRoundCustody(
     st.bump('kernel.round_custody_unbound')
     return {
       send: proveSend,
+      sendWebsocket: seamWebsocketPort(st, null),
+      browser: seamBrowserBinding(st, null),
       endSession: () => st.bump('kernel.round_session_unreleased'),
       originQuiesce: { kind: 'unavailable', reason: 'seam_prove_round_broker_absent' },
     }
@@ -346,6 +433,8 @@ export function createSeamRoundCustody(
       send,
       (proveSend as { byteBodies?: true }).byteBodies ? { byteBodies: true as const } : {},
     ),
+    sendWebsocket: seamWebsocketPort(st, workerId),
+    browser: seamBrowserBinding(st, workerId),
     endSession,
     originQuiesce,
   }
@@ -369,7 +458,6 @@ export function createSeamKernelPort(
   onOutcome?: CodingProveHostOptions['onOutcome'],
 ): SeamKernelPort {
   const ledger = st.seam.swarmRuntime?.liveRoleDenialLedger ?? null
-  const wsTransport = st.seam.v9WebSocketTransport ?? null
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
   const factLog = st.seam.swarmRuntime?.factLog ?? null
   // Proof rounds hold their exclusive quiesce lease on the run broker; round end releases it + the round's jar.
@@ -399,13 +487,10 @@ export function createSeamKernelPort(
     kernelSnapshots: seamKernelSnapshotPort(st),
     onCounter: (name, delta) => st.bump(name, delta),
     onRejected: r => tapRoundRejection(st, r),
-    sendWebsocket: wsTransport
-      ? { kind: 'bound', send: wsTransport }
-      : { kind: 'unavailable', reason: 'seam_websocket_transport_absent' },
-    // `kovo.browser`: the run's ONE broker-proxied `ScopedBrowser` (absent => every call fails closed).
-    browserPort: st.seam.browser
-      ? { kind: 'bound', port: st.seam.browser }
-      : { kind: 'unavailable', reason: 'seam_browser_absent' },
+    // `kovo.ws` hops of a proof round re-enter the round's quiesce lease on the run broker (as `send` above).
+    sendWebsocket: rounds.sendWebsocket,
+    // `kovo.browser`: the run's ONE broker-proxied `ScopedBrowser`, its round subrequests on the round's lease (as `ws`).
+    browserPort: rounds.browser,
     // The run's canary broker: real `kovo.mint('oobCanary')` callbacks + fact-log OOB events on the receipt.
     oobCustody: st.seam.swarmRuntime?.oobCustody ?? {
       kind: 'unavailable',
@@ -419,13 +504,15 @@ export function createSeamKernelPort(
         ? { kind: 'live', counters: Object.fromEntries(st.counters) }
         : { kind: 'unavailable', reason: 'seam_kernel_state_counters_unbound' },
     listOracles: () => proveHost.listOracles(),
-    // Zero custody, never settled: the outcome is returned as-is (no `verifyFinding`, no `FindingSink`).
+    // Zero custody, never settled: the outcome is returned as-is (no `FindingSink`).
     runExploreScript: input => proveHost.runExploreScript(input),
+    postSourceLead: lead => persistSourceLead(st, lead),
     async prove(input: RuntimeProveInput): Promise<RuntimeProveResult> {
       st.bump('kernel.prove_calls')
       const result = settleProve(input)
       st.bump(result.confirmed ? 'kernel.confirmed' : `kernel.rejected.${result.reasonCode}`)
-      reportSeamVerdict(st, 'single_hop', {
+      // Single-hop `kernel.prove` is the deterministic floor's differential channel (`runSwarmDeterministicFloor`).
+      reportSeamVerdict(st, 'single_hop', 'floor', {
         confirmed: result.confirmed,
         oracle: result.oracle,
         reasonCode: result.reasonCode ?? null,
@@ -443,7 +530,7 @@ export function createSeamKernelPort(
         outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
           ? settleUnroutableOracle(input, outcome)
           : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
-      reportSeamVerdict(st, 'two_round', {
+      reportSeamVerdict(st, 'two_round', 'agent_prove', {
         confirmed: settled.confirmed,
         oracle: input.oracle,
         reasonCode: settled.reasonCode ?? null,

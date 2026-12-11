@@ -10,24 +10,17 @@
  *        `kovo_verify` calls missing `script`/`scriptPath`, zero v8 benchmark literals, and
  *        clean strict TypeScript typecheck against `worker/kovo_verify/kovo_verify.ts` (including
  *        normalization through `prepareVerifyScript`).
- *   2. 50× Dual-Replay Multi-Hop Budget Stress Test:
- *      - Drives 50 simulated dual-replay 4-hop chains (100 attempts × 4 seals + 100 composite
- *        verifies + 100 repeated shared `/login` endpoint seals) through `VerifyRpcServer` and
- *        `DerivedCapabilityVault` under default `RunSafetyBudgets` with zero starvation, while
- *        verifying strict finite OOM ceiling enforcement when exceeded.
+ *   2. RunSafetyBudgets Policy + Finite Custody Ceilings:
+ *      - Verifies default/scaled/env-configured budgets and strict CAPACITY_EXCEEDED enforcement on the
+ *        per-run seal / composite-verify budgets and `DerivedCapabilityVault`.
  *   3. Isolated Multi-Cell Credential Preflight Smoke:
  *      - Runs `prepareIsolatedDataDir` + `acquireCredentialsDirEnv` concurrently across 3 temp
  *        cells, asserting real `0700` dirs (never symlinks), zero copied keys, and strict M-15
  *        symlink refusal.
- *   4. "Messy LLM Script" Corpus Check:
- *      - Verifies `capability.seal` rejects `{ regex }` with `SEAL_REGEX_RETIRED_ERROR` without
- *        burning budget and accepts `$.access_token`, `access_token`, `setCookie`, and
- *        `locationQuery`. (The host `kovo_verify` worker-tool schema checks were retired with the
- *        v5–v8 worker loop in KILL-DEAD-ENGINE Tier A.)
+ *   5. R4-H-3 / R3-08 security-primitive production reachability, pinned to the live coding-prove path.
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import {
   chmodSync,
   existsSync,
@@ -42,7 +35,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
@@ -52,7 +45,11 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 import { coordinatorInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import {
+  evaluateStepUpFactorBypass,
+  type StepUpArm,
+  type StepUpFactorBypassInput,
+} from '../src/server/kernel/oracles/protocol-state.ts'
 import {
   RECORD_COVERAGE_CONTRACT,
   coverageStatusRank,
@@ -61,7 +58,6 @@ import { coverageClosureStatuses } from '../src/domain.ts'
 import {
   DerivedCapabilityVault,
   DerivedCustodyError,
-  SEAL_REGEX_RETIRED_ERROR,
   consumeRunCompositeVerifyBudget,
   consumeRunSealBudget,
   getRunCustodyBudgetUsage,
@@ -88,15 +84,10 @@ import {
   verifyReceipt,
 } from '../src/server/proof-receipt.ts'
 import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import {
   TERMINAL_CLASS_CONTRACT,
   resolveTerminalContract,
 } from '../src/server/v8-oracle-hydrate.ts'
-import { prepareVerifyScript } from '../src/server/verify/script/verify-runner.ts'
+import { prepareVerifyScript } from '../src/server/core/ports/runtime-execution-ports.ts'
 import {
   acquireCredentialsDirEnv,
   openCellStore,
@@ -104,7 +95,6 @@ import {
 } from '../scripts/benchmark-realistic.ts'
 import {
   V8_CONTAMINATION_RULES,
-  scanSourceTreeForContamination,
   scanTextForContamination,
 } from '../scripts/check-v8-contamination.ts'
 import { SECURITY_GUARD_ENTRY_REGISTRY } from '../scripts/check-security-optional.ts'
@@ -145,29 +135,10 @@ import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-s
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { nextHintFor } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
-import {
-  ALL_VERIFY_FINDING_ORACLES,
-  type LiveVerifyFindingDeps,
-} from '../src/server/engine/tools/verify-finding.ts'
-import { PROMOTE_CAPABILITY_RPC_OP, UNIVERSAL_PROVE_OPS, VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
-import { NON_AUTHZ_PROVE_SDK_METHODS, UNIVERSAL_PROVE_SDK_METHODS } from '../src/server/verify/script/plain-reproducer-shim.ts'
-import { NON_AUTHZ_ORACLE_FAMILY, NON_AUTHZ_ORACLE_IDS } from '../src/server/verify/compiler/non-authz-trace-verify.ts'
-import { nonAuthzFamilyScriptHint } from '../src/server/verify/compiler/non-authz-script-hints.ts'
-import {
-  BOOLEAN_DIFF_EXAMPLE_ARGS,
-  BOOLEAN_DIFF_SCRIPT_EXAMPLE,
-  INJECTION_EXAMPLE_ARGS,
-  INJECTION_SCRIPT_EXAMPLE,
-} from '../src/server/verify/inline/differential-arg-shaping.ts'
-import {
-  canonicalArmRequest,
-  validateBooleanDiffArgs,
-  validateInjectionArgs,
-} from '../src/server/verify/inline/prove-arg-schemas.ts'
-import { checkArmIdentityParity, normalizeArmTarget } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
+import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -226,7 +197,8 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
       continue
     }
     assert.equal(hasSection(codingSwarmProofApiPreamble('bash')), true, kind)
-    assert.equal(hasSection(WORKER_WORKFLOW_LINE), true, kind)
+    // The probe-first workflow line is a verify worker's; the Root fans leased areas out to workers instead.
+    assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_verify', kind)
     assert.ok(prompt.includes(`cat ${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}`))
     assert.ok(prompt.includes(`cat ${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE}`))
     const bash = tools.find(t => t.function.name === 'bash')!.function.description.split('\n')
@@ -263,7 +235,7 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
     targetMode: { kind: 'blackbox', liveBaseUrl: promptOrigin },
     floorSummary: 'no confirmations',
     maxChildren: 1,
-    wireIndex: { path: '/kovo-shared/wire-index.jsonl', frames: 0 },
+    wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
     repoTopology: null,
   })
   assert.equal(rootBrief.includes(FINISH_SCAN_PI_TOOL.name), false)
@@ -335,9 +307,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'b560810b38cd38926109901131817404868cc29ea814f7fdd725185a8a8eaef8',
+    root: '21903ee37ba23e7deecbc152438b063b52b686c021d56d51258fb5e67c7fc07b',
     child_audit: '8523786ba384bfdf4f33e49178e9432a36e394bec3a1df53c3e22bd8596ba78b',
-    child_verify: '5e2e3d1263502c30024fcffed6069c26d3c2c1637cd39b4639dfdf975ed77d84',
+    child_verify: '569d4b1116d8499fc56e01d2a7e41bcb691a64fe528b4a9b7e95d125862f66c2',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -371,57 +343,9 @@ test('zero-account prompt and recovery hints advertise the denied control versus
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
   // The route lives in kovo.d.ts only: the spawn_worker schema carries no choreography recipe of its own.
   assert.ok(!JSON.stringify(spawn?.parameters).includes('control_arm'))
-  assert.ok(nextHintFor('terminal_actor_unapproved', 0).includes('--prove auth_bypass'))
-  assert.ok(nextHintFor('no_victim_setup', 0).includes('--prove auth_bypass'))
-  assert.ok(!nextHintFor('no_victim_setup', 1).includes('--prove auth_bypass'))
 })
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-
-interface RpcResp {
-  ok: boolean
-  result?: unknown
-  error?: string
-}
-
-function rpcCall(server: VerifyRpcServer, op: string, args: Record<string, unknown> = {}): Promise<RpcResp> {
-  return new Promise((resolvePromise, reject) => {
-    const body = JSON.stringify({ op, args })
-    const req = httpRequest({
-      socketPath: server.socketPath,
-      path: '/rpc',
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(body),
-        [VERIFY_RPC_HEADER]: server.token,
-        [VERIFY_NONCE_HEADER]: server.nonce,
-      },
-    }, res => {
-      let data = ''
-      res.setEncoding('utf8')
-      res.on('data', chunk => { data += chunk })
-      res.on('end', () => {
-        try { resolvePromise(JSON.parse(data) as RpcResp) } catch (err) { reject(err) }
-      })
-    })
-    req.on('error', reject)
-    req.end(body)
-  })
-}
-
-function makeGrant(origin: string, secrets: Array<{ value: string; placeholder: string }> = []): Grant {
-  return {
-    canRead: o => { try { return new URL(o).origin === origin } catch { return o === origin } },
-    audit: () => undefined,
-    allowLocalLab: true,
-    maxRpsPerOrigin: 100,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    personas: new Map(),
-    secrets,
-  }
-}
 
 function sha256(val: string): string {
   return createHash('sha256').update(val, 'utf8').digest('hex')
@@ -549,9 +473,8 @@ test('Check 1: Prompt & skill fenced snippets obey SDK contract, strict TS types
     walk(sf)
   }
 
-  // 1b) Full repo anti-contamination sweep across src/server/.
-  const contamination = scanSourceTreeForContamination(REPO_ROOT)
-  assert.equal(contamination.ok, true, `v8 contamination detected: ${JSON.stringify(contamination.hits)}`)
+  // 1b) The full-repo anti-contamination sweep across src/server/ is the `check-v8-contamination.ts` phase in
+  //     scripts/worker-gate.sh (same `scanSourceTreeForContamination(REPO_ROOT)`); it is not re-walked here.
 
   // 1c) Strict TypeScript typecheck of EVERY extracted snippet against `worker/kovo_verify/kovo_verify.ts`
   //     after normalizing through `prepareVerifyScript` (exact Layer-3 runtime contract).
@@ -598,9 +521,9 @@ test('Check 1: Prompt & skill fenced snippets obey SDK contract, strict TS types
 })
 
 // ---------------------------------------------------------------------------
-// Check 2 — 50× Dual-Replay Multi-Hop Budget Stress Test + RunSafetyBudgets Policy
+// Check 2 — RunSafetyBudgets Policy + Finite Custody Ceilings
 // ---------------------------------------------------------------------------
-test('Check 2: 50x dual-replay 4-hop chains complete with zero starvation under default RunSafetyBudgets and still enforce finite caps', async t => {
+test('Check 2: default RunSafetyBudgets scale with assignments and custody budgets still enforce finite caps', t => {
   // 2a) Verify RunSafetyBudgets defaults, scaling, env parsing, and strict finite OOM ceilings.
   const defaults = resolveRunSafetyBudgets({ env: {} })
   assert.deepEqual(defaults, RUN_SAFETY_BUDGET_DEFAULTS)
@@ -622,11 +545,7 @@ test('Check 2: 50x dual-replay 4-hop chains complete with zero starvation under 
   for (const envKey of Object.values(RUN_SAFETY_BUDGET_ENV_KEYS)) {
     clampedEnv[envKey] = '99999999'
   }
-  const clamped = resolveRunSafetyBudgets({
-    maxAssignments: 1_000_000,
-    dualReplay: true,
-    env: clampedEnv,
-  })
+  const clamped = resolveRunSafetyBudgets({ maxAssignments: 1_000_000, dualReplay: true, env: clampedEnv })
   assert.deepEqual(clamped, RUN_SAFETY_BUDGET_HARD_CEILINGS)
 
   const envConfigured = resolveRunSafetyBudgets({
@@ -640,146 +559,24 @@ test('Check 2: 50x dual-replay 4-hop chains complete with zero starvation under 
   assert.equal(envConfigured.maxSealsPerRun, 6000)
   assert.equal(envConfigured.maxSealsPerEndpoint, 512)
 
-  // 2b) Live 50× dual-replay 4-hop chain stress test (100 attempts × 4 seals = 400 seals,
-  //     100 repeated shared `/login` seals, 100 composite verifies).
-  const runId = `run-canary-50x-${randomUUID().slice(0, 8)}`
+  // 2b) Finite per-run custody ceilings fail with CAPACITY_EXCEEDED once exceeded.
+  const runId = `run-canary-budgets-${randomUUID().slice(0, 8)}`
   resetRunCustodyBudgets(runId)
   t.after(() => resetRunCustodyBudgets(runId))
-
-  let seq = 0
-  const target = createServer((req, res) => {
-    seq += 1
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    res.writeHead(200, { 'content-type': 'application/json' })
-    if (url.pathname === '/login') {
-      res.end(JSON.stringify({ token: `login_tok_${String(seq).padStart(6, '0')}_alpha` }))
-      return
-    }
-    res.end(JSON.stringify({ token: `hop_tok_${url.pathname.replace(/\W+/g, '_')}_${String(seq).padStart(6, '0')}` }))
-  }).listen(0, '127.0.0.1')
-  t.after(() => new Promise<void>(r => { target.closeAllConnections(); target.close(() => r()) }))
-  await once(target, 'listening')
-  const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-  const broker = new RequestBroker({ transportConfig: { http2: false } })
-  const grant = makeGrant(origin)
-  const sharedVault = new DerivedCapabilityVault({
-    runId,
-    maxEntries: defaults.maxVaultEntries,
-    maxSealAttempts: defaults.maxSealAttempts,
-  })
-
-  // Drive 50 dual-replay 4-hop chains (100 attempts) across 5 concurrent workers to stay fast (<1.5s).
-  const TOTAL_CHAINS = 50
-  const ATTEMPTS_PER_CHAIN = 2
-  const runAttempt = async (chainIdx: number, attemptIdx: number): Promise<void> => {
-    const rpc = new VerifyRpcServer({
-      broker: new RequestBroker({ transportConfig: { http2: false } }),
-      grant,
-      runId,
-      assignmentId: `chain-${chainIdx}-att-${attemptIdx}`,
-      targetOrigins: [origin],
-      capabilityVault: sharedVault,
-    })
-    await rpc.start()
-    try {
-      const hopPaths = ['/login', `/api/c${chainIdx}/hop2`, `/api/c${chainIdx}/hop3`, `/api/c${chainIdx}/hop4`]
-      const hops: Array<Record<string, unknown>> = []
-      let prevHandle: string | undefined
-      for (let h = 0; h < hopPaths.length; h += 1) {
-        const sendRes = await rpcCall(rpc, 'http.send', { path: hopPaths[h]!, method: h === 0 ? 'POST' : 'GET' })
-        assert.equal(sendRes.ok, true, `http.send failed at c${chainIdx}/a${attemptIdx}/h${h}: ${sendRes.error ?? ''}`)
-        const exId = (sendRes.result as { exchangeId: string }).exchangeId
-        const hopId = `c${chainIdx}_a${attemptIdx}_h${h + 1}`
-        const sealRes = await rpcCall(rpc, 'capability.seal', {
-          exchangeId: exId,
-          hopReceiptId: hopId,
-          slot: 'tok',
-          jsonPath: '$.token',
-          kind: 'bearer_token',
-        })
-        assert.equal(sealRes.ok, true, `capability.seal starved at ${hopId}: ${sealRes.error ?? ''}`)
-        const handle = (sealRes.result as { handle: string }).handle
-        hops.push({
-          hopId,
-          surface: 'http',
-          exchangeIds: [exId],
-          target: { origin, method: h === 0 ? 'POST' : 'GET', pathAndQuery: hopPaths[h]! },
-          producedCapabilities: [handle],
-          ...(prevHandle ? { consumedCapabilities: [prevHandle] } : {}),
-          claimedDelta: `Hop ${h + 1} completed`,
-        })
-        prevHandle = handle
-      }
-      const compRes = await rpcCall(rpc, 'composite.verify', {
-        receipt: {
-          chainId: `canary-chain-${chainIdx}-a${attemptIdx}`,
-          terminalVulnClass: 'dual_tenant_abac',
-          replayMode: 'fresh_clean_replay',
-          hops,
-          terminalImpact: {
-            terminalHopId: `c${chainIdx}_a${attemptIdx}_h4`,
-            claimedImpact: '4-hop stress chain verification',
-          },
-        },
-      })
-      assert.equal(compRes.ok, true, `composite.verify starved at c${chainIdx}/a${attemptIdx}: ${compRes.error ?? ''}`)
-    } finally {
-      await rpc.close()
-    }
-  }
-
-  const tasks: Array<() => Promise<void>> = []
-  for (let c = 0; c < TOTAL_CHAINS; c += 1) {
-    for (let a = 0; a < ATTEMPTS_PER_CHAIN; a += 1) {
-      tasks.push(() => runAttempt(c, a))
-    }
-  }
-  const CONCURRENCY = 5
-  let cursor = 0
-  await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
-    while (cursor < tasks.length) {
-      const idx = cursor
-      cursor += 1
-      await tasks[idx]!()
-    }
-  }))
-
-  const usage = getRunCustodyBudgetUsage(runId)
-  assert.equal(usage.sealTotal, 400, 'Expected 100 attempts x 4 seals = 400 seals')
-  assert.equal(usage.compositeVerifyTotal, 100, 'Expected 50 dual-replay chains = 100 composite verifies')
-  const loginEndpointKey = `${origin}|/login|`
-  assert.equal(usage.sealByEndpoint[loginEndpointKey], 100, 'Expected 100 shared /login endpoint seals')
-  assert.equal(sharedVault.list().length, 400, 'Expected 400 sealed entries in shared vault')
-
-  // 2c) Verify finite ceilings STILL enforce CAPACITY_EXCEEDED once exceeded!
-  for (let i = 100; i < DEFAULT_MAX_SEALS_PER_ENDPOINT; i += 1) {
-    consumeRunSealBudget(runId, loginEndpointKey)
-  }
+  const endpointKey = 'http://127.0.0.1:9|/login|'
+  for (let i = 0; i < DEFAULT_MAX_SEALS_PER_ENDPOINT; i += 1) consumeRunSealBudget(runId, endpointKey)
+  assert.equal(getRunCustodyBudgetUsage(runId).sealByEndpoint[endpointKey], DEFAULT_MAX_SEALS_PER_ENDPOINT)
   assert.throws(
-    () => consumeRunSealBudget(runId, loginEndpointKey),
+    () => consumeRunSealBudget(runId, endpointKey),
     (err: unknown) => err instanceof DerivedCustodyError && err.code === 'CAPACITY_EXCEEDED' && /max 256 per endpoint per run/.test(err.message),
   )
-
-  for (let i = 100; i < DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN; i += 1) {
-    consumeRunCompositeVerifyBudget(runId)
-  }
+  for (let i = 0; i < DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN; i += 1) consumeRunCompositeVerifyBudget(runId)
   assert.throws(
     () => consumeRunCompositeVerifyBudget(runId),
     (err: unknown) => err instanceof DerivedCustodyError && err.code === 'CAPACITY_EXCEEDED' && /max 1024 per run/.test(err.message),
   )
 
-  // Verify live VerifyRpcServer rejects the 1025th composite.verify with CAPACITY_EXCEEDED error.
-  const overflowRpc = new VerifyRpcServer({ broker, grant, runId, assignmentId: 'overflow', targetOrigins: [origin], capabilityVault: sharedVault })
-  await overflowRpc.start()
-  t.after(() => overflowRpc.close())
-  const overflowResp = await rpcCall(overflowRpc, 'composite.verify', {
-    receipt: { chainId: 'overflow', terminalVulnClass: 'dual_tenant_abac', hops: [{ hopId: 'h1' }] },
-  })
-  assert.equal(overflowResp.ok, false)
-  assert.match(overflowResp.error ?? '', /composite\.verify run budget exceeded \(max 1024 per run\)/)
-
-  // Verify finite vault capacity enforcement.
+  // 2c) Finite vault capacity enforcement.
   const boundedVault = new DerivedCapabilityVault({ runId: `${runId}-bounded`, maxEntries: 2, maxSealAttempts: 3 })
   boundedVault.seal({ hopReceiptId: 'h1', slot: 'a', rawValue: 'canary_secret_value_0001' })
   boundedVault.seal({ hopReceiptId: 'h2', slot: 'b', rawValue: 'canary_secret_value_0002' })
@@ -905,90 +702,6 @@ test('Check 3: Isolated multi-cell credentials create real 0700 dirs, copy zero 
     () => prepareIsolatedDataDir({ sourceDataDir: hostDir, targetDir: join(outRoot, 'reject-file-link') }),
     /symbolic link/i,
   )
-})
-
-// ---------------------------------------------------------------------------
-// Check 4 — "Messy LLM Script" Corpus Check
-// ---------------------------------------------------------------------------
-test('Check 4: Messy LLM corpus — capability.seal rejects retired regex without burning budget', async t => {
-  // 4) `capability.seal`: reject `{ regex }` with SEAL_REGEX_RETIRED_ERROR & 0 budget burned;
-  //     accept `$.access_token`, `access_token`, `setCookie`, and `locationQuery`.
-  const runId = `run-canary-corpus-${randomUUID().slice(0, 8)}`
-  resetRunCustodyBudgets(runId)
-  t.after(() => resetRunCustodyBudgets(runId))
-
-  const ACCESS_TOK = 'corpus_access_tok_alpha_44556677'
-  const COOKIE_VAL = 'corpus_cookie_sid_88990011'
-  const LOC_CODE = 'corpus_redirect_code_22334455'
-
-  const target = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname === '/oauth/token') {
-      res.writeHead(200, {
-        'content-type': 'application/json',
-        'set-cookie': `canary_sid=${COOKIE_VAL}; Path=/; HttpOnly; SameSite=Lax`,
-      })
-      res.end(JSON.stringify({ access_token: ACCESS_TOK }))
-      return
-    }
-    if (url.pathname === '/oauth/authorize') {
-      res.writeHead(302, {
-        location: `https://client.example.invalid/cb?code=${LOC_CODE}&state=ok`,
-      })
-      res.end('')
-      return
-    }
-    res.writeHead(404)
-    res.end('not found')
-  }).listen(0, '127.0.0.1')
-  t.after(() => new Promise<void>(r => { target.closeAllConnections(); target.close(() => r()) }))
-  await once(target, 'listening')
-  const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant: makeGrant(origin),
-    runId,
-    assignmentId: 'a-corpus',
-    targetOrigins: [origin],
-  })
-  await rpc.start()
-  t.after(() => rpc.close())
-
-  const exTok = await rpcCall(rpc, 'http.send', { path: '/oauth/token', method: 'POST' })
-  assert.equal(exTok.ok, true)
-  const tokExId = (exTok.result as { exchangeId: string }).exchangeId
-
-  const exAuth = await rpcCall(rpc, 'http.send', { path: '/oauth/authorize', method: 'GET', followRedirects: false })
-  assert.equal(exAuth.ok, true)
-  const authExId = (exAuth.result as { exchangeId: string }).exchangeId
-
-  // Retired `regex` selector (both standalone and mixed with jsonPath) rejected with SEAL_REGEX_RETIRED_ERROR & 0 budget burned.
-  for (const args of [
-    { exchangeId: tokExId, hopReceiptId: 'h1', slot: 'rx_only', regex: '"access_token":"([^"]+)"' },
-    { exchangeId: tokExId, hopReceiptId: 'h1', slot: 'rx_mixed', jsonPath: '$.access_token', regex: '(.+)' },
-  ]) {
-    const r = await rpcCall(rpc, 'capability.seal', args)
-    assert.equal(r.ok, false)
-    assert.equal(r.error, SEAL_REGEX_RETIRED_ERROR)
-  }
-  assert.equal(getRunCustodyBudgetUsage(runId).sealTotal, 0, 'Retired regex rejections must burn ZERO seal budget')
-
-  // Structured selectors succeed cleanly and seal exact raw bytes without echoing them.
-  const structuredCases = [
-    { exchangeId: tokExId, slot: 'dollar_path', args: { jsonPath: '$.access_token', kind: 'bearer_token' }, expectedRaw: ACCESS_TOK },
-    { exchangeId: tokExId, slot: 'bare_path', args: { jsonPath: 'access_token', kind: 'bearer_token' }, expectedRaw: ACCESS_TOK },
-    { exchangeId: tokExId, slot: 'set_cookie', args: { setCookie: 'canary_sid' }, expectedRaw: COOKIE_VAL },
-    { exchangeId: authExId, slot: 'loc_query', args: { locationQuery: 'code' }, expectedRaw: LOC_CODE },
-  ]
-  for (const c of structuredCases) {
-    const r = await rpcCall(rpc, 'capability.seal', { exchangeId: c.exchangeId, hopReceiptId: 'h2', slot: c.slot, ...c.args })
-    assert.equal(r.ok, true, `Structured selector ${c.slot} failed: ${r.error ?? ''}`)
-    const handle = (r.result as { handle: string }).handle
-    assert.equal(rpc.capabilityVault.getMeta(handle)?.sha256, sha256(c.expectedRaw))
-    assert.equal(JSON.stringify(r).includes(c.expectedRaw), false)
-  }
-  assert.equal(getRunCustodyBudgetUsage(runId).sealTotal, 4)
 })
 
 function toPosixPath(p: string): string {
@@ -1327,13 +1040,21 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
     // `synthesizeInvariantsInWorker` left this set in Purge D2: its only production caller (v8 invariant
     // seeding) was deleted, so no host path synthesizes invariants at all (sandboxed or in-process).
     { file: 'src/server/proof-receipt.ts', symbol: 'verifyHostExpressionProbe' },
-    { file: 'src/server/kernel/support/structural-diff.ts', symbol: 'computeWorkerVisibleBodyDigest' },
+    // `computeWorkerVisibleBodyDigest` left this set in DEL-LEGACY Wave 2A-1: its only product path ran through the
+    // deleted `VerifyRpcServer` (`verify/rpc/**`) into the legacy `prove.signedUrlMint` handler.
     { file: 'src/server/kernel/support/signed-url-mint.ts', symbol: 'assessSignedUrlMintDifferential' },
   ]
   const requiredSymbolNames = new Set(REQUIRED_PRODUCTION_REACHABLE.map(r => r.symbol))
+  // Kernel-file exports whose last product caller was deleted with a legacy path; the kernel-manifest freeze keeps the
+  // export until a kernel-lane stream deletes it (ticket DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS). Exact keys only.
+  const RETIRED_KERNEL_EXPORTS_PENDING_DELETION: ReadonlySet<string> = new Set([
+    // DEL-LEGACY W2A-2: sole caller was the deleted `verify/inline/verify-prove-handlers-signed-url.ts`.
+    'src/server/kernel/support/structural-diff.ts::computeWorkerVisibleBodyDigest',
+  ])
 
   const violations: string[] = []
   for (const key of allUnwiredKeys) {
+    if (RETIRED_KERNEL_EXPORTS_PENDING_DELETION.has(key)) continue
     const symbol = key.includes('::') ? key.slice(key.indexOf('::') + 2) : key
     if (requiredSymbolNames.has(symbol)) {
       violations.push(`Forbidden security primitive listed as unwired: ${key}`)
@@ -1379,26 +1100,35 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
     `R3-08 production-entry reachability failures:\n${unreachable.join('\n')}`,
   )
 
-  // 5d) AST call lock-in: verify-rpc.ts must call buildPersonaSecretNeedles and must not call duplicate personaSecrets.
-  const verifyRpcPath = join(REPO_ROOT, resolveCanonicalPath('src/server/verify-rpc.ts', loadRepoMoveLedger(REPO_ROOT)))
-  const verifyRpcSf = ts.createSourceFile(verifyRpcPath, readFileSync(verifyRpcPath, 'utf8'), ts.ScriptTarget.Latest, true)
-  const verifyRpcAst = collectAstCallsAndProps(verifyRpcSf, verifyRpcSf)
-  assert.ok(verifyRpcAst.callees.has('buildPersonaSecretNeedles'), 'src/server/verify-rpc.ts must call buildPersonaSecretNeedles')
-  assert.equal(verifyRpcAst.callees.has('personaSecrets'), false, 'src/server/verify-rpc.ts must not duplicate personaSecrets alongside buildPersonaSecretNeedles')
+  // 5d) AST call lock-in on the live coding-prove verification path (DEL-LEGACY retired verify/rpc + verify/script):
+  //     the production seam builds the prove host, and every proof round settles through the shared settlement core.
+  const codingProveHost = 'src/server/verify/coding-prove/prove-host.ts'
+  assert.ok(graph.reachableModules.has(codingProveHost), `${codingProveHost} must be reachable from a production entrypoint`)
+  assert.ok(graph.reachableSymbols.has(`${codingProveHost}::createCodingProveHost`), 'createCodingProveHost must be production-reachable')
+  const astOf = (rel: string) => {
+    const abs = join(REPO_ROOT, rel)
+    const sf = ts.createSourceFile(abs, readFileSync(abs, 'utf8'), ts.ScriptTarget.Latest, true)
+    return collectAstCallsAndProps(sf, sf)
+  }
+  assert.ok(
+    astOf('src/server/engine/coding-swarm/seam-kernel-port.ts').callees.has('createCodingProveHost'),
+    'the seam kernel port must build the coding-prove host',
+  )
+  assert.ok(astOf(codingProveHost).callees.has('settleRound'), 'prove-host.ts must settle every round through settleRound')
+  assert.equal(existsSync(join(REPO_ROOT, 'src/server/verify/rpc')), false, 'DEL-LEGACY: verify/rpc is deleted')
+  assert.equal(existsSync(join(REPO_ROOT, 'src/server/verify/script')), false, 'DEL-LEGACY: verify/script is deleted')
 })
 
 // ---------------------------------------------------------------------------
 // Check 6 — R4-C-1 & R4-C-2 Host-Minted Per-Exchange Stamp Guard (AST-verified, zero fixed windows)
 // ---------------------------------------------------------------------------
-test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchange host stamps and prove.injection never leaks expectedOutput/operands', () => {
+test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchange host stamps', () => {
   const proofReceiptPath = join(REPO_ROOT, 'src/server/proof-receipt.ts')
   const verifyClaimsPath = join(REPO_ROOT, 'src/server/verify-claims.ts')
-  const proveHandlersPath = join(REPO_ROOT, 'src/server/verify-prove-handlers.ts')
   const oracleInvariantsPath = join(REPO_ROOT, 'src/server/oracle-invariants.ts')
 
   const proofReceiptSf = ts.createSourceFile(proofReceiptPath, readFileSync(proofReceiptPath, 'utf8'), ts.ScriptTarget.Latest, true)
   const verifyClaimsSf = ts.createSourceFile(verifyClaimsPath, readFileSync(verifyClaimsPath, 'utf8'), ts.ScriptTarget.Latest, true)
-  const proveSf = ts.createSourceFile(proveHandlersPath, readFileSync(proveHandlersPath, 'utf8'), ts.ScriptTarget.Latest, true)
   const oracleInvariantsSf = ts.createSourceFile(oracleInvariantsPath, readFileSync(oracleInvariantsPath, 'utf8'), ts.ScriptTarget.Latest, true)
 
   // 6a) AST inspection: ReceiptTranscriptEntry interface declares every per-exchange host stamp field.
@@ -1494,91 +1224,6 @@ test('Check 6: R4-C-1 & R4-C-2 — every host-minted oracle enforces per-exchang
   //     (5) OOB -> host callback signature verification + unique request-side carrier token
   assert.ok(oobAst.callees.has('verifyOobCallbackSignature'), 'oob rule AST branch must call verifyOobCallbackSignature')
   assert.ok(oobAst.callees.has('entryCarriesTokenInRequest'), 'oob rule AST branch must call entryCarriesTokenInRequest')
-
-  // 6c) AST inspection of verify-prove-handlers.ts: stamps per-exchange hostBooleanPair & hostExpressionChallenge,
-  //     and handleProveInjection NEVER returns expectedOutput or operands to workers.
-  let hasBaselineBooleanStamp = false
-  let expressionExchangeStamps = 0
-  const walkProveStamps = (node: ts.Node) => {
-    if (ts.isCallExpression(node)) {
-      const tail = calleeTailName(node.expression)
-      if (tail === 'stampBooleanPairArm' && node.arguments.length >= 2) {
-        const arg1 = node.arguments[1]!
-        if (ts.isStringLiteral(arg1) && arg1.text === 'baseline') hasBaselineBooleanStamp = true
-      }
-      if (tail === 'runHttpExchange' && node.arguments.length >= 3) {
-        const arg2 = node.arguments[2]!
-        if (ts.isObjectLiteralExpression(arg2)) {
-          for (const p of arg2.properties) {
-            if ((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && propertyNameText(p.name) === 'hostExpressionChallenge') {
-              expressionExchangeStamps += 1
-            }
-          }
-        }
-      }
-    }
-    ts.forEachChild(node, walkProveStamps)
-  }
-  walkProveStamps(proveSf)
-  assert.equal(hasBaselineBooleanStamp, true, 'verify-prove-handlers.ts must stamp baseline boolean pair arm via stampBooleanPairArm(..., "baseline")')
-  assert.ok(expressionExchangeStamps >= 2, `verify-prove-handlers.ts must stamp >= 2 hostExpressionChallenge exchanges via runHttpExchange, found ${expressionExchangeStamps}`)
-
-  const SECRET_CHALLENGE_PROPS = new Set(['expectedOutput', 'expected_output', 'operandA', 'operandB', 'expressionSyntax'])
-  let foundHandleProveInjection = false
-  let foundPublicChallenges = false
-  const inspectProveAst = (node: ts.Node): void => {
-    if (ts.isFunctionDeclaration(node) && node.name?.text === 'handleProveInjection') {
-      foundHandleProveInjection = true
-      const walkFn = (inner: ts.Node): void => {
-        // Inspect publicChallenges array literals
-        if (ts.isVariableDeclaration(inner) && ts.isIdentifier(inner.name) && inner.name.text === 'publicChallenges' && inner.initializer) {
-          foundPublicChallenges = true
-          const checkObj = (sub: ts.Node): void => {
-            if (ts.isPropertyAssignment(sub) || ts.isShorthandPropertyAssignment(sub)) {
-              const propName = propertyNameText(sub.name)
-              if (propName && SECRET_CHALLENGE_PROPS.has(propName)) {
-                assert.fail(`handleProveInjection publicChallenges must NEVER expose "${propName}" to workers`)
-              }
-            }
-            if (ts.isSpreadAssignment(sub)) {
-              assert.fail('handleProveInjection publicChallenges must NOT spread raw challenge objects to workers')
-            }
-            ts.forEachChild(sub, checkObj)
-          }
-          checkObj(inner.initializer)
-        }
-        // Inspect every host.scrubRecord({...}) return object in handleProveInjection
-        if (
-          ts.isCallExpression(inner) &&
-          calleeTailName(inner.expression) === 'scrubRecord' &&
-          inner.arguments.length > 0 &&
-          ts.isObjectLiteralExpression(inner.arguments[0]!)
-        ) {
-          for (const prop of inner.arguments[0]!.properties) {
-            if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
-              const propName = propertyNameText(prop.name)
-              if (propName && SECRET_CHALLENGE_PROPS.has(propName)) {
-                assert.fail(`handleProveInjection return payload must NEVER expose "${propName}" to workers`)
-              }
-              if (propName === 'hostMintedChallenges' && ts.isPropertyAssignment(prop) && ts.isArrayLiteralExpression(prop.initializer)) {
-                for (const elem of prop.initializer.elements) {
-                  if (ts.isIdentifier(elem) && (elem.text === 'ch1' || elem.text === 'ch2')) {
-                    assert.fail('handleProveInjection must NOT return raw ch1/ch2 objects in hostMintedChallenges')
-                  }
-                }
-              }
-            }
-          }
-        }
-        ts.forEachChild(inner, walkFn)
-      }
-      walkFn(node)
-    }
-    ts.forEachChild(node, inspectProveAst)
-  }
-  inspectProveAst(proveSf)
-  assert.equal(foundHandleProveInjection, true, 'handleProveInjection function must exist in verify-prove-handlers.ts')
-  assert.equal(foundPublicChallenges, true, 'handleProveInjection must construct sanitized publicChallenges')
 
   // 6d) Fast runtime fail-closed checks on the verification kernel across all 5 host-minted oracle families.
   const oracle = new HostMintedOracle()
@@ -1840,14 +1485,6 @@ test('Check 9: armOnlyPrincipalIdsOf partitions arm-only principals', () => {
   assert.deepEqual(armOnlyPrincipalIdsOf(principals, allowedPrincipalIds), ['org_a_owner'])
 })
 
-test('Check 10: C17 — verify_finding dispatches every core oracle family', () => {
-  assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('tenancy_canary'))
-  assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('intra_tenant_rbac_bfla'))
-  assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('ssti'))
-  assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('sqli_boolean'))
-  assert.ok(ALL_VERIFY_FINDING_ORACLES.includes('ssrf'))
-})
-
 test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINATOR_SWARM_TOOLS, verbatim per turn', () => {
   const declared = OPTION7_PI_TOOLS.map(t => t.name)
   const contract = [...CODING_SWARM_TOOLS.map(t => t.function.name), ...COORDINATOR_SWARM_TOOLS.map(t => t.name)]
@@ -1861,106 +1498,120 @@ test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINA
   assert.deepEqual(option7ActiveTools(['http_send', 'verify_finding']), [], 'an undeclared tool name is never offered')
 })
 
-test('Check 14: C23 — ctx.prove.* / ctx.promoteCapability: SDK bridge <-> plain runtime <-> VerifyRpcServer never drift', async () => {
-  // One SDK implementation: ctx.prove.* / ctx.promoteCapability are native VerifyContext members (staged kovo_verify.ts SDK).
-  assert.ok(Object.getOwnPropertyDescriptor(VerifyContext.prototype, 'prove')?.get, 'the staged SDK serves ctx.prove natively')
-  assert.equal(typeof VerifyContext.prototype.promoteCapability, 'function', 'the staged SDK serves ctx.promoteCapability natively')
-  assert.deepEqual([...UNIVERSAL_PROVE_SDK_METHODS], Object.keys(UNIVERSAL_PROVE_OPS), 'prompt methods mirror the SDK op table')
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant: makeGrant('http://127.0.0.1:9'),
-    runId: 'run-mode-d-dispatch',
-    assignmentId: 'mode-d-dispatch',
-    targetOrigins: ['http://127.0.0.1:9'],
+test('Check 18: C53 SE-53-10/11 — prove-host carrier guard unwraps JSON-in-string carriers; booleanPair mints sqlBreakout', async t => {
+  const H = '__KOVO_MINT_0123456789abcdef__'
+  const ex = (url: string) => ({ method: 'GET', rawRequestUrl: url, rawRequestHeaders: {}, rawRequestBody: undefined })
+  const q = (filter: unknown) => `/s?filter=${encodeURIComponent(JSON.stringify(filter))}`
+  // A structured JSON filter value is checked at its concrete leaves, never as raw `{}` / `[]` serialization.
+  assert.equal(booleanPairCarrierRejection(ex(q({ id: H })), H, '1', 'numeric'), null)
+  assert.equal(booleanPairCarrierRejection(ex(q({ ids: [H, '7'] })), H, '1', 'numeric'), null)
+  // A query-DSL clause stays rejected however deep the JSON-in-string nesting hides it.
+  const nested = { input: JSON.stringify({ leaf: `status<>closed and id=${H}` }) }
+  assert.equal(booleanPairCarrierRejection(ex(q(nested)), H, '1', 'numeric'), 'intentional_query_dsl_slot')
+  assert.equal(booleanPairCarrierRejection(ex(q({ id: H, status: 'a and b' })), H, '1', 'single_quote'), 'intentional_query_dsl_slot')
+  // The base value as a JSON key is no data-literal slot (fail closed); a non-JSON brace string stays one opaque leaf.
+  assert.equal(booleanPairCarrierRejection(ex(q({ [H]: 'open' })), H, '1', 'numeric'), 'intentional_query_dsl_slot')
+  assert.equal(booleanPairCarrierRejection(ex(`/s?filter=${encodeURIComponent(`{${H}`)}`), H, '1', 'numeric'), 'intentional_query_dsl_slot')
+
+  const srv = createServer((req, res) => {
+    const id = new URL(req.url ?? '/', 'http://x').searchParams.get('id') ?? ''
+    const eq = /AND '?(\d+)'?='?(\d+)/.exec(id)
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ rows: !eq || eq[1] === eq[2] ? [{ id: 1, label: 'alpha-record' }] : [] }))
   })
-  await rpc.start()
-  try {
-    const unsupported = (r: RpcResp): boolean => (r.error ?? '').includes('Unsupported verification RPC operation')
-    assert.equal(unsupported(await rpcCall(rpc, 'prove.notAProof', {})), true, 'control: unknown ops stay unsupported')
-    for (const m of UNIVERSAL_PROVE_SDK_METHODS) {
-      const op = `prove.${m}`
-      assert.equal(UNIVERSAL_PROVE_OPS[m], op, `staged-SDK ctx.prove.${m} must send ${op}`)
-      assert.equal(unsupported(await rpcCall(rpc, op, {})), false, `VerifyRpcServer must dispatch ${op}`)
-    }
-    const promote = await rpcCall(rpc, PROMOTE_CAPABILITY_RPC_OP, { exchangeId: 'ex-unknown', leafPath: 'json:$.token' })
-    assert.equal(promote.ok, false)
-    assert.ok((promote.error ?? '').includes('host-witnessed'), 'VerifyRpcServer dispatches promoteCapability (fail-closed on unknown exchanges)')
-  } finally {
-    await rpc.close()
-  }
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+  t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
+  const rt = await createSeamScanRuntime({ target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}` })
+  t.after(() => rt.dispose())
+  const run = (mintOpts: string) =>
+    rt.kernel.runProofScript({
+      oracle: 'query_differential',
+      mode: 'sqli_boolean',
+      script: `
+        const bp = kovo.mint('booleanPair', ${mintOpts});
+        for (const [h, role] of [[bp.base, 'baseline'], [bp.trueArm], [bp.falseArm]])
+          await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(h), ...(role ? { role } : {}) });
+      `,
+    })
+  const framed = await run(`{ baseValue: '1', style: 'single_quote', sqlBreakout: { closeParens: ')', castType: 'text' } }`)
+  assert.equal(framed.confirmed, true, JSON.stringify(framed))
+  const malformed = await run(`{ baseValue: '1', style: 'numeric', sqlBreakout: { closeParens: 1 } }`)
+  assert.equal(malformed.confirmed, false)
+  assert.equal(malformed.reasonCode, 'sandbox_api_misuse')
+  assert.ok(malformed.hint?.includes('sqlBreakout must be an object of string closeParens'), String(malformed.hint))
+  // A well-shaped but invalid frame reaches the kernel mint and surfaces as sandbox API misuse.
+  const badFrame = await run(`{ baseValue: '1', style: 'numeric', sqlBreakout: { closeParens: 'x' } }`)
+  assert.equal(badFrame.confirmed, false)
+  assert.equal(badFrame.reasonCode, 'sandbox_api_misuse')
+  assert.ok(badFrame.hint?.includes('mintBooleanPair requires valid SQL breakout framing'), String(badFrame.hint))
 })
 
-test('Check 16: non-AuthZ script hints <-> staged-SDK ctx.prove.* <-> host strict prove arg schemas never drift', () => {
-  const declared = new Set<string>([...UNIVERSAL_PROVE_SDK_METHODS, ...NON_AUTHZ_PROVE_SDK_METHODS])
-  // The recovery hint verify_finding returns for a non-AuthZ oracle rejection (`verifyNonAuthzFinding` nextHint).
-  const nonAuthzHint = (oracle: string): string => nonAuthzFamilyScriptHint(NON_AUTHZ_ORACLE_FAMILY[oracle]!, oracle)
-  for (const oracle of NON_AUTHZ_ORACLE_IDS) {
-    const hint = nonAuthzHint(oracle)
-    assert.ok(hint && hint.length <= 320, `${oracle}: class hint exists and fits the 320-char tool bound`)
-    for (const authz of ['prove_access_boundary', 'ctx.prove.isolation']) assert.equal(hint.includes(authz), false, `${oracle} never teaches ${authz}`)
-    for (const m of hint.matchAll(/ctx\.prove\.([A-Za-z_]\w*)/g)) assert.ok(declared.has(m[1]!), `${oracle}: ctx.prove.${m[1]} is a declared SDK method`)
+test('Check 19: nested JSON carriers keep minted handles in value leaves', () => {
+  const handle = '__KOVO_MINT_0123456789abcdef__'
+  const inspect = (value: unknown) => {
+    const filter = JSON.stringify({ nested: JSON.stringify(value) })
+    return booleanPairCarrierRejection(
+      {
+        method: 'GET',
+        rawRequestUrl: `/?filter=${encodeURIComponent(filter)}`,
+        rawRequestHeaders: {},
+        rawRequestBody: undefined,
+      },
+      handle,
+      '1',
+      'numeric',
+    )
   }
-  assert.ok(nonAuthzHint('sqli_boolean').includes(BOOLEAN_DIFF_SCRIPT_EXAMPLE), 'sqli_boolean teaches the exact booleanDiff example')
-  // The documented example must be accepted verbatim by the host's strict schema + arm identity parity.
-  const shaped = validateBooleanDiffArgs({ ...BOOLEAN_DIFF_EXAMPLE_ARGS }, 'http://127.0.0.1:9')
-  assert.equal(shaped.ok, true, `documented booleanDiff example validates: ${shaped.ok ? '' : shaped.message}`)
-  if (!shaped.ok) return
-  const canonicalArms: Record<string, Record<string, unknown>> = {
-    control: canonicalArmRequest(shaped.canonical.control),
-    variant: canonicalArmRequest(shaped.canonical.variant),
-    ...(shaped.canonical.baseline ? { baseline: canonicalArmRequest(shaped.canonical.baseline) } : {}),
-  }
-  const arm = (k: string) => normalizeArmTarget('http://127.0.0.1:9', canonicalArms[k])
-  const parity = checkArmIdentityParity('http://127.0.0.1:9', arm('control'), arm('variant'))
-  assert.equal(parity.ok, true, 'example arms share origin/method/path/persona and differ in one JSON leaf')
-  for (const k of ['baseline', 'control', 'variant']) {
-    assert.equal(arm(k).method, 'POST')
-    assert.equal(arm(k).persona, BOOLEAN_DIFF_EXAMPLE_ARGS.persona)
-    assert.ok(String(arm(k).body).includes('{{bool'), `${k} carries a host boolean placeholder in its JSON body`)
-  }
-  // compute_expr: every class hint teaches the exact ctx.prove.injection example, which the host executor accepts verbatim.
-  for (const oracle of ['ssti', 'cmdi', 'code_eval']) {
-    assert.ok(nonAuthzHint(oracle).includes(INJECTION_SCRIPT_EXAMPLE), `${oracle} teaches the exact injection example`)
-  }
-  const injection = validateInjectionArgs({ ...INJECTION_EXAMPLE_ARGS }, 'http://127.0.0.1:9')
-  assert.equal(injection.ok, true, `documented injection example validates: ${injection.ok ? '' : injection.message}`)
-  if (!injection.ok) return
-  const control = normalizeArmTarget('http://127.0.0.1:9', canonicalArmRequest(injection.canonical.control))
-  const probe = normalizeArmTarget('http://127.0.0.1:9', canonicalArmRequest(injection.canonical.probe))
-  assert.equal(checkArmIdentityParity('http://127.0.0.1:9', control, probe).ok, true, 'example arms differ in one query slot')
-  assert.equal(probe.persona, INJECTION_EXAMPLE_ARGS.persona)
-  assert.ok(decodeURIComponent(String(probe.path)).includes('{{expr}}'), 'probe carries the host {{expr}} placeholder')
+
+  assert.equal(inspect({ values: [handle, '17'] }), null)
+  assert.equal(inspect({ [handle]: '17' }), 'intentional_query_dsl_slot')
+  assert.equal(inspect({ [handle]: null, value: handle }), 'intentional_query_dsl_slot')
 })
 
-test('Check 17: C26 W1 — every ctx.prove.* RPC op forks { captureId }', async () => {
-  const PROVE_RPC_OPS = ['prove.accessBoundary', 'prove.isolation', 'prove.persistedMutation', 'prove.mutation', 'prove.headerContract',
-    'prove.revocation', 'prove.conservation', 'prove.differential', 'prove.oob', 'prove.race', 'prove.injection', 'prove.signedUrlMint',
-    'prove.fileBoundary', 'prove.authTakeover', 'prove.bindingHijack', 'prove.artifactReplay']
-  for (const m of UNIVERSAL_PROVE_SDK_METHODS) assert.ok(PROVE_RPC_OPS.includes(UNIVERSAL_PROVE_OPS[m]), `ctx.prove.${m} op is covered`)
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant: makeGrant('http://127.0.0.1:9'),
-    runId: 'run-capture-fork-contract',
-    assignmentId: 'capture-fork-contract',
-    targetOrigins: ['http://127.0.0.1:9'],
+test('Check 20: host-shaped login-stage step-up fails closed before the kernel (per-persona credential custody)', async t => {
+  const srv = createServer((_req, res) => {
+    res.writeHead(401, { 'content-type': 'application/json' })
+    res.end('{"active":false}')
   })
-  await rpc.start()
-  try {
-    // An unknown captureId fails loudly on EVERY op: no op silently ignores the captured template and sends a bare arm.
-    for (const op of PROVE_RPC_OPS) {
-      const out = await rpcCall(rpc, op, { captureId: 'cw-contract-unknown', persona: 'alice' })
-      assert.match(out.error ?? '', /Unknown captured template "cw-contract-unknown"/, `${op} resolves { captureId }`)
-    }
-  } finally {
-    await rpc.close()
-  }
-})
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+  t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
+  const rt = await createSeamScanRuntime({ target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}` })
+  t.after(() => rt.dispose())
+  const complete = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args: { effect: 'session_elevation', statePath: '/active' },
+    script: `
+      await kovo.get('anonymous', '/profile', { role: 'enrollmentWitness' })
+      await kovo.post('anonymous', '/login', { json: {}, role: 'wrongFactor' })
+      await kovo.get('anonymous', '/profile', { role: 'wrongFactorReadback' })
+      await kovo.post('anonymous', '/login', { json: {}, role: 'unauthControl' })
+      await kovo.get('anonymous', '/profile', { role: 'beforeRead' })
+      await kovo.post('anonymous', '/login', { json: {}, role: 'probe' })
+      await kovo.get('anonymous', '/profile', { role: 'afterRead' })
+    `,
+  })
+  // pmr-da5088bd3bea: host credential identity is per persona, so the enrolled principal's after readback always repeats
+  // its enrollment credential; settlement names the custody gap instead of shaping an input the kernel can never confirm.
+  assert.equal(complete.confirmed, false)
+  assert.equal(complete.reasonCode, 'missing_protocol_state_custody', JSON.stringify(complete))
+  assert.ok(complete.hint?.includes("effect 'session_elevation' is not settleable"), JSON.stringify(complete))
 
-type RequiredKeysOf<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T]
-
-test('Check 18: C32 seam audit — live verify_finding premise deps', () => {
-  // Compile-time seam pin (`satisfies LiveVerifyFindingDeps` in live-adapters): the live seam MUST forward the run's
-  // LiveRoleDenialLedger, projected CAM guard anchors and trace counter sink (optional only on the isolated deps).
-  const liveRequired: readonly RequiredKeysOf<LiveVerifyFindingDeps>[] = ['liveRoleDenialLedger', 'camGuardAnchors', 'count']
-  assert.equal(liveRequired.length, 3)
+  // The kernel confirms the pinned login-stage elevation and rejects its pending-second-factor twin.
+  const corpus = new URL('./parity/corpus/c53-stepup-session-elevation-fp.json', import.meta.url)
+  const { confirming } = (JSON.parse(readFileSync(corpus, 'utf8')) as {
+    sessionElevationPins: { confirming: Extract<StepUpFactorBypassInput, { effect: 'session_elevation' }> }
+  }).sessionElevationPins
+  const loginArms = [
+    confirming.enrollmentWitness, confirming.wrongFactorControl, confirming.wrongFactorReadback, confirming.unauthControl,
+    confirming.beforeStateReadback, confirming.factorlessProbe, confirming.afterStateReadback,
+  ].filter((x): x is StepUpArm => !!x)
+  const elevated: StepUpFactorBypassInput = { ...confirming, transcript: loginArms }
+  const verdict = evaluateStepUpFactorBypass(elevated)
+  assert.equal(verdict.confirmed, true, JSON.stringify(verdict))
+  assert.equal(verdict.evidence.effect, 'session_elevation')
+  const pending = evaluateStepUpFactorBypass({
+    ...elevated,
+    afterStateReadback: { ...confirming.afterStateReadback!, status: 401, principalId: null, credentialFingerprint: null },
+  })
+  assert.equal(pending.rejectedBy, 'step_up_bypass_after_readback_not_ok')
 })

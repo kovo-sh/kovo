@@ -24,12 +24,10 @@
  * re-exported here unchanged. `RunActor` and the concrete `RunTier3ApprovalCoordinator` stay here.
  */
 import { and, eq } from 'drizzle-orm'
-import type { BrokerExchangeResult, BrokerHttpRequest, Grant, RequestBroker } from './boundary/transport/broker.ts'
+import type { Grant, RequestBroker } from './boundary/transport/broker.ts'
 import { cleanupStagedEntities } from './discovery/detectors/deterministic-engine.ts'
 import { isTerminalStepStatus, type ChainStepTerminalStatus } from '../step-status.ts'
 import { classifyWorkerErrorToStepStatus } from './orchestration/assignments/exec-dispatch.ts'
-import type { ExecActiveJob } from './orchestration/exec-exchange.ts'
-import type { NamedSecret } from './redact.ts'
 import { RunAbortError, RunContext, type RunDrainReport, type RunResourceRegistration } from './run-context.ts'
 import { createRunScope, RunScopeRegistry, type RunScope, type RunScopeOptions } from './orchestration/scope/run-scope.ts'
 import { createInitialRunState, type RunState } from './orchestration/state/types.ts'
@@ -447,43 +445,10 @@ export async function teardownRunStaging(input: {
 }
 
 /**
- * Concrete per-run Tier 3 approval coordinator: the `orchestration/run-actor-handlers.ts` core plus the
- * synchronized batch path, settled-worker reconciliation, and the one direct approval-row write.
+ * Concrete per-run Tier 3 approval coordinator: the `orchestration/run-actor-handlers.ts` core plus
+ * settled-worker reconciliation and the one direct approval-row write.
  */
 export class RunTier3ApprovalCoordinator extends RunTier3ApprovalCoordinatorBase {
-  executeApprovedBatch(
-    job: ExecActiveJob,
-    requests: BrokerHttpRequest[],
-    grant: Grant,
-    signal: AbortSignal,
-    options: {
-      stepTitle: string
-      rationale?: string
-      secrets: readonly NamedSecret[]
-      execute?: () => Promise<BrokerExchangeResult[]>
-    },
-  ): Promise<BrokerExchangeResult[]> {
-    return this.executeApprovedBrokerGroup(job, requests, signal, {
-      isRaceBurst: false,
-      rationale: options.rationale ?? `Tier 3 synchronized batch (${requests.length} requests) during step "${options.stepTitle}"`,
-      requestPreview: JSON.stringify({
-        count: requests.length,
-        items: requests.map((request, index) => ({
-          index,
-          method: request.method,
-          origin: request.origin,
-          pathAndQuery: request.pathAndQuery,
-          persona: request.persona ?? null,
-          bodyPreview: request.body?.slice(0, 300) ?? null,
-          multipartPartsCount: request.multipartParts?.length ?? 0,
-        })),
-      }, null, 2),
-      denyLabel: 'batch',
-      secrets: options.secrets,
-      execute: options.execute ?? (() => this.host.broker.executeBatch(requests, grant, signal)),
-    })
-  }
-
   protected settlePendingApprovalRequest(approvalId: string, status: 'expired' | 'canceled', decidedAt: number): void {
     this.host.storage.db.update(approvalRequests).set({ status, decidedAt })
       .where(and(eq(approvalRequests.id, approvalId), eq(approvalRequests.status, 'pending'))).run()
@@ -540,8 +505,10 @@ export class RunTier3ApprovalCoordinator extends RunTier3ApprovalCoordinatorBase
         if (assigned.status === 'complete') reconciledStatus = 'complete'
         else if (assigned.status === 'failed') reconciledStatus = classifyWorkerErrorToStepStatus(assigned.outcome)
         else if (assigned.status === 'canceled') {
-          if (/Canceled by operator|Tier 3 approval/i.test(assigned.outcome ?? '')) reconciledStatus = 'canceled'
-          else { this.host.storage.updateChainStep(step.id, { status: 'ready', assignedWorkerId: null }); updatedAnyStep = true }
+          // Operator / Tier 3 cancels persist the step's own terminal status (never `running`), so a canceled
+          // worker that still owns a `running` step was canceled out from under it: requeue the step.
+          this.host.storage.updateChainStep(step.id, { status: 'ready', assignedWorkerId: null })
+          updatedAnyStep = true
         }
         if (reconciledStatus && isTerminalStepStatus(reconciledStatus)) {
           this.host.storage.updateChainStep(step.id, { status: reconciledStatus, assignedWorkerId: assigned.id })

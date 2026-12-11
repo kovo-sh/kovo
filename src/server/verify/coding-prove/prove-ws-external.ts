@@ -20,12 +20,15 @@ import {
   type GraphqlWsDialect,
   type GraphqlWsSubscriptionPlan,
 } from '../../boundary/transport/ws-broker.ts'
+import type { ProveHopQuiesce } from './prove-round-quiesce.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 /** Brokered WebSocket port (`RequestBroker.probeWebsocket` bound to the run grant + signal). */
 export type CodingProveWsSend = (
   persona: string | null,
   req: BrokerWebsocketRequest,
+  /** The conversation's round admission (`roundHopQuiesceOf`, shared with `kovo.http` / `kovo.browser`). */
+  quiesce: ProveHopQuiesce,
 ) => Promise<BrokerWebsocketResult>
 
 /** Script / RPC facing WebSocket request (`kovo.ws(...)`, RPC `ws`). */

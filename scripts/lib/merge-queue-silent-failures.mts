@@ -9,23 +9,36 @@
  *   unpushedMain        — `origin/<base>..<base>` ahead count (after a quiet fetch), flagged only when ahead > 0 and
  *                         no consumer holds the queue lock (a detached consumer merged locally and died / never pushed).
  *   postMergeReviewGaps — queue entries landed in the last 24h that no post-merge review ledger event names.
+ *   postMergeReviewBlind — POST_MERGE_REVIEW_BLIND: the newest >= 3 review outcomes are all `review_error`, or an
+ *                         `auth_missing` error is newer than the latest `review_done`, or an unreplayed range is
+ *                         `review_orphaned` (post-merge-review-ledger reviewBlindness; orphans are ledgered first by
+ *                         recordOrphanedReviews); reports the unreplayed errored ranges (`--replay-errors` work list).
  *   strayConsumers      — `merge-train-queue.mjs consume` processes whose parent does not hold the queue lock, or
  *                         reparented to init (ppid 1) for longer than the longest expected batch.
+ *   jobDoneHookFailures — `<state>/job-done-hook-failures.jsonl` records (kovo-dispatch `JOB_DONE_HOOK_FAILED`: a
+ *                         finished branch whose job-done hook left no result, so it was never merged / enqueued)
+ *                         from the last 24h whose branch@sha has no merge-queue ticket yet.
  *
  * Every probe is injectable (`SilentFailureDeps`) so the guard test runs against fixtures in well under 5s.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { repairClaimPath } from './kovo-dispatch-repair-claim.mts'
+import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import {
   liveDispatchStreams,
   readProcessTable,
   type ProcessRow,
 } from './merge-train-orphan-sweep.mts'
-import { foldLedger, ledgerPath, readLedger } from './post-merge-review-ledger.mts'
+import {
+  type ReviewBlindness,
+  recordOrphanedReviews,
+  reviewBlindness,
+} from './post-merge-review-ledger.mts'
 
 export const DISPATCH_REJECTIONS_FILE = 'dispatch-rejections.jsonl'
+export const JOB_DONE_HOOK_FAILURES_FILE = 'job-done-hook-failures.jsonl'
 export const SILENT_FAILURE_WINDOW_MS = 24 * 60 * 60 * 1000
 /** Longest a single merge-batch cycle (full worker-gate on the merged tree + landing) is expected to run. */
 export const LONGEST_EXPECTED_BATCH_MS = 2 * 60 * 60 * 1000
@@ -99,6 +112,17 @@ export interface StrayConsumer {
   why: 'parent_not_lock_owner' | 'orphaned_past_longest_batch'
   args: string
 }
+/** One `JOB_DONE_HOOK_FAILED` row: the finished branch (and its tip) that no merge / enqueue ever saw. */
+export interface JobDoneHookFailure {
+  ts: string
+  stream: string
+  branch: string
+  /** Branch tip when the hook failed; null when the ref was unreadable on the dispatcher. */
+  sha: string | null
+  node: string | null
+  /** What did not run: `merge` / `--out` / `post-job checks`. */
+  skipped: string
+}
 export interface SilentFailures {
   dispatchRejections: DispatchRejection[]
   dispatchRejectionsMalformed: number
@@ -106,8 +130,86 @@ export interface SilentFailures {
   unpushedMain: UnpushedMain[]
   postMergeReviewGaps: ReviewGap[]
   postMergeLedgerMalformed: number
+  /** POST_MERGE_REVIEW_BLIND alarm; null while the post-merge review is not blind. */
+  postMergeReviewBlind: PostMergeReviewBlind | null
   strayConsumers: StrayConsumer[]
+  jobDoneHookFailures: JobDoneHookFailure[]
+  jobDoneHookFailuresMalformed: number
   silentFailureCount: number
+}
+
+export interface PostMergeReviewBlind {
+  why: ReviewBlindness['why']
+  /** Ranges whose latest outcome is still `review_error`, and the oldest such error's ts. */
+  unreplayedErrored: number
+  /** Unreplayed ranges whose review child vanished without an outcome (`review_orphaned`). */
+  orphaned: number
+  firstErrorAt: string | null
+}
+
+const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
+
+/** Branch-less jobs (`--out` only) are recorded under this placeholder branch. */
+const NO_BRANCH = '(no-branch)'
+
+/**
+ * kovo-dispatch `JOB_DONE_HOOK_FAILED`: append one dated record (mode 600, branch + its current tip) to the
+ * ledger `--status` reads, so a finished branch the hook never merged / enqueued gets an owner. A ledger write
+ * failure is reported on `say` (`JOB_DONE_HOOK_FAILED_UNRECORDED`), never swallowed.
+ */
+export function recordJobDoneHookFailure(
+  job: { stream: string; branch: string | null; node: string | null; skipped: string },
+  deps: {
+    repoRoot: string
+    git: (cwd: string, args: string[]) => { code: number; stdout: string }
+    env: NodeJS.ProcessEnv
+    say: (line: string) => void
+  },
+): void {
+  const tip = job.branch
+    ? deps.git(deps.repoRoot, ['rev-parse', '--verify', '-q', `refs/heads/${job.branch}^{commit}`])
+    : null
+  const sha = tip?.code === 0 ? strOrNull(String(tip.stdout).trim()) : null
+  const record = { ts: new Date().toISOString(), ...job, branch: job.branch ?? NO_BRANCH, sha }
+  const file = join(resolveKovoStatePath('gate', deps.env), JOB_DONE_HOOK_FAILURES_FILE)
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    appendFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 })
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err)
+    deps.say(
+      `[kovo-dispatch] JOB_DONE_HOOK_FAILED_UNRECORDED job=${job.stream} file=${file} (${why})`,
+    )
+  }
+}
+
+/**
+ * Last-24h `JOB_DONE_HOOK_FAILED` records whose branch@sha has no merge-queue ticket (once a ticket exists the
+ * queue owns it). A record without a string stream / branch / skipped / ts is counted malformed, never dropped silently.
+ */
+function readJobDoneHookFailures(
+  stateDir: string,
+  nowMs: number,
+  entries: readonly QueueEntryView[],
+) {
+  const file = join(stateDir, JOB_DONE_HOOK_FAILURES_FILE)
+  const { list: raw, malformed } = readJsonlWindow(file, nowMs)
+  const ticketed = new Set(entries.map(e => `${e.branch}@${e.sha}`))
+  const list: JobDoneHookFailure[] = []
+  let torn = 0
+  for (const { ts, record: r } of raw) {
+    const stream = strOrNull(r.stream)
+    const branch = strOrNull(r.branch)
+    const skipped = strOrNull(r.skipped)
+    if (!ts || !stream || !branch || !skipped) {
+      torn += 1
+      continue
+    }
+    const sha = strOrNull(r.sha)
+    if (sha && ticketed.has(`${branch}@${sha}`)) continue
+    list.push({ ts, stream, branch, sha, node: strOrNull(r.node), skipped })
+  }
+  return { list, malformed: malformed + torn }
 }
 
 function recordTs(r: Record<string, unknown>): string | null {
@@ -116,7 +218,11 @@ function recordTs(r: Record<string, unknown>): string | null {
 }
 
 export function readDispatchRejections(stateDir: string, nowMs: number) {
-  const file = join(stateDir, DISPATCH_REJECTIONS_FILE)
+  return readJsonlWindow(join(stateDir, DISPATCH_REJECTIONS_FILE), nowMs)
+}
+
+/** Last-24h JSON-object lines of a JSONL ledger, newest first (missing file = empty; bad lines counted). */
+function readJsonlWindow(file: string, nowMs: number) {
   const out: DispatchRejection[] = []
   let malformed = 0
   if (!existsSync(file)) return { list: out, malformed }
@@ -188,13 +294,21 @@ export function findUnpushedMain(deps: SilentFailureDeps): UnpushedMain[] {
 }
 
 export function findReviewGaps(deps: SilentFailureDeps) {
-  const { records, malformed } = readLedger(ledgerPath(deps.stateDir))
+  const { records, malformed } = recordOrphanedReviews(deps.stateDir, deps.nowMs)
   const covered = new Set<string>()
-  for (const r of foldLedger(records).reviews) for (const b of r.landed ?? []) covered.add(b)
-  // Forward-compatible explicit skip records (`review_skipped` / `skipped` with `landed`).
-  for (const r of records as readonly { kind: string; landed?: unknown }[]) {
-    if ((r.kind === 'review_skipped' || r.kind === 'skipped') && Array.isArray(r.landed))
-      for (const b of r.landed) if (typeof b === 'string') covered.add(b)
+  // A landing is covered by exactly one of the ledger's review kinds (started/done/error, or an intentional
+  // `review_skipped`); any other kind covers nothing. A review record without a `landed` array is malformed.
+  let torn = 0
+  for (const r of records) {
+    if (
+      r.kind !== 'review_started' &&
+      r.kind !== 'review_done' &&
+      r.kind !== 'review_error' &&
+      r.kind !== 'review_skipped'
+    )
+      continue
+    if (Array.isArray(r.landed)) for (const b of r.landed) covered.add(b)
+    else torn += 1
   }
   const gaps = deps.entries
     .filter(
@@ -202,7 +316,16 @@ export function findReviewGaps(deps: SilentFailureDeps) {
     )
     .filter(e => !covered.has(e.branch))
     .map(e => ({ branch: e.branch, sha: e.sha, landedAt: e.updatedAt, reason: e.reason ?? '' }))
-  return { gaps, malformed }
+  const b = reviewBlindness(records)
+  const blind: PostMergeReviewBlind | null = b.blind
+    ? {
+        why: b.why,
+        unreplayedErrored: b.errored.length,
+        orphaned: b.orphaned,
+        firstErrorAt: b.errored[0]?.outcomeAt ?? null,
+      }
+    : null
+  return { gaps, malformed: malformed + torn, blind }
 }
 
 export function findStrayConsumers(deps: SilentFailureDeps): StrayConsumer[] {
@@ -225,7 +348,8 @@ export function collectSilentFailures(deps: SilentFailureDeps): SilentFailures {
   const unpushedMain = findUnpushedMain(deps)
   const review = findReviewGaps(deps)
   const strayConsumers = findStrayConsumers(deps)
-  const lists = [rej.list, unownedFailed, unpushedMain, review.gaps, strayConsumers]
+  const hooks = readJobDoneHookFailures(deps.stateDir, deps.nowMs, deps.entries)
+  const lists = [rej.list, unownedFailed, unpushedMain, review.gaps, strayConsumers, hooks.list]
   return {
     dispatchRejections: rej.list,
     dispatchRejectionsMalformed: rej.malformed,
@@ -233,8 +357,16 @@ export function collectSilentFailures(deps: SilentFailureDeps): SilentFailures {
     unpushedMain,
     postMergeReviewGaps: review.gaps,
     postMergeLedgerMalformed: review.malformed,
+    postMergeReviewBlind: review.blind,
     strayConsumers,
-    silentFailureCount: lists.reduce((n, l) => n + l.length, 0) + rej.malformed + review.malformed,
+    jobDoneHookFailures: hooks.list,
+    jobDoneHookFailuresMalformed: hooks.malformed,
+    silentFailureCount:
+      lists.reduce((n, l) => n + l.length, 0) +
+      rej.malformed +
+      review.malformed +
+      hooks.malformed +
+      (review.blind ? 1 : 0),
   }
 }
 
@@ -248,7 +380,8 @@ export function silentFailureLines(s: SilentFailures): string[] {
     const what = s.dispatchRejections.map(r => {
       const rec = r.record
       const tag = [rec.stream, rec.reason ?? rec.code].filter(x => typeof x === 'string').join(':')
-      return `${tag || 'record'}@${r.ts ?? 'undated'}`
+      const n = Array.isArray(rec.findings) ? ` findings=${rec.findings.length}` : ''
+      return `${tag || 'record'}@${r.ts ?? 'undated'}${n}`
     })
     lines.push(
       `  SILENT dispatch_rejections(24h): ${s.dispatchRejections.length} — ${what.join(', ')}`,
@@ -276,12 +409,31 @@ export function silentFailureLines(s: SilentFailures): string[] {
     lines.push(
       `  SILENT post_merge_review ledger: ${s.postMergeLedgerMalformed} unparsable line(s)`,
     )
+  const blind = s.postMergeReviewBlind
+  if (blind)
+    lines.push(
+      `  SILENT POST_MERGE_REVIEW_BLIND: ${blind.why.join('+')} unreplayed_errored=${blind.unreplayedErrored}` +
+        ` orphaned=${blind.orphaned}` +
+        ` first=${blind.firstErrorAt ?? '-'} (replay: node scripts/check-post-merge-review.mts --replay-errors)`,
+    )
   if (s.strayConsumers.length) {
     const what = s.strayConsumers.map(
       c => `pid=${c.pid} ppid=${c.ppid} age=${age(c.ageMs)} ${c.why}`,
     )
     lines.push(`  SILENT stray_consumers: ${what.join(', ')}`)
   }
+  if (s.jobDoneHookFailures.length) {
+    const what = s.jobDoneHookFailures.map(
+      h =>
+        `${h.branch}@${h.sha ? h.sha.slice(0, 12) : 'unknown-sha'} [stream=${h.stream}` +
+        `${h.node ? ` node=${h.node}` : ''}, ${h.skipped} did not run, ${h.ts}]`,
+    )
+    lines.push(`  SILENT job_done_hook_failed(24h): ${what.join(', ')}`)
+  }
+  if (s.jobDoneHookFailuresMalformed)
+    lines.push(
+      `  SILENT job_done_hook_failed ledger: ${s.jobDoneHookFailuresMalformed} unparsable line(s)`,
+    )
   return lines
 }
 

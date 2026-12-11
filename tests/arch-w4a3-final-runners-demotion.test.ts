@@ -14,7 +14,8 @@
  *      W4 move ledger with valid AST fingerprints, and the new kernel modules are pure, small manifest members.
  */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -26,7 +27,6 @@ import {
   type V8CompositeProofBundle,
 } from '../src/server/kernel/receipts/composite-script.ts'
 import type { VerifyVerdict } from '../src/server/kernel/receipts/script-replay.ts'
-import { mintHostBooleanPair, verifyBooleanArmBaseParity } from '../src/server/kernel/support/boolean-pair.ts'
 import {
   isUnauthenticatedExchange,
   normalizeOriginKey,
@@ -38,34 +38,13 @@ import {
   assessStructuralDifferential,
   computeWorkerVisibleBodyDigest,
   evaluateWorkerStructuralDiff,
-  normalizeStructuralTokens,
   structuralDiffNormalized,
   type StructuralRead,
 } from '../src/server/kernel/support/structural-diff.ts'
-import * as agentScriptProof from '../src/server/verify/script/agent-script-proof.ts'
-import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
-import * as verifyRpc from '../src/server/verify/rpc/verify-rpc.ts'
-import * as verifySupport from '../src/server/verify/script/verify-support.ts'
-import { KERNEL_RUNNER_FILES, scanKernelFilePurity } from '../scripts/check-kernel-purity.ts'
-import {
-  CONFIRMATION_ENTRY_ROOTS,
-  KERNEL_EXPORT_RE,
-  checkConfirmationEntryRoots,
-  loadKernelManifestStrict,
-  runVerdictTripwire,
-} from '../scripts/gen-kernel-manifest.ts'
-import { computeDeclarationsAstFingerprint, inspectReexportShim, loadRepoMoveLedger } from '../scripts/lib/path-aliases.ts'
+import { loadKernelManifestStrict } from '../scripts/gen-kernel-manifest.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CORPUS_CASE = 'tests/parity/corpus/arch-w4a3-final-runners-demotion-fp.json'
-
-/** old flat path -> demoted I/O shell (layer `verify`, outside R3-05). */
-const DEMOTIONS: ReadonlyArray<readonly [string, string]> = [
-  ['src/server/verify-rpc.ts', 'src/server/verify/rpc/verify-rpc.ts'],
-  ['src/server/verify-support.ts', 'src/server/verify/script/verify-support.ts'],
-  ['src/server/verify-runner.ts', 'src/server/verify/script/verify-runner.ts'],
-  ['src/server/agent-script-proof.ts', 'src/server/verify/script/agent-script-proof.ts'],
-]
 
 /** New pure modules that must be R3-05 manifest members. */
 const NEW_PURE_KERNEL_FILES = [
@@ -184,6 +163,83 @@ test('W4-A3.1: unauth_write_mint rejects a validation-error (non 401/403) negati
   )
 })
 
+const hexSig = (seed: string) => createHash('sha256').update(seed).digest('hex').repeat(2)
+/** Same-persona presign probe whose signed URL lands in `dir` with a distinct server signature. */
+const presignAt = (folder: string, dir: string, seed: string, o: Partial<SignedUrlMintExchange> = {}) =>
+  presignProbe({
+    pathAndQuery: `/api/v1/files/presign?folder=${folder}&name=q3-report.csv`,
+    responseBody: presignControl()
+      .responseBody!.replace('/reports/', `/${dir}/`)
+      .replace(/X-Goog-Signature=[0-9a-f]+/, `X-Goog-Signature=${hexSig(seed)}`),
+    ...o,
+  })
+
+test('BLK-P0 clean twin: a benign in-prefix subfolder (reports -> reports/2024) never confirms key_traversal', () => {
+  for (const folder of ['reports%2F2024', 'reports/2024']) {
+    const res = assessSignedUrlMintDifferential({ control: presignControl(), probe: presignAt(folder, 'reports/2024', folder) })
+    assert.equal(res.confirmed, false, `in-prefix subfolder ${folder} must not confirm`)
+    assert.equal(res.rejectedBy, 'signed_url_no_prefix_escape')
+  }
+  // Vulnerable twin: the server re-signs a path outside the control prefix -> confirms as a parent-prefix escape.
+  const escProbe = presignAt('reports%2F..%2Finvoices', 'invoices', 'esc')
+  const vuln = assessSignedUrlMintDifferential({ control: presignControl(), probe: escProbe })
+  assert.equal(vuln.confirmed, true, vuln.reason)
+  assert.equal(vuln.evidence.escapeKind, 'parent_prefix_escape')
+})
+
+test('BLK-P0: a supplied but unusable in-prefix ablation arm fails closed instead of being skipped', () => {
+  const control = presignControl()
+  const probe = presignAt('reports%2F..%2Finvoices', 'invoices', 'esc')
+  const ok = assessSignedUrlMintDifferential({ control, probe, ablation: presignAt('reports%2F2024', 'reports/2024', 'abl') })
+  assert.equal(ok.confirmed, true, ok.reason)
+  assert.equal(ok.evidence.ablationVerifiedInPrefix, true)
+  for (const ablation of [
+    presignAt('reports%2F2024', 'reports/2024', 'abl', { status: 500 }),
+    presignAt('reports%2F2024', 'reports/2024', 'abl', { responseBody: '{"ok":true}' }),
+  ]) {
+    const res = assessSignedUrlMintDifferential({ control, probe, ablation })
+    assert.equal(res.confirmed, false)
+    assert.equal(res.rejectedBy, 'signed_url_ablation_unusable')
+  }
+})
+
+const SAS_WRITE_URL =
+  'https://kovoparity.blob.core.windows.net/uploads/report.json?sv=2022-11-02&se=2026-11-27T00:00:00Z&sp=cw' +
+  `&sig=${createHash('sha256').update('sas').digest('base64url')}`
+/** GCS v4 read URL (SignedHeaders=host only): carries no write capability of its own. */
+const gcsReadUrl = () => (JSON.parse(presignControl().responseBody!) as { url: string }).url
+const unauthMint = (requestBodies: [string, string], mintedUrl: string) =>
+  assessSignedUrlMintDifferential({
+    control: presignControl({
+      method: 'POST', pathAndQuery: '/api/v1/files/upload-url', actorHandle: null, requestHeaders: {}, status: 401,
+      requestBody: requestBodies[0], responseBody: '{"error":"authentication required"}',
+    }),
+    probe: presignProbe({
+      method: 'POST', pathAndQuery: '/api/v1/files/upload-url', actorHandle: null, requestHeaders: {}, status: 200,
+      requestBody: requestBodies[1], responseBody: JSON.stringify({ url: mintedUrl }),
+    }),
+  })
+
+test('BLK-P0: unauth_write_mint body parity fails closed past the canonicalization depth ceiling (no deep-subtree collapse)', () => {
+  const deep = (leaf: string) => JSON.stringify(Array.from({ length: 10 }).reduce<unknown>(acc => ({ n: acc }), { leaf }))
+  assert.equal(stableCanonicalJson(JSON.parse(deep('a'))), null)
+  const res = unauthMint([deep('a'), deep('b')], SAS_WRITE_URL)
+  assert.equal(res.confirmed, false)
+  assert.equal(res.rejectedBy, 'signed_url_control_body_mismatch')
+  // Identical deep bodies are still un-canonicalizable -> fail closed; a shallow same-body twin confirms.
+  assert.equal(unauthMint([deep('a'), deep('a')], SAS_WRITE_URL).rejectedBy, 'signed_url_control_body_mismatch')
+  const shallow = unauthMint(['{"filename":"report.json"}', '{"filename":"report.json"}'], SAS_WRITE_URL)
+  assert.equal(shallow.confirmed, true, shallow.reason)
+})
+
+test('BLK-P0: a route name is never write-capability evidence for a read-only minted URL', () => {
+  const body: [string, string] = ['{"filename":"report.json"}', '{"filename":"report.json"}']
+  const readOnly = unauthMint(body, gcsReadUrl())
+  assert.equal(readOnly.confirmed, false)
+  assert.equal(readOnly.rejectedBy, 'signed_url_not_write_capable')
+  assert.equal(unauthMint(body, SAS_WRITE_URL).confirmed, true)
+})
+
 // ---------------------------------------------------------------------------
 // 2. structural comparison + worker digests
 // ---------------------------------------------------------------------------
@@ -221,27 +277,6 @@ test('W4-A3.2: a stable real field delta is reported only as keyed HMAC digests'
   assert.equal(digest.bodyBytes, 0)
   assert.equal(digest.scrubbedBody, '')
   assert.equal(computeWorkerVisibleBodyDigest('sealed', () => 'scrubbed').scrubbedBody, 'scrubbed')
-})
-
-test('W4-A3.2: one authoritative similarity implementation is shared with the kernel', () => {
-  assert.equal(verifySupport.normalizeStructuralTokens, normalizeStructuralTokens)
-  assert.equal(verifySupport.structuralDiffNormalized, structuralDiffNormalized)
-  assert.equal(verifySupport.structuralSimilarity('{"a":1}', '{"a":1}'), 1)
-})
-
-// ---------------------------------------------------------------------------
-// 3. boolean-pair mint
-// ---------------------------------------------------------------------------
-
-test('W4-A3.3: boolean pairs are minted only through the kernel host-minted oracle seam', () => {
-  const oracle = { mintBooleanPair: (b: string, o?: { style?: 'numeric' | 'single_quote' | 'double_quote'; param?: string | null }) => defaultHostMintedOracle.mintBooleanPair(b, { ...o, binding: { runId: 'run-w4a3-bool' } }) }
-  assert.throws(() => mintHostBooleanPair('', { oracle }), /non-empty baseValue/)
-  assert.throws(() => mintHostBooleanPair('7', {} as never), /kernel host-minted oracle/)
-  const pair = mintHostBooleanPair('7', { style: 'numeric', oracle })
-  assert.ok(defaultHostMintedOracle.getBooleanPair(pair.challengeId), 'pair is registered in the kernel oracle')
-  assert.equal(pair.trueValue.length, pair.falseValue.length)
-  assert.equal(verifyBooleanArmBaseParity({ controlValue: pair.trueValue, variantValue: pair.falseValue, baselineValue: '7', hostPair: pair }).ok, true)
-  assert.equal(verifySupport.mintHostBooleanPair, mintHostBooleanPair, 'the verify shell re-exports the single kernel mint')
 })
 
 // ---------------------------------------------------------------------------
@@ -316,74 +351,6 @@ test('W4-A3.4: double replay needs two clean fresh-nonce sessions that agree on 
   assert.equal(agree.verdict.confirmed, true)
   assert.equal(agree.claimTitle, 'declared title')
   assert.equal(agree.composite, second, 'the attempt 2 composite is the chosen one under double replay')
-})
-
-test('W4-A3.4: selectDeepestConfirmedComposite ignores unconfirmed bundles and prefers later ties; the shell relays the kernel', () => {
-  const a = bundle('A', { hops: 2 }), b = bundle('B', { hops: 2 }), deep = bundle('D', { hops: 4, confirmed: false })
-  assert.equal(selectDeepestConfirmedComposite([a, b, deep]), b)
-  assert.equal(selectDeepestConfirmedComposite(undefined), null)
-  assert.equal(agentScriptProof.selectDeepestConfirmedComposite, selectDeepestConfirmedComposite)
-})
-
-// ---------------------------------------------------------------------------
-// 5. Governance: manifest, purity, tripwire, ledger, shims, corpus
-// ---------------------------------------------------------------------------
-
-test('W4-A3.5: demoted runners are outside the kernel manifest; their pure halves are small, pure manifest members', () => {
-  const manifest = loadKernelManifestStrict(REPO_ROOT)
-  for (const [from, to] of DEMOTIONS) {
-    assert.equal(manifest.files.has(from), false, `${from} must leave the kernel manifest`)
-    assert.equal(manifest.files.has(to), false, `${to} (layer verify) must stay outside R3-05`)
-    assert.equal(KERNEL_RUNNER_FILES.has(from), false, `${from} must leave KERNEL_RUNNER_FILES`)
-    assert.equal(CONFIRMATION_ENTRY_ROOTS.some(r => r.file === from || r.file === to), false, `${from} is no longer an entry root`)
-  }
-  assert.deepEqual(checkConfirmationEntryRoots(REPO_ROOT), [])
-  assert.ok(CONFIRMATION_ENTRY_ROOTS.some(r => r.file === 'src/server/kernel/receipts/composite-script.ts'))
-  for (const f of NEW_PURE_KERNEL_FILES) {
-    assert.equal(manifest.files.has(f), true, `${f} must be an R3-05 manifest member`)
-    const src = readFileSync(join(REPO_ROOT, f), 'utf8')
-    assert.ok(src.trimEnd().split('\n').length <= 400, `${f} must stay <= 400 LOC`)
-    assert.deepEqual(scanKernelFilePurity(f, src, manifest.files), [], `${f} must have zero purity violations`)
-    for (const forbidden of ["/verify/", "/runtime/", "/boundary/", "/probes/"]) {
-      const importsForbidden = src.split('\n').some(line => line.startsWith('import') && line.includes(forbidden))
-      assert.equal(importsForbidden, false, `${f} must not import ${forbidden}`)
-    }
-  }
-})
-
-test('W4-A3.5: verdict tripwire is clean over the demoted shells; only the verifyScript relay is allowlisted', () => {
-  const live = runVerdictTripwire(REPO_ROOT)
-  const shells = new Set(DEMOTIONS.map(([, to]) => to))
-  assert.deepEqual(live.violations.filter(h => shells.has(h.file)), [])
-  assert.deepEqual(
-    live.hits.filter(h => shells.has(h.file)).map(h => `${h.file}:${h.rule}:${h.context}`),
-    ['src/server/verify/script/verify-runner.ts:verdict-return-type:verifyScript'],
-  )
-  for (const mod of [verifyRpc, verifySupport, agentScriptProof] as Array<Record<string, unknown>>) {
-    assert.deepEqual(Object.keys(mod).filter(k => KERNEL_EXPORT_RE.test(k)), [], 'demoted shells re-export no kernel-shaped verdict names')
-  }
-  assert.equal('evaluateClaims' in verifyRpc, false)
-  assert.equal('assessSignedUrlMintDifferential' in verifySupport, false)
-  for (const [, to] of DEMOTIONS) {
-    const src = readFileSync(join(REPO_ROOT, to), 'utf8')
-    assert.equal(src.includes("export * from '../../kernel/"), false, `${to} must not star-re-export a kernel module (manifest Seed 4)`)
-  }
-})
-
-test('W4-A3.5: W4 verify/{rpc,script} moves are fingerprinted D3=A moves whose shims are retired (W4-D)', async () => {
-  const moves = loadRepoMoveLedger(REPO_ROOT).moves.filter(
-    m => m.wave === 'W4' && (m.to === 'src/server/verify/rpc/verify-rpc.ts' || m.to.startsWith('src/server/verify/script/')),
-  )
-  assert.deepEqual(moves.map(m => [m.from, m.to]).sort(), DEMOTIONS.map(d => [...d]).sort())
-  for (const m of moves) {
-    assert.equal(m.kind, 'move')
-    assert.equal(m.shimExpiresWave, 'W4-D')
-    assert.equal(m.astFingerprint, computeDeclarationsAstFingerprint(join(REPO_ROOT, m.to)), `${m.to} fingerprint`)
-    assert.equal(existsSync(join(REPO_ROOT, m.from)), false, `${m.from}: D3=A shim must be deleted after W4-D`)
-    assert.equal(inspectReexportShim(join(REPO_ROOT, m.to)).ok, false, `${m.to} must be the real module`)
-    const targetModule = await import(join(REPO_ROOT, m.to)) as Record<string, unknown>
-    assert.ok(Object.keys(targetModule).length > 0, `${m.to} export surface`)
-  }
 })
 
 test('W4-A3.5: the W4-A3 FP parity case is a rejecting case covering every new live kernel module', () => {

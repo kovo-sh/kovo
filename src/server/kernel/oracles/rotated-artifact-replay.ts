@@ -62,6 +62,10 @@ const VOLATILE_HDRS: ReadonlySet<string> = new Set([
   'traceparent',
   'tracestate',
   'content-length',
+])
+// Per-request nonces: may differ between redeem1/redeem2, but a bogus control must carry redeem1's exact values,
+// otherwise its denial may be a CSRF/idempotency rejection rather than an artifact-validation verdict.
+const REQUEST_NONCE_HDRS: ReadonlySet<string> = new Set([
   'idempotency-key',
   'x-csrf-token',
   'x-xsrf-token',
@@ -191,7 +195,10 @@ function indexResponseArtifacts(ex: FactExchange): ArtifactResponseIndex {
   return { truncated: set.truncated, byPath, pathsByVal, keysByVal }
 }
 
-function unifiedRequestSlots(ex: FactExchange): {
+function unifiedRequestSlots(
+  ex: FactExchange,
+  ignoreNonces: boolean,
+): {
   readonly ok: boolean
   readonly slots: ReadonlyMap<string, string>
 } {
@@ -218,7 +225,7 @@ function unifiedRequestSlots(ex: FactExchange): {
   if (hdrs.malformed) return { ok: false, slots }
   const hCounts = new Map<string, number>()
   for (const [k, list] of hdrs.values) {
-    if (VOLATILE_HDRS.has(k)) continue
+    if (VOLATILE_HDRS.has(k) || (ignoreNonces && REQUEST_NONCE_HDRS.has(k))) continue
     if (k === 'cookie') {
       for (const raw of list) {
         for (const pair of raw.split(';')) {
@@ -327,11 +334,10 @@ function checkSequentialTiming(
     t2 = redeem2.timestampMs
   if (t1 === null || t2 === null)
     return reject('concurrent_not_sequential', 'missing timestamps on redeem1/redeem2', ctx)
-  const rawDur = claimDur ?? (redeem1 as { readonly durationMs?: unknown }).durationMs
-  if (typeof rawDur !== 'number' || !Number.isFinite(rawDur) || rawDur < 0) {
+  if (typeof claimDur !== 'number' || !Number.isFinite(claimDur) || claimDur < 0) {
     return reject('concurrent_not_sequential', 'missing or invalid redeem1 durationMs', ctx)
   }
-  return t2 <= t1 + rawDur
+  return t2 <= t1 + claimDur
     ? reject('concurrent_not_sequential', 'redeem2 started before redeem1 completed', ctx)
     : null
 }
@@ -443,7 +449,7 @@ export function evaluateRotatedArtifactReplayOracle(
     return reject('artifact_not_server_minted', 'X appeared before or in mint request', ctx)
 
   // (2) First redemption: sends X -> clean 2xx, minting fresh X1 !== X in the rotated slot.
-  const r1Slots = unifiedRequestSlots(redeem1)
+  const r1Slots = unifiedRequestSlots(redeem1, true)
   if (
     !r1Slots.ok ||
     ![...r1Slots.slots.entries()].some(([k, v]) => slotMatchesArtifact(k, v, artifact))
@@ -478,7 +484,7 @@ export function evaluateRotatedArtifactReplayOracle(
   // (3) Strictly sequential second redemption: non-overlapping timestamps, identical replay of X -> fresh X2.
   const timingErr = checkSequentialTiming(redeem1, redeem2, claim.redeem1DurationMs, ctx)
   if (timingErr) return timingErr
-  const r2Slots = unifiedRequestSlots(redeem2)
+  const r2Slots = unifiedRequestSlots(redeem2, true)
   const r1r2Cmp = r2Slots.ok
     ? compareSlotMaps(r1Slots.slots, r2Slots.slots)
     : { sameKeys: false, diffs: [] }
@@ -549,9 +555,10 @@ export function evaluateRotatedArtifactReplayOracle(
       'bogusArtifact shape invalid or seen in server responses',
       ctx,
     )
-  const bSlots = unifiedRequestSlots(bogus)
+  const r1Pinned = unifiedRequestSlots(redeem1, false)
+  const bSlots = unifiedRequestSlots(bogus, false)
   const r1bCmp = bSlots.ok
-    ? compareSlotMaps(r1Slots.slots, bSlots.slots)
+    ? compareSlotMaps(r1Pinned.slots, bSlots.slots)
     : { sameKeys: false, diffs: [] }
   const bogusPaired =
     bogus.method === redeem1.method &&
@@ -559,6 +566,8 @@ export function evaluateRotatedArtifactReplayOracle(
     (bogus.transport === 'rest' || bogus.operationKey === redeem1.operationKey) &&
     r1bCmp.sameKeys &&
     r1bCmp.diffs.length > 0 &&
+    // Every X carrier must be swapped: a control still sending real X (e.g. nonce-only swap) proves no validation.
+    !requestCarriesValue(bogus, artifact) &&
     r1bCmp.diffs.every(
       d =>
         slotMatchesArtifact(d.key, d.a, artifact) &&

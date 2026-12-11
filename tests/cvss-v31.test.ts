@@ -239,9 +239,6 @@ test('deriveVerifiedCvss31: data class comes from typed provenance or the regist
     crossTenant: true,
   }
   assert.equal(verified(crossTenantWrite).score, 5.0)
-  const takeover = verified({ ...crossTenantWrite, effectDataClass: 'carrier' })
-  assert.equal(takeover.vector, 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N')
-  assert.equal(takeover.score, 8.1)
   const sensitiveRead = verified({
     vulnClass: 'bola',
     crossTenant: true,

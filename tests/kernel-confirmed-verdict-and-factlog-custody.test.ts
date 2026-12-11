@@ -6,7 +6,7 @@
  * 2. `mintKernelConfirmedVerdict` rejects unconfirmed / thenable verdicts and returns a frozen witness; the
  *    brand-cast gate rejects minting or casting the witness from outside `scripts/kernel-manifest.json`.
  * 3. The unchecked provenance identity casts are no longer exported from `evidence-provenance.ts`.
- * 4. The kernel host ports stay structurally in parity with the boundary implementations (type-level pins).
+ * 4. The kernel broker/sanitizer ports stay structural subsets of the boundary implementations (type-level pins).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -17,19 +17,16 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { checkBrandCasts } from '../scripts/check-brand-casts.ts'
-import type { EgressChannel, EgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
+import type { EgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
 import type {
   BrokerExchangeResult,
   BrokerHttpRequest,
-  WireCredentialProvenance as BrokerWireCredentialProvenance,
 } from '../src/server/boundary/transport/broker.ts'
 import { mintExchangeId, parseExchangeId } from '../src/server/core/ids/custody-ids.ts'
 import type {
   EgressSanitizerPort,
   KernelBrokerExchangePort,
   KernelBrokerRequestPort,
-  KernelEgressChannel,
-  WireCredentialProvenance,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import * as evidenceProvenance from '../src/server/evidence-provenance.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -38,11 +35,7 @@ import { TranscriptStore } from '../src/server/verify-claims.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-// --- Type-level parity pins: the kernel ports must never drift from the boundary implementations. ---
-type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
-const channelParity: Equal<EgressChannel, KernelEgressChannel> = true
-const wireParity: Equal<BrokerWireCredentialProvenance, WireCredentialProvenance> = true
+// --- Type-level fit pins: the boundary implementations must keep satisfying the kernel ports. ---
 const sanitizerFitsPort: EgressSanitizer extends EgressSanitizerPort ? true : false = true
 const brokerRequestFitsPort: Pick<
   BrokerHttpRequest,
@@ -242,9 +235,9 @@ test('evidence-provenance no longer exports the unchecked provenance identity ca
   assert.equal(Object.isFrozen(sealed), true)
 })
 
-test('kernel host ports stay in structural parity with the boundary implementations', () => {
+test('boundary implementations keep satisfying the kernel host ports', () => {
   assert.deepEqual(
-    [channelParity, wireParity, sanitizerFitsPort, brokerRequestFitsPort, brokerExchangeFitsPort],
-    [true, true, true, true, true],
+    [sanitizerFitsPort, brokerRequestFitsPort, brokerExchangeFitsPort],
+    [true, true, true],
   )
 })

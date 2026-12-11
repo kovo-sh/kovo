@@ -64,9 +64,6 @@ export const SIGNATURE_TOKEN_RE = /^[A-Za-z0-9+/_=-]{32,1024}$/
 export const HTTPS_URL_CANDIDATE_RE = /https:\/\/[^\s"'<>\\`]{16,4096}/gi
 export const DYNAMIC_PATH_SEG_RE =
   /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[0-9]{6,}|[A-Za-z0-9_-]{24,})$/i
-export const WRITE_URL_FIELD_RE = /(?:upload|put|write|signed|presigned).*url|url/i
-export const WRITE_ROUTE_HINT_RE =
-  /(?:upload|presign|signed[-_]?url|put[-_]?url|create[-_]?upload|generate[-_]?upload)/i
 export const REDACTED_PLACEHOLDER_RE = /\[redacted(?::[^\]]{0,160})?\]/i
 
 export function shannonEntropy(value: string): number {
@@ -104,6 +101,56 @@ export function queryParamCI(params: URLSearchParams, name: string): string | nu
     if (k.toLowerCase() === lower && v.trim().length > 0) return v.trim()
   }
   return null
+}
+
+/**
+ * Protocol-exact SigV4/GOOG4 write intent: write-scoped only when the URL signs (or hoists into its query) a header
+ * S3/GCS define solely for object writes (PutObject/UploadPart/CopyObject, XML/resumable uploads; GCS XML interop
+ * accepts both prefixes), or names the UploadPart sub-resource (`uploadId` + `partNumber`) or (GCS only) a JSON-API `uploadType`.
+ * Read-compatible headers such as `x-amz-request-payer`, `x-goog-user-project`, SSE-C keys and `x-amz-checksum-mode` never count.
+ */
+const SIGNED_WRITE_HEADER_RE =
+  /^(?:content-(?:type|md5|length)|x-(?:amz|goog)-(?:acl|storage-class|copy-source|tagging|resumable|hash|encryption-kms-key-name))$/
+const SIGNED_WRITE_UPLOAD_HEADER_RE =
+  /^x-(?:amz|goog)-(?:content-length-range|decoded-content-length|sdk-checksum-algorithm|website-redirect-location|custom-time)$/
+const SIGNED_WRITE_HEADER_FAMILY_RE =
+  /^x-(?:amz|goog)-(?:meta|grant|object-lock|copy-source)-|^x-amz-(?:checksum-(?!mode$)|server-side-encryption(?:$|-(?!customer-)))/
+const isSignedWriteHeader = (nk: string): boolean =>
+  SIGNED_WRITE_HEADER_RE.test(nk) ||
+  SIGNED_WRITE_UPLOAD_HEADER_RE.test(nk) ||
+  SIGNED_WRITE_HEADER_FAMILY_RE.test(nk)
+
+// XML interop is one-way: GCS honours x-amz-* write headers, S3/R2 ignore x-goog-* ones.
+export function classifySignedWriteIntent(
+  provider: SignedCloudStorageProvider,
+  signedHeaders: readonly string[],
+  sp: URLSearchParams,
+): boolean {
+  const own = (nk: string): boolean =>
+    isSignedWriteHeader(nk) && (provider === 'gcs' || !nk.startsWith('x-goog-'))
+  if (signedHeaders.some(own)) return true
+  for (const [k, v] of sp.entries()) {
+    const nk = k.trim().toLowerCase()
+    if (nk.startsWith('x-') && v.trim() && own(nk)) return true
+  }
+  return Boolean(
+    (queryParamCI(sp, 'uploadId') && queryParamCI(sp, 'partNumber')) ||
+    (provider === 'gcs' && queryParamCI(sp, 'uploadType')),
+  )
+}
+
+const signedHeadersOf = (sp: URLSearchParams, prefix: string): string[] =>
+  (queryParamCI(sp, `${prefix}-SignedHeaders`) ?? '').split(';').map(h => h.trim().toLowerCase())
+// No request carrier on the mint path: a hoisted x-* write param may be client-forwarded, so only `main`'s
+// pre-existing hoist (`kept`) counts there. Signed headers and sub-resource params are unaffected.
+const mintWriteIntent = (
+  p: SignedCloudStorageProvider,
+  sp: URLSearchParams,
+  prefix: string,
+  kept: string,
+) => {
+  const scoped = [...sp].filter(([k]) => !/^x-/i.test(k.trim()) || k.trim().toLowerCase() === kept)
+  return classifySignedWriteIntent(p, signedHeadersOf(sp, prefix), new URLSearchParams(scoped))
 }
 
 export function classifyCloudStorageHost(hostname: string): SignedCloudStorageProvider | null {
@@ -226,13 +273,7 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
       signatureParam = 'X-Goog-Signature'
       signature = v4Sig
       algorithm = v4Alg
-      const signedHeaders = (queryParamCI(sp, 'X-Goog-SignedHeaders') ?? '').toLowerCase()
-      if (
-        signedHeaders.includes('content-type') ||
-        signedHeaders.includes('x-goog-') ||
-        queryParamCI(sp, 'uploadType') ||
-        queryParamCI(sp, 'x-goog-resumable')
-      ) {
+      if (mintWriteIntent(provider, sp, 'X-Goog', 'x-goog-resumable')) {
         writeCapable = true
         writeReason = 'gcs_signed_write_headers'
       }
@@ -253,14 +294,7 @@ export function parseSignedCloudUrl(rawUrl: string): ParsedSignedCloudUrl | null
       signatureParam = 'X-Amz-Signature'
       signature = v4Sig
       algorithm = v4Alg
-      const signedHeaders = (queryParamCI(sp, 'X-Amz-SignedHeaders') ?? '').toLowerCase()
-      if (
-        signedHeaders.includes('content-type') ||
-        signedHeaders.includes('x-amz-') ||
-        queryParamCI(sp, 'uploadId') ||
-        queryParamCI(sp, 'partNumber') ||
-        queryParamCI(sp, 'x-amz-acl')
-      ) {
+      if (mintWriteIntent(provider, sp, 'X-Amz', 'x-amz-acl')) {
         writeCapable = true
         writeReason = 's3_signed_write_headers'
       }

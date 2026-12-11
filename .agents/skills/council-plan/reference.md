@@ -69,12 +69,12 @@ Both registers enforce filter hygiene: zero raw probe strings, zero secrets, zer
 
 Never merge unwired Wave-0 producers onto `main` expecting Wave 1 to wire them (Opus `R1` and `check-unwired` reject hollow seams).
 
-- **`Landing: main` (default, ~80–90% of streams):** prep/refactor slices AND wired vertical slices (producer + real caller on `main`: existing production caller, `kovo-scan-runtime-adapter.ts`, `scripts/experiment-smoke.ts`, or `scripts/arena-race.ts`). Merge straight to `main` via `kovo-dispatch.mjs --auto-merge` once merged-tree `worker-gate` passes (`pipelineFlags == []`, zero orphan unwired files).
+- **`Landing: main` (default, ~80–90% of streams):** prep/refactor slices AND wired vertical slices (producer + real caller on `main`: existing production caller, `kovo-scan-runtime-adapter.ts`, `scripts/experiment-smoke.ts`, or `scripts/arena-race.ts`). Lands straight on `main` via `kovo-dispatch.mjs` (auto-merges `implement` jobs by default; opt out for staged or held branches with `--hold` / `"hold": true`) once merged-tree `worker-gate` passes (`pipelineFlags == []`, zero orphan unwired files).
 - **`Landing: cutover` (thin `agents/c<N>-cutover`, final swap + deletion ONLY):** reserve strictly for (a) flipping `Execution` / `RunSession`'s default path onto already-merged components, (b) deleting replaced legacy dual paths in the same merge, and (c) certifying Layer 1 + Layer 2 via `scripts/verify-flip-gates.sh` + live warm-farm `0.0%` clean-twin FP before fast-forwarding `main` (R3-05 + merged-tree `worker-gate` + Opus pre-merge review still apply). Never accumulate 15-stream mega-branches on `agents/c<N>-cutover`.
 - **Zero-Bounce pre-handoff verification:** workers prove branches with targeted `node --test <touched>` + `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo` + `bash scripts/worker-gate.sh --preflight` + `bash scripts/sim-gate.sh` — NEVER loop full `scripts/worker-gate.sh` (runs once on merged tree).
 - **Pre-launch `<= 4–5` file / `<= 12m` slices + split-on-timeout:** size streams before launch and declare `"lease": ["<glob>", …]` in `--dag` (`kovo-dispatch` rejects overlapping concurrent leases and fails commits outside lease with `DAG_LEASE_VIOLATION`; auto-maintained ledgers `scripts/path-moves.json`, `strict-scope-baseline.json`, `clone-baseline.json` pass unless `"allowLedgers": false`). On timeout (`exit 124`) or `exit 42` without a new commit, split into `<= 12m` slices (never re-run whole with a longer timeout). Green a red gate via `node scripts/kovo-dispatch-greening.mjs --gate-log <log> [--opus-json <p0.json>] --out <dag.json> [--base-ref agents/c<N>-cutover]` + `kovo-dispatch.mjs --dag`.
 - **Mid-wave checkpoint & mandatory 4-lens seam audit:** once Wave-0 non-kernel spine streams land, run a 2–3m single-target `kovo-bench --record-cassettes` / `$0` `--playback-cassettes` + `recall-death-map.mjs` checkpoint. Run Layer 1+2 `verify-flip-gates.sh` AND the ~2.5m read-only 4-lens seam audit ([`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md)) right after the FIRST compiling commit on `agents/c<N>-cutover`; close every `hollow`/`broken` edge before ticking Exit Gate.
-- **Kernel streams declare up front:** `"allowKernel": true` or `"kernelReview": true`; otherwise `implement` jobs touching `scripts/kernel-manifest.json` fail fast (`KERNEL_MANIFEST_VIOLATION`).
+- **Kernel streams declare up front:** `"allowKernel": true` and `"kernelReview": true` (`--allow-kernel --kernel-review` unchanged; without it, `implement` jobs touching `scripts/kernel-manifest.json` fail fast with `KERNEL_MANIFEST_VIOLATION`, or `KERNEL_REVIEW_REQUIRED` if landing without `--kernel-review` / `--hold`).
 
 ### 5. Kernel Councils: Adversarial Clean-Twin Counterexample Checklist
 
@@ -111,13 +111,13 @@ Include **3–6 verbatim 5–15 line code snippets** copied directly from `main`
 
 Every seat MUST open its proposal with a **Bitter-Lesson Sniff Test** table classifying every proposed move before Section 1:
 
-| Move | Classification (`Deletes Heuristic/Cage` \| `Residual Heuristic (Debt)`) | Exact Deleted Code / Invariant or Debt Challenge |
-| :--- | :----------------------------------------------------------------------- | :----------------------------------------------- |
+| Move | Classification (`Deletes Heuristic/Cage` \| `Residual Heuristic (Debt)`) | Exact Deleted Code / Invariant or Debt Challenge                      |
+| :--- | :----------------------------------------------------------------------- | :-------------------------------------------------------------------- |
 | `M1` | `Deletes Heuristic/Cage`                                                 | Deletes `<file:fn>` wordlist via `<host custody / runtime invariant>` |
-| `M2` | `Residual Heuristic (Debt)`                                              | Expands `<list/threshold>` — why no invariant yet + deletion trigger |
+| `M2` | `Residual Heuristic (Debt)`                                              | Expands `<list/threshold>` — why no invariant yet + deletion trigger  |
 
-- If a move *deletes* a wordlist, heuristic, or cage via a real host custody or runtime invariant, name both the deleted code and the invariant.
-- If a move *adds or expands* a list, key-name pattern, or threshold, it MUST be flagged as `Residual Heuristic (Debt)` and explicitly challenged.
+- If a move _deletes_ a wordlist, heuristic, or cage via a real host custody or runtime invariant, name both the deleted code and the invariant.
+- If a move _adds or expands_ a list, key-name pattern, or threshold, it MUST be flagged as `Residual Heuristic (Debt)` and explicitly challenged.
 
 ## Step 1–5 Execution Templates
 
@@ -130,7 +130,7 @@ Write `<artifactDir>/scratch/council-brief-<slug>.md` (**<= 120 lines** core fra
 3. **Hard Invariants & Constraints:** `0.0%` clean-twin FP, R3-05, Bitter-Lesson doctrine (`AGENTS.md`), polyglot / anti-overfitting check, no invented caps ([`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)), and explicit human sign-off for any Harness Design Law / compaction / KV-prefix / concurrency / turn-phase gating change ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md)).
 4. **Key Codebase Anchors:** repo-relative paths + subsystems to inspect read-only at `HEAD`.
 5. **Forced 6-Section Output Contract (byte-identical across all 5 seats):**
-   - **Opening — Bitter-Lesson Sniff Test (mandatory preamble before §1):** explicitly classify every proposed move as either *deleting* a wordlist/heuristic/cage via a real host custody or runtime invariant, OR *expanding* a list/threshold (flagged as `Residual Heuristic (Debt)` and challenged).
+   - **Opening — Bitter-Lesson Sniff Test (mandatory preamble before §1):** explicitly classify every proposed move as either _deleting_ a wordlist/heuristic/cage via a real host custody or runtime invariant, OR _expanding_ a list/threshold (flagged as `Residual Heuristic (Debt)` and challenged).
    1. Root structural diagnosis (`file:line` evidence tied to the verbatim smoking-gun snippets)
    2. Core paradigm shift & replacement architecture (with diagram)
    3. Top 5–6 boldest moves ranked by impact ÷ effort (**with exact legacy modules/wordlists/cages to DELETE**)
@@ -176,14 +176,15 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
 ```
 
 - **Mandatory 5th seat `c<N>-astra` (`astra` → `gpt-6.2-astra`, `local`, `priority`, `--mode research`):** ALWAYS seated on EVERY council (permanent 5th seat, never optional). Because Codex/Astra runs `local` only, `kovo-dispatch.mjs` automatically splits `c<N>-astra` onto `local` (`priority`) via `CODEX_LOCAL_ONLY` while keeping `c<N>-opus` + `c<N>-fable` on `--pool remote` (or dispatch `c<N>-astra` standalone via `node scripts/kovo-dispatch.mjs --stream c<N>-astra --model astra --mode research --prompt-file … --out …`). Retry once on non-zero exit; only drop if the retry fails, and note honestly in provenance.
-- **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-5` / `claude-fable-5-2` / `gpt-6.2-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. On `exit 42`, retry once with strictly neutral architecture framing + anonymized fixture names (`Fixture-A`, `template-eval-case`, `sql-diff-case`); if it stops again, proceed with remaining seats and note honestly in provenance. Never pass `--fallback-model` or `--auto-merge`.
+- **Proactive `--model opus-cyber` & `--model fable-cyber`:** use `"model": "opus-cyber"` (`claude-opus-5-5`) proactively for `c<N>-opus` AND `"model": "fable-cyber"` (`claude-fable-5-2`) proactively for `c<N>-fable` (same model names and same `ANTHROPIC_BASE_URL` as `~/.config/kovo/anthropic-env.sh`) when `~/.config/kovo/anthropic-cyber.env` is provisioned; fall back cleanly to regular `"model": "opus"` / `"model": "fable"` with anonymized fixtures if `~/.config/kovo/anthropic-cyber.env` is absent or hits `429`/quota.
+- **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-5` / `claude-fable-5-2` / `gpt-6.2-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. On `exit 42`, retry once with strictly neutral architecture framing + anonymized fixture names (`Fixture-A`, `template-eval-case`, `sql-diff-case`); if it stops again, proceed with remaining seats and note honestly in provenance. `--mode research` never merges; never pass `--fallback-model`.
 
 ### Step 2b — Gemini Parallel Spawns (ALWAYS seated, regardless of quota)
 
 - **Active `/swarm`:** spawn both in the same turn as Step 2a:
   - `swarm(action="add", workspace="inherit", name="c<N>-carbon", model="gemini-4-carbon-high", brief=...)` → writes ONLY `scratch/council-<slug>-carbon.md`
   - `swarm(action="add", workspace="inherit", name="c<N>-neon", model="gemini-4-neon-xhigh", brief=...)` (fallback `gemini-4-neon-high` if unavailable) → writes ONLY `scratch/council-<slug>-neon.md`
-- **No active swarm:** `invoke_subagent(TypeName="research", ...)` or Gemini CLI pinned to the same models/paths.
+- **No active swarm:** `invoke_subagent(TypeName="research", ...)` or Gemini CLI pinned to the same models/paths (or `kovo-dispatch.mjs --model carbon|neon-xhigh --mode research --allow-gemini-research` / `"allowGeminiResearch": true` in DAG JSON so council seats never trip `GEMINI_RESEARCH_OPT_IN_REQUIRED`).
 - **Read-only discipline:** `workspace="inherit"`, zero repo edits/commits/branches (a `c*-carbon`/`c*-neon` writer violates [`gemini-workers.md`](../room-manager/rules/gemini-workers.md)). Kill each via `swarm(action="kill", ...)` as soon as its file lands (never kill a standing `monitor`). Retry once on spawn failure; if still failed, note error class honestly in provenance.
 
 ### Step 4 — Draft Blueprint Artifact Contract (`<artifactDir>/<slug>-architecture.md`)
@@ -207,14 +208,14 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
 
 - **Strict input isolation:** pass **ONLY** the Draft Blueprint (`<artifactDir>/<slug>-architecture.md`) + the verbatim smoking-gun code snippets from `main` (omit the 5 raw seat drafts and coordinator commentary so the red-team reviewer cannot anchor on group consensus).
 - **Dispatch (~2m, read-only):** run `opus --effort high` AND/OR `gemini-4-neon-xhigh`:
-  - **Opus (`--effort high`):**
+  - **Opus (`--model opus-cyber --effort high` proactively when `~/.config/kovo/anthropic-cyber.env` is provisioned; fall back cleanly to regular `--model opus --effort high` with anonymized fixtures if absent or on `429`/quota):**
     ```bash
-    node scripts/kovo-dispatch.mjs --stream c<N>-bl-redteam --model opus --effort high \
+    node scripts/kovo-dispatch.mjs --stream c<N>-bl-redteam --model opus-cyber --effort high \
       --mode research --pool remote \
       --prompt-file "<artifactDir>/scratch/council-<slug>-bl-redteam.prompt.md" \
       --out "<artifactDir>/scratch/council-<slug>-bl-redteam.md" --timeout-sec 900
     ```
-    (Apply §3 neutral anonymized framing + stdout-only instruction.)
+    (Swap `--model opus` if `~/.config/kovo/anthropic-cyber.env` is absent or hits `429`/quota; apply §3 neutral anonymized framing + stdout-only instruction.)
   - **Gemini Neon (`gemini-4-neon-xhigh`, optional parallel or alternative):** `swarm(action="add", workspace="inherit", name="c<N>-bl-redteam", model="gemini-4-neon-xhigh", ...)` writing ONLY `scratch/council-<slug>-bl-redteam-neon.md`, killed immediately via `swarm(action="kill", ...)` once its file lands.
 - **Sole mandate:** relentlessly attack every move in the Draft Blueprint that smells like:
   1. **Benchmark overfitting** (target-/fixture-specific patches dressed up as general architecture),

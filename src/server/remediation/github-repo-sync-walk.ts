@@ -1,6 +1,8 @@
 /**
  * Cloned working-tree walk (split from `github-repo-sync.ts`): strips symlinks, normalizes uid-10001
  * readable permissions, and indexes manifests, lockfiles, and API schemas with redacted bounded previews.
+ * Every API schema is indexed (no count cap): the walk is bounded by the registered repo admission ceilings
+ * (`DEFAULT_MAX_REPO_FILES` / `DEFAULT_MAX_REPO_DISK_BYTES`) and each preview by `maxFileBytes`.
  */
 import { chmodSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -114,11 +116,11 @@ export function walkClonedRepo(
         } else {
           warnings.push(`Skipped oversized lockfile ${relPath} (${lstat.size} bytes).`)
         }
-      } else if (
-        (isOpenApi || isGraphql) &&
-        schemaFiles.length < 16 &&
-        lstat.size <= maxFileBytes * 2
-      ) {
+      } else if (isOpenApi || isGraphql) {
+        if (lstat.size > maxFileBytes * 2) {
+          warnings.push(`Skipped oversized schema ${relPath} (${lstat.size} bytes).`)
+          continue
+        }
         try {
           const raw = readFileSync(fullPath, 'utf8')
           const { content, truncated } = redactThenTruncate(raw, secrets, maxFileBytes)
@@ -131,8 +133,10 @@ export function walkClonedRepo(
           }
           schemaFiles.push(item)
           files.push(item)
-        } catch {
-          /* ignore unreadable schema */
+        } catch (err) {
+          warnings.push(
+            `Failed to read ${relPath}: ${redact(err instanceof Error ? err.message : String(err), secrets)}`,
+          )
         }
       }
     }

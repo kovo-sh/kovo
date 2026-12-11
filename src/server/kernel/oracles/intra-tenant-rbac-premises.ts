@@ -10,6 +10,7 @@ import {
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   foldOutcome,
@@ -346,8 +347,11 @@ function aliveSelfIds(
     if (!pk || fk !== pk || f.origin !== ctx.pf.origin || hasRedirHdr(f)) continue
     if (!f.isReadOperation || !outcomeIsOk(foldOutcome(f)) || !isOk2xx(f)) continue
     // R3-05 (C50): a same-credential read's record directly holding a custody anchor is the actor's own row, even when
-    // the read names that id (`GET /users/<own id>`); request echo is irrelevant (widening self only fails closed).
-    directAnchorRowIds(f.responseJson, anchorSet, all, 0)
+    // the read names that id (`GET /users/<own id>`); request echo is irrelevant (widening self only fails closed). An
+    // exhausted walk could hide such a row, so the self set is unproven: fail closed.
+    const rows = custodyRows(f.responseJson, anchorSet)
+    if (!rows) return null
+    for (const id of rows.direct) all.add(id)
     if (!isIdFreeCollectionRead(f, f, ctx.tenant)) continue
     // Anchored reads add their differential ids; an unanchored one adds its principal-specific singleton fields (shadow).
     const sid = principalSelfIdentity(f, ctx.graph.exchanges, custody, excluded),
@@ -375,20 +379,41 @@ function anchorRecordId(
   }
   return vals.some(v => anchorRecordId(v, anchors, ids, d + 1))
 }
-/** Primary ids of records directly holding a custody anchor (bounded walk; never a parent container). */
-function directAnchorRowIds(
-  node: unknown,
-  anchors: ReadonlySet<string>,
-  out: Set<string>,
-  d: number,
-): void {
-  if (d > 6 || anchors.size === 0 || !node || typeof node !== 'object') return
-  const vals = Array.isArray(node) ? node : Object.values(node as Record<string, unknown>)
-  if (!Array.isArray(node) && vals.some(v => anchors.has(selfIdNorm(v)))) {
-    const pid = readOwnPrimaryId(node as Record<string, unknown>)
-    if (pid) out.add(pid)
+/** Primary ids of records holding a custody anchor as an own field (`direct`) or anywhere below (`subtree`). */
+interface CustodyRows {
+  readonly direct: ReadonlySet<string>
+  readonly subtree: ReadonlySet<string>
+}
+/**
+ * pmr-900961faee73 / pmr-b0fdd3c48020: one registered-budget walk (`walkJsonBounded`) for every custody-row question;
+ * `null` when the walk is `budget_exhausted` (an unseen anchor may hide an own row, so callers must reject).
+ */
+function custodyRows(root: unknown, anchors: ReadonlySet<string>): CustodyRows | null {
+  const direct = new Set<string>(),
+    subtree = new Set<string>()
+  if (anchors.size === 0) return { direct, subtree }
+  const isAnchor = (v: unknown): boolean => anchors.has(selfIdNorm(v))
+  const open: Array<{ readonly rec: Record<string, unknown>; hit: boolean }> = []
+  const onLeaf = (v: unknown): void => {
+    const top = open[open.length - 1]
+    if (top && isAnchor(v)) top.hit = true
   }
-  for (const v of vals) directAnchorRowIds(v, anchors, out, d + 1)
+  const skipObject = (rec: Record<string, unknown>): boolean => {
+    const pid = Object.values(rec).some(isAnchor) ? readOwnPrimaryId(rec) : null
+    if (pid) direct.add(pid)
+    open.push({ rec, hit: false })
+    return false
+  }
+  const onObjectEnd = (): void => {
+    const done = open.pop()
+    if (!done?.hit) return
+    const pid = readOwnPrimaryId(done.rec)
+    if (pid) subtree.add(pid)
+    const parent = open[open.length - 1]
+    if (parent) parent.hit = true
+  }
+  const walk = walkJsonBounded(root, leafVisitor(onLeaf, { skipObject, onObjectEnd }))
+  return walk.kind === 'complete' ? { direct, subtree } : null
 }
 const namesSelf = (f: FactExchange, self: ReadonlySet<string>): boolean => {
   const toks = requestTokens(f)
@@ -580,22 +605,6 @@ function entityCreatedByAttacker(ctx: DynamicPremiseContext, entityId: string): 
   }
   return false
 }
-/** Primary ids of records whose subtree carries a custody anchor (bounded walk); `true` when `node` carries one. */
-function custodyRowIds(
-  node: unknown,
-  anchors: ReadonlySet<string>,
-  out: Set<string>,
-  d: number,
-): boolean {
-  if (!node || typeof node !== 'object') return anchors.has(selfIdNorm(node))
-  if (d > 6) return false
-  let hit = false
-  for (const v of Array.isArray(node) ? node : Object.values(node as Record<string, unknown>))
-    if (custodyRowIds(v, anchors, out, d + 1)) hit = true
-  const pid = hit && !Array.isArray(node) ? readOwnPrimaryId(node as Record<string, unknown>) : null
-  if (pid) out.add(pid)
-  return hit
-}
 function findExistingCollectionTarget(
   ownSib: FactExchange,
   ctx: DynamicPremiseContext,
@@ -610,9 +619,11 @@ function findExistingCollectionTarget(
   if (itemIds.size === 0) return null
   // R3-05 (C50): an anchored read's own id may be a session / profile id, not the user id; a pre-probe listed row
   // carrying the actor's custody anchor is the actor's own row (self-mutation), never a non-self target.
-  const anchors = new Set(canonicalCustodyAnchors(custody, [ctx.tenant])),
-    ownRows = new Set<string>()
-  if (anchors.size > 0) custodyRowIds(ownSib.responseJson, anchors, ownRows, 0)
+  const ownRows = custodyRows(
+    ownSib.responseJson,
+    new Set(canonicalCustodyAnchors(custody, [ctx.tenant])),
+  )
+  if (!ownRows) return null
   const respIds = collectResponsePrimaryIds(ctx.pf.responseJson)
   const allowEmptyDel =
     probeEffectRank === 2 &&
@@ -627,7 +638,7 @@ function findExistingCollectionTarget(
       normStr(ctx.pf.canonicalActor),
       normStr(ctx.probe.actorPersona),
       ...self,
-      ...ownRows,
+      ...ownRows.subtree,
       ...(shared ?? []).map(normStr),
     ].filter(Boolean),
   )
@@ -946,14 +957,16 @@ export function verifyDynamicReadback(
     alive = getTx(tx, p.memberAliveId, ctx.probe.exchangeId),
     self = alive ? aliveSelfIds(alive, p, ctx) : null
   if (p.kind === 'server_page_gate') {
-    const rows = new Set<string>()
-    custodyRowIds(
+    const rows = custodyRows(
       bF.responseJson,
       new Set(canonicalCustodyAnchors(p.actorCustody, [ctx.tenant])),
-      rows,
-      0,
     )
-    return !self || namesSelf(bF, self) || namesSelf(aF, self) || rows.has(normStr(p.targetSubject))
+    if (!rows)
+      return no('page_gate_self_mutation', 'readback custody walk exhausted: own row unproven')
+    return !self ||
+      namesSelf(bF, self) ||
+      namesSelf(aF, self) ||
+      rows.subtree.has(normStr(p.targetSubject))
       ? no('page_gate_self_mutation', 'readback must be non-self')
       : OK
   }

@@ -1,8 +1,9 @@
 /**
  * Merge-train priority lane (pure helpers for scripts/lib/merge-train-queue.mjs).
  *
- * A ticket is `critical` or `normal`. When any ready ticket is critical the next batch is the OLDEST critical
- * ticket ALONE (solo gate, fastest land) and a lone critical ticket never coalesce-waits. Starvation guard:
+ * A ticket is `critical` or `normal`. When any ready ticket is critical the next batch is the oldest ready
+ * criticals up to the same `max` cap as the normal lane (a lone critical is still a solo batch and never
+ * coalesce-waits), so a burst of independent fixes lands in one gate cycle. Starvation guard:
  * when the previous claimed batch was critical and normal tickets are ready, the next batch is the normal
  * batch, so criticals and normals round-robin and normals wait at most one critical batch per cycle.
  */
@@ -48,7 +49,7 @@ export function selectPriorityBatch<T extends { readonly priority?: unknown }>(
   const normal = ready.filter(e => entryPriority(e) === 'normal')
   const yieldToNormal = lastLane === 'critical' && normal.length > 0
   if (critical.length > 0 && !yieldToNormal)
-    return { lane: 'critical', picked: critical.slice(0, 1) }
+    return { lane: 'critical', picked: critical.slice(0, max) }
   return { lane: 'normal', picked: normal.slice(0, max) }
 }
 

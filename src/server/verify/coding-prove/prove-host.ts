@@ -14,13 +14,6 @@
 import type { Context } from 'node:vm'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
-  DEFAULT_PROVE_DIALECTS_CATALOG,
-  parseProveDialectsCatalog,
-  PROVE_DIALECTS_SCHEMA,
-  type ProveDialectEntry,
-  type ProveDialectsCatalog,
-} from './prove-dialects-catalog.ts'
-import {
   closeAndDrainScope,
   isProveTimeoutError,
   runDeferredCleanups,
@@ -37,6 +30,7 @@ import {
   type RejectedProofRounds,
   type RejectedRoundRecord,
 } from './prove-rejection-diagnostics.ts'
+import { proveRejectionDetailOf } from './prove-rejection-detail.ts'
 import { ProveHttpTransportError, settlementTransportRejection } from './prove-transport-error.ts'
 import {
   compileProveScript,
@@ -68,23 +62,25 @@ import {
   hostReasonCodeOf,
   inferPathTemplate,
   scrubMintedSecretsFromBody,
-  type ProveMintKind,
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
 import { settleRound } from './prove-host-settlement.ts'
 import {
   lintProofScriptBeforeRun,
+  ORACLE_CAPABILITY_UNAVAILABLE,
   proofContractChecklist,
   tenantCountOf,
+  type OracleCapabilityStatus,
 } from './prove-preflight-linter.ts'
+import { FS_SENTINEL_UNAVAILABLE } from './prove-host-ports.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
 
-export { DEFAULT_PROVE_DIALECTS_CATALOG, parseProveDialectsCatalog, PROVE_DIALECTS_SCHEMA }
-export type { CodingProveRejection, ProveDialectEntry, ProveDialectsCatalog }
-export type { CodingProveHostOptions, CodingProvePersonaInfo, ProveMintKind }
+export type { CodingProveRejection, CodingProveHostOptions, CodingProvePersonaInfo }
+
+const ORACLE_AVAILABLE: OracleCapabilityStatus = Object.freeze({ available: true })
 
 /** Per-call `runProofScript` options: `dryRun` runs the static preflight + contract checklist only (0 sends). */
 export interface ProveRunOptions {
@@ -120,7 +116,6 @@ const roundRecordOf = (
 export class CodingProveHost {
   private readonly core: ProveHostCore
   private readonly defaultRoundTimeoutMs: number
-  private readonly onCounter: ((name: string, delta?: number) => void) | undefined
   private readonly onRejected: CodingProveHostOptions['onRejected']
   private readonly onOutcome: CodingProveHostOptions['onOutcome']
   private sessionSeq = 0
@@ -131,15 +126,29 @@ export class CodingProveHost {
       DEFAULT_PROVE_ROUND_TIMEOUT_MS,
       opts.defaultRoundTimeoutMs ?? DEFAULT_PROVE_ROUND_TIMEOUT_MS,
     )
-    this.onCounter = opts.onCounter
     this.onRejected = opts.onRejected
     this.onOutcome = opts.onOutcome
   }
 
-  /** Canonical routable oracles (`ORACLE_ROUTES`) plus registered kernel v8 families — every name routes. */
+  /**
+   * Canonical routable oracles (`ORACLE_ROUTES`) plus registered kernel v8 families — every name routes — minus those
+   * this host's runtime capabilities cannot settle (`oracleCapabilityStatus`).
+   */
   listOracles(): readonly string[] {
     const v8 = [...this.core.kernel.terminalOracles.listRegisteredV8Families()].sort()
-    return Object.freeze([...new Set([...CANONICAL_PROVE_ORACLES, ...v8])])
+    const names = [...new Set([...CANONICAL_PROVE_ORACLES, ...v8])]
+    return Object.freeze(names.filter(name => this.oracleCapabilityStatus(name).available))
+  }
+
+  /**
+   * Whether this host can settle `oracle` with its actual runtime capabilities: a `file_boundary` route needs a
+   * target-reachable FS sentinel mount (`fsSentinels` not `unavailable`). Every other route is host-settleable.
+   */
+  oracleCapabilityStatus(oracle: string): OracleCapabilityStatus {
+    const fs = this.core.fsSentinels
+    if (resolveOracleRoute(oracle)?.settlement === 'file_boundary' && fs.kind === 'unavailable')
+      return { available: false, reason: `${FS_SENTINEL_UNAVAILABLE}: ${fs.reason}` }
+    return ORACLE_AVAILABLE
   }
 
   /** The preflight routability decision for `oracle`: route table, registered v8 family, or kernel vulnClass. */
@@ -185,15 +194,15 @@ export class CodingProveHost {
         settlementTransportRejection(
           err,
           inferPathTemplate(input, state.exchanges),
-          this.onCounter,
+          this.core.onCounter,
         ),
       )
     } finally {
       // Cleanups ALWAYS run (script error, timeout, settlement throw) under their own async-context signal.
-      await runDeferredCleanups(state.deferred, timeoutMs, this.onCounter)
+      await runDeferredCleanups(state.deferred, timeoutMs, this.core.onCounter)
       // Nothing should still be on the wire when the round's quiesce leases release; a write that outlived the drain
       // grace is retired as an uncertain epoch by the release (`retireUncertainEpoch`).
-      await closeAndDrainScope(scope, timeoutMs, this.onCounter)
+      await closeAndDrainScope(scope, timeoutMs, this.core.onCounter)
       releaseRoundQuiesce(this.core, state.session)
       this.core.wire.endSession(state.session)
       roundOut.lines = state.console.snapshot()
@@ -220,7 +229,7 @@ export class CodingProveHost {
         start: () => script.runInContext(vmContext, { timeout: timeoutMs }),
         scope,
         abort: roundAbort,
-        onCounter: this.onCounter,
+        onCounter: this.core.onCounter,
       })
       const floating = scope.unhandled()
       if (floating) {
@@ -320,12 +329,14 @@ export class CodingProveHost {
     }
     const lint = lintProofScriptBeforeRun(input, {
       routesOracle: name => this.routesOracle(name),
-      listOracles: () => this.listOracles(),
+      oracleCapabilityStatus: name => this.oracleCapabilityStatus(name),
       tenantCount: tenantCountOf(this.core.personaMap.values()),
     })
     if (lint) {
       const { diagnostic: d } = lint
-      const { rejected } = reject(d.code, renderPreflightDiagnostic(d, this.onCounter))
+      if (d.code === ORACLE_CAPABILITY_UNAVAILABLE)
+        this.core.onCounter?.('coding_prove.preflight.oracle_capability_unavailable')
+      const { rejected } = reject(d.code, renderPreflightDiagnostic(d, this.core.onCounter))
       // Script-text lints carry the script error class + line; call-shape lints (oracle / args) carry neither.
       const scriptFacts = lint.scriptError
         ? {
@@ -387,7 +398,7 @@ export class CodingProveHost {
       },
       {
         timeoutMs: this.roundTimeoutOf(input?.timeoutMs),
-        onCounter: this.onCounter,
+        onCounter: this.core.onCounter,
         reasonCodeOf: hostReasonCodeOf,
         errorClassOf: err =>
           err instanceof ProveHttpTransportError ? 'http_error' : 'script_error',
@@ -416,7 +427,7 @@ export class CodingProveHost {
    * (always `confirmed: false`, never tapped to `onOutcome`).
    */
   private dryRunProofScript(rawInput: ProofScriptInput): ProofScriptOutcome {
-    this.onCounter?.('coding_prove.dry_run')
+    this.core.onCounter?.('coding_prove.dry_run')
     const preflight = this.preflightProofScript(rawInput)
     if ('rejected' in preflight) return preflight.rejected
     const { input } = preflight
@@ -448,10 +459,10 @@ export class CodingProveHost {
     rawInput: ProofScriptInput,
     decisive: { probe: string | null },
   ): Promise<ProofScriptOutcome> {
-    this.onCounter?.('coding_prove.calls')
+    this.core.onCounter?.('coding_prove.calls')
     const preflight = this.preflightProofScript(rawInput)
     if ('rejected' in preflight) {
-      this.onCounter?.(`coding_prove.rejected.${preflight.rejected.reasonCode}`)
+      this.core.onCounter?.(`coding_prove.rejected.${preflight.rejected.reasonCode}`)
       return preflight.rejected
     }
     const { input } = preflight
@@ -464,7 +475,7 @@ export class CodingProveHost {
       rounds: RejectedProofRounds,
     ) => {
       const { exchanges } = rounds.round === 2 ? rounds.round2 : rounds.round1
-      this.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
+      this.core.onCounter?.(`coding_prove.rejected.${r.reasonCode}`)
       decisive.probe = probeExchange(exchanges)?.exchangeId ?? null
       this.onRejected?.(roundRejection(input, rounds.round, r, exchanges))
       return rejectedProofOutcome({
@@ -472,7 +483,12 @@ export class CodingProveHost {
         input,
         result: r,
         notes,
-        onCounter: this.onCounter,
+        onCounter: this.core.onCounter,
+        detail: proveRejectionDetailOf({
+          result: r,
+          exchanges,
+          guardAnchors: this.core.guardAnchors,
+        }),
       })
     }
     const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
@@ -486,7 +502,7 @@ export class CodingProveHost {
       return rejected(r2, notes2, { round: 2, round1, round2: roundRecordOf(ex2, out2) })
     }
 
-    this.onCounter?.('coding_prove.confirmed')
+    this.core.onCounter?.('coding_prove.confirmed')
     decisive.probe = probeExchange(ex2)?.exchangeId ?? null
     const resolvedPath = r2.pathTemplate ?? r1.pathTemplate
     const receiptExchangeIds = [r1.receipt, r2.receipt].flatMap(r => {

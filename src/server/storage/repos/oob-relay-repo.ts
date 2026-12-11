@@ -171,6 +171,7 @@ export class OobRelayRepo {
       CREATE INDEX IF NOT EXISTS oob_callbacks_run ON oob_callbacks(run_id);
       CREATE INDEX IF NOT EXISTS oob_callbacks_claim ON oob_callbacks(token, claimed_by);
       CREATE INDEX IF NOT EXISTS oob_callbacks_claim_received ON oob_callbacks(claimed_by, received_at);
+      CREATE INDEX IF NOT EXISTS oob_callbacks_canary ON oob_callbacks(canary_id, received_at);
       CREATE TABLE IF NOT EXISTS oob_bindings (
         token TEXT PRIMARY KEY,
         canary_id TEXT NOT NULL,
@@ -178,6 +179,8 @@ export class OobRelayRepo {
         assignment_id TEXT NOT NULL,
         created_at INTEGER NOT NULL
       );
+      CREATE INDEX IF NOT EXISTS oob_bindings_canary ON oob_bindings(canary_id);
+      CREATE INDEX IF NOT EXISTS oob_bindings_run ON oob_bindings(run_id);
       CREATE TABLE IF NOT EXISTS oob_rejections (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         callback_id TEXT NOT NULL,

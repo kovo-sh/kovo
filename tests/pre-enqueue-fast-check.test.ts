@@ -1,88 +1,54 @@
-// Rung-1: the worker-side pre-enqueue fast check (incremental tsc + directly touched tests) catches a broken
-// implement branch in its warm worktree BEFORE it enters the shared merge train, and routes the failure to
-// --auto-repair. Real tsc (repo typescript) + real `node --test` + a real-process
-// `node scripts/kovo-dispatch.mjs job-done` against throwaway git repos.
+// Rung-1: the pre-enqueue check (incremental tsc + graph-selected tests on the branch merged with current main)
+// catches a broken implement branch BEFORE it enters the shared merge train, and routes the failure to
+// --auto-repair. Real tsc (repo typescript) + the real gate runner + a real-process
+// `node scripts/kovo-dispatch.mjs job-done` against a throwaway git repo.
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import {
+  FAILING_TEST,
+  PASSING_TEST,
+  preEnqueueRepo,
+  REPO_ROOT,
+} from './helpers/pre-enqueue-fixture.ts'
 
 type Rec = Record<string, any>
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
 const load = async (rel: string) => (await import(pathToFileURL(join(REPO_ROOT, rel)).href)) as Rec
 const pre = await load('scripts/lib/pre-enqueue-check.mts')
 const results = await load('scripts/lib/kovo-dispatch-results.mjs')
 const dag = await load('scripts/lib/kovo-dispatch-dag.mjs')
 
-const dirs: string[] = []
-after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })))
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], {
-    encoding: 'utf8',
-  }).trim()
+const repo = preEnqueueRepo()
+after(() => repo.dispose())
 
-const TSCONFIG = {
-  compilerOptions: { strict: true, noEmit: true, target: 'es2022', module: 'esnext' },
-  include: ['src'],
-}
-Object.assign(TSCONFIG.compilerOptions, { moduleResolution: 'bundler', types: [], lib: ['es2022'] })
-const PASSING_TEST = "import test from 'node:test'\ntest('ok', () => {})\n"
-const FAILING_TEST =
-  "import test from 'node:test'\ntest('boom', () => { throw new Error('pre-enqueue boom') })\n"
-
-/** Repo on `main` + `agents/<stream>` checked out with `files` committed; warm .kovo buildinfo + typescript. */
+/** `agents/<stream>` forked from main with `files` committed (main stays checked out). */
 function fixture(stream: string, files: Record<string, string>) {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-pre-enqueue-'))
-  dirs.push(root)
-  const repo = join(root, 'repo')
-  mkdirSync(join(repo, 'src'), { recursive: true })
-  mkdirSync(join(repo, 'node_modules'))
-  mkdirSync(join(repo, '.kovo'))
-  symlinkSync(
-    join(REPO_ROOT, 'node_modules', 'typescript'),
-    join(repo, 'node_modules', 'typescript'),
-  )
-  writeFileSync(join(repo, '.kovo', 'tsc.tsbuildinfo'), '{}')
-  writeFileSync(join(repo, '.gitignore'), 'node_modules\n.kovo/\n')
-  writeFileSync(join(repo, 'tsconfig.json'), JSON.stringify(TSCONFIG))
-  writeFileSync(join(repo, 'src', 'a.ts'), 'export const a: number = 1\n')
-  git(repo, 'init', '-q', '-b', 'main')
-  git(repo, 'add', '-A')
-  git(repo, 'commit', '-q', '-m', 'init')
-  const base = git(repo, 'rev-parse', 'HEAD')
   const branch = `agents/${stream}`
-  git(repo, 'checkout', '-q', '-b', branch)
-  for (const [p, body] of Object.entries(files)) {
-    mkdirSync(dirname(join(repo, p)), { recursive: true })
-    writeFileSync(join(repo, p), body)
-  }
-  git(repo, 'add', '-A')
-  git(repo, 'commit', '-q', '-m', 'work')
-  return { root, repo, base, branch, changedFiles: Object.keys(files) }
+  repo.git('checkout', '-q', '-b', branch, 'main')
+  repo.commit(files)
+  repo.git('checkout', '-q', 'main')
+  return { root: repo.root, repo: repo.repo, branch }
 }
 
-const check = (fx: ReturnType<typeof fixture>, extra: Rec = {}) =>
-  pre.runPreEnqueueCheck({
-    worktreeDir: fx.repo,
-    baseRef: fx.base,
-    changedFiles: fx.changedFiles,
-    ...extra,
-  })
+const check = (fx: ReturnType<typeof fixture>, deps: Rec = {}) =>
+  pre.runPreEnqueueCheck({ repoRoot: fx.repo, branch: fx.branch, skip: false }, deps)
 
 describe('runPreEnqueueCheck', () => {
-  it('passes a clean TS + touched-test change (tsc and the test both ran)', () => {
+  it('passes a clean TS + new-test change (tsc ran, the impacted tests ran, cost reported)', () => {
     const fx = fixture('clean', {
       'src/b.ts': 'export const b: string = "b"\n',
-      'tests/b.test.ts': PASSING_TEST,
+      'tests/b.test.ts': `import '../src/b.ts'\n${PASSING_TEST}`,
     })
     const r = check(fx)
     assert.equal(r.ok, true, JSON.stringify(r))
     assert.equal(r.skipped, undefined)
-    assert.equal(r.tests, 1)
+    assert.equal(r.tsc, 'ok')
+    assert.equal(r.selected, 2) // tests/b.test.ts + the opaque tests/dyn.test.ts
+    assert.match(r.selection, /^scoped: graph-scoped/)
     assert.equal(typeof r.elapsedMs, 'number')
   })
 
@@ -97,7 +63,7 @@ describe('runPreEnqueueCheck', () => {
     assert.match(r.detail, /src\/b\.ts\(1,14\): error TS2322/)
   })
 
-  it('fails fast with reason fast-test on a failing touched test', () => {
+  it('fails with reason fast-test on a failing selected test', () => {
     const fx = fixture('test', {
       'src/b.ts': 'export const b = 1\n',
       'tests/b.test.ts': FAILING_TEST,
@@ -106,52 +72,41 @@ describe('runPreEnqueueCheck', () => {
     assert.equal(r.ok, false)
     assert.equal(r.reason, 'fast-test')
     assert.match(r.detail, /pre-enqueue boom/)
+    assert.ok(r.selected >= 1)
   })
 
-  it('skips cleanly on a markdown-only diff and on --no-pre-enqueue-check (no child process)', () => {
+  it('skips without a child process when disabled or when the branch adds nothing over main', () => {
+    const spawnSync = () => assert.fail('no tsc / test run for a skipped check')
     const fx = fixture('docs', { 'docs/x.md': '# x\n' })
-    const spawnSync = () => assert.fail('no tsc / test run for a docs-only diff')
-    assert.equal(
-      pre.runPreEnqueueCheck(
-        { worktreeDir: fx.repo, baseRef: fx.base, changedFiles: fx.changedFiles },
-        { spawnSync },
-      ).skipped,
-      'no-code-changes',
-    )
     const off = pre.runPreEnqueueCheck(
-      { worktreeDir: fx.repo, baseRef: fx.base, changedFiles: ['src/a.ts'], skip: true },
+      { repoRoot: fx.repo, branch: fx.branch, skip: true },
       { spawnSync },
     )
-    assert.deepEqual([off.ok, off.skipped], [true, 'disabled'])
-  })
-
-  it('bounds touched tests to the file limit and reports the truncation', () => {
-    const many = Array.from(
-      { length: pre.PRE_ENQUEUE_TEST_FILE_LIMIT + 2 },
-      (_, i) => `tests/t${i}.test.ts`,
+    assert.deepEqual([off.ok, off.skipped, off.selected], [true, 'disabled', 0])
+    const same = pre.runPreEnqueueCheck(
+      { repoRoot: fx.repo, branch: 'main', skip: false },
+      { spawnSync },
     )
-    assert.deepEqual(
-      pre.touchedTestFiles(['src/a.ts', 'tests/x.test.ts', 'tests/fixtures/y.json']),
-      ['tests/x.test.ts'],
-    )
-    const fx = fixture('many', Object.fromEntries(many.map(f => [f, PASSING_TEST])))
-    const r = check(fx)
-    assert.deepEqual([r.ok, r.tests, r.truncatedTests], [true, pre.PRE_ENQUEUE_TEST_FILE_LIMIT, 2])
+    assert.deepEqual([same.ok, same.skipped], [true, 'no-changes'])
   })
 })
 
 /** Real-process job-done hook on `fx` with auto-merge on; returns the JobDoneResultV1 file + stderr. */
-function runHook(fx: ReturnType<typeof fixture>, stream: string, job: Rec = {}) {
-  const resultsDir = join(fx.root, 'results')
+function runHook(
+  fx: ReturnType<typeof fixture>,
+  stream: string,
+  job: Rec = {},
+  extraEnv: Rec = {},
+) {
+  const resultsDir = join(fx.root, 'results', stream)
   mkdirSync(resultsDir, { recursive: true })
-  const log = join(fx.root, 'job.log')
+  const log = join(resultsDir, 'job.log')
   writeFileSync(log, '')
-  const ctxFile = join(fx.root, 'ctx.json')
+  const ctxFile = join(resultsDir, 'ctx.json')
   const full = {
     stream,
     mode: 'implement',
     branch: fx.branch,
-    baseSha: fx.base,
     localWorktree: fx.repo,
     out: null,
     autoMerge: true,
@@ -162,12 +117,21 @@ function runHook(fx: ReturnType<typeof fixture>, stream: string, job: Rec = {}) 
     ctxFile,
     JSON.stringify({ repoRoot: fx.repo, resultsDir, jobs: { [stream]: full } }),
   )
-  const env = { ...process.env, JOB_NAME: stream, JOB_EXIT: '0', JOB_LOG: log, JOB_NODE: 'local' }
+  const env = {
+    ...process.env,
+    JOB_NAME: stream,
+    JOB_EXIT: '0',
+    JOB_LOG: log,
+    JOB_NODE: 'local',
+    // The check is pool-placed (post-job-placement): pin it here so a dev host never ships fixtures to a node.
+    KOVO_POOL_OFF: '1',
+    ...extraEnv,
+  }
   const r = spawnSync(process.execPath, [SCRIPT, 'job-done', '--ctx', ctxFile], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
     env,
-    timeout: 15000,
+    timeout: 30000,
   })
   assert.equal(r.status, 0, `job-done hook crashed: ${r.stderr}`)
   return {
@@ -177,10 +141,40 @@ function runHook(fx: ReturnType<typeof fixture>, stream: string, job: Rec = {}) 
 }
 
 describe('kovo-dispatch job-done: pre-enqueue check gates the merge train', () => {
+  it('a pulled-back (remote) branch gets the same merged-tree check and leaves no scratch worktree', () => {
+    const scratch = mkdtempSync(join(repo.root, 'scratch-'))
+    const fx = fixture('remote-broken', {
+      'tests/pulled back.test.ts':
+        "import test from 'node:test'\ntest('pulled-back', () => { throw new Error('remote touched test failed') })\n",
+    })
+    const gone = { localWorktree: join(repo.root, 'gone') }
+    const { res, stderr } = runHook(fx, 'remote-broken', gone, {
+      JOB_NODE: 'kovo-worker-1',
+      KOVO_TMPDIR: scratch,
+    })
+    assert.match(
+      stderr,
+      /PRE_ENQUEUE_FAIL job=remote-broken reason=fast-test selected=\d+ elapsed_ms=\d+ failed=tests\/pulled back\.test\.ts first_error="/,
+    )
+    assert.doesNotMatch(stderr, /MERGE_DEFERRED|MERGE_START/)
+    assert.deepEqual([res.exit, res.detail, res.mergePending], [1, 'merge-failed', undefined])
+    assert.match(res.merge.summary, /remote touched test failed/)
+    assert.match(res.merge.summary.split('\n')[0], /PRE_ENQUEUE_FAIL .* failed=tests\/pulled/)
+    assert.equal(res.merge.preEnqueueReason, 'fast-test')
+    assert.deepEqual(
+      readdirSync(scratch).filter(d => d.startsWith('kovo-pre-enqueue-')),
+      [],
+    )
+    assert.equal(repo.git('worktree', 'list', '--porcelain').match(/^worktree /gm)?.length, 1)
+  })
+
   it('a tsc failure never enqueues: merge-failed row classified tsc, no MERGE_DEFERRED / MERGE_START', () => {
     const fx = fixture('bad', { 'src/b.ts': 'export const b: number = "nope"\n' })
     const { res, stderr } = runHook(fx, 'bad')
-    assert.match(stderr, /\[kovo-dispatch\] PRE_ENQUEUE_FAIL job=bad reason=tsc elapsed_ms=\d+/)
+    assert.match(
+      stderr,
+      /PRE_ENQUEUE_FAIL job=bad reason=tsc selected=0 elapsed_ms=\d+ failed=src\/b\.ts first_error="src\/b\.ts\(1,14\)/,
+    )
     assert.doesNotMatch(stderr, /MERGE_DEFERRED|MERGE_START/)
     assert.equal(res.exit, 1)
     assert.equal(res.detail, results.MERGE_FAILED)
@@ -198,12 +192,18 @@ describe('kovo-dispatch job-done: pre-enqueue check gates the merge train', () =
       'tests/b.test.ts': PASSING_TEST,
     })
     const { res, stderr } = runHook(fx, 'good')
-    assert.match(stderr, /\[kovo-dispatch\] PRE_ENQUEUE_CHECK job=good ok=1 elapsed_ms=\d+ tests=1/)
+    assert.match(
+      stderr,
+      /\[kovo-dispatch\] PRE_ENQUEUE_CHECK job=good ok=1 selected=2 elapsed_ms=\d+ tsc=ok/,
+    )
     assert.match(stderr, /MERGE_DEFERRED job=good/)
     assert.deepEqual([res.exit, res.mergePending], [0, true])
     const bad = fixture('off', { 'src/b.ts': 'export const b: number = "nope"\n' })
     const off = runHook(bad, 'off', { noPreEnqueueCheck: true })
-    assert.match(off.stderr, /PRE_ENQUEUE_CHECK job=off ok=1 elapsed_ms=\d+ skipped=disabled/)
+    assert.match(
+      off.stderr,
+      /PRE_ENQUEUE_CHECK job=off ok=1 selected=0 elapsed_ms=\d+ skipped=disabled/,
+    )
     assert.equal(off.res.mergePending, true)
   })
 

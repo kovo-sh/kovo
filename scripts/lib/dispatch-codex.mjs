@@ -284,21 +284,6 @@ export function codexLocalPin(model) {
   return isCodexModel(model) ? CODEX_LOCAL_ONLY_REASON : null
 }
 
-/**
- * run-batch applies ONE pool mode per batch, so a `--pool remote` kovo-dispatch plan mixing codex (local-only) and
- * Claude jobs splits into a sibling `local` plan for the codex jobs; the Claude jobs keep their remote placement.
- */
-export function splitLocalOnlyPlan(plan) {
-  const local = plan.jobs.filter(j => j.backend === CODEX_BACKEND)
-  if (plan.pool !== 'remote' || local.length === 0 || local.length === plan.jobs.length)
-    return [plan]
-  const rest = plan.jobs.filter(j => j.backend !== CODEX_BACKEND)
-  return [
-    { ...plan, pool: 'local', jobs: local },
-    { ...plan, jobs: rest },
-  ]
-}
-
 /** Extra kovo-dispatch job-plan fields (`--dry-run`) for a codex job; `{}` for Claude models. */
 export function codexJobPlanFields(job, { cwd, env = process.env }) {
   const c = resolveCodexModel(job.model, job.serviceTier)

@@ -1,4 +1,4 @@
-/** Type surface for `merge-train-queue.mjs` consumed by typed callers (merge-train-land.mts). */
+/** Type surface for `merge-train-queue.mjs` consumed by typed callers (merge-train-land.mts, merge-queue-consumer.mts). */
 export interface MergeTrainOutcome {
   readonly exit: number
   readonly status: string
@@ -9,7 +9,11 @@ export interface MergeTrainOutcome {
 export interface MergeTrain {
   enqueue(
     branch: string,
-    opts: { readonly stream: string; readonly preflightVerified: boolean },
+    opts: {
+      readonly stream: string
+      readonly preflightVerified: boolean
+      readonly priority?: 'critical' | 'normal'
+    },
   ): Promise<MergeTrainOutcome>
   resume(branch: string): Promise<MergeTrainOutcome> | null
 }
@@ -37,3 +41,45 @@ export declare function readQueue(file?: string): {
   readonly schema: string
   readonly entries: readonly MergeTrainTicket[]
 }
+export declare function markLanded(
+  branch: string,
+  sha: string,
+  opts?: { readonly file?: string; readonly landedSha?: string },
+): boolean
+/** Queued tickets plus in-flight tickets whose claimant pid is dead. */
+export declare function claimableCount(file?: string): number
+/** KOVO_MERGE_COALESCE_MS, else 15s (0 under `node --test` unless set). */
+export declare function coalesceWindowMs(env?: Record<string, string | undefined>): number
+export declare function coalesceSingleTicket(opts: {
+  readonly file: string
+  readonly windowMs: number
+  readonly stopped: () => boolean
+}): Promise<unknown>
+/** `--push`/`--no-push` wins; else push unless KOVO_MERGE_NO_PUSH=1 or the repo has no `origin` remote. */
+export declare function trainPush(opts: {
+  readonly repo: string
+  readonly push: boolean | null
+}): boolean
+/** One consume cycle's outcome (`error` set when the merge-batch child produced no valid summary). */
+export interface ConsumeCycleResult {
+  readonly code: number
+  readonly error?: string
+  readonly dequeued?: number
+  readonly [k: string]: unknown
+}
+export interface DrainResult {
+  readonly status: string
+  readonly error?: string
+  readonly cycles: readonly unknown[]
+}
+export declare function drainRollingTrain<O>(
+  opts: O,
+  deps: {
+    readonly file: string
+    readonly lockPath: string
+    readonly redLock: string
+    readonly stopped: () => boolean
+    readonly coalesce: () => Promise<unknown>
+    readonly runCycle: (opts: O) => Promise<ConsumeCycleResult>
+  },
+): Promise<DrainResult>
