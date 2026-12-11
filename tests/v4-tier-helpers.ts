@@ -16,7 +16,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { Store } from '../src/server/store.ts'
+import { Store, type StoreOptions } from '../src/server/store.ts'
 import { workerProcessSessionId } from '../src/server/runtime/sandbox/worker-backend.ts'
 // Mirror the composition root (compose-app -> lab-runner): loading the pool module registers the
 // ComputePoolPort that Phase-0 sandboxed discovery tasks (e.g. extract_html) submit to.
@@ -282,9 +282,13 @@ export function makeTempDir(t: TestContext, prefix = 'kovo-v4-tier-'): string {
   return dir
 }
 
-export function makeStore(t: TestContext, prefix = 'kovo-v4-db-'): { dir: string; storage: Store } {
+export function makeStore(
+  t: TestContext,
+  prefix = 'kovo-v4-db-',
+  options: StoreOptions = {},
+): { dir: string; storage: Store } {
   const dir = makeTempDir(t, prefix)
-  const storage = new Store(dir)
+  const storage = new Store(dir, options)
   t.after(() => {
     try { storage.close() } catch { /* already closed */ }
   })
