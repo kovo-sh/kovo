@@ -579,12 +579,9 @@ const FRICTION_TURNS: Turn[] = [
     turn: 3,
     atMs: 1_000,
     calls: [
-      bash(
-        'kovo-board note found it; kovo-run --help',
-        'exit=2\nbash: kovo-board is a host builtin',
-      ),
+      bash('kovo-board note found it; echo done', 'exit=2\nbash: kovo-board is a host builtin'),
       bash('kovo-run --oracle bola --help 2>/dev/null', 'exit=2\nbash: kovo-run is a host builtin'),
-      bash("kovo-board note it's done", 'exit=2\nbash: unbalanced quotes'),
+      bash("kovo-run --oracle bola 'oops", 'exit=2\nbash: unbalanced quotes'),
       bash(
         `kovo-run --prove bola --mode m ${SCRIPT_BODY}`,
         `exit=1\n${PROVE_JSON({
@@ -666,8 +663,8 @@ describe('bench-trajectory-digest sdkFriction', () => {
     assert.equal(f.builtinRefused.total, d.trajectory.builtinRefused, 'one refusal census')
     assert.deepEqual(view('builtinRefused'), [
       ['kovo-board ops:;', 1, ['w1#3']],
-      ['kovo-board parser:unbalanced_quotes', 1, ['w1#3']],
       ['kovo-run ops:2>', 1, ['w1#3']],
+      ['kovo-run parser:unbalanced_quotes', 1, ['w1#3']],
     ])
     assert.deepEqual(view('scriptError'), [
       ['ReferenceError:File_is_not_defined', 1, ['w1#3']],
