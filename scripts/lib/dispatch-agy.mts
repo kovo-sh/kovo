@@ -251,6 +251,22 @@ const OPT_IN_GATES: Readonly<Record<string, { key: GeminiOptInKey; flag: string;
   })
 
 /**
+ * True when an agy implement job is admitted by its lease SHAPE alone (the agent-docs-only Neon exemption: opt-in,
+ * a DAG lease strictly within AGENTS.md / CLAUDE.md / .agents/**, a Neon agent-docs author). That lease is then the
+ * only bound on what the job may land, so admission (geminiDispatchRefusal) and the DAG lease-overrun gate
+ * (kovo-dispatch-dag-lease.mjs: DAG_LEASE_OVERRUN_REFUSED reason=admission_bound_lease) share this one rule.
+ */
+export function leaseBoundAdmission(
+  job: GeminiJob,
+  lease: readonly string[] | null | undefined,
+): boolean {
+  if (!isAgyModel(job.model) || job.mode !== 'implement' || job.allowGeminiImplement !== true)
+    return false
+  const docsOnly = Boolean(lease?.length) && (lease ?? []).every(isAgentDocPath)
+  return docsOnly && isGeminiAgentDocsAuthor(job.model)
+}
+
+/**
  * GEMINI LADDER GUARDRAIL (routine work stays Opus -> Codex first): the refusal for an agy job, or null. `worktree` is
  * the stream worktree (implement proof); `lease` is the job's DAG lease (null for a single CLI job).
  */
@@ -270,9 +286,7 @@ export function geminiDispatchRefusal(
     )
   }
   if (job.mode !== 'implement') return null // review: agyModeError (AGY_REVIEW_FORBIDDEN)
-  const docsOnly = Boolean(lease?.length) && (lease ?? []).every(isAgentDocPath)
-  if (job.allowGeminiImplement === true && docsOnly && isGeminiAgentDocsAuthor(job.model))
-    return null
+  if (leaseBoundAdmission(job, lease)) return null
   const proof = codexLadderProof(worktree)
   if (proof.ok) return null
   return (

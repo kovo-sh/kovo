@@ -3,7 +3,9 @@
  * PRE_ENQUEUE_CHECK may still land with a few files outside its declared `lease` when EVERY such file:
  *   - is not a confirmation-kernel lane file (unless the job carries `--allow-kernel` + the R3-05 lane),
  *   - is not an agent doc (`AGENTS.md`, `CLAUDE.md`, `.agents/**`: Neon-only), and
- *   - collides with no sibling DAG node (its declared lease, or files it was observed touching this run).
+ *   - collides with no sibling DAG node (its declared lease, or files it was observed touching this run),
+ * and the job's admission did not rest on its lease shape (dispatch-agy `leaseBoundAdmission`: a docs-only Gemini
+ * implement job's lease is its only bound, so every landing site refuses its overrun as `admission_bound_lease`).
  * Any other overrun stays a fail-closed DAG_LEASE_VIOLATION carrying the failed invariant(s) as `reason=`.
  *
  * The ledger is owned by ONE `--dag` dispatch run (created with its deps, dropped when the run returns).
@@ -16,6 +18,7 @@ export const LEASE_OVERRUN_REASON = Object.freeze({
   kernel: 'kernel_file',
   agentDocs: 'agent_docs_file',
   kernelManifestUnreadable: 'kernel_manifest_unreadable',
+  admissionBound: 'admission_bound_lease',
 })
 
 export type LeaseOverrunReason = (typeof LEASE_OVERRUN_REASON)[keyof typeof LEASE_OVERRUN_REASON]
@@ -75,7 +78,7 @@ export type LeaseOverrunClass =
   | { readonly ok: true; readonly files: readonly string[] }
   | { readonly ok: false; readonly reasons: readonly LeaseOverrunReason[] }
 
-/** Classify one out-of-lease file set against the three overrun invariants (all must hold). */
+/** Classify one out-of-lease file set against the three file invariants (all must hold). */
 export function classifyLeaseOverrun(input: LeaseOverrunInput): LeaseOverrunClass {
   const { stream, outOfLease, siblings, ledger, kernelFiles, kernelCleared, inLease } = input
   const reasons: LeaseOverrunReason[] = []
