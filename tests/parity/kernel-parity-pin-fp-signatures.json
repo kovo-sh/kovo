@@ -85,6 +85,8 @@
     "authz-untenanted-public-post-lone-probe-fp",
     "bfla-in-policy-fp",
     "bh33-socketio-ws-multiframe-connect-error-fp",
+    "bh40-authz-own-edit-unrelated-tenant-read-fp",
+    "bh40-read-disclosure-sibling-object-control-fp",
     "blk-p1-floor-verdicts-r305-bfla-echo-unpersisted-fp",
     "blk-p1-r2-r305-bfla-status-only-no-readback-fp",
     "blk-p1-r2-r305-bfla-unprotected-field-delta-fp",
