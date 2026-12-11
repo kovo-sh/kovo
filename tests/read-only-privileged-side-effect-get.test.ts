@@ -68,6 +68,11 @@ describe('readOnlyPrivileged side-effect GET guard', () => {
       assert.equal(isLogoutPath(path), false)
     })
   }
+  test('camel-joined session end stays denied at base-guard breadth (/doLogout, /userSignOut)', () => {
+    for (const path of ['/api/users/doLogout', '/auth/userSignOut', '/session?op=forceLogoff']) {
+      assert.equal(guard(path), 'privileged_side_effect_get', path)
+    }
+  })
   test('mutations stay privileged_mutation', () => {
     assert.equal(guard('/api/users', 'POST'), 'privileged_mutation')
   })
