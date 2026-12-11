@@ -107,6 +107,7 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
         'openapi-routes.jsonl',
         'repo-files.txt',
         'repo-tree.md',
+        'structural-index.jsonl',
       ],
     )
     // Two content-addressed bodies + the append-only `bundles/index.jsonl`, all world-readable.
