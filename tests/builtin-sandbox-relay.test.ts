@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -18,7 +18,7 @@ import {
   statSync,
   symlinkSync,
 } from 'node:fs'
-import { connect } from 'node:net'
+import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -36,6 +36,7 @@ import {
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
 import { resolveRunScratchRoot } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 import { buildShellEnv } from '../worker/shell-exec.ts'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DIGEST = join(REPO_ROOT, 'scripts', 'bench-trajectory-digest.mts')
@@ -77,34 +78,38 @@ async function openRelay(
  * the in-process relay server keeps serving while the shell runs.
  */
 function bash(
+  t: TestContext,
   scratchDir: string,
   command: string,
 ): Promise<{ code: number | null; out: string; err: string }> {
   const PATH = `${join(scratchDir, RELAY_DIRNAME, 'bin')}:${dirname(process.execPath)}:/usr/bin:/bin`
   // stdin `ignore`, exactly like the worker's `shell_exec` child.
-  const child = spawn('bash', ['-c', command], {
+  const { child } = spawnDisposable(t, 'bash', ['-c', command], {
     env: { PATH },
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 4_000,
   })
   let out = ''
   let err = ''
-  child.stdout.on('data', (b: Buffer) => void (out += b.toString()))
-  child.stderr.on('data', (b: Buffer) => void (err += b.toString()))
+  child.stdout?.on('data', (b: Buffer) => void (out += b.toString()))
+  child.stderr?.on('data', (b: Buffer) => void (err += b.toString()))
   return new Promise(res => child.on('close', code => res({ code, out, err })))
 }
 
-/** One raw request frame straight to the socket (what a shim sends), resolving the parsed reply. */
+/** One raw request straight to the socket (what a shim sends), resolving the parsed reply. */
 function rawFrame(
   scratchDir: string,
   payload: string,
 ): Promise<{ exitCode: number; text: string }> {
   return new Promise((res, rej) => {
-    const chunks: Buffer[] = []
-    const sock = connect(join(scratchDir, RELAY_SOCKET_NAME), () => sock.end(payload))
-    sock.on('data', (c: Buffer) => chunks.push(c))
-    sock.on('error', rej)
-    sock.on('end', () => res(JSON.parse(Buffer.concat(chunks).toString('utf8'))))
+    const socketPath = join(scratchDir, RELAY_SOCKET_NAME)
+    const req = request({ socketPath, path: '/relay', method: 'POST' }, r => {
+      const chunks: Buffer[] = []
+      r.on('data', (c: Buffer) => chunks.push(c))
+      r.on('end', () => res(JSON.parse(Buffer.concat(chunks).toString('utf8'))))
+    })
+    req.on('error', rej)
+    req.end(payload)
   })
 }
 
@@ -122,6 +127,7 @@ test('real bash parses heredoc / 2>&1 / | / || before the shim hands argv + stdi
   })
   relay.rotateToken()
   const run = await bash(
+    t,
     scratch,
     `kovo-run --prove 'cross tenant' <<'EOF' 2>&1 | tr a-z A-Z\nconst a = "x; y | z" > b\nEOF`,
   )
@@ -132,7 +138,7 @@ test('real bash parses heredoc / 2>&1 / | / || before the shim hands argv + stdi
     argv: ['--prove', 'cross tenant'],
     stdin: 'const a = "x; y | z" > b\n',
   })
-  const chained = await bash(scratch, `kovo-board note "a; b" || echo fallback-$?; echo done`)
+  const chained = await bash(t, scratch, `kovo-board note "a; b" || echo fallback-$?; echo done`)
   assert.equal(chained.code, 0, chained.err)
   assert.equal(chained.out, 'board said no\nfallback-3\ndone\n')
   assert.deepEqual(calls[1], { builtin: 'kovo-board', argv: ['note', 'a; b'], stdin: undefined })
@@ -183,7 +189,7 @@ test('wave-0 dispatch refuses in-container builtins as usage_refused; close() un
   symlinkSync(scratch, short)
   const { relay, counts } = await openRelay(t, scratch, refuseInContainerBuiltin, short)
   relay.rotateToken()
-  const r = await bash(short, `for i in 1; do kovo-run <<'EOF'\nx\nEOF\ndone`)
+  const r = await bash(t, short, `for i in 1; do kovo-run <<'EOF'\nx\nEOF\ndone`)
   assert.equal(r.code, 2)
   assert.match(r.out, /^kovo-run: host builtin; not served from inside the sandbox shell/)
   assert.equal(counts['workspace.relay.dispatch.usage_refused'], 1)

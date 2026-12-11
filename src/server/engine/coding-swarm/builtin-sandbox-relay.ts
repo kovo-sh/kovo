@@ -8,14 +8,15 @@
  *   - Capability token: every lease (`rotateToken`) mints a fresh 256-bit token at `.kovo-relay/token`; a frame
  *     carrying any other token is refused (`workspace.relay.token_rejected`), so a replaced container's leftovers and
  *     anything else that can reach the socket file without the current lease's token are inert.
- *   - Wire: ONE request line `{"v":1,"token","builtin","argv","stdin"?}` and ONE reply line `{"exitCode","text"}`
- *     per connection. A request over the registered command ceiling (`MAX_SHELL_COMMAND_BYTES`) is refused with
- *     `workspace.relay.frame_over_ceiling`, never sliced.
+ *   - Wire: one HTTP `POST` over the socket (the shared `listenDisposable` listener: tracked sockets, bounded close)
+ *     with a JSON body `{"v":1,"token","builtin","argv","stdin"?}` answered by `{"exitCode","text"}`. A body over the
+ *     registered command ceiling (`MAX_SHELL_COMMAND_BYTES`) is refused with `workspace.relay.frame_over_ceiling`,
+ *     never sliced.
  *   - Telemetry at execution time: each served frame bumps `workspace.relay.dispatch.<DispatchOutcome>`, persisted in
  *     the run's `engineCounters` and read back by `scripts/lib/bench-trajectory-dispatch.mts`.
  *
- * `close()` (workspace release) destroys every open connection, closes the server and removes the socket, token and
- * shims (deterministic, idempotent); cleanup failures are counted (`workspace.relay.cleanup_failed`), never silent.
+ * `close()` (workspace release) disposes the listener scope (every open connection destroyed) and removes the socket,
+ * token and shims (deterministic, idempotent); cleanup failures are counted (`workspace.relay.cleanup_failed`), never silent.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
@@ -28,9 +29,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer, type Socket } from 'node:net'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { MAX_SHELL_COMMAND_BYTES } from '../../core/budgets/run-safety-budgets-shell.ts'
+import { RunScope } from '../../core/fx/run-scope.ts'
+import { listenDisposable } from '../../runtime/disposable-handles.ts'
 import { WORKER_UID } from '../../runtime/sandbox/mount-manifest.ts'
 import { CODING_SWARM_HOST_BUILTINS } from './builtin-command-parser.ts'
 
@@ -130,7 +133,7 @@ function shimSource(builtin: string, socketPath: string, tokenPath: string): str
   return `#!/usr/bin/env node
 'use strict'
 const fs = require('node:fs')
-const net = require('node:net')
+const http = require('node:http')
 const BUILTIN = ${q(builtin)}
 const fail = (code, why) => {
   process.stderr.write(BUILTIN + ': kovo relay ' + why + '\\n')
@@ -148,11 +151,14 @@ const send = () => {
   const stdin = Buffer.concat(stdinChunks).toString('utf8')
   const frame = { v: 1, token, builtin: BUILTIN, argv: process.argv.slice(2) }
   if (stdin.length > 0) frame.stdin = stdin
-  const sock = net.connect(${q(socketPath)}, () => sock.end(JSON.stringify(frame) + '\\n'))
-  const chunks = []
-  sock.on('data', c => chunks.push(c))
-  sock.on('error', e => fail(127, 'unavailable (' + codeOf(e) + ')'))
-  sock.on('end', () => reply(chunks))
+  const opts = { socketPath: ${q(socketPath)}, path: '/relay', method: 'POST' }
+  const req = http.request(opts, res => {
+    const chunks = []
+    res.on('data', c => chunks.push(c))
+    res.on('end', () => reply(chunks))
+  })
+  req.on('error', e => fail(127, 'unavailable (' + codeOf(e) + ')'))
+  req.end(JSON.stringify(frame))
 }
 const reply = chunks => {
   let r = null
@@ -181,10 +187,10 @@ type ParsedFrame =
 const isStringArray = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every(x => typeof x === 'string')
 
-function parseFrame(line: Buffer): ParsedFrame {
+function parseFrame(body: Buffer): ParsedFrame {
   let raw: unknown
   try {
-    raw = JSON.parse(line.toString('utf8'))
+    raw = JSON.parse(body.toString('utf8'))
   } catch (err) {
     return { kind: 'malformed', why: `request is not JSON (${(err as Error).message})` }
   }
@@ -231,15 +237,14 @@ export async function openBuiltinSandboxRelay(
   const socketFile = join(o.scratchDir, RELAY_SOCKET_NAME)
   const shown = `${o.mountedAt}/${RELAY_DIRNAME}`
   const controller = new AbortController()
-  const conns = new Set<Socket>()
   let token = Buffer.alloc(0)
 
   const tokenMatches = (presented: string): boolean => {
     const got = Buffer.from(presented, 'utf8')
     return token.length > 0 && got.length === token.length && timingSafeEqual(got, token)
   }
-  const serve = async (line: Buffer): Promise<RelayReply> => {
-    const frame = parseFrame(line)
+  const serve = async (body: Buffer): Promise<RelayReply> => {
+    const frame = parseFrame(body)
     if (frame.kind === 'malformed') {
       bump(`${RELAY_DISPATCH_COUNTER_PREFIX}usage_refused`)
       return { exitCode: 2, text: `kovo relay: malformed request: ${frame.why}` }
@@ -262,40 +267,29 @@ export async function openBuiltinSandboxRelay(
     bump(`${RELAY_DISPATCH_COUNTER_PREFIX}${r.outcome}`)
     return { exitCode: r.exitCode, text: r.text }
   }
-  const reply = (sock: Socket, r: RelayReply): void => {
-    if (!sock.destroyed) sock.end(`${JSON.stringify(r)}\n`)
+  const send = (res: ServerResponse, r: RelayReply): void => {
+    if (res.headersSent) return
+    res.writeHead(200, { 'content-type': 'application/json', connection: 'close' })
+    res.end(JSON.stringify(r))
   }
-  const onConnection = (sock: Socket): void => {
-    if (controller.signal.aborted) return void sock.destroy()
-    conns.add(sock)
-    sock.on('close', () => conns.delete(sock))
-    sock.on('error', () => bump('workspace.relay.socket_error'))
+  const onRequest = (req: IncomingMessage, res: ServerResponse): void => {
     const chunks: Buffer[] = []
     let size = 0
-    let done = false
-    sock.on('data', (chunk: Buffer) => {
-      if (done) return
-      const nl = chunk.indexOf(0x0a)
-      const lineEnd = nl === -1 ? size + chunk.length : size + nl
-      chunks.push(chunk)
+    let over = false
+    req.on('error', () => bump('workspace.relay.socket_error'))
+    req.on('data', (chunk: Buffer) => {
+      if (over) return
       size += chunk.length
-      if (lineEnd > MAX_SHELL_COMMAND_BYTES) {
-        done = true
-        bump('workspace.relay.frame_over_ceiling')
-        return reply(sock, {
-          exitCode: 2,
-          text: `kovo relay: request exceeds the ${MAX_SHELL_COMMAND_BYTES}-byte command ceiling (refused, not sliced)`,
-        })
-      }
-      if (nl === -1) return
-      done = true
-      void serve(Buffer.concat(chunks).subarray(0, lineEnd)).then(r => reply(sock, r))
+      if (size <= MAX_SHELL_COMMAND_BYTES) return void chunks.push(chunk)
+      over = true
+      bump('workspace.relay.frame_over_ceiling')
+      send(res, {
+        exitCode: 2,
+        text: `kovo relay: request exceeds the ${MAX_SHELL_COMMAND_BYTES}-byte command ceiling (refused, not sliced)`,
+      })
     })
-    sock.on('end', () => {
-      if (done) return
-      done = true
-      bump(`${RELAY_DISPATCH_COUNTER_PREFIX}usage_refused`)
-      reply(sock, { exitCode: 2, text: 'kovo relay: malformed request: unterminated frame' })
+    req.on('end', () => {
+      if (!over) void serve(Buffer.concat(chunks)).then(r => send(res, r))
     })
   }
 
@@ -308,8 +302,8 @@ export async function openBuiltinSandboxRelay(
       bump('workspace.relay.cleanup_failed')
     }
   }
-  // Half-open: the shim ends its side after the request line; the reply is written after the async dispatch.
-  const server = createServer({ allowHalfOpen: true }, onConnection)
+  // The listener scope owns the socket handles: `close()` disposes it (tracked sockets destroyed, bounded close).
+  const scope = new RunScope()
   try {
     mkdirSync(binDir, { recursive: true, mode: 0o750 })
     grantWorker(relayDir, 0o750)
@@ -323,29 +317,15 @@ export async function openBuiltinSandboxRelay(
       grantWorker(shim, 0o750)
     }
     rmSync(socketFile, { force: true })
-    await withBindPath(
-      o.scratchDir,
-      RELAY_SOCKET_NAME,
-      path =>
-        new Promise<void>((resolve, reject) => {
-          server.once('error', reject)
-          server.listen(path, () => {
-            server.off('error', reject)
-            try {
-              grantWorker(path, 0o660)
-              resolve()
-            } catch (err) {
-              reject(err)
-            }
-          })
-        }),
-    )
+    await withBindPath(o.scratchDir, RELAY_SOCKET_NAME, async socketPath => {
+      await listenDisposable(scope, onRequest, { socketPath })
+      grantWorker(socketPath, 0o660)
+    })
   } catch (err) {
-    server.close()
+    await scope.dispose()
     removeFiles()
     throw err
   }
-  server.on('error', () => bump('workspace.relay.server_error'))
   bump('workspace.relay.opened')
 
   let closing: Promise<void> | null = null
@@ -365,9 +345,14 @@ export async function openBuiltinSandboxRelay(
       closing ??= (async () => {
         controller.abort(new Error('kovo relay closed.'))
         token = Buffer.alloc(0)
-        for (const sock of conns) sock.destroy()
-        await new Promise<void>(resolve => server.close(() => resolve()))
-        removeFiles()
+        try {
+          await scope.dispose()
+        } catch {
+          // A listener that missed its bounded close deadline: counted, then the files still go.
+          bump('workspace.relay.close_failed')
+        } finally {
+          removeFiles()
+        }
       })()
       return closing
     },
