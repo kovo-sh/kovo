@@ -9,6 +9,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import type { HttpMethod, PreparedObservation } from '../../../domain.ts'
 import type { CsrfBind } from '../../../replay-spec.ts'
 import type { ReauthOutcome } from '../auth/session-liveness.ts'
+import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import {
   CREDENTIAL_HEADERS,
   isPrincipalCredentialHeader,
@@ -158,7 +159,11 @@ export type BrokerReauthHandler = (
 
 export type { WireCredentialProvenance, WireCredentialSource }
 
-export interface BrokerExchangeResult {
+/**
+ * `BrokerWireCustody` (M2, `broker-wire-custody.ts`): request JWS attestation, non-credential header digest and served
+ * JWS digests; absent on exchanges no H1/H2 dispatch projected (WebSocket, replayed / synthesized exchanges).
+ */
+export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
   origin: string
   finalOrigin: string
   redirectOrigins: string[]
