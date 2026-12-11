@@ -92,30 +92,15 @@ export function inspectJsonRpcPayloadWith(
     isJsonRpc: true,
     malformed: false,
     methods,
-    hasDestructiveMethod: methods.some(methodSpellsDestructiveAction),
+    // Whole identifier tokens only (shared verb predicate): an unsegmented name (`deleteaccount`) is never substring-
+    // scanned for verbs; it stays a state-changing mutation for the approval judge to reason about.
+    hasDestructiveMethod: methods.some(hasDestructiveActionToken),
     // Fail-closed: the codec never decodes a body-carried procedure as a read.
     hasMutationMethod: !decoded.isReadOperation,
   }
 }
 
 const JSONRPC_OP_PREFIX = 'jsonrpc:'
-
-/**
- * Destructive-action escalation for one decoded JSON-RPC method via the shared verb predicate (no method wordlist).
- * Case-delimited identifiers (`ui.dropdownOptions`, `undeleteDraft`) are judged on their whole tokens. A segment with
- * no internal word boundary (`deleteaccount`, `DELETEUSER`, `Removeprunedfunds`) cannot be tokenized, so every leading
- * run of it is a candidate verb (fails closed, matching the verb-at-segment-start reading of unsegmented names).
- */
-function methodSpellsDestructiveAction(method: string): boolean {
-  if (hasDestructiveActionToken(method)) return true
-  for (const segment of method.split(/[^A-Za-z0-9]+/)) {
-    if (!segment || /[a-z0-9][A-Z]|[A-Z][A-Z][a-z]/.test(segment)) continue
-    for (let end = 1; end < segment.length; end++) {
-      if (hasDestructiveActionToken(segment.slice(0, end))) return true
-    }
-  }
-  return false
-}
 
 function headerLookup(headers: Record<string, string> | undefined, name: string): string {
   return headers?.[name.toLowerCase()] ?? ''
