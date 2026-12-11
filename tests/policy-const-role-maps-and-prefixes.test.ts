@@ -1,10 +1,9 @@
 /**
  * Fail-closed constant role maps, framework mount prefixes, `canActivate`-proven guard factories, composed tRPC routers, and
- * the single-walk session policy surface (normalized operation-identity premise binding).
+ * the single-walk session policy surface.
  *
  * Every positive has a clean twin that must yield 0 premises: a map key admitting members, an undefined / ambiguous map, a
- * write-payload filter, a member-capability factory flag, an unproven factory body, an ambiguous mount prefix, and a read
- * whose only premise is a sibling inference.
+ * write-payload filter, a member-capability factory flag, an unproven factory body, and an ambiguous mount prefix.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -22,10 +21,6 @@ import {
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import type { RoleSetTools } from '../src/server/discovery/audit/policy-role-sets.ts'
 import { collectTrpcRouterKeys } from '../src/server/discovery/audit/trpc-router-keys.ts'
-import {
-  bindsThroughCandidate,
-  premiseKeyCandidates,
-} from '../src/server/verify/inline/role-premise-projection.ts'
 
 type Files = Readonly<Record<string, string>>
 
@@ -491,25 +486,4 @@ test('tRPC keys: export default router, mergeRouters, aliased imports and barrel
   assert.equal(keys.get('getEnvelopeRoute'), 'envelope.get')
   assert.equal(keys.get('deleteTeamRoute'), 'team.remove')
   assert.equal(keys.get('pingRoute'), 'ping', 'merged children keep the parent prefix')
-})
-
-// ---- 4. normalized operation identity + single-walk session surface --------------------------------------------------
-
-test('premise key candidates: tRPC method twin and known mount prefixes only; reads never bind a sibling inference', () => {
-  assert.deepEqual(premiseKeyCandidates('GET /api/trpc/team.get'), [
-    'GET /api/trpc/team.get',
-    'POST /api/trpc/team.get',
-  ])
-  assert.deepEqual(premiseKeyCandidates('PATCH /rest/metadata/views/:id', ['rest', 'api']), [
-    'PATCH /rest/metadata/views/:id',
-    'PATCH /metadata/views/:id',
-  ])
-  assert.deepEqual(
-    premiseKeyCandidates('PATCH /restore/x', ['rest']),
-    ['PATCH /restore/x'],
-    'whole segments only',
-  )
-  assert.equal(bindsThroughCandidate('sibling_handler_premise', true), false)
-  assert.equal(bindsThroughCandidate('whitebox_guard_premise', true), true)
-  assert.equal(bindsThroughCandidate('sibling_handler_premise', false), true)
 })

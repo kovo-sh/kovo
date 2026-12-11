@@ -209,7 +209,6 @@ slices only (see `AGENTS.md`).
 | `src/server/exec-verify.ts`        | 2769 | Bridges agent submissions to the proof kernel                                                                                                                                        | `ExecVerifier`, `runAgentScriptProof`, `syncVerifyArtifactsToLedger`, `extractAgentProofTarget` |
 | `src/server/exec-recon-planner.ts` | 3730 | Phase 0 recon, origin quarantine, post-confirmation variant sweep (v8 invariant seeding / assignment briefs deleted in Purge D2)                                                     | —                                                                                               |
 | `src/server/graph-coordinator.ts`  |  762 | Typed chain hops and dispatch-plan validation (`extractChainHops` unwired since Purge D2, being retired)                                                                             | `extractChainHops`, `ChainHop`                                                                  |
-| `src/server/world-graph.ts`        |  749 | Open-chain hypothesis parser (open-chain stop-hold consumer deleted; unit-tested only, being retired)                                                                                | —                                                                                               |
 | `src/server/agent-session.ts`      |  317 | Coordinator-chat LLM turn (durable transcript, profile failover); the v5–v8 host worker loop + tool surface was deleted in KILL-DEAD-ENGINE Tier A                                   | `agentTurn`                                                                                     |
 | `src/server/agent-prompts.ts`      |  526 | Coordinator scenario prompts, host tiering, det-lead summaries, specialist routing, wall-clock settlement thresholds (`wallClockSettlementMs` unwired since Purge D2, being retired) | `wallClockSettlementMs`, `classifyHostTier`, `coordinatorPrompt`                                |
 
@@ -221,7 +220,6 @@ flowchart TD
   execution --> exec-recon-planner
   exec-dispatch --> agent-session
   exec-dispatch --> graph-coordinator
-  exec-dispatch --> world-graph
   exec-recon-planner --> agent-session
   exec-recon-planner --> graph-coordinator
   agent-session --> agent-prompts

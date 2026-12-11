@@ -139,30 +139,6 @@ export const isFkLikeField = (name: string): boolean => {
   const n = name.toLowerCase()
   return (n.endsWith('id') || n.endsWith('_id') || n.endsWith('ids')) && n !== 'id' && n !== 'uuid' && n !== 'guid'
 }
-/** Trailing name tokens that make a predicate key a row identifier (`universalIdentifier`, `public_uuid`, `pageSlug`). */
-const ROW_IDENTIFIER_TOKENS: ReadonlySet<string> = new Set(['id', 'ids', 'uuid', 'guid', 'slug', 'identifier'])
-/** Row-identifier predicate key: an FK-like `*Id`, or any key whose last camelCase / snake_case token names an identifier. */
-export function isRowIdentifierKey(name: string): boolean {
-  return isFkLikeField(name) || ROW_IDENTIFIER_TOKENS.has(walkTokensOf(name).at(-1) ?? '')
-}
-/** Schema-declared unique natural key ({@link schemaUniqueFields}): a mutating lookup by one needs a tenant predicate. */
-export const isSchemaUniqueKey = (name: string, uniques: ReadonlySet<string>): boolean => uniques.has(name.toLowerCase())
-const UNIQUE_FIELD_RES: readonly RegExp[] = [/^[ \t]*(\w+)[ \t]+\w+[?[\]]*[ \t][^\n]*@unique\b/gm,
-  /@@unique\(\s*(?:fields:\s*)?\[\s*(\w+)\s*\]/g, /^[ \t]*(\w+)[ \t]*=[^\n]*\bunique[ \t]*=[ \t]*True\b/gm,
-  /^[ \t]*(\w+)\s*:\s*\w+\([^)\n]*\)(?:\.\w+\([^)\n]*\))*\.unique\(\)/gm,
-  /@(?:Column|Index)\(\s*\{[^}]*\bunique\s*:\s*true[^}]*\}\s*\)\s*(?:@\w+\([^)]*\)\s*)*(?:readonly\s+)?(\w+)/g]
-const SQL_UNIQUE_RES: readonly RegExp[] = [/^[ \t]*"?(\w+)"?[ \t]+\w+(?:\([^)\n]*\))?[^,\n(]*\bUNIQUE\b(?![ \t]*\()/gim,
-  /\bUNIQUE\s*(?:INDEX\s+\S+\s+ON\s+\S+\s*)?\(\s*"?(\w+)"?\s*\)/gi]
-/** Fields a schema declares unique: Prisma `@unique` / single-field `@@unique`, SQLAlchemy / Django `unique=True`, TypeORM
- * `@Column` / `@Index({ unique: true })`, Drizzle `.unique()`, SQL `UNIQUE` columns / single-column constraints. */
-export function schemaUniqueFields(files: Iterable<readonly [string, string]>): ReadonlySet<string> {
-  const out = new Set<string>()
-  for (const [rel, text] of files) {
-    const res = !/unique/i.test(text) ? [] : rel.endsWith('.sql') ? SQL_UNIQUE_RES : UNIQUE_FIELD_RES
-    for (const re of res) for (const m of text.matchAll(re)) out.add(m[1]!.toLowerCase())
-  }
-  return out
-}
 /** Strict tenant stems over predicate NAMES (keys / kwargs / columns), splitting `__` lookups and compound `_` keys. */
 export function tenantStemsOfNames(names: readonly string[]): string[] {
   const out = new Set<string>()
@@ -511,13 +487,6 @@ export function buildRepoSourceIndex(
   }
   visit(root, '', 0)
   return { files, truncated, bytesRead, oversizeSkipped }
-}
-
-/** Keep only files under one of `roots` (repo-relative, `./` / trailing `/` tolerated); identity when no roots are given. */
-export function restrictToRelRoots(index: RepoSourceIndex, roots: readonly string[] | undefined): RepoSourceIndex {
-  const norm = (roots ?? []).map(r => r.replace(/^\.?\/+|\/+$/g, '')).filter(Boolean)
-  if (norm.length === 0) return index
-  return { ...index, files: index.files.filter(f => norm.some(r => f.rel === r || f.rel.startsWith(`${r}/`))) }
 }
 
 // ---- logical router markers + GraphQL SDL ---------------------------------------------------------------------

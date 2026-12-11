@@ -87,7 +87,7 @@ function sweepFailed(f: ReturnType<typeof leasedNodeRepo>, ticket: Rec, edit?: (
   const says: string[] = []
   sweep.sweepOrphanRepairs({
     file,
-    env: { KOVO_STATE_DIR: state },
+    env: { KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state },
     repo: f.dir,
     intervalMs: MINUTE,
     now: () => Date.now() + 2 * MINUTE,

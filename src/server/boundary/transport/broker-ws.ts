@@ -54,6 +54,11 @@ export interface BrokerWebsocketRequest {
    * broker-owned per-hop lease that waits out any exclusive hold (explore / non-prove callers).
    */
   quiesceHold?: { readonly workerId: string; readonly leaseToken: string }
+  /**
+   * Fired once when the origin quiesce barrier admits the upgrade (`BrokerHttpRequest.onQuiesceAdmitted` parity): the
+   * run dispatch ledger turns the conversation from `queued` (zero bytes on the wire) into an in-flight mutating hop.
+   */
+  onQuiesceAdmitted?: () => void
 }
 
 export interface BrokerWebsocketFrame {
@@ -69,6 +74,11 @@ export interface BrokerWebsocketResult {
   pathAndQuery: string
   personaHandle: string | null
   originHeader: string | null
+  /**
+   * The upgrade request headers the broker put on the wire (canonicalized caller headers, pinned `Origin`, host-owned
+   * persona credentials), redacted: the recorded request view, never the caller's planned header set.
+   */
+  requestHeaders: Record<string, string>
   connected: boolean
   upgradeStatus: number | null
   upgradeHeaders: Record<string, string>
@@ -500,6 +510,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
             storage: grant.storage,
           },
         })
+        req.onQuiesceAdmitted?.() // before slot admission and the wire write (a conservative, earlier mark)
         const releaseSlot = await this.admitWithinBudget(
           initialOrigin,
           boundSignal(ctx),
@@ -576,6 +587,7 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           pathAndQuery: decision.normalizedPath,
           personaHandle: personaHandle ?? null,
           originHeader: redact(effectiveOriginHeader, secrets),
+          requestHeaders: redactHeaders(normalizeHeaders(wsHeaders), secrets),
           connected: raw.connected,
           upgradeStatus: raw.upgradeStatus,
           upgradeHeaders: redactHeaders(normalizeHeaders(raw.upgradeHeaders), secrets),

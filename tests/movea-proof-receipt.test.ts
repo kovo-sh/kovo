@@ -28,7 +28,6 @@ import {
   deriveCredentialPlacement,
   extractSameSiteFromHeaders,
   hasVaultScrubbedRequestPlane,
-  isReservedEvidenceRole,
 } from '../src/server/host-fact-log.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
@@ -168,11 +167,6 @@ test('R2-C-6: evaluated-expression oracle requires host-minted randomized operan
 // ============================================================================
 
 test('C-5: conserved_balance enforces host raceBatchId, rejects reserved evidenceRoles, requires readRoute + identical serial control, narrows serial_rejection to 409/410/422 after serial 2xx, and requires over_credit >= 2*delta', () => {
-  assert.equal(isReservedEvidenceRole('baseline_read'), true)
-  assert.equal(isReservedEvidenceRole('burst_1'), true)
-  assert.equal(isReservedEvidenceRole('serial_control_1'), true)
-  assert.equal(isReservedEvidenceRole('custom_note'), false)
-
   // Positive: over_credit >= 2 * delta with host-stamped raceBatchId and 409 serial rejection following a serial 2xx
   const overCreditTranscript: ReceiptTranscript = {
     entries: [

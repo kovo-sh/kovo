@@ -60,6 +60,7 @@ import {
 import { trainKernelReview } from './merge-train-kernel-review.mts'
 import * as lane from './merge-train-priority.mts'
 import * as size from './merge-train-batch-size.mts'
+import { streamKeyOf } from './merge-train-stream-key.mts'
 import { readLeaseSnapshot } from './pool-leases.mjs'
 import { preEnqueueCheckCli } from './pre-enqueue-check.mts'
 import {
@@ -226,7 +227,7 @@ export function enqueueBranch(
     const at = now()
     const cur = q.entries.find(e => e.branch === branch)
     const fields = {
-      stream: ticket.stream || branch.replace(/^agents\//, ''),
+      stream: streamKeyOf(ticket.stream || branch),
       preflightVerified: ticket.preflightVerified === true,
       skipPreflightReview: ticket.skipPreflightReview === true,
       opusReviewSha: SHA_RE.test(String(ticket.opusReviewSha || '')) ? ticket.opusReviewSha : null,
@@ -234,7 +235,7 @@ export function enqueueBranch(
     }
     if (cur && cur.sha === sha) {
       // Same head: only ever ADD facts (a bare discovery re-enqueue never erases a worker's attestation).
-      cur.stream = ticket.stream || cur.stream
+      cur.stream = ticket.stream ? fields.stream : cur.stream
       cur.preflightVerified = cur.preflightVerified || fields.preflightVerified
       if (fields.skipPreflightReview) cur.skipPreflightReview = true
       cur.opusReviewSha = fields.opusReviewSha || cur.opusReviewSha

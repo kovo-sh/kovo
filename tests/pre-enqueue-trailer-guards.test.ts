@@ -1,6 +1,7 @@
 /**
  * Pre-enqueue commit-trailer step (scripts/lib/pre-enqueue-trailer-guards.mts): the merge gate's
- * commit-message guards (`check-fix-provenance.ts`, `check-verdict-flip.ts`) fail a branch at enqueue, rendered
+ * commit-message guards (`check-contract-change.ts`, `check-fix-provenance.ts`, `check-verdict-flip.ts`) fail a
+ * branch at enqueue, rendered
  * with the gate's `static: <label>` phase so --auto-repair classifies it like a gate bounce. Real guard scripts
  * (the fixture's `scripts/` links this checkout) over a throwaway git repo, plus a real-process
  * `merge-train-queue.mjs enqueue`.
@@ -77,6 +78,34 @@ describe('pre-enqueue commit-trailer guards', () => {
     assert.match(text, /^worker-gate: FAILED_PHASES=static: verdict-flip & gate-repair guard$/m)
     assert.ok(text.includes(tip.slice(0, 8)), text)
     assert.match(r.firstError, /Verdict-flip/)
+  })
+
+  it('fails an un-trailered tunable edit under the gate contract-change phase, missing ID in the error', () => {
+    const TUNABLE = 'src/server/trailer-fixture-tunables.ts'
+    const tunable = (n: number) => `export const MAX_TRAILER_FIXTURE_HOPS = ${n}\n`
+    repo.commit({ [TUNABLE]: tunable(12) }, 'test: seed tunable')
+    const base = repo.git('rev-parse', 'main')
+    const { branch } = fixture('cc', { [TUNABLE]: tunable(13) }, 'refactor: raise hop ceiling')
+    const r = check(branch)
+    assert.equal(r.ok, false, JSON.stringify(r))
+    assert.equal(r.reason, 'contract-change')
+    const text = pre.formatPreEnqueueFailure('cc', r)
+    assert.match(text, /^worker-gate: FAILED_PHASES=static: contract-change trailer lint$/m)
+    assert.match(r.firstError, /MAX_TRAILER_FIXTURE_HOPS/)
+    assert.deepEqual(phases.preEnqueueVerdict(r.reason), {
+      repairable: true,
+      reason: 'static-other',
+    })
+    const ok = fixture(
+      'cc-ok',
+      { [TUNABLE]: tunable(13) },
+      'refactor: raise hop ceiling\n\nContract-change: MAX_TRAILER_FIXTURE_HOPS benign fixture retune',
+    )
+    const deps = { git: results.defaultGit, env: process.env }
+    assert.equal(
+      guards.runCommitTrailerGuards({ repoRoot: repo.repo, main: base, merged: ok.tip }, deps),
+      null,
+    )
   })
 
   it('passes a clean branch (trailered or ID-free commits) and skips guards the tree does not ship', () => {

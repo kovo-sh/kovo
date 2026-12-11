@@ -6,16 +6,11 @@
  * spec and finding copy they hand the sink; they read it here, from the SAME engine over the SAME receipt provenance
  * (verified class, terminal method, `requiredRole` / `resourceTenant`, host-custody `secret_disclosed`), so a persisted
  * replay spec never disagrees with its finding row and no producer hardcodes, guesses, or trusts a worker band.
- * Producers also thread host-attested static `file:line` sites (white-box guards, restricted-field bind sites) into the
- * finding's `codeLocations`, which the sink normalizes to repo-relative attribution.
  */
-import type { CodeLocation, Finding, HttpMethod } from '../../domain.ts'
+import type { Finding, HttpMethod } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
-import type { IntraTenantRolePremise } from '../kernel/index.ts'
-import { assertNever } from '../run-status.ts'
 import type { ReplayProofReceiptRow } from '../storage/schema.ts'
 import { deriveVerifiedCvss31, type VerifiedCvss31 } from './cvss-v31.ts'
-import type { NonAuthzCustodyRequest } from './inline/non-authz-dispatch.ts'
 
 /** Band of a confirmed class with no registered CVSS v3.1 profile; the sink keeps it and attaches no score. */
 export const UNCALIBRATED_CONFIRMED_SEVERITY: Finding['severity'] = 'medium'
@@ -96,144 +91,6 @@ export function kernelCustodyReceiptRow(input: KernelCustodyReceiptInput): Repla
       observed: input.observed,
       expected: 'confirmed',
     },
-  }
-}
-
-/** Witness-replayed tenancy / RBAC confirmation: tenancy provenance, calibrated band, and guard code sites. */
-export function witnessConfirmedCopy(input: {
-  readonly receipt: ReplayProofReceiptRow
-  readonly vulnClass: string
-  readonly tenants: TenantProvenance
-  readonly rolePremises: readonly IntraTenantRolePremise[]
-  readonly operationKey: string | null
-  readonly siblingGuard?: { readonly file: string; readonly line: number; readonly symbol: string }
-}): {
-  receipt: ReplayProofReceiptRow
-  severity: Finding['severity']
-  codeLocations: CodeLocation[]
-} {
-  const receipt = withTenantProvenance(input.receipt, input.tenants)
-  const guard = input.siblingGuard
-  return {
-    receipt,
-    severity: calibratedConfirmedSeverity({
-      vulnClass: input.vulnClass,
-      receipt,
-      hostCustody: true,
-    }),
-    codeLocations: staticSiteCodeLocations([
-      ...targetGuardSinkSites(input.rolePremises, input.operationKey),
-      guard
-        ? { file: guard.file, line: guard.line, label: `sibling role guard ${guard.symbol}` }
-        : null,
-    ]),
-  }
-}
-
-/** Kernel-verdict tenancy evidence a producer already holds (named tenants of both sides, operation role floor). */
-export interface TenantProvenance {
-  readonly victimTenant?: string | null
-  readonly attackerTenant?: string | null
-  readonly requiredRole?: string | null
-}
-
-const sameTenant = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
-
-/**
- * Bind the structural tenancy facts of a confirmed verdict onto its receipt row: `resourceTenant` (the victim tenant)
- * only when both tenants are named and differ, `requiredRole` only when the verdict names one. Existing receipt
- * provenance is never overwritten.
- */
-export function withTenantProvenance(
-  row: ReplayProofReceiptRow,
-  tenants: TenantProvenance,
-): ReplayProofReceiptRow {
-  const victim = tenants.victimTenant?.trim() ?? ''
-  const attacker = tenants.attackerTenant?.trim() ?? ''
-  const role = tenants.requiredRole?.trim() ?? ''
-  const crossTenant = Boolean(victim && attacker && !sameTenant(victim, attacker))
-  const receipt = {
-    ...row.receipt,
-    ...(crossTenant && !row.receipt.resourceTenant ? { resourceTenant: victim } : {}),
-    ...(role && !row.receipt.requiredRole ? { requiredRole: role } : {}),
-  }
-  return { ...row, receipt }
-}
-
-/** Host-attested static site of a confirmed finding (workspace-qualified `repo/path` file, 1-based line). */
-export interface StaticSinkSite {
-  readonly file: string
-  readonly line: number
-  readonly label: string
-}
-
-/**
- * `sinkFile:sinkLine` sites -> finding `codeLocations` (deduplicated, invalid lines dropped). The first path segment
- * names the mounted repo; the sink's repo-relative normalization handles `local/<repo>/` mounts.
- */
-export function staticSiteCodeLocations(
-  sites: readonly (StaticSinkSite | null | undefined)[],
-): CodeLocation[] {
-  const out: CodeLocation[] = []
-  const seen = new Set<string>()
-  for (const site of sites) {
-    if (!site || !Number.isInteger(site.line) || site.line < 1) continue
-    const file = site.file.trim().split('\\').join('/')
-    const repo = file.split('/').find(Boolean) ?? ''
-    const key = `${file}:${site.line}`
-    if (!repo || repo === file || seen.has(key)) continue
-    seen.add(key)
-    out.push({ repo, file, startLine: site.line, endLine: site.line, label: site.label })
-  }
-  return out
-}
-
-/** Target-handler white-box guard sites the kernel bound for `operationKey` (the guarded handler's own line). */
-export function targetGuardSinkSites(
-  premises: readonly IntraTenantRolePremise[],
-  operationKey: string | null,
-): StaticSinkSite[] {
-  if (!operationKey) return []
-  return premises.flatMap(p =>
-    p.kind === 'whitebox_guard' && p.scope === 'target' && p.operationKey === operationKey
-      ? [{ file: p.file, line: p.line, label: `role-guarded handler ${p.symbol}` }]
-      : [],
-  )
-}
-
-/**
- * Static sites of the host-rederived restricted-field premise a confirmed mass-assignment custody request carries:
- * the request-to-model bind site, the declared restriction / read-only schema line, or the privileged sibling guard.
- */
-export function restrictedFieldSinkSites(req: NonAuthzCustodyRequest): StaticSinkSite[] {
-  if (req.family !== 'protocol_state' || req.input.oracle !== 'authority_twin_mass_assign')
-    return []
-  const premise = req.input.input.restrictedFieldPremise
-  if (!premise) return []
-  switch (premise.kind) {
-    case 'schema_read_only':
-      return [
-        { file: premise.file, line: premise.line, label: `read-only field ${premise.schemaRef}` },
-      ]
-    case 'whitebox_declared_restriction':
-      return [{ file: premise.file, line: premise.line, label: 'declared field restriction' }]
-    case 'whitebox_server_managed':
-      return [
-        { ...premise.bindSite, label: 'request body bound to model' },
-        { ...premise.managedSite, label: 'server-managed field' },
-      ]
-    case 'privileged_sibling_writer': {
-      const guard = premise.rolePremise
-      return guard.kind === 'whitebox_guard'
-        ? [{ file: guard.file, line: guard.line, label: `privileged writer ${guard.symbol}` }]
-        : []
-    }
-    // Runtime-attested premises (minted cross-tenant reference, denied-then-granted exchange pair) have no static site.
-    case 'cross_tenant_reference':
-    case 'capability_unlock':
-      return []
-    default:
-      return assertNever(premise, 'restricted-field premise kind')
   }
 }
 

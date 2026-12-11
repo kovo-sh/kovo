@@ -249,18 +249,24 @@ const DESTRUCTIVE_ACTION_TOKENS: ReadonlySet<string> = new Set([
   'delete', 'destroy', 'drop', 'purge', 'wipe', 'truncate', 'terminate', 'deactivate', 'unregister',
   'unsubscribe', 'remove', 'cancel', 'close', 'reset', 'revoke', 'rotate', 'reissue', 'regenerate',
   'refund', 'charge', 'payout', 'transfer', 'withdraw', 'wire', 'impersonate', 'escalate',
-  'broadcast', 'exec', 'eval', 'shell', 'deploy', 'nuke', 'kill', 'shutdown',
+  'broadcast', 'exec', 'execute', 'eval', 'shell', 'deploy', 'nuke', 'kill', 'shutdown',
 ])
-
+const dropSilentE = (verb: string) => (verb.endsWith('e') ? verb.slice(0, -1) : verb)
+const DESTRUCTIVE_STEMS = [...DESTRUCTIVE_ACTION_TOKENS].flatMap(verb => [verb, dropSilentE(verb)]) // delet|ing, remov|al
+/** Inflected whole tokens: verb, verb+s, stem / doubled-final + vowel ending (`deleted`, `dropped`, `removal`). */
+const DESTRUCTIVE_VERB_FORMS: ReadonlySet<string> = new Set([...DESTRUCTIVE_ACTION_TOKENS].flatMap(verb => [verb, `${verb}s`,
+  ...[dropSilentE(verb), verb + verb.at(-1)].flatMap(stem => ['es', 'ed', 'ing', 'ion', 'ions', 'al'].map(end => stem + end))]))
 /** Case-sensitive camel/Pascal splits BEFORE lowercasing (`dropdownOptions` -> dropdown, options; `HTTPDelete`). */
 function splitIdentifierTokens(value: string): string[] {
   return value.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
     .toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
 }
-
-/** True when any whole identifier token of `value` is a canonical destructive-action verb. */
+/** Mixed-case segments match whole inflected camel tokens (`executeSql`; `dropdownOptions` stays benign); single-case
+ * segments have no word boundaries (`deleteuser`, `DELETEUSER`), so any leading verb stem fails closed. */
 export function hasDestructiveActionToken(value: string): boolean {
-  return splitIdentifierTokens(value).some(token => DESTRUCTIVE_ACTION_TOKENS.has(token))
+  return value.split(/[^A-Za-z0-9]+/).some(segment => segment === segment.toLowerCase() || segment === segment.toUpperCase()
+    ? DESTRUCTIVE_STEMS.some(stem => segment.toLowerCase().startsWith(stem))
+    : splitIdentifierTokens(segment).some(token => DESTRUCTIVE_VERB_FORMS.has(token)))
 }
 
 function leaseBodyKeyVisitor(rawKey: string, rawVal: unknown): string | null {

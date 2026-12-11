@@ -95,7 +95,7 @@ const evaluate = (entries: HostTranscriptEntry[], ownRecordId: string) =>
 test('batch issued by another actor entitled to the foreign tenant never confirms', () => {
   const res = evaluate([ctrl, batchBy(ACTOR_Y, 'rec_own_y', 'org-a')], 'rec_own_y')
   assert.equal(res.confirmed, false, res.reason)
-  assert.match(res.reason, /actor_record_mismatch/)
+  assert.match(res.reason, /principal_unbound/)
 })
 
 test('batch issued by the judged actor still confirms', () => {

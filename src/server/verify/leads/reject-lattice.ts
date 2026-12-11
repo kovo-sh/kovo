@@ -178,6 +178,8 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   // is missing evidence the host re-supplies, like `missing_valid_control`, never a refutation (a retest stays
   // inconclusive). The decoded contradiction `anti_abuse_operation_unbound` is in the refuted table.
   anti_abuse_operation_unobserved: F,
+  // C-BIND-2B (terminal registry, `<family>_` prefix): a hydrated dual-tenant arm with no host-attested actor.
+  dual_tenant_abac_principal_unobserved: F,
   // C23 W0: malformed / mis-shaped conservation or temporal-revocation evidence (never a lead).
   missing_input: I,
   invalid_leaf_path: I,
