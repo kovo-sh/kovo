@@ -80,7 +80,7 @@ const h1Server = createServer((req: IncomingMessage, res: ServerResponse) => {
   })
 })
 // Http2Server has no closeAllConnections(); its real teardown is destroying the tracked sessions below.
-const h2Server: Http2Server = createH2Server()
+const h2Server: Http2Server & { closeAllConnections?: () => void } = createH2Server()
 const h2Sessions = new Set<ServerHttp2Session>()
 h2Server.on('session', s => {
   h2Sessions.add(s)
@@ -104,6 +104,7 @@ before(async () => {
 after(async () => {
   for (const s of h2Sessions) s.destroy()
   h1Server.closeAllConnections()
+  h2Server.closeAllConnections?.()
   await new Promise<void>(resolve => h1Server.close(() => resolve()))
   await new Promise<void>(resolve => h2Server.close(() => resolve()))
 })
