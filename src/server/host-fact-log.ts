@@ -182,41 +182,6 @@ export function assertCleanKernelRequestPlane(
   }
 }
 
-/** C-5: Reserved host-owned evidence roles that workers MUST NOT supply directly. */
-export const RESERVED_EVIDENCE_ROLES: ReadonlySet<string> = new Set([
-  'baseline_read',
-  'pre_read',
-  'baseline_balance',
-  'balance_before',
-  'pre_burst_read',
-  'post_read',
-  'post_burst_read',
-  'after_read',
-  'balance_after',
-  'serial_pre_read',
-  'serial_baseline_read',
-  'serial_before_read',
-  'serial_post_read',
-  'serial_after_read',
-  'serial_read',
-  'serial_balance_after',
-  'post_chain_readback',
-  'host_capability_op',
-  'host_crypto_op',
-])
-
-const RESERVED_BURST_OR_SERIAL_ROLE_RE =
-  /^(?:(?:burst|race_burst|concurrent)(?:[_-].*)?|serial(?:_(?:control|mutation|probe|step|request|debit))?(?:_\d+)?)$/i
-
-export function isReservedEvidenceRole(role: string | null | undefined): boolean {
-  if (typeof role !== 'string') return false
-  const normalized = role.trim().toLowerCase()
-  return (
-    normalized.length > 0 &&
-    (RESERVED_EVIDENCE_ROLES.has(normalized) || RESERVED_BURST_OR_SERIAL_ROLE_RE.test(normalized))
-  )
-}
-
 /** H-13: Host-only wire credential placement provenance. */
 export interface HostCredentialPlacement {
   readonly personaAuthKind?: 'cookie' | 'bearer' | 'header' | 'none' | null

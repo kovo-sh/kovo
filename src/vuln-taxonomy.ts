@@ -957,29 +957,6 @@ export function dedupeCweFamiliesFor(cwe: string | null | undefined): ReadonlySe
   return DEDUPE_CWE_FAMILIES_BY_CWE.get(normalized) ?? null
 }
 
-/**
- * True iff BOTH CWEs are known taxonomy CWEs (`DEDUPE_CWE_FAMILIES_BY_CWE`) and belong to strictly
- * disjoint families. Unlisted CWEs (e.g. generic CWE-20) are NOT treated as conflicting singletons
- * so semantic dedupe never spuriously inflates finding counts for unmapped CWEs.
- */
-export function cweFamiliesConflict(
-  cweA: string | null | undefined,
-  cweB: string | null | undefined,
-): boolean {
-  if (!cweA || !cweB) return false
-  const normA = normalizeCwe(cweA)
-  const normB = normalizeCwe(cweB)
-  if (!isConcreteCwe(normA) || !isConcreteCwe(normB)) return false
-  if (normA === normB) return false
-  const famsA = DEDUPE_CWE_FAMILIES_BY_CWE.get(normA)
-  const famsB = DEDUPE_CWE_FAMILIES_BY_CWE.get(normB)
-  if (!famsA || !famsB) return false
-  for (const fam of famsA) {
-    if (famsB.has(fam)) return false
-  }
-  return true
-}
-
 // ---------------------------------------------------------------- resolution + display (single source)
 
 /** Resolved canonical taxonomy view of a receipt / finding class (reporting only — never a verification input). */

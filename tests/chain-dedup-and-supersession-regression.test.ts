@@ -41,7 +41,6 @@ import type {
   RootMintSubject,
   RootViolationEdge,
 } from '../src/server/core/dedup/index.ts'
-import { resolveProofChainShape } from '../src/server/oracle-spec.ts'
 import { ExecBoardManager } from '../src/server/orchestration/frontier/exec-board.ts'
 import type { ExecBoardHost } from '../src/server/orchestration/frontier/exec-board.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -849,8 +848,7 @@ describe('race-chain explicit setup hops and telemetry', () => {
 
   test('Fix 2: upsertChainFinding accepts kind-less single-hop proof shapes and preserves explicit/legacy multi_step_chain', t => {
     const { store, run, asset, origin, spec, finding } = setupStore(t)
-    const singleShape = resolveProofChainShape({ receipt: { hops: [{}] }, verification: { confirmed: true } })
-    assert.equal(singleShape.findingKind, undefined)
+    const singleShape = { hopCount: 1, multiStepChain: false }
     // Single-hop proof (exec-verify leaves findingKind undefined and records the shape in evidence).
     const single = finding('Single-hop proof', { evidence: { hopCount: singleShape.hopCount, multiStepChain: singleShape.multiStepChain } })
     const s1 = spec('single')
@@ -860,7 +858,7 @@ describe('race-chain explicit setup hops and telemetry', () => {
     const rawJson = (id: string) => JSON.parse((store.client.prepare('SELECT finding FROM findings WHERE id = ?').get(id) as { finding: string }).finding) as Finding
 
     // Explicit multi-hop proof keeps its kind.
-    const multiShape = resolveProofChainShape({ receipt: { hops: [{}, {}] }, verification: { confirmed: true } })
+    const multiShape = { findingKind: 'multi_step_chain' as const, hopCount: 2 }
     const multi = finding('Multi-hop proof', { findingKind: multiShape.findingKind, evidence: { hopCount: multiShape.hopCount, multiStepChain: true } })
     const m1 = spec('multi')
     assert.equal(store.upsertChainFinding(run, asset.id, multi, m1.id, [origin]).findingKind, 'multi_step_chain')

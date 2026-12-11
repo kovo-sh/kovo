@@ -3,7 +3,7 @@ import { dedupeCweFamiliesFor, isConcreteCwe } from '../../src/vuln-taxonomy.ts'
 
 /**
  * Test oracle: true iff two concrete CWEs are identical or share a derived taxonomy dedupe family. False when
- * either CWE is unlisted/non-concrete or their families are disjoint. Production dedupe uses `cweFamiliesConflict`.
+ * either CWE is unlisted/non-concrete or their families are disjoint. Production dedupe reads `dedupeCweFamiliesFor` directly.
  */
 export function cweFamiliesIntersect(
   cweA: string | null | undefined,

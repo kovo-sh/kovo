@@ -46,7 +46,6 @@ import {
   deriveCredentialPlacement,
   hasVaultScrubbedRequestPlane,
   hasVaultScrubbedToken,
-  isReservedEvidenceRole,
   parseBodyFromCarrierText,
   type HostCredentialPlacement,
   type WireCredentialProvenance,
