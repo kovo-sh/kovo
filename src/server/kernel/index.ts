@@ -24,7 +24,6 @@ import {
   type TerminalOracleResult,
 } from '../terminal-oracle-registry.ts'
 import { hasAuthorityInTenant } from '../v8-oracle-hydrate.ts'
-import { evaluateClaims } from '../verify-claims.ts'
 import { classifyTerminalEffect } from './oracles/effect-typing.ts'
 import { evaluateFieldScopeRls } from './oracles/field-scope-rls.ts'
 import { evaluateFlowCanary } from './oracles/flow-canary.ts'
@@ -112,7 +111,6 @@ export interface CreateKernelOptions {
 export interface KernelVerdictBindings extends KernelVerdictCore {
   readonly verifyReceipt: typeof verifyReceipt
   readonly verifyCompositeReceipt: typeof verifyCompositeReceipt
-  readonly evaluateClaims: typeof evaluateClaims
   readonly evaluateTerminalOracle: (
     factLog: HostFactLog,
     pointerRef: TerminalOraclePointerRef,
@@ -249,8 +247,6 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
         'kernel.verifyCompositeReceipt',
       )
     },
-    evaluateClaims: (...args: Parameters<typeof evaluateClaims>) =>
-      assertSynchronousVerdict(evaluateClaims(...args), 'kernel.evaluateClaims'),
     evaluateTerminalOracle: (
       factLog: HostFactLog,
       pointerRef: TerminalOraclePointerRef,
