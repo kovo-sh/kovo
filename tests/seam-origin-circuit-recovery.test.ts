@@ -46,6 +46,7 @@ describe('sendThroughOriginRecovery', () => {
     let waits = 0
     const out = await sendThroughOriginRecovery(
       s.send,
+      'replay_safe_read',
       AbortSignal.timeout(2_000),
       policy(1_000),
       () => {
@@ -64,9 +65,15 @@ describe('sendThroughOriginRecovery', () => {
       assert.equal(isTransientOriginOpen(err), false)
       const s = scripted([err])
       await assert.rejects(
-        sendThroughOriginRecovery(s.send, AbortSignal.timeout(2_000), policy(1_000), () => {
-          assert.fail('no wait')
-        }),
+        sendThroughOriginRecovery(
+          s.send,
+          'replay_safe_read',
+          AbortSignal.timeout(2_000),
+          policy(1_000),
+          () => {
+            assert.fail('no wait')
+          },
+        ),
         e => e === err,
       )
       assert.equal(s.calls(), 1)
@@ -78,7 +85,7 @@ describe('sendThroughOriginRecovery', () => {
     const s = scripted(errs)
     const started = Date.now()
     await assert.rejects(
-      sendThroughOriginRecovery(s.send, AbortSignal.timeout(2_000), policy(30), () => {}),
+      sendThroughOriginRecovery(s.send, 'unsent', AbortSignal.timeout(2_000), policy(30), () => {}),
       e => e instanceof BrokerCircuitOpen,
     )
     assert.ok(Date.now() - started < 1_000)
@@ -90,6 +97,7 @@ describe('sendThroughOriginRecovery', () => {
     const ac = new AbortController()
     const pending = sendThroughOriginRecovery(
       s.send,
+      'unsent',
       ac.signal,
       { graceMs: 60_000, pollMs: 60_000, now: Date.now },
       () => ac.abort(),

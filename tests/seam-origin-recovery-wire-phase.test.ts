@@ -91,6 +91,7 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
     await assert.rejects(
       sendThroughOriginRecovery(
         () => h.exchange(write),
+        'unconnected',
         AbortSignal.timeout(2_000),
         policy,
         () => void (waits += 1),
@@ -111,6 +112,7 @@ describe('seam origin recovery re-admits only pre-dispatch refusals', () => {
     let waits = 0
     const out = await sendThroughOriginRecovery(
       () => h.exchange({ method: 'POST', pathAndQuery: '/write', body: '{"n":2}' }),
+      'unconnected',
       AbortSignal.timeout(2_000),
       policy,
       () => void (waits += 1),
