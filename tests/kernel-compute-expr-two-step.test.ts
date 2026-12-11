@@ -371,3 +371,31 @@ describe('compute_expr two-step stored edge guards (@kernel)', () => {
     assert.equal(evaluateComputeExprOracle({ ...input, mode: 'same_exchange' }).confirmed, true)
   })
 })
+
+const OP_BINDING_PATH = join(
+  ROOT,
+  'tests',
+  'parity',
+  'corpus',
+  'r3-05-compute-expr-stored-render-op-binding-fp.json',
+)
+const opBinding = JSON.parse(readFileSync(OP_BINDING_PATH, 'utf8')) as StoredCase
+
+describe('compute_expr stored render/store operation-binding R3-05 review pins (@kernel)', () => {
+  it('is a rejecting FP case with clean JSON-RPC and tRPC twins', () => {
+    assert.equal(opBinding.id, 'r3-05-compute-expr-stored-render-op-binding-fp')
+    assert.equal(opBinding.side, 'fp')
+    assert.equal(opBinding.expected.confirmed, false)
+    assert.equal(opBinding.storedPins.filter(p => p.side === 'tp').length, 2)
+    assert.ok(opBinding.storedPins.filter(p => p.side === 'fp').length >= 4)
+  })
+
+  for (const p of opBinding.storedPins) {
+    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
+      const v = evaluateComputeExprOracle(p.input)
+      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
+      assert.equal(v.confirmed, p.expected.confirmed, p.id)
+      assert.equal(v.rejectedBy, p.side === 'fp' ? p.expected.reasonCode : null)
+    })
+  }
+})
