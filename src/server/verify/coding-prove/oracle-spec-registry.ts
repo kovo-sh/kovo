@@ -12,7 +12,12 @@
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
 import { REGISTERED_V8_FAMILIES } from '../../oracle-spec.ts'
 import { personaPreamble, type PersonaPairing } from './oracle-spec-persona-preamble.ts'
-import { V8_MODE_ROWS, V8_PERSONAS, type V8ModeRow } from './oracle-spec-v8-rows.ts'
+import {
+  V8_MODE_ROWS,
+  V8_PERSONAS,
+  type V8KernelSubRule,
+  type V8ModeRow,
+} from './oracle-spec-v8-rows.ts'
 
 export interface SdkMintSpec {
   /** `handle`: a string sent verbatim; `record`: a frozen object. */
@@ -173,6 +178,8 @@ export interface V8FamilyModeSpec extends OracleModeSpec {
   readonly controlRoles: readonly string[]
   /** Role field the family's control-legitimacy stage reads as the probe. */
   readonly probeRole: string
+  /** `mode_forwarded`: `mode` is the kernel's exact `mode` (settlement forwards it); `role_inferred`: never sent. */
+  readonly kernelSubRule: V8KernelSubRule
 }
 
 export interface V8FamilyOracleSpec {
@@ -517,8 +524,10 @@ kovo.note('minted', r.status)`,
     summary: 'Sub-oracles: forged tokens, CSRF, races, mass assignment, skipped step-up.',
     note:
       'The sub-oracle is the alias (or mode); arms are role tags: jwt baseline/control/probe (args.tamperKind); ' +
-      "csrf control/unauthControl/probe/beforeRead/afterRead carrying kovo.mint('mutationCanary'); race per twin " +
-      'freshState (fresh mutationCanary) < beforeRead < parallel|serial burst < afterRead (args.statePath); mass ' +
+      "csrf control/unauthControl/probe/beforeRead/afterRead carrying kovo.mint('mutationCanary'); race = TWO " +
+      "twins, each its own freshState (its own kovo.mint('mutationCanary')) < beforeRead < burst of N >= 2 < " +
+      'afterRead: the parallel twin sends its N via Promise.all, the serial twin awaits the same N one by one ' +
+      '(args.statePath); mass ' +
       'assign beforeRead/benignControl/twinRead/probe/afterRead (+capabilityDenied/capabilityGranted premise); ' +
       'step-up wrongFactor/unauthControl/beforeRead/probe/afterRead (args.effect, args.statePath).',
     modes: [
@@ -539,13 +548,23 @@ await kovo.post(a.id, '/fixture-a/profile', { headers: h, json: { n: kovo.mint('
 await kovo.get(a.id, '/fixture-a/profile', { role: 'afterRead' })`,
       },
       {
-        spec: 'protocol_state_serial_twin_race serial_twin_race | mutationCanary | freshState > beforeRead > parallel serial > afterRead',
+        spec: 'protocol_state_serial_twin_race serial_twin_race | mutationCanary | freshState beforeRead parallel serial afterRead',
         params: [STATE_PATH],
-        ex: `await kovo.post(a.id, '/fixture-a/coupons', { json: { code: kovo.mint('mutationCanary') }, role: 'freshState' })
-await kovo.get(a.id, '/fixture-a/wallet', { role: 'beforeRead' })
-await Promise.all([1, 2].map(() => kovo.post(a.id, '/fixture-a/redeem', { json: {}, role: 'parallel' })))
-await kovo.post(a.id, '/fixture-a/redeem', { json: {}, role: 'serial' })
-await kovo.get(a.id, '/fixture-a/wallet', { role: 'afterRead' })`,
+        ex: `kovo.bind({ params: { statePath: 'coupon.balance' } })
+const N = 3 // one burst size for BOTH twins (>= 2)
+// Parallel twin: its own fresh state, then N concurrent redeems.
+const c1 = kovo.mint('mutationCanary')
+await kovo.post(a.id, '/fixture-a/coupons', { json: { code: c1 }, role: 'freshState' })
+await kovo.get(a.id, '/fixture-a/coupons/' + c1, { role: 'beforeRead' })
+const redeem1 = () => kovo.post(a.id, '/fixture-a/redeem', { json: { code: c1 }, role: 'parallel' })
+await Promise.all(Array.from({ length: N }, redeem1))
+await kovo.get(a.id, '/fixture-a/coupons/' + c1, { role: 'afterRead' })
+// Serial twin: a SECOND fresh state, then the same N redeems awaited one by one.
+const c2 = kovo.mint('mutationCanary')
+await kovo.post(a.id, '/fixture-a/coupons', { json: { code: c2 }, role: 'freshState' })
+await kovo.get(a.id, '/fixture-a/coupons/' + c2, { role: 'beforeRead' })
+for (let i = 0; i < N; i++) await kovo.post(a.id, '/fixture-a/redeem', { json: { code: c2 }, role: 'serial' })
+await kovo.get(a.id, '/fixture-a/coupons/' + c2, { role: 'afterRead' })`,
       },
       {
         spec: 'protocol_state_authority_twin_mass_assign authority_twin_mass_assign | mutationCanary | beforeRead > benignControl > twinRead > probe > afterRead ? capabilityDenied capabilityGranted',
@@ -627,9 +646,11 @@ await kovo.get('anonymous', '/fixture-a/admin', { headers: { 'X-User-Id': '1' },
     modes: [
       {
         spec: 'browser_exec_attested_visit attested_visit | +witness | probe control',
-        ex: `await kovo.post(a.id, '/fixture-a/comments', { json: { body: 'fixture payload' } })
-const probe = await kovo.browser.visit(b.id, '/fixture-a/comments', { attest: true })
-const twin = await kovo.browser.visit(b.id, '/fixture-a/comments?plain=1', { attest: true })
+        ex: `const n = kovo.mint('browserExecNonce')
+await kovo.post(a.id, '/fixture-a/comments', { json: { body: 'fixture payload ' + n } })
+const probe = await kovo.browser.visit(b.id, '/fixture-a/comments', { attestationNonce: n, role: 'probe' })
+const opts = { attestationNonce: n, role: 'control' }
+const twin = await kovo.browser.visit(b.id, '/fixture-a/comments?plain=1', opts)
 kovo.note('attested', String(probe.c8Attested && twin.c8Attested))`,
       },
     ],
@@ -643,7 +664,12 @@ function compileV8Mode(r: V8ModeRow, preamble: string): V8FamilyModeSpec {
       throw new TypeError(
         `oracle-spec-registry: v8 row "${r.spec}": ${role} is not a required role`,
       )
-  return Object.freeze({ ...m, controlRoles: Object.freeze([r.control]), probeRole: r.probe })
+  return Object.freeze({
+    ...m,
+    controlRoles: Object.freeze([r.control]),
+    probeRole: r.probe,
+    kernelSubRule: r.kernelSubRule,
+  })
 }
 
 function compileRegistry(): readonly OracleSpec[] {
