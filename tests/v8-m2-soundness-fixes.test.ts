@@ -540,7 +540,9 @@ test('Req 4: decoy partial chains with derived_crypto_binding ending on invite-r
   assert.equal(rD3.failedStage, 'terminal_impact')
   assert.equal(rD3.rejectedBy, 'terminal_impact_unproven')
 
-  // Positive control: exercising the redeemed session in postChainReadbackExchangeIds CONFIRMS!
+  // C-BIND-2C (R3-05): a readback that merely consumed the redeemed session capability is no host-observed relation to
+  // the terminal (a rotated token presented on an unrelated feed would bind the same way), so this former positive
+  // control now fails closed at terminal_impact until a host-attested session-exercise relation exists.
   const meReadback = signedEntry('d1-rb', makeStep({
     id: 'd1-rb', arm: 'probe', method: 'GET', status: 200, pathAndQuery: '/v1/me',
     actor: { handle: null, role: null, tenant: null, auth: 'unknown', sameSite: null },
@@ -570,7 +572,9 @@ test('Req 4: decoy partial chains with derived_crypto_binding ending on invite-r
     },
     replayMode: 'fresh_clean_replay',
   }, { entries: [victimSetup, d1H1, d1H2, meReadback] }, { attackerPersonas: ['member_b'], signingKey: SIGNING_KEY })
-  assert.equal(rExercised.confirmed, true, rExercised.reason)
+  assert.equal(rExercised.confirmed, false, 'capability lineage alone never binds the session readback')
+  assert.equal(rExercised.failedStage, 'terminal_impact')
+  assert.equal(rExercised.rejectedBy, 'terminal_impact_unproven')
 })
 
 test('LOC budgets: composite-receipt.ts <= 750 and v8-oracle-families.ts <= 750', () => {

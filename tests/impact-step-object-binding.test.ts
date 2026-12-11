@@ -549,6 +549,37 @@ describe('post-mutation readback must be bound to the terminal object', () => {
     )
   })
 
+  it('fails closed when a request or response exhausts the bounded JSON walk', () => {
+    // The walk stops at its node budget before the later keys: the unseen remainder is never proven absent.
+    const pad = Array.from({ length: 5000 }, (_, n) => ({ n }))
+    const recTerm = (requestJson: unknown) => ({
+      ...term,
+      step: { ...term.step, method: 'POST', pathAndQuery: '/api/v1/records', requestJson },
+    })
+    const rb = (id: string, json: unknown = { id, state: 'done' }) =>
+      entry('rb', 200, {
+        method: 'POST',
+        pathAndQuery: '/api/v1/records',
+        requestJson: { op: 'get', id },
+        body: JSON.stringify(json),
+        json,
+      })
+    assert.equal(
+      select(rb('rec_99'), recTerm({ pad, id: 'rec_41', state: 'done' })),
+      null,
+      'terminal request arguments past the budget',
+    )
+    assert.equal(
+      select(rb('rec_41', { pad, id: 'rec_99' }), recTerm({ id: 'rec_41', state: 'done' })),
+      null,
+      'readback response records past the budget',
+    )
+    assert.equal(
+      select(rb('rec_41'), recTerm({ id: 'rec_41', state: 'done' })),
+      'rb',
+      'clean twin: fully walked arguments of the same record',
+    )
+  })
   it('clean twins: a host-observed relation to the terminal still binds the readback', () => {
     const baseline = entry('pre', 50, {
       method: 'GET',

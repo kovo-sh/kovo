@@ -562,17 +562,22 @@ const splitTarget = (e: HydratableEntry): [string, string] => {
     .split('?')
   return [path, query]
 }
-/** `[key, value]` request arguments of an exchange outside its path: its query and its request-body scalar leaves. */
-function requestArgs(e: HydratableEntry): Array<[string, string]> {
-  return [
-    ...new URLSearchParams(splitTarget(e)[1]).entries(),
-    ...(scalarRecords(e.step.requestJson, false, 1) ?? []).flatMap(r =>
-      [...r].map(kv => {
-        const [k, v] = JSON.parse(kv) as [string, unknown]
-        return [k, String(v)] as [string, string]
-      }),
-    ),
-  ]
+/** Scalar `[key, value]` leaves of `json`; `null` when the bounded walk did not see all of it (callers fail closed). */
+function scalarArgs(json: unknown): Array<[string, string]> | null {
+  const records = scalarRecords(json, false, 1)
+  if (records === null) return null
+  return records.flatMap(r =>
+    [...r].map(kv => (JSON.parse(kv) as [string, unknown]).map(String) as [string, string]),
+  )
+}
+
+/**
+ * `[key, value]` request arguments of an exchange outside its path: its query and its request-body scalar leaves.
+ * `null` when the request body exhausted the bounded walk: unseen arguments are never treated as absent.
+ */
+function requestArgs(e: HydratableEntry): Array<[string, string]> | null {
+  const body = scalarArgs(e.step.requestJson)
+  return body === null ? null : [...new URLSearchParams(splitTarget(e)[1]).entries(), ...body]
 }
 
 /**
@@ -597,7 +602,10 @@ function terminalObjectRefs(t: HydratableEntry): {
   // slug, so that id is never taken for the object (fail closed).
   if (idAt >= 0 && tr.length - 1 - idAt > 1) return null
   const pathId = idAt >= 0 ? tr[idAt] : undefined
-  return { pathId, idAt, below: idAt >= 0 ? tr.length - 1 - idAt : 0, args: requestArgs(t) }
+  // Arguments the bounded walk did not see may address the object: fail closed.
+  const args = requestArgs(t)
+  if (args === null) return null
+  return { pathId, idAt, below: idAt >= 0 ? tr.length - 1 - idAt : 0, args }
 }
 
 /**
@@ -623,7 +631,7 @@ function referencesPathObject(
   if (id.length < 4 || !/\D/.test(id)) return false
   return (
     rbPath.includes(id) ||
-    requestArgs(rb).some(([, v]) => v === id) ||
+    (requestArgs(rb)?.some(([, v]) => v === id) ?? false) ||
     (ancestor && entryMatchesEntity(rb, id))
   )
 }
@@ -633,15 +641,18 @@ function referencesPathObject(
  * the object's address with written values): no argument key appears in the readback's request or response records with
  * another value (`project_id=hermes` never reads `project_id=apollo`, whatever the value's shape), and (`needsNaming`,
  * when no path id names the object) the readback either names every argument value in its own request or returns a
- * record carrying every argument pair.
+ * record carrying every argument pair. A readback whose request arguments or response exhausted the bounded walk is never
+ * consistent: an unseen remainder may contradict the terminal's arguments (fail closed).
  */
 function isConsistentWithArguments(
   rb: HydratableEntry,
   termArgs: ReadonlyArray<[string, string]>,
   needsNaming: boolean,
-  rbArgs: ReadonlyArray<[string, string]> = requestArgs(rb),
+  rbArgs: ReadonlyArray<[string, string]> | null = requestArgs(rb),
 ): boolean {
-  const records = (scalarRecords(decodedResponseData(rb), false, 1) ?? []).map(
+  const rbRecords = scalarRecords(decodedResponseData(rb), false, 1)
+  if (rbArgs === null || rbRecords === null) return false
+  const records = rbRecords.map(
     r =>
       new Map(
         [...r].map(kv => (JSON.parse(kv) as [string, unknown]).map(String) as [string, string]),
@@ -658,11 +669,12 @@ function isConsistentWithArguments(
   )
 }
 
-/** Decoded protocol operation arguments of an exchange as `[key, value]` scalar leaves (GraphQL variables, RPC params). */
-const operationArgs = (e: HydratableEntry): Array<[string, string]> =>
-  (scalarRecords(decodedRequest(e).args, false, 1) ?? []).flatMap(r =>
-    [...r].map(kv => (JSON.parse(kv) as [string, unknown]).map(String) as [string, string]),
-  )
+/**
+ * Decoded protocol operation arguments of an exchange as `[key, value]` scalar leaves (GraphQL variables, RPC params);
+ * `null` when they exhausted the bounded walk.
+ */
+const operationArgs = (e: HydratableEntry): Array<[string, string]> | null =>
+  scalarArgs(decodedRequest(e).args)
 
 /**
  * The readback names, in its own path or request arguments, an identifier the terminal's response returned, so a read of
@@ -674,7 +686,8 @@ function namesReturnedIdInRequest(rb: HydratableEntry, termEx: HydratableEntry):
       .flatMap(r => [...r].map(kv => (JSON.parse(kv) as [string, unknown])[1]))
       .filter((v): v is string => typeof v === 'string' && v.length >= 4 && /\d/.test(v)),
   )
-  return [...pathSegs(splitTarget(rb)[0]), ...requestArgs(rb).map(([, v]) => v)].some(v =>
+  // Unseen request arguments name nothing here, so the readback stays unbound (fail closed).
+  return [...pathSegs(splitTarget(rb)[0]), ...(requestArgs(rb) ?? []).map(([, v]) => v)].some(v =>
     returned.has(v),
   )
 }
@@ -714,6 +727,8 @@ function isReadbackOnTerminalObject(
   if (!isReadbackBoundToTarget(rb, termEx)) return false
   if (decodedRequest(termEx).transport !== 'rest') {
     const termArgs = operationArgs(termEx)
+    // Operation arguments the bounded walk did not see may name another object: fail closed.
+    if (termArgs === null) return false
     return (
       termArgs.length === 0 || isConsistentWithArguments(rb, termArgs, false, operationArgs(rb))
     )
