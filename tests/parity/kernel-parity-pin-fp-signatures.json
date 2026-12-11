@@ -847,6 +847,7 @@
     "arch-w4p1-capability-mint-effect-fp",
     "bh39-victim-setup-unknown-tenant-anon-control-fp",
     "bh44-review-refused-write-before-own-write-readback-fp",
+    "bh54-review-role-mint-jsonrpc-foreign-method-control-fp",
     "bh54-role-mint-graphql-foreign-operation-control-fp",
     "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
     "blk-p1-r305-denied-own-tenant-row-upstream-foreign-fp",
