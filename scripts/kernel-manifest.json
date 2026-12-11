@@ -1266,6 +1266,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
