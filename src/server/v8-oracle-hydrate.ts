@@ -13,6 +13,7 @@ import {
   isBoundReadbackDelta,
   isReadbackBoundToTarget,
   isReadbackOfNewlyCreatedEntity,
+  preProbeBaselineFingerprints,
   selectHostBoundCryptoTargetTenant,
   sha256Hex,
 } from './kernel/invariants/crypto-forgery.ts'
@@ -23,6 +24,9 @@ import {
   custodyHeadersAgree,
   differentialBodiesBound,
   hasDuplicateJsonKeyInRaw,
+  isStrictHostChrono,
+  parseJsonPayload,
+  requestBodiesAgree,
   settledOrderOperands,
   tenantSelectorsAgree,
   type SettledOrderOperands,
@@ -45,6 +49,7 @@ import {
 import type { ProofReceipt } from './proof-receipt.ts'
 import {
   compareChronoAsc,
+  concreteTarget,
   containsExactTenantToken,
   deriveRecordAuthzDimension,
   evaluateJsonPathNumber,
@@ -925,18 +930,6 @@ const pickEnum = (raw: StrRec, key: string, allowed: ReadonlySet<string>): strin
 }
 const pickFiniteNonNeg = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
-function parseJsonPayload(json: unknown, body: string | undefined): unknown {
-  if (json !== undefined) return json
-  const t = typeof body === 'string' ? body.trim() : ''
-  if (t.startsWith('{') || t.startsWith('[')) {
-    try {
-      return JSON.parse(t)
-    } catch {
-      return undefined
-    }
-  }
-  return undefined
-}
 const parseRecJson = (rec: HRec | undefined): unknown =>
   rec ? parseJsonPayload(rec.json, rec.body) : undefined
 function findBfsField<T>(
@@ -1266,6 +1259,7 @@ function rawRequestBodyText(entry: HEntry | undefined): string {
     parseBodyFromCarrierText(entry.carrierText, entry.step.requestHeaders, response)?.trim() ?? ''
   )
 }
+const reqBodyOf = (e: HEntry) => ({ raw: rawRequestBodyText(e), fields: reqFields(e.step) })
 const isInternalTransferRequest = (req: unknown): boolean => {
   if (!isPlainRec(req)) return false
   const keys = new Set(Object.keys(req).map(k => k.replace(/[_-]/g, '').toLowerCase()))
@@ -1711,6 +1705,17 @@ function hydrateDualTenant(h: HCtx): void {
       out.destTenantId = owner
       out.observedOwnerTenantId = owner
     }
+    // BH56: the owner change is a delta only against the bound (BH38) pre-transfer baseline read of the same object.
+    const rbE = entryOf(h, 'postTransferReadback'),
+      ownerFp = (e: HEntry) =>
+        normLow(findStringField(parseJsonPayload(e.step.json, e.step.body), OWNER_TENANT_KEYS)) ||
+        null
+    const pre =
+      rbE && isBoundReadbackDelta(rbE, xfer, idx.entriesById, ownerFp)
+        ? preProbeBaselineFingerprints(rbE, xfer, idx.entriesById, ownerFp)
+        : null
+    const bOwners = new Set(pre?.baselines)
+    if (bOwners.size === 1 && !bOwners.has(null)) out.baselineOwnerTenantId = [...bOwners][0]
     const okEid = Boolean(
       eid &&
       rb &&
@@ -1946,8 +1951,7 @@ function hydrateParserCache(h: HCtx): void {
   const c = entryOf(h, 'cleanControl'),
     p = entryOf(h, 'differentialProbe'),
     att = [c, p].flatMap(e => e?.wireCredentialProvenance?.vaultHeaderNames ?? []),
-    tenants = hostKnownTenants(h.idx),
-    bodyOf = (e: HEntry) => ({ raw: rawRequestBodyText(e), fields: reqFields(e.step) })
+    tenants = hostKnownTenants(h.idx)
   // BH46: both arms address the same object (tenant selectors + body); else no request differential.
   const bound = Boolean(
     dk &&
@@ -1955,7 +1959,7 @@ function hydrateParserCache(h: HCtx): void {
     p &&
     custodyHeadersAgree(c.step.requestHeaders, p.step.requestHeaders, att) &&
     tenantSelectorsAgree(c.step.requestHeaders, p.step.requestHeaders, tenants) &&
-    differentialBodiesBound(dk, bodyOf(c), bodyOf(p)),
+    differentialBodiesBound(dk, reqBodyOf(c), reqBodyOf(p)),
   )
   const wire = (e: HEntry): string | null =>
     dk === 'path_normalization'
@@ -2194,7 +2198,8 @@ function hydrateEconomicOperands(
       return
     const cbE = c.idx.entriesById.get(cb.id),
       cfE = c.idx.entriesById.get(cf.id)
-    const recPath = (r: HRec): string => cleanExactPath(r.route ?? r.pathAndQuery),
+    const recPath = (r: HRec, p = cleanExactPath(r.route ?? r.pathAndQuery)): string =>
+        p && `${p} ${concreteTarget(r)}`, // raw path AND normalized target (no alias sibling)
       basePath = recPath(c.baseRec),
       baseAct = normLow(c.baseRec.actorId)
     if (
@@ -2439,7 +2444,8 @@ export function isControlDeniedAction(
     return false
   const fam = routeFamily(entryRoute(entry)),
     actor = normLow(actorOfEntry(entry)),
-    sig = hasSignatureCarrier(entry, true)
+    sig = hasSignatureCarrier(entry, true),
+    tenants = hostKnownTenants({ entriesById })
   if (!fam || !actor) return false
   return preChainControlIds.some(cid => {
     const c = entriesById.get(cid)
@@ -2451,7 +2457,11 @@ export function isControlDeniedAction(
       (sig || c.step.status === 403) &&
       up(c.step.method) === up(entry.step.method) &&
       routeFamily(entryRoute(c)) === fam &&
-      normLow(actorOfEntry(c)) === actor,
+      normLow(actorOfEntry(c)) === actor &&
+      // BH56: the same concrete object, request body and tenant selectors, never a route-family sibling
+      concreteTarget(c.step) === concreteTarget(entry.step) &&
+      requestBodiesAgree(reqBodyOf(c), reqBodyOf(entry)) &&
+      tenantSelectorsAgree(c.step.requestHeaders, entry.step.requestHeaders, tenants),
     )
   })
 }
@@ -2599,17 +2609,13 @@ export function deriveBalanceConservationOperands(params: {
   const done = (reason: string, ok = true) => ({ ok, authorizedDeposits: authDep, reason })
   if (Number.isNaN(authDep)) return done('unexplained_credit_amount', false) // BH35: unreadable credit (NaN)
   if (probeOk.length === 0) return done('no_mutating_probe_actions', false)
-  const rg = new Map<string, { total: number; ok: number }>()
-  for (const e of probeMut) {
-    const b = e.raceBatchId?.trim()
-    if (!b) continue
-    const k = `${b}|${actorRouteKey(e)}`,
-      g = rg.get(k) ?? { total: 0, ok: 0 }
-    g.total += 1
-    if (is2xx(e.step.status)) g.ok += 1
-    rg.set(k, g)
+  // BH56: multiplicity is two or more ACCEPTED requests of one batch on one concrete request (one 2xx is serialized).
+  const rg = new Map<string, number>()
+  for (const e of probeOk) {
+    const k = `${e.raceBatchId?.trim()}|${actorRouteKey(e)}|${concreteTarget(e.step)}`
+    if (e.raceBatchId?.trim()) rg.set(k, (rg.get(k) ?? 0) + 1)
   }
-  if ([...rg.values()].some(g => g.total >= 2 && g.ok >= 1)) return done('race_batch_multiplicity')
+  if ([...rg.values()].some(n => n >= 2)) return done('race_batch_multiplicity')
   const term = probeOk[probeOk.length - 1]!,
     termKey = keyOf(term),
     termRoute = methodRouteFam(term)
@@ -2676,19 +2682,6 @@ export function deriveBalanceConservationOperands(params: {
     return done('ledger_conserved_passthrough')
   return done('unproven_single_capture_without_multiplicity_or_conserving_control', false)
 }
-const isStrictHostChrono = (
-  fTs: number,
-  fSeq: number | undefined,
-  tTs: number,
-  tSeq: number | undefined,
-): boolean =>
-  fTs < tTs ||
-  (fTs === tTs &&
-    typeof fSeq === 'number' &&
-    typeof tSeq === 'number' &&
-    Number.isFinite(fSeq) &&
-    Number.isFinite(tSeq) &&
-    fSeq < tSeq)
 const isChronoBeforeEntry = (a: HEntry, b: HEntry): boolean =>
   isPosTs(a.timestampMs) &&
   isPosTs(b.timestampMs) &&

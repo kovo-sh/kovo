@@ -175,7 +175,8 @@ test('R2: 3-hop economic_conservation with GET trace in actionExchangeIds and le
     id: 'r2-ctrl', arm: 'control', method: 'POST', status: 401,
     pathAndQuery: '/v1/webhooks/billing',
     requestHeaders: { 'content-type': 'application/json', 'x-signature': 'bad_sig' },
-    requestJson: { tenantId: 'org_alpha', amountCents: 99999 },
+    // The denied control re-sends the probe's own payload: only the signature differs.
+    requestJson: { tenantId: 'org_alpha', amountCents: 25000 },
     json: { error: 'invalid_signature' },
   }), { seq: 2, timestampMs: 1050 })
 

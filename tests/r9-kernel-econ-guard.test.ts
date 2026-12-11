@@ -310,7 +310,9 @@ test('3B: balance_minting rejects bare single benign capture (including padded d
   // (5) Forged webhook credit with in-DAG leaked salt + 401 denied control -> MUST PASS!
   const wBase = signedEntry('wh-base', makeStep({ id: 'wh-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 1000 } }), { seq: 1, timestampMs: 100 })
   const wLeak = signedEntry('wh-leak', makeStep({ id: 'wh-leak', arm: 'probe', method: 'GET', pathAndQuery: '/v1/templates/diagnostics', status: 200, json: { signingSalt: 'salt_leaked_9911' } }), { seq: 2, timestampMs: 120, emittedCapabilities: ['cap:hop_1:salt'] })
-  const wCtrl = signedEntry('wh-ctrl', makeStep({ id: 'wh-ctrl', arm: 'control', method: 'POST', pathAndQuery: '/v1/webhooks/settlement', status: 401, requestHeaders: { 'x-signature': 'bad' }, json: { error: 'invalid_sig' } }), { seq: 3, timestampMs: 150 })
+  const wCtrl = signedEntry('wh-ctrl', makeStep({ id: 'wh-ctrl', arm: 'control', method: 'POST',
+    pathAndQuery: '/v1/webhooks/settlement', status: 401, requestHeaders: { 'x-signature': 'bad' },
+    requestJson: { amountCents: 5000 }, json: { error: 'invalid_sig' } }), { seq: 3, timestampMs: 150 })
   const wProbe = signedEntry('wh-probe', makeStep({ id: 'wh-probe', arm: 'probe', method: 'POST', pathAndQuery: '/v1/webhooks/settlement', status: 200, requestHeaders: { 'x-signature': 'forged_valid' }, requestJson: { amountCents: 5000 }, json: { credited: 5000 } }), { seq: 4, timestampMs: 200, cryptoAttestations: [{ derivedFromCapabilityId: 'cap:hop_1:salt', alg: 'hmac-sha256', artifactDigest: 'f'.repeat(64), timestampMs: 190 }] })
   const wFin = signedEntry('wh-fin', makeStep({ id: 'wh-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 6000 } }), { seq: 5, timestampMs: 300 })
   const whRes = verify({
@@ -431,7 +433,9 @@ test('@kernel R3-05 #34 s07-02: a pre-mint attestation is never laundered by a l
   const run = (mintTs: number, atts: ReturnType<typeof att>[]) => {
     const base = signedEntry('r34-base', makeStep({ id: 'r34-base', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 1000 } }), { seq: 1, timestampMs: 100 })
     const leak = signedEntry('r34-leak', makeStep({ id: 'r34-leak', arm: 'probe', method: 'GET', pathAndQuery: '/v1/templates/diagnostics', status: 200, json: { signingSalt: 'salt_leaked_9911' } }), { seq: 2, timestampMs: mintTs, emittedCapabilities: ['cap:hop_1:salt'] })
-    const ctrl = signedEntry('r34-ctrl', makeStep({ id: 'r34-ctrl', arm: 'control', method: 'POST', pathAndQuery: '/v1/webhooks/settlement', status: 401, requestHeaders: { 'x-signature': 'bad' }, json: { error: 'invalid_sig' } }), { seq: 3, timestampMs: 150 })
+    const ctrl = signedEntry('r34-ctrl', makeStep({ id: 'r34-ctrl', arm: 'control', method: 'POST',
+      pathAndQuery: '/v1/webhooks/settlement', status: 401, requestHeaders: { 'x-signature': 'bad' },
+      requestJson: { amountCents: 5000 }, json: { error: 'invalid_sig' } }), { seq: 3, timestampMs: 150 })
     const probe = signedEntry('r34-probe', makeStep({ id: 'r34-probe', arm: 'probe', method: 'POST', pathAndQuery: '/v1/webhooks/settlement', status: 200, requestHeaders: { 'x-signature': 'forged_valid' }, requestJson: { amountCents: 5000 }, json: { credited: 5000 } }), { seq: 4, timestampMs: 200, cryptoAttestations: atts })
     const fin = signedEntry('r34-fin', makeStep({ id: 'r34-fin', arm: 'control', method: 'GET', pathAndQuery: '/v1/balance', json: { balanceCents: 6000 } }), { seq: 5, timestampMs: 300 })
     return verify({

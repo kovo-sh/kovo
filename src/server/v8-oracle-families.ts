@@ -28,9 +28,9 @@ import {
 import { boundedContains } from './kernel/oracles/tenancy-visibility.ts'
 import { protocolOperationsAgree } from './kernel/invariants/victim-setup-idor.ts'
 import { decodeProtocolRequest } from './protocol/operation-ir.ts'
-import { CREDENTIAL_HEADERS } from './core/http/credential-headers.ts'
 import {
   allHeaderStrings,
+  credHeaderPairs,
   responseCacheHit,
   singleHeader,
 } from './kernel/support/v8-family-evidence.ts'
@@ -174,7 +174,7 @@ const splitPq = (raw: string | null | undefined): [string, string] => {
   return [p, q]
 }
 /** BH46: concrete target (route + object): normalized path segments plus the raw query. */
-const concreteTarget = (r: HRec, pq = r.pathAndQuery ?? r.route): string =>
+export const concreteTarget = (r: OriginBearing, pq = r.pathAndQuery ?? r.route): string =>
   `${normalizeGuardPath(pq)}?${splitPq(pq)[1]}`
 const hasProtoKey = (o: Record<string, unknown>): boolean =>
   Object.keys(o).some(k => PROTO_KEY_RE.test(k))
@@ -1380,6 +1380,11 @@ const reqOf = ({ requestHeaders: h, pathAndQuery: p, route, ...r }: HRec) =>
   decodeProtocolRequest({ ...r, path: p ?? route ?? '/', headers: h ?? {}, body: r.requestBody })
 const opMismatch = (c: HRec, v: HRec, a = reqOf(c), b = reqOf(v)): boolean =>
   !protocolOperationsAgree(a, b) || (!isDenied(c.status) && a.opId !== b.opId)
+/** BH56: same method, concrete target (path + query) and decoded operation (`a` is the baseline arm). */
+const sameRequest = (a: HRec, b: HRec): boolean =>
+  normKey(a.method) === normKey(b.method) &&
+  concreteTarget(a) === concreteTarget(b) &&
+  !opMismatch(a, b)
 export function evaluateAccessDifferential(input: AccessDifferentialInput): PrimDec {
   if (!input) return pDeny(P_ACCESS, 'missing_input')
   const lc = input.labels?.control ?? 'control',
@@ -1512,7 +1517,7 @@ function checkConservationWindow(
   if (wOrigErr) return wOrigErr
   if (!isGH(b)) return 'baseline_readback_not_read'
   if (!isGH(f)) return 'final_readback_not_read'
-  if (routeMismatch(b, f)) return 'baseline_and_final_route_mismatch'
+  if (routeMismatch(b, f) || !sameRequest(b, f)) return 'baseline_and_final_route_mismatch'
   if (diffBoth(normKey(b.actorId), normKey(f.actorId))) return 'baseline_and_final_actor_mismatch'
   if (tsOf(f) <= tsOf(b)) return 'non_monotonic_baseline_final_timestamp'
   let maxTs = -Infinity,
@@ -2669,6 +2674,7 @@ export interface DualTenantCrossOrgTransferInput extends WithVerifier {
   transferRecord: HRec
   postTransferReadback: HRec
   observedOwnerTenantId: string
+  baselineOwnerTenantId: string // BH56: host-derived owner on the bound pre-transfer baseline read
   sourceControlDenied?: HRec
 }
 export const DUAL_TENANT_ABAC_MODES = [
@@ -2819,7 +2825,8 @@ function evaluateCrossOrgTransfer(input: DualTenantCrossOrgTransferInput): FamDe
     readback: input.postTransferReadback,
     requireReadback: true,
     requireMutatingVariant: true,
-    persistedDelta: normKey(input.observedOwnerTenantId) === dst,
+    persistedDelta:
+      normKey(input.observedOwnerTenantId) === dst && normKey(input.baselineOwnerTenantId) === src,
     principalActorId: input.actor.actorId,
     verifySignature: input.verifySignature,
     labels: lbls('source_control', 'transfer', 'post_transfer_readback'),
@@ -2975,29 +2982,13 @@ function temporalRouteParts(rt: string): { tpl: string; dyn: string[] } {
   }
 }
 const recRt = (r: HRec): string => normRoute(r.route ?? r.pathAndQuery)
-// Structural revocation proof: a 2xx baseline (checked upstream) by the same actor/handle on the denied method+route.
+// Structural revocation proof: a 2xx baseline (checked upstream) by the same actor/handle on the denied request.
 const sameRecKey = (a: HRec, b: HRec, k: 'actorId' | 'capabilityHandle'): boolean =>
   Boolean(normStr(a[k])) && normStr(a[k]) === normStr(b[k])
 const isRevocationProven = (b: HRec | undefined, prim: HRec): boolean =>
   Boolean(b && (sameRecKey(b, prim, 'actorId') || sameRecKey(b, prim, 'capabilityHandle'))) &&
-  `${normKey(b!.method)} ${recRt(b!)}` === `${normKey(prim.method)} ${recRt(prim)}` &&
-  Boolean(recRt(prim))
-function credHeaderPairs(r: HRec | undefined): string[] | null {
-  const hdrs = r?.requestHeaders
-  if (hdrs == null) return []
-  if (!isObj(hdrs)) return null
-  const seen = new Set<string>(),
-    out: string[] = []
-  for (const [k, v] of Object.entries(hdrs)) {
-    if (PROTO_KEY_RE.test(k) || typeof v !== 'string') return null
-    const lk = k.trim().toLowerCase()
-    if (!CREDENTIAL_HEADERS.has(lk)) continue
-    if (seen.has(lk)) return null
-    seen.add(lk)
-    if (v.trim()) out.push(`${lk}:${v.trim()}`)
-  }
-  return out.sort()
-}
+  sameRequest(b!, prim) &&
+  recRt(b!) === (recRt(prim) || null) // and the same non-empty raw route (no alias sibling)
 function isStaleGenSplit(
   input: TemporalRevocationInput,
   actor: string,

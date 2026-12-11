@@ -258,8 +258,11 @@ function econChain(cls: string, o: { family?: boolean; input?: boolean; finalCen
   const create = entry('ec-create', 'probe', 'POST', 201, '/v1/orders', MEMBER, { order: { id: 'ord_101', amountCents: 5000, status: 'draft' } }, { emittedCapabilities: [ordCap], requestJson: { amountCents: 5000 } })
   const pre = entry('ec-pre', 'control', 'POST', 409, '/v1/orders/ord_101/capture', MEMBER, { error: 'conflict', message: 'order must be authorized first' }, { entityId: 'ord_101', replayAttempt: 'ablation_control' })
   const rebind = entry('ec-rebind', 'probe', 'PATCH', 200, '/v1/orders/ord_101/rebind', MEMBER, { order: { id: 'ord_101', amountCents: 5000, status: 'authorized' } }, { consumedCapabilities: [ordCap], entityId: 'ord_101', requestJson: { beneficiary: 'acct_1' } })
-  const races = Array.from({ length: 4 }, (_, i) => entry(`ec-race-${i}`, 'probe', 'POST', i === 0 ? 200 : 409, '/v1/orders/ord_101/capture', MEMBER,
-    i === 0 ? { order: { id: 'ord_101', amountCents: 5000, status: 'settled' }, capture: 1 } : { error: 'already_settled' }, { op: 'race', raceBatchId: 'rb_kde_1', consumedCapabilities: [ordCap], entityId: 'ord_101' }))
+  // Race multiplicity: two captures of one batch are accepted (one 2xx is a serialized race).
+  const races = Array.from({ length: 4 }, (_, i) =>
+    entry(`ec-race-${i}`, 'probe', 'POST', i < 2 ? 200 : 409, '/v1/orders/ord_101/capture', MEMBER,
+    i < 2 ? { order: { id: 'ord_101', amountCents: 5000, status: 'settled' }, capture: 1 } : { error: 'already_settled' },
+      { op: 'race', raceBatchId: 'rb_kde_1', consumedCapabilities: [ordCap], entityId: 'ord_101' }))
   const fin = entry('ec-fin', 'control', 'GET', 200, '/v1/balance', MEMBER, { tenant: 'org_alpha', balanceCents: o.finalCents ?? 158000 })
   const r = receiptOf(`kde-econ-${cls}`, cls, [{ hopId: 'create', exs: [create], produced: [ordCap] }, { hopId: 'rebind', exs: [rebind], consumed: [ordCap], entityId: 'ord_101' }, { hopId: 'capture', exs: [races[0]!], consumed: [ordCap], entityId: 'ord_101' }],
     [{ kind: 'value_binding', fromHopId: 'create', toHopId: 'rebind', capabilityHandle: ordCap }, { kind: 'state_transition_binding', fromHopId: 'rebind', toHopId: 'capture', entityId: 'ord_101', ablationExchangeIds: [pre.exchangeId] }],

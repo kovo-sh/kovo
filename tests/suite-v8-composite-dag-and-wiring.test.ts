@@ -1843,6 +1843,7 @@ describe('v8-wire-l1', async () => {
       transferRecord: rec('t1', 1000, 200),
       postTransferReadback: rec('t2', 1100, 200),
       observedOwnerTenantId: 'org_b',
+      baselineOwnerTenantId: 'org_a',
     })
     assert.equal(d1.satisfied, true)
 
