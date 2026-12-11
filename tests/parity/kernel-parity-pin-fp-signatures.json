@@ -877,6 +877,7 @@
   ],
   "tenancy_canary/victim_object_binding_missing": [
     "c54-tenancy-location-id-client-slug-echo-fp",
+    "c54-tenancy-location-id-nested-escape-sighting-fp",
     "c54-tenancy-location-id-prior-sighting-fp",
     "c54-tenancy-location-id-self-labeled-feed-fp",
     "c54-tenancy-location-id-static-alias-route-fp",

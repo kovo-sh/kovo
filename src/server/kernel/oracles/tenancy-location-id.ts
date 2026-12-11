@@ -21,25 +21,23 @@ import { exchangeNamesCreatedLocation } from '../support/typed-outcome.ts'
 
 const asciiChar = (code: number, whole: string): string =>
   code < 0x80 ? String.fromCharCode(code) : whole
+/** One left-to-right pass decoding ASCII-range escapes (`%XX`, JSON `\u00XX`, HTML `&#NN;` / `&#xNN;`). Linear time. */
+const decodePass = (text: string): string =>
+  text
+    .replace(/%([0-7][0-9A-Fa-f])/g, (m, hex: string) => asciiChar(Number.parseInt(hex, 16), m))
+    .replace(/\\u00([0-7][0-9A-Fa-f])/g, (m, hex: string) => asciiChar(Number.parseInt(hex, 16), m))
+    .replace(/&#0*(\d{1,3});/g, (m, dec: string) => asciiChar(Number.parseInt(dec, 10), m))
+    .replace(/&#[xX]0*([0-9A-Fa-f]{1,2});/g, (m, hex: string) =>
+      asciiChar(Number.parseInt(hex, 16), m),
+    )
 /**
- * ASCII-range escapes (`%XX`, JSON `\u00XX`, HTML `&#NN;` / `&#xNN;`) decoded until stable: every replacement shortens
- * the text, so it terminates. Candidates are ASCII-only, so non-ASCII escapes stay raw.
+ * ASCII-decoded text (candidates are ASCII-only, so non-ASCII escapes stay raw), or `null` when one pass still leaves a
+ * decodable escape: nested escape layers are opaque and count as a mention (fail closed). R3-05 review: decoding layer by
+ * layer to a fixpoint was quadratic in a target-controlled body (`%252525...`), stalling the pure kernel.
  */
-function asciiDecoded(text: string): string {
-  let cur = text
-  for (;;) {
-    const next = cur
-      .replace(/%([0-7][0-9A-Fa-f])/g, (m, hex: string) => asciiChar(Number.parseInt(hex, 16), m))
-      .replace(/\\u00([0-7][0-9A-Fa-f])/g, (m, hex: string) =>
-        asciiChar(Number.parseInt(hex, 16), m),
-      )
-      .replace(/&#0*(\d{1,3});/g, (m, dec: string) => asciiChar(Number.parseInt(dec, 10), m))
-      .replace(/&#[xX]0*([0-9A-Fa-f]{1,2});/g, (m, hex: string) =>
-        asciiChar(Number.parseInt(hex, 16), m),
-      )
-    if (next === cur) return cur
-    cur = next
-  }
+function asciiDecoded(text: string): string | null {
+  const once = decodePass(text)
+  return decodePass(once) === once ? once : null
 }
 
 /** Host placeholder for a non-UTF-8 recorded request / earlier response body: bytes unobserved, so it is a mention (fail closed). */
@@ -87,7 +85,7 @@ const mentions = (planes: readonly (string | null)[], id: string): boolean => {
     t =>
       t === null ||
       t.toLowerCase().includes(needle) ||
-      asciiDecoded(t).toLowerCase().includes(needle),
+      (asciiDecoded(t)?.toLowerCase().includes(needle) ?? true),
   )
 }
 

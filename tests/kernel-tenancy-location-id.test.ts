@@ -149,6 +149,24 @@ describe('extractServerMintedLocationId: clean-twin rejections', () => {
       null,
     )
   })
+  it('treats nested escape layers as an opaque sighting, in linear time on a target-controlled body', () => {
+    const page = (body: string): Spec => ({
+      id: 'page',
+      seq: 1,
+      method: 'GET',
+      path: '/api/pages/home',
+      status: 200,
+      responseBody: body,
+    })
+    // Single escape layer still decodes and matches; a double layer is opaque and vetoes too (fail closed).
+    assert.equal(mint(CREATE, [page(`<a href="/api/resources/%39f8e7d6c5b4a">x</a>`)]), null)
+    assert.equal(mint(CREATE, [page(`<a href="/api/resources/%2539f8e7d6c5b4a">x</a>`)]), null)
+    assert.equal(mint(CREATE, [page('<p>%41 &#66; plain</p>')]), MINTED)
+    // R3-05 review: layer-by-layer decoding to a fixpoint was quadratic in `%252525...` (1 MB took minutes).
+    const t0 = performance.now()
+    assert.equal(mint(CREATE, [page(`%${'25'.repeat(500_000)}`)]), null)
+    assert.ok(performance.now() - t0 < 2_000, 'nested-escape custody scan must stay linear')
+  })
   it('rejects a Location carrying whitespace, control characters or backslashes', () => {
     assert.equal(mint({ ...CREATE, location: `/api/resources/9f8e\t7d6c5b4a` }), null)
     assert.equal(mint({ ...CREATE, location: `/api/resources/9f8e 7d6c5b4a` }), null)

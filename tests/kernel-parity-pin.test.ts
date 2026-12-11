@@ -374,6 +374,7 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r3-05-tenancy-created-id-bearer-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-client-slug-echo-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-prior-sighting-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
+  'c54-tenancy-location-id-nested-escape-sighting-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-self-labeled-feed-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-static-alias-route-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'c54-tenancy-location-id-write-feed-foreign-mutation-fp': {
