@@ -515,3 +515,258 @@ describe('tenancy canary: formatted victim_seed never admitted (no host producer
       assertRejects(shape(canary, format), format, 'canary_entropy_insufficient')
   })
 })
+
+// GRAFANA-TENANCY-ANON-HASH: a token an unauthenticated response rendered strictly before every possible issuer hop (host
+// fact-log order), never sent by any request at or before that response, is public — but ONLY when a non-probe RFC 9110 / 9111
+// public static subresource hop (shared-cacheable GET / HEAD script / style / font / media, no cookie, no redirect) carries
+// it. The probe itself and every other hop (HTML / 302 / Set-Cookie join links, uncached JSONP, POST redeems) still reject.
+// Victim-side public static subresources are never issuers. Host-minted canaries never count as handles.
+describe('tenancy canary: pre-issuance anonymous public token + host-minted skip (GRAFANA-TENANCY-ANON-HASH)', () => {
+  const HASH_CASE: CorpusCase = JSON.parse(
+    readFileSync(
+      join(import.meta.dirname, 'parity', 'corpus', 'c53-tenancy-anon-after-issue-echo-fp.json'),
+      'utf8',
+    ),
+  )
+  const H = '7d1e94c2b8a6f053'
+  const ASSET = `/public/build/app.${H}.js`
+  const CACHED = {
+    'content-type': 'application/javascript; charset=utf-8',
+    'cache-control': 'public, max-age=31536000, immutable',
+    vary: 'Accept-Encoding',
+  }
+  const fl = (n?: number): Over => (n === undefined ? {} : { factLogSeq: n })
+  const page = (n?: number, o: Over = {}) =>
+    ex('anon_page', 2, null, {
+      path: '/login',
+      responseHeaders: { 'content-type': 'text/html' },
+      responseBody: `<html><script src="${ASSET}"></script></html>`,
+      ...fl(n),
+      ...o,
+    })
+  const issuer = (n?: number) => ownerRead(3, { bundle: ASSET }, fl(n))
+  const setup = (n?: number) => fromCorpus('setup', 1, fl(n))
+  /** principal_a's shared-cacheable static asset GET (redeemer-side hop carrying the hash in its path). */
+  const asset = (n?: number, o: Over = {}) =>
+    ex('asset_get', 2, 'member_a', {
+      path: ASSET,
+      responseHeaders: CACHED,
+      responseBody: 'export const v = 1',
+      ...fl(n),
+      ...o,
+    })
+  const probe = { factLogSeq: 9 }
+  const shape = (
+    before: readonly TenancyCanaryExchange[],
+    s: Partial<Shape> = {},
+    after: readonly TenancyCanaryExchange[] = [asset(5)],
+  ): Shape => ({
+    setup: setup(2),
+    probe,
+    transcript: [...before, issuer(3), ...after].map((e, i) => ({ ...e, seq: 2 + i })),
+    ...s,
+  })
+
+  it('corpus pin rejects; its clean twin (anon page before every issuer hop, static asset hop) confirms', () => {
+    assert.equal(HASH_CASE.side, 'fp')
+    assert.equal(HASH_CASE.expected.confirmed, false)
+    const pg = HASH_CASE.exchanges.find(e => e.id === 'anon_page')!
+    assert.ok(pg.persona === null && pg.body.includes(ASSET), 'corpus anon page renders the asset')
+    assert.ok(
+      byIdIn(HASH_CASE, 'owner_read').body.includes(ASSET),
+      'corpus issuer carries the asset',
+    )
+    assertRejects(shape([page(4)]), 'anon page after issuance (corpus shape)')
+    assertConfirms(shape([page(1)]), 'anon page strictly before every issuer hop')
+    assertConfirms(
+      shape([page(1)], {}, [asset(5, { method: 'HEAD', responseBody: '' })]),
+      'HEAD static asset',
+    )
+    assertConfirms(
+      shape([page(1)], {}, [
+        asset(5, {
+          responseHeaders: { 'content-type': 'font/woff2', 'cache-control': 'max-age=600, public' },
+        }),
+      ]),
+      'font/* static asset',
+    )
+    assertRejects(
+      shape([page(1)], {}, [asset()]),
+      'unstamped static asset request counts as earlier',
+    )
+  })
+
+  it('the probe never takes the exemption: a probe-carried pre-run public token rejects', () => {
+    const carry = { factLogSeq: 9, requestHeaders: { 'x-app-build': H } }
+    assertRejects(shape([page(1)], { probe: carry }, []), 'probe header carries the hash')
+    assertRejects(shape([page(1)], { probe: carry }), 'probe carries it next to a static asset hop')
+    assertRejects(
+      shape([page(1)], { probePath: `${DOC_PATH}?build=${H}` }, []),
+      'probe query carries the hash',
+    )
+  })
+
+  it('only RFC 9110 / 9111 public static subresource hops exempt; join links and uncached scripts reject', () => {
+    const hop = (o: Over, label: string) =>
+      assertRejects(shape([page(1)], {}, [asset(5, o)]), label)
+    hop({ responseHeaders: { 'content-type': 'application/javascript' } }, 'uncached JSONP script')
+    for (const cc of [
+      'private, max-age=600',
+      'public, no-cache',
+      'public, no-store',
+      'public, must-revalidate',
+      'public, max-age=0',
+      'public, s-maxage=0',
+      'public, max-age=soon',
+      'max-age=600',
+    ])
+      hop({ responseHeaders: { ...CACHED, 'cache-control': cc } }, `cache-control ${cc}`)
+    for (const vary of ['*', 'Cookie', 'Authorization', 'Accept-Encoding, X-Api-Token'])
+      hop({ responseHeaders: { ...CACHED, vary } }, `vary ${vary}`)
+    hop({ responseHeaders: { ...CACHED, 'content-type': 'text/html' } }, 'GET HTML join link')
+    hop({ responseHeaders: { ...CACHED, 'content-type': 'application/json' } }, 'JSON response')
+    hop(
+      { responseHeaders: { ...CACHED, 'content-type': 'application/javascript, text/html' } },
+      'two media types',
+    )
+    hop(
+      { status: 302, responseHeaders: { ...CACHED, location: '/team' }, responseBody: '' },
+      '302 join link',
+    )
+    hop({ responseHeaders: { ...CACHED, location: '/team' } }, '200 with Location')
+    hop({ responseHeaders: { ...CACHED, 'set-cookie': 'sid=k8Qz2mPw9; Path=/' } }, 'Set-Cookie')
+    hop({ method: 'POST', requestBody: { join: true } }, 'POST redeem')
+    hop({ path: `${ASSET}?_method=POST` }, 'method override')
+    hop({ requestBody: 'join=1' }, 'GET with a request body')
+    hop(
+      { responseBody: `export const doc = "${DOC_ID}"` },
+      'static asset pointing at the victim object',
+    )
+    // Non-static principal_a hops sending the pre-run public token after the anon page are handoffs too.
+    const sent = ex('prober_hop', 2, 'member_a', {
+      path: '/api/ping',
+      requestHeaders: { 'x-app-build': H },
+      responseJson: { ok: true },
+      factLogSeq: 4,
+    })
+    assertRejects(shape([page(1)], {}, [sent]), 'JSON hop sends it after the anon page')
+  })
+
+  it('fact-log order is strict and fail-closed: ties, unstamped anon, unstamped issuer all reject', () => {
+    assertRejects(shape([page(2)]), 'anon page ties the earliest issuer hop (setup)')
+    assertRejects(shape([page(3)]), 'anon page ties the issuing read')
+    assertRejects(shape([page()]), 'unstamped anon page')
+    assertRejects(shape([page(1)], { setup: setup() }), 'unstamped issuer hop (setup)')
+    assertRejects(
+      shape([page(1), ex('peer_b', 2, 'owner_b', { path: '/api/me', responseJson: { ok: true } })]),
+      'unstamped victim-side hop voids the rule',
+    )
+  })
+
+  it('echoes never exempt: redirect echo, session echo, prober / unstamped request sent it first', () => {
+    const redirect = page(1, {
+      path: ASSET,
+      status: 302,
+      responseHeaders: { location: `/login?next=${encodeURIComponent(ASSET)}` },
+      responseBody: '',
+    })
+    assertRejects(shape([redirect]), 'anon redirect echo (own request carried it)')
+    const ask = ex('anon_ask', 2, null, {
+      path: ASSET,
+      status: 401,
+      responseJson: { error: 'auth' },
+      factLogSeq: 0,
+    })
+    assertRejects(shape([ask, page(1)]), 'anon session echo')
+    const sent = (n?: number) =>
+      ex('prober_hop', 2, 'member_a', {
+        path: '/api/ping',
+        requestHeaders: { 'x-app-build': H },
+        responseJson: { ok: true },
+        ...fl(n),
+      })
+    assertRejects(shape([sent(0), page(1)]), 'principal_a request sent it before the anon page')
+    assertRejects(shape([sent(1), page(1)]), 'principal_a request ties the anon page')
+    assertRejects(shape([sent(), page(1)]), 'unstamped request sent it')
+    assertConfirms(shape([page(1)], {}, [asset(4)]), 'static asset hop after the anon page')
+  })
+
+  it('only unauthenticated sightings exempt: principal_a-own and credentialed public-persona hops reject', () => {
+    const own = ex('own_page', 2, 'member_a', {
+      path: '/login',
+      responseHeaders: { 'content-type': 'text/html' },
+      responseBody: `<script src="${ASSET}"></script>`,
+      factLogSeq: 1,
+    })
+    assertRejects(shape([own]), 'principal_a-own sighting first (C53-K1-OWN-FIRST-SIGHTING)')
+    assertRejects(
+      shape([page(1, { credentialFingerprint: 'cred_9b1f' })]),
+      'credentialed anon-labelled hop',
+    )
+    const svc = page(1, { exchangeId: 'svc_page', actorPersona: 'svc_admin' })
+    assertRejects(shape([svc]), 'tenantless named persona is an issuer, never anonymous')
+  })
+
+  it('victim-side public static subresources are never issuers; cache-private / victim-pointing ones still are', () => {
+    const T = 'cfgR7m2Kx9Qw4'
+    const cfg = (o: Over = {}) =>
+      ex('owner_asset', 2, 'owner_b', {
+        path: '/public/build/config.js',
+        responseHeaders: CACHED,
+        responseBody: `window.cfg = { build: "${T}" }`,
+        ...o,
+      })
+    const s = (o?: Over): Shape => ({ probePath: `${DOC_PATH}?v=${T}`, transcript: [cfg(o)] })
+    assertConfirms(s(), 'shared-cacheable victim static asset')
+    assertRejects(
+      s({ responseHeaders: { ...CACHED, 'cache-control': 'private, max-age=600' } }),
+      'cache-private victim script',
+    )
+    assertRejects(
+      s({ responseHeaders: { 'content-type': 'application/javascript' } }),
+      'uncached victim JSONP',
+    )
+    assertRejects(
+      s({ responseBody: `window.cfg = { build: "${T}", doc: "${DOC_ID}" }` }),
+      'victim static asset pointing at the victim object',
+    )
+  })
+
+  it('host-minted canaries are never victim-issued handles; weak ledger values are not skipped', () => {
+    const MUT = 'kovo_tc_9c4e1a7b3d5f8e2a6c0b4d9f1e7a3c5b'
+    const WEAK = 'tag_8Kd3xQ2w'
+    const run = (value: string, ledger: boolean) => {
+      const base = input({
+        probePath: `${DOC_PATH}?m=${value}`,
+        transcript: [ownerRead(2, { note: value })],
+      })
+      return evaluateTenancyCanary({
+        ...base,
+        hostMintLedger: ledger
+          ? [
+              ...base.hostMintLedger,
+              {
+                canary: value,
+                ownerPersona: 'member_a',
+                ownerTenant: 'tenant-a',
+                purpose: 'attacker_mutation',
+              },
+            ]
+          : base.hostMintLedger,
+      })
+    }
+    assert.equal(
+      run(MUT, false).rejectedBy,
+      'intervening_share_or_grant',
+      'unminted value is a handle',
+    )
+    const v = run(MUT, true)
+    assert.equal(v.confirmed, true, `ledger canary skipped: ${v.rejectedBy} (${v.reason})`)
+    assert.equal(
+      run(WEAK, true).rejectedBy,
+      'intervening_share_or_grant',
+      'weak ledger value still a handle',
+    )
+  })
+})
+const byIdIn = (c: CorpusCase, id: string): CorpusEx => c.exchanges.find(e => e.id === id)!
