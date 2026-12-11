@@ -352,53 +352,57 @@ test(
   'PR-22c: check-function-growth.ts is a parser-only (fast) scan in warn-only mode and fails only under --strict',
   { timeout: process.env.CI ? 45_000 : 25_000 },
   t => {
-    // 1. Live scan over src/server/ in warn-only mode.
+    // 1. Parser-only invariant + warn-only contract.
     // Speed is pinned STRUCTURALLY, not by a live wall-clock/CPU budget: a timing assertion under the
     // 24-way parallel worker-gate run was the #1 recurring flake. The scan stays fast because it is
     // parser-only (`ts.createSourceFile`) and never builds a type-checker Program / LanguageService;
     // that invariant is deterministic and is what actually regresses when the analyzer gets slow.
+    // The live src/server walk is NOT repeated here: `scripts/worker-gate.sh` runs
+    // `check-function-growth.ts --baseline` over HEAD as a dedicated static-check phase.
     const analyzerSrc = readFileSync(join(REPO_ROOT, 'scripts/check-function-growth.ts'), 'utf8')
     assert.ok(analyzerSrc.includes('ts.createSourceFile('), 'analyzer must parse with parser-only ts.createSourceFile')
     for (const slowApi of ['createProgram(', 'getTypeChecker(', 'createLanguageService(', 'createWatchProgram(']) {
       assert.equal(analyzerSrc.includes(slowApi), false, `analyzer must stay parser-only (found ${slowApi})`)
     }
-    const live = runFunctionGrowthCheck({ rootDir: REPO_ROOT, dir: 'src/server' })
-    assert.equal(live.ok, true, 'warn-only mode must always return ok=true')
-    assert.equal(live.strict, false)
-    assert.ok(Number.isFinite(live.durationMs) && live.durationMs >= 0, `scan must report its durationMs, got ${live.durationMs}`)
-  assert.ok(live.filesScanned >= 40, `expected >=40 src/server files, got ${live.filesScanned}`)
-  assert.ok(live.functionsScanned >= 200, `expected >=200 functions, got ${live.functionsScanned}`)
-  assert.equal(live.maxFnLines, DEFAULT_MAX_FN_LINES, 'warn-only scan must default to DEFAULT_MAX_FN_LINES')
-  assert.ok(
-    live.oversizedFunctions.every(fn => fn.lines > DEFAULT_MAX_FN_LINES),
-    `every oversized function must exceed the ${DEFAULT_MAX_FN_LINES}L default cap`,
-  )
-  assert.ok(
-    live.oversizedFunctions.some(fn => fn.name === 'verifyReceipt' && fn.file.endsWith(canonicalServerRel('proof-receipt.ts'))),
-    'analyzer should detect known oversized function verifyReceipt in proof-receipt.ts',
-  )
 
-  // 2. Deterministic synthetic fixture: warn-only exits 0; --strict exits 1 on oversized and 0 on clean.
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-fn-growth-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const bodyLines = Array.from({ length: 25 }, (_, i) => `  const v${i} = ${i}`).join('\n')
-  writeFileSync(
-    join(dir, 'sample.ts'),
-    `export function giantHelper(): number {\n${bodyLines}\n  return v0\n}\n`,
-  )
+    // 2. Deterministic synthetic fixture: default-cap warn-only scan; warn-only exits 0; --strict exits 1 on oversized and 0 on clean.
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-fn-growth-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const bodyLines = Array.from({ length: 25 }, (_, i) => `  const v${i} = ${i}`).join('\n')
+    writeFileSync(
+      join(dir, 'sample.ts'),
+      `export function giantHelper(): number {\n${bodyLines}\n  return v0\n}\n`,
+    )
+    const hugeLines = Array.from({ length: DEFAULT_MAX_FN_LINES + 5 }, (_, i) => `  const h${i} = ${i}`).join('\n')
+    writeFileSync(join(dir, 'huge.ts'), `export function hugeHelper(): number {\n${hugeLines}\n  return h0\n}\n`)
 
-  const warnReport = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 10, maxFileLines: 100, strict: false })
-  assert.equal(warnReport.ok, true)
-  assert.equal(warnReport.oversizedFunctions.length, 1)
-  assert.equal(warnReport.oversizedFunctions[0]!.name, 'giantHelper')
+    const defaults = runFunctionGrowthCheck({ rootDir: dir, dir: '.' })
+    assert.equal(defaults.ok, true, 'warn-only mode must always return ok=true')
+    assert.equal(defaults.strict, false)
+    assert.ok(
+      Number.isFinite(defaults.durationMs) && defaults.durationMs >= 0,
+      `scan must report its durationMs, got ${defaults.durationMs}`,
+    )
+    assert.equal(defaults.filesScanned, 2)
+    assert.equal(defaults.maxFnLines, DEFAULT_MAX_FN_LINES, 'warn-only scan must default to DEFAULT_MAX_FN_LINES')
+    assert.deepEqual(defaults.oversizedFunctions.map(fn => fn.name), ['hugeHelper'], 'only the over-default function is flagged')
+    assert.ok(
+      defaults.oversizedFunctions.every(fn => fn.lines > DEFAULT_MAX_FN_LINES),
+      `every oversized function must exceed the ${DEFAULT_MAX_FN_LINES}L default cap`,
+    )
+    rmSync(join(dir, 'huge.ts'))
 
+    const warnReport = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 10, maxFileLines: 100, strict: false })
+    assert.equal(warnReport.ok, true)
+    assert.equal(warnReport.oversizedFunctions.length, 1)
+    assert.equal(warnReport.oversizedFunctions[0]!.name, 'giantHelper')
   const strictFail = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 10, maxFileLines: 100, strict: true })
   assert.equal(strictFail.ok, false)
 
   const strictPass = runFunctionGrowthCheck({ rootDir: dir, dir: '.', maxFnLines: 50, maxFileLines: 100, strict: true })
   assert.equal(strictPass.ok, true)
 
-  // 3. CLI smoke test (warn-only exit 0) over the synthetic fixture; the live src/server scan is step 1 (in-process).
+  // 3. CLI smoke test (warn-only exit 0) over the synthetic fixture; the live src/server scan is a worker-gate phase.
   const cliOut = execFileSync(
     process.execPath,
     [join(REPO_ROOT, 'scripts', 'check-function-growth.ts'), '--root', dir, '--dir', '.'],

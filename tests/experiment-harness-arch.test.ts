@@ -149,15 +149,7 @@ describe('validateExperimentsDir structural invariants', () => {
     )
   })
 
-  it('the real repo tree passes', () => {
-    const srcDir = join(ROOT, 'src/server')
-    const r = validateExperimentsDir({
-      experimentsDir: join(srcDir, 'experiments'),
-      srcDir,
-      nowMs: Date.now(),
-    })
-    assert.deepEqual(r.errors, [])
-  })
+  // The real repo tree is validated by the `check-experiments.ts` phase in scripts/worker-gate.sh (not re-walked here).
 })
 
 describe('experiment registry is strictly single-selector', () => {
