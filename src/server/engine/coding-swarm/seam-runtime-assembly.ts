@@ -31,6 +31,7 @@ import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
+import { socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9EngineHttpRequest, V9QuiesceHold } from '../live-egress.ts'
 import { projectExactScrubbedWireView } from '../live-wire-body.ts'
@@ -44,7 +45,11 @@ import {
 import { PrincipalScopeDeniedError } from '../proxy-grid.ts'
 import type { RuntimeCoverageBinding } from '../runtime-coverage-binding.ts'
 import { SeamBrokerRefusal } from './broker-refusal.ts'
-import { resolveOriginRecoveryPolicy, sendThroughOriginRecovery } from './seam-circuit-recovery.ts'
+import {
+  resendScopeOf,
+  resolveOriginRecoveryPolicy,
+  sendThroughOriginRecovery,
+} from './seam-circuit-recovery.ts'
 import {
   assertNever,
   runWorkspaceCounter,
@@ -247,11 +252,13 @@ export function createSeamSend(
     }
     let res: EngineHttpResponse
     try {
-      // A prove hop (round signal) waits out a transient origin breaker open instead of failing its round.
-      const bump = () => st.bump('broker.circuit_open_wait')
+      // A prove hop (round signal) waits out a transient origin open / restart connect refusal instead of failing its round.
+      const bump = (err: unknown) =>
+        st.bump(socketLossOf(err) === null ? 'broker.circuit_open_wait' : 'broker.socket_loss_wait')
+      const scope = resendScopeOf(follow)
       res = await (signal === undefined
         ? transport(wire)
-        : sendThroughOriginRecovery(() => transport(wire), signal, recovery, bump))
+        : sendThroughOriginRecovery(() => transport(wire), scope, signal, recovery, bump))
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) refuse(refusal)

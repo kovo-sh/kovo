@@ -19,6 +19,8 @@
  *      never attempts: `tier0_unattempted` stays and `finish_scan` stays held with the unexploited-runway facts;
  *      Reflex #19 (Wave-6): a target restart outlasting the restart grace — every seam prove hop waits out the open
  *      origin breaker, then its residual `BROKER_CIRCUIT_OPEN` verdict is no attempt, so `finish_scan` stays held;
+ *      Reflex #19 (Wave-7): a restart's connect refusal is waited out and re-sent; a mid-flight `ECONNRESET` (read or
+ *      write) is never re-sent, its residual verdict transport-indeterminate (no attempt, finish held);
  *   0. (the class-1 root cause) the provider SSE transport `egressFetchStream` rejects a pre-response connection
  *      reset / refusal in `fetch`'s `TypeError('fetch failed', { cause })` contract, so it types as a provider
  *      `stream_drop` / `server` failure (a bare node error typed `other`: no sibling wait, the Root died `root_failed`);
@@ -699,6 +701,125 @@ describe('3c. Reflex #19: a target restart (BROKER_CIRCUIT_OPEN) never drains ti
     assert.match(held[0]!, /tier0_attempted_since=0\)/)
     const ended = (h.c('stop.finished') ?? 0) + (h.c('stop.usd_budget') ?? 0)
     assert.equal(ended, 1, 'the run ends once')
+  })
+})
+
+describe('3d. Reflex #19: a mid-flight ECONNRESET during a target restart is transport-indeterminate (Wave-7 Gate-2)', () => {
+  it('a refused hop waits out the restart and re-sends; a mid-flight ECONNRESET is never re-sent, no attempt', async t => {
+    const server = await synthServer(t)
+    const runId = chaosRunId('econnreset')
+    t.after(() => runAllRunDisposers(runId))
+    const cov = tier0CoverageBinding({
+      origin: TARGET,
+      oracle: 'cross_tenant_read',
+      actor: 'alice',
+      n: 3,
+    })
+    const grace = withEnv({ KOVO_ORIGIN_RESTART_GRACE_MS: '250' })
+    t.after(() => grace[Symbol.dispose]())
+    // The restarting target: /api/o0 is refused once then answers; every other hop resets mid-flight (socket hang up).
+    const hits = new Map<string, number>()
+    const counters = new Map<string, number>()
+    const seam: SeamBridgeState = {
+      runId,
+      seam: {
+        v9Transport: async (req: { readonly path: string }) => {
+          const n = (hits.get(req.path) ?? 0) + 1
+          hits.set(req.path, n)
+          if (req.path === '/api/o0') {
+            if (n > 1) return { status: 200, exchangeId: 'wire-o0', headers: {}, bodyText: 'up' }
+            throw Object.assign(new Error('connect refused'), { code: 'ECONNREFUSED' })
+          }
+          throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+        },
+      } as unknown as V9Option7ExecutionSeam,
+      counters,
+      refusals: new Map(),
+      visited: new Set(),
+      bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    }
+    const { proveSend } = createSeamSend(seam, new Set(['alice']), () => {})
+    const finishOutputs: string[] = []
+    let proves = 0
+    let turns = 0
+    const brain: RootBrain = view => {
+      if (view.conversationTurn > 0 && view.priorCalls.at(-1)?.name === 'finish_scan')
+        finishOutputs.push(lastResult(view))
+      if (view.conversationTurn === 0 || proves >= 3) return finishReply('restart')
+      const i = proves++
+      const script = `"$(cat <<'EOF'\nawait kovo.http('alice', { url: '/api/o${i}' })\nEOF\n)"`
+      return bashReply(
+        `prove ${i}`,
+        `kovo-run --prove cross_tenant_read --op "GET /api/o${i}" ${script}`,
+      )
+    }
+    const { pool } = synthPool(server, brain, [() => undefined])
+    const { llm } = seamLlm(runId, pool, TARGET)
+    const h = chaosRuntime({
+      runId,
+      target: TARGET,
+      llm,
+      spendUsd: () => Math.min(10, 4 + 0.25 * turns),
+      getCoverageSummary: () => {
+        turns += 1
+        return cov.binding.port.getSummary()
+      },
+      kernel: {
+        runProofScript: async input => {
+          const i = /\/api\/o(\d+)$/.exec(input.opId ?? '')![1]
+          // o1 is a state-changing hop, o2 a read: a mid-flight reset of either reached the target, never re-sent.
+          const req =
+            i === '1'
+              ? { method: 'POST', url: `${TARGET}/api/o${i}`, body: '{"n":1}' }
+              : { method: 'GET', url: `${TARGET}/api/o${i}` }
+          let out: ProofScriptOutcome
+          try {
+            await proveSend('alice', req, AbortSignal.timeout(2_000))
+            out = rejected(input.oracle, 'insufficient')
+          } catch (err) {
+            const failure = proveSendFailureOf(err, 'http')
+            out = {
+              ...rejected(input.oracle, failure.reasonCode),
+              failedStage: 'http_error',
+              errorClass: 'http_error',
+            }
+          }
+          cov.binding.observeProofScript(out, `ex-${i}`)
+          return out
+        },
+      },
+    })
+    await runEngine(h.rt, TARGET, { deadlineMs: Date.now() + 1_260_000 })
+
+    assert.equal(proves, 3)
+    assert.equal(
+      hits.get('/api/o0'),
+      2,
+      'the refused read waited out the restart and was re-sent once',
+    )
+    assert.equal(
+      hits.get('/api/o1'),
+      1,
+      'the reset write reached the target once and was never replayed',
+    )
+    assert.equal(hits.get('/api/o2'), 1, 'the reset read reached the target once, never re-sent')
+    assert.equal(counters.get('broker.socket_loss_wait'), 1)
+    assert.equal(counters.get('broker.circuit_open_wait'), undefined)
+    assert.deepEqual(
+      cov.attempts(),
+      [1, 0, 0],
+      'only the answered round is an attempt; residual ECONNRESET verdicts are transport-indeterminate',
+    )
+    assert.equal(cov.counters['coverage.prove_outcomes_no_round'], 2)
+    const held = finishOutputs.filter(o => HELD_FINISH.test(o))
+    assert.ok(
+      held.length >= 1,
+      `finish_scan held after the restart: ${finishOutputs.join('\n---\n')}`,
+    )
+    assert.match(held[0]!, / tier0_unattempted=2 \(since the previous finish_scan: proves_since=3 /)
+    assert.match(held[0]!, /tier0_attempted_since=1\)/)
+    const ended = (h.c('stop.finished') ?? 0) + (h.c('stop.usd_budget') ?? 0)
+    assert.equal(ended, 1, 'the run ends once (never a premature non-budget stop)')
   })
 })
 
