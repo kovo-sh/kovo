@@ -17,6 +17,7 @@ import {
   selectHostBoundCryptoTargetTenant,
   sha256Hex,
 } from './kernel/invariants/crypto-forgery.ts'
+import { ctlBound, ctlRead, rbPair, refundOn, sumBalance } from './kernel/support/econ-binding.ts'
 import { shannonEntropy } from './kernel/support/signed-url-parse.ts'
 import { OWNER_TENANT_KEYS } from './kernel/support/tenant-nouns.ts'
 import {
@@ -781,6 +782,7 @@ export function isHydratedStub(rec: unknown): boolean {
   return isJobOrHandleStub(r.json, r.body, r.status, r.method, r.route)
 }
 export function toOracleRecord(e: HEntry, fallbackSig: string): HRec {
+  const rq = e.step.requestJson // BH61: the recorded request, so families comparators decode its operation
   const digest =
     e.observedResponseDigests?.[0] ??
     attDigest(e) ??
@@ -800,6 +802,7 @@ export function toOracleRecord(e: HEntry, fallbackSig: string): HRec {
     json: e.step.json,
     requestHeaders: e.step.requestHeaders ?? null,
     responseHeaders: e.step.responseHeaders ?? null,
+    requestBody: rq === undefined ? null : typeof rq === 'string' ? rq : JSON.stringify(rq),
     capabilityHandle: e.emittedCapabilities?.[0] ?? e.consumedCapabilities?.[0] ?? null,
     artifactDigest: digest,
     derivedFromCapabilityId: e.cryptoAttestations?.[0]?.derivedFromCapabilityId ?? null,
@@ -2110,14 +2113,15 @@ function hydrateEconomicOperands(
     const r = pickFiniteNonNeg(rawProp(k))
     return r !== undefined && (preferLower ? r < host : r > host) ? r : host
   }
-  if (eq === 'over_refund') {
+  // BH61: over_refund operands come only from a baseline and final read of one object and scope
+  if (eq === 'over_refund' && rbPair(c)) {
     const hostPaid = eitherNum(K.paid, baseJson, finJson),
       hostFinRef = findNumericField(finJson, K.refTotal)
     const hostBaseRef =
       findNumericField(baseJson, K.refTotal) ?? (hostPaid !== undefined ? 0 : undefined)
     const actRefs = c.actRecs
       .filter(a => is2xx(a.status) && !isReadMethod(a.method))
-      .map(a => findNumericField(parseRecJson(a), K.actRefund))
+      .map(a => refundOn(c, a, findNumericField(parseRecJson(a), K.actRefund)))
       .filter((n): n is number => n !== undefined && n >= 0)
     const derived =
       actRefs.length > 0
@@ -2565,10 +2569,6 @@ function authorizedCreditTotal(
   }
   return { total, keyOf }
 }
-const sumBalance = (m: Readonly<Record<string, number>> | undefined): number | null => {
-  const v = m ? Object.values(m) : []
-  return v.length > 0 && v.every(Number.isFinite) ? sumNums(v) : null
-}
 export function deriveBalanceConservationOperands(params: {
   baseRec?: HRec
   finRec?: HRec
@@ -2606,7 +2606,8 @@ export function deriveBalanceConservationOperands(params: {
   const { total: authDep, keyOf } = authorizedCreditTotal([...win.values()], all, preCtrl)
   const probeMut = actions.filter(e => e.step.arm === 'probe' && isRealMut(e)),
     probeOk = probeMut.filter(e => is2xx(e.step.status)).sort(compareChronoAsc)
-  const done = (reason: string, ok = true) => ({ ok, authorizedDeposits: authDep, reason })
+  const bound = bE !== undefined && ctlRead(bE, fE) // BH61: every license reads one account
+  const done = (reason: string, ok = bound) => ({ ok, authorizedDeposits: authDep, reason })
   if (Number.isNaN(authDep)) return done('unexplained_credit_amount', false) // BH35: unreadable credit (NaN)
   if (probeOk.length === 0) return done('no_mutating_probe_actions', false)
   // BH56: multiplicity is two or more ACCEPTED requests of one batch on one concrete request (one 2xx is serialized).
@@ -2633,7 +2634,7 @@ export function deriveBalanceConservationOperands(params: {
   const rbFam = routeFamily(
     baseRec?.route ?? baseRec?.pathAndQuery ?? finRec?.route ?? finRec?.pathAndQuery,
   )
-  if (rbFam) {
+  if (rbFam && bE && ctlRead(bE, fE)) {
     const rbActor = normLow(baseRec?.actorId),
       actIds = new Set(actions.map(e => e.exchangeId))
     const pKeys = new Set(probeOk.map(actorRouteKey).filter(Boolean)),
@@ -2649,6 +2650,7 @@ export function deriveBalanceConservationOperands(params: {
       )
       .sort(compareChronoAsc)
     const bal = (e: HEntry): number | null => sumBalance(extractBalanceMap(params.toRecord(e)))
+    const credit = (es: readonly HEntry[]): number => authorizedCreditTotal(es, all).total
     for (const ctrl of entries) {
       if (
         actIds.has(ctrl.exchangeId) ||
@@ -2658,22 +2660,12 @@ export function deriveBalanceConservationOperands(params: {
       )
         continue
       if (!pKeys.has(actorRouteKey(ctrl))) continue
-      const before = [...rbs].reverse().find(r => isChronoBeforeEntry(r, ctrl) && bal(r) !== null)
-      const after = rbs.find(r => r !== before && isChronoBeforeEntry(ctrl, r) && bal(r) !== null)
+      const on = rbs.filter(r => ctlRead(r, fE))
+      const before = [...on].reverse().find(r => isChronoBeforeEntry(r, ctrl) && bal(r) !== null)
+      const after = on.find(r => r !== before && isChronoBeforeEntry(ctrl, r) && bal(r) !== null)
       if (!before || !after) continue
-      const mid = entries.filter(
-        e =>
-          e !== before &&
-          e !== after &&
-          isOkMutation(e) &&
-          !isChronoBeforeEntry(e, before) &&
-          !isChronoBeforeEntry(after, e),
-      )
-      if (!mid.some(e => e.step.arm === 'probe')) {
-        const delta = bal(after)! - bal(before)!
-        if (delta >= -tol && delta <= authorizedCreditTotal(mid, all).total + tol)
-          return done('conserving_benign_control_verified')
-      }
+      if (ctlBound([before, after], ctrl, entries, bal, tol, credit, actIds))
+        return done('conserving_benign_control_verified')
     }
   }
   const bSum = sumBalance(extractBalanceMap(baseRec)),

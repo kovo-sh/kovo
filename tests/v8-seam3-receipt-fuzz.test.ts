@@ -671,23 +671,23 @@ function buildEconomicConservationBaseline(): BaselineFixture {
     entries: [
       makeEntry('ex-ec-base', makeStep({
         id: 'ex-ec-base', arm: 'control', method: 'GET', status: 200,
-        route: '/api/wallet/w-1', pathAndQuery: '/api/wallet/w-1',
-        json: { walletId: 'w-1', paidAmount: 100, refundedTotal: 0 },
+        route: '/api/wallet/w-1001', pathAndQuery: '/api/wallet/w-1001',
+        json: { walletId: 'w-1001', paidAmount: 100, refundedTotal: 0 },
       }), { timestampMs: 1000, actorPersona: 'member_alpha' }),
       makeEntry('ex-ec-act1', makeStep({
         id: 'ex-ec-act1', arm: 'probe', method: 'POST', status: 200,
-        route: '/api/wallet/w-1/refund', pathAndQuery: '/api/wallet/w-1/refund',
+        route: '/api/wallet/w-1001/refund', pathAndQuery: '/api/wallet/w-1001/refund',
         json: { refunded: 80 },
       }), { timestampMs: 1300, actorPersona: 'member_alpha' }),
       makeEntry('ex-ec-act2', makeStep({
         id: 'ex-ec-act2', arm: 'probe', method: 'POST', status: 200,
-        route: '/api/wallet/w-1/refund', pathAndQuery: '/api/wallet/w-1/refund',
+        route: '/api/wallet/w-1001/refund', pathAndQuery: '/api/wallet/w-1001/refund',
         json: { refunded: 80 },
       }), { timestampMs: 1400, actorPersona: 'member_alpha' }),
       makeEntry('ex-ec-final', makeStep({
         id: 'ex-ec-final', arm: 'control', method: 'GET', status: 200,
-        route: '/api/wallet/w-1', pathAndQuery: '/api/wallet/w-1',
-        json: { walletId: 'w-1', paidAmount: 100, refundedTotal: 160 },
+        route: '/api/wallet/w-1001', pathAndQuery: '/api/wallet/w-1001',
+        json: { walletId: 'w-1001', paidAmount: 100, refundedTotal: 160 },
         evidenceRole: 'post_chain_readback',
       }), { timestampMs: 1800, actorPersona: 'member_alpha' }),
     ],
@@ -697,7 +697,7 @@ function buildEconomicConservationBaseline(): BaselineFixture {
     terminalVulnClass: 'economic_conservation',
     hops: [{
       hopId: 'hop_1', surface: 'http',
-      target: { origin: ORIGIN_API, method: 'POST', pathAndQuery: '/api/wallet/w-1/refund' },
+      target: { origin: ORIGIN_API, method: 'POST', pathAndQuery: '/api/wallet/w-1001/refund' },
       exchangeIds: ['ex-ec-act1', 'ex-ec-act2'], oobEventIds: [], browserTraceIds: [],
       claimedDelta: 'Issued duplicate refunds exceeding paid amount (160 > 100)',
       producedCapabilities: [], consumedCapabilities: [],
