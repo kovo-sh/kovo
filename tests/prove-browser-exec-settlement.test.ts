@@ -175,10 +175,16 @@ async function visit(
   const attestedAtMs = frame === 'after_window' ? endedAtMs + 1_000 : endedAtMs
   recordBrowserAttestation(state, {
     navigatedUrls: [`${origin}${path}`],
+    entry: 'visit',
+    // Loopback "DOM": the armed nonce sits in live markup only inside an unescaped inline script.
+    renderedMarkupCarriesNonce: callbackCount > 0,
     persona,
     roleTag,
     attestationNonce: armed,
-    callback: callbackCount > 0 && frame !== 'no_provenance' ? { frameOrigin, attestedAtMs } : null,
+    callback:
+      callbackCount > 0 && frame !== 'no_provenance'
+        ? { frameOrigin, attestedAtMs, frameUrl: `${origin}${path}` }
+        : null,
     callbackCount,
     rejectedAttempts,
     startedAtMs,

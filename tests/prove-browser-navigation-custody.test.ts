@@ -221,16 +221,14 @@ describe('kovo.browser.session custody records every navigated URL (browser_exec
 
   it('a server redirect off the stored page names the landed page, never the start URL (0 FP)', async () => {
     twin = 'clean'
-    // Start URL names one page template; the payload executes on the reflecting page the redirect landed on.
+    // Start URL names one page template; the payload executes on the reflecting page the redirect landed on, whose
+    // URL carries the payload: attributed to that landed page, the stored-XSS render veto rejects it.
     const out = await prove(`${PLANT}
       await kovo.browser.visit('bob', '/r/' + planted, { attestationNonce: n, role: 'probe' })
       await kovo.browser.visit('bob', '/r/' + benign, { attestationNonce: n, role: 'control' })`)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.match(
-      String(out.reasonCode),
-      /browser_exec_executing_page_unattributed/,
-      JSON.stringify(out),
-    )
+    assert.match(String(out.reasonCode), /xss_stored_render_carries_payload/, JSON.stringify(out))
+    assert.equal(out.pathTemplate, '/search', JSON.stringify(out))
   })
 
   it('clean-twin positive: navigate steps that stay on the stored page still confirm the vulnerable twin', async () => {

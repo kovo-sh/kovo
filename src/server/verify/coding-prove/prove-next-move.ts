@@ -60,17 +60,22 @@ const TRANSIENT_GLUE_CODES: ReadonlySet<string> = new Set(['throttled_429', 'thr
 const REANCHORABLE_SETUP_CODES: ReadonlySet<string> = new Set(['intervening_share_or_grant'])
 
 /**
- * Lattice `integrity` rejects where the broker OBSERVED outbound reachability (a callback) that the kernel could not
- * bind to a K4 boundary tier / the probe carrier. Never a refutation and never a denied-probe pivot (the target did
- * fetch): coach the missing binding so the worker keeps iterating on the real callback.
+ * Kernel rejects where the host OBSERVED partial positive evidence the kernel could not bind into a proof: outbound
+ * reachability (a broker callback) no K4 boundary tier / probe carrier bound (lattice `integrity`), or the payload
+ * reflected in the probe's rendered markup without the sink binding firing (`browser_exec`; lattice `refuted` for
+ * lead admission). Never a target refutation and never a denied-probe pivot: coach the missing binding so the worker
+ * keeps iterating on the live endpoint.
  */
-const OOB_REACHABILITY_MOVES: Readonly<Record<string, string>> = Object.freeze({
+const OBSERVED_PARTIAL_EVIDENCE_MOVES: Readonly<Record<string, string>> = Object.freeze({
   oob_external_blind_webhook_only:
     'outbound reachability is observed but no K4 boundary tier bound it; keep iterating on this carrier: read the ' +
     "fetched secret back (role:'afterRead' or a json carrier) or reach the internal IMDS boundary",
   oob_callback_unattributed:
     'the broker observed a callback the probe carrier did not bind; keep iterating: send the live canary verbatim ' +
     "in the role:'probe' request (inert twin as role:'control') and re-run",
+  xss_raw_reflection_only:
+    'the payload reflected in the rendered markup without invoking the sink binding; keep iterating on this ' +
+    'endpoint: adjust the payload to the markup context it lands in so it invokes the sink binding, then re-run',
 })
 
 /**
@@ -107,9 +112,12 @@ function deniedOr(facts: ProveNextMoveFacts, otherwise: ProveNextMove): ProveNex
 
 function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNextMove {
   const code = facts.reasonCode
+  const c = code.trim().toLowerCase()
+  if (Object.hasOwn(OBSERVED_PARTIAL_EVIDENCE_MOVES, c))
+    return move('evidence_gap', `${code}: ${OBSERVED_PARTIAL_EVIDENCE_MOVES[c]}`)
   switch (cls) {
     case 'flash_suppliable':
-      if (REANCHORABLE_SETUP_CODES.has(code.trim().toLowerCase())) {
+      if (REANCHORABLE_SETUP_CODES.has(c)) {
         const runWide = runWideGrantIdsOf(facts.hint)
         if (runWide.length > 0) return deniedOr(facts, runWideGrantMove(code, runWide))
         return deniedOr(
@@ -126,7 +134,7 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
         `${code} is host-resuppliable; re-run the same script unchanged`,
       )
     case 'glue':
-      return TRANSIENT_GLUE_CODES.has(code.trim().toLowerCase())
+      return TRANSIENT_GLUE_CODES.has(c)
         ? move('retry_unchanged', `${code} is transient; re-run the same script unchanged`)
         : move(
             'environment_blocked',
@@ -150,12 +158,7 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
         )
       }
       return deniedOr(facts, evidenceGap(code))
-    case 'integrity': {
-      const c = code.trim().toLowerCase()
-      return Object.hasOwn(OOB_REACHABILITY_MOVES, c)
-        ? move('evidence_gap', `${code}: ${OOB_REACHABILITY_MOVES[c]}`)
-        : deniedOr(facts, evidenceGap(code))
-    }
+    case 'integrity':
     case 'premise_gap':
     case 'unseedable_custody':
       return deniedOr(facts, evidenceGap(code))
