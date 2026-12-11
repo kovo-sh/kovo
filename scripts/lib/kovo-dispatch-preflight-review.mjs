@@ -580,6 +580,9 @@ export function runPreMergeChain(job, deps, chains = {}) {
   if (kernelLane) {
     const k = (chains.kernel ?? runKernelReviewChain)(job, deps)
     if (!k.ok || !next) return k
+    // `head` = the head EVERY chain's gates passed on: the preflight head alone never attests the kernel gates.
+    const r = next(job, deps)
+    return r.ok && r.head !== k.head ? { ...r, head: null } : r
   }
   if (!next) return { ok: true, skipped: true }
   return next(job, deps)

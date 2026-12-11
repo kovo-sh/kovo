@@ -590,6 +590,13 @@ function failureBody(result: Extract<PreEnqueueResult, { ok: false }>): string {
   ].join('\n')
 }
 
+export function preEnqueueWarmBuildInfo(job: PreEnqueueJob, repoRoot: string): string | null {
+  const local = job.localWorktree && join(job.localWorktree, TSC_BUILDINFO)
+  if (local && existsSync(local)) return local
+  const shared = join(repoRoot, TSC_BUILDINFO)
+  return existsSync(shared) ? shared : null
+}
+
 /** job-done entry point: check the job's committed branch head merged with the current main. */
 export function preEnqueueCheckJob(
   job: PreEnqueueJob,
@@ -599,18 +606,19 @@ export function preEnqueueCheckJob(
     say: (line: string) => void
     env: Env
     spawnSync?: SpawnText
+    sha?: string
   },
 ): PreEnqueueResult {
-  const { repoRoot, git, say, env, spawnSync } = deps
-  const warm = job.localWorktree ? join(job.localWorktree, TSC_BUILDINFO) : null
+  const { repoRoot, git, say, env, spawnSync, sha } = deps
   const place = { stream: job.stream, postJobPool: job.postJobPool ?? null, say }
   const r = job.branch
     ? runPlacedPreEnqueueCheck(
         {
           repoRoot,
           branch: job.branch,
+          sha,
           skip: job.noPreEnqueueCheck === true,
-          warmBuildInfo: warm && existsSync(warm) ? warm : null,
+          warmBuildInfo: preEnqueueWarmBuildInfo(job, repoRoot),
         },
         place,
         { git, env, spawnSync },
