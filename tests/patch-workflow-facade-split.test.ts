@@ -29,7 +29,6 @@ const FACADE_VALUE_EXPORTS = [
   'extractFocusedFileContext',
   'generateAndReviewPatch',
   'retestCompositeChainPatch',
-  'summarizeCompositePatchClosure',
   'synthesizeGate6BaselineCaller',
   'toPortablePatchRetestProof',
   'verifyCompositePatchRetestProofIntegrity',
@@ -107,7 +106,7 @@ test('facade-owned classifiers answer through the host port', () => {
   })
 })
 
-test('moved proof-artifact helpers keep digest integrity, portability and closure accounting', () => {
+test('moved proof-artifact helpers keep digest integrity and portability', () => {
   const base: Omit<CompositePatchRetestProof, 'proofSha256'> = {
     schemaVersion: 1,
     retestId: 'rt-1',
@@ -141,17 +140,4 @@ test('moved proof-artifact helpers keep digest integrity, portability and closur
     facade.toPortablePatchRetestProof({ ...proof, verdict: 'still_vulnerable' }).verdict,
     'reproduced',
   )
-  const summary = facade.summarizeCompositePatchClosure([
-    proof,
-    { ...proof, verdict: 'inconclusive' },
-  ])
-  assert.deepEqual(summary, {
-    total: 2,
-    fixed: 1,
-    stillVulnerable: 0,
-    inconclusive: 1,
-    preconditionChanged: 0,
-    closureRate: 0.5,
-    meetsM4ClosureGate: false,
-  })
 })

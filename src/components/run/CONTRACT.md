@@ -81,7 +81,7 @@ const v = useVerdict() // B's headline + confidence (also the Findings strip and
   - `workflow`: `phases` (columns), `byPhase`, `edges` (`handoff` = input_assignment_id, `causal` = parent facts and
     step dependencies), `upstream`/`downstream`
   - `coordinatorMessages`, `workerMessages`; `base` / `end` timestamps
-  - helpers: `bySeriousness`, `worstSeverity`, `coverageCounts`, `trafficHistogram`
+  - helpers: `worstSeverity`, `coverageCounts`, `trafficHistogram`
 - Vocabulary lives in `meta.ts` (`VIEWS`, `SEV*`, `normFStatus` (confirmed covers `static_verified`),
   `stLabel`, `stepLabel` (chain-step / approval scope), `CATS`, `covCat`, `prettyCat`, `COV_L`, `RISK*`, `PHASE_LABEL`, `CHECK_HEADERS`); formatting in `format.ts`.
 

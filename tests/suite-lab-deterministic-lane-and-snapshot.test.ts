@@ -57,7 +57,6 @@ import {
   readRunSnapshot,
   SNAPSHOT_SCHEMA_VERSION,
   SnapshotError,
-  snapshotFileModes,
 } from '../src/server/run-snapshot.ts'
 import { Store } from '../src/server/store.ts'
 import type { Run } from '../src/server/store.ts'
@@ -1105,11 +1104,11 @@ describe('run snapshot and resume', () => {
     const fixture = seedFixture()
     try {
       capture(fixture)
-      const modes = snapshotFileModes(fixture.snapshotDir)
-      assert.equal(modes['.'], 0o700)
-      assert.equal(modes['kovo.sqlite'], 0o600)
-      assert.equal(modes['snapshot.json'], 0o600)
-      assert.equal(modes['target.json'], 0o600)
+      const mode = (name: string) => statSync(join(fixture.snapshotDir, name)).mode & 0o777
+      assert.equal(mode('.'), 0o700)
+      assert.equal(mode('kovo.sqlite'), 0o600)
+      assert.equal(mode('snapshot.json'), 0o600)
+      assert.equal(mode('target.json'), 0o600)
 
       const snapshotBody = readFileSync(join(fixture.snapshotDir, 'snapshot.json'), 'utf8')
       const targetBody = readFileSync(join(fixture.snapshotDir, 'target.json'), 'utf8')

@@ -705,27 +705,6 @@ export function getAppRuntime(options: AppRuntimeOptions = {}): AppRuntime {
   return created
 }
 
-/**
- * Create a standalone, isolated `AppRuntime` instance (for tests, DI harnesses, or scoped workloads).
- * Does not register into or mutate the process-wide `getAppRuntime()` singleton.
- */
-export function createAppRuntime(options: AppRuntimeOptions = {}): AppRuntime {
-  return new AppRuntime({
-    ...options,
-    useSharedStoreRegistry: options.useSharedStoreRegistry ?? false,
-  })
-}
-
-/** Dispose all registered process-wide `AppRuntime` instances (useful for graceful shutdown & tests). */
-export async function disposeAllAppRuntimes(options?: { timeoutMs?: number }): Promise<AppRuntimeDisposeReport[]> {
-  const registry = getAppRuntimeRegistry()
-  const runtimes = [...registry.values()]
-  const outcomes = await Promise.allSettled(runtimes.map(rt => rt.dispose(options)))
-  return outcomes
-    .filter((o): o is PromiseFulfilledResult<AppRuntimeDisposeReport> => o.status === 'fulfilled')
-    .map(o => o.value)
-}
-
 /** Thin backward-compatible delegate returning the active `AppRuntime`'s `Store`. */
 export function store(): Store {
   return getAppRuntime().store

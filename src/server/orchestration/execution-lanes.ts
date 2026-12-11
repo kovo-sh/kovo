@@ -350,11 +350,6 @@ export abstract class ExecutionLanes extends ExecutionGrants {
     )
   }
 
-  /** Last recorded Phase-B throughput metrics for a run (test/benchmark seam). */
-  getAssignmentThroughput(runId: string): AssignmentThroughputMetrics | null {
-    return this.lastAssignmentMetrics.get(runId) ?? null
-  }
-
   /** Live structured per-run token, prompt-cache, cost, stall, rotation & tool-bloat telemetry snapshot. */
   getRunTokenTelemetry(runId: string): RunTokenTelemetrySummary | null {
     if (!hasRunTokenTelemetry(runId)) return null

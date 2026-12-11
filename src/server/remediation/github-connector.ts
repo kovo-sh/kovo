@@ -31,7 +31,6 @@ export {
   readGithubVaultCredential,
   resolveGithubAppSlug,
   resolveGithubClientId,
-  resolveGithubPatPath,
   saveGithubClientId,
   saveGithubPat,
   saveGithubVaultCredential,

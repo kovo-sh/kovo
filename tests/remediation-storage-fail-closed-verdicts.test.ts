@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { createAppRuntime } from '../src/server/app-runtime.ts'
+import { AppRuntime } from '../src/server/app-runtime.ts'
 import { StageError } from '../src/server/core/result/stage-result.ts'
 import { cloneGithubRepos, projectReposDir } from '../src/server/remediation/github-repo-sync.ts'
 import { verifyPatchApplicability } from '../src/server/remediation/patch-workflow-validate.ts'
@@ -220,7 +220,7 @@ test('maintenance: AppRuntime counts + logs every background failure and surface
   const dir = tempDir(t, 'kovo-sl4f3-maint-')
   const warnings: string[] = []
   t.mock.method(console, 'warn', (line: string) => warnings.push(String(line)))
-  const runtime = createAppRuntime({
+  const runtime = new AppRuntime({
     dataDir: dir,
     autoStartMaintenance: false,
     maintenance: { walCheckpointIntervalMs: 0, maintenanceIntervalMs: 0 },

@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { redact } from './redact.ts'
@@ -43,7 +42,6 @@ import {
   readVaultGithubAppConfig,
   readVaultGithubClientId,
   validateGithubClientId,
-  vaultGithubPatPath,
 } from './remediation/github-auth-vault.ts'
 
 // Mechanical split: types, vault I/O, credential status, token refresh, and the device flow
@@ -142,19 +140,6 @@ export function resolveGithubClientId(
     return { clientId: vaultClientId, source: 'vault' }
   }
   return { clientId: DEFAULT_KOVO_GITHUB_CLIENT_ID, source: 'default' }
-}
-
-/**
- * Resolve the active GitHub PAT path: prefers `<dataDir>/credentials/github.pat` when present,
- * falling back to `getDefaultGithubPatPath()` (resolved per call) only when the vault file is absent.
- * Note: production credential readers gate legacy fixture fallback behind `KOVO_ALLOW_FIXTURE_GITHUB_PAT=1`.
- */
-export function resolveGithubPatPath(dataDir?: string): string {
-  if (dataDir) {
-    const vaultPath = vaultGithubPatPath(dataDir)
-    if (existsSync(vaultPath)) return vaultPath
-  }
-  return getDefaultGithubPatPath()
 }
 
 export function readGithubVaultCredential(patPath = getDefaultGithubPatPath()): StoredGithubVaultCredential {

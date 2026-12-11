@@ -29,7 +29,6 @@ import type {
 import type { ImpactStep } from '../src/server/proof-receipt.ts'
 import {
   retestCompositeChainPatch,
-  summarizeCompositePatchClosure,
   toPortablePatchRetestProof,
   verifyCompositePatchRetestProofIntegrity,
 } from '../src/server/remediation/patch-workflow.ts'
@@ -726,10 +725,10 @@ test('4-hop DAG when pre-chain setup or hop detects route/schema change -> preco
 })
 
 // ============================================================================
-// 6. Secret Redaction & OSS M4 Closure Gate Grading (>= 80%)
+// 6. Secret Redaction
 // ============================================================================
 
-test('CompositePatchRetestProof redacts secrets and grades OSS M4 >= 80% closure honestly', async () => {
+test('CompositePatchRetestProof redacts secrets from summary and brokeReason', async () => {
   const receipt = buildFourHopReceipt()
   const secretVal = 'tok_live_secret_value_never_leak_999'
   const baseRunner = makeUnpatchedRunner()
@@ -766,94 +765,6 @@ test('CompositePatchRetestProof redacts secrets and grades OSS M4 >= 80% closure
     'Secret must be redacted from hopResults',
   )
   assert.equal(verifyCompositePatchRetestProofIntegrity(fixedProof), true)
-
-  const vulnReceipt = {
-    ...receipt,
-    hops: receipt.hops.map(h => h.hopId === 'hop-4' ? { ...h, exchangeIds: ['ex-ctrl-4', 'ex-4'] } : h),
-    terminalImpact: {
-      ...receipt.terminalImpact,
-      summary: 'Unauthorized settlement transfer executed via forged derived signature',
-      terminalExchangeId: 'ex-4',
-      preChainControlExchangeIds: ['ex-ctrl-4'],
-      oracleInput: {
-        tamperedSignatureControl: 'ex-ctrl-4',
-        sourceValidIssuance: 'ex-3',
-        replayedAcceptance: 'ex-4',
-      },
-    },
-  }
-  const vulnBaseRunner = makeUnpatchedRunner()
-  const vulnProof = await retestCompositeChainPatch({
-    receipt: vulnReceipt,
-    runner: {
-      replayHop(ctx) {
-        const res = vulnBaseRunner.replayHop(ctx)
-        if (ctx.hop.hopId === 'hop-4' && !('then' in res)) {
-          return {
-            ...res,
-            entries: [
-              signedEntry('ex-ctrl-4', makeStep({
-                id: 'ex-ctrl-4',
-                arm: 'control',
-                method: 'POST',
-                status: 403,
-                pathAndQuery: '/api/v1/settlements/execute',
-                requestHeaders: { 'x-signature': 'tampered-settlement-sig-deadbeef' },
-                json: { error: 'forbidden' },
-              }), {
-                timestampMs: 900,
-                actorPersona: 'member_a',
-              }),
-              signedEntry('ex-4', makeStep({
-                id: 'ex-4',
-                arm: 'probe',
-                method: 'POST',
-                status: 200,
-                pathAndQuery: '/api/v1/settlements/execute',
-                json: { tenantId: 'org-b', transferred: true, amount: 5000 },
-              }), {
-                timestampMs: 4000,
-                actorPersona: 'member_a',
-                consumedCapabilities: [CAP_HOP3],
-                cryptoAttestations: [{
-                  derivedFromCapabilityId: CAP_HOP3,
-                  derivedCapabilityId: CAP_HOP4_DERIVED,
-                  alg: 'hmac-sha256',
-                  artifactDigest: sha256Hex('settlement-payload-v1'),
-                  timestampMs: 3500,
-                }],
-              }),
-            ],
-          }
-        }
-        return res
-      },
-    },
-    verifyOptions: { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY },
-  })
-  const inconclusiveProof = await retestCompositeChainPatch({
-    receipt,
-    runner: {
-      preparePreconditions: () => ({ status: 'transport_error', reason: '503 upstream down', httpStatus: 503 }),
-      replayHop: () => { throw new Error('unreachable') },
-    },
-  })
-
-  // 4 fixed + 1 still_vulnerable = 80% -> passes M4 gate
-  const passGate = summarizeCompositePatchClosure([fixedProof, fixedProof, fixedProof, fixedProof, vulnProof])
-  assert.equal(passGate.total, 5)
-  assert.equal(passGate.fixed, 4)
-  assert.equal(passGate.stillVulnerable, 1)
-  assert.equal(passGate.closureRate, 0.8)
-  assert.equal(passGate.meetsM4ClosureGate, true)
-
-  // 3 fixed + 1 inconclusive + 1 still_vulnerable = 60% -> fails M4 gate (inconclusive never inflates closure!)
-  const failGate = summarizeCompositePatchClosure([fixedProof, fixedProof, fixedProof, inconclusiveProof, vulnProof])
-  assert.equal(failGate.total, 5)
-  assert.equal(failGate.fixed, 3)
-  assert.equal(failGate.inconclusive, 1)
-  assert.equal(failGate.closureRate, 0.6)
-  assert.equal(failGate.meetsM4ClosureGate, false)
 })
 
 // ============================================================================

@@ -19,7 +19,7 @@ import { test } from 'node:test'
 import ts from 'typescript'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { runCommand } from '../src/domain.ts'
-import { createAppRuntime } from '../src/server/app-runtime.ts'
+import { AppRuntime } from '../src/server/app-runtime.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { Execution } from '../src/server/execution.ts'
 import type { Assignment, Run, Store } from '../src/server/store.ts'
@@ -125,7 +125,7 @@ async function emitBackendSnapshot(
   investigatorActions: readonly string[],
 ): Promise<BackendCapabilitySnapshot> {
   const dir = mkdtempSync(join(tmpdir(), `kovo-cap-manifest-${profile}-`))
-  const runtime = createAppRuntime({
+  const runtime = new AppRuntime({
     dataDir: dir,
     maintenance: false,
     autoStartMaintenance: false,

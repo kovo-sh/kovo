@@ -69,7 +69,6 @@ function loadRunDataHelpers() {
   return mod.exports as {
     SSE_REFRESH_DEBOUNCE_MS: number
     MAX_CLIENT_RUN_EVENTS: number
-    iterativeMax: (values: Iterable<number>, fallback?: number) => number
     iterativeMin: (values: Iterable<number>, fallback?: number) => number
     nextApprovalExpiryDelayMs: (
       approvals: readonly { status: string; expiresAt?: number | null }[],
@@ -303,16 +302,14 @@ test('U1: buildBoundedRunProjection caps inline slices with exact totals and que
   assert.equal(buildFnBody.includes('projectDetail('), false, 'buildBoundedRunProjection must not aggregate full projectDetail')
 })
 
-test('U1: iterativeMax / iterativeMin handle 150,000 items without stack overflow and mergeRunEvents bounds client RAM', () => {
+test('U1: iterativeMin handles 150,000 items without stack overflow and mergeRunEvents bounds client RAM', () => {
   const helpers = loadRunDataHelpers()
   const count = 150_000
   const huge = new Array<number>(count)
   for (let i = 0; i < count; i += 1) {
-    huge[i] = i === 123_456 ? 999_999_999 : i
+    huge[i] = i === 123_456 ? -999_999_999 : i
   }
-  assert.equal(helpers.iterativeMax(huge), 999_999_999)
-  assert.equal(helpers.iterativeMin(huge), 0)
-  assert.equal(helpers.iterativeMax([], -1), -1)
+  assert.equal(helpers.iterativeMin(huge), -999_999_999)
   assert.equal(helpers.iterativeMin([Number.NaN, Infinity], 42), 42)
 
   // Client live event ring buffer caps at MAX_CLIENT_RUN_EVENTS (keeping newest events ascending)

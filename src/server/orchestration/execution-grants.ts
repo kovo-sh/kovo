@@ -302,19 +302,6 @@ export abstract class ExecutionGrants extends ExecutionRunLifecycle {
     }
   }
 
-  /** Log out one worker's clone without touching siblings (used by logout/rotation probes). */
-  logoutWorkerSession(assignmentId: string, handle?: string): number {
-    const tracked = this.workerSessionClones.get(assignmentId) ?? []
-    let loggedOut = 0
-    for (const entry of tracked) {
-      if (handle && entry.handle !== handle) continue
-      if (entry.clone.isLoggedOut()) continue
-      entry.clone.logout()
-      loggedOut += 1
-    }
-    return loggedOut
-  }
-
   // --- Delegators preserved for tests & source-level wiring assertions ---------
   protected shouldCoordinatorAnswer(content: string): boolean {
     return this.board.shouldCoordinatorAnswer(content)
