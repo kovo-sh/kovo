@@ -22,6 +22,10 @@
   (percent-encoded leaf, upper-cased header, percent-encoded cookie value) also still confirmed. The reviewer
   proposed binding the readbacks as identical requests rather than chasing decoders. The final revision does that
   (`sameRequest`), and its bypass pins live in `c13-fp-protocol-r305-bh57-review-csrf-readback-string-body-echo`.
+- A second fresh `claude-opus-5-5` review of the final revision found no new accept path (every edit only adds a
+  reject). It pinned the widened `control_carries_canary` carrier (a raw or percent-encoded query value or a request
+  header, with a lagged control write) and readbacks that differ only in a request header in
+  `c13-fp-protocol-r305-bh57-review2-csrf-control-query-header-carrier`.
 
 ## Notes
 
