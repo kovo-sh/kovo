@@ -50,6 +50,15 @@ export function isPrincipalCredentialHeader(
   return CREDENTIAL_HEADERS.has(lower) || attestedHeaderNames.has(lower)
 }
 
+/** Canonical anti-forgery (CSRF / XSRF) request + response header names, lowercased wire names. */
+export const ANTI_FORGERY_HEADER_NAMES: readonly string[] = Object.freeze([
+  'x-csrf-token',
+  'x-xsrf-token',
+  'x-csrftoken',
+  'csrf-token',
+  'xsrf-token',
+])
+
 /**
  * Request-shaping headers that are NEVER principal credentials, whatever an attestation claims: HTTP framing and
  * content negotiation, origin / routing, framework action routing, method override, anti-forgery replay, and
@@ -84,8 +93,7 @@ export const NON_CREDENTIAL_SHAPING_HEADERS: ReadonlySet<string> = new Set([
   'next-action',
   'next-url',
   'rsc',
-  'x-csrf-token',
-  'x-xsrf-token',
+  ...ANTI_FORGERY_HEADER_NAMES,
   'x-tenant',
   'x-tenant-id',
   'x-org-id',
@@ -119,10 +127,7 @@ export function isNonCredentialShapingHeader(lower: string): boolean {
 }
 
 /** Anti-forgery headers a browser session must replay; capture-only, never principal identity. */
-const SESSION_CAPTURE_REPLAY_HEADERS: ReadonlySet<string> = new Set([
-  'x-csrf-token',
-  'x-xsrf-token',
-])
+const SESSION_CAPTURE_REPLAY_HEADERS: ReadonlySet<string> = new Set(ANTI_FORGERY_HEADER_NAMES)
 
 /** Browser-session capture projection: request credentials (cookies ride the jar) plus anti-forgery replay names. */
 export function isSessionCaptureHeader(name: string): boolean {

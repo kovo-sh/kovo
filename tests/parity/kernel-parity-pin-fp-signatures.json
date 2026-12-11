@@ -346,6 +346,7 @@
     "c10-fp-rbac-fingerprint-alias",
     "c10-fp-rbac-review-bypass",
     "c10-fp-rbac-same-principal-credential",
+    "c49-fp-rbac-anti-forgery-header-principal-split",
     "c49-fp-rbac-unattested-token-alias"
   ],
   "proof_receipt/auth_bypass:oracle_disagreement": [

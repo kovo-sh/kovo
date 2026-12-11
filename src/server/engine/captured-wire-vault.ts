@@ -24,6 +24,7 @@ import {
 } from '../core/ports/run-graph.ts'
 import { decodeURIComponentSafe } from '../core/dedup/dedupe.ts'
 import { defaultRuntimeEnv, type RuntimeEnv } from '../core/fx/index.ts'
+import { ANTI_FORGERY_HEADER_NAMES } from '../core/http/credential-headers.ts'
 import { extractNextActionFlightData } from '../core/http/next-flight.ts'
 import { compileSecretMatcher, type SecretMatcher } from '../core/redact/redact-matcher.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
@@ -51,19 +52,7 @@ const PINNED_VAULT_MAX_BYTES = 4 * CAPTURED_WIRE_VAULT_MAX_BYTES
 const RICHNESS_PER_ENTITY_ID = 4096
 
 const REDACTED = '[redacted]'
-export const CSRF_HEADER_NAMES: ReadonlySet<string> = new Set([
-  'x-csrf-token',
-  'x-xsrf-token',
-  'csrf-token',
-  'x-csrftoken',
-  'xsrf-token',
-])
-const CREDENTIAL_HEADER_NAMES: ReadonlySet<string> = new Set([
-  'cookie',
-  'authorization',
-  'proxy-authorization',
-  'x-api-key',
-])
+export const CSRF_HEADER_NAMES: ReadonlySet<string> = new Set(ANTI_FORGERY_HEADER_NAMES)
 const RESPONSE_CREDENTIAL_HEADER_NAMES: ReadonlySet<string> = new Set(['set-cookie', 'set-cookie2'])
 const CONTROL_CHARS_RE = /[\r\n\0]+/g
 // @syntactic-regex: redaction
@@ -243,7 +232,7 @@ export function captureRequestHeaders(
       if (rawVal.trim()) csrfHeaderName ??= name
       continue
     }
-    if (CREDENTIAL_HEADER_NAMES.has(name) || SENSITIVE_HTTP_HEADER_RE.test(name)) continue
+    if (SENSITIVE_HTTP_HEADER_RE.test(name)) continue
     const value = clipUtf8(
       rawVal.replace(CONTROL_CHARS_RE, ' ').trim(),
       MAX_HEADER_VALUE_BYTES,
