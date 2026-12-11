@@ -18,7 +18,7 @@
  *   expiresAt }] }. v1 files are upgraded on read (containers 0, ttlMs = expiresAt - startedAt).
  *
  * Concurrency: every access (reads included) runs under an owner-checked `<file>.lock` (O_EXCL create
- * holding `pid:pidStart:nonce`). A lock whose holder PID is dead, or older than LOCK_STALE_MS, is
+ * holding `pid:nonce`, scripts/lib/file-lock.mts). A lock whose holder PID is dead, or stale (10s), is
  * reclaimed by atomic rename (only one reclaimer wins; a lock re-created meanwhile is put back), and
  * release only unlinks a lock still holding our own token. Writes go through temp-file + rename.
  * Liveness (pruned on every read): `expiresAt > now` AND the owner tree is alive: the owner PID with a
@@ -34,27 +34,23 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import {
-  closeSync,
-  linkSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { withFileLockSync } from './file-lock.mts'
 import { resolveLocalPath } from './kovo-paths.mts'
 import { appendPoolEvent } from './pool-events.mjs'
 import { INFLIGHT_RAMP_MS, leaseInflight } from './pool-headroom.mjs'
 import { JOB_PROFILES } from './pool-profiles.mjs'
 
 const LEASES_VERSION = 2
-const LOCK_STALE_MS = 10_000
-const LOCK_TIMEOUT_MS = 5_000
-const LOCK_RETRY_MS = 5
+// Coded I/O-class busy error, like the fs errors: pickWithLeases maps coded errors to a ledger-unavailable wait.
+const LEASE_LOCK = Object.freeze({
+  staleMs: 10_000,
+  timeoutMs: 5_000,
+  retryMs: 5,
+  label: 'pool-leases',
+  busyCode: 'ELEASELOCKBUSY',
+})
 
 function leasesPath(env = process.env) {
   if (env.KOVO_POOL_LEASES_PATH) return env.KOVO_POOL_LEASES_PATH
@@ -196,75 +192,6 @@ function writeLedgerFile(path, ledger) {
   renameSync(tmp, path)
 }
 
-const sleepSync = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-
-function readLock(lock) {
-  try {
-    return { text: readFileSync(lock, 'utf8'), mtimeMs: statSync(lock).mtimeMs }
-  } catch {
-    return null // vanished between EEXIST and read: retry the O_EXCL create
-  }
-}
-
-/** Reclaim a stale lock (dead holder PID, or older than LOCK_STALE_MS) by atomic rename. */
-function reclaimStaleLock(lock) {
-  const seen = readLock(lock)
-  if (!seen) return
-  const holder = Number.parseInt(seen.text.split(':')[0], 10)
-  const deadHolder = seen.text !== '' && !(holder > 0 && signalable(holder))
-  if (!deadHolder && Date.now() - seen.mtimeMs <= LOCK_STALE_MS) return
-  const tomb = `${lock}.${process.pid}.${randomBytes(4).toString('hex')}.stale`
-  try {
-    renameSync(lock, tomb)
-  } catch {
-    return // another reclaimer won the rename
-  }
-  try {
-    // Raced a fresh holder that re-created the lock after our read: put its lock back.
-    if (readFileSync(tomb, 'utf8') !== seen.text) linkSync(tomb, lock)
-  } catch (err) {
-    if (err?.code !== 'EEXIST') throw err
-  } finally {
-    rmSync(tomb, { force: true })
-  }
-}
-
-/** Run `fn()` while holding the ledger's owner-checked exclusive lock file. */
-function withLeaseLock(path, fn) {
-  const lock = `${path}.lock`
-  mkdirSync(dirname(path), { recursive: true })
-  const token = `${process.pid}:${pidStartTime(process.pid) ?? 0}:${randomBytes(6).toString('hex')}`
-  const deadline = Date.now() + LOCK_TIMEOUT_MS
-  for (;;) {
-    let fd
-    try {
-      fd = openSync(lock, 'wx', 0o600)
-    } catch (err) {
-      if (err?.code !== 'EEXIST') throw err
-      reclaimStaleLock(lock)
-      if (Date.now() > deadline)
-        // A coded I/O-class error, like the fs errors: pickWithLeases maps coded errors to a ledger-unavailable wait.
-        throw Object.assign(
-          new Error(`pool-leases: lock busy for ${LOCK_TIMEOUT_MS}ms (${lock})`),
-          { code: 'ELEASELOCKBUSY' },
-        )
-      sleepSync(LOCK_RETRY_MS)
-      continue
-    }
-    try {
-      writeFileSync(fd, token)
-    } finally {
-      closeSync(fd)
-    }
-    break
-  }
-  try {
-    return fn()
-  } finally {
-    if (readLock(lock)?.text === token) rmSync(lock, { force: true })
-  }
-}
-
 function pruneLeases(leases, now) {
   return leases.filter(l => l.expiresAt > now && ownerAlive(l))
 }
@@ -295,8 +222,10 @@ function transact(o, mutate) {
     return res?.value
   }
   if (o.store) return run(o.store.ledger, () => {})
-  return withLeaseLock(o.path, () =>
-    run(readLedgerFile(o.path), ledger => writeLedgerFile(o.path, ledger)),
+  return withFileLockSync(
+    o.path,
+    () => run(readLedgerFile(o.path), ledger => writeLedgerFile(o.path, ledger)),
+    LEASE_LOCK,
   )
 }
 

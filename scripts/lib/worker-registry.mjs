@@ -4,6 +4,7 @@
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { withFileLockSync } from './file-lock.mts'
 import {
   kovoStateDir,
   readJson,
@@ -76,7 +77,20 @@ export function workerRegistryKey(worktree, branch, env = process.env) {
 }
 
 /**
- * Atomically upsert `workers[key]` (after reconciling stale PIDs and pruning old entries).
+ * `<registry>.lock` policy: the critical section is one small JSON read + rename, so a lock untouched for
+ * 10s (or held by a dead PID) is stale; a writer gives up after 5s (callers log and skip, never block).
+ */
+const REGISTRY_LOCK = Object.freeze({
+  staleMs: 10_000,
+  timeoutMs: 5_000,
+  retryMs: 5,
+  label: 'worker-registry',
+  busyCode: 'EREGISTRYLOCKBUSY',
+})
+
+/**
+ * Atomically upsert `workers[key]` (after reconciling stale PIDs and pruning old entries). The whole
+ * read-modify-write runs under the registry's exclusive lock, so concurrent dispatches never lose rows.
  * With `ownerPid`, a row now owned by a different live PID is left untouched and `null` is returned,
  * so a finishing process can never clobber another worker's row.
  */
@@ -86,12 +100,18 @@ export function upsertWorkerRegistry(
   patch,
   { now = Date.now(), isAlive, ownerPid } = {},
 ) {
-  const reg = reconcileRegistry(readJson(path), { now, ...(isAlive ? { isAlive } : {}) })
-  const existing = reg.workers[key]
-  if (ownerPid != null && existing?.pid != null && existing.pid !== ownerPid) return null
-  reg.workers[key] = { ...existing, ...patch, updatedAt: new Date(now).toISOString() }
-  writeFileAtomic(path, `${JSON.stringify(reg, null, 2)}\n`)
-  return reg.workers[key]
+  return withFileLockSync(
+    path,
+    () => {
+      const reg = reconcileRegistry(readJson(path), { now, ...(isAlive ? { isAlive } : {}) })
+      const existing = reg.workers[key]
+      if (ownerPid != null && existing?.pid != null && existing.pid !== ownerPid) return null
+      reg.workers[key] = { ...existing, ...patch, updatedAt: new Date(now).toISOString() }
+      writeFileAtomic(path, `${JSON.stringify(reg, null, 2)}\n`)
+      return reg.workers[key]
+    },
+    REGISTRY_LOCK,
+  )
 }
 
 function gitOut(cwd, args) {
