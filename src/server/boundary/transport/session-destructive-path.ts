@@ -63,12 +63,24 @@ export function shouldBlockSessionDestructiveLogout(input: {
   }
 }
 
+/**
+ * Host fact for the caller: an isolated session exists only for a `login` persona. `mintIsolatedPersonaSession`
+ * returns null for a static `cookie` / `bearer` / `header` persona (no login flow to replay), and the exchange stage
+ * then rides the shared persona session (`SHARED_SESSION_END_CUSTODY`), so a declared isolated session cannot exempt it.
+ */
+const STATIC_PERSONA_ISOLATION_FACT =
+  'Isolated sessions are minted only for `login` personas: a static cookie / bearer / header persona has no login ' +
+  'to replay, so a request declaring an isolated session for it falls back to the shared persona session and stays ' +
+  'denied here. If this request already declared an isolated session, the persona is static: verify revocation ' +
+  'with a `login` persona instead of retrying the same request.'
+
 /** Host fact for the caller: where session-destructive verification (logout / rotation / revocation) is admitted. */
 const ISOLATED_SESSION_HINT =
   'for revocation testing, end a run-isolated persona session instead (a `kovo-run --prove` round session or an ' +
   'explicit isolated `session` label): its separately minted login may single-session logout or DELETE its own ' +
   "session. Every query, body and custom-header value (and every member path segment) must be that session's own " +
-  'minted id; a sibling session / principal id, a bulk selector or any other value stays denied.'
+  'minted id; a sibling session / principal id, a bulk selector or any other value stays denied. ' +
+  STATIC_PERSONA_ISOLATION_FACT
 
 /**
  * Structured denial for a shielded persona session-destructive request (null => no denial). `pathAndQuery` is the
