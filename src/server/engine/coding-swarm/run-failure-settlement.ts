@@ -10,12 +10,20 @@
  *   - `engine_failure`: anything else (a non-provider throw, a reconcile mismatch, or an outage after the first
  *     verdict); the seam keeps its partial-progress settlement.
  *
- * Typed fields only, never error prose.
+ * Typed fields only, never error prose. The error message keeps every collected failure with its unwrapped causes
+ * (`AggregateError.errors[]` + `cause` chains, never an empty `AggregateError: `), headed by a `[causes: ...]` block of
+ * `Name[:code]` tokens that survives the seam's message ceiling (`failureCauseCodesOf` is its one reader).
  */
 import type { ProviderFailureKind } from '../../core/ports/llm-judge.ts'
 import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import { assertNever } from './seam-contracts.ts'
-import { isolatableOutageStatus } from './swarm-worker-loop.ts'
+import {
+  aggregateLeaves,
+  describeFailure,
+  type FailureCause,
+  failureCausesOf,
+  isolatableOutageStatus,
+} from './swarm-worker-loop.ts'
 
 export type SwarmRunFailureSettlement =
   | {
@@ -49,18 +57,42 @@ export class SwarmRunFailedError extends AggregateError {
     settlement: SwarmRunFailureSettlement,
     engineId: string,
   ) {
-    const reasons = failures.map(f => (f instanceof Error ? f.message : String(f))).join('; ')
+    const reasons = failures.map(describeFailure).join('; ')
+    const codes = failures.flatMap(failureCausesOf).map(failureCauseCode).join(' ')
     super(
       failures,
-      `${engineId}: ${settlementLabel(settlement)}${failures.length} failure(s): ${reasons}`,
+      `${engineId}: ${settlementLabel(settlement)}${failures.length} failure(s) [causes: ${codes}]: ${reasons}`,
     )
     this.name = 'SwarmRunFailedError'
     this.settlement = settlement
   }
 }
 
-/** A typed provider outage the pool could not route around (isolatable or hard), else `null`. */
+/** One cause as a code-shaped `Name[:code]` token (`[A-Za-z0-9_.:-]` only). */
+function failureCauseCode(c: FailureCause): string {
+  return `${c.name}${c.code !== null ? `:${c.code}` : ''}`.replace(/[^A-Za-z0-9_.:-]+/g, '_')
+}
+
+const CAUSE_CODES_RE = / \d+ failure\(s\) \[causes: ([^\]\n]*)\]/
+
+/** The `Name[:code]` cause tokens a `SwarmRunFailedError` message heads with (`[]` for any other message). */
+export function failureCauseCodesOf(message: string): readonly string[] {
+  const m = CAUSE_CODES_RE.exec(message)
+  return m ? m[1].split(' ').filter(t => t.length > 0) : []
+}
+
+/**
+ * A typed provider outage the pool could not route around (isolatable or hard), else `null`; an `AggregateError` is
+ * one only when every bundled failure is (its first soft one names it).
+ */
 function providerOutage(err: unknown): ProviderFailureError | null {
+  const leaves = aggregateLeaves(err).map(leafOutage)
+  if (leaves.some(o => o === null)) return null
+  const typed = leaves.filter((o): o is ProviderFailureError => o !== null)
+  return typed.find(o => !o.hard) ?? typed[0] ?? null
+}
+
+function leafOutage(err: unknown): ProviderFailureError | null {
   if (!(err instanceof ProviderFailureError)) return null
   return isolatableOutageStatus(err) !== null || err.hard ? err : null
 }
