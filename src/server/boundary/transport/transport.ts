@@ -52,8 +52,7 @@ import {
 import type { Http2PoolEntry } from './transport-h2.ts'
 import { buildProxyHttp1Headers, openProxyHttp1Route, readProxiedHttp1Response } from './transport-proxy-h1.ts'
 import type { ProxyHttp1Route } from './transport-proxy-h1.ts'
-import { rawHeaderCustody, rawWirePathOf } from '../egress/gateway-http1.ts'
-import type { ResponseWireCustody } from '../egress/gateway-http1.ts'
+import { rawWirePathOf } from '../egress/gateway-http1.ts'
 import { dialPinnedStream } from './transport-websocket.ts'
 import type { MtlsMaterial } from './transport-config.ts'
 
@@ -324,7 +323,7 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
 
     signal.throwIfAborted()
 
-    return new Promise<RawHttpResponse & ResponseWireCustody>((resolve, reject) => {
+    return new Promise<RawHttpResponse>((resolve, reject) => {
       let settled = false
       const stream = session.request(requestHeaders, { endStream: false })
       const tls = session.socket instanceof TLSSocket ? extractTlsMetadata(session.socket, url.hostname) : undefined
@@ -341,19 +340,15 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
       }
       signal.addEventListener('abort', onAbort, { once: true })
 
-      stream.once('response', (rawHeaders, _flags, rawPairs) => {
+      stream.once('response', rawHeaders => {
         try {
           const status = Number(rawHeaders[':status'] ?? 0)
           const responseHeaders = normalizeH2ResponseHeaders(rawHeaders)
-          const headerCustody = rawHeaderCustody(rawPairs, responseHeaders)
           const cap = Math.min(options.maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)
           if (!(options.readBody ?? false) || methodName === 'HEAD') {
             settled = true
             signal.removeEventListener('abort', onAbort)
-            resolve({
-              status, headers: responseHeaders, body: '', rawBytes: Buffer.alloc(0), bodyBytes: 0, bodyTruncated: false,
-              ...headerCustody, tls, ...egress,
-            })
+            resolve({ status, headers: responseHeaders, body: '', bodyBytes: 0, bodyTruncated: false, tls, ...egress })
             try { stream.close(8) } catch { /* ignore */ }
             return
           }
@@ -361,7 +356,8 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
             if (settled) return
             settled = true
             signal.removeEventListener('abort', onAbort)
-            resolve({ status, ...result, ...headerCustody, tls, ...egress }) // every field forwarded: H2 matches H1
+            const { headers, body, bodyBytes, bodyTruncated } = result
+            resolve({ status, headers, body, bodyBytes, bodyTruncated, tls, ...egress })
           }).catch(fail)
         } catch (err) {
           fail(err instanceof Error ? err : new Error(String(err)))
