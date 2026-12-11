@@ -334,7 +334,8 @@ export function persistOobReceiptFinding(
   if (
     specRow &&
     (specFinding?.finding.cwe !== template.cwe ||
-      (specProof !== null && (specProof.findingId !== specFinding.id || specProof.verdict === 'confirmed')))
+      (specProof !== null &&
+        (specProof.findingId !== specFinding.id || specProof.verdict === 'confirmed')))
   ) {
     specRow = undefined
   }
