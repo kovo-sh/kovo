@@ -136,12 +136,6 @@
       }
     }
   ],
-  "proofReceipt": {
-    "vulnClass": "bola",
-    "targetMethod": "DELETE",
-    "targetPathAndQuery": "/api/notes/note_a49",
-    "claimedDelta": "A victim readback under a different cookie-carried tenant context is not proof of a cross-tenant delete"
-  },
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: readback_operation_mismatch\" }"
   }

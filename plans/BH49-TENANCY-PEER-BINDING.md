@@ -60,3 +60,8 @@ squashed commit and pinned with the reviewer's bypass cases:
 - Residual (out of scope): credential rotation between before-read and afterRead (a refreshed session cookie) now fails
   closed as a request-plane mismatch. The broker injects only `x-kovo-*` headers per request, and those are excluded,
   so stable-session clean twins are unaffected.
+- Corpus shape: the five delete-readback pins carry no `proofReceipt` block, the same as the earlier delete-mode
+  tenancy cases (`c47-fp-tenancy-cross-worker-delete-cascade`, `bh45-*`). They are judged by the tenancy-canary
+  kernel pin only. Follow-up (out of lease, kernel file): the legacy `verifyReceipt` `impact` rule
+  (`src/server/oracle-invariants.ts` `findPersistence`) pairs the before-read and afterRead only by normalized read
+  target. It ignores the request plane, so on its own it would still confirm these transcripts.

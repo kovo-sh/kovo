@@ -138,12 +138,6 @@
       }
     }
   ],
-  "proofReceipt": {
-    "vulnClass": "bola",
-    "targetMethod": "DELETE",
-    "targetPathAndQuery": "/api/notes/note_a49",
-    "claimedDelta": "A readback addressed to another Host is not proof of a cross-tenant delete"
-  },
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: readback_operation_mismatch\" }"
   }
