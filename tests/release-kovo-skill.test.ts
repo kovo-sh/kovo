@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const SKILL_PATH = join(ROOT, '.agents', 'skills', 'release-kovo', 'SKILL.md')
+// Room-host-only skills may live under `.agents/room-skills/`; fall back to the legacy `.agents/skills/` tree.
+const ROOM_SKILL_PATH = join(ROOT, '.agents', 'room-skills', 'release-kovo', 'SKILL.md')
+const SKILL_PATH = existsSync(ROOM_SKILL_PATH)
+  ? ROOM_SKILL_PATH
+  : join(ROOT, '.agents', 'skills', 'release-kovo', 'SKILL.md')
 const SCRIPT_PATH = join(ROOT, 'scripts', 'release-smoke-vm.sh')
 const WORKFLOW_PATH = join(ROOT, '.github', 'workflows', 'release.yml')
 const CANDIDATE_SMOKE_PATH = join(ROOT, '.github', 'workflows', 'candidate-smoke.yml')

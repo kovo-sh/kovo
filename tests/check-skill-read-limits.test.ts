@@ -15,6 +15,8 @@ import { fileURLToPath } from 'node:url'
 import {
   MAX_SKILL_READ_BYTES,
   MAX_SKILL_READ_LINES,
+  ROOM_SKILLS_DIR,
+  SKILLS_DIR,
   checkSkillReadLimits,
   countLines,
   main,
@@ -37,14 +39,17 @@ function tempRepo(
   return root
 }
 
-/** Writes `files` (paths relative to `.agents/rules/`) into an existing temp repo. */
-function writeRules(root: string, files: Record<string, string | Buffer>): void {
+/** Writes `files` (paths relative to `.agents/<tree>/`) into an existing temp repo. */
+function writeTree(root: string, tree: string, files: Record<string, string | Buffer>): void {
   for (const [rel, body] of Object.entries(files)) {
-    const path = join(root, '.agents', 'rules', rel)
+    const path = join(root, '.agents', tree, rel)
     mkdirSync(join(path, '..'), { recursive: true })
     writeFileSync(path, body)
   }
 }
+
+const writeRules = (root: string, files: Record<string, string | Buffer>): void =>
+  writeTree(root, 'rules', files)
 
 const lines = (n: number): string => 'x\n'.repeat(n)
 
@@ -61,13 +66,17 @@ test('countLines ignores a trailing newline and counts an unterminated last line
   assert.equal(countLines('a\nb\n'), 2)
 })
 
-test('every real .agents/skills/**/*.md file fits in one read_file call', () => {
+test('every real .agents/{skills,room-skills}/**/*.md file fits in one read_file call', () => {
   const report = checkSkillReadLimits()
   assert.equal(report.ok, true, report.errors.join('\n'))
-  assert.ok(
-    report.files.some(f => f.file === join('.agents', 'skills', 'room-manager', 'SKILL.md')),
-  )
-  assert.ok(report.files.some(f => f.file === join('.agents', 'skills', 'coordinator', 'SKILL.md')))
+  // Room-host-only skills may live under either tree (dual path across the room-skills move).
+  for (const skill of ['room-manager', 'coordinator'])
+    assert.ok(
+      report.files.some(f =>
+        [ROOM_SKILLS_DIR, SKILLS_DIR].some(dir => f.file === join(dir, skill, 'SKILL.md')),
+      ),
+      `${skill}/SKILL.md must be scanned under .agents/room-skills/ or .agents/skills/`,
+    )
   for (const f of report.files)
     assert.ok(f.bytes <= 46080 && f.lines <= 800, `${f.file}: ${f.bytes} B / ${f.lines} L`)
 })
@@ -116,16 +125,43 @@ test('.agents/rules is optional when absent but fails closed when empty or unrea
   assert.match(notDirReport.errors.join('\n'), /cannot read .*rules/)
 })
 
+test('.agents/room-skills is scanned and fails closed when oversized, empty, or unreadable', t => {
+  const absent = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
+  assert.equal(checkSkillReadLimits(absent).ok, true)
+  const good = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
+  writeTree(good, 'room-skills', { 'r/SKILL.md': lines(800), 'r/ref/deep.md': 'ok\n' })
+  const goodReport = checkSkillReadLimits(good)
+  assert.equal(goodReport.ok, true, goodReport.errors.join('\n'))
+  assert.ok(goodReport.files.some(f => f.file === join(ROOM_SKILLS_DIR, 'r', 'ref', 'deep.md')))
+  const big = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
+  writeTree(big, 'room-skills', { 'r/SKILL.md': Buffer.alloc(46081, 'r'), 'r/ref.md': lines(801) })
+  const bigText = checkSkillReadLimits(big).errors.join('\n')
+  assert.match(bigText, /\.agents\/room-skills\/r\/SKILL\.md is over .*\(46081 bytes > 46080\)/)
+  assert.match(bigText, /\.agents\/room-skills\/r\/ref\.md is over .*\(801 lines > 800\)/)
+  assert.match(bigText, /on-demand reference doc/)
+  const empty = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
+  mkdirSync(join(empty, ROOM_SKILLS_DIR))
+  const emptyReport = checkSkillReadLimits(empty)
+  assert.equal(emptyReport.ok, false)
+  assert.match(emptyReport.errors.join('\n'), /no \*\.md files under .*room-skills/)
+  const notDir = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
+  writeFileSync(join(notDir, ROOM_SKILLS_DIR), 'not a directory\n')
+  const notDirReport = checkSkillReadLimits(notDir)
+  assert.equal(notDirReport.ok, false)
+  assert.match(notDirReport.errors.join('\n'), /cannot read .*room-skills/)
+})
+
 test('real CLI process exits 1 on an oversized rule and 0 on a clean tree', t => {
   const script = join(REPO_ROOT, 'scripts', 'check-skill-read-limits.ts')
   const good = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
   writeRules(good, { 'r.md': 'ok\n' })
+  writeTree(good, 'room-skills', { 'x/SKILL.md': 'ok\n' })
   const pass = spawnSync(process.execPath, [script, '--root', good], {
     encoding: 'utf8',
     timeout: 5_000,
   })
   assert.equal(pass.status, 0, pass.stderr)
-  assert.match(pass.stdout, /skill-read-limits PASS 2 files/)
+  assert.match(pass.stdout, /skill-read-limits PASS 3 files/)
   const bad = tempRepo(t, { 'a/SKILL.md': 'ok\n' })
   writeRules(bad, { 'r.md': lines(801) })
   const fail = spawnSync(process.execPath, [script, '--root', bad], {

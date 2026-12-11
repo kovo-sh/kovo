@@ -25,17 +25,7 @@ import type {
   CaptureStreamEvent,
   InteractiveLoginCaptureSession,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
-import {
-  consumeRunCompositeVerifyBudget,
-  consumeRunSealBudget,
-  DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN,
-  DEFAULT_MAX_SEALS_PER_ENDPOINT,
-  DEFAULT_MAX_SEALS_PER_RUN,
-  DerivedCapabilityVault,
-  DerivedCustodyError,
-  getRunCustodyBudgetUsage,
-  resetRunCustodyBudgets,
-} from '../src/server/boundary/custody/derived.ts'
+import { DerivedCapabilityVault } from '../src/server/boundary/custody/derived.ts'
 import { sha256Hex, signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
 import type {
   CompositeProofReceipt,
@@ -68,62 +58,7 @@ describe('M2 budgets and per-endpoint seal caps', () => {
 
   const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-  test('M2 budgets: default ceilings are 1024 composite / 4096 run seals / 256 per-endpoint seals and remain strictly bounded', (t) => {
-    assert.equal(DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN, 1024)
-    assert.equal(DEFAULT_MAX_SEALS_PER_RUN, 4096)
-    assert.equal(DEFAULT_MAX_SEALS_PER_ENDPOINT, 256)
-
-    const runComp = 'run-m2-comp-cap'
-    const runEp = 'run-m2-ep-cap'
-    const runTotal = 'run-m2-total-cap'
-    const runEnv = 'run-m2-env-cap'
-    t.after(() => {
-      resetRunCustodyBudgets(runComp)
-      resetRunCustodyBudgets(runEp)
-      resetRunCustodyBudgets(runTotal)
-      resetRunCustodyBudgets(runEnv)
-    })
-
-    // 1) composite.verify allows 1024 calls, blocks 1025th
-    for (let i = 1; i <= DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN; i += 1) {
-      assert.equal(consumeRunCompositeVerifyBudget(runComp), i)
-    }
-    assert.throws(
-      () => consumeRunCompositeVerifyBudget(runComp),
-      (err: unknown) => err instanceof DerivedCustodyError && err.code === 'CAPACITY_EXCEEDED' && /max 1024 per run/.test(err.message),
-    )
-
-    // 2) per-endpoint seal allows 256 calls on one endpoint, blocks 257th
-    for (let i = 1; i <= DEFAULT_MAX_SEALS_PER_ENDPOINT; i += 1) {
-      assert.equal(consumeRunSealBudget(runEp, 'http://app|/api/token|user_a').endpointTotal, i)
-    }
-    assert.throws(
-      () => consumeRunSealBudget(runEp, 'http://app|/api/token|user_a'),
-      (err: unknown) => err instanceof DerivedCustodyError && err.code === 'CAPACITY_EXCEEDED' && /max 256 per endpoint per run/.test(err.message),
-    )
-
-    // 3) run-wide capability custody allows 4096 across 16 endpoints, blocks 4097th
-    for (let ep = 0; ep < 16; ep += 1) {
-      for (let i = 0; i < DEFAULT_MAX_SEALS_PER_ENDPOINT; i += 1) {
-        consumeRunSealBudget(runTotal, `http://app|/api/ep-${ep}|user_a`)
-      }
-    }
-    assert.equal(getRunCustodyBudgetUsage(runTotal).sealTotal, 4096)
-    assert.throws(
-      () => consumeRunSealBudget(runTotal, 'http://app|/api/ep-17|user_a'),
-      (err: unknown) => err instanceof DerivedCustodyError && err.code === 'CAPACITY_EXCEEDED' && /max 4096 per run/.test(err.message),
-    )
-
-    // 4) Env override works and explicit option takes precedence over env
-    const compEnv = withEnv({ KOVO_MAX_COMPOSITE_VERIFIES_PER_RUN: '2' })
-    t.after(() => compEnv[Symbol.dispose]())
-    assert.equal(consumeRunCompositeVerifyBudget(runEnv), 1)
-    assert.equal(consumeRunCompositeVerifyBudget(runEnv), 2)
-    assert.throws(() => consumeRunCompositeVerifyBudget(runEnv), /max 2 per run/)
-    // Explicit override supersedes env
-    assert.equal(consumeRunCompositeVerifyBudget(runEnv, 5), 3)
-
-    // 5) Shared DerivedCapabilityVault default capacity exceeds legacy 512 ceiling
+  test('M2 budgets: shared DerivedCapabilityVault default capacity exceeds the legacy 512 ceiling', () => {
     const vault = new DerivedCapabilityVault({ runId: 'run-m2-vault-cap' })
     for (let i = 0; i < 600; i += 1) {
       vault.seal({ hopReceiptId: `h${i}`, slot: 'tok', rawValue: `secret_val_${String(i).padStart(6, '0')}` })

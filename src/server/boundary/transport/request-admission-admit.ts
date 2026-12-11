@@ -82,7 +82,7 @@ function isRawWirePathEligible(
 /**
  * Canonical single-request admission decision (the body of `RequestAdmissionEngine.admit`).
  *
- * Set `evaluateConsumingHooks: false` internally (during batch pre-flight) to run all static
+ * Set `evaluateConsumingHooks: false` internally (static pre-flight) to run all static
  * checks without consuming single-use approval grants or incrementing lease counters.
  */
 export function admitRequest(

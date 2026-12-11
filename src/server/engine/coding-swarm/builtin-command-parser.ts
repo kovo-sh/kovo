@@ -22,8 +22,10 @@
  *     line through the builtin pipe (`COMPACT_PROVE_PIPE`); non-JSON output passes through unchanged.
  *   - A heredoc together with a non-empty `stdin` argument is refused (`exit=2`): the script source is ambiguous.
  *
- * Non-builtin commands are classified `shell` and passed through untouched (the real shell parses them).
+ * Non-builtin commands are classified `shell` and passed through untouched (the real shell parses them). A refused
+ * compound call gets a cause-specific message with one runnable `try:` line (`builtin-command-refusal.ts`).
  */
+import { builtinRefusalMessage, type RefusalSegment } from './builtin-command-refusal.ts'
 
 /** Host builtins served by the coding swarm host (never by the sandbox shell). */
 export const CODING_SWARM_HOST_BUILTINS: ReadonlySet<string> = new Set(['kovo-run', 'kovo-board'])
@@ -86,13 +88,21 @@ interface PendingHeredoc {
 
 const usage = (message: string): ParsedCodingSwarmCommand => ({ kind: 'error', exit: 2, message })
 
-const chainRefusal = (builtin: string): ParsedCodingSwarmCommand =>
-  usage(
-    `bash: ${builtin} is a host builtin and cannot be piped except to one stdin-only jq, rg, grep, wc, head, ` +
-      "tail or sed -n '<N>,<M>p' filter (`2>&1` / `2>/dev/null` before the pipe are accepted and inert). " +
-      'Only `&&` / `;` chains of host builtins (kovo-run, kovo-board) are supported; chaining with any other command, ' +
-      'redirection and shell substitution are unsupported. Emit each other command as a separate bash call.',
-  )
+/** `segment`'s source text with every heredoc body inside its span cut out (bodies follow the line they open on). */
+function segmentText(
+  command: string,
+  segment: Segment,
+  bodySpans: ReadonlyArray<readonly [number, number]>,
+): string {
+  let text = ''
+  let from = segment.start
+  for (const [start, end] of bodySpans) {
+    if (end <= from || start >= segment.end) continue
+    text += command.slice(from, Math.max(from, start))
+    from = Math.min(end, segment.end)
+  }
+  return (text + command.slice(from, segment.end)).trim()
+}
 
 const isOpChar = (ch: string): boolean => ch === '|' || ch === '&' || ch === ';' || ch === '\n'
 const isBlank = (ch: string): boolean => ch === ' ' || ch === '\t' || ch === '\r'
@@ -567,6 +577,25 @@ const isInertPrefix = (s: Segment): boolean =>
       s.words[0] === 'set' &&
       s.words.slice(1).every(w => SET_OPTION_WORD.test(w))))
 
+/** The refusal's view of one lexed segment (`builtin-command-refusal.ts`). */
+function refusalSegmentOf(
+  command: string,
+  s: Segment,
+  bodySpans: ReadonlyArray<readonly [number, number]>,
+  builtins: ReadonlySet<string>,
+): RefusalSegment {
+  const head = unwrapCommandPrefix(s.words)[0]
+  return {
+    text: segmentText(command, s, bodySpans),
+    builtin: head !== undefined && builtins.has(head),
+    inert: isInertPrefix(s),
+    unsafe: s.unsafeSyntax,
+    backtick: s.quotedBacktick && head !== 'kovo-board',
+    heredoc: s.heredocs.length > 0,
+    filter: readOnlyPipeArgv(s.words) !== undefined,
+  }
+}
+
 /** Index of the closing `"` (honouring backslash escapes), or -1. */
 function closingDoubleQuote(s: string, from: number): number {
   for (let j = from; j < s.length; j++) {
@@ -601,6 +630,14 @@ export function parseCodingSwarmCommand(
   const builtin = builtinHeads(lexed.segments)
   if (builtin === undefined) return { kind: 'shell', command }
   const { segments, operators } = peelLeadingInert(lexed.segments, lexed.operators)
+  const chainRefusal = (name: string): ParsedCodingSwarmCommand =>
+    usage(
+      builtinRefusalMessage(
+        name,
+        segments.map(s => refusalSegmentOf(trimmed, s, lexed.bodySpans, builtins)),
+        operators,
+      ),
+    )
   if (operators.length > 0 && operators.every(isChainOp))
     return builtinChain(segments, builtins, stdin) ?? chainRefusal(builtin)
   const only = segments[0]!

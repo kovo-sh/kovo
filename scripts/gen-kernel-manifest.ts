@@ -9,9 +9,8 @@
  *      `assess*`, `verify*Receipt`, `evaluate*Oracle`, `evaluateClaims`,
  *      or `evaluateV8OracleFamily` is a kernel root.
  *   2. Explicit confirmation-entry roots: the pure verdict halves of the demoted verification runners —
- *      the W4-A2 cores `kernel/receipts/{composite-host,script-replay}.ts`, and the W4-A3 core
- *      `kernel/receipts/composite-script.ts` (W4-A3 demoted `verify-rpc.ts`, `verify-support.ts`,
- *      `verify-runner.ts` and `agent-script-proof.ts` to `src/server/verify/{rpc,script}/**`).
+ *      the W4-A2 core `kernel/receipts/composite-host.ts` (the prod-dead script-replay / composite-script
+ *      verdict cores were deleted by BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR).
  *      A root whose file or symbol disappears FAILS `--check` (no silent drop on moves).
  *   3. Call-graph walk from pure verdict/oracle root functions (`verifyReceipt`,
  *      `evaluateClaims`, `verifyCompositeReceipt`, `evaluateTerminalOracle`,
@@ -129,14 +128,6 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
     file: 'src/server/kernel/receipts/composite-host.ts',
     symbols: ['inspectCompositeHostOrigin', 'resolveCompositeTerminalExchange', 'resolveAgentProofPersistenceGate'],
   },
-  // W0-B / W4-A2: the pure `kovo_verify` VerifyVerdict core for every agent-authored proof script. The
-  // demoted runner `src/server/verify/script/verify-runner.ts::verifyScript` (W4-A3, layer `verify`) only runs
-  // the attempts and relays this verdict unchanged (all `{ confirmed: true }` decisions live here).
-  { file: 'src/server/kernel/receipts/script-replay.ts', symbols: ['evaluateScriptReplayVerdict', 'findUnhandledServerError5xx'] },
-  // W4-A3: the multi-hop CompositeProofReceipt verdict of agent proof scripts; the demoted I/O shell
-  // `src/server/verify/script/agent-script-proof.ts::runAgentScriptProof` relays it. (`VerifyRpcServer`,
-  // now `src/server/verify/rpc/verify-rpc.ts`, relays `evaluateClaims` / `verifyCompositeReceipt` verdicts.)
-  { file: 'src/server/kernel/receipts/composite-script.ts', symbols: ['evaluateCompositeScriptVerdict', 'selectDeepestConfirmedComposite'] },
   // Pure structural-diff helpers invoked by `verify-claims.ts::evaluateStructuralDiffClaim` via registered claim dispatch.
   { file: 'src/server/kernel/support/structural-diff.ts', symbols: ['structuralDiffNormalized', 'assessStructuralDifferential'] },
   // W4-A3 pure boolean-pair minting/parity guard (zero I/O, zero purity violations).

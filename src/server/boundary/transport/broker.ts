@@ -32,7 +32,7 @@ import {
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { RequestAdmissionEngine } from './request-admission.ts'
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
-import { extractTlsMetadata, RaceBarrier, type TransportConfig } from './transport.ts'
+import { extractTlsMetadata, type TransportConfig } from './transport.ts'
 import { requireExchangeResult } from './pipeline.ts'
 import type { BrokerPort, PipelineTrace, Protocol } from './spi.ts'
 import { acquireOriginWirePermit, type OriginBudgetBreakerConfig } from './origin-budget-breaker.ts'
@@ -61,7 +61,6 @@ export type {
 } from './broker-types.ts'
 export { resolveJarKey } from './broker-jar.ts'
 export type { BrowserMirrorCookie, ResolvedJarKey } from './broker-jar.ts'
-export type { BrokerRaceBurstResult, RaceBurstSummary } from './broker-race.ts'
 export type {
   BrokerWebsocketFrame, BrokerWebsocketRequest, BrokerWebsocketResult, WebsocketTransport,
 } from './broker-ws.ts'
@@ -80,8 +79,6 @@ export type Transport = (
     maxBodyBytes?: number
     readBody?: boolean
     rejectUnauthorized?: boolean
-    /** Present only for HTTP/2 race bursts; releases synchronized stream headers. */
-    raceBarrier?: RaceBarrier
     /** H-2: Tenant namespace for per-tenant kill-switch checks. */
     tenantId?: string | null
     /** H-2: Optional kill-switch instance. */
@@ -592,7 +589,6 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       reauthAttempted?: boolean
       refreshedPersonaHeaders?: Record<string, string>
       raceBurst?: boolean
-      raceBarrier?: RaceBarrier
     },
   ): Promise<BrokerExchangeResult> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (once per redirect hop) -> h1 Transport -> PROJECTORS.

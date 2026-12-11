@@ -1,5 +1,5 @@
 /**
- * Structural authz pieces: privilege-tier lattice, AST deny-gate excision and shapes, data-access obligations and
+ * Structural authz pieces: privilege-tier lattice, AST deny-gate excision, data-access obligations and
  * policy-model deny signals, each paired with a clean twin (properly guarded / scoped) that must yield no lead.
  */
 import assert from 'node:assert/strict'
@@ -9,7 +9,6 @@ import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import ts from 'typescript'
 import {
-  denyGateShape,
   privilegeTierOf,
   residualDenyText,
 } from '../src/server/discovery/audit/privilege-tier-lattice.ts'
@@ -241,56 +240,5 @@ export class TeamController {
       ),
       [],
     )
-  })
-})
-
-describe('structural deny-gate shapes (no callee-name grammar)', () => {
-  /** Shape of the call to `target` inside `body` (syntax-only parse). */
-  const shapeOf = (body: string, target: string) => {
-    const sf = ts.createSourceFile(
-      'gate.ts',
-      `async function h(req: any, id: string, uid: string) {\n${body}\n}`,
-      ts.ScriptTarget.Latest,
-      true,
-    )
-    let found: ts.CallExpression | undefined
-    const visit = (n: ts.Node): void => {
-      if (!found && ts.isCallExpression(n) && n.expression.getText(sf) === target) found = n
-      ts.forEachChild(n, visit)
-    }
-    visit(sf)
-    assert.ok(found, `call ${target} present`)
-    // Caller taint by provenance (request + the routed id); `uid` is an untainted context value, never a name match.
-    return denyGateShape(found, new Set(['req', 'id']))
-  }
-  it('classifies assertion / decision / lookup gates by shape', () => {
-    assert.deepEqual(shapeOf('await guardDoc(id, uid)', 'guardDoc'), {
-      shape: 'assertion',
-      bindsResource: true,
-    })
-    assert.deepEqual(shapeOf("await gateRole(uid, ['ADMIN'])", 'gateRole'), {
-      shape: 'assertion',
-      bindsResource: false,
-    })
-    assert.deepEqual(shapeOf('if (!(await svc.decide(id, uid))) throw new Error()', 'svc.decide'), {
-      shape: 'decision',
-      bindsResource: true,
-    })
-    assert.deepEqual(
-      shapeOf('const m = await svc.find(id, uid)\nif (!m) return null', 'svc.find'),
-      {
-        shape: 'lookup',
-        bindsResource: true,
-      },
-    )
-  })
-  it('rejects non-gate shapes: discarded single-reference calls, ORM object args, untested lookups', () => {
-    assert.equal(shapeOf('await audit.log(id)', 'audit.log'), undefined)
-    assert.equal(
-      shapeOf('await db.doc.update({ where: { id }, data: req.body })', 'db.doc.update'),
-      undefined,
-    )
-    assert.equal(shapeOf('const m = await svc.find(id, uid)\nreturn m', 'svc.find'), undefined)
-    assert.equal(shapeOf('if (await svc.decide(id, uid)) console.log(id)', 'svc.decide'), undefined)
   })
 })

@@ -74,7 +74,7 @@ from LLM discovery before spending live tokens or editing production code.
   1-hop `@coordinator` action pack alongside per-app `CLOSE`/`PARTIAL`/`LOST`
   lenses, and forbids re-running the live cohort until the `<30s / $0`
   fault-injection test passes (see
-  [`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md) #19).
+  [`proactive-reflexes.md`](../../room-skills/room-manager/rules/proactive-reflexes.md) #19).
 
 ### Gate 3 — Controlled 3-Arm Ablation (`~/foundry`-Only, Zero `~/guardian` Contamination)
 
@@ -121,5 +121,5 @@ from LLM discovery before spending live tokens or editing production code.
    `$0 / <30s` fault-injection chaos regression test requirement to its 1-hop
    `@coordinator` action pack alongside per-app `CLOSE`/`PARTIAL`/`LOST` lenses,
    and no live cohort re-run is permitted until the `<30s / $0` fault-injection
-   test passes ([`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md)
+   test passes ([`proactive-reflexes.md`](../../room-skills/room-manager/rules/proactive-reflexes.md)
    #19).

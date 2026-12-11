@@ -5,7 +5,7 @@
  *      200 KB base64 upload never throws `RangeError` out of `buildEvidenceFactGraph`.
  *   2. tenancy peer isolation: a depth-3 Relay `pageInfo.hasNextPage` / REST `meta.pagination.has_more` baseline is a
  *      truncated page, never proof the object is absent from the peer's collection.
- *   3. composite script verdict: an attempt carrying the unhandled-5xx marker is never a clean session.
+ *   3. (retired with the prod-dead composite-script verdict core, BL-DELETE-DEAD-KERNEL-RECEIPTS-AND-RAR.)
  *   4. signed-URL `unauth_write_mint`: a probe-only query `api_key` / custom API-key header rejects fail-closed.
  */
 import assert from 'node:assert/strict'
@@ -27,11 +27,6 @@ import {
   type TenancyCanaryInput,
   type TenancyCanaryVerdict,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import {
-  evaluateCompositeScriptVerdict,
-  type V8CompositeProofBundle,
-} from '../src/server/kernel/receipts/composite-script.ts'
-import type { VerifyVerdict } from '../src/server/kernel/receipts/script-replay.ts'
 import {
   dataPayloadContainsCanary,
   stripErrorSubtrees,
@@ -290,75 +285,6 @@ test('peer isolation: a has-next-page marker past the registered JSON-walk depth
   // Past the ceiling the marker is unseen: the page is never treated as complete, whatever the hidden value.
   assert.equal(sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, true)))), reject)
   assert.equal(sig(runCase(peerWithBaseline(deep(KERNEL_JSON_WALK_MAX_DEPTH, false)))), reject)
-})
-
-// ------------------------------------------------------------------------------------------------
-// 3. Composite script verdict: unhandled 5xx alongside an oracle failure
-// ------------------------------------------------------------------------------------------------
-
-function attempt(nonce: string, over: Record<string, unknown> = {}) {
-  return {
-    attempt: 1,
-    nonce,
-    exitCode: 0,
-    signaturesValid: true,
-    nonceMismatch: false,
-    rejectedBy: 'oracle',
-    oraclePassed: false,
-    failures: ['oracle'],
-    missingEvidence: ['oracle'],
-    ...over,
-  }
-}
-function verdictOf(attempts: unknown[]): VerifyVerdict {
-  return {
-    confirmed: false,
-    reason: 'oracle_failed',
-    rejectedBy: 'oracle',
-    missingEvidence: ['oracle'],
-    disagreements: [],
-    claimTitle: null,
-    detail: 'relayed',
-    attempts,
-  } as unknown as VerifyVerdict
-}
-function bundle(chainId: string): V8CompositeProofBundle {
-  return {
-    receipt: {
-      chainId,
-      terminalVulnClass: 'bola',
-      hops: [
-        { hopId: 'h1', entityId: null },
-        { hopId: 'h2', entityId: '42' },
-      ],
-      terminalImpact: { terminalHopId: 'h2', oracleFamily: 'cross_tenant_read' },
-    },
-    verification: {
-      confirmed: true,
-      hopCount: 2,
-      terminalEndpoint: '/api/v1/orders/42',
-      terminalOracleFamily: 'cross_tenant_read',
-      verifiedEdges: [{}],
-    },
-    hopActors: {},
-  } as unknown as V8CompositeProofBundle
-}
-
-test('composite verdict: an oracle-failed attempt that also hit an unhandled 5xx is never a clean session', () => {
-  const run = (attempts: unknown[], doubleReplay = false) =>
-    evaluateCompositeScriptVerdict({
-      verdict: verdictOf(attempts),
-      doubleReplay,
-      firstComposites: [bundle('C1')],
-      secondComposites: doubleReplay ? [bundle('C1')] : undefined,
-      claimTitle: null,
-    })
-  const fiveXx = { missingEvidence: ['non_5xx_clean_response', 'oracle'] }
-  assert.equal(run([attempt('n1', fiveXx)]), null)
-  assert.equal(run([attempt('n1', { ...fiveXx, rejectedBy: 'server_error' })]), null)
-  assert.equal(run([attempt('n1'), attempt('n2', fiveXx)], true), null)
-  assert.equal(run([attempt('n1')])?.kind, 'confirmed')
-  assert.equal(run([attempt('n1'), attempt('n2')], true)?.kind, 'confirmed')
 })
 
 // ------------------------------------------------------------------------------------------------

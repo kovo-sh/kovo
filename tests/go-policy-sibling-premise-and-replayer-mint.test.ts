@@ -4,8 +4,6 @@
  *      the group / route middleware role premise; an interface-typed field or an unguarded registration binds nothing.
  *   2. A concrete non-digit path segment (slug / channel) binds the unique most specific `:param` route template; an
  *      exact static route always wins and an ambiguous tie fails closed.
- *   3. An attested router sibling guard the kernel can never accept (read probe, 1–2 char subject, sub-admin role)
- *      does not shadow the operation's own verified premise.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -16,10 +14,7 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import {
-  routerSiblingPremiseEligible,
-  slotResolvedRouteKey,
-} from '../src/server/discovery/audit/sibling-premise-eligibility.ts'
+import { slotResolvedRouteKey } from '../src/server/discovery/audit/sibling-premise-eligibility.ts'
 import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -168,32 +163,4 @@ test('Go struct-field premise binds a non-digit concrete probe key end to end', 
     ),
     undefined,
   )
-})
-
-test('router sibling eligibility mirrors the kernel structural rules (read, role tier, subject entropy, self)', () => {
-  const probes = [
-    { pathTemplate: '/api/teams/:id/members', concretePath: '/api/teams/48213/members' },
-  ]
-  const base = {
-    operationKey: 'POST /api/teams/:id/members',
-    requiredRole: 'owner',
-    actorSubject: 'org_member',
-    probes,
-  }
-  assert.equal(routerSiblingPremiseEligible(base), true)
-  assert.equal(
-    routerSiblingPremiseEligible({ ...base, operationKey: 'GET /api/teams/:id/members' }),
-    false,
-  )
-  assert.equal(routerSiblingPremiseEligible({ ...base, requiredRole: 'manager' }), false)
-  assert.equal(routerSiblingPremiseEligible({ ...base, actorSubject: undefined }), false)
-  assert.equal(routerSiblingPremiseEligible({ ...base, probes: [] }), false)
-  const shortId = [
-    { pathTemplate: '/api/teams/:id/members', concretePath: '/api/teams/42/members' },
-  ]
-  assert.equal(routerSiblingPremiseEligible({ ...base, probes: shortId }), false)
-  const selfOnly = [{ pathTemplate: '/api/users/:id', concretePath: '/api/users/org_member' }]
-  assert.equal(routerSiblingPremiseEligible({ ...base, probes: selfOnly }), false)
-  const lowEntropy = [{ pathTemplate: '/api/teams/{slug}', concretePath: '/api/teams/abcdef' }]
-  assert.equal(routerSiblingPremiseEligible({ ...base, probes: lowEntropy }), false)
 })

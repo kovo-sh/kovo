@@ -48,7 +48,6 @@ import {
   sessionSeamRunFields,
 } from '../orchestration/run-session-turn-sources.ts'
 import { releaseScopedBrowserForRun } from '../orchestration/browser-lifecycle.ts'
-import { resetRunCustodyBudgets } from '../boundary/custody/derived.ts'
 import { disposePrincipalCustodyStore } from '../boundary/custody/principal.ts'
 import { disposeRunScope } from '../run-disposers.ts'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
@@ -544,7 +543,7 @@ export interface RunHostStateRelease {
 
 /**
  * Release the run's host-held per-run state at cell end — the same set `Execution`'s `RunActor` disposes (ScopedBrowser
- * contexts, broker jars + persona custody, derived custody budgets, the principal custody store, the OOB canary
+ * contexts, broker jars + persona custody, the principal custody store, the OOB canary
  * subscription, the sandbox warm pool and its `runsnap-*` staging) — then the run's native `RunScope` and its
  * `registerRunDisposer` registry (the graph scope is only a child of it). Every step runs even when one fails; failures
  * are returned, never swallowed.
@@ -557,7 +556,6 @@ export async function releaseRunHostState(
   const steps: readonly (() => unknown)[] = [
     () => releaseScopedBrowserForRun(services.browser, runId),
     () => services.broker.disposeRun(runId),
-    () => resetRunCustodyBudgets(runId),
     () => disposePrincipalCustodyStore(runId, storage.directory),
     () => services.canaryBroker.unsubscribeRun(runId),
     () => services.backend?.evictRunWarmPool?.(runId),

@@ -77,6 +77,7 @@ const redeemerProbe = exchange({
   roleTag: 'probe',
 })
 const unavailablePort: ProveGuardAnchorPort = { kind: 'unavailable', reason: 'no_repo' }
+const unbound = { kind: 'unbound', reason: 'no run fact log' } as const
 
 describe('canary-origin mints reach the rejected round contract checklist (real seam, loopback)', () => {
   it('corsCanaryOrigin reads minted on a rejected header_contract cors round', async t => {
@@ -139,6 +140,7 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
       result,
       exchanges: [grantHop, redeemerProbe],
       guardAnchors: unavailablePort,
+      evidence: unbound,
     })
     assert.deepEqual(lines, [
       'grant hop: #1 owner [victimSetup] POST /api/docs/<uuid:36>/share -> 201 ' +
@@ -153,6 +155,7 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
       result: { ...result, hint: 'intervening_share_or_grant: run-wide grant gx-elsewhere' },
       exchanges: [redeemerProbe],
       guardAnchors: unavailablePort,
+      evidence: unbound,
     })
     assert.equal(lines.length, 2)
     assert.match(lines[0]!, /^grant hop: outside this round's transcript/)
@@ -180,6 +183,7 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
         result,
         exchanges: record.exchanges,
         guardAnchors: unavailablePort,
+        evidence: unbound,
       }),
     })
     const hint = out.hint ?? ''
@@ -226,6 +230,7 @@ describe('guard_anchor_* detail names the nearest host-verified guard', () => {
       result,
       exchanges: [probe],
       guardAnchors: port,
+      evidence: unbound,
     })
     assert.equal(rest.length, 0)
     assert.equal(seen.length, 1, 'resolver keyed to the probe operation')
@@ -236,19 +241,34 @@ describe('guard_anchor_* detail names the nearest host-verified guard', () => {
 
   it('unresolved: surfaces the resolver reason; no mount / no guard stage: no detail', () => {
     const port = mounted(() => ({ kind: 'unresolved', reason: 'no_verified_route_guard' }))
-    const lines = proveRejectionDetailOf({ result, exchanges: [probe], guardAnchors: port })
+    const lines = proveRejectionDetailOf({
+      result,
+      exchanges: [probe],
+      guardAnchors: port,
+      evidence: unbound,
+    })
     assert.equal(lines.length, 1)
     assert.match(
       lines[0]!,
       /^guard anchor: no host-verified route guard for .+ \(no_verified_route_guard\)$/,
     )
     assert.deepEqual(
-      proveRejectionDetailOf({ result, exchanges: [probe], guardAnchors: unavailablePort }),
+      proveRejectionDetailOf({
+        result,
+        exchanges: [probe],
+        guardAnchors: unavailablePort,
+        evidence: unbound,
+      }),
       [],
     )
     const other = { reasonCode: 'same_tenant', failedStage: 'same_tenant' }
     assert.deepEqual(
-      proveRejectionDetailOf({ result: other, exchanges: [probe], guardAnchors: port }),
+      proveRejectionDetailOf({
+        result: other,
+        exchanges: [probe],
+        guardAnchors: port,
+        evidence: unbound,
+      }),
       [],
     )
   })

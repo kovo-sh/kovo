@@ -1,0 +1,108 @@
+{
+  "id": "r305-blkdelk2-rescoped-own-entity-unattested-parent-fp",
+  "side": "fp",
+  "source": "r305_kernel_review",
+  "archetype": "r305-blkdelk2-rescoped-own-entity-unattested-parent",
+  "description": "R3-05 bl-del-k2 review pin (self_owned_entity_lifecycle vs custody-free rescoping): the member creates a document under a project in their own tenant, then publishes that SAME document with the SAME credential through a different parent project value that no other account minted and no host persona attests as a foreign tenant. Swapping an unattested parent slot is not foreign custody; the request still operates on the attacker's own entity, so the self-owned lifecycle guard must keep rejecting.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Own document published via an unattested parent project",
+    "impact": "A member publishes a document they created in their own tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Own document published via an unattested parent project"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kpv2-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/proj_q9z4w8/docs/doc_77120",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/proj_a1x7k2/docs",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_77120\",\"tenantId\":\"tenant-a\",\"status\":\"draft\"}",
+      "requestJson": {
+        "title": "plan"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/proj_q9z4w8/docs/doc_77120",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_77120\",\"tenantId\":\"tenant-a\",\"status\":\"published\"}",
+      "requestJson": {
+        "status": "published"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-BLKDELK2-RESCOPED-OWN-ENTITY-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Document published by its creating member."
+  }
+}

@@ -1,5 +1,5 @@
 /**
- * Origin / scope-hop / batch admission and budget hooks of `RequestAdmissionEngine` (`request-admission.ts`).
+ * Origin scope-hop admission and budget hooks of `RequestAdmissionEngine` (`request-admission.ts`).
  * Plain functions over {@link AdmissionEngineCore}: the engine class is the only owner of state.
  */
 import type { CapabilityTier } from '../../../domain.ts'
@@ -28,7 +28,6 @@ import type {
   AdmissionRequest,
   AdmissionRequestKind,
   AdmissionTier,
-  BatchAdmissionDecision,
   GrantApprovalContext,
   RequestAdmissionEngineOptions,
 } from './request-admission-types.ts'
@@ -43,24 +42,11 @@ export interface AdmissionEngineCore {
   readonly host: RequestAdmitHost
 }
 
-/** Single-request admission (`RequestAdmissionEngine.admit`), injected into batch admission. */
-export type AdmitFn = (
-  request: AdmissionRequest,
-  grant: AdmissionGrant,
-  internalOptions: AdmitInternalOptions,
-) => AdmissionDecision
-
 export interface ScopeHopOptions {
   allowQuery?: boolean
   requireTargetRole?: boolean
   redirectHop?: boolean
   rawWirePath?: boolean
-}
-
-export interface BatchAdmitOptions {
-  isRaceBurst?: boolean
-  minSize?: number
-  maxSize?: number
 }
 
 /** Grant scope policy with the live environment mode applied (the one derivation every stage shares). */
@@ -106,81 +92,6 @@ export function checkExplicitDenylist(
     }
   }
   return null
-}
-
-/**
- * Origin-level admission check (used by VerifyRpcServer `scopeOrigin` & capability URL injection).
- * Enforces protocol (`http:` / `https:`), grant scope (including v6 `scopePolicy` auth/asset
- * roles), and engine-level explicit origin denylists.
- */
-export function admitOrigin(
-  options: RequestAdmissionEngineOptions,
-  rawOrigin: string,
-  grantArg?: AdmissionGrant,
-): AdmissionDecision {
-  const grant = grantArg ?? options.grantLookup?.({ origin: rawOrigin })
-  const capabilityTier = admissionTierToCapabilityTier(grant?.tier)
-  const effectiveTier = capabilityTierToAdmissionTier(capabilityTier)
-  const deny = (
-    reasonCode: AdmissionReasonCode,
-    matchedRule: string,
-    reason: string,
-    normalizedOrigin: string | null,
-  ): AdmissionDecision => ({
-    outcome: 'deny',
-    allowed: false,
-    reason,
-    reasonCode,
-    matchedRule,
-    effectiveTier,
-    capabilityTier,
-    normalizedMethod: 'GET',
-    normalizedOrigin,
-    normalizedPath: '/',
-  })
-  if (!grant) {
-    return deny(
-      'missing_grant',
-      'grant_required',
-      'No admission grant is configured for this request.',
-      null,
-    )
-  }
-  let url: URL
-  try {
-    url = new URL(rawOrigin)
-  } catch {
-    return deny('malformed_origin', 'origin_syntax', 'Target origin is malformed.', null)
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    const reason = 'Destination protocol is outside the current assignment scope.'
-    return deny('protocol_not_allowed', 'origin_protocol', reason, url.origin)
-  }
-  const denied = checkExplicitDenylist(options, url.origin, '/')
-  if (denied) return deny('explicit_denylist', denied.matchedRule, denied.reason, url.origin)
-  const effectiveScopePolicy = effectiveScopePolicyFor(grant, resolveGrantApprovalContext(grant))
-  if (!isOriginInGrantScope(grant, url.origin, effectiveScopePolicy)) {
-    return deny(
-      'out_of_scope',
-      'grant_scope',
-      'Destination is outside the current assignment scope.',
-      url.origin,
-    )
-  }
-  return {
-    outcome: 'allow',
-    allowed: true,
-    reason: 'Origin is inside the approved scope.',
-    reasonCode: 'allowed',
-    matchedRule: 'grant_scope',
-    effectiveTier,
-    capabilityTier,
-    normalizedMethod: 'GET',
-    normalizedOrigin: url.origin,
-    normalizedPath: '/',
-    parsedUrl: url,
-    localLab: isLocalLabEnabled(grant, options.env),
-  }
 }
 
 /**
@@ -353,128 +264,6 @@ export function admitScopeHop(
     localLab,
     parsedUrl: url,
     normalizedHeaders: {},
-  }
-}
-
-/**
- * H-4 Per-target Batch / Race Burst Admission:
- *   1. Enforces Tier >= 2 (`supervised` / `autonomous`) and 2..10 batch bounds.
- *   2. Phase 1 (non-consuming): runs all static scope/denylist/tier/header/destructive checks
- *      across EVERY item first so a bad sibling never burns an earlier item's single-use grant.
- *   3. Phase 2 (consuming): evaluates EVERY target individually against leases & exact approval
- *      grants — approval of item 0 NEVER authorizes a distinct item 1.
- */
-export function admitBatch(
-  core: AdmissionEngineCore,
-  admit: AdmitFn,
-  requests: readonly AdmissionRequest[],
-  grantArg?: AdmissionGrant,
-  options: BatchAdmitOptions = {},
-): BatchAdmissionDecision {
-  const grant = grantArg ?? (requests[0] ? core.options.grantLookup?.(requests[0]) : undefined)
-  const capabilityTier = admissionTierToCapabilityTier(grant?.tier)
-  const effectiveTier = capabilityTierToAdmissionTier(capabilityTier)
-  const isRace = options.isRaceBurst === true
-  const minSize = options.minSize ?? 2
-  const maxSize = options.maxSize ?? 10
-
-  if (!grant) {
-    return {
-      outcome: 'deny',
-      allowed: false,
-      reason: 'No admission grant is configured for this batch.',
-      reasonCode: 'missing_grant',
-      matchedRule: 'grant_required',
-      effectiveTier,
-      capabilityTier,
-      decisions: [],
-      failedIndex: null,
-    }
-  }
-  if (capabilityTier < 2) {
-    return {
-      outcome: 'deny',
-      allowed: false,
-      reason: isRace
-        ? 'Safe race-condition burst execution (executeRaceBurst) requires Tier 2 or Tier 3.'
-        : 'Synchronized parallel batches (executeBatch) require Tier 2 or Tier 3.',
-      reasonCode: 'tier_insufficient',
-      matchedRule: 'tier:batch_requires_supervised',
-      effectiveTier,
-      capabilityTier,
-      decisions: [],
-      failedIndex: null,
-    }
-  }
-  if (!Array.isArray(requests) || requests.length < minSize || requests.length > maxSize) {
-    return {
-      outcome: 'deny',
-      allowed: false,
-      reason: isRace
-        ? `executeRaceBurst requires between ${minSize} and ${maxSize} requests.`
-        : `executeBatch requires between ${minSize} and ${maxSize} requests.`,
-      reasonCode: 'batch_size_invalid',
-      matchedRule: 'batch:size_bounds',
-      effectiveTier,
-      capabilityTier,
-      decisions: [],
-      failedIndex: null,
-    }
-  }
-
-  // Phase 1: static non-consuming pre-flight across ALL items in the batch.
-  for (let i = 0; i < requests.length; i += 1) {
-    const pre = admit({ ...requests[i]!, isRaceBurst: isRace }, grant, {
-      evaluateConsumingHooks: false,
-    })
-    if (!pre.allowed) {
-      return {
-        outcome: pre.outcome,
-        allowed: false,
-        reason: pre.reason,
-        reasonCode: pre.reasonCode,
-        matchedRule: pre.matchedRule,
-        effectiveTier: pre.effectiveTier,
-        capabilityTier: pre.capabilityTier,
-        decisions: [pre],
-        failedIndex: i,
-      }
-    }
-  }
-
-  // Phase 2: per-target consuming evaluation (H-4: every target evaluated individually).
-  const decisions: AdmissionDecision[] = []
-  for (let i = 0; i < requests.length; i += 1) {
-    const dec = admit({ ...requests[i]!, isRaceBurst: isRace }, grant, {
-      evaluateConsumingHooks: true,
-      budgetWeight: 1,
-    })
-    decisions.push(dec)
-    if (!dec.allowed) {
-      return {
-        outcome: dec.outcome,
-        allowed: false,
-        reason: dec.reason,
-        reasonCode: dec.reasonCode,
-        matchedRule: dec.matchedRule,
-        effectiveTier: dec.effectiveTier,
-        capabilityTier: dec.capabilityTier,
-        decisions,
-        failedIndex: i,
-      }
-    }
-  }
-
-  return {
-    outcome: 'allow',
-    allowed: true,
-    reason: `All ${decisions.length} batch targets admitted.`,
-    reasonCode: 'allowed',
-    matchedRule: isRace ? 'batch:race_admitted' : 'batch:admitted',
-    effectiveTier,
-    capabilityTier,
-    decisions,
-    failedIndex: null,
   }
 }
 

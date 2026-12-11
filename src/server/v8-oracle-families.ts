@@ -28,6 +28,7 @@ import {
 import { boundedContains } from './kernel/oracles/tenancy-visibility.ts'
 import { protocolOperationsAgree } from './kernel/invariants/victim-setup-idor.ts'
 import { decodeProtocolRequest } from './protocol/operation-ir.ts'
+import { CREDENTIAL_HEADERS } from './core/http/credential-headers.ts'
 import {
   evaluateUniversalImpactForFamily,
   type UniversalImpactInput,
@@ -1935,7 +1936,6 @@ const ACCESS_EXEMPT_RE =
 const AUTH_LOGIC_CLASSES = words(
   'auth_bypass authentication_bypass broken_auth business_logic workflow_bypass workflow_skip invariant_violation stale_privilege_use',
 )
-const TENANT_SCOPE_SEG_RE = /^(?:orgs?|organizations?|tenants?|workspaces?)$/i
 const PAGINATION_KEY_RE =
   /^(?:next_?(?:page_?)?token|prev(?:ious)?_?(?:page_?)?token|page_?token|(?:continuation|resume|scroll|sync|cursor)_?token|(?:next_?|prev_?)?cursor)$/i
 const SENSITIVE_WORDS = words(
@@ -2194,8 +2194,7 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     (contract === 'access_control' && !ACCESS_EXEMPT_RE.test(normCls)) ||
     AUTH_LOGIC_CLASSES.has(normCls.toLowerCase())
   if (!isPrivEscCls && !isCrossTenantCls && !isAccOrLogic) return null
-  const cleanPath = normalizeGuardPath(stepRt(term)),
-    reads = stepReadsState(term.step)
+  const reads = stepReadsState(term.step)
   const tAct = guardActorOf(term),
     cAct = tCtrl ? guardActorOf(tCtrl) : null
   const own = new Set<string>([...attackerTenants].map(normKey).filter(Boolean))
@@ -2213,14 +2212,8 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     const m = l ? SLUG_LABEL_RE.exec(l) : null
     if (m?.[1]) own.add(m[1].toLowerCase())
   }
-  const segs = cleanPath.split('/').filter(Boolean),
+  const segs = normalizeGuardPath(stepRt(term)).split('/').filter(Boolean),
     lastSeg = segs[segs.length - 1] ?? ''
-  const sIdx = segs.findIndex(s => TENANT_SCOPE_SEG_RE.test(s)),
-    sTen = sIdx >= 0 ? (segs[sIdx + 1] ?? null) : null
-  const pathForeign = Boolean(sTen && own.size > 0 && !matchesAnyOwn(sTen, own))
-  const ownScoped = ownTenantOnly || Boolean(!hasForeign && sTen && matchesAnyOwn(sTen, own))
-  const mintErr = selfMintedCapabilityError(p, own, ownScoped)
-  if (mintErr) return mintErr
   const sameCred = p.sameCred ?? ((a: HEntry, b: HEntry) => guardActorOf(a) === guardActorOf(b))
   const sameAcct = p.sameAccount
     ? (a: HEntry, b: HEntry) => sameCred(a, b) || p.sameAccount!(a, b)
@@ -2228,6 +2221,21 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
   const all = [...(entriesById?.values() ?? [])],
     tFam = entryFam(term),
     tOrig = (term as GuardChronoEntry).origin
+  // Tenant scope by value + custody, never by path noun: own = a segment equal to an own tenant token; foreign = a
+  // non-own segment equal to the host-attested tenant of, or (dynamic) minted by, another account outside own tenants.
+  const other = (e: HEntry | null): e is HEntry =>
+    Boolean(e && !sameAcct(e, term) && !matchesAnyOwn(e.step.actor.tenant, own))
+  const dynSegs = segs.filter(s => DYNAMIC_SEG_RE.test(s) && !matchesAnyOwn(s, own))
+  const pathForeign =
+    own.size > 0 &&
+    (dynSegs.some(s => other(findEntityCreationExchange(s, all, tOrig))) ||
+      all.some(
+        e => other(e) && segs.some(s => matchesExactTenantIdentifier(s, e.step.actor.tenant)),
+      ))
+  const ownScoped =
+    ownTenantOnly || (!hasForeign && !pathForeign && segs.some(s => matchesAnyOwn(s, own)))
+  const mintErr = selfMintedCapabilityError(p, own, ownScoped)
+  if (mintErr) return mintErr
   const ownCr =
     !hasForeign && !pathForeign && !isCrossTenantCls && !termMintedCred
       ? [
@@ -2238,7 +2246,10 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
           .map(cid => ({ cid, cr: findEntityCreationExchange(cid, all, tOrig) }))
           .find(x => Boolean(x.cr))
       : null
-  if (ownCr?.cr && ownCr.cr.exchangeId !== term.exchangeId && sameAcct(ownCr.cr, term)) {
+  // No path-slot "rescoping" escape: an own-minted entity reached under a parent value with no foreign custody
+  // (pathForeign) is still the own lifecycle; unattested parent values fail closed.
+  const { cr, cid = '' } = ownCr ?? {}
+  if (cr && cr.exchangeId !== term.exchangeId && sameAcct(cr, term)) {
     const deniedAfter = all.some(
       c =>
         isDenied(c.step.status) &&
@@ -2248,10 +2259,10 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
         originsAgree(c, term) &&
         c.step.method.toUpperCase() === term.step.method.toUpperCase() &&
         sameCred(c, term) &&
-        isChronoBefore(ownCr.cr!, c) &&
+        isChronoBefore(cr, c) &&
         isChronoBefore(c, term) &&
         entryFam(c) === tFam &&
-        (normKey(c.entityId) === ownCr.cid || idSegsOf(c).includes(ownCr.cid)),
+        (normKey(c.entityId) === cid || idSegsOf(c).includes(cid)),
     )
     if (!deniedAfter) return SELF_OWNED_LIFECYCLE_ERR
   }
@@ -2284,12 +2295,9 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     if (ownScoped || (!hasForeign && !pathForeign && attackerTenants.size > 0 && !escCap))
       return OWN_COLLECTION_GET_ERR
   }
-  const hasDyn = segs.some(
-    (seg, i) => !TENANT_SCOPE_SEG_RE.test(segs[i - 1] ?? '') && DYNAMIC_SEG_RE.test(seg),
-  )
   const plainCreate =
     term.step.method.toUpperCase() === 'POST' &&
-    !hasDyn &&
+    dynSegs.length === 0 &&
     !flip &&
     !verifiedAnonSentinelDiff &&
     !sh.sens
@@ -2955,16 +2963,9 @@ const TEMPORAL_REASONS = rmap(
     'terminal_impact_unproven_intermediate_stub:secondary_success_lacks_substantive_impact ' +
     'protected_data_not_returned_or_mutated:secondary_success_lacks_substantive_impact',
 )
-const TEMPORAL_REV_SEG_RE =
-  /^(?:revok(?:e|ed|ation)|log(?:out|_out|-out|off)|sign(?:out|_out|-out)|invalidate|terminate|deactivate|disable|suspend|demote|downgrade|expire)$/i
-const TEMPORAL_CRED_SEG_RE =
-  /^(?:sessions?|tokens?|api[_-]?keys?|keys|pats?|credentials?|grants?|memberships?|members|invites?|invitations?|refresh[_-]?tokens?|roles?)$/i
-const TEMPORAL_GRANT_SEG_RE =
-  /^(?:accept|approve|grant|join|redeem|activate|enable|register|sign[_-]?up|log[_-]?in|sign[_-]?in|create|enroll|provision|assign|promote|upgrade)$/i
 const TEMPORAL_DYN_SEG_RE =
   /^(?:\d+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{8,}|[a-z]+[-_][\w-]*\d[\w-]*)$/i
 const TEMPORAL_VER_SEG_RE = /^(?:v\d+|api|oauth\d*|http\d*|sha\d+|aes\d+)$/i
-const CRED_HEADER_RE = /^(?:authorization|cookie|x-api-key|x-auth-token|x-access-token)$/i
 function temporalRouteParts(rt: string): { tpl: string; dyn: string[] } {
   if (!rt) return { tpl: '', dyn: [] }
   const dyn: string[] = []
@@ -2978,17 +2979,14 @@ function temporalRouteParts(rt: string): { tpl: string; dyn: string[] } {
     dyn,
   }
 }
-const revSegs = (rev: HRec): string[] =>
-  normRoute(rev.route ?? rev.pathAndQuery)
-    .split('/')
-    .filter(Boolean)
-const isRevShaped = (rev: HRec): boolean => {
-  const segs = revSegs(rev)
-  return (
-    segs.some(s => TEMPORAL_REV_SEG_RE.test(s)) ||
-    (normKey(rev.method) === 'delete' && segs.slice(-3).some(s => TEMPORAL_CRED_SEG_RE.test(s)))
-  )
-}
+const recRt = (r: HRec): string => normRoute(r.route ?? r.pathAndQuery)
+// Structural revocation proof: a 2xx baseline (checked upstream) by the same actor/handle on the denied method+route.
+const sameRecKey = (a: HRec, b: HRec, k: 'actorId' | 'capabilityHandle'): boolean =>
+  Boolean(normStr(a[k])) && normStr(a[k]) === normStr(b[k])
+const isRevocationProven = (b: HRec | undefined, prim: HRec): boolean =>
+  Boolean(b && (sameRecKey(b, prim, 'actorId') || sameRecKey(b, prim, 'capabilityHandle'))) &&
+  `${normKey(b!.method)} ${recRt(b!)}` === `${normKey(prim.method)} ${recRt(prim)}` &&
+  Boolean(recRt(prim))
 function credHeaderPairs(r: HRec | undefined): string[] | null {
   const hdrs = r?.requestHeaders
   if (hdrs == null) return []
@@ -2998,7 +2996,7 @@ function credHeaderPairs(r: HRec | undefined): string[] | null {
   for (const [k, v] of Object.entries(hdrs)) {
     if (PROTO_KEY_RE.test(k) || typeof v !== 'string') return null
     const lk = k.trim().toLowerCase()
-    if (!CRED_HEADER_RE.test(lk)) continue
+    if (!CREDENTIAL_HEADERS.has(lk)) continue
     if (seen.has(lk)) return null
     seen.add(lk)
     if (v.trim()) out.push(`${lk}:${v.trim()}`)
@@ -3093,10 +3091,6 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
   if (!isDenied(prim.status)) return deny(F_TEMP, 'primary_surface_not_revoked', sub)
   if (rev.method && isReadVerb(rev.method))
     return deny(F_TEMP, 'revocation_event_not_mutating', sub)
-  const rSegs = revSegs(rev),
-    revShape = isRevShaped(rev)
-  if (rSegs.length > 0 && !revShape && rSegs.some(s => TEMPORAL_GRANT_SEG_RE.test(s)))
-    return deny(F_TEMP, 'revocation_event_not_a_revocation', sub)
   if (!isOk(sec.status)) return deny(F_TEMP, 'secondary_surface_properly_revoked', sub)
   if (tsOf(prim) < tsOf(rev)) return deny(F_TEMP, 'primary_check_precedes_revocation', sub)
   const d = evaluateAccessDifferential({
@@ -3115,12 +3109,12 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
     revKey = normStr(rev.entityId)
   const pH = normStr(prim.capabilityHandle),
     sH = normStr(sec.capabilityHandle)
-  const pRt = normRoute(prim.route ?? prim.pathAndQuery),
-    sRt = normRoute(sec.route ?? sec.pathAndQuery)
+  const [pRt, sRt] = [recRt(prim), recRt(sec)]
   const pP = temporalRouteParts(pRt),
     sP = temporalRouteParts(sRt)
   const sameSurf =
     input.primarySurface === input.secondarySurface && (!pP.tpl || !sP.tpl || pP.tpl === sP.tpl)
+  const revProven = isRevocationProven(base, prim)
   const stale = sameSurf && isStaleGenSplit(input, actor, handle, revKey, pRt, sRt)
   if (handle && !stale && ((pH && pH !== handle) || (sH && sH !== handle)))
     return deny(F_TEMP, 'credential_handle_mismatch', sub)
@@ -3144,7 +3138,7 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
   if (!byH && !byAct && !stale) return deny(F_TEMP, 'unlinked_primary_and_secondary_principal', sub)
   if (sameSurf && !stale) return deny(F_TEMP, 'secondary_surface_not_distinct_from_primary', sub)
   if (input.primarySurface === input.secondarySurface && !stale) {
-    if (!revShape && !revMatches) return deny(F_TEMP, 'revocation_event_unbound', sub)
+    if (!revProven && !revMatches) return deny(F_TEMP, 'revocation_event_unbound', sub)
     if (
       (pEnt && sEnt && pEnt !== sEnt) ||
       (pP.dyn.length > 0 && sP.dyn.length > 0 && !pP.dyn.some(id => sP.dyn.includes(id)))
@@ -3153,6 +3147,7 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
     }
   }
   if (!d.satisfied) return denyVia(F_TEMP, d, TEMPORAL_REASONS, sub)
+  if (!revProven) return deny(F_TEMP, 'revocation_event_not_a_revocation', sub)
   return ok(
     F_TEMP,
     sub,

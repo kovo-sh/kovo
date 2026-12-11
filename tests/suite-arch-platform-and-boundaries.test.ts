@@ -41,7 +41,6 @@ import type {
 import { installBrowserContextEgressGuards, newHardenedBrowserContext } from '../src/server/boundary/browser/launch.ts'
 import type { BrowserGuardRoute, BrowserGuardWebSocketRoute } from '../src/server/boundary/browser/launch.ts'
 import { createCustodyVault, defaultCustodyVault } from '../src/server/boundary/custody/spi.ts'
-import * as derived from '../src/server/boundary/custody/derived.ts'
 import * as vault from '../src/server/boundary/custody/vault.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import * as gateway from '../src/server/boundary/egress/gateway.ts'
@@ -1192,17 +1191,11 @@ describe('W1-A boundary layer (scope, egress, custody, browser, auth)', () => {
 
   test('W1-A custody: default vault members are the canonical custody functions; overrides stay isolated', () => {
     const v = defaultCustodyVault
-    assert.ok(Object.isFrozen(v) && Object.isFrozen(v.budget))
-    assert.deepEqual(Object.keys(v).sort(), [
-      'assertOriginsWithinProjectScope', 'budget', 'parseHandle', 'readLoginCredentials', 'resolvePersonas', 'scrubDerivedSecrets',
-    ])
+    assert.ok(Object.isFrozen(v))
+    assert.deepEqual(Object.keys(v).sort(), ['assertOriginsWithinProjectScope', 'readLoginCredentials', 'resolvePersonas'])
     assert.equal(v.resolvePersonas, vault.resolveRunPersonas)
     assert.equal(v.readLoginCredentials, vault.readLoginCredentialFile)
     assert.equal(v.assertOriginsWithinProjectScope, vault.assertOriginsWithinProjectScope)
-    assert.equal(v.parseHandle, derived.parseDerivedHandle)
-    assert.equal(v.scrubDerivedSecrets, derived.scrubDerivedSecrets)
-    assert.equal(v.budget.usage, derived.getRunCustodyBudgetUsage)
-    assert.equal(v.budget.has, derived.hasRunCustodyBudget)
     const stub = () => ({ email: 'stub@w1a-boundary.example', password: 'stub-benign', mtimeMs: 0, ino: 0 })
     const overridden = createCustodyVault({ readLoginCredentials: stub })
     assert.equal(overridden.readLoginCredentials, stub)

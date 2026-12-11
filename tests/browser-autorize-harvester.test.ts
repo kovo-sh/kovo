@@ -9,10 +9,10 @@ import {
   classifyBrowserHttpRequest,
   harvestDestructiveReason,
   isReadOnlyProtocolPost,
-  isSessionDestructiveText,
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import { HOP_LEASE_ONLY, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
+import { isSessionDestructiveOperationText } from '../src/server/boundary/transport/session-destructive-vocabulary.ts'
 import type {
   WireTapCapturedFrame,
   WireTapContext,
@@ -141,9 +141,9 @@ describe('safe_interactive browser request policy', () => {
       'cancel subscription',
       'transfer ownership',
     ])
-      assert.equal(isSessionDestructiveText(text), true, text)
+      assert.equal(isSessionDestructiveOperationText(text), true, text)
     for (const text of ['Create project', 'Settings', '/api/drafts', 'Invite teammate'])
-      assert.equal(isSessionDestructiveText(text), false, text)
+      assert.equal(isSessionDestructiveOperationText(text), false, text)
     assert.equal(
       harvestDestructiveReason({ method: 'GET', url: new URL(`${APP}/a/%6cogout`) }),
       null,

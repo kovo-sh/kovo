@@ -557,33 +557,20 @@ test('R2-H-19: truncated gzip HTTP/1.1 response settles cleanly and releases per
   })
 })
 
-test('R2-H-19: hung transport respects withAbort(deadline) and an overlapping batch queues behind the exclusive quiesce hold', async t => {
+test('R2-H-19: hung transport respects withAbort(deadline) and releases the per-origin slot', async t => {
   const fakeNow = 10_000
-  // Every stalled-batch transport call parks its resolver here so the unblock step releases ALL of them
-  // (keeping only the last one left the other call waiting out its 5s AbortSignal.timeout).
-  const stalledResolvers: Array<() => void> = []
-  const releaseFirstBatch = (): void => { for (const resolve of stalledResolvers.splice(0)) resolve() }
   let callIndex = 0
   const hungTransportEntered = Promise.withResolvers<void>()
-  const firstBatchCallStalled = Promise.withResolvers<void>()
 
   const broker = new RequestBroker({
     now: () => fakeNow,
     resolve: async () => [PUBLIC_ADDR],
-    transport: async (_url, _addr, signal) => {
+    transport: async () => {
       callIndex += 1
       if (callIndex === 1) {
         // Deliberately ignore signal to prove broker wraps transport in withAbort(deadline)
         hungTransportEntered.resolve()
         return await new Promise(() => {})
-      }
-      if (callIndex === 2 || callIndex === 3) {
-        await new Promise<void>(resolve => {
-          stalledResolvers.push(resolve)
-          signal.addEventListener('abort', () => resolve(), { once: true })
-          firstBatchCallStalled.resolve()
-        })
-        return { status: 200, headers: { 'content-type': 'text/plain' }, body: 'slow' }
       }
       return { status: 200, headers: { 'content-type': 'text/plain' }, body: 'fast' }
     },
@@ -591,7 +578,7 @@ test('R2-H-19: hung transport respects withAbort(deadline) and an overlapping ba
   t.after(() => broker.closeTransport())
   const grant = makeBrokerGrant({ tier: 2 })
 
-  // 1. Hung transport settles at abort deadline and releases slot
+  // Hung transport settles at abort deadline and releases slot
   const ctrl = new AbortController()
   // Fire the deadline only once the (signal-ignoring) transport is actually hung.
   void hungTransportEntered.promise.then(() => ctrl.abort(new Error('deadline-fired')))
@@ -600,39 +587,8 @@ test('R2-H-19: hung transport respects withAbort(deadline) and an overlapping ba
     /deadline-fired/,
   )
   assert.equal(broker.getOriginInFlight(APP_ORIGIN), 0)
-
-  // 2. A stalled batch holds the origin exclusively at the quiesce barrier: an overlapping batch waits FIFO
-  //    (never denied) and runs once the stalled owner releases; the hold never outlives its burst.
-  const stalledPromise = broker.executeBatch(
-    [
-      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b1' },
-      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b2' },
-    ],
-    grant,
-    AbortSignal.timeout(5_000),
-  )
-  // The stalled owner holds the origin once its first request is parked inside the transport.
-  // (Racing the batch itself: a batch that settles without ever stalling fails the assertion, never hangs.)
-  await Promise.race([firstBatchCallStalled.promise, stalledPromise.then(() => {}, () => {})])
-  assert.equal(broker.isOriginExclusivelyHeld(APP_ORIGIN), true)
-
-  const queued = broker.executeBatch(
-    [
-      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b3' },
-      { origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/b4' },
-    ],
-    grant,
-    AbortSignal.timeout(5_000),
-  )
-  await new Promise(resolve => setTimeout(resolve, 50))
-  assert.equal(callIndex, 3, 'the overlapping batch sends no byte while the stalled burst holds the origin')
-
-  releaseFirstBatch()
-  await stalledPromise
-  const freshRes = await queued
-  assert.equal(freshRes.length, 2)
-  assert.equal(freshRes[0]!.body, 'fast')
-  assert.equal(broker.isOriginExclusivelyHeld(APP_ORIGIN), false)
+  const fresh = await broker.executeHttp({ origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/after' }, grant, AbortSignal.timeout(5_000))
+  assert.equal(fresh.body, 'fast')
 })
 
 // ============================================================================

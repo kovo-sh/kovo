@@ -28,7 +28,6 @@ import {
   selectCitedReceiptExchange,
   type HostRecordedExchangeView,
 } from '../../kernel/receipts/composite-host.ts'
-import type { V8CompositeProofBundle } from '../../kernel/receipts/composite-script.ts'
 import type { DerivedCapabilityVault } from '../../boundary/custody/derived.ts'
 import { checkCoverage, readComparisons, verificationCommand, type EvidenceReview } from '../../evidence-checks.ts'
 import type { InlineVerificationVerdictPost } from '../../core/ports/remediation-and-verify.ts'
@@ -38,6 +37,7 @@ import {
   type ExecActiveJob,
   type ExecCapture,
   type ExecCoreServices,
+  type V8CompositeProofBundle,
   type ExecReviewInput,
   type ExecTier3ApprovalInput,
 } from './exec-verify-exchange.ts'

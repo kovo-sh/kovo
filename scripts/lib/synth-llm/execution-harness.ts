@@ -106,7 +106,10 @@ export interface SynthExecutionInput {
   /** Per-turn provider timeouts (`Execution.turnTimeouts`); short windows let slow-clock chaos stalls trip them. */
   readonly turnTimeouts?: V9TurnTimeoutOverrides
   readonly budgetRequests?: number
-  /** Default `stub`; `docker` runs sandbox trace modes (scriptRunId / `ctx.prove.*`) on the real worker image. */
+  /**
+   * Default `stub`; `docker` runs sandbox trace modes (scriptRunId / `ctx.prove.*`) on the real worker image and keeps
+   * real Playwright Chromium discovery for `kovo.browser` ({@link harnessEnvFor}).
+   */
   readonly verifier?: SynthVerifierKind
   /**
    * This run's OOB canary listener, bound on the run's OWN broker before `Execution` starts (never via process-global
@@ -123,7 +126,7 @@ export interface SynthExecutionInput {
 /** Structured-clone-safe subset of `CanaryListenerOptions` a caller may pin per run. */
 export type SynthCanaryListener = Pick<
   CanaryListenerOptions,
-  'host' | 'advertiseHost' | 'port' | 'publicBaseUrl'
+  'host' | 'advertiseHost' | 'port' | 'publicBaseUrl' | 'imds'
 >
 
 /** Host verdict counts of one settlement source. */
@@ -329,11 +332,35 @@ const HARNESS_ENV: Readonly<Record<string, string | undefined>> = {
   KOVO_LLM_CASSETTE_RECORD: undefined,
 }
 let envLeases = 0
+let envLeaseVerifier: SynthVerifierKind | null = null
 let restoreHarnessEnv: (() => void) | null = null
 
-/** Ref-counted env lease: the first concurrent run applies `HARNESS_ENV`, the last one restores the caller's env. */
-function acquireHarnessEnv(): () => void {
-  if (envLeases++ === 0) restoreHarnessEnv = applyEnv(HARNESS_ENV)
+/**
+ * The harness env for one verifier backend: `stub` pins Chromium discovery off (`SIM_GATE_NO_CHROMIUM`, so a run never
+ * depends on a host browser); `docker` is the real verifier stack and keeps the operator's Playwright Chromium, so
+ * `kovo.browser` visits settle on a real browser (never a spoofed witness either way).
+ */
+export function harnessEnvFor(
+  verifier: SynthVerifierKind,
+): Readonly<Record<string, string | undefined>> {
+  if (verifier === 'stub') return HARNESS_ENV
+  const { PLAYWRIGHT_BROWSERS_PATH: _noChromium, ...real } = HARNESS_ENV
+  return real
+}
+
+/**
+ * Ref-counted env lease: the first concurrent run applies {@link harnessEnvFor}, the last one restores the caller's env.
+ * The env is process-global, so concurrent runs on different verifier backends fail fast instead of sharing one.
+ */
+function acquireHarnessEnv(verifier: SynthVerifierKind): () => void {
+  if (envLeases > 0 && envLeaseVerifier !== verifier)
+    throw new Error(
+      `synth harness env is leased for verifier '${envLeaseVerifier}'; '${verifier}' runs cannot overlap`,
+    )
+  if (envLeases++ === 0) {
+    envLeaseVerifier = verifier
+    restoreHarnessEnv = applyEnv(harnessEnvFor(verifier))
+  }
   let released = false
   return () => {
     if (released) return
@@ -341,6 +368,7 @@ function acquireHarnessEnv(): () => void {
     if (--envLeases === 0) {
       restoreHarnessEnv?.()
       restoreHarnessEnv = null
+      envLeaseVerifier = null
     }
   }
 }
@@ -352,7 +380,8 @@ function acquireHarnessEnv(): () => void {
  */
 export async function runSynthExecution(input: SynthExecutionInput): Promise<SynthExecutionResult> {
   const dataDir = mkdtempSync(join(resolveKovoTmpDir(process.env), 'kovo-synth-llm-'))
-  const releaseEnv = acquireHarnessEnv()
+  const verifier = input.verifier ?? 'stub'
+  const releaseEnv = acquireHarnessEnv(verifier)
   let storage: Store | null = null
   let runtime: ReturnType<typeof getAppRuntime> | null = null
   let execution: Execution | null = null
@@ -401,7 +430,7 @@ export async function runSynthExecution(input: SynthExecutionInput): Promise<Syn
         source: 'openapi',
       })
     }
-    backend = await createRunBackend(input.verifier ?? 'stub', storage)
+    backend = await createRunBackend(verifier, storage)
     if (input.canaryListener) await runtime.canaryBroker.startListener({ ...input.canaryListener })
     const started = Date.now()
     execution = new Execution(storage, {

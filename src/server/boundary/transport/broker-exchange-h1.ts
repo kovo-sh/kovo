@@ -578,7 +578,6 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
             tenantId: grant.tenantId ?? null,
             killSwitch: s.ks,
             ...(hopRawPath ? { rawPath: hopRawPath } : {}),
-            ...(options.raceBarrier ? { raceBarrier: options.raceBarrier } : {}),
           },
         }
       },

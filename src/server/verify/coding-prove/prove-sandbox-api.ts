@@ -8,10 +8,7 @@
 import { isNativeError, isPromise, isUint8Array } from 'node:util/types'
 import { type Context, Script } from 'node:vm'
 
-import {
-  decodeNextFlightPayload,
-  extractNextActionFlightData,
-} from '../../core/http/next-flight.ts'
+import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
@@ -28,7 +25,6 @@ import {
 } from '../../protocol/request-body-encoder.ts'
 
 const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
-const FLIGHT_ROW_FRAME_RE = /^\s*[0-9a-f]+:[A-Z]?[[{"]/
 
 const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
@@ -340,18 +336,17 @@ export function tryParseJson(text: string | undefined): unknown {
   }
 }
 
-/** JSON, else an XML-typed document (shared wire codec), else an RSC Flight (`text/x-component` or row-framed) data row. */
+/**
+ * JSON, else an XML-typed document (shared wire codec), else a `text/x-component` RSC Flight data row. The media type
+ * is the only Flight signal: a row-framed `text/plain` / `application/octet-stream` body is never sniffed as Flight.
+ */
 export function parseStructuredProveResponse(
   body: string | undefined,
   headers: Readonly<Record<string, string>>,
 ): unknown {
   const json = tryParseJson(body)
   if (json !== undefined || typeof body !== 'string') return json
-  return (
-    decodeXmlWireBody(headers, body) ??
-    extractNextActionFlightData(headers, body) ??
-    (FLIGHT_ROW_FRAME_RE.test(body) ? decodeNextFlightPayload(body) : undefined)
-  )
+  return decodeXmlWireBody(headers, body) ?? extractNextActionFlightData(headers, body)
 }
 
 type MintLookup = ReadonlyMap<string, { readonly plaintext: string }>
