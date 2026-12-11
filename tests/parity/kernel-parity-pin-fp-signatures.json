@@ -1242,6 +1242,7 @@
     "v10-tenancy-canary-sanitized-subset-collection-nested-wrapper-item-only-fp",
     "v10-tenancy-canary-sanitized-subset-collection-nested-wrapper-item-same-keyset-owner-list-fp",
     "v10-tenancy-canary-sanitized-subset-collection-read-fp",
+    "v10-tenancy-canary-sanitized-subset-collection-requester-item-denial-fp",
     "v10-tenancy-canary-sanitized-subset-collection-wrapper-numeric-id-fp",
     "v10-tenancy-canary-sanitized-subset-nested-numeric-strip-read-fp",
     "v10-tenancy-canary-sanitized-subset-read-fp"
