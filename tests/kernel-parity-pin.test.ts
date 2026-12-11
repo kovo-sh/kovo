@@ -505,6 +505,7 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'r305-bh58-review3-fp-tenancy-json-unsafe-integer-id-collision-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'r305-bh58-review3-fp-tenancy-json-array-id-query-key-shadow-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'r305-bh58-review4-fp-tenancy-json-escaped-id-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
+  'r305-bh58-review5-fp-tenancy-json-body-content-type-swap-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   // BH49: the afterRead must be request-plane equal to the before-read; the peer baseline is the probe's concrete parent.
   'bh49-fp-tenancy-delete-readback-selector-header-swap': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
