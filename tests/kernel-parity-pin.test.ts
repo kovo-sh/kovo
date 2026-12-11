@@ -1156,6 +1156,9 @@ const FIELD_SCOPE_PINS: Readonly<Record<string, FieldScopePin>> = {
   'k2a-field-scope-rls-opus-bypass-fp': {
     canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
   },
+  'k2a-field-scope-rls-r305-cross-origin-mask-fp': {
+    canary: 'kovo_k2a_4b7e2a9c1d5f8e30a6', objectId: 'emp-42', fieldPath: 'salary', mint: 'mint', privileged: 'priv', witness: 'witness',
+  },
 }
 
 function fieldScopeVerdict(c: Case): Verdict & { rejectedBy?: string } {
@@ -1164,7 +1167,7 @@ function fieldScopeVerdict(c: Case): Verdict & { rejectedBy?: string } {
     const p = ex.persona ? c.personas.find(x => x.handle === ex.persona) : undefined
     const json = exchangeBodyJson(ex)
     return {
-      exchangeId: ex.id, seq: idx + 1, origin: ORIGIN, method: ex.method, pathAndQuery: ex.pathAndQuery,
+      exchangeId: ex.id, seq: idx + 1, origin: ex.originOverride ?? ORIGIN, method: ex.method, pathAndQuery: ex.pathAndQuery,
       actorPersona: p?.handle ?? null, tenant: p?.tenant ?? null, role: p?.role ?? null, status: ex.status,
       requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
       ...(ex.requestJson !== undefined ? { requestBody: JSON.stringify(ex.requestJson), requestJson: ex.requestJson } : {}),

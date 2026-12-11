@@ -282,6 +282,9 @@
   "field_scope_rls/canary_echo": [
     "k2a-field-scope-rls-opus-bypass-fp"
   ],
+  "field_scope_rls/witness_session_unbound": [
+    "k2a-field-scope-rls-r305-cross-origin-mask-fp"
+  ],
   "field_scope_rls/witness_no_canary": [
     "v11-k2a-field-scope-typename-mismatch-fp"
   ],
