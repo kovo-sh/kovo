@@ -32,7 +32,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS',
   'DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS',
   'DISCOVERY_PARSE_CEILINGS',
-  'FIELD_AUTHORITY_SCAN_BUDGETS',
   'DEFAULT_MAX_ASYNC_POLL_ATTEMPTS_PER_RUN',
   'DEFAULT_MAX_ASYNC_POLL_CALLS_PER_RUN',
   'DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN',
@@ -48,8 +47,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'HARD_MAX_SEALS_PER_RUN',
   'HARD_MAX_SEAL_ATTEMPTS',
   'HARD_MAX_VAULT_ENTRIES',
-  'MATRIX_SWEEP_CONFIRM_GRACE_DEFAULTS',
-  'MATRIX_SWEEP_CONFIRM_RESERVE_STOP_REASON',
   'LLM_TURN_TIMEOUT_BOUNDS',
   'MAX_PLAN_EXCHANGES',
   'RESPONSE_DIFF_MAX_TOKENS',
@@ -60,7 +57,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'POLICY_MODEL_SCAN_ENV_KEYS',
   'POLICY_MODEL_SCAN_HARD_CEILINGS',
   'POLICY_ROLE_KEY_SCAN_BUDGETS',
-  'PREPASS_REQUEST_CEILING_STOP_REASON',
   'PREPASS_REQUEST_SHARE_DEFAULTS',
   'PROBE_COVERAGE_PLANE_MAX_BYTES',
   'PROBE_INDUCED_EXEMPT_HTTP_STATUSES',
@@ -107,17 +103,12 @@ const FACADE_RUNTIME_EXPORTS = [
   'resolveBoundedBudgetCap',
   'resolveBrokerPerOriginConcurrencyCap',
   'resolveBrokerPerOriginRpsCap',
-  'resolveCodeAuditorSinkScanBudgets',
   'resolveDataAccessObligationScanBudgets',
   'resolveExternalApexBucketKey',
   'resolveExternalApexRpsCap',
   'resolveExternalIpConcurrencyCap',
   'resolveExternalIpRpsCap',
   'resolveLlmTurnTimeoutBudgets',
-  'resolveMatrixSweepConfirmReserveMs',
-  // C21 sink-compiler / knowledge physical ceilings
-  'MAX_SINK_CALL_DEPTH',
-  'SINK_REACH_FANOUT_MAX',
   // C24 Autorize: Plane-1 vault & harvest navigation ceilings
   'CAPTURED_WIRE_VAULT_MAX_BYTES',
   'resolvePolicyModelScanBudget',
@@ -133,7 +124,6 @@ const FACADE_RUNTIME_EXPORTS = [
   'runBoundedParallel',
   'runKeyedExclusive',
   'settledValuesOrThrow',
-  'withPrepassRequestCeiling',
   // C47-MWPI W0-S1: multi-worker origin isolation physical ceilings
   'ORIGIN_QUIESCE_HOLD_MAX_MS',
   'ORIGIN_QUIESCE_WAIT_MAX_MS',
@@ -182,7 +172,7 @@ test('sub-modules own their tables and resolvers; the facade re-exports the same
     'resolveRunSafetyBudgets',
     'resolvePolicyModelScanBudget',
     'resolveRunWorkerConcurrency',
-    'withPrepassRequestCeiling',
+    'resolvePrepassRequestCeiling',
   ])
     assert.ok(
       owners.some(o => o[name] === facade[name]),
@@ -197,8 +187,10 @@ test('sub-modules own their tables and resolvers; the facade re-exports the same
     'resolveBranchEconomyBudgets',
     'resolveBranchMaxTurns',
     'BRANCH_ECONOMY_DEFAULTS',
+    'withPrepassRequestCeiling',
+    'resolveMatrixSweepConfirmReserveMs',
   ])
-    assert.ok(!(retired in budgets), `${retired}: dead branch-economy surface stays deleted`)
+    assert.ok(!(retired in budgets), `${retired}: dead surface stays deleted`)
   assert.equal(budgets.DEFAULT_MAX_SEALS_PER_RUN, budgets.RUN_SAFETY_BUDGET_DEFAULTS.maxSealsPerRun)
   assert.equal(
     budgets.HARD_MAX_SEAL_ATTEMPTS,
@@ -326,15 +318,4 @@ test('policy role-key call-opener lookback lives in the policy-grammar budgets m
     'finite bound beyond the 2-line default lead-in',
   )
   assert.ok(Object.isFrozen(budgets.POLICY_ROLE_KEY_SCAN_BUDGETS))
-})
-
-test('restricted-field scan ceilings live in the policy-grammar budgets module and ride the facade', () => {
-  assert.equal(
-    budgets.FIELD_AUTHORITY_SCAN_BUDGETS,
-    policyGrammarBudgets.FIELD_AUTHORITY_SCAN_BUDGETS,
-  )
-  assert.ok(Object.isFrozen(budgets.FIELD_AUTHORITY_SCAN_BUDGETS))
-  for (const [cap, n] of Object.entries(budgets.FIELD_AUTHORITY_SCAN_BUDGETS)) {
-    assert.ok(Number.isSafeInteger(n) && n > 0, `${cap} is a finite positive ceiling`)
-  }
 })

@@ -14,7 +14,6 @@ import {
   deterministicWallMarginMs,
 } from '../discovery/detectors/deterministic-engine.ts'
 import { effectiveProofReceiptMode } from '../verify/inline/exec-verify.ts'
-import { VERIFY_RPC_SDK_VERSION } from '../verify/rpc/verify-rpc.ts'
 import { personaSecrets, resolveRunPersonas } from '../boundary/custody/vault.ts'
 import {
   getOrCreatePrincipalCustodyStore,
@@ -35,6 +34,9 @@ import {
   hasRunTokenTelemetry,
   type RunTokenTelemetrySummary,
 } from '../runtime/llm/token-telemetry.ts'
+
+/** Worker verification SDK version recorded in `run.effective_config` (pairs with `worker/kovo_verify` `KOVO_VERIFY_SDK_VERSION`). */
+export const VERIFY_RPC_SDK_VERSION = 'kovo_verify/v8'
 
 export abstract class ExecutionLanes extends ExecutionGrants {
   protected ensureEffectiveConfigRecorded(

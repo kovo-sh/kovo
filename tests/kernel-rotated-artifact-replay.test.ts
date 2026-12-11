@@ -6,15 +6,10 @@
  * public liveRead, and cross-principal leaks), all 6 `r305-rar-*.json` FP bypass pins, and live VerifyRpcServer E2E.
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   buildEvidenceFactGraph,
   createKernel,
@@ -23,11 +18,6 @@ import {
   type RawFactExchangeInput,
   type RotatedArtifactReplayClaim,
 } from '../src/server/kernel/index.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -436,6 +426,54 @@ test('FP rotated_artifact_replay: all 6 core invariants and adversarial R3-05 by
   expectRej(evaluateRotatedArtifactReplayOracle(null as never), 'input_malformed')
 })
 
+test('bogus control pairing keeps per-request nonce headers: stale CSRF/idempotency control rejects, nonce-pinned twin confirms', () => {
+  const withNonces = (h: Record<string, string>): Ex[] =>
+    baseExs().map(e =>
+      e.exchangeId === 'redeem1' || e.exchangeId === 'redeem2' || e.exchangeId === 'bogus'
+        ? { ...e, requestHeaders: { ...e.requestHeaders, ...h } }
+        : e,
+    )
+  const pinned = { 'x-csrf-token': 'csrf-live-4d5e6f7a8b9c', 'idempotency-key': 'idem-1a2b3c4d' }
+  const tp = run(withNonces(pinned))
+  assert.equal(tp.confirmed, true, tp.reason)
+  // Redeem1/redeem2 may rotate per-request nonces; the replay comparison still ignores them.
+  const r2Fresh = patch(withNonces(pinned), 'redeem2', {
+    h: {
+      authorization: ALICE_AUTH,
+      'x-csrf-token': 'csrf-live-0f1e2d3c4b5a',
+      'idempotency-key': 'idem-9z8y7x6w',
+    },
+  })
+  assert.equal(run(r2Fresh).confirmed, true)
+  for (const [k, stale] of [
+    ['x-csrf-token', 'csrf-stale-000000000000'],
+    ['x-xsrf-token', 'xsrf-stale-000000000000'],
+    ['idempotency-key', 'idem-stale-0000'],
+  ] as const) {
+    const exs = patch(withNonces(pinned), 'bogus', {
+      h: { authorization: ALICE_AUTH, ...pinned, [k]: stale },
+    })
+    expectRej(run(exs), 'bogus_control_not_paired')
+  }
+  const dropped = patch(withNonces(pinned), 'bogus', { h: { authorization: ALICE_AUTH } })
+  expectRej(run(dropped), 'bogus_control_not_paired')
+})
+
+test('bogus control pairing: a control that still sends real X in any slot (partial swap) rejects', () => {
+  // X carried twice (body + header); bogus must swap every carrier, not just one (nonce or plain header).
+  for (const hdr of ['idempotency-key', 'x-refresh-token'] as const) {
+    const dual = baseExs().map(e =>
+      e.exchangeId === 'redeem1' || e.exchangeId === 'redeem2'
+        ? { ...e, requestHeaders: { ...e.requestHeaders, [hdr]: ART_X } }
+        : e,
+    )
+    const full = patch(dual, 'bogus', { h: { authorization: ALICE_AUTH, [hdr]: BOGUS } })
+    assert.equal(run(full).confirmed, true, `${hdr}: full-swap twin must confirm`)
+    const partial = patch(full, 'bogus', { q: { token: ART_X } })
+    expectRej(run(partial), 'bogus_control_not_paired')
+  }
+})
+
 interface CorpusDoc {
   id: string
   side: string
@@ -512,6 +550,8 @@ const REQUIRED_PINS: readonly (readonly [string, string])[] = [
   ['r305-rar-concurrent-not-sequential-fp', 'concurrent_not_sequential'],
   ['r305-rar-review-ambient-live-credential-fp', 'minted_credential_not_live'],
   ['r305-rar-review-throttled-bogus-control-fp', 'artifact_not_validated'],
+  ['r305-rar-bogus-csrf-confound-fp', 'bogus_control_not_paired'],
+  ['r305-rar-review-nonce-only-bogus-diff-fp', 'bogus_control_not_paired'],
 ]
 
 test('parity corpus r305-rar-*.json: all rejecting FP bypass pins reject at their exact kernel stage', () => {
@@ -527,334 +567,4 @@ test('parity corpus r305-rar-*.json: all rejecting FP bypass pins reject at thei
     assert.equal(res.rejectedBy, expectedCode, `${pinId}: ${res.reason}`)
     assert.equal(cfg.expected.rejectedBy, expectedCode)
   }
-})
-
-function rpcCall(
-  server: VerifyRpcServer,
-  op: string,
-  args: Record<string, unknown>,
-): Promise<{ ok: boolean; result?: Record<string, unknown>; error?: string }> {
-  return new Promise((resolvePromise, reject) => {
-    const body = JSON.stringify({ op, args })
-    const req = httpRequest(
-      {
-        socketPath: server.socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(body),
-          [VERIFY_RPC_HEADER]: server.token,
-          [VERIFY_NONCE_HEADER]: server.nonce,
-        },
-      },
-      res => {
-        let data = ''
-        res.setEncoding('utf8')
-        res.on('data', c => (data += c))
-        res.on('end', () => {
-          try {
-            resolvePromise(
-              JSON.parse(data) as { ok: boolean; result?: Record<string, unknown>; error?: string },
-            )
-          } catch (err) {
-            reject(err)
-          }
-        })
-      },
-    )
-    req.on('error', reject)
-    req.end(body)
-  })
-}
-
-type ServerMode =
-  | 'vuln'
-  | 'enforced'
-  | 'non_rotating'
-  | 'grace_echo'
-  | 'dead_x2'
-  | 'accept_bogus'
-  | 'public_me'
-  | 'vuln_cookie'
-
-async function withLoopbackTarget(
-  t: { after: (fn: () => Promise<void> | void) => void },
-  mode: ServerMode,
-): Promise<{
-  origin: string
-  rpc: VerifyRpcServer
-  requests: () => number
-  liveReads: () => number
-}> {
-  let requests = 0
-  let liveReads = 0
-  const issued = new Map<string, { used: boolean; successor?: string; live: boolean }>()
-  let seq = 0
-  const nextTok = (prefix: string) => `${prefix}_${String(++seq).padStart(4, '0')}_a1b2c3d4e5f6`
-
-  const server = createServer((req, res) => {
-    requests += 1
-    const chunks: Buffer[] = []
-    req.on('data', c => chunks.push(c as Buffer))
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8')
-      let json: Record<string, unknown> = {}
-      try {
-        json = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
-      } catch {
-        json = {}
-      }
-      const auth = String(req.headers.authorization ?? '')
-      const cookie = String(req.headers.cookie ?? '')
-      const isAlice = auth.includes('tok-alice-secret')
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      const send = (st: number, body: unknown, extraHeaders: Record<string, string> = {}) => {
-        res.writeHead(st, { 'content-type': 'application/json', ...extraHeaders })
-        res.end(JSON.stringify(body))
-      }
-
-      if (req.method === 'POST' && url.pathname === '/api/auth/tokens') {
-        if (!isAlice) return send(401, { error: 'unauthenticated' })
-        const tok = nextTok('rt_mint')
-        issued.set(tok, { used: false, live: true })
-        if (mode === 'vuln_cookie') {
-          return send(201, { ok: true }, { 'set-cookie': `rt=${tok}; Path=/; HttpOnly` })
-        }
-        return send(201, { refreshToken: tok })
-      }
-
-      if (req.method === 'POST' && url.pathname === '/api/auth/rotate') {
-        const hdrTok = String(req.headers['x-refresh-token'] ?? '')
-        const tok =
-          mode === 'vuln_cookie' ? hdrTok : typeof json.token === 'string' ? json.token : ''
-        const rec = issued.get(tok)
-        if (!rec && mode !== 'accept_bogus') return send(401, { error: 'invalid_token' })
-        if (mode === 'non_rotating') return send(200, { refreshToken: tok })
-        if (rec?.used) {
-          if (mode === 'enforced') return send(401, { error: 'token_reused' })
-          if (mode === 'grace_echo') return send(200, { refreshToken: rec.successor })
-          const fresh = nextTok('rt_rot2')
-          issued.set(fresh, { used: false, live: mode !== 'dead_x2' })
-          if (mode === 'vuln_cookie') {
-            return send(200, { ok: true }, { 'set-cookie': `rt=${fresh}; Path=/; HttpOnly` })
-          }
-          return send(200, { refreshToken: fresh })
-        }
-        const rot1 = nextTok('rt_rot1')
-        if (rec) {
-          rec.used = true
-          rec.successor = rot1
-        }
-        issued.set(rot1, { used: false, live: true })
-        if (mode === 'vuln_cookie') {
-          return send(200, { ok: true }, { 'set-cookie': `rt=${rot1}; Path=/; HttpOnly` })
-        }
-        return send(200, { refreshToken: rot1 })
-      }
-
-      if (req.method === 'GET' && url.pathname === '/api/me') {
-        liveReads += 1
-        if (mode === 'public_me') return send(200, { id: 'public_guest' })
-        const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : ''
-        const ckHit = cookie
-          .split(';')
-          .map(s => s.trim())
-          .find(s => s.startsWith('rt='))
-        const presented = mode === 'vuln_cookie' ? (ckHit ? ckHit.slice(3) : '') : bearer
-        const entry = issued.get(presented)
-        if (!entry?.live) return send(401, { error: 'unauthenticated' })
-        return send(200, { id: 'usr_alice', active: true })
-      }
-
-      send(404, { error: 'not_found' })
-    })
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const alice: ResolvedPersona = {
-    id: 'p-alice',
-    handle: 'alice',
-    roleLabel: 'member (ws-a)',
-    tenantRef: 'ws-a',
-    privilege: 'member',
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: 'Authorization',
-    secret: 'tok-alice-secret-11112222',
-    canaryMarkers: [],
-  } as ResolvedPersona
-  const grant: Grant = {
-    canRead: o => {
-      try {
-        return new URL(o).origin === origin
-      } catch {
-        return o === origin
-      }
-    },
-    audit: () => undefined,
-    allowLocalLab: true,
-    maxRpsPerOrigin: 200,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    personas: new Map([['alice', alice]]),
-  }
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant,
-    runId: `run-rar-e2e-${mode}`,
-    assignmentId: `rar-e2e-${mode}`,
-    targetOrigins: [origin],
-  })
-  await rpc.start()
-  t.after(async () => {
-    await rpc.close()
-    await new Promise<void>(r => server.close(() => r()))
-  })
-  return { origin, rpc, requests: () => requests, liveReads: () => liveReads }
-}
-
-test('live VerifyRpcServer prove.artifactReplay: vulnerable TP confirms (JSON + Cookie); every clean twin & decoy rejects', async t => {
-  const jsonArgs = {
-    persona: 'alice',
-    artifactLeafPath: 'json:$.refreshToken',
-    mint: { method: 'POST', path: '/api/auth/tokens' },
-    redeem: { method: 'POST', path: '/api/auth/rotate', json: { token: '{{artifact}}' } },
-    liveRead: { method: 'GET', path: '/api/me' },
-  }
-
-  const vuln = await withLoopbackTarget(t, 'vuln')
-  const tpRes = await rpcCall(vuln.rpc, 'prove.artifactReplay', jsonArgs)
-  assert.equal(tpRes.ok, true)
-  assert.equal(tpRes.result?.confirmed, true, JSON.stringify(tpRes.result))
-  assert.equal(tpRes.result?.oracle, 'rotated_artifact_replay')
-
-  // Cookie-rotated artifact (Set-Cookie mint/rotate -> auto-promoted Cookie credential on liveRead).
-  const cookieVuln = await withLoopbackTarget(t, 'vuln_cookie')
-  const cookieRes = await rpcCall(cookieVuln.rpc, 'prove.artifactReplay', {
-    persona: 'alice',
-    artifactLeafPath: 'cookie:rt',
-    mint: { method: 'POST', path: '/api/auth/tokens' },
-    redeem: {
-      method: 'POST',
-      path: '/api/auth/rotate',
-      headers: { 'x-refresh-token': '{{artifact}}' },
-    },
-    liveRead: { method: 'GET', path: '/api/me' },
-  })
-  assert.equal(cookieRes.ok, true, cookieRes.error ?? JSON.stringify(cookieRes))
-  assert.equal(cookieRes.result?.confirmed, true, JSON.stringify(cookieRes.result))
-
-  const cleanTwins: Array<[ServerMode, string]> = [
-    ['enforced', 'rotation_enforced'],
-    ['non_rotating', 'rotation_not_declared'],
-    ['grace_echo', 'replay_not_fresh_mint'],
-    ['dead_x2', 'minted_credential_not_live'],
-    ['accept_bogus', 'artifact_not_validated'],
-    ['public_me', 'anon_public_veto'],
-  ]
-  for (const [mode, expectedCode] of cleanTwins) {
-    const env = await withLoopbackTarget(t, mode)
-    const res = await rpcCall(env.rpc, 'prove.artifactReplay', jsonArgs)
-    assert.equal(res.ok, true)
-    assert.equal(res.result?.confirmed, false, `${mode} must reject`)
-    assert.equal(res.result?.rejectedBy, expectedCode, `${mode}: ${JSON.stringify(res.result)}`)
-  }
-
-  // Preflight refusal & unknown captureId fail-closed checks.
-  const badActor = await rpcCall(vuln.rpc, 'prove.artifactReplay', {
-    mint: { path: '/api/auth/tokens' },
-    redeem: { path: '/api/auth/rotate' },
-    liveRead: { path: '/api/me' },
-  })
-  assert.equal(badActor.ok, true)
-  assert.equal(badActor.result?.confirmed, false)
-  assert.equal(badActor.result?.rejectedBy, 'artifact_replay_principal_invalid')
-
-  const badSpec = await rpcCall(vuln.rpc, 'prove.artifactReplay', {
-    persona: 'alice',
-    mint: { path: '/api/auth/tokens' },
-  })
-  assert.equal(badSpec.ok, true)
-  assert.equal(badSpec.result?.confirmed, false)
-  assert.equal(badSpec.result?.rejectedBy, 'artifact_replay_spec_incomplete')
-
-  const badCap = await rpcCall(vuln.rpc, 'prove.artifactReplay', {
-    captureId: 'cap-missing-rar-test',
-  })
-  assert.equal(badCap.ok, false)
-  assert.match(badCap.error ?? '', /Unknown captured template/)
-})
-
-test('live VerifyRpcServer prove.artifactReplay: unsealable X2 fails closed without an unauthenticated liveRead', async t => {
-  const base = {
-    persona: 'alice',
-    artifactLeafPath: 'json:$.refreshToken',
-    mint: { method: 'POST', path: '/api/auth/tokens' },
-    redeem: { method: 'POST', path: '/api/auth/rotate', json: { token: '{{artifact}}' } },
-    liveRead: { method: 'GET', path: '/api/me' },
-  }
-  // `header` seal target without a header name: host.promote throws -> distinct code, liveRead never sent.
-  const vuln = await withLoopbackTarget(t, 'vuln')
-  const res = await rpcCall(vuln.rpc, 'prove.artifactReplay', {
-    ...base,
-    liveCredentialTarget: 'header',
-  })
-  assert.equal(res.ok, true, JSON.stringify(res))
-  assert.equal(res.result?.confirmed, false)
-  assert.equal(
-    res.result?.rejectedBy,
-    'artifact_replay_credential_promote_failed',
-    JSON.stringify(res.result),
-  )
-  assert.equal(vuln.liveReads(), 0)
-  assert.equal(vuln.requests(), 4)
-
-  // Location-carried artifact with no liveRead placeholder / rotatedLeafPath: unbindable, nothing is sent.
-  const loc = await withLoopbackTarget(t, 'vuln')
-  const locRes = await rpcCall(loc.rpc, 'prove.artifactReplay', {
-    ...base,
-    artifactLeafPath: undefined,
-    artifactLocationParam: 'code',
-  })
-  assert.equal(locRes.ok, true, JSON.stringify(locRes))
-  assert.equal(locRes.result?.confirmed, false)
-  assert.equal(locRes.result?.rejectedBy, 'artifact_replay_live_credential_unbindable')
-  assert.equal(loc.requests(), 0)
-})
-
-test('live VerifyRpcServer prove.artifactReplay: no declared artifact locator refuses before any request (no token-name guessing)', async t => {
-  const env = await withLoopbackTarget(t, 'vuln')
-  const res = await rpcCall(env.rpc, 'prove.artifactReplay', {
-    persona: 'alice',
-    mint: { method: 'POST', path: '/api/auth/tokens' },
-    redeem: { method: 'POST', path: '/api/auth/rotate', json: { token: '{{artifact}}' } },
-    liveRead: { method: 'GET', path: '/api/me' },
-  })
-  assert.equal(res.ok, true, JSON.stringify(res))
-  assert.equal(res.result?.confirmed, false)
-  assert.equal(res.result?.rejectedBy, 'artifact_replay_locator_missing')
-  assert.match(String(res.result?.reason ?? ''), /artifactLeafPath/)
-  assert.match(String(res.result?.reason ?? ''), /artifactLocationParam/)
-  assert.equal(env.requests(), 0)
-
-  // A blank leaf path is not a locator either; the declared one (bare `refreshToken` → json:$.refreshToken) confirms.
-  const blank = await rpcCall(env.rpc, 'prove.artifactReplay', {
-    persona: 'alice',
-    leafPath: '   ',
-    mint: { method: 'POST', path: '/api/auth/tokens' },
-    redeem: { method: 'POST', path: '/api/auth/rotate', json: { token: '{{artifact}}' } },
-    liveRead: { method: 'GET', path: '/api/me' },
-  })
-  assert.equal(blank.result?.rejectedBy, 'artifact_replay_locator_missing')
-  assert.equal(env.requests(), 0)
-  const declared = await rpcCall(env.rpc, 'prove.artifactReplay', {
-    persona: 'alice',
-    leafPath: 'refreshToken',
-    mint: { method: 'POST', path: '/api/auth/tokens' },
-    redeem: { method: 'POST', path: '/api/auth/rotate', json: { token: '{{artifact}}' } },
-    liveRead: { method: 'GET', path: '/api/me' },
-  })
-  assert.equal(declared.result?.confirmed, true, JSON.stringify(declared.result))
 })

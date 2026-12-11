@@ -1,0 +1,467 @@
+/**
+ * SDK-Friction #5 (<5s, $0, loopback only):
+ *   - `kovo-run --prove` with an empty / whitespace stdin and no `--from` exits NON-zero (2) with ONE JSON document
+ *     `{ ok: false, error: "empty_proof_script", hint }`, never the help text and never a round;
+ *   - `--json` on a `--prove` line is an accepted no-op alias (the verdict is already JSON), never an exit-2 refusal;
+ *   - persistent `origin_down`: the REAL broker re-opens its origin breaker after the half-open probe against a
+ *     127.0.0.1 origin that only answers 503 (`consecutiveOpens > 1` on the run-keyed load-event feed) while a single
+ *     open followed by a healthy response stays a blip; the engine then publishes `origin.liveness_lost`, stops the run
+ *     (`origin_liveness_lost`), settles it failed, and relabels unconfirmed proves `infra_unavailable`.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, it } from 'node:test'
+import { brokerLoadEventFeed } from '../src/server/boundary/transport/run-keyed-feed.ts'
+import type { BrokerLoadEvent, Grant } from '../src/server/boundary/transport/broker.ts'
+import { BrokerCircuitOpen, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
+import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import {
+  OriginLivenessLostError,
+  OriginLivenessMonitor,
+  type OriginLivenessLoss,
+} from '../src/server/engine/coding-swarm/origin-liveness.ts'
+import { SwarmRunFailedError } from '../src/server/engine/coding-swarm/run-failure-settlement.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import type {
+  SwarmLlmPort,
+  SwarmLlmResponse,
+} from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
+import {
+  createSwarmRunLedger,
+  runMinimalCodingWorker,
+  type MinimalSwarmRuntime,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+const TARGET = 'http://app.test'
+const dirs: string[] = []
+after(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+})
+const freshDir = (): string => {
+  const d = mkdtempSync(join(tmpdir(), 'kovo-sdk-friction-'))
+  dirs.push(d)
+  return d
+}
+
+// ---- Scripted LLM + fake runtime ----
+
+let seq = 0
+const bash = (command: string, stdin?: string) => ({
+  id: `c-${++seq}`,
+  type: 'function' as const,
+  function: {
+    name: 'bash',
+    arguments: JSON.stringify(stdin === undefined ? { command } : { command, stdin }),
+  },
+})
+const reply = (toolCalls: SwarmLlmResponse['toolCalls']): SwarmLlmResponse => ({
+  text: toolCalls.length === 0 ? 'done' : '',
+  toolCalls,
+  finishReason: toolCalls.length === 0 ? 'stop' : 'tool_calls',
+  usage: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 },
+  model: 'mock',
+})
+const finishScan = (): SwarmLlmResponse =>
+  reply([
+    {
+      id: `c-${++seq}`,
+      type: 'function' as const,
+      function: { name: 'finish_scan', arguments: '{"disposition":"inconclusive","summary":"x"}' },
+    },
+  ])
+
+function scriptedLlm(step: (idx: number) => SwarmLlmResponse) {
+  const snapshots: string[][] = []
+  const port: SwarmLlmPort = {
+    model: 'mock',
+    contextWindow: 200_000,
+    calls: () => snapshots.length,
+    spendUsd: () => 0,
+    async complete(req) {
+      snapshots.push(req.messages.map(m => JSON.stringify(m)))
+      await new Promise(r => setImmediate(r))
+      return step(snapshots.length - 1)
+    },
+  }
+  return { port, snapshots }
+}
+
+function fakeRuntime(
+  llm: SwarmLlmPort,
+  onProve: (input: ProofScriptInput) => void = () => {},
+  runId?: string,
+) {
+  const counters = new Map<string, number>()
+  const proofScripts: ProofScriptInput[] = []
+  const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
+    ...(runId !== undefined ? { runId } : {}),
+    allowedOrigins: [TARGET],
+    llm,
+    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
+    broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
+    kernel: testKernelPort({
+      listOracles: () => ['bola'],
+      runProofScript: async input => {
+        proofScripts.push(input)
+        onProve(input)
+        return {
+          confirmed: false,
+          oracle: input.oracle,
+          round: 1,
+          failedStage: 'http_error',
+          reasonCode: 'transport_error',
+          errorClass: 'http_error',
+          hint: 'transport_error: connect ECONNREFUSED',
+        }
+      },
+    }),
+    vault: { listTemplates: () => [], roleDenialCount: () => 0 },
+    browser: { navigate: async () => ({ status: 200 }) },
+    repo: null,
+    transcript: { recordTurn: () => {}, flush: async () => {} },
+    telemetry: {
+      recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
+      spendUsd: () => 0,
+      elapsedSec: () => 1,
+    },
+    surface: { read: () => null },
+  }
+  return { rt, counters, proofScripts }
+}
+
+/** Tool results the worker appended after its first turn (the second LLM request's tail). */
+const firstTurnResults = (snapshots: readonly string[][], n: number): string[] =>
+  snapshots[1]!.slice(-n).map(m => (JSON.parse(m) as { content: string }).content)
+
+// ---- 1. CLI: empty stdin + --json alias ----
+
+describe('kovo-run --prove: empty stdin is a structured non-zero JSON error', () => {
+  it('empty and whitespace-only stdin exit 2 with { ok:false, error:"empty_proof_script" } and run no round', async () => {
+    const llm = scriptedLlm(i =>
+      i === 0
+        ? reply([
+            bash('kovo-run --prove bola'),
+            bash('kovo-run --prove bola', ' \n\t\n'),
+            bash("kovo-run --prove bola <<'EOF'\nEOF"),
+          ])
+        : reply([]),
+    )
+    const f = fakeRuntime(llm.port)
+    await runMinimalCodingWorker({
+      rt: f.rt,
+      llm: llm.port,
+      board: new SwarmBoard(() => {}),
+      ledger: createSwarmRunLedger(),
+      workerId: 'w1',
+      area: 'repo:svc',
+      target: TARGET,
+      sessionId: 's-w1',
+      scratchDir: join(freshDir(), 'w1'),
+      signal: new AbortController().signal,
+      admitTurn: () => true,
+      contextWindow: 32_000,
+      toolOutputMaxBytes: 16_384,
+      role: { kind: 'child', mode: 'verify', brief: '' },
+    })
+    const outs = firstTurnResults(llm.snapshots, 3)
+    assert.equal(outs.length, 3)
+    for (const out of outs) {
+      assert.ok(out.startsWith('exit=2\n{'), out)
+      assert.ok(!out.includes('usage: kovo-run'), 'never the help text')
+      const doc = JSON.parse(out.slice('exit=2\n'.length)) as Record<string, unknown>
+      assert.equal(doc.ok, false)
+      assert.equal(doc.error, 'empty_proof_script')
+      assert.equal(doc.confirmed, false)
+      assert.equal(doc.oracle, 'bola')
+      assert.match(doc.hint as string, /<<'EOF'.*--from r<N>/)
+    }
+    assert.equal(f.proofScripts.length, 0, 'no round ran')
+    assert.equal(f.counters.get('coding_swarm_minimal.tool.invalid_args'), 3)
+  })
+
+  it('other --prove usage errors carry the same { ok:false, error:"usage_error" } shape', () => {
+    const doc = JSON.parse(parseKovoRunArgv(['--prove', 'bola', '--bogus']) as string) as Record<
+      string,
+      unknown
+    >
+    assert.equal(doc.ok, false)
+    assert.equal(doc.error, 'usage_error')
+  })
+})
+
+describe('kovo-run --prove --json is a no-op alias', () => {
+  it('parses on --prove / --prove= lines (with --dry-run too) instead of exiting 2', () => {
+    const a = parseKovoRunArgv(['--prove', 'bola', '--json'])
+    assert.equal(typeof a, 'object')
+    assert.deepEqual(a, { prove: 'bola', dryRun: false, json: true })
+    assert.equal(typeof parseKovoRunArgv(['--prove=bola', '--dry-run', '--json']), 'object')
+  })
+
+  it('a real worker session runs the proof and prints the same JSON verdict as without --json', async () => {
+    const llm = scriptedLlm(i =>
+      i === 0
+        ? reply([
+            bash('kovo-run --prove bola --json', 'await kovo.get("alice", "/v/1")'),
+            bash('kovo-run --prove bola', 'await kovo.get("alice", "/v/1")'),
+          ])
+        : reply([]),
+    )
+    const f = fakeRuntime(llm.port)
+    await runMinimalCodingWorker({
+      rt: f.rt,
+      llm: llm.port,
+      board: new SwarmBoard(() => {}),
+      ledger: createSwarmRunLedger(),
+      workerId: 'w1',
+      area: 'repo:svc',
+      target: TARGET,
+      sessionId: 's-w1',
+      scratchDir: join(freshDir(), 'w1'),
+      signal: new AbortController().signal,
+      admitTurn: () => true,
+      contextWindow: 32_000,
+      toolOutputMaxBytes: 16_384,
+      role: { kind: 'child', mode: 'verify', brief: '' },
+    })
+    assert.equal(f.proofScripts.length, 2, 'both lines ran a proof')
+    const [withJson, without] = firstTurnResults(llm.snapshots, 2)
+    assert.ok(withJson!.startsWith('exit=1\n{'), withJson)
+    assert.equal(withJson, without)
+  })
+})
+
+// ---- 2. Persistent origin_down: the real broker producer ----
+
+function makeGrant(origin: string): Grant {
+  return {
+    origin,
+    tier: 2,
+    allowLocalLab: true,
+    maxRpsPerOrigin: 50,
+    canRead: candidate => candidate === origin,
+    audit: () => {},
+  }
+}
+
+/** A loopback origin whose status the test flips (503 = a dead container behind its proxy, 200 = up). */
+async function flippableOrigin() {
+  let status = 503
+  const server = createServer((_req, res) => {
+    res.writeHead(status, { 'content-type': 'text/plain' })
+    res.end(String(status))
+  })
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return {
+    origin,
+    set: (s: number) => void (status = s),
+    close: () =>
+      new Promise<void>(r => {
+        server.close(() => r())
+        server.closeAllConnections()
+      }),
+  }
+}
+
+const BACKOFF_MS = 40
+
+async function brokerFor(origin: string, runId: string) {
+  const broker = new RequestBroker({
+    admissionEngine: new RequestAdmissionEngine({ env: { KOVO_ALLOW_LOCAL_LAB: '1' } }),
+    circuit5xxThreshold: 2,
+    circuitBackoffBaseMs: BACKOFF_MS,
+  })
+  const grant = makeGrant(origin)
+  const send = async () => {
+    const req = { origin, method: 'GET' as const, pathAndQuery: '/health', runId }
+    try {
+      return (await broker.executeHttp(req, grant, AbortSignal.timeout(4_000))).status
+    } catch (err) {
+      if (err instanceof BrokerCircuitOpen) return 'open'
+      throw err
+    }
+  }
+  return { broker, send }
+}
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+describe('persistent origin_down: broker breaker re-open is the liveness authority', () => {
+  it('a breaker that re-opens after its half-open probe trips liveness; the event rides the run-keyed feed', async t => {
+    const o = await flippableOrigin()
+    t.after(() => o.close())
+    const runId = 'run-liveness-dead'
+    const { broker, send } = await brokerFor(o.origin, runId)
+    t.after(() => broker.closeTransport())
+    const events: BrokerLoadEvent[] = []
+    const losses: OriginLivenessLoss[] = []
+    const monitor = new OriginLivenessMonitor(o.origin, l => losses.push(l))
+    const unbind = brokerLoadEventFeed.subscribe(runId, e => {
+      events.push(e)
+      monitor.observe(e)
+    })
+    t.after(unbind)
+    assert.equal(await send(), 503)
+    assert.equal(await send(), 'open') // threshold 2: the first open
+    assert.equal(losses.length, 0, 'one open may be a blip')
+    await sleep(BACKOFF_MS * 3)
+    assert.equal(await send(), 'open') // half-open probe answered 503 again: re-open
+    const opens = events.filter(e => e.kind === 'broker.origin_breaker_open')
+    assert.deepEqual(
+      opens.map(e => [e.statusClass, e.consecutiveOpens]),
+      [
+        ['origin_down', 1],
+        ['origin_down', 2],
+      ],
+    )
+    assert.equal(losses.length, 1)
+    assert.equal(losses[0]!.origin, o.origin)
+    assert.equal(losses[0]!.status, 503)
+    assert.equal(losses[0]!.consecutiveOpens, 2)
+  })
+
+  it('a blip (one open, then a healthy response, then a new open) never trips liveness', async t => {
+    const o = await flippableOrigin()
+    t.after(() => o.close())
+    const runId = 'run-liveness-blip'
+    const { broker, send } = await brokerFor(o.origin, runId)
+    t.after(() => broker.closeTransport())
+    const losses: OriginLivenessLoss[] = []
+    const monitor = new OriginLivenessMonitor(o.origin, l => losses.push(l))
+    t.after(brokerLoadEventFeed.subscribe(runId, e => monitor.observe(e)))
+    assert.equal(await send(), 503)
+    assert.equal(await send(), 'open')
+    await sleep(BACKOFF_MS * 3)
+    o.set(200)
+    assert.equal(await send(), 200) // the container came back: consecutiveOpens resets
+    o.set(503)
+    assert.equal(await send(), 503)
+    assert.equal(await send(), 'open')
+    assert.equal(losses.length, 0)
+  })
+
+  it('ignores throttled opens, other origins, and other runs', () => {
+    const losses: OriginLivenessLoss[] = []
+    const m = new OriginLivenessMonitor(TARGET, l => losses.push(l))
+    const base = {
+      kind: 'broker.origin_breaker_open' as const,
+      runId: 'r',
+      targetClass: 'local_lab' as const,
+    }
+    const ev = (over: Partial<BrokerLoadEvent>): BrokerLoadEvent =>
+      ({
+        ...base,
+        origin: TARGET,
+        reason: 'x',
+        timestamp: 0,
+        statusClass: 'origin_down',
+        consecutiveOpens: 3,
+        ...over,
+      }) as BrokerLoadEvent
+    m.observe(ev({ statusClass: 'throttled', status: 429 }))
+    m.observe(ev({ origin: 'http://other.test' }))
+    m.observe(ev({ kind: 'broker.route_breaker_open' }))
+    assert.equal(losses.length, 0)
+    m.observe(ev({}))
+    m.observe(ev({}))
+    assert.equal(losses.length, 1, 'latches at the first loss')
+    assert.equal(losses[0]!.status, null, 'transport-failure open (no status)')
+    // The feed is run-keyed: another run's breaker never reaches this run's listener.
+    const seen: string[] = []
+    const unbind = brokerLoadEventFeed.subscribe('run-a', e => seen.push(e.runId ?? ''))
+    brokerLoadEventFeed.publish('run-b', ev({ runId: 'run-b' }))
+    brokerLoadEventFeed.publish('run-a', ev({ runId: 'run-a' }))
+    unbind()
+    brokerLoadEventFeed.publish('run-a', ev({ runId: 'run-a' }))
+    assert.deepEqual(seen, ['run-a'])
+  })
+
+  it('relabels only unconfirmed, non-preflight verdicts after the loss as infra_unavailable', () => {
+    const m = new OriginLivenessMonitor(TARGET, () => {})
+    const rejected = {
+      confirmed: false,
+      oracle: 'bola',
+      round: 1 as const,
+      reasonCode: 'transport_error',
+    }
+    assert.deepEqual(m.classifyProve(rejected), rejected, 'untouched while live')
+    m.observe({
+      kind: 'broker.origin_breaker_open',
+      runId: 'r',
+      origin: TARGET,
+      targetClass: 'local_lab',
+      statusClass: 'origin_down',
+      status: 502,
+      consecutiveOpens: 2,
+      reason: 'Observed 5 HTTP 502 responses',
+      timestamp: 0,
+    })
+    const out = m.classifyProve(rejected)
+    assert.equal(out.reasonCode, 'infra_unavailable')
+    assert.equal(out.confirmed, false)
+    assert.match(out.hint!, /origin_liveness_lost: .*HTTP 502.*was transport_error/)
+    const confirmed = { ...rejected, confirmed: true, round: 2 as const, reasonCode: undefined }
+    assert.equal(m.classifyProve(confirmed), confirmed)
+    const preflight = { ...rejected, preflightRefused: true as const }
+    assert.equal(m.classifyProve(preflight), preflight)
+  })
+})
+
+// ---- 3. Engine: fail fast on liveness loss ----
+
+describe('coding-swarm engine fails fast when the target origin dies', () => {
+  it('publishes origin.liveness_lost, stops (origin_liveness_lost) and settles the run failed after ONE turn', async () => {
+    const runId = 'run-engine-dead-origin'
+    const llm = scriptedLlm(i =>
+      i === 0
+        ? reply([bash('kovo-run --prove bola', 'await kovo.get("alice", "/v/1")')])
+        : finishScan(),
+    )
+    const dead = (n: number): BrokerLoadEvent => ({
+      kind: 'broker.origin_breaker_open',
+      runId,
+      origin: TARGET,
+      targetClass: 'local_lab',
+      statusClass: 'origin_down',
+      consecutiveOpens: n,
+      reason: 'Observed 5 connection resets/timeouts within 30s.',
+      timestamp: 0,
+    })
+    // The prove's sends meet a dead origin: the broker opens, half-opens, and re-opens its breaker.
+    const f = fakeRuntime(
+      llm.port,
+      () => [1, 2].forEach(n => brokerLoadEventFeed.publish(runId, dead(n))),
+      runId,
+    )
+    const err = await withEnv({ KOVO_WORKER_CONCURRENCY: '1' }, () =>
+      codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1 }),
+    ).then(
+      () => assert.fail('the run must fail closed'),
+      (e: unknown) => e,
+    )
+    assert.ok(err instanceof SwarmRunFailedError, String(err))
+    const lost = err.errors.find(
+      e => e instanceof OriginLivenessLostError,
+    ) as OriginLivenessLostError
+    assert.ok(lost, 'the infra failure rides the settlement')
+    assert.equal(lost.loss.consecutiveOpens, 2)
+    assert.equal(f.counters.get('coding_swarm.origin.liveness_lost'), 1)
+    assert.equal(f.counters.get('coding_swarm.stop.origin_liveness_lost'), 1)
+    assert.equal(llm.snapshots.length, 1, 'no LLM turn after the loss')
+    assert.equal(f.proofScripts.length, 1)
+    // A late event after the run ended reaches no listener (the feed subscription was released).
+    brokerLoadEventFeed.publish(runId, dead(3))
+    assert.equal(f.counters.get('coding_swarm.origin.liveness_lost'), 1)
+  })
+})

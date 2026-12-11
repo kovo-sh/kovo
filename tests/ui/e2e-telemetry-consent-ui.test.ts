@@ -20,6 +20,7 @@ import { newRun } from '../../src/domain.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
+import { settleUi } from './_gates.ts'
 
 const SYSTEM_CHROMIUM = ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable']
 const SHOT_DIR = process.env.KOVO_UI_SCREENSHOT_DIR?.trim() || ''
@@ -106,7 +107,7 @@ async function setTheme(page: Page, theme: 'light' | 'dark') {
     document.documentElement.dataset.appearance = t
     document.documentElement.dataset.theme = t
   }, theme)
-  await page.waitForTimeout(450) // let color transitions settle before geometry/screenshots
+  await settleUi(page) // color transitions run to completion before geometry/screenshots
 }
 
 async function shot(page: Page, name: string) {
@@ -244,8 +245,16 @@ describe('Telemetry consent UI — real Chromium geometry + screenshots', { time
     // "No thanks" records an explicit opt-out and the strip disappears for good.
     await page.getByTestId('telemetry-consent-decline').click()
     await strip.waitFor({ state: 'detached', timeout: 5_000 })
+    // Latch on the banner's client-side consent-state fetch (it decides whether the strip renders), then
+    // let React commit: a regressed dismissal would have the strip mounted by now.
+    const consentStateLoaded = page.waitForResponse(
+      async res => res.url().includes('/_serverFn/') && res.request().method() === 'GET' &&
+        (await res.text().catch(() => '')).includes('postRunPromptDismissed'),
+      { timeout: 15_000 },
+    )
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await page.waitForTimeout(1500)
+    await consentStateLoaded
+    await settleUi(page)
     assert.equal(await strip.count(), 0, 'post-run prompt stays dismissed')
 
     // Settings → Privacy & Telemetry.
@@ -275,7 +284,7 @@ describe('Telemetry consent UI — real Chromium geometry + screenshots', { time
     await page.waitForFunction(prev => document.querySelector('[data-testid="telemetry-install-id"]')?.textContent !== prev, firstId, { timeout: 5_000 })
     await page.getByTestId('telemetry-preview-trigger').click()
     await card.getByTestId('telemetry-preview-json').waitFor()
-    await page.waitForTimeout(450) // disclosure height/opacity animation
+    await settleUi(page) // disclosure height/opacity transition runs to completion
 
     for (const [w, h, theme, name] of [[1440, 900, 'light', 'telemetry-settings-light-1440.png'], [1280, 720, 'dark', 'telemetry-settings-dark-1280.png']] as const) {
       await page.setViewportSize({ width: w, height: h })

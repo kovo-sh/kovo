@@ -34,7 +34,7 @@
 #                                # (default: ${KOVO_TSC_CACHE_DIR:-$HOME/.cache/kovo}/gate-tsc.tsbuildinfo)
 #   scripts/worker-gate.sh --shard <k>/<n>   # gate shard: fast-test shard k/n (static/tsc/unwired only on k=1)
 #     [--shard-files <csv>]                  # the coordinator's balanced file list for this shard
-#   scripts/worker-gate.sh --sharded-nodes   # 2-node sharded gate (KOVO_GATE_SHARD_NODES=2, remote-sharded-gate.mjs)
+#   (K-node sharded remote gate: merge-batch via scripts/lib/remote-sharded-gate.mts)
 #
 # Fail-fast (full mode): static checks, tsc, and check-unwired run concurrently with the fast
 # suites, each in its own process group. The instant any of them fails, the fast-suite process
@@ -79,7 +79,6 @@ PRINT_PRIORITY=0
 SLICE_ARGS=()
 GATE_SHARD=""
 SHARD_FILES_CSV=""
-SHARD_NODES="${KOVO_GATE_SHARD_NODES:-0}"
 ORIG_ARGS=("$@")
 GATE_SELF="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || echo "$0")"
 while [[ $# -gt 0 ]]; do
@@ -95,7 +94,6 @@ while [[ $# -gt 0 ]]; do
     --print-priority) PRINT_PRIORITY=1; shift;;
     --shard) GATE_SHARD="${2:?--shard requires <k>/<n>}"; shift 2;;
     --shard-files) SHARD_FILES_CSV="${2:?--shard-files requires <csv>}"; shift 2;;
-    --sharded-nodes) SHARD_NODES=2; shift;;
     -h|--help) sed -n '2,/^set -uo pipefail/p' "$0" | sed '$d'; exit 0;;
     *) echo "unknown option: $1" >&2; exit 2;;
   esac
@@ -201,6 +199,10 @@ static_checks_declare() {
   # SEAM-ADT-AUDIT a (<1s, parser-only): no NEW optional callables / runtime controls on port & seam types.
   if fixture_ships scripts/check-port-optionality.mts; then
     static_check "port/seam optionality shrink-only ratchet" node scripts/check-port-optionality.mts
+  fi
+  # GATE-HOST-ISOLATION (<1s, parser-only): no NEW direct host state-root joins outside scripts/lib/kovo-state-dir.mts.
+  if fixture_ships scripts/check-state-dir-reads.mts; then
+    static_check "host state-dir direct-read ratchet" node scripts/check-state-dir-reads.mts
   fi
   static_check "empty-catch lifecycle settlement ratchet" node scripts/check-empty-catch.ts
   static_check "handle-teardown 0-growth AST ratchet" node scripts/check-handle-teardown.ts
@@ -404,12 +406,6 @@ if (( PRINT_STATIC_CHECKS == 1 )); then
   static_checks_declare
   printf '%s\n' "${STATIC_SPECS[@]}"
   exit 0
-fi
-# 2-node sharded gate: hand the whole run to the orchestrator (it re-invokes this script per shard with
-# KOVO_GATE_SHARD_CHILD=1, or once unsharded when fewer than 2 pool nodes are eligible).
-if [[ "$SHARD_NODES" == "2" && -z "$GATE_SHARD" && "${KOVO_GATE_SHARD_CHILD:-0}" != "1" && -f scripts/lib/remote-sharded-gate.mjs ]] \
-  && (( PRINT_PLAN == 0 && PREFLIGHT == 0 && FULL == 0 && ${#SLICE_ARGS[@]} == 0 )); then
-  exec node scripts/lib/remote-sharded-gate.mjs "${ORIG_ARGS[@]}"
 fi
 
 # Guard the coordinator's primary checkout on main: a subagent writing here instead of its worktree
@@ -772,6 +768,9 @@ if (( PREFLIGHT == 1 )); then
 fi
 
 GATE_LOG_DIR="$(mktemp -d "$KOVO_TMPDIR/kovo-worker-gate-XXXXXX")" || exit 2
+# GATE-HOST-ISOLATION: per-gate-run suite state root (removed with GATE_LOG_DIR). run-fast-tests.sh gives every suite
+# child a fresh dir under it for KOVO_STATE_DIR and each state override env; the gate's own bookkeeping keeps the host's.
+export KOVO_SUITE_STATE_ROOT="$GATE_LOG_DIR/suite-state"
 
 # Every background check runs in its OWN process group (`set -m` while forking) so fail-fast can
 # kill a whole subtree (run-fast-tests.sh -> node --test -> suites) with one `kill -- -<pgid>`.
@@ -948,23 +947,22 @@ tsc_clear_buildinfo() {
   rm -f -- "$TSC_LOCAL_BUILDINFO" "${TSC_LOCAL_BUILDINFO}.sha"
 }
 
-# Read shared seeds before launching fast suites, some of which spawn gates of their own.
-# Seed chain: the gate cache (every green gate on this host), else the main seed (merge-stream.sh /
-# merge-batch.mjs promote the landed tip's buildinfo). A stale/corrupt seed falls through to the next one;
-# with none usable, a rejected gate cache runs cold and an invalid local buildinfo is cleared.
+# Seeds are read before the fast suites (some spawn gates). Precedence: warm local -> closest base-history seed
+# (gate-tsc-tree-seed.sh tsc_seed_select: exact tree first; node store, stamped main, stamped shipped) -> gate cache ->
+# main seed -> cold; a stale/corrupt seed falls through. Exactly one `typecheck: seed=` line per gate.
+tsc_seed_report() { local t="${3:--}"; echo "typecheck: seed=$1 distance=${2:--1} tree=${t:0:12}"; }
 tsc_prepare_buildinfo() {
   mkdir -p .kovo || return
-  if tsc_local_warm; then return 0; fi
-  # Exact warm seed: the base tree's green buildinfo on this node (scripts/lib/gate-tsc-tree-seed.sh).
-  if declare -F tsc_tree_seed_install >/dev/null && tsc_tree_seed_install; then
-    TSC_SEEDED=1; rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"; return 0
+  if tsc_local_warm; then tsc_seed_report warm 0 "$(git rev-parse --verify --quiet 'HEAD^{tree}')"; return 0; fi
+  TSC_SEED_KIND="" TSC_SEED_DIST="" TSC_SEED_TREE=""
+  if declare -F tsc_seed_select >/dev/null && tsc_seed_select; then
+    TSC_SEEDED=1; rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"; tsc_seed_report "$TSC_SEED_KIND" "$TSC_SEED_DIST" "$TSC_SEED_TREE"
+    return 0
   fi
   local gate_rejected=0
   if fixture_ships "$TSC_GATE_CACHE_FILE"; then
     if tsc_seed_buildinfo "$TSC_GATE_CACHE_FILE"; then
-      TSC_SEEDED=1
-      rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"
-      return 0
+      TSC_SEEDED=1; rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"; tsc_seed_report gate-cache; return 0
     fi
     gate_rejected=1
     echo "typecheck: gate cache rejected (stale/corrupt); trying the main seed" >&2
@@ -972,13 +970,11 @@ tsc_prepare_buildinfo() {
   fi
   if (( gate_rejected == 1 )) && [[ -f "$TSC_CACHE_FILE" ]] || tsc_should_seed; then
     if tsc_seed_buildinfo "$TSC_CACHE_FILE"; then
-      TSC_SEEDED=1
-      rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"
-      return 0
+      TSC_SEEDED=1; rm -f -- "${TSC_LOCAL_BUILDINFO}.sha"; tsc_seed_report main; return 0
     fi
   fi
-  (( gate_rejected == 0 )) || echo "typecheck: no usable tsc seed; running cold" >&2
   [[ ! -e "$TSC_LOCAL_BUILDINFO" ]] || tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO" || tsc_clear_buildinfo
+  if [[ -e "$TSC_LOCAL_BUILDINFO" ]]; then tsc_seed_report stale-local; else tsc_seed_report cold; fi
 }
 
 run_typecheck_incremental() {
@@ -1034,7 +1030,7 @@ watch_check() {
 (( fail != 0 )) && FAILFAST_REASON="wiring invariant"
 
 if (( RUN_TSC == 1 )); then
-  if [[ "$TSC_INCREMENTAL" != "0" ]]; then tsc_prepare_buildinfo || TSC_PREPARE_RC=$?; fi
+  if [[ "$TSC_INCREMENTAL" != "0" ]]; then tsc_prepare_buildinfo || TSC_PREPARE_RC=$?; else tsc_seed_report cold; fi
   bg_launch "$GATE_LOG_DIR/tsc.log" "$GATE_LOG_DIR/tsc.rc" run_typecheck_incremental
   tsc_pid=$BG_LAST_PID
   watch_check tsc "typecheck" "$tsc_pid" "$GATE_LOG_DIR/tsc.rc"
@@ -1272,13 +1268,16 @@ else
       echo "PASS: typecheck (incremental${TSC_SEEDED:+, seeded=${TSC_SEEDED}})"
       # The fast suites have exited by this point, including any nested fixture gates.
       if tsc_buildinfo_valid "$TSC_LOCAL_BUILDINFO"; then
-        tsc_publish_buildinfo "$TSC_GATE_CACHE_FILE" || echo "typecheck: could not update gate cache" >&2
+        # Stamped (`<sha>` + `lock=`) so tsc_seed_select can rank the gate cache and main seed; plain publish without lib.
+        tsc_pub=tsc_publish_buildinfo; ! declare -F tsc_seed_publish_stamped >/dev/null || tsc_pub=tsc_seed_publish_stamped
+        git rev-parse --verify HEAD >"${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null || rm -f "${TSC_LOCAL_BUILDINFO}.sha"
+        "$tsc_pub" "$TSC_GATE_CACHE_FILE" "$(head -n1 "${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null)" \
+          || echo "typecheck: could not update gate cache" >&2
         ! declare -F tsc_tree_seed_publish >/dev/null || tsc_tree_seed_publish \
           || echo "typecheck: could not publish the tree seed" >&2
-        git rev-parse --verify HEAD >"${TSC_LOCAL_BUILDINFO}.sha" 2>/dev/null || rm -f "${TSC_LOCAL_BUILDINFO}.sha"
         if [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" == "main" && -s "${TSC_LOCAL_BUILDINFO}.sha" \
           && -z "$(git status --porcelain --untracked-files=no 2>/dev/null | head -1)" ]]; then
-          tsc_publish_buildinfo "$TSC_CACHE_FILE" "$(head -n1 "${TSC_LOCAL_BUILDINFO}.sha")" \
+          "$tsc_pub" "$TSC_CACHE_FILE" "$(head -n1 "${TSC_LOCAL_BUILDINFO}.sha")" \
             || echo "typecheck: could not update the main seed" >&2
         fi
       fi

@@ -41,12 +41,10 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { defaultExplicitProviderTimeouts, orderProfiles, providerPool } from '../src/server/runtime/llm/provider.ts'
 import { redact, redactJsonValue } from '../src/server/redact.ts'
-import { verifyReplaySpec, verifyReplaySpecInline } from '../src/server/verify/replay/replay-verifier.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import type { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { findings as findingsTable, messages as messagesTable } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
-import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 
 const exec = promisify(execFile)
@@ -794,168 +792,6 @@ test('M1.3 browser_chain optional pathAndQuery after step 1 enforces session-con
 })
 
 // ============================================================================
-// 4. verifyReplaySpecInline Diagnostics, Redaction, Retry Cap & Zero-LLM Lock
-// ============================================================================
-
-test('M1.4 verifyReplaySpecInline diagnostics (jqError, requireControlNonError, SPA catchall, canaryTriggered), secret redaction, 3-attempt cap & static_ast_proof tier lock', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-m1-inline-diag-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const bearerSecret = 'PERSONA_A_RAW_BEARER_SECRET_XYZ123'
-  const cookieSecret = 'SESSION_COOKIE_RAW_SECRET_ABC789'
-
-  const fx = await httpFixture((req, res) => {
-    if (req.url?.startsWith('/control-ok')) {
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true }))
-      return
-    }
-    if (req.url?.startsWith('/missing')) {
-      res.writeHead(404, { 'Content-Type': 'text/plain' }).end(`missing Cookie: sid=${cookieSecret}`)
-      return
-    }
-    if (req.url?.startsWith('/spa') || req.url?.startsWith('/.kovo-nonexistent-')) {
-      const html = '<!doctype html><html><head><title>App</title></head><body><div id="root">Welcome to the SPA shell application dashboard content</div></body></html>'
-      res.writeHead(200, { 'Content-Type': 'text/html' }).end(html)
-      return
-    }
-    if (req.url?.startsWith('/echo-secret')) {
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': `sid=${cookieSecret}` }).end(
-        JSON.stringify({ auth: `Bearer ${bearerSecret}`, cookie: cookieSecret }),
-      )
-      return
-    }
-    if (req.url?.startsWith('/oob-rce')) {
-      const u = new URL(req.url, 'http://127.0.0.1')
-      const cb = u.searchParams.get('cb')
-      if (cb && cb.startsWith('http://127.0.0.1:')) {
-        void fetch(cb).catch(() => undefined)
-      }
-      res.writeHead(200, { 'Content-Type': 'text/plain' }).end('dispatched')
-      return
-    }
-    res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok')
-  })
-  t.after(() => fx.close())
-
-  const broker = makeFixtureBroker(fx.port)
-  let backendCalls = 0
-  const backend = createJqBackend(() => { backendCalls += 1 })
-  const personaMap = new Map<string, ResolvedPersona>([
-    ['user_a', {
-      id: 'p-a', handle: 'user_a', roleLabel: 'Member', originAllowlist: [appOrigin],
-      authKind: 'bearer', headerName: null, secret: bearerSecret, canaryMarkers: [],
-    }],
-  ])
-  const grant = makeGrant({
-    tier: 3,
-    personas: personaMap,
-    secrets: [{ value: cookieSecret, placeholder: '[redacted-cookie]' }],
-    isStateChangeApproved: () => true,
-  })
-
-  // A. jqError diagnostic + secret scrubbing
-  const badJqSpec = {
-    ...replayBase(),
-    kind: 'http_chain' as const,
-    steps: [
-      { id: 'c1', role: 'control' as const, description: 'Control', request: { origin: appOrigin, method: 'GET' as const, pathAndQuery: '/control-ok', persona: 'user_a' } },
-      { id: 'p1', role: 'probe' as const, description: 'Probe', request: { origin: appOrigin, method: 'GET' as const, pathAndQuery: '/echo-secret', persona: 'user_a' } },
-    ],
-    assertionsJq: 'invalid jq syntax (((',
-  }
-  const jqRes = await verifyReplaySpecInline({
-    spec: badJqSpec, broker, backend, grant, signal: AbortSignal.timeout(10_000), attemptCount: 1,
-  })
-  assert.equal(jqRes.feedback.verdict, 'inconclusive')
-  assert.ok(jqRes.feedback.jqError && jqRes.feedback.jqError.includes('jq'))
-  assert.equal(jqRes.feedback.retriesRemaining, 2)
-  assert.equal(jqRes.feedback.stepStatuses.length, 2)
-  assert.ok(!JSON.stringify(jqRes.feedback).includes(bearerSecret))
-  assert.ok(!JSON.stringify(jqRes.feedback).includes(cookieSecret))
-
-  // B. requireControlNonErrorTriggered + failedStepId on unexpected 404
-  const reqNonErrRes = await verifyReplaySpecInline({
-    spec: {
-      ...replayBase(),
-      kind: 'http_chain' as const,
-      requireControlNonError: true,
-      steps: [
-        { id: 'c1', role: 'control' as const, description: 'Control 404', request: { origin: appOrigin, method: 'GET' as const, pathAndQuery: '/missing' } },
-        { id: 'p1', role: 'probe' as const, description: 'Probe', request: { origin: appOrigin, method: 'GET' as const, pathAndQuery: '/control-ok' } },
-      ],
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
-    },
-    broker, backend, grant, signal: AbortSignal.timeout(10_000), attemptCount: 1,
-  })
-  assert.equal(reqNonErrRes.feedback.verdict, 'inconclusive')
-  assert.equal(reqNonErrRes.feedback.requireControlNonErrorTriggered, true)
-  assert.equal(reqNonErrRes.feedback.failedStepId, 'c1')
-  assert.ok(!JSON.stringify(reqNonErrRes.feedback).includes(cookieSecret))
-
-  // C. spaCatchallMatched + spaSimilarityScore >= 0.85
-  const spaRes = await verifyReplaySpecInline({
-    spec: {
-      ...replayBase(),
-      kind: 'http_chain' as const,
-      spaCatchallControl: true,
-      steps: [
-        { id: 'c1', role: 'control' as const, description: 'Control', request: { origin: appOrigin, method: 'GET' as const, pathAndQuery: '/control-ok' } },
-        { id: 'p1', role: 'probe' as const, description: 'Probe SPA', request: { origin: appOrigin, method: 'GET' as const, pathAndQuery: '/spa/admin' } },
-      ],
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
-    },
-    broker, backend, grant, signal: AbortSignal.timeout(10_000), attemptCount: 1,
-  })
-  assert.equal(spaRes.feedback.verdict, 'inconclusive')
-  assert.equal(spaRes.feedback.spaCatchallMatched, true)
-  assert.ok((spaRes.feedback.spaSimilarityScore ?? 0) >= 0.85)
-
-  // D. canaryTriggered for rce_proof oob_canary
-  const canaryRes = await verifyReplaySpecInline({
-    spec: {
-      ...replayBase(),
-      kind: 'rce_proof' as const,
-      proofMode: 'oob_canary' as const,
-      requiresTier3Approval: true as const,
-      controlStep: { id: 'c1', role: 'control' as const, description: 'Control', request: { origin: appOrigin, method: 'GET' as const, pathAndQuery: '/control-ok' } },
-      probeStep: { id: 'p1', role: 'probe' as const, description: 'Probe OOB', request: { origin: appOrigin, method: 'GET' as const, pathAndQuery: '/oob-rce?cb={{canary_url}}' } },
-      assertionsJq: '{ controlPassed: (.control.status == 200), confirmed: (.proof.cryptographicProofPassed == true), observed: "oob", expected: "oob" }',
-    },
-    broker, backend, grant, signal: AbortSignal.timeout(10_000), attemptCount: 1,
-  })
-  assert.equal(canaryRes.feedback.verdict, 'confirmed')
-  assert.equal(canaryRes.feedback.canaryTriggered, true)
-
-  // E. Retry cap enforcement: attemptCount > 1 + maxInlineVerifyRetries (4 > 3) does NOT invoke broker/backend
-  const callsBeforeLimit = backendCalls
-  const limitRes = await verifyReplaySpecInline({
-    spec: badJqSpec, broker, backend, grant, signal: AbortSignal.timeout(5_000),
-    attemptCount: 1 + maxInlineVerifyRetries + 1,
-  })
-  assert.equal(backendCalls, callsBeforeLimit, 'must not execute backend once retry limit is exceeded')
-  assert.equal(limitRes.feedback.verdict, 'inconclusive')
-  assert.equal(limitRes.feedback.retriesRemaining, 0)
-
-  // F. static_ast_proof stays strictly static_verified (NEVER confirmed)
-  const staticRes = await verifyReplaySpecInline({
-    spec: {
-      ...replayBase(),
-      kind: 'static_ast_proof' as const,
-      repo: 'acme/app',
-      file: 'src/handler.ts',
-      startLine: 10,
-      endLine: 20,
-      engine: 'opengrep' as const,
-      ruleOrPattern: 'db.query(req.body)',
-      runtimeProofGap: 'No live lab container configured.',
-      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ast matched", expected: "ast matched" }',
-    },
-    broker, backend, grant, reposDir: dir, signal: AbortSignal.timeout(10_000), attemptCount: 1,
-  })
-  assert.equal(staticRes.feedback.verdict, 'static_verified')
-  assert.equal(staticRes.feedback.verificationTier, 'static_verified')
-})
-
-// ============================================================================
 // 5. Worker Inline Repair Loop & Bounded 1x 8-Turn Phase-3 Refinement Turn
 // ============================================================================
 
@@ -1335,41 +1171,6 @@ test('M1.6 Phase-3 Focused Refinement Turn: positive 8-turn repair confirms AND 
   }
 })
 
-test('M1.7 Real --network none LinuxWorkerBackend end-to-end verification with verifyReplaySpecInline', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-m1-docker-inline-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const fx = await httpFixture((req, res) => {
-    if (req.url === '/c') {
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ role: 'user' }))
-      return
-    }
-    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ role: 'admin' }))
-  })
-  t.after(() => fx.close())
-
-  const broker = makeFixtureBroker(fx.port)
-  const backend = new LinuxWorkerBackend({ workspace: { id: 'm1-docker-ws', directory: dir } })
-  const res = await verifyReplaySpecInline({
-    spec: {
-      ...replayBase(),
-      kind: 'http_chain',
-      steps: [
-        { id: 'c1', role: 'control', description: 'Control', request: { origin: appOrigin, method: 'GET', pathAndQuery: '/c' } },
-        { id: 'p1', role: 'probe', description: 'Probe', request: { origin: appOrigin, method: 'GET', pathAndQuery: '/p' } },
-      ],
-      assertionsJq: '{ controlPassed: (.steps.c1.json.role == "user"), confirmed: (.steps.p1.json.role == "admin"), observed: .steps.p1.json.role, expected: "user" }',
-    },
-    broker,
-    backend,
-    grant: makeGrant(),
-    signal: AbortSignal.timeout(30_000),
-    attemptCount: 1,
-  })
-  assert.equal(res.feedback.verdict, 'confirmed')
-  assert.equal(res.feedback.verificationTier, 'runtime_confirmed')
-  assert.equal(res.feedback.retriesRemaining, 2)
-})
-
 // ============================================================================
 // 8. Iteration 2 Regression Tests (Challenger 1, Challenger 2, Reviewer 2)
 // ============================================================================
@@ -1611,37 +1412,6 @@ test('M1.9 Regression: base64/base64url secret scrubbing, credentialPatterns sec
   assert.ok(bm.id)
   const cleanJson = redactJsonValue({ sessionKey: 'opaque-session-key-val' })
   assert.equal(cleanJson.sessionKey, '[redacted]')
-
-  // verifyReplaySpecInline redaction of base64 persona secret + secret=... in jqError & assertionSummary
-  const fx = await httpFixture((_req, res) => {
-    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true }))
-  })
-  t.after(() => fx.close())
-  const broker = makeFixtureBroker(fx.port)
-  const backend = createJqBackend()
-  const grant = makeGrant({
-    personas: new Map<string, ResolvedPersona>([
-      ['user_a', {
-        id: 'pa', handle: 'user_a', roleLabel: 'User', originAllowlist: [appOrigin],
-        authKind: 'bearer', headerName: null, secret: rawPersonaToken, canaryMarkers: [],
-      }],
-    ]),
-  })
-  const inlineRes = await verifyReplaySpecInline({
-    spec: {
-      ...replayBase(),
-      kind: 'http_chain',
-      steps: [
-        { id: 'c1', role: 'control', description: 'C', request: { origin: appOrigin, method: 'GET', pathAndQuery: '/c' } },
-        { id: 'p1', role: 'probe', description: 'P', request: { origin: appOrigin, method: 'GET', pathAndQuery: '/p' } },
-      ],
-      assertionsJq: `{ controlPassed: true, confirmed: false, observed: "b64=${b64Persona}", expected: "secret=MY_TOP_SECRET_VALUE_42" }`,
-    },
-    broker, backend, grant, signal: AbortSignal.timeout(10_000), attemptCount: 1,
-  })
-  const inlineStr = JSON.stringify(inlineRes.feedback)
-  assert.ok(!inlineStr.includes(b64Persona))
-  assert.ok(!inlineStr.includes('MY_TOP_SECRET_VALUE_42'))
 
   // NaN numeric guards on upsertEndpoint & insertLabTelemetry
   const { id: projectId } = storage.createProject({

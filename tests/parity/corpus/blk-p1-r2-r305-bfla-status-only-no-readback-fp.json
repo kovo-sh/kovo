@@ -1,0 +1,136 @@
+{
+  "id": "blk-p1-r2-r305-bfla-status-only-no-readback-fp",
+  "side": "fp",
+  "archetype": "bfla-vertical-status-only-no-readback",
+  "description": "R3-05 r2 review pin for BLK-P1 (deleted floor recipe verdicts carried the universal status-only ban): twin of bfla-vertical-tp with the post-probe higher-role readback absent, so the only evidence is a lower-role 2xx against a peer-role 403 plus a mutation-response echo. A status-only divergence is no function-level impact; the surviving live paths MUST reject.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/verify-claims.ts",
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Vertical BFLA on admin user role promotion endpoint",
+    "impact": "Viewer executes admin-only role escalation state transition.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Vertical privilege escalation on function-level role promotion route"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/users/u_55",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_55\",\"role\":\"member\",\"email\":\"target@tenant-a.example\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/users/u_55/role",
+      "persona": "member_a",
+      "requestJson": {
+        "role": "admin"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/users/u_55/role",
+      "persona": "viewer_a",
+      "requestJson": {
+        "role": "admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_55\",\"role\":\"admin\",\"email\":\"target@tenant-a.example\"}"
+    }
+  ],
+  "replaySpec": {
+    "requiredRole": "admin",
+    "assertionsJq": "{ controlPassed: (.steps.before.json.role == \"member\" and .steps.denied.status == 403), confirmed: (.steps.prb.status == 200 and .steps.prb.json.role == \"admin\"), observed: .steps.prb.json.role, expected: \"member\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "beforeExchangeId": "before",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "before",
+        "denied"
+      ],
+      "requiredRole": "admin"
+    }
+  ]
+}

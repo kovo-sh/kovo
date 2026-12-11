@@ -218,16 +218,17 @@ function ownScopeContains(node: unknown, c: string, objectId: string, depth: num
   if (depth > 0 && hasForeignPrimaryId(rec, objectId)) return false
   return Object.values(rec).some(v => ownScopeContains(v, c, objectId, depth + 1))
 }
-/** Same session: identical non-empty authorization AND cookie material. */
+/** Same session: identical non-empty, unmasked authorization AND cookie material. */
 const sameSession = (a: FactExchange, b: FactExchange): boolean => {
   const ca = credPair(a),
     cb = credPair(b)
   return ca.hasCred && cb.hasCred && ca.auth === cb.auth && ca.cookie === cb.cookie
 }
-/** Any shared non-empty credential (persona aliasing: one token labelled as two principals). */
+/** Any shared non-empty credential (persona aliasing: one token labelled as two principals); masked fails closed. */
 const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
   const ca = credPair(a),
     cb = credPair(b)
+  if (ca.masked || cb.masked) return true
   return (ca.auth !== '' && ca.auth === cb.auth) || (ca.cookie !== '' && ca.cookie === cb.cookie)
 }
 const isRedactedValue = (v: unknown): boolean =>

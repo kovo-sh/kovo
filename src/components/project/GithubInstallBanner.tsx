@@ -144,6 +144,24 @@ export function GithubInstallBanner({
     cleanupRef.current = cleanup
   }, [])
 
+  // The flush (picker) surface owns a single Refresh in its header, so the banner omits its own.
+  const refreshAction = (tone: 'prominent' | 'inline') =>
+    flush ? null : (
+      <Button
+        type="button"
+        variant={tone === 'prominent' ? 'outline' : 'ghost'}
+        className={cn('text-[12px]', tone === 'prominent' ? 'px-2.5' : 'h-6 px-[7px]')}
+        disabled={loading}
+        onClick={() => {
+          cleanupRef.current?.()
+          setAwaitingReturn(false)
+          onRefresh()
+        }}
+      >
+        {loading ? 'Refreshing…' : tone === 'prominent' ? 'Refresh repos' : 'Refresh'}
+      </Button>
+    )
+
   const isGithubApp = authKind === 'github_app_device' || tokenKind === 'github_app'
   const installedList = Array.isArray(installations) ? installations : []
 
@@ -202,22 +220,7 @@ export function GithubInstallBanner({
               Choose orgs &amp; repos on GitHub ↗
             </a>
           )}
-          {/* The flush (picker) surface owns a single Refresh in its header. */}
-          {!flush && (
-            <Button
-              type="button"
-              variant="outline"
-              className="px-2.5 text-[12px]"
-              disabled={loading}
-              onClick={() => {
-                cleanupRef.current?.()
-                setAwaitingReturn(false)
-                onRefresh()
-              }}
-            >
-              {loading ? 'Refreshing…' : 'Refresh repos'}
-            </Button>
-          )}
+          {refreshAction('prominent')}
           {awaitingReturn && !loading && (
             <span className="text-[11.5px] text-fg-subtle" role="status">
               Will refresh automatically when you return from GitHub.
@@ -292,22 +295,7 @@ export function GithubInstallBanner({
               Manage orgs &amp; repos on GitHub ↗
             </a>
           )}
-          {/* The flush (picker) surface owns a single Refresh in its header. */}
-          {!flush && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-6 px-[7px] text-[12px]"
-              disabled={loading}
-              onClick={() => {
-                cleanupRef.current?.()
-                setAwaitingReturn(false)
-                onRefresh()
-              }}
-            >
-              {loading ? 'Refreshing…' : 'Refresh'}
-            </Button>
-          )}
+          {refreshAction('inline')}
         </div>
       </div>
     )
@@ -347,22 +335,7 @@ export function GithubInstallBanner({
               Choose orgs &amp; repos on GitHub ↗
             </a>
           )}
-          {/* The flush (picker) surface owns a single Refresh in its header. */}
-          {!flush && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-6 px-[7px] text-[12px]"
-              disabled={loading}
-              onClick={() => {
-                cleanupRef.current?.()
-                setAwaitingReturn(false)
-                onRefresh()
-              }}
-            >
-              {loading ? 'Refreshing…' : 'Refresh'}
-            </Button>
-          )}
+          {refreshAction('inline')}
         </div>
       </div>
     )

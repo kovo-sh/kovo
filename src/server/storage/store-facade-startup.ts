@@ -10,7 +10,12 @@ import {
   repairStalePromotedFindingSync,
 } from './store-facade-schema.ts'
 import { BROKER_EXCHANGE_ATTRIBUTION_DDL } from './broker-exchange-attribution.ts'
-import { sqliteMigrationContext, type FtsMode, type MigrationContext } from './store-session.ts'
+import {
+  sqliteMigrationContext,
+  withBusyRetry,
+  type FtsMode,
+  type MigrationContext,
+} from './store-session.ts'
 
 /** C3-P1 KIS: diagnostic-only, secret-free kernel-input snapshots (read offline by `scripts/kovo-why.ts`). */
 const KERNEL_INPUT_SNAPSHOTS_DDL = `CREATE TABLE IF NOT EXISTS kernel_input_snapshots (id TEXT PRIMARY KEY NOT NULL,
@@ -24,13 +29,32 @@ CREATE INDEX IF NOT EXISTS kernel_input_snapshots_run_op ON kernel_input_snapsho
  * v10/v11 prior to R2-12 (missing historical v10 promoted columns / ops created_at / v11 lease
  * columns, or pre-R2-12 confirmation triggers). Deliberately scoped to known historical columns
  * so unexpected / injected schema drift still fails closed in `Store.verifySchema()`.
+ * Atomic: every repair step (and the trigger reinstall) commits together or rolls back together, so
+ * a mid-repair failure never leaves a half-repaired DB with dropped confirmation triggers.
  */
 export function repairKnownSchemaDrift(
   client: DatabaseSync,
-  jsonSupported: boolean,
-  installConfirmationGuards: (ctx: MigrationContext, jsonSupported: boolean) => void,
+  installConfirmationGuards: (ctx: MigrationContext) => void,
 ): void {
-  const ctx = sqliteMigrationContext(client)
+  withBusyRetry(() => client.exec('BEGIN EXCLUSIVE'))
+  try {
+    applyKnownSchemaDriftRepairs(sqliteMigrationContext(client), installConfirmationGuards)
+    withBusyRetry(() => client.exec('COMMIT'))
+  } catch (error) {
+    try {
+      client.exec('ROLLBACK')
+    } catch (rollbackError) {
+      throw new AggregateError([error, rollbackError], 'Schema drift repair and rollback failed')
+    }
+    throw error
+  }
+}
+
+function applyKnownSchemaDriftRepairs(
+  ctx: MigrationContext,
+  installConfirmationGuards: (ctx: MigrationContext) => void,
+): void {
+  const { client } = ctx
   if (ctx.tableExists('operations')) {
     const addedCreatedAt = ctx.ensureColumn(
       'operations',
@@ -62,8 +86,8 @@ export function repairKnownSchemaDrift(
         CREATE INDEX IF NOT EXISTS findings_run_origin_cwe
           ON findings (run_id, origin, cwe);
       `)
-      installPromotedFindingSyncTriggers(ctx, jsonSupported)
-    } else repairStalePromotedFindingSync(ctx, jsonSupported)
+      installPromotedFindingSyncTriggers(ctx)
+    } else repairStalePromotedFindingSync(ctx)
   }
   if (ctx.tableExists('approval_leases')) {
     ctx.ensureColumn(
@@ -89,7 +113,7 @@ export function repairKnownSchemaDrift(
   } // C3-P1 S6/KIS + C10 principal fingerprint + C47 wireSeq/worker attribution (additive, idempotent)
   if (ctx.tableExists('runs')) client.exec(KERNEL_INPUT_SNAPSHOTS_DDL)
   // Always ensure confirmation triggers match the current strict R2-12 SQL definition.
-  installConfirmationGuards(ctx, jsonSupported)
+  installConfirmationGuards(ctx)
 }
 
 /** Durably record the storage/FTS configuration this DB was opened with. */

@@ -167,7 +167,7 @@ describe('worker-memcap: probe + graceful fallback', () => {
   it('caps the slice once when absent (infinity); leaves an existing cap alone unless KOVO_WORKERS_MEM_MAX differs', () => {
     const absent = fakeRun({ 'systemctl show': () => ({ status: 0, stdout: 'MemoryMax=infinity\n' }) })
     assert.equal(mc.probeSystemdScope({ config: cfg(), run: absent.run, platform: 'linux' }).sliceSet, true)
-    assert.ok(absent.calls.includes(`systemctl --user set-property --runtime kovo-workers.slice MemoryMax=${48 * G}`), absent.calls.join('\n'))
+    assert.ok(absent.calls.includes(`systemctl --user set-property --runtime kovo-workers.slice MemoryMax=${48 * G} CPUWeight=100`), absent.calls.join('\n'))
 
     const operatorSet = fakeRun({ 'systemctl show': () => ({ status: 0, stdout: `MemoryMax=${48 * G}\n` }) })
     assert.equal(mc.probeSystemdScope({ config: cfg(), run: operatorSet.run, platform: 'linux' }).sliceSet, false)
@@ -175,7 +175,7 @@ describe('worker-memcap: probe + graceful fallback', () => {
 
     const explicit = fakeRun({ 'systemctl show': () => ({ status: 0, stdout: `MemoryMax=${48 * G}\n` }) })
     mc.probeSystemdScope({ config: cfg({}, { KOVO_WORKERS_MEM_MAX: '80G' }), run: explicit.run, platform: 'linux' })
-    assert.ok(explicit.calls.includes(`systemctl --user set-property --runtime kovo-workers.slice MemoryMax=${80 * G}`))
+    assert.ok(explicit.calls.includes(`systemctl --user set-property --runtime kovo-workers.slice MemoryMax=${80 * G} CPUWeight=100`))
 
     const dry = fakeRun({ 'systemctl show': () => ({ status: 0, stdout: 'MemoryMax=infinity\n' }) })
     const d = mc.probeSystemdScope({ config: cfg(), run: dry.run, platform: 'linux', apply: false })

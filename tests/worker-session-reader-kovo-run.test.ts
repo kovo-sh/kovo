@@ -145,3 +145,97 @@ it('readWorkerSession badges kovo-run --prove confirmations as findings and summ
     }
   })
 })
+
+it('readWorkerSession badges a kernel-confirmed prove inside a builtin && chain as a finding', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'kovo-chain-reader-'))
+  dirs.push(dataDir)
+  // `runBuiltinChain` joins every executed step's output in order: the pretty verdict is not at the body start.
+  const verdict = JSON.stringify(
+    { confirmed: true, receiptId: 'rc_1', oracle: 'tenancy_canary' },
+    null,
+    2,
+  )
+  const rejection = JSON.stringify(
+    { confirmed: false, oracle: 'tenancy_canary', round: 1 },
+    null,
+    2,
+  )
+  const note = 'posted note #3'
+  const chain = (tail: string) => `kovo-board note "probing op_1" && ${tail}`
+  await withEnv({ KOVO_DATA_DIR: dataDir, KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+    const storage = new Store(dataDir)
+    try {
+      const setup = await setupApprovedRun(storage, {
+        environment: 'local-lab',
+        seeds: ['http://127.0.0.1:49995'],
+        tier: 2,
+      })
+      const run = storage.run(setup.runId)
+      const assignment = storage.makeWorker(
+        run,
+        'investigation',
+        run.candidates[0],
+        'Swarm',
+        'chain',
+      )
+      const writer = createV9DurableTranscriptWriter({
+        directory: storage.directory,
+        sessionId: assignment.sessionId,
+      })
+      const entry = (callId: string, command: string, result: string) => ({
+        callId,
+        tool: 'bash',
+        arguments: { command },
+        result,
+      })
+      writer.recordTurn({
+        assetId: 'a',
+        branchId: 'b',
+        turn: 1,
+        turnsExecuted: 1,
+        text: 'chained proves',
+        entries: [
+          entry(
+            'c1',
+            chain('kovo-run --prove tenancy_canary --from r1'),
+            `exit=0\n${note}\n${verdict}`,
+          ),
+          entry(
+            'c2',
+            `kovo-run --prove=tenancy_canary --from r1 && kovo-board note "done"`,
+            `exit=0\n${verdict}\n${note}`,
+          ),
+          entry(
+            'c3',
+            chain('kovo-run --prove tenancy_canary --from r1'),
+            `exit=1\n${note}\n${rejection}`,
+          ),
+          entry(
+            'c4',
+            chain('kovo-run --prove tenancy_canary --dry-run --from r1'),
+            `exit=0\n${note}\n${rejection}`,
+          ),
+          entry('c5', chain('kovo-run --from r1'), `exit=0\n${note}\n${verdict}`),
+        ],
+      })
+      await writer.close()
+      const tools = readWorkerSession(storage, setup.runId, assignment.id).turns[0]!.tools
+      const by = (id: string) => tools.find(t => t.id === id)!
+      assert.equal(
+        by('c1').status,
+        'finding',
+        'a confirmed prove after an earlier chain step is a finding',
+      )
+      assert.equal(
+        by('c2').status,
+        'finding',
+        'a confirmed prove followed by a later chain step is a finding',
+      )
+      assert.equal(by('c3').status, 'error', 'a kernel-rejected chained prove is an error')
+      assert.equal(by('c4').status, 'ok', 'exit 0 without a confirmed verdict document stays ok')
+      assert.equal(by('c5').status, 'ok', 'a chain without a prove step never renders as a finding')
+    } finally {
+      storage.close()
+    }
+  })
+})

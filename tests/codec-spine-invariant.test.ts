@@ -38,14 +38,10 @@ const BASELINE: Readonly<Record<string, number>> = Object.freeze({
   'flight_media_compare:src/server/engine/persona-tenant-headers.ts': 1,
   'flight_media_compare:src/server/engine/wire-template-catalog.ts': 1,
   'flight_media_compare:src/server/kernel/wire-leaves.ts': 1,
-  'flight_media_compare:src/server/verify/compiler/trace-witness-readback-family.ts': 1,
-  'flight_media_compare:src/server/verify/compiler/trace-witness-seed-slots.ts': 2,
   'flight_row_head_regex:src/server/engine/entity-factory-polyglot.ts': 1,
   'flight_row_head_regex:src/server/kernel/wire-leaves.ts': 2,
   'flight_row_head_regex:src/server/verify/adjudicator/v11-claim-adjudicator.ts': 1,
-  'flight_row_head_regex:src/server/verify/inline/rsc-flight-projection.ts': 1,
   'raw_trpc_graphql_includes:src/server/composite-receipt.ts': 1,
-  'codec_import:src/server/verify/compiler/trace-witness-outcome-classify.ts': 1,
 })
 
 function listTs(dir: string, out: string[] = []): string[] {

@@ -38,6 +38,7 @@ import type {
   ExploreScriptExchange,
   ExploreScriptInput,
   ExploreScriptOutcome,
+  PageBundleArchive,
   ProofScriptErrorClass,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { formatProveValue } from './prove-console.ts'
@@ -49,11 +50,7 @@ import {
   runDeferredCleanups,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
-import {
-  kovoFetchPageBundles,
-  type KovoFetchPageBundles,
-  type PageBundleArchive,
-} from './prove-page-bundles.ts'
+import { kovoFetchPageBundles, type KovoFetchPageBundles } from './prove-page-bundles.ts'
 import {
   mkdirShared,
   SHARED_FILE_MODE,
@@ -61,6 +58,10 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import { openPageBundleArchive } from './prove-shared-plane.ts'
 import { isCanonicalHttpOrigin } from '../../boundary/browser/port.ts'
+import {
+  cookieHeaderPairs,
+  urlDecodedCookieValue,
+} from '../../boundary/custody/vault-secret-needles.ts'
 import {
   browserScratchTargetOf,
   type BrowserScratchTarget,
@@ -77,6 +78,7 @@ import {
   type KovoExploreState,
 } from './prove-explore-state.ts'
 import type { ProveBrowserBinding } from './prove-host-core.ts'
+import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import { assertNever } from '../../run-status.ts'
 import type { VmRejectionScope } from './vm-rejection-scope.ts'
 
@@ -237,14 +239,18 @@ const SAFE_RUN_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 
 /**
  * Exact credential values an exchange itself carried on sensitive headers (`isSensitiveHttpHeaderName`): the whole
- * value, each `cookie` pair value, the leading `set-cookie` pair value and an auth-scheme token. These attested
+ * value, every `cookie` / `set-cookie` pair value (URL-decoded too) and an auth-scheme token. These attested
  * runtime values are scrubbed byte-exactly from every archived field (no wordlists, no shape guessing).
  */
 function exchangeCredentialSecrets(ex: ExploreRecordedExchange): NamedSecret[] {
   const values = new Set<string>()
   const pairValue = (pair: string) => {
     const eq = pair.indexOf('=')
-    if (eq > 0) values.add(pair.slice(eq + 1).trim())
+    if (eq <= 0) return
+    const value = pair.slice(eq + 1).trim()
+    values.add(value)
+    const decoded = urlDecodedCookieValue(value)
+    if (decoded !== null) values.add(decoded)
   }
   for (const headers of [ex.requestHeaders, ex.responseHeaders]) {
     for (const [name, raw] of Object.entries(headers ?? {})) {
@@ -252,8 +258,8 @@ function exchangeCredentialSecrets(ex: ExploreRecordedExchange): NamedSecret[] {
       const value = raw.trim()
       values.add(value)
       const lower = name.toLowerCase()
-      if (lower === 'cookie') value.split(';').forEach(pairValue)
-      else if (lower.startsWith('set-cookie')) pairValue(value.split(';')[0] ?? '')
+      if (lower === 'cookie' || lower.startsWith('set-cookie'))
+        cookieHeaderPairs(value, lower !== 'cookie').forEach(pairValue)
       const words = value.split(/\s+/)
       if (words.length === 2) values.add(words[1]!)
     }
@@ -397,7 +403,7 @@ export interface ExploreRoundIo {
    * `kovo.browser` scratch (`<scratchDir>/browser`, cited under `/kovo-scratch/browser`): HAR JSONL + DOM snapshots,
    * with every frame's request template appended to the run-shared wire index (`/kovo-shared/wire-index.jsonl`).
    */
-  readonly browserScratch?: BrowserScratchTarget
+  readonly browserScratch?: BrowserScratchTarget & { readonly bundles: PageBundleArchive }
   /** Run-shared `kovo.fetchPageBundles` archive (`/kovo-shared/bundles/`); absent => nothing persisted. */
   readonly bundleArchive?: PageBundleArchive
   /** Every same-origin exchange a `kovo.browser` visit captured (tallied into the outcome's `browserExchanges`). */
@@ -453,14 +459,6 @@ export async function runExploreRound(
       scrub: t => opened?.scrub(t) ?? t,
       realm: () => opened?.vmContext,
     })
-  // Browser artifacts sit beside `exchanges/` (same scratch root, same container mount); the wire index is run-shared.
-  const browserScratch =
-    archive &&
-    browserScratchTargetOf(
-      archive.scratchDir,
-      posix.dirname(archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`),
-      archive.shared,
-    )
   const bundleArchive =
     archive &&
     openPageBundleArchive({
@@ -468,6 +466,17 @@ export async function runExploreRound(
       scrub: t => exactRoundScrub(opened, t),
       onCounter,
     })
+  // Browser artifacts sit beside `exchanges/` (same scratch root, same container mount); the wire index and the
+  // bundle archive (every in-scope script chunk a visit loads) are run-shared.
+  const browserScratch = archive &&
+    bundleArchive && {
+      ...browserScratchTargetOf(
+        archive.scratchDir,
+        posix.dirname(archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`),
+        archive.shared,
+      ),
+      bundles: bundleArchive,
+    }
   let browserExchanges = 0
   const round = open({
     ...(state ? { state } : {}),
@@ -647,16 +656,18 @@ export function roundBrowserApi(
   > & {
     readonly origin: string
     readonly origins: Iterable<string>
+    /** The round's quiesce admission of every page subrequest (`roundBrowserQuiesceOf`). */
+    readonly quiesceOf: ProveRoundQuiesceOf
   },
 ): ProveBrowserApi {
-  const { origin, origins, ...options } = scope
+  const { origin, origins, quiesceOf, ...options } = scope
   const others = [...origins].filter(o => o !== origin && isCanonicalHttpOrigin(o))
   let api: ProveBrowserApi
   switch (binding.kind) {
     case 'bound':
       api = createProveBrowserApi({
         ...options,
-        browserPort: binding.port,
+        browserPort: binding.forRound(quiesceOf),
         allowedOrigins: [origin, ...others],
         onCapturedExchange: io.onBrowserExchange,
         ...(io.browserScratch ? { scratch: io.browserScratch } : {}),
@@ -769,6 +780,7 @@ export function sandboxScopeMetadataOf(
     readonly tenant: string | null
     readonly role: string | null
     readonly authenticated: boolean
+    readonly rank: number | null
   }>,
 ) {
   return {
@@ -776,7 +788,13 @@ export function sandboxScopeMetadataOf(
     origins: Object.freeze([...origins]),
     personas: Object.freeze(
       [...personas].map(p =>
-        Object.freeze({ id: p.id, tenant: p.tenant, role: p.role, authenticated: p.authenticated }),
+        Object.freeze({
+          id: p.id,
+          tenant: p.tenant,
+          role: p.role,
+          authenticated: p.authenticated,
+          rank: p.rank,
+        }),
       ),
     ),
   }

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { CodeLocation, EndpointSource } from '../../../domain.ts'
 import { normalizeOriginForCoverage } from '../../coverage-category.ts'
+import { ROUTE_PROBE_EXCHANGE_PAGE_ROWS } from '../../core/budgets/run-safety-budgets-storage.ts'
 import { normalizeEndpointTemplate } from '../../core/dedup/finding-fingerprint.ts'
 import { RESOURCE_STATIC_ASSET_RE } from '../../resource-harvest.ts'
 import * as tables from '../schema.ts'
@@ -259,28 +260,37 @@ function isUnrecorded404Probe(
   const tmpl = normalizeEndpointTemplate(pathAndQuery.split('?')[0] || '/', { preserveCase: true })
   const recent = host.recentRouteNon404.get(`${runId}\0${origin.trim()}\0${method}\0${tmpl}`)
   if (recent !== undefined) return !recent
-  const rows = host.session.db
-    .select({
-      status: tables.brokerExchanges.status,
-      pathAndQuery: tables.brokerExchanges.pathAndQuery,
-    })
-    .from(tables.brokerExchanges)
-    .where(
-      and(
-        eq(tables.brokerExchanges.runId, runId),
-        eq(tables.brokerExchanges.origin, origin),
-        eq(tables.brokerExchanges.method, method),
-      ),
-    )
-    .orderBy(desc(tables.brokerExchanges.createdAt))
-    .limit(200)
-    .all()
-  const matched = rows.filter(
-    r =>
-      normalizeEndpointTemplate(r.pathAndQuery.split('?')[0] || '/', { preserveCase: true }) ===
-      tmpl,
-  )
-  return matched.length > 0 && matched.every(r => r.status === 404)
+  // Exact verdict over the run's whole exchange history for this origin+method, paged (never a fixed newest-N
+  // window: a route whose exchanges fall outside such a window would read as "no evidence" and self-register).
+  let sawRoute = false
+  for (let offset = 0; ; offset += ROUTE_PROBE_EXCHANGE_PAGE_ROWS) {
+    const page = host.session.db
+      .select({
+        status: tables.brokerExchanges.status,
+        pathAndQuery: tables.brokerExchanges.pathAndQuery,
+      })
+      .from(tables.brokerExchanges)
+      .where(
+        and(
+          eq(tables.brokerExchanges.runId, runId),
+          eq(tables.brokerExchanges.origin, origin),
+          eq(tables.brokerExchanges.method, method),
+        ),
+      )
+      .orderBy(desc(tables.brokerExchanges.createdAt), desc(tables.brokerExchanges.id))
+      .limit(ROUTE_PROBE_EXCHANGE_PAGE_ROWS)
+      .offset(offset)
+      .all()
+    for (const r of page) {
+      const rowTmpl = normalizeEndpointTemplate(r.pathAndQuery.split('?')[0] || '/', {
+        preserveCase: true,
+      })
+      if (rowTmpl !== tmpl) continue
+      if (r.status !== 404) return false
+      sawRoute = true
+    }
+    if (page.length < ROUTE_PROBE_EXCHANGE_PAGE_ROWS) return sawRoute
+  }
 }
 
 /** Record one exercised request against its normalized route template and recompute real coverage (404s never self-register unrecorded routes). */

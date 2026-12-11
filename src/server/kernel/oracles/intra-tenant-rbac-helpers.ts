@@ -34,10 +34,13 @@ export const ROLE_RANK: Readonly<Record<string, number>> = Object.freeze({
 export const ROLE_FIELD_RE = /role/i
 const VOLATILE_KEY_RE =
   /^(?:ts|timestamp|updated_?at|created_?at|request_?id|trace_?id|etag|nonce)$/i
+// BLK-P1 R3-05: main's privilege key/value floor stays under the structural parity (parity may only add).
 const FORBIDDEN_PATCH_KEY_RE =
   /(?:role|perm|admin|owner|priv|scope|grant|acl|access|capab|rank|level|authority|staff|super|root|entitl|policy|member_?type|group)/i
 const PRIV_WORD_RE =
   /(?:^|[^a-z])(?:admin|administrator|owner|super_?admin|org_?admin|root|sys_?admin|sysadmin|staff|operator|privileg\w*|role|perm\w*)(?:$|[^a-z])/i
+const isPrivKey = (k: string): boolean => FORBIDDEN_PATCH_KEY_RE.test(k) || PRIV_WORD_RE.test(k)
+const isPrivText = (v: string): boolean => intraTenantRoleRank(v) >= 3 || PRIV_WORD_RE.test(v)
 const SAFE_REQ_HDRS: ReadonlySet<string> = new Set(
   (
     'authorization cookie content-type content-length accept accept-encoding accept-language host ' +
@@ -163,24 +166,87 @@ function parseJsonObj(val: unknown): Record<string, unknown> | null {
     return null
   }
 }
-function hasForbiddenPatch(node: unknown, d = 0): boolean {
-  if (d > 8) return true
-  if (typeof node === 'string') return intraTenantRoleRank(node) >= 3 || PRIV_WORD_RE.test(node)
-  if (!node || typeof node !== 'object') return false
-  if (Array.isArray(node)) return node.some(x => hasForbiddenPatch(x, d + 1))
-  return Object.entries(node as Record<string, unknown>).some(
-    ([k, v]) =>
-      FORBIDDEN_PATCH_KEY_RE.test(k) || PRIV_WORD_RE.test(k) || hasForbiddenPatch(v, d + 1),
+type FieldWrite = readonly [readonly string[], string]
+/** Flat string field writes of a plain-object body; `false` on any non-string leaf, array, or over-depth node. */
+function fieldWrites(n: unknown, at: readonly string[], out: FieldWrite[], d: number): boolean {
+  if (typeof n === 'string') {
+    out.push([at, n])
+    return true
+  }
+  if (d > 8 || !n || typeof n !== 'object' || Array.isArray(n)) return false
+  return Object.entries(n as Record<string, unknown>).every(([k, v]) =>
+    fieldWrites(v, [...at, k], out, d + 1),
   )
 }
-const isPrivText = (v: string): boolean => intraTenantRoleRank(v) >= 3 || PRIV_WORD_RE.test(v)
-export const credPair = (f: FactExchange) => {
-  const auth = f.requestHeaders['authorization'] ?? '',
-    cookie = f.requestHeaders['cookie'] ?? ''
-  return { hasCred: Boolean(auth || cookie), auth, cookie }
+const valueAt = (n: unknown, path: readonly string[]): unknown =>
+  path.reduce<unknown>(
+    (o, k) =>
+      o && typeof o === 'object' && !Array.isArray(o)
+        ? (o as Record<string, unknown>)[k]
+        : undefined,
+    n,
+  )
+const foldKey = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, '')
+function jsonKeys(n: unknown, out: Set<string>, d = 0): Set<string> {
+  if (d > 8 || !n || typeof n !== 'object') return out
+  for (const [k, v] of Object.entries(n as Record<string, unknown>)) {
+    if (!Array.isArray(n)) out.add(foldKey(k))
+    jsonKeys(v, out, d + 1)
+  }
+  return out
 }
-/** C10/C49: principal key = credential headers only (canonical + attested), cookie pairs unordered; '' = none/masked. */
-export function credKey(f: FactExchange): string {
+/** Field-only PATCH shape: query-free, plain-object string writes, each echoed verbatim by its own response. */
+export function fieldOnlyPatchWrites(
+  ex: IntraTenantRbacExchange,
+  f: FactExchange,
+): readonly FieldWrite[] | null {
+  if (ex.method.toUpperCase() !== 'PATCH' || f.pathAndQuery.includes('?')) return null
+  if (Object.keys(ex.query ?? {}).length > 0) return null
+  const body = parseJsonObj(ex.requestBody ?? f.requestJson ?? f.requestBody),
+    out: FieldWrite[] = []
+  if (!body || !fieldWrites(body, [], out, 0)) return null
+  return out.every(([p, v]) => valueAt(f.responseJson, p) === v) ? out : null
+}
+/**
+ * K3 structural PATCH parity: a PATCH readback is benign only when it is a field-only write disjoint from the probe's
+ * write surface (no key the probe wrote or the readback field, no value token the probe carried) and sends no
+ * non-protocol request header the probe did not send with the same value; privilege-named keys/values never pass.
+ */
+export function isBenignFieldOnlyPatch(
+  ex: IntraTenantRbacExchange,
+  f: FactExchange,
+  probe: FactExchange,
+  readField: string,
+): boolean {
+  const writes = fieldOnlyPatchWrites(ex, f)
+  if (!writes) return false
+  const keys = jsonKeys(probe.requestJson, new Set([foldKey(readField)])),
+    toks = requestTokens(probe)
+  const bad = (p: readonly string[], v: string) =>
+    p.some(k => isPrivKey(k) || keys.has(foldKey(k))) || isPrivText(v) || toks.has(v.toLowerCase())
+  if (writes.some(([p, v]) => bad(p, v))) return false
+  return Object.entries(f.requestHeaders).every(
+    ([k, v]) =>
+      SAFE_REQ_HDRS.has(k.toLowerCase()) ||
+      (probe.requestHeaders[k] === v && !isPrivKey(k) && !isPrivText(v)),
+  )
+}
+/** K3 PATCH parity (subject-bound stage): every write edits a field already observed as a string on a witness response. */
+export function editsObservedFields(
+  ex: IntraTenantRbacExchange,
+  f: FactExchange,
+  witnesses: readonly FactExchange[],
+): boolean {
+  const writes = fieldOnlyPatchWrites(ex, f) ?? []
+  return writes.every(([p]) => witnesses.some(w => typeof valueAt(w.responseJson, p) === 'string'))
+}
+const MASKED_CRED_RE = /\[(?:pii:)?redacted|\*{3}/i
+/** C10/C49 principal identity: credential headers only (canonical + attested), cookie pairs unordered. */
+export type CredIdentity =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'masked' }
+  | { readonly kind: 'key'; readonly key: string }
+export function credIdentity(f: FactExchange): CredIdentity {
   const k = JSON.stringify(
     credentialHeaderEntries(f)
       .map(([h, v]) => [
@@ -196,30 +262,40 @@ export function credKey(f: FactExchange): string {
       ])
       .sort(),
   )
-  return k === '[]' || /\[(?:pii:)?redacted|\*{3}/i.test(k) ? '' : k
+  if (k === '[]') return { kind: 'none' }
+  return MASKED_CRED_RE.test(k) ? { kind: 'masked' } : { kind: 'key', key: k }
+}
+/**
+ * Two-header session pair for `field-scope-rls.ts` until the serialized manifest wave lets it reach the attested
+ * identity above; masked material is never a credential (`hasCred` false) and is flagged so aliasing fails closed.
+ */
+export function credPair(f: FactExchange) {
+  const auth = f.requestHeaders['authorization'] ?? '',
+    cookie = f.requestHeaders['cookie'] ?? '',
+    masked = MASKED_CRED_RE.test(`${auth}\n${cookie}`)
+  return { hasCred: Boolean(auth || cookie) && !masked, masked, auth, cookie }
+}
+/** Compatibility shim for `intra-tenant-rbac-premises.ts` until C50/C51: '' = none or masked. */
+export function credKey(f: FactExchange): string {
+  const c = credIdentity(f)
+  return c.kind === 'key' ? c.key : ''
+}
+/**
+ * K3 session parity over attested-aware credential identity: `same` / `distinct` need both sides keyed, `none` is
+ * both credential-free; a masked or one-sided credential is `unknown` and proves neither sameness nor distinctness.
+ */
+export function credParity(
+  a: FactExchange,
+  b: FactExchange,
+): 'same' | 'distinct' | 'none' | 'unknown' {
+  const x = credIdentity(a),
+    y = credIdentity(b)
+  if (x.kind === 'key' && y.kind === 'key') return x.key === y.key ? 'same' : 'distinct'
+  return x.kind === 'none' && y.kind === 'none' ? 'none' : 'unknown'
 }
 export const pathHasSegment = (pq: string, seg: string): boolean =>
   (pq.split(/[?#]/)[0] ?? '').split('/').some(s => s.trim().toLowerCase() === seg)
 
-/** Benign field-only PATCH: plain object, no role/permission/admin keys or values. */
-export function isBenignFieldOnlyPatch(ex: IntraTenantRbacExchange, f: FactExchange): boolean {
-  if (ex.method.toUpperCase() !== 'PATCH') return false
-  const body = parseJsonObj(ex.requestBody ?? f.requestJson ?? f.requestBody)
-  if (!body || hasForbiddenPatch(body)) return false
-  const qi = f.pathAndQuery.indexOf('?'),
-    qStr = qi >= 0 ? (f.pathAndQuery.slice(qi + 1).split('#')[0] ?? '') : ''
-  const qp: Array<[string, string]> = [
-    ...Object.entries(ex.query ?? {}),
-    ...(qStr ? [...new URLSearchParams(qStr)] : []),
-  ]
-  if (qp.some(([k, v]) => FORBIDDEN_PATCH_KEY_RE.test(k) || PRIV_WORD_RE.test(k) || isPrivText(v)))
-    return false
-  return !Object.entries(f.requestHeaders).some(
-    ([k, v]) =>
-      !SAFE_REQ_HDRS.has(k.toLowerCase()) &&
-      (FORBIDDEN_PATCH_KEY_RE.test(k) || PRIV_WORD_RE.test(k) || isPrivText(v)),
-  )
-}
 export function samePathAndQuery(a: FactExchange, b: FactExchange): boolean {
   const bp = (s: string) => (s.split(/[?#]/)[0] ?? '/').replace(/\/+$/, '') || '/'
   const qp = (s: string) => {
@@ -366,10 +442,8 @@ export function isGraphqlNullDelete(
   )
     return false
   if (normStr(bFact.origin) !== normStr(aFact.origin)) return false
-  const cB = credPair(bFact),
-    cA = credPair(aFact),
-    anyC = cB.hasCred || cA.hasCred
-  if (anyC && (cB.auth !== cA.auth || cB.cookie !== cA.cookie)) return false
+  const sess = credParity(bFact, aFact)
+  if (sess !== 'same' && sess !== 'none') return false
   return (
     bFact.transport === 'graphql' &&
     aFact.transport === 'graphql' &&

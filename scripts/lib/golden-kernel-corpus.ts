@@ -8,7 +8,7 @@
  * reading the JSON files. Recall v11 oracles (K2a `field_scope_rls`, K3 `intra_tenant_rbac` lattice, K4
  * `identity_binding`, M6b `anti_abuse_parity`) replay through the pure v11 claim adjudicator (`evaluateV11Claim`
  * over a host-built `HostFactLog`), the same oracle dispatch `adjudicateTranscript` runs for an explicit `v11Claim` —
- * with zero dependency on the legacy `verify/compiler/*` trace-proof compiler tree.
+ * with zero dependency on the legacy (deleted, DEL-LEGACY W2A-2) `verify/compiler/*` trace-proof compiler tree.
  *
  * Fixtures are generic multi-tenant SaaS mechanisms (`org_a` / `org_b`, `workspace`, `project`, `document`,
  * `item`): zero target-app identifiers, zero secrets. `assertGenericVocabulary` enforces that statically.
@@ -24,6 +24,9 @@ import {
 import { decodeProtocolRequest, type ProtocolTransport } from '../../src/server/protocol/operation-ir.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import { HostFactLog, type HostExchangeFact } from '../../src/server/host-fact-log.ts'
+import {
+  attestPrincipalValue, freezeObservedAuthCustodyFacts, type ObservedAuthCustodyFacts,
+} from '../../src/server/core/http/auth-custody-facts.ts'
 import { classifyMissingFactSlot, describeMissingFactRecovery } from '../../src/server/verify/adjudicator/missing-fact-slot.ts'
 import {
   evaluateV11Claim, hostTenantMembershipsFromFactLog, type V11ClaimOutcome, type V11OracleClaim,
@@ -221,6 +224,23 @@ export interface GoldenFixture {
   readonly personas: readonly GoldenPersona[]
   readonly exchanges: readonly GoldenExchange[]
   readonly bindings: GoldenBindings
+  /** Host login-capture custody facts (`anti_abuse_parity`): fixture-origin login routes, raw principals, carriers. */
+  readonly authCustody?: GoldenAuthCustody
+}
+
+export interface GoldenAuthCustody {
+  readonly loginTargets: readonly { readonly method: string; readonly path: string }[]
+  readonly principals: readonly string[]
+  readonly namespaces: readonly string[]
+}
+
+function fixtureAuthCustody(f: GoldenFixture): ObservedAuthCustodyFacts | undefined {
+  const c = f.authCustody
+  return c ? freezeObservedAuthCustodyFacts({
+    verifiedLoginTargets: c.loginTargets.map(t => ({ origin: f.origin, method: t.method, path: t.path })),
+    attestedPrincipalValues: c.principals.map(p => attestPrincipalValue(p)), authLifecycleNamespaces: c.namespaces,
+    idpOrigins: [], publicRoutes: [],
+  }) : undefined
 }
 
 export function loadFixtures(dir = FIXTURES_DIR): GoldenFixture[] {
@@ -344,6 +364,7 @@ export function buildAdjudicatorFixtureInput(f: GoldenFixture): {
   readonly hostMintLedger: HostCanaryMintRecord[]
   readonly hostRolePremises: IntraTenantRolePremise[]
   readonly v11Claim: V11OracleClaim
+  readonly authCustodyFacts: ObservedAuthCustodyFacts | undefined
 } {
   const sorted = [...f.exchanges].sort((a, c) => a.seq - c.seq)
   const hostSeq = new Map(sorted.map((x, i) => [x.seq, i + 1]))
@@ -384,14 +405,15 @@ export function buildAdjudicatorFixtureInput(f: GoldenFixture): {
             ...(b.targetTenant ? { targetTenant: b.targetTenant } : {}),
             ...(b.readbackMarker ? { readbackMarker: b.readbackMarker } : {}), ...(b.readbackField ? { readbackField: b.readbackField } : {}),
           }
-  return { recordedExchanges, personas, hostMintLedger, hostRolePremises, v11Claim }
+  return { recordedExchanges, personas, hostMintLedger, hostRolePremises, v11Claim, authCustodyFacts: fixtureAuthCustody(f) }
 }
 
 /** Host-signed fact log over the fixture transcript: seq, actor, tenant and role are host facts (vault personas). */
 export function buildFixtureFactLog(
   exchanges: readonly GoldenRecordedExchange[], personas: ReadonlyMap<string, ResolvedPersona>,
+  authCustodyFacts?: ObservedAuthCustodyFacts,
 ): HostFactLog {
-  const factLog = new HostFactLog({})
+  const factLog = new HostFactLog(authCustodyFacts ? { authCustodyFacts } : {})
   exchanges.forEach((ex, i) => {
     const p = ex.persona ? personas.get(ex.persona) : undefined
     factLog.recordExchange({
@@ -417,7 +439,7 @@ export interface GoldenAdjudication extends Omit<V11ClaimOutcome, 'transport'> {
 /** Adjudicate one v11 fixture through the pure v11 claim adjudicator + `createKernel()` (no compiler / LLM / I/O). */
 export function adjudicateFixture(f: GoldenFixture, kernel: BoundKernel = createKernel()): GoldenAdjudication {
   const inp = buildAdjudicatorFixtureInput(f)
-  const factLog = buildFixtureFactLog(inp.recordedExchanges, inp.personas)
+  const factLog = buildFixtureFactLog(inp.recordedExchanges, inp.personas, inp.authCustodyFacts)
   const v = evaluateV11Claim(inp.v11Claim, {
     kernel, factLog, personas: inp.personas, hostTenantMemberships: hostTenantMembershipsFromFactLog(factLog),
     hostMintLedger: inp.hostMintLedger, hostRolePremises: inp.hostRolePremises,
@@ -584,6 +606,7 @@ export const GENERIC_VOCABULARY: ReadonlySet<string> = new Set((
   'read write delete mode victim canary mutation secondary field setup attacker baseline mint ledger owner purpose minted ' +
   'premise kind host verified operation key effect changed privileged capability unlock readback marker guard pattern scope ' +
   'file line symbol schema ref annotation archetype get post put patch content type application text plain ' +
+  'custody targets principals namespaces ' +
   // stage / primitive legend words
   'surface discovery principal provisioning lead synthesis shaping kernel confirmation report attribution existing confirms ' +
   'today transports envelope binding relation attachment projection hierarchy step dominance dual anti abuse rate limit parity ' +

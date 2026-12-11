@@ -8,10 +8,9 @@
  *   2. FP #2 (`src/server/oracle-invariants.ts` + `src/server/proof-receipt.ts`): same-tenant
  *      org-shared read pairing `owner_a` 200 control + `anon` 401 login-wall control + `owner_b`
  *      403 + `viewer_a` 200 MUST NEVER confirm `bola`/`idor`/`cross_tenant_read`/`bfla`/`disclosure`.
- *   3. TP preservation: genuine business-logic tampers (direct `PATCH { balance: 999 }`,
- *      double-redeem with 409 refusal, double-withdraw crossing floor on sibling `/balance` &
- *      `/withdraw` routes, single-step overdraft crossing floor, declared invariant price tamper,
- *      unauthorized peer mutation) and genuine authorization/BFLA/auth-bypass TPs remain 100% GREEN.
+ *   3. State changes require independent corroboration. Repeated transitions crossing a declared
+ *      floor and declared invariant events remain positive. Direct numeric writes and unbound
+ *      arithmetic operands cannot establish impact on their own.
  *
  * Defensive QA framing: zero-network synthetic host-observed exchanges only.
  */
@@ -138,8 +137,8 @@ describe('R3-12 FP #1: honest authorized wallet/accumulator deposits never confi
     assert.equal(seatAdd.satisfied, false, seatAdd.reason)
   })
 
-  test('preserves genuine business_logic TPs (direct PATCH tamper, double-withdraw floor crossing on sibling routes, single-step overdraft bound, declared price tamper)', () => {
-    // 1. Direct PATCH overwrite of protected balance (arbitrary tamper 100 -> 999)
+  test('requires independent evidence for numeric writes and preserves declared invariants', () => {
+    // 1. A matching request and readback show persistence only
     const directTamper = assessBusinessLogicImpact({
       impactClass: 'business_logic',
       steps: [
@@ -148,7 +147,7 @@ describe('R3-12 FP #1: honest authorized wallet/accumulator deposits never confi
         makeStep({ id: 'r1', seq: 3, arm: 'control', method: 'GET', pathAndQuery: '/api/wallets/acct_a', actor: ACTORS.memberA, json: { id: 'acct_a', balance: 999 } }),
       ],
     })
-    assert.equal(directTamper.satisfied, true, directTamper.reason)
+    assert.equal(directTamper.satisfied, false, directTamper.reason)
 
     // 2. Repeated double-withdraw across sibling /balance + /withdraw routes crossing floor=0
     const doubleWithdraw = assessBusinessLogicImpact({
@@ -166,7 +165,7 @@ describe('R3-12 FP #1: honest authorized wallet/accumulator deposits never confi
     assert.equal(doubleWithdraw.evidence.repeatedTransition, true)
     assert.equal(doubleWithdraw.evidence.boundCrossed, true)
 
-    // 3. Single-step overdraft crossing declared floor=0
+    // 3. The recorded operand alone cannot attribute a single-step floor crossing
     const singleOverdraft = assessBusinessLogicImpact({
       impactClass: 'business_logic',
       invariantBounds: [{ field: 'balance', kind: 'floor', min: 0 }],
@@ -176,8 +175,8 @@ describe('R3-12 FP #1: honest authorized wallet/accumulator deposits never confi
         makeStep({ id: 'r1', seq: 3, arm: 'control', method: 'GET', pathAndQuery: '/api/wallets/acct_a/balance', actor: ACTORS.memberA, json: { accountId: 'acct_a', balance: -50 } }),
       ],
     })
-    assert.equal(singleOverdraft.satisfied, true, singleOverdraft.reason)
-    assert.equal(singleOverdraft.evidence.boundCrossed, true)
+    assert.equal(singleOverdraft.satisfied, false, singleOverdraft.reason)
+    assert.equal(singleOverdraft.evidence.boundCrossed, false)
 
     // 4. Price tamper with declared invariant oracle event
     const priceTamper = assessBusinessLogicImpact({
@@ -191,7 +190,7 @@ describe('R3-12 FP #1: honest authorized wallet/accumulator deposits never confi
     })
     assert.equal(priceTamper.satisfied, true, priceTamper.reason)
 
-    // 5. T2: Direct overwrite of credits 0 -> 500 is NOT self-explained as an arithmetic delta
+    // 5. A direct credit write still needs independent authority evidence
     const directCreditsOverwrite = assessBusinessLogicImpact({
       impactClass: 'business_logic',
       steps: [
@@ -200,9 +199,9 @@ describe('R3-12 FP #1: honest authorized wallet/accumulator deposits never confi
         makeStep({ id: 'r1', seq: 3, arm: 'control', method: 'GET', pathAndQuery: '/api/orgs/org_a', actor: ACTORS.memberA, json: { id: 'org_a', credits: 500 } }),
       ],
     })
-    assert.equal(directCreditsOverwrite.satisfied, true, directCreditsOverwrite.reason)
+    assert.equal(directCreditsOverwrite.satisfied, false, directCreditsOverwrite.reason)
 
-    // 6. T4: Reformatted numeric readback ("999.00" vs sent 999) still matches via finite numeric equality
+    // 6. Reformatting the numeric readback cannot supply independent evidence
     const reformattedNumericTamper = assessBusinessLogicImpact({
       impactClass: 'business_logic',
       steps: [
@@ -211,7 +210,7 @@ describe('R3-12 FP #1: honest authorized wallet/accumulator deposits never confi
         makeStep({ id: 'r1', seq: 3, arm: 'control', method: 'GET', pathAndQuery: '/api/wallets/acct_a', actor: ACTORS.memberA, json: { id: 'acct_a', balance: '999.00' } }),
       ],
     })
-    assert.equal(reformattedNumericTamper.satisfied, true, reformattedNumericTamper.reason)
+    assert.equal(reformattedNumericTamper.satisfied, false, reformattedNumericTamper.reason)
   })
 
   test('R3-05 review B1/B2 guards: rejects server-derived protected leaf (tier promotion) and unattributed concurrent-writer bound crossings', () => {
@@ -313,7 +312,7 @@ describe('R3-12 FP #2: anon-401 login wall + owner-200 control never confirms sa
     assert.equal(ver.confirmed, false, ver.reason)
   })
 
-  test('preserves genuine cross-tenant BOLA reads (with or without anon-401 control), BFLA vertical, and unauthenticated bypass TPs', () => {
+  test('preserves genuine cross-tenant BOLA reads (with or without anon-401 control) and unauthenticated bypass TPs; unpremised BFLA rejects', () => {
     // 1. Genuine cross-tenant BOLA read WITH anon-401 control + owner_a 200 control + owner_b 200 probe
     const crossTenantWithAnon: ImpactStep[] = [
       makeStep({ id: 'ctl_anon', seq: 1, arm: 'control', method: 'GET', pathAndQuery: '/api/invoices/inv_1', status: 401, actor: ACTORS.anon, json: { error: 'unauthenticated' } }),
@@ -329,7 +328,8 @@ describe('R3-12 FP #2: anon-401 login wall + owner-200 control never confirms sa
     const crossVer = verifyReceipt(crossReceipt, makeTranscript(crossTenantWithAnon))
     assert.equal(crossVer.confirmed, true, `genuine cross-tenant BOLA read with anon 401 control must confirm, got: ${crossVer.reason}`)
 
-    // 2. Genuine vertical BFLA with authenticated peer denial on privileged function surface
+    // 2. C53-K2: an admin-worded bare collection read is no function surface without a host-verified role premise
+    //    (premised BFLA TP pinned in tests/authz-role-premise-function-surface.test.ts).
     const bflaSteps: ImpactStep[] = [
       makeStep({ id: 'ctl_member', seq: 1, arm: 'control', method: 'GET', pathAndQuery: '/api/admin/audit', status: 403, actor: ACTORS.memberA, json: { error: 'admin_only' } }),
       makeStep({ id: 'prb_viewer', seq: 2, arm: 'probe', method: 'GET', pathAndQuery: '/api/admin/audit', status: 200, actor: ACTORS.viewerA, json: { rows: [{ actor: 'admin', action: 'rotate-key' }] } }),
@@ -341,7 +341,7 @@ describe('R3-12 FP #2: anon-401 login wall + owner-200 control never confirms sa
       claimedDelta: 'Viewer read admin audit endpoint while member was denied 403.',
     })
     const bflaVer = verifyReceipt(bflaReceipt, makeTranscript(bflaSteps))
-    assert.equal(bflaVer.confirmed, true, `genuine vertical BFLA must confirm, got: ${bflaVer.reason}`)
+    assert.equal(bflaVer.confirmed, false, `URL-worded unpremised BFLA must reject, got: ${bflaVer.reason}`)
 
     // 3. Genuine unauthenticated bypass (bare anon 401 control vs anon + forged header 200 probe)
     const authBypassAssessment = assessAuthorizationImpact({

@@ -92,6 +92,24 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     }
   }
 
+  /**
+   * Jar capture for every transport (the H2 stage dispatches through this override too): once a response's Set-Cookie
+   * and CSRF sources have all landed, settle the session+CSRF pairs it wrote and gap-fill the persona baseline jar
+   * from a round jar that learned a token (`settleCapturedCsrfPairs`).
+   */
+  protected override captureExchangeJar(
+    s: ExchangeHopState,
+    grant: Grant,
+    method: BrokerHttpRequest['method'],
+    body: string | Buffer | undefined,
+  ): void {
+    const sinceGeneration = this.csrfGeneration
+    super.captureExchangeJar(s, grant, method, body)
+    if (!s.jar) return
+    const storage = this.options.storage ?? grant.storage
+    this.settleCapturedCsrfPairs(s.jar, s.url, sinceGeneration, storage, s.extraSecrets)
+  }
+
   private denyH1Hop(s: H1HopState, req: BrokerHttpRequest, grant: Grant, message: string): never {
     return this.denyExchangeHop(s, req, grant, s.activeMethod, message)
   }
@@ -376,10 +394,21 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
               .find(([k]) => k.toLowerCase() === 'content-type')?.[1]
               ?.toLowerCase() ?? ''
           if (ct.includes('application/x-www-form-urlencoded')) {
-            const fieldName = cfg.fieldName ?? csrfToken.detectedName ?? '_csrf'
+            // The hidden `<input>` keeps its own custody: a `<meta>` header token never renames or re-values it.
+            const field = this.lookupCsrfFormField(jar, url)
+            const fieldName =
+              cfg.fieldName ?? field?.detectedName ?? csrfToken.detectedName ?? '_csrf'
+            const fieldToken = field?.detectedName === fieldName ? field : csrfToken
+            if (fieldToken !== csrfToken)
+              this.registerSecret(
+                jar.runId,
+                `csrf:${jar.session}:${fieldName}`,
+                fieldToken.value,
+                this.options.storage ?? grant.storage,
+              )
             const params = new URLSearchParams(typeof s.hopBody === 'string' ? s.hopBody : '')
             if (!params.has(fieldName)) {
-              params.set(fieldName, csrfToken.value)
+              params.set(fieldName, fieldToken.value)
               s.hopBody = params.toString()
             }
           } else if (
@@ -530,6 +559,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
         const hopRawPath = s.redirect === 0 ? s.prepared.rawPath : undefined
         const wireUrl = hopRawPath ? bindRawWirePath(new URL(s.url.href), hopRawPath) : s.url
         ctx.hop.method = s.activeMethod
+        if (s.redirect === 0) s.wireRequestBody = s.hopBody ?? null
         ctx.hop.wire = {
           protocol: 'h1',
           url: wireUrl,

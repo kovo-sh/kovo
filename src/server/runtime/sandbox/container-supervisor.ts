@@ -16,6 +16,7 @@
  */
 import { existsSync } from 'node:fs'
 import { resolveKovoPaths } from '../../core/config/kovo-paths.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   LAB_LABELS,
   LAB_PATHS,
@@ -41,7 +42,7 @@ import { ContainerSupervisorReaper, dockerArgvBatches, isMissingContainerError }
 import { errorText } from './container-supervisor-registry.ts'
 import { isDockerProxyDeniedError, removeDockerArtifact } from './container-supervisor-proxy-denial.ts'
 import { releaseLabNetworkSubnet } from '../lab/lab-proxy-container-args.ts'
-import { currentPidNamespace, normalizeDockerLabel, readProcStartTicks } from './worker-backend-owner.ts'
+import { classifyOwnerLiveness, currentPidNamespace, readProcStartTicks } from './worker-backend-owner.ts'
 import {
   labRunRecordPath,
   readTrustedLabRunRecordText,
@@ -138,6 +139,47 @@ async function labelListing(
   }
 }
 
+const LAB_RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+
+/** `run-label<TAB>RFC3339 creation time` per inspected network/volume (both carry only lab + run labels). */
+const ARTIFACT_RUN_AGE_FORMAT: Record<'network' | 'volume', string> = {
+  network: `{{index .Labels "${LAB_LABELS.run}"}}\t{{.Created.Format "2006-01-02T15:04:05Z07:00"}}`,
+  volume: `{{index .Labels "${LAB_LABELS.run}"}}\t{{.CreatedAt}}`,
+}
+
+/**
+ * Run ids owning `dev.kovo.lab=1` networks/volumes at least `minAgeMs` old. These carry no owner-PID labels, so a
+ * run whose containers and crash record are already gone (e.g. a failed exit-time `network rm`) is only discoverable
+ * here; the age gate spares a sibling's boot window, and an unparsable age is spared (fail-closed). Every listed
+ * object is inspected in argv-bounded batches (no truncated scan).
+ */
+async function agedLabArtifactRunIds(docker: DockerRunner, kind: 'network' | 'volume', minAgeMs: number): Promise<string[]> {
+  let names: string[]
+  try {
+    const out = await docker([kind, 'ls', '-q', '--filter', `label=${LAB_LABELS.lab}=1`], AbortSignal.timeout(10_000))
+    names = out.trim().split(/\s+/).filter(Boolean)
+  } catch (err) {
+    console.warn(`[container-supervisor] lab ${kind} label scan unavailable: ${errorText(err)}`)
+    return []
+  }
+  const runIds = new Set<string>()
+  for (const batch of dockerArgvBatches(names.filter(n => DOCKER_OBJECT_NAME_RE.test(n)))) {
+    let out: string
+    try {
+      out = await docker([kind, 'inspect', '-f', ARTIFACT_RUN_AGE_FORMAT[kind], ...batch], AbortSignal.timeout(10_000))
+    } catch (err) {
+      console.warn(`[container-supervisor] lab ${kind} inspect of ${batch.length} object(s) failed: ${errorText(err)}`)
+      continue
+    }
+    for (const line of out.split('\n')) {
+      const [rawRunId = '', rawCreated = ''] = line.trim().split('\t')
+      const createdAtMs = Date.parse(rawCreated.trim())
+      if (LAB_RUN_ID_RE.test(rawRunId.trim()) && Date.now() - createdAtMs >= minAgeMs) runIds.add(rawRunId.trim())
+    }
+  }
+  return [...runIds]
+}
+
 function defaultIsPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false
   try {
@@ -215,7 +257,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       if (
         typeof ref?.runId !== 'string' ||
         typeof ref?.containerName !== 'string' ||
-        !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(ref.runId) ||
+        !LAB_RUN_ID_RE.test(ref.runId) ||
         !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(ref.containerName)
       ) {
         result.skipped += 1
@@ -375,42 +417,40 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
   }
 
   /**
-   * Namespace-safe owner liveness predicate (H-31):
-   * - Foreign PID namespace (`pidNs` present and != `this.ownerPidNs`): never probe local PID
-   *   table (even for PID 1); spare until `foreignOwnerTtlMs` has elapsed.
-   * - Same PID namespace (or legacy unlabeled record): check `isPidAlive` AND start-time when
-   *   present so recycled PIDs are detected and reaped.
+   * Owner-protection predicate over the shared H-31 `classifyOwnerLiveness` verdict: `foreign_ns` (foreign or
+   * unlabelled PID namespace) is spared until `foreignOwnerTtlMs` has elapsed (unknown age: spared), our own PID
+   * is never protected (active runs are guarded separately), and `pid <= 0` means no owner.
    */
   private isOwnerLiveOrProtected(input: {
     pid: number
-    pidNs?: string | null
-    startTime?: string | null
-    createdAtMs?: number | null
+    pidNs: string | null
+    startTime: string | null
+    createdAtMs: number | null
   }): boolean {
     if (input.pid <= 0) return false
-    const pidNs = normalizeDockerLabel(input.pidNs ?? undefined)
-    if (pidNs !== null && (!this.ownerPidNs || pidNs !== this.ownerPidNs)) {
-      if (input.createdAtMs === null || input.createdAtMs === undefined || !Number.isFinite(input.createdAtMs)) {
+    const liveness = classifyOwnerLiveness(input, {
+      currentPidNs: this.ownerPidNs,
+      isPidAlive: pid => pid !== this.ownerPid && this.isPidAliveFn(pid),
+      readPidStartTime: this.readPidStartTimeFn,
+    })
+    switch (liveness) {
+      case 'dead':
+        return false
+      case 'alive':
         return true
-      }
-      return Date.now() - input.createdAtMs < this.foreignOwnerTtlMs
+      case 'foreign_ns':
+        return input.createdAtMs === null || !Number.isFinite(input.createdAtMs)
+          || Date.now() - input.createdAtMs < this.foreignOwnerTtlMs
+      default:
+        return assertNever(liveness, 'Unexpected OwnerLiveness')
     }
-    if (input.pid === this.ownerPid) {
-      return false
-    }
-    if (!this.isPidAliveFn(input.pid)) return false
-    const startTime = normalizeDockerLabel(input.startTime ?? undefined)
-    if (startTime !== null) {
-      const liveStart = this.readPidStartTimeFn(input.pid)
-      if (liveStart !== null && liveStart !== startTime) return false
-    }
-    return true
   }
 
   /**
    * Recover every orphaned run found in persisted crash records, Docker `dev.kovo.lab=1` label
    * scans (skipping containers owned by a different still-alive PID or foreign PID namespace
-   * within TTL or currently booting), and optional `LabContainerStore` / pre-collected persisted rows.
+   * within TTL or currently booting), labelled networks/volumes older than that TTL, and optional
+   * `LabContainerStore` / pre-collected persisted rows.
    */
   async recoverAll(
     storage?: LabContainerStore,
@@ -426,7 +466,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       if (
         typeof ref?.runId !== 'string'
         || typeof ref?.containerName !== 'string'
-        || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(ref.runId)
+        || !LAB_RUN_ID_RE.test(ref.runId)
         || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(ref.containerName)
       ) {
         continue
@@ -473,7 +513,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
             if (typeof parsed.runId === 'string') liveOwnerRunIds.add(parsed.runId)
             continue
           }
-          if (typeof parsed.runId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(parsed.runId)) {
+          if (typeof parsed.runId === 'string' && LAB_RUN_ID_RE.test(parsed.runId)) {
             if (!isProtectedRun(parsed.runId)) runIds.add(parsed.runId)
           }
         } catch {
@@ -504,7 +544,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     }
     const labelFormat =
       `{{index .Config.Labels "${LAB_LABELS.run}"}}\t{{index .Config.Labels "${LAB_OWNER_PID_LABEL}"}}\t` +
-      `{{index .Config.Labels "${LAB_OWNER_PID_NS_LABEL}"}}\t{{index .Config.Labels "${LAB_OWNER_START_TIME_LABEL}"}}\t{{.CreatedAt}}`
+      `{{index .Config.Labels "${LAB_OWNER_PID_NS_LABEL}"}}\t{{index .Config.Labels "${LAB_OWNER_START_TIME_LABEL}"}}\t{{.Created}}`
     for (const batch of dockerArgvBatches(ids)) {
       let labels: string
       try {
@@ -532,7 +572,7 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
           continue
         }
 
-        if (runId && runId !== '<no value>' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(runId)) {
+        if (runId && runId !== '<no value>' && LAB_RUN_ID_RE.test(runId)) {
           if (!isProtectedRun(runId)) {
             runIds.add(runId)
           }
@@ -541,6 +581,12 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
           await this.tryDocker(['container', 'rm', '--force', batch[i]], AbortSignal.timeout(10_000))
         }
       }
+    }
+
+    // 4. Network/volume-only runs (`/28` subnets + volumes whose containers and record are already gone).
+    const artifactMinAgeMs = options.includeLiveOwners ? 0 : this.foreignOwnerTtlMs
+    for (const kind of ['network', 'volume'] as const) {
+      for (const runId of await agedLabArtifactRunIds(this.docker, kind, artifactMinAgeMs)) runIds.add(runId)
     }
 
     const results: LabRecoveryResult[] = []

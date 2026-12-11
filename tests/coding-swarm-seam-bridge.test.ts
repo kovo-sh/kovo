@@ -209,6 +209,7 @@ function harness(opts: HarnessOptions = {}): Harness {
       },
     ],
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       factLog,
       personas: new Map([
         ['victim', {}],
@@ -336,6 +337,7 @@ describe('coding swarm seam bridge: broker port', () => {
         console: [],
         steps: [],
         c8Attested: false,
+        c8Attestation: null,
       }
     }
     const h = harness({ browser: { visitPage: visit, runSession: visit } })
@@ -802,7 +804,7 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
     const h = harness({
       preSwarm: preSwarm(order, {
         ok: true,
-        handoff: { matrixSweep: null, confirmed: [], autorizeDossiers: [] },
+        handoff: { matrixSweep: null, confirmed: [] },
       }),
     })
     const ok = await runCodingSwarmOnSeam(
@@ -935,7 +937,7 @@ describe('coding swarm seam bridge: runCodingSwarmOnSeam lifecycle', () => {
     const h = harness({
       preSwarm: preSwarm(order, {
         ok: true,
-        handoff: { matrixSweep: null, confirmed: [], autorizeDossiers: [] },
+        handoff: { matrixSweep: null, confirmed: [] },
       }),
     })
     const ok = await runCodingSwarmOnSeam(
@@ -1110,6 +1112,7 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
     v9Transport,
     ...(principals ? { principals } : {}),
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       ...base.swarmRuntime,
       factLog: log,
       persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink, factLog: log, secrets: [] }),

@@ -14,8 +14,6 @@ import type {
   OfflineScriptRequest,
   OfflineScriptResult,
   OneShotInput,
-  PtcExecRequest,
-  PtcExecResult,
   SessionMessage,
   VerifyScriptRequest,
   VerifyScriptResult,
@@ -28,8 +26,6 @@ export type {
   AstVerifyResult,
   OfflineScriptRequest,
   OfflineScriptResult,
-  PtcExecRequest,
-  PtcExecResult,
   ShellExecRequest,
   ShellExecResult,
   VerifyScriptRequest,
@@ -66,14 +62,22 @@ export function maskSecretValue(raw: string): string {
   return `${trimmed.slice(0, 4)}…[masked:${trimmed.length}]…${trimmed.slice(-4)}`
 }
 
+/**
+ * Well-known credential value shapes. Mirrors the host `KNOWN_CREDENTIAL_TOKEN_RE` prefixes (`src/secret-redaction.ts`;
+ * the worker Docker context cannot import `src/`) — tests/worker-redaction-parity.test.ts pins the coverage.
+ * PEM private-key blocks are masked by the linear `maskPrivateKeyBlocks` scan, never by a lazy regex.
+ */
 const SECRET_TOKEN_PATTERNS: RegExp[] = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\n]*/g,
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
   /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
   /\b(?:sk|rk|pk)_(?:live|test)_[0-9a-zA-Z]{16,}\b/g,
-  /\bsk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g,
+  /\bsk-(?:or-v1-|proj-|ant-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g,
+  /\bwhsec_[0-9A-Za-z]{16,}\b/g,
+  /\bglpat-[0-9A-Za-z_-]{16,}\b/g,
+  /\bnpm_[0-9A-Za-z]{20,}\b/g,
+  /\bpypi-[0-9A-Za-z_-]{20,}\b/g,
+  /\bhf_[0-9A-Za-z]{20,}\b/g,
   /\bAIza[0-9A-Za-z_-]{35}\b/g,
   /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
   /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g,
@@ -81,8 +85,47 @@ const SECRET_TOKEN_PATTERNS: RegExp[] = [
   /https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/]+/g,
 ]
 
+const PEM_BEGIN = '-----BEGIN '
+const PEM_END = '-----END '
+const PEM_PRIVATE_LABEL = 'PRIVATE KEY'
+const PEM_DASHES = '-----'
+const PEM_LABEL_CHAR = /^[A-Z0-9 ]$/
+
+/** Span of the next `<prefix>[A-Z0-9 ]*PRIVATE KEY-----` marker at or after `from` (labels hold no `-`, so never rescanned). */
+function findPemPrivateMarker(text: string, prefix: string, from: number): { start: number; end: number } | null {
+  for (let idx = text.indexOf(prefix, from); idx >= 0; idx = text.indexOf(prefix, idx + prefix.length)) {
+    let cursor = idx + prefix.length
+    while (cursor < text.length && PEM_LABEL_CHAR.test(text[cursor]!)) cursor += 1
+    if (text.slice(idx + prefix.length, cursor).endsWith(PEM_PRIVATE_LABEL) && text.startsWith(PEM_DASHES, cursor)) {
+      return { start: idx, end: cursor + PEM_DASHES.length }
+    }
+  }
+  return null
+}
+
 /**
- * Custody secret values registered for one runner invocation (the per-attempt RPC / PTC bearer tokens the worker holds).
+ * Masks PEM private keys in one strictly linear pass: a closed `BEGIN … END` block is masked whole, an unclosed `BEGIN`
+ * marker through the end of its line. Once no `END` marker remains, later `BEGIN`s never rescan the tail.
+ */
+function maskPrivateKeyBlocks(input: string): string {
+  if (!input.includes(PEM_BEGIN)) return input
+  const parts: string[] = []
+  let cursor = 0
+  let endsExhausted = false
+  for (let begin = findPemPrivateMarker(input, PEM_BEGIN, 0); begin; begin = findPemPrivateMarker(input, PEM_BEGIN, cursor)) {
+    const end = endsExhausted ? null : findPemPrivateMarker(input, PEM_END, begin.end)
+    if (!end) endsExhausted = true
+    const lineEnd = input.indexOf('\n', begin.end)
+    const stop = end ? end.end : lineEnd < 0 ? input.length : lineEnd
+    parts.push(input.slice(cursor, begin.start), '[masked:private-key]')
+    cursor = stop
+  }
+  parts.push(input.slice(cursor))
+  return parts.join('')
+}
+
+/**
+ * Custody secret values registered for one runner invocation (the per-attempt RPC bearer token the worker holds).
  * Masking is value-based: every literal occurrence is redacted whatever key, header, or log line carries it, and benign
  * fields are never redacted by their name.
  */
@@ -123,13 +166,8 @@ async function readCustodyNeedles(tokenFiles: readonly string[]): Promise<Custod
  */
 export function secretMask(input: string, needles: CustodySecretNeedles): string {
   if (!input) return input
-  let out = maskCustodyNeedles(input, needles)
-  for (const re of SECRET_TOKEN_PATTERNS) {
-    out = out.replace(re, match => {
-      if (match.startsWith('-----BEGIN')) return '[masked:private-key]'
-      return maskSecretValue(match)
-    })
-  }
+  let out = maskPrivateKeyBlocks(maskCustodyNeedles(input, needles))
+  for (const re of SECRET_TOKEN_PATTERNS) out = out.replace(re, match => maskSecretValue(match))
   out = out.replace(
     /((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqp):\/\/[^:\s/@]+:)([^@\s/]+)(@)/gi,
     (_m, pre: string, pw: string, at: string) => `${pre}${maskSecretValue(pw)}${at}`,
@@ -260,7 +298,8 @@ class ToolStream {
 
 /**
  * Inline-bounded, secret-masked stream text for a runner result. Truncation is never silent: the kept head is followed by
- * a `[kovo: ... truncated ...]` notice (shown/total bytes + spill path) and the whole string stays within `cap` chars.
+ * a `[kovo: ... truncated ...]` notice (shown/total bytes + spill path) and the whole string stays within `cap` UTF-8
+ * bytes (the head is cut on a code-point boundary, never mid-character).
  */
 export function boundedStreamText(
   label: 'stdout' | 'stderr',
@@ -270,11 +309,13 @@ export function boundedStreamText(
   needles: CustodySecretNeedles,
 ): string {
   const masked = secretMask(text, needles)
-  if (!capture.truncated && masked.length <= cap) return masked
+  if (!capture.truncated && Buffer.byteLength(masked) <= cap) return masked
   const where = capture.outputPath ? `; full masked output: ${capture.outputPath}` : '; no spill file'
   const notice = (shown: number) =>
     `\n[kovo: ${label} truncated — showing ${shown} of ${capture.totalBytes} bytes${where}]\n`
-  const head = masked.slice(0, Math.max(0, cap - notice(capture.totalBytes).length))
+  const headBudget = Math.max(0, cap - Buffer.byteLength(notice(capture.totalBytes)))
+  const { read } = new TextEncoder().encodeInto(masked, new Uint8Array(headBudget))
+  const head = masked.slice(0, read)
   return `${head}${notice(Buffer.byteLength(head))}`
 }
 
@@ -550,7 +591,7 @@ const maxProofResultBytes = 1024 * 1024
  * The script's proof document. A missing file stays `null` (the script never returned); an oversized, unreadable, or
  * non-JSON file becomes a typed code-shaped rejection (`rejectedBy`) so the host never misblames it as `claims`.
  */
-async function readProofResultFile(path: string): Promise<unknown> {
+async function readProofResultFile(path: string, needles: CustodySecretNeedles): Promise<unknown> {
   const reject = (code: 'proof_result_oversized' | 'proof_result_unreadable' | 'proof_result_unparseable', why: string) =>
     ({ error: `${code}: ${why}`, rejectedBy: code, evidence: { missingEvidence: ['parseable_proof_result'] } })
   let raw: string
@@ -565,11 +606,36 @@ async function readProofResultFile(path: string): Promise<unknown> {
     const code = (error as NodeJS.ErrnoException).code
     return code === 'ENOENT' ? null : reject('proof_result_unreadable', `proof result file read failed (${code ?? 'unknown'}).`)
   }
+  let doc: unknown
   try {
-    return JSON.parse(raw)
+    doc = JSON.parse(raw)
   } catch {
     return reject('proof_result_unparseable', `proof result (${Buffer.byteLength(raw)} bytes) is not valid JSON.`)
   }
+  return maskProofDocument(doc, needles)
+}
+
+/**
+ * Custody-masks every string leaf and key of the parsed proof document (the script child can read its bearer token and
+ * echo it into `title` / `error` / claim text). Custody needles only — no shape regexes, so claim values stay intact.
+ * Iterative, so an adversarially deep document cannot overflow the stack.
+ */
+export function maskProofDocument(doc: unknown, needles: CustodySecretNeedles): unknown {
+  if (typeof doc === 'string') return maskCustodyNeedles(doc, needles)
+  if (typeof doc !== 'object' || doc === null || needles.length === 0) return doc
+  const pending: object[] = [doc]
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    const record = node as Record<string, unknown>
+    for (const key of Object.keys(record)) {
+      const value = record[key]
+      const masked = typeof value === 'string' ? maskCustodyNeedles(value, needles) : value
+      if (typeof value === 'object' && value !== null) pending.push(value)
+      const maskedKey = Array.isArray(record) ? key : maskCustodyNeedles(key, needles)
+      if (maskedKey !== key) delete record[key]
+      record[maskedKey] = masked
+    }
+  }
+  return doc
 }
 
 export async function runVerifyScript(req: VerifyScriptRequest): Promise<VerifyScriptResult> {
@@ -617,99 +683,11 @@ export async function runVerifyScript(req: VerifyScriptRequest): Promise<VerifyS
     return {
       runtime: 'ts',
       exitCode: res.exitCode,
-      result: await readProofResultFile(resultPath),
+      result: await readProofResultFile(resultPath, secretNeedles),
       stdout: boundedStreamText('stdout', res.stdout, res.stdoutCapture, maxOutputBytes, secretNeedles),
       stderr: boundedStreamText('stderr', res.stderr, res.stderrCapture, maxOutputBytes, secretNeedles),
       durationMs: res.durationMs,
       timedOut: res.timedOut,
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
-  }
-}
-
-// ============================================================================
-// Programmatic Tool Calling (PTC) runner (op: 'ptc', /kovo-ptc Unix socket)
-// ============================================================================
-
-const maxPtcResultBytes = 32 * 1024
-
-export async function runPtcScript(
-  req: PtcExecRequest,
-  inputDirectory: string,
-  envOverrides?: Record<string, string>,
-): Promise<PtcExecResult> {
-  if (typeof req.code !== 'string' || !req.code.trim()) throw new Error('PTC code must be non-empty.')
-  if (Buffer.byteLength(req.code) > maxScriptCodeBytes) throw new Error('PTC code exceeds 256 KiB limit.')
-  if (typeof req.clientCode !== 'string' || !req.clientCode.trim()) throw new Error('PTC client SDK code must be non-empty.')
-  if (Buffer.byteLength(req.clientCode) > maxScriptCodeBytes) throw new Error('PTC client SDK exceeds 256 KiB limit.')
-  const timeoutMs = Math.max(1_000, Math.min(req.timeoutMs ?? 60_000, 120_000))
-  const outCap = Math.max(1_024, Math.min(req.maxOutputBytes ?? maxOutputBytes, maxOutputBytes))
-  const dir = await mkdtemp(join(tmpdir(), 'kovo-ptc-'))
-  const clientPath = join(dir, 'ptc_client.ts')
-  const entryPath = join(dir, 'entry.ts')
-  const resultPath = join(dir, 'result.json')
-  try {
-    await writeFile(clientPath, req.clientCode, { mode: 0o600 })
-    const entrySource = [
-      "import { writeFileSync } from 'node:fs'",
-      "import { createKovoClient } from './ptc_client.ts'",
-      'async function __ptcMain(kovo: ReturnType<typeof createKovoClient>) {',
-      req.code,
-      '}',
-      'const __kovo = createKovoClient()',
-      'const __ret = await __ptcMain(__kovo)',
-      'const __outFile = process.env.KOVO_PTC_RESULT_FILE',
-      'if (__outFile) writeFileSync(__outFile, JSON.stringify(__ret ?? null), { mode: 0o600 })',
-      '',
-    ].join('\n')
-    await writeFile(entryPath, entrySource, { mode: 0o600 })
-    const ptcTokenFile = envOverrides?.KOVO_PTC_TOKEN_FILE ?? process.env.KOVO_PTC_TOKEN_FILE ?? '/kovo-ptc/token'
-    const secretNeedles = await readCustodyNeedles([ptcTokenFile])
-    const res = await execTool(process.execPath, ['--max-old-space-size=256', entryPath], {
-      cwd: existsSync(REPOS_ROOT) ? REPOS_ROOT : dir,
-      timeoutMs,
-      maxBytes: outCap,
-      spill: { dir: runnerSpillDir(), secretNeedles },
-      env: {
-        KOVO_PTC_SOCKET: envOverrides?.KOVO_PTC_SOCKET ?? process.env.KOVO_PTC_SOCKET ?? '/kovo-ptc/ptc.sock',
-        KOVO_PTC_TOKEN_FILE: ptcTokenFile,
-        KOVO_PTC_RESULT_FILE: resultPath,
-        KOVO_REPOS: REPOS_ROOT,
-        KOVO_EVIDENCE: inputDirectory,
-      },
-    })
-    const stdout = boundedStreamText('stdout', res.stdout, res.stdoutCapture, outCap, secretNeedles)
-    const stderr = boundedStreamText('stderr', res.stderr, res.stderrCapture, outCap, secretNeedles)
-    let result: unknown = null
-    let error: string | undefined
-    if (res.timedOut) {
-      error = `PTC execution timed out after ${timeoutMs}ms.`
-    } else if (res.exitCode !== 0) {
-      const firstLine = stderr.split(/\r?\n/).map(l => l.trim()).find(Boolean)
-      error = firstLine ? firstLine.slice(0, 400) : `PTC execution exited with code ${res.exitCode}.`
-    } else if (existsSync(resultPath)) {
-      try {
-        const raw = await readFile(resultPath, 'utf8')
-        if (Buffer.byteLength(raw) > maxPtcResultBytes) {
-          error = `PTC result JSON exceeded ${maxPtcResultBytes}-byte limit.`
-        } else {
-          result = JSON.parse(raw)
-        }
-      } catch {
-        error = 'PTC result JSON could not be parsed.'
-      }
-    }
-    const ok = res.exitCode === 0 && !res.timedOut && !error
-    return {
-      ok,
-      result,
-      stdout,
-      stderr,
-      exitCode: res.exitCode,
-      durationMs: res.durationMs,
-      ...(res.timedOut ? { timedOut: true } : {}),
-      ...(error ? { error } : {}),
     }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
@@ -930,6 +908,12 @@ function clampExecTimeoutMs(timeoutMs?: number): number {
   return Math.max(MIN_EXEC_TIMEOUT_MS, Math.min(numeric, MAX_EXEC_TIMEOUT_MS))
 }
 
+/** just-bash `exec` stream: secret-masked and byte-bounded with the same explicit truncation notice as every runner. */
+function execStreamText(label: 'stdout' | 'stderr', text: string): string {
+  const totalBytes = Buffer.byteLength(text)
+  return boundedStreamText(label, text, { truncated: totalBytes > maxOutputBytes, totalBytes }, maxOutputBytes, [])
+}
+
 async function execCommand(
   shell: Bash,
   scratch: InMemoryFs,
@@ -976,8 +960,8 @@ async function execCommand(
     }
     return {
       exitCode: result.exitCode,
-      stdout: result.stdout.slice(0, maxOutputBytes),
-      stderr: result.stderr.slice(0, maxOutputBytes),
+      stdout: execStreamText('stdout', result.stdout),
+      stderr: execStreamText('stderr', result.stderr),
       outputs,
       timedOut: false,
     }
@@ -1175,9 +1159,6 @@ async function runSession() {
         respond({ id: msg.id, ok: true, result })
       } else if (msg.op === 'verify') {
         dispatchVerify(msg)
-      } else if (msg.op === 'ptc') {
-        const result = await runPtcScript(msg, inputDirectory)
-        respond({ id: msg.id, ok: true, result })
       } else if (msg.op === 'ast_verify') {
         const result = await runAstVerify(msg)
         respond({ id: msg.id, ok: true, result })

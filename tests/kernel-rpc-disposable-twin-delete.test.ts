@@ -4,8 +4,7 @@
  *   - corpus pins (`tests/parity/corpus/r3-05-rpc-disposable-twin-delete-fp.json` `rpcTwinPins`): the clean tRPC twin
  *     confirms; multi-field body drift, cross-operation delete, client-chosen body id, and same-entity collision fail closed;
  *   - GraphQL mutation and Next-Action twins confirm through the same predicate; enum / flag leaf drift, a twin readback,
- *     mixed create operations, and a surviving target fail closed;
- *   - host parity (`selectParityPrivilegedControls`) admits exactly the controls the kernel admits (zero drift).
+ *     mixed create operations, and a surviving target fail closed.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -17,7 +16,6 @@ import {
   type IntraTenantRbacExchange as Ex,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { selectParityPrivilegedControls } from '../src/server/verify/inline/rbac-priv-control-parity.ts'
 
 const CORPUS = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -277,18 +275,6 @@ function rpcTwinInput(k: Knobs = {}): IntraTenantRbacInput {
 
 const verdict = (k: Knobs = {}) => evaluateIntraTenantRbac(rpcTwinInput(k))
 
-/** Host-side parity: the live verifier admits the privileged control iff the kernel's twin predicate does. */
-function hostAdmits(inp: IntraTenantRbacInput): boolean {
-  const rows = [...inp.transcript!, inp.probeExchange].sort((a, b) => a.seq! - b.seq!)
-  const { controls } = selectParityPrivilegedControls(
-    [inp.privilegedControlExchange!],
-    inp.probeExchange,
-    undefined,
-    rows,
-  )
-  return controls.length === 1
-}
-
 interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
@@ -381,28 +367,6 @@ test('@kernel rpc twin adversarial variants fail closed (leaf class, binding, at
   assert.notEqual(code({ afterOk: true }), null)
   // Clean twin still confirms (the variants above are the only change).
   assert.equal(verdict().confirmed, true)
-})
-
-test('@kernel rpc twin host parity: live verifier admits exactly the kernel-admitted controls', () => {
-  const cases: Knobs[] = [
-    {},
-    { proto: 'graphql' },
-    { proto: 'next-action' },
-    ...Object.values(PIN_KNOBS),
-    { privBody: () => ({ json: { id: T, mode: 'soft' } }) },
-    { mintPrivPath: '/api/trpc/team.create' },
-  ]
-  for (const k of cases) {
-    const inp = rpcTwinInput(k)
-    const kernelAdmitsControl = !/privileged_control|disposable_twin/.test(
-      evaluateIntraTenantRbac(inp).rejectedBy ?? '',
-    )
-    assert.equal(
-      hostAdmits(inp),
-      kernelAdmitsControl,
-      JSON.stringify({ ...k, privBody: k.privBody?.(W) }),
-    )
-  }
 })
 
 const REVIEW_CORPUS = join(

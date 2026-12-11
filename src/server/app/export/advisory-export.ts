@@ -20,6 +20,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { DynamicRetestVerdict, Finding, PatchProposalStatus } from '../../../domain.ts'
+import { projectRunFindings, runFindingsScopeContext } from '../../../findings-view.ts'
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
 import { cvssV31Severity } from '../../../shared/cvss-v31.ts'
@@ -30,7 +31,7 @@ import {
   type Gate6AdvisoryExportResult,
 } from '../../execution.ts'
 import { redactExportText } from '../../redact.ts'
-import { exportablePatchDiff } from '../../remediation/patch-code-redaction.ts'
+import { exportablePatchDiff, zdrAltersPatchCode } from '../../remediation/patch-code-redaction.ts'
 import { loadExportRedactionPolicy } from './export-redaction-policy.ts'
 import { redactDeep } from './sarif-export-redact.ts'
 import type { PatchProposal, Store } from '../../store.ts'
@@ -186,7 +187,10 @@ export interface ReproducerPlan {
   }>
 }
 
-/** Dry-run-by-default replay script; `--execute --origin <url>` replays only against an origin the human names. */
+/**
+ * Dry-run-by-default replay script; `--execute --origin <url>` replays only against an origin the human names
+ * explicitly (the recorded origin is never an implicit target) and refuses any step resolving off that origin.
+ */
 export function buildReproducerScript(bundleId: string, plan: ReproducerPlan): string {
   return [
     '#!/usr/bin/env node',
@@ -199,7 +203,7 @@ export function buildReproducerScript(bundleId: string, plan: ReproducerPlan): s
     'const argv = process.argv.slice(2)',
     "const execute = argv.includes('--execute')",
     "const originAt = argv.indexOf('--origin')",
-    'const origin = originAt >= 0 ? argv[originAt + 1] : PLAN.origin',
+    'const origin = originAt >= 0 ? argv[originAt + 1] : undefined',
     'function personaHeaders(handle) {',
     '  if (!handle) return {}',
     '  const { env } = process',
@@ -207,14 +211,17 @@ export function buildReproducerScript(bundleId: string, plan: ReproducerPlan): s
     "  const at = raw ? raw.indexOf('=') : -1",
     '  return at > 0 ? { [raw.substring(0, at).trim()]: raw.substring(at + 1).trim() } : {}',
     '}',
-    "if (execute && !origin) throw new Error('Pass --origin <authorized-origin> to replay.')",
+    "if (execute && !origin) throw new Error('Pass --origin <authorized-origin> to replay (no implicit target).')",
+    'const pinned = execute ? new URL(origin).origin : null',
     'for (const step of PLAN.steps) {',
     "  const line = step.role + ' ' + step.method + ' ' + step.pathAndQuery + (step.persona ? ' as ' + step.persona : '')",
     "  if (!execute) { console.log('[plan] ' + line + ' expect ' + JSON.stringify(step.expectedStatus ?? 'any')); continue }",
     "  const init = { method: step.method, headers: { ...step.headers, ...personaHeaders(step.persona) }, redirect: 'manual' }",
     "  if (step.jsonBody !== undefined) { init.body = JSON.stringify(step.jsonBody); init.headers['content-type'] = 'application/json' }",
     '  else if (step.textBody !== undefined) init.body = step.textBody',
-    '  const res = await fetch(new URL(step.pathAndQuery, origin), init)',
+    '  const url = new URL(step.pathAndQuery, pinned)',
+    "  if (url.origin !== pinned) throw new Error('Step ' + step.id + ' leaves the pinned --origin; refusing to replay.')",
+    '  const res = await fetch(url, init)',
     "  console.log('[' + res.status + '] ' + line)",
     '}',
     "if (!execute) console.log(PLAN.steps.length ? 'Dry run only.' : 'No HTTP replay plan (' + PLAN.specKind + '); see advisory.md.')",
@@ -325,11 +332,25 @@ function advisoryMarkdown(
   ].join('\n')
 }
 
-/** Build + write one advisory bundle. Below-band, unconfirmed, or superseded findings are skipped (never written). */
+/**
+ * The run's findings minus every `projectRunFindings` exclusion (superseded, out of the approved scope, disallowed
+ * provenance, tainted fact chain) — the same terminal projection SARIF / report / leads use.
+ */
+export function advisoryScopedFindings(storage: Store, runId: string): Finding[] {
+  const detail = storage.runDetail(runId)
+  const { excluded } = projectRunFindings(
+    detail.findings,
+    runFindingsScopeContext(detail.run, detail),
+  )
+  const excludedIds = new Set(excluded.map(item => item.finding.id))
+  return detail.findings.filter(f => !excludedIds.has(f.id))
+}
+
+/** Build + write one advisory bundle. Below-band, unconfirmed, superseded, or out-of-scope findings are skipped. */
 export function exportAdvisoryBundle(input: ExportAdvisoryBundleInput): AdvisoryExportResult {
   const { storage, runId, findingId, patch } = input
-  const finding = storage.runDetail(runId).findings.find(f => f.id === findingId)
-  if (!finding) return { status: 'skipped', reason: 'finding_not_found' }
+  const finding = advisoryScopedFindings(storage, runId).find(f => f.id === findingId)
+  if (!finding) return { status: 'skipped', reason: 'finding_not_found_or_excluded' }
   // BH24-01: the triage-aware band — `false_positive` / `accepted_risk` / `severityOverride` below High never export.
   const band = gate6AdvisoryBand(finding as TriagedFinding)
   if (!band || typeof finding.cvssScore !== 'number') {
@@ -405,11 +426,12 @@ export function exportAdvisoryBundle(input: ExportAdvisoryBundleInput): Advisory
   // Structured leaves are redacted BEFORE serialization (never a text pass over JSON / generated code), so every
   // JSON file re-parses and the reproducer stays valid JavaScript.
   const redactedGhsa = redactDeep(ghsa, secrets, zdr)
+  const diff = patch ? exportablePatchDiff(patch, secrets) : null
   const contents: Record<(typeof ADVISORY_BUNDLE_FILES)[number], string> = {
     'ghsa-advisory.json': JSON.stringify(redactedGhsa, null, 2) + '\n',
     'advisory.md': redactExportText(ghsa.description, policy),
-    // Code is never prose-redacted; an export-blocked diff ships as an empty patch (same as no proposal).
-    'remediation.patch': (patch && exportablePatchDiff(patch, secrets)) ?? '',
+    // Code is never prose-redacted; an export-blocked (or, under ZDR, ZDR-altered) diff ships as an empty patch.
+    'remediation.patch': diff !== null && !(zdr && zdrAltersPatchCode(diff, secrets)) ? diff : '',
     'reproducer.mjs': buildReproducerScript(
       bundleId,
       redactDeep(reproducerPlan(storage, runId, finding.replaySpecId), secrets, zdr),

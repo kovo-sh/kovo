@@ -432,7 +432,6 @@ export class NonceLedger {
   verifyStamp(
     stamp: NonceStamp | null | undefined,
     expected: NonceVerifyExpected,
-    options: { citeOnVerify?: boolean } = {},
   ): HostMinted<NonceStamp> | null {
     if (!stamp || typeof stamp.stampId !== 'string' || typeof stamp.mac !== 'string') return null
     const expectedRunId = normNullable(expected.runId)
@@ -506,9 +505,6 @@ export class NonceLedger {
       if (expDigest === null || stored.payloadDigest !== expDigest) return null
     }
 
-    if (options.citeOnVerify) {
-      this.citeStamp(stored)
-    }
     return stored
   }
 
@@ -579,11 +575,19 @@ export class NonceLedger {
       runMap = new Map<string, InMemoryStampEntry>()
       this.#stampsByRun.set(stamp.runId, runMap)
     }
+    // An identical re-mint (same stampId + MAC, e.g. a deterministic `<root>@<exchangeId>` child)
+    // must not silently downgrade an already-cited entry back to evictable.
+    const prior = runMap.get(stamp.stampId)
+    const keepCited = cited || (prior?.cited === true && prior.stamp.mac === stamp.mac)
     runMap.delete(stamp.stampId)
-    runMap.set(stamp.stampId, { stamp, payloadJson, cited })
-    if (runMap.size > MAX_IN_MEMORY_STAMPS_PER_RUN) {
-      const oldest = runMap.keys().next().value
-      if (oldest !== undefined) runMap.delete(oldest)
+    runMap.set(stamp.stampId, { stamp, payloadJson, cited: keepCited })
+    if (runMap.size <= MAX_IN_MEMORY_STAMPS_PER_RUN) return
+    // Evict the oldest UNCITED stamp other than the one just stored: a cited stamp backs a reported
+    // finding and must stay re-verifiable (without persistence, eviction would orphan the citation).
+    for (const [stampId, entry] of runMap) {
+      if (entry.cited || stampId === stamp.stampId) continue
+      runMap.delete(stampId)
+      return
     }
   }
 }

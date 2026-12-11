@@ -25,7 +25,7 @@
  *   - `CORE-WORDLIST-REGEX` (d') — rule (d) in `src/server/core/**` and `src/server/protocol/**`.
  * Counts under `src/server/core/budgets/**` (the registered budget modules) are exempt from (b) / (b').
  *
- * `scripts/**\/*.{ts,mjs}` (minus this checker and tests) is a second ratcheted scope holding rules (b)/(b') only, with the
+ * `scripts/**\/*.{ts,mts,cts,mjs}` (minus this checker, tests and `.d.*ts`) is a second ratcheted scope holding rules (b)/(b') only, with the
  * name set widened to `*_LIMIT` and TTL names (`*_TTL_*`, never physical): briefs and tooling must not invent count /
  * TTL / LOC hard caps either (`NO-ARBITRARY-CAPS-PROPOSALS`, AGENTS.md); prefer structural invariants + telemetry.
  *
@@ -36,8 +36,10 @@
  * absent from the baseline, or any per-rule count above its baseline, fails (exit 1); decreases pass and are
  * reported as lowerable. `--update-baseline` rewrites the baseline downward and refuses increases unless
  * `--force-init` (initial bootstrap only). The baseline's `scopes` / `rules` list the ratcheted scan roots / rules
- * (see `scripts/lib/arbitrary-caps-baseline.ts`); counts under a scope or rule the base baseline does not list yet are
- * bootstrapped once, then move down only.
+ * (see `scripts/lib/arbitrary-caps-baseline.ts`) and `scriptExts` the ratcheted `scripts/` extensions (absent = `ts`,
+ * `mjs`); counts under a scope / extension / rule the base baseline does not list yet are bootstrapped once, then move
+ * down only. With `KOVO_GATE_BASE_REF` set, the committed baseline may not raise any count above the base ref's
+ * baseline (`scripts/lib/ratchet-base-compare.ts`).
  *
  * Render-exemption blind-spot audit (`--audit-render-exemptions`, diagnostic; `--strict-render` makes hits fail).
  * Inventories what the ratchet cannot see, without changing the default gate verdict:
@@ -57,19 +59,21 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
-
+import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 import {
   ARBITRARY_CAP_RULES,
   type ArbitraryCapBaseline,
   type ArbitraryCapRule,
   DEFAULT_BASELINE_REL,
   EMPTY_BASELINE,
-  loadBaseBaseline,
   loadBaseline,
   compareBaselineToBase,
+  fileExt,
   nextBaseline,
+  parseBaseline,
   SCAN_ROOT_REL,
   type ScanScope,
+  SCRIPT_SCAN_EXTS,
   SCRIPTS_SCAN_ROOT_REL,
   serializeBaseline,
 } from './lib/arbitrary-caps-baseline.ts'
@@ -105,8 +109,9 @@ const GUARD_ID_RE = /^[A-Za-z][A-Za-z0-9_.:-]*$/
 const BARE_WORD_RE = /^[A-Za-z][A-Za-z_-]{2,}$/
 /** RFC 9110 / 5789 method tokens are wire grammar, not domain vocabulary: never counted toward a word list. */
 const HTTP_METHOD_TOKENS: ReadonlySet<string> = new Set(['get', 'head', 'post', 'put', 'delete', 'connect', 'options', 'trace', 'patch'])
-const SKIP_FILE_RE = /(?:\.test|\.spec)\.[^./\\]+$|\.d\.ts$/i
-const scopeExts = (scope: ScanScope): RegExp => (scope === SCAN_ROOT_REL ? /\.ts$/ : /\.(?:ts|mjs)$/)
+const SKIP_FILE_RE = /(?:\.test|\.spec)\.[^./\\]+$|\.d\.[cm]?ts$/i
+const scopeScans = (scope: ScanScope, name: string): boolean =>
+  scope === SCAN_ROOT_REL ? fileExt(name) === 'ts' : SCRIPT_SCAN_EXTS.includes(fileExt(name))
 
 /** Methods whose result is a string regardless of receiver (or whose receiver must already be a string). */
 const STRING_RESULT_METHODS: ReadonlySet<string> = new Set([
@@ -190,6 +195,7 @@ export function numericValue(expr: ts.Expression): number | undefined {
       case ts.SyntaxKind.AsteriskToken: return l * r
       case ts.SyntaxKind.SlashToken: return l / r
       case ts.SyntaxKind.AsteriskAsteriskToken: return l ** r
+      case ts.SyntaxKind.LessThanLessThanToken: return l << r
       default: return undefined
     }
   }
@@ -643,7 +649,7 @@ function collectTsFiles(dirPath: string, relPrefix: string, out: string[], scope
       if (entry.name === 'node_modules' || entry.name === '__tests__') continue
       if (excluded.some(p => `${rel}/`.startsWith(p))) continue
       collectTsFiles(join(dirPath, entry.name), `${rel}/`, out, scope)
-    } else if (entry.isFile() && scopeExts(scope).test(entry.name) && !SKIP_FILE_RE.test(entry.name)
+    } else if (entry.isFile() && scopeScans(scope, entry.name) && !SKIP_FILE_RE.test(entry.name)
       && !excluded.includes(rel)) {
       out.push(rel)
     }
@@ -742,26 +748,11 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     console.error(`${TAG}: ${err instanceof Error ? err.message : String(err)}`)
     return 2
   }
-  const baseRef = (process.env.KOVO_GATE_BASE_REF ?? '').trim()
-  if (baseRef && !update) {
-    const baselineRel = relative(root, baselinePath)
-    const base = loadBaseBaseline(root, baseRef, baselineRel)
-    if (base.kind === 'error') {
-      console.error(`${TAG}: ${base.message}`)
-      return 2
-    }
-    if (base.kind === 'ok') {
-      if (baseline === null) {
-        console.error(`${TAG}: baseline ${baselineRel} exists at ${baseRef} but was deleted on this branch; the ratchet cannot be removed`)
-        return 2
-      }
-      const raised = compareBaselineToBase(base.baseline, baseline)
-      if (raised.length > 0) {
-        for (const r of raised) console.error(`${TAG}: baseline raised above ${baseRef}: ${r}`)
-        console.error(`${TAG}: FAIL (the baseline only moves down relative to the base ref; fix the new hits, do not raise the allowance)`)
-        return 1
-      }
-    }
+  if (!update) {
+    const compare = compareBaselineToBase
+    const gate = enforceBaseRatchet({ root, baselineRel: relative(root, baselinePath), candidate: baseline, parse: parseBaseline, compare })
+    for (const m of gate.messages) console.error(`${TAG}: ${m}`)
+    if (gate.exitCode !== 0) return gate.exitCode
   }
   if (baseline === null && !(update && forceInit)) {
     console.error(`${TAG}: baseline ${baselinePath} missing (bootstrap with --update-baseline --force-init)`)

@@ -53,6 +53,23 @@ export const BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS = Object.freeze({
 export { GRAPHQL_DOCUMENT_PARSE_BUDGETS } from '../graphql/lexer.ts'
 
 /**
+ * 64 KiB scope-policy body windows, defined beside their kernel-reachable classifiers and re-exported here so the
+ * run-safety registry lists them. Both fail closed above the window (never truncate): method-override bodies past
+ * `MAX_OVERRIDE_BODY_SCAN_CHARS` classify as override-risk; GraphQL bodies past `MAX_GRAPHQL_READONLY_BODY_CHARS`
+ * are never treated as read-only.
+ */
+export { MAX_OVERRIDE_BODY_SCAN_CHARS } from '../scope/policy-method-override.ts'
+export { MAX_GRAPHQL_READONLY_BODY_CHARS } from '../scope/policy-graphql.ts'
+
+/**
+ * Shared wire-codec JSON / multipart parse window, defined beside the kernel-reachable REST codec (`protocol/codecs/rest.ts`,
+ * surfaced through `protocol/operation-ir.ts`) and re-exported here so the run-safety registry lists it. Fails closed above
+ * the window (never truncates): an oversized JSON-looking body decodes as `error` (never `ok`) and an oversized multipart
+ * body has no field set.
+ */
+export { MAX_JSON_PARSE_CHARS } from '../../protocol/operation-ir.ts'
+
+/**
  * Broker CSRF harvest from HTML responses (`boundary/transport/broker-exchange-stages.ts`): `<meta>` / `<input>` tags
  * are scanned only inside the first `maxScanChars` of the body, and the tag regexes bound each interior to
  * 1,024 chars (`[^<>]{0,1024}`), so a hostile body (`'<meta '.repeat(170_000)`) stays linear. Never silent: a clipped scan emits one process warning

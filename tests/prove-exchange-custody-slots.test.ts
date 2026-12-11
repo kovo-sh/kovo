@@ -4,10 +4,14 @@
  * text-transport `multipart/form-data` body), GraphQL `variables`, tRPC `{ json }`, and the query string.
  */
 import assert from 'node:assert/strict'
+import { readdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 
+import { extractResolvedImports, loadResolverConfig } from '../scripts/lib/ts-imports.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
+  paramMapFromArmArgs,
   proveExchangeStamper,
   type ProveExchangeCustodyTarget,
 } from '../src/server/verify/coding-prove/prove-exchange-custody.ts'
@@ -160,5 +164,51 @@ describe('prove exchange custody slot extraction', () => {
       }),
       null,
     )
+  })
+})
+
+describe('coding-prove owns the arm param map (detached from the legacy verify RPC stack)', () => {
+  const root = resolve(import.meta.dirname, '..')
+  const config = loadResolverConfig(root)
+  const tsFilesUnder = (rel: string): string[] =>
+    readdirSync(join(root, rel), { withFileTypes: true }).flatMap(entry =>
+      entry.isDirectory()
+        ? tsFilesUnder(`${rel}/${entry.name}`)
+        : entry.name.endsWith('.ts')
+          ? [`${rel}/${entry.name}`]
+          : [],
+    )
+
+  it('no coding-prove module imports verify/rpc/** or a verify-prove-handlers module', () => {
+    const files = tsFilesUnder('src/server/verify/coding-prove')
+    assert.ok(files.includes('src/server/verify/coding-prove/prove-exchange-custody.ts'))
+    const offenders = files.flatMap(file =>
+      extractResolvedImports(file, config)
+        .filter(
+          e =>
+            e.resolved?.startsWith('src/server/verify/rpc/') === true ||
+            /(^|\/)verify-prove-handlers[^/]*\.ts$/.test(e.resolved ?? ''),
+        )
+        .map(e => `${file} -> ${e.resolved} (${e.kind})`),
+    )
+    assert.deepEqual(offenders, [])
+  })
+
+  it('flattens query keys, depth-5 JSON leaves and form fields into one slot map', () => {
+    const filter = { query: { filters: [{ values: ['10'] }] } }
+    const map = paramMapFromArmArgs({
+      path: '/items?page=2',
+      method: 'POST',
+      body: JSON.stringify(filter),
+    })
+    assert.equal(map.page, '2')
+    assert.equal(map['body:query.filters[0].values[0]'], '10')
+    const form = paramMapFromArmArgs({
+      path: '/items',
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'id=7&id=8',
+    })
+    assert.equal(form['body:id'], '8')
   })
 })

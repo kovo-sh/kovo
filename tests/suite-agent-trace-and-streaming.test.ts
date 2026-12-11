@@ -1,7 +1,7 @@
 /**
  * Browser/worker pool lifecycle and SSE streaming suite.
  *
- * Consolidates former per-ticket t1 files (Tier-1 ScopedBrowser pooled grants, run-deletion drain safety
+ * Consolidates former per-ticket t1 files (run-deletion drain safety
  * and warm-pool ownership labels, SSE stream cancellation). Each former file lives in its own `describe`
  * block with its original cases and assertions unchanged.
  */
@@ -15,15 +15,6 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { eventsResponse } from '../src/routes/api.runs.$runId.events.ts'
-import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { PlaywrightBrowserLike, PlaywrightCdpSession } from '../src/server/boundary/browser/scoped-browser.ts'
-import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
-import type {
-  BrokerExchangeResult,
-  BrokerHttpRequest,
-  Grant,
-  RequestBroker,
-} from '../src/server/boundary/transport/broker.ts'
 import {
   commitFinalReport,
   drainPendingOob,
@@ -50,293 +41,17 @@ import { deleteRunWithActiveGuard, store } from '../src/server/store.ts'
 import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
 import { makeDeleteControls } from './helpers/delete-controls.ts'
 import type { Run } from '../src/server/store.ts'
-import { makeLabGrant, makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
+import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
 // Consolidated from tests/t1-browser-pool-warm.test.ts.
-describe('browser pool grants and warm-pool ownership', () => {
+describe('run-deletion drain safety and warm-pool ownership', () => {
   /**
-   * Tier 1 regression tests for CLAUDE_AUDIT H-24, H-30, and H-31:
-   *   - H-24: ScopedBrowser pooled context binds a mutable per-checkout activeGrant (HTTP + WS).
+   * Tier 1 regression tests for CLAUDE_AUDIT H-30 and H-31:
    *   - H-30: Deleting a run mid-OOB-drain or mid-finalize never emits an unhandled rejection,
    *           while genuine unexpected storage bugs are not swallowed.
    *   - H-31: Warm-pool & worker containers carry kovo.owner_pid + kovo.pool_instance labels and
    *           removeStaleCreated()/removeInactive() never reap containers owned by a live PID.
    */
-
-  // ============================================================================
-  // H-24: ScopedBrowser pooled context mutable per-checkout activeGrant
-  // ============================================================================
-
-  type FakeRequestSpec = {
-    url: string
-    method?: string
-    resourceType?: string
-    body?: string | null
-    headers?: Record<string, string>
-  }
-
-  class FakeCdp implements PlaywrightCdpSession {
-    async send(): Promise<unknown> { return undefined }
-    on(): void { /* no-op */ }
-    async detach(): Promise<void> { /* no-op */ }
-  }
-
-  class FakeWebSocketRoute {
-    readonly targetUrl: string
-    closedWith: { code?: number; reason?: string } | null = null
-    connected = false
-    constructor(url: string) { this.targetUrl = url }
-    url(): string { return this.targetUrl }
-    async close(options?: { code?: number; reason?: string }): Promise<void> {
-      this.closedWith = options ?? {}
-    }
-    async connectToServer(): Promise<void> {
-      this.connected = true
-    }
-  }
-
-  class FakeRoute {
-    private readonly spec: FakeRequestSpec
-    private readonly context: FakeContext
-    constructor(spec: FakeRequestSpec, context: FakeContext) {
-      this.spec = spec
-      this.context = context
-    }
-    request() {
-      return {
-        url: () => this.spec.url,
-        method: () => this.spec.method ?? 'GET',
-        headers: () => this.spec.headers ?? {},
-        postData: () => this.spec.body ?? null,
-        resourceType: () => this.spec.resourceType ?? 'document',
-      }
-    }
-    async abort(errorCode?: string): Promise<void> {
-      this.context.aborted.push({ url: this.spec.url, errorCode: errorCode ?? null })
-    }
-    async fulfill(response: { status?: number; contentType?: string; body?: string | Buffer }): Promise<void> {
-      this.context.fulfilled.push({ url: this.spec.url, status: response.status })
-    }
-  }
-
-  class FakePage {
-    urlValue = 'about:blank'
-    private readonly context: FakeContext
-    private readonly onGoto?: (ctx: FakeContext, url: string) => Promise<void> | void
-    constructor(context: FakeContext, onGoto?: (ctx: FakeContext, url: string) => Promise<void> | void) {
-      this.context = context
-      this.onGoto = onGoto
-    }
-    on(): void { /* no-op */ }
-    async goto(url: string): Promise<{ status(): number }> {
-      this.urlValue = url
-      // Like Chromium, `about:blank` (lease-release blanking) issues no routed request or WS upgrade.
-      if (url === 'about:blank') return { status: () => 0 }
-      if (this.context.routeHandler) {
-        await this.context.routeHandler(new FakeRoute({ url, method: 'GET', resourceType: 'document' }, this.context))
-      }
-      if (this.onGoto) await this.onGoto(this.context, url)
-      const lastFulfilled = this.context.fulfilled.at(-1)
-      const status = lastFulfilled && lastFulfilled.url === url ? (lastFulfilled.status ?? 200) : 0
-      return { status: () => status }
-    }
-    async waitForTimeout(): Promise<void> { /* no-op */ }
-    async waitForLoadState(): Promise<void> { /* no-op */ }
-    url(): string { return this.urlValue }
-    async title(): Promise<string> { return 'h24-fixture' }
-    async evaluate<T>(fn: (...args: unknown[]) => T): Promise<T> {
-      const src = fn.toString()
-      if (src.includes('MutationObserver')) return undefined as T
-      return {
-        domHtml: '<html><body>ok</body></html>',
-        links: [],
-        forms: [],
-        cookieNames: [],
-        localStorageKeys: [],
-        sessionStorageKeys: [],
-        postMessageListeners: {
-          count: 0, hasOnMessage: false, handlers: [], observedEvents: 0, canaryHandledWithoutOriginCheck: false,
-        },
-      } as T
-    }
-    async close(): Promise<void> { /* no-op */ }
-  }
-
-  class FakeContext {
-    readonly fulfilled: Array<{ url: string; status?: number }> = []
-    readonly aborted: Array<{ url: string; errorCode: string | null }> = []
-    routeHandler: ((route: FakeRoute) => Promise<void> | void) | null = null
-    wsHandler: ((ws: FakeWebSocketRoute) => Promise<void> | void) | null = null
-    private readonly onGoto?: (ctx: FakeContext, url: string) => Promise<void> | void
-    constructor(onGoto?: (ctx: FakeContext, url: string) => Promise<void> | void) {
-      this.onGoto = onGoto
-    }
-    async addInitScript(): Promise<void> { /* no-op */ }
-    async addCookies(): Promise<void> { /* no-op */ }
-    async route(_pattern: string, handler: (route: FakeRoute) => Promise<void> | void): Promise<void> {
-      this.routeHandler = handler
-    }
-    async routeWebSocket(_pattern: string, handler: (ws: FakeWebSocketRoute) => Promise<void> | void): Promise<void> {
-      this.wsHandler = handler
-    }
-    async newPage(): Promise<FakePage> { return new FakePage(this, this.onGoto) }
-    async newCDPSession(): Promise<FakeCdp> { return new FakeCdp() }
-    async close(): Promise<void> { /* no-op */ }
-  }
-
-  class FakeBrowser {
-    readonly contexts: FakeContext[] = []
-    onGoto?: (ctx: FakeContext, url: string) => Promise<void> | void
-    async newContext(): Promise<FakeContext> {
-      const ctx = new FakeContext((c, u) => this.onGoto?.(c, u))
-      this.contexts.push(ctx)
-      return ctx
-    }
-    async close(): Promise<void> { /* no-op */ }
-    asPlaywright(): PlaywrightBrowserLike { return this as unknown as PlaywrightBrowserLike }
-  }
-
-  function fakeExchange(req: BrokerHttpRequest): BrokerExchangeResult {
-    return {
-      origin: req.origin,
-      finalOrigin: req.origin,
-      redirectOrigins: [req.origin],
-      method: req.method,
-      pathAndQuery: req.pathAndQuery,
-      personaHandle: req.persona ?? null,
-      status: 200,
-      mediaType: 'text/html',
-      reqHeaders: {},
-      respHeaders: {},
-      setCookies: [],
-      bodyPreview: '',
-      body: '<html><body>ok</body></html>',
-      bodySha256: '0'.repeat(64),
-      bodyBytes: 26,
-      bodyTruncated: false,
-      durationMs: 1,
-      observation: { source: 'fixture response' },
-    } as unknown as BrokerExchangeResult
-  }
-
-  describe('H-24: pooled browser context activeGrant lifecycle', () => {
-    test('reused pooled context switches to Assignment 2 grant after Assignment 1 grant is revoked (HTTP + WS)', async (t: TestContext) => {
-      const originA = 'https://app-a.fixture.test'
-      const originB = 'https://app-b.fixture.test'
-
-      let grant1Revoked = false
-      const seenGrants: Array<{ path: string; grantId: string }> = []
-      const grant1Checks: string[] = []
-      const grant2Checks: string[] = []
-
-      const grant1 = Object.assign(
-        makeLabGrant(originA, {
-          tier: 3,
-          allowLocalLab: false,
-          canRead: (o: string) => {
-            grant1Checks.push(o)
-            return !grant1Revoked && o === originA
-          },
-        }),
-        { __grantId: 'grant-1' },
-      )
-      const grant2 = Object.assign(
-        makeLabGrant(originB, {
-          tier: 3,
-          allowLocalLab: false,
-          canRead: (o: string) => {
-            grant2Checks.push(o)
-            return o === originB || o === originA
-          },
-        }),
-        { __grantId: 'grant-2' },
-      )
-
-      const broker = {
-        executeHttp: async (req: BrokerHttpRequest, grant: Grant) => {
-          const gid = (grant as Grant & { __grantId?: string }).__grantId ?? 'unknown'
-          seenGrants.push({ path: req.pathAndQuery, grantId: gid })
-          if (gid === 'grant-1' && grant1Revoked) {
-            throw new BrokerDenied('Stale grant-1 was revoked after Assignment 1')
-          }
-          return fakeExchange(req)
-        },
-        sessionCookiesForBrowser: () => [],
-        getRegisteredSecrets: () => [],
-        getStorage: () => undefined,
-      } as unknown as RequestBroker
-
-      const fake = new FakeBrowser()
-      const wsResults: Array<{ phase: string; connected: boolean; closedCode?: number }> = []
-      fake.onGoto = async (ctx, url) => {
-        if (!ctx.wsHandler) return
-        const wsUrl = url.includes('page-1') ? 'wss://app-a.fixture.test/ws' : 'wss://app-b.fixture.test/ws'
-        const ws = new FakeWebSocketRoute(wsUrl)
-        await ctx.wsHandler(ws)
-        wsResults.push({
-          phase: url.includes('page-1') ? 'asgn-1' : 'asgn-2',
-          connected: ws.connected,
-          closedCode: ws.closedWith?.code,
-        })
-      }
-
-      const browser = new ScopedBrowser(broker, { launchBrowser: async () => fake.asPlaywright() })
-      t.after(() => browser.close())
-
-      // Assignment 1 creates and checks out the pooled context with grant1.
-      const [r1] = await browser.visitPages(
-        [{ origin: originA, pathAndQuery: '/page-1', runId: 'run-h24', persona: 'admin', assignmentId: 'asgn-1' }],
-        grant1,
-        AbortSignal.timeout(10_000),
-      )
-      assert.equal(r1.status, 200)
-      assert.equal(r1.exchanges.length, 1)
-      assert.equal(browser.getPoolStats().contextsCreated, 1)
-
-      // Revoke grant1 (simulating Assignment 1 finishing and its grant expiring/revoking).
-      grant1Revoked = true
-      const grant1ChecksAfterAsgn1 = grant1Checks.length
-
-      // Assignment 2 on the SAME origin reuses the EXACT SAME pooled context (same runId + persona + origin) with grant2.
-      const [r2] = await browser.visitPages(
-        [{ origin: originA, pathAndQuery: '/page-2', runId: 'run-h24', persona: 'admin', assignmentId: 'asgn-2' }],
-        grant2,
-        AbortSignal.timeout(10_000),
-      )
-      assert.equal(browser.getPoolStats().contextsCreated, 1, 'same-origin pooled context must be reused across assignments')
-      assert.equal(r2.status, 200, 'Assignment 2 must succeed using grant2 instead of failing on revoked grant1')
-      assert.equal(r2.exchanges.length, 1)
-      assert.deepEqual(seenGrants, [
-        { path: '/page-1', grantId: 'grant-1' },
-        { path: '/page-2', grantId: 'grant-2' },
-      ])
-      assert.equal(grant1Checks.length, grant1ChecksAfterAsgn1, 'revoked grant1 must not be consulted during Assignment 2')
-      assert.ok(grant2Checks.includes(originA), 'live grant2 must be consulted during Assignment 2')
-      assert.deepEqual(wsResults, [
-        { phase: 'asgn-1', connected: true, closedCode: undefined },
-        { phase: 'asgn-2', connected: true, closedCode: undefined },
-      ], 'WebSocket guard must also read the live activeGrant on each assignment')
-
-      // Assignment 3 on a DIFFERENT origin (originB) MUST isolate into a new pooled context (H9: no cross-origin cookie/storage bleed).
-      const [r3] = await browser.visitPages(
-        [{ origin: originB, pathAndQuery: '/page-3', runId: 'run-h24', persona: 'admin', assignmentId: 'asgn-3' }],
-        grant2,
-        AbortSignal.timeout(10_000),
-      )
-      assert.equal(r3.status, 200)
-      assert.equal(browser.getPoolStats().contextsCreated, 2, 'cross-origin visit must allocate a distinct isolated pooled context')
-
-      // After release (no active checkout), stray HTTP and WS requests must fail closed.
-      const ctx = fake.contexts[0]!
-      const abortedBefore = ctx.aborted.length
-      await ctx.routeHandler!(new FakeRoute({ url: `${originA}/stray`, method: 'GET' }, ctx))
-      assert.equal(ctx.aborted.length, abortedBefore + 1, 'stray HTTP request after release must be aborted fail-closed')
-      const strayWs = new FakeWebSocketRoute('wss://app-a.fixture.test/stray')
-      await ctx.wsHandler!(strayWs)
-      assert.equal(strayWs.connected, false, 'stray WS upgrade after release must fail closed')
-      assert.equal(strayWs.closedWith?.code, 1008)
-    })
-  })
 
   // ============================================================================
   // H-30: Run deletion mid-OOB-drain / mid-finalize without unhandled rejections
@@ -533,6 +248,8 @@ describe('browser pool grants and warm-pool ownership', () => {
   // H-31: Warm-pool owner PID label + PID-safe removeStaleCreated / removeInactive
   // ============================================================================
 
+  const H31_PID_NS = 'pid:[4026531836]'
+
   async function getGuaranteedDeadPid(): Promise<number> {
     const child = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' })
     const pid = child.pid!
@@ -593,14 +310,19 @@ describe('browser pool grants and warm-pool ownership', () => {
       const unlabelledOldName = `kovo-${randomUUID()}`
       const unlabelledFreshId = '5'.repeat(64)
       const unlabelledFreshName = `kovo-${randomUUID()}`
+      const nsLessFreshId = '6'.repeat(64)
+      const nsLessFreshName = `kovo-${randomUUID()}`
 
+      // Owner-labelled rows carry the `kovo.owner_pid_ns` label production stamps at create time.
       const lsRows = [
         // Aged idle warm container owned by a LIVE parallel process -> MUST BE SKIPPED!
-        `${liveOldId}\t${liveOldName}\t${now - 10 * 60_000}\t2026-11-25 00:00:00 +0000 UTC\t${process.pid}\tpool-live-peer`,
+        `${liveOldId}\t${liveOldName}\t${now - 10 * 60_000}\t2026-11-25 00:00:00 +0000 UTC\t${process.pid}\tpool-live-peer\t${H31_PID_NS}`,
         // Aged container owned by a DEAD process -> MUST BE SWEPT!
-        `${deadOldId}\t${deadOldName}\t${now - 10 * 60_000}\t2026-11-25 00:00:00 +0000 UTC\t${deadPid}\tpool-dead-old`,
+        `${deadOldId}\t${deadOldName}\t${now - 10 * 60_000}\t2026-11-25 00:00:00 +0000 UTC\t${deadPid}\tpool-dead-old\t${H31_PID_NS}`,
         // Recent container owned by a DEAD process -> MUST BE SWEPT!
-        `${deadFreshId}\t${deadFreshName}\t${now - 2_000}\t2026-11-25 00:00:00 +0000 UTC\t${deadPid}\tpool-dead-fresh`,
+        `${deadFreshId}\t${deadFreshName}\t${now - 2_000}\t2026-11-25 00:00:00 +0000 UTC\t${deadPid}\tpool-dead-fresh\t${H31_PID_NS}`,
+        // Recent dead-PID container MISSING its pid_ns label -> namespace unprovable, foreign TTL applies -> SKIPPED!
+        `${nsLessFreshId}\t${nsLessFreshName}\t${now - 2_000}\t2026-11-25 00:00:00 +0000 UTC\t${deadPid}\tpool-ns-less\t`,
         // Legacy unlabelled aged container -> MUST BE SWEPT!
         `${unlabelledOldId}\t${unlabelledOldName}\t${now - 10 * 60_000}\t2026-11-25 00:00:00 +0000 UTC\t\t`,
         // Legacy unlabelled fresh container (within grace window) -> MUST BE SKIPPED!
@@ -623,7 +345,7 @@ describe('browser pool grants and warm-pool ownership', () => {
         return ''
       }
 
-      const backend = new LinuxWorkerBackend({ dockerRunner: runner, staleCreatedMs: 120_000 })
+      const backend = new LinuxWorkerBackend({ dockerRunner: runner, staleCreatedMs: 120_000, ownerPidNs: H31_PID_NS })
       await backend.reclaimInactive()
 
       assert.equal(sawOwnerPidFormat, true, 'removeStaleCreated must query kovo.owner_pid label from Docker')
@@ -632,6 +354,7 @@ describe('browser pool grants and warm-pool ownership', () => {
       assert.ok(removedIds.includes(deadFreshId), 'dead-PID container must be swept even when recently created')
       assert.ok(removedIds.includes(unlabelledOldId), 'aged unlabelled container must be swept')
       assert.ok(!removedIds.includes(unlabelledFreshId), 'fresh unlabelled container within grace threshold must be spared')
+      assert.ok(!removedIds.includes(nsLessFreshId), 'pid_ns-less owner within foreign TTL must be spared (fail-closed)')
     })
 
     test('removeInactive(owner) spares containers labeled with a live sibling PID while reaping dead-PID and unlabelled orphans', async (t: TestContext) => {
@@ -646,6 +369,7 @@ describe('browser pool grants and warm-pool ownership', () => {
       const legacyOrphanId = 'c'.repeat(64)
       const legacyOrphanName = `kovo-${randomUUID()}`
       const now = Date.now()
+      const aged = `${now - 60_000}\t2026-11-25 00:00:00 +0000 UTC`
 
       const removedIds: string[] = []
       const runner: DockerRunner = async args => {
@@ -653,9 +377,9 @@ describe('browser pool grants and warm-pool ownership', () => {
           const hasWorkspaceFilter = args.some(a => a.startsWith('label=dev.kovo.workspace='))
           if (!hasWorkspaceFilter) return ''
           return [
-            `${liveSiblingId}\t${liveSiblingName}\t${now - 60_000}\t2026-11-25 00:00:00 +0000 UTC\tother-session-1\t${process.pid}`,
-            `${deadOrphanId}\t${deadOrphanName}\t${now - 60_000}\t2026-11-25 00:00:00 +0000 UTC\tother-session-2\t${deadPid}`,
-            `${legacyOrphanId}\t${legacyOrphanName}\t${now - 60_000}\t2026-11-25 00:00:00 +0000 UTC\tother-session-3\t`,
+            `${liveSiblingId}\t${liveSiblingName}\t${aged}\tother-session-1\t${process.pid}\t${H31_PID_NS}`,
+            `${deadOrphanId}\t${deadOrphanName}\t${aged}\tother-session-2\t${deadPid}\t${H31_PID_NS}`,
+            `${legacyOrphanId}\t${legacyOrphanName}\t${aged}\tother-session-3\t`,
           ].join('\n')
         }
         if (args[0] === 'container' && args[1] === 'rm') {
@@ -669,6 +393,7 @@ describe('browser pool grants and warm-pool ownership', () => {
       const backend = new LinuxWorkerBackend({
         workspace: { id: 'ws-h31', directory: wsDir },
         dockerRunner: runner,
+        ownerPidNs: H31_PID_NS,
       })
       t.after(() => backend.closeWarmPool())
       await backend.reclaimInactive()

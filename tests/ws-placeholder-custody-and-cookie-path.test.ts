@@ -1,23 +1,18 @@
 /**
  * Blindspot audit P1-5 / P2-8 guards.
  *
- * - A browser context that holds `kovo_ph_*` placeholders for a WebSocket origin sends them verbatim on the
- *   CONNECT-tunnelled upgrade, so the resulting socket observation is never persona-credentialed.
+ * - The wire vault reports `kovo_ph_*` placeholder custody per origin (placeholders are never real credentials).
  * - `Set-Cookie` without `Path` uses the RFC 6265 default-path (request directory), and an origin frame orders
  *   cookies longest-path-first so a rotated path-scoped cookie is never shadowed by a stale root cookie.
  */
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 import { parseSetCookieLine } from '../src/server/boundary/auth/persona-cookie-jar.ts'
-import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { BrowserWirePlaceholderVault } from '../src/server/boundary/browser/scoped-browser-wire-vault.ts'
 import {
   defaultCookiePath,
   frameForSessionOrigin,
 } from '../src/server/boundary/custody/vault-bundle.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 
 const APP = 'https://app.test'
 const OTHER = 'https://other.test'
@@ -50,97 +45,6 @@ test('wire vault reports placeholder custody per origin', () => {
   vault.clear()
   assert.equal(vault.hasPlaceholdersFor(APP), false)
 })
-
-function browserWithSocket(): PlaywrightBrowserLike {
-  return {
-    async newContext() {
-      const cdp = new EventEmitter()
-      let url = 'about:blank'
-      return {
-        addInitScript: async () => {},
-        addCookies: async () => {},
-        route: async () => {},
-        routeWebSocket: async () => {},
-        newCDPSession: async () => ({ on: cdp.on.bind(cdp), send: async () => undefined }),
-        async newPage() {
-          return {
-            on() {},
-            async goto(href) {
-              url = href
-              if (href !== 'about:blank') {
-                cdp.emit('Network.webSocketCreated', {
-                  requestId: 'socket',
-                  url: 'wss://app.test/live',
-                })
-                cdp.emit('Network.webSocketHandshakeResponseReceived', {
-                  requestId: 'socket',
-                  response: { status: 101 },
-                })
-              }
-              return { status: () => 200 }
-            },
-            url: () => url,
-            title: async () => 'App',
-            evaluate: async <T>() =>
-              ({
-                domHtml: '<html></html>',
-                links: [],
-                linkTotal: 0,
-                forms: [],
-                formTotal: 0,
-                postMessageListeners: { count: 0, handlers: [] },
-                cookieNames: [],
-                localStorageKeys: [],
-                sessionStorageKeys: [],
-              }) as T,
-            waitForTimeout: async () => {},
-            close: async () => {},
-          }
-        },
-        close: async () => {},
-      }
-    },
-    close: async () => {},
-  }
-}
-
-test('pooled visits exclude placeholder handshakes from persona request summaries', async () => {
-  await using browser = new ScopedBrowser(new RequestBroker(), {
-    launchBrowser: async () => browserWithSocket(),
-  })
-  const visit = { origin: APP, pathAndQuery: '/', waitForNetworkIdle: false }
-  const cookie = { name: 'sid', value: 'real-sid', domain: 'app.test', path: '/', secure: true }
-  const placeholderBundle = { cookies: [{ ...cookie, httpOnly: true }] }
-  const results = await browser.visitPages(
-    [
-      { ...visit, persona: 'placeholder', sessionBundle: placeholderBundle },
-      { ...visit, persona: 'plain', sessionBundle: { cookies: [cookie] } },
-      { ...visit, persona: 'unseeded' },
-      visit,
-      { ...visit, sessionBundle: placeholderBundle },
-      { ...visit, session: 'session-control' },
-    ],
-    { tier: 2, canRead: origin => origin === APP, audit: () => {} },
-    AbortSignal.timeout(4_000),
-  )
-  assert.deepEqual(
-    results.map(result => ({
-      sockets: result.webSockets?.map(socket => [socket.handshakeStatus, socket.credentialed]),
-      requests: result.allRequests
-        ?.filter(request => request.resourceType === 'websocket')
-        .map(request => request.url),
-    })),
-    [
-      { sockets: [[101, false]], requests: [] },
-      { sockets: [[101, true]], requests: ['wss://app.test/live'] },
-      { sockets: [[101, false]], requests: [] },
-      { sockets: [[101, false]], requests: ['wss://app.test/live'] },
-      { sockets: [[101, false]], requests: [] },
-      { sockets: [[101, false]], requests: [] },
-    ],
-  )
-})
-
 test('Set-Cookie without Path uses the RFC 6265 default-path', () => {
   assert.equal(defaultCookiePath('/api/auth/login'), '/api/auth')
   assert.equal(defaultCookiePath('/login'), '/')

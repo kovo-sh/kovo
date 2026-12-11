@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -30,6 +30,7 @@ import {
   trackOnboardingMilestone,
 } from '../src/server/orchestration/telemetry/telemetry.ts'
 import type { TelemetryEnv } from '../src/server/orchestration/telemetry/telemetry.ts'
+import { projectReposDir } from '../src/server/remediation/github-repo-sync.ts'
 import {
   recordModelConfiguredTelemetry,
   recordRunCompletedTelemetry,
@@ -343,6 +344,21 @@ test('transport failures, non-2xx, and hung requests are bounded and swallowed (
   assert.deepEqual(deps.filter(dep => dep.includes('posthog')), [], 'no third-party PostHog SDK')
 })
 
+test('kovo_run_completed reports whitebox from the mount count alone (an over-cap tree never downgrades it)', async t => {
+  const store = memStore(t)
+  const { calls, fetchImpl } = recorder()
+  await setTelemetryConsent(store, 'enabled', { env: ENV, fetchImpl })
+  const deepLeaf = join(projectReposDir(store.directory, 'proj-mounted'), 'acme', 'app', ...Array.from({ length: 40 }, (_, i) => `d${i}`))
+  mkdirSync(deepLeaf, { recursive: true })
+  writeFileSync(join(deepLeaf, 'leaf.txt'), 'x')
+  store.client.prepare('INSERT INTO runs (id, project_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run('run-wb', 'proj-mounted', 'complete', 'complete', Date.now())
+  recordRunCompletedTelemetry(store, 'run-wb', { env: ENV, fetchImpl })
+  await settle()
+  assert.equal(calls.at(-1)!.json.event, 'kovo_run_completed')
+  assert.equal(calls.at(-1)!.json.properties.run_mode, 'whitebox')
+})
+
 test('kovo_run_completed carries only outcome/mode/duration bucket and aggregate severity counts', async t => {
   const store = memStore(t)
   const { calls, fetchImpl } = recorder()
@@ -375,7 +391,7 @@ test('kovo_run_completed carries only outcome/mode/duration bucket and aggregate
 
   store.client.prepare('INSERT INTO runs (id, project_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?)')
     .run('run-3', 'proj-acme', 'complete', 'complete', now)
-  store.client.prepare('INSERT INTO events (run_id, kind) VALUES (?, ?)').run('run-3', 'run.wall_clock_exhausted')
+  store.client.prepare('INSERT INTO events (run_id, kind) VALUES (?, ?)').run('run-3', 'run.budget_paused')
   recordRunCompletedTelemetry(store, 'run-3', { env: ENV, fetchImpl })
   await settle()
   assert.equal(calls[2]!.json.properties.outcome, 'budget_stopped')

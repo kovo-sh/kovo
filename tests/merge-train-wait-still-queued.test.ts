@@ -1,7 +1,9 @@
 /**
  * A dispatcher's merge-train wait never gives up on a ticket that is still queued / in flight
  * (scripts/lib/merge-train-dag-wait.mts via createDagMergeTrain). Red lock, a CYCLE_FAILED sweep with an empty
- * merge-batch summary, or a stopped consumer only log WAITING; the deadline returns STILL_QUEUED (exit 0).
+ * merge-batch summary, or a stopped consumer only log WAITING. The deadline returns STILL_QUEUED with exit 1
+ * (exit 0 <=> landed): DAG dependents never start and merge-stream.sh never reports the queued branch landed,
+ * while its distinct `still-queued` row detail keeps auto-repair from re-dispatching it.
  */
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -16,6 +18,11 @@ const q = await import(pathToFileURL(join(LIB_DIR, 'merge-train-queue.mjs')).hre
 const { waitForTicket } = await import(
   pathToFileURL(join(LIB_DIR, 'merge-train-dag-wait.mts')).href
 )
+const results = await import(pathToFileURL(join(LIB_DIR, 'kovo-dispatch-results.mjs')).href)
+const { needsMergeRepair } = await import(
+  pathToFileURL(join(LIB_DIR, 'kovo-dispatch-repair-claim.mts')).href
+)
+const { runDag } = await import(pathToFileURL(join(LIB_DIR, 'kovo-dispatch-dag.mjs')).href)
 
 const BRANCH = 'agents/wait-target'
 const SHA = 'a'.repeat(40)
@@ -143,14 +150,50 @@ test('red lock sweep result is progress, not BLOCKED_RED_MAIN', async t => {
   )
 })
 
-test('deadline with the ticket still queued: STILL_QUEUED exit 0', async t => {
+test('deadline with the ticket still queued: STILL_QUEUED exit 1 (not landed)', async t => {
   const h = harness(
     t,
     () => ({ status: 'LOCK_BUSY' }),
     () => null,
   )
   const r = await h.run()
-  assert.deepEqual(r, { branch: BRANCH, status: 'STILL_QUEUED', exit: 0, note: 'ticket=queued' })
+  assert.deepEqual(r, { branch: BRANCH, status: 'STILL_QUEUED', exit: 1, note: 'ticket=queued' })
+})
+
+test('STILL_QUEUED row: dependents never start, and auto-repair never re-dispatches it', async () => {
+  const merge = {
+    exit: 1,
+    status: 'STILL_QUEUED',
+    line: 'merge-train: STILL_QUEUED x — ticket=queued',
+  }
+  const shellMerge = {
+    exit: 1,
+    line: 'merge-stream: STILL_QUEUED — merge-train: STILL_QUEUED x (base=main)',
+  }
+  for (const m of [merge, shellMerge]) {
+    const detail = results.mergeFailureDetail(m)
+    assert.equal(detail, results.STILL_QUEUED)
+    assert.equal(needsMergeRepair({ detail, mode: 'implement' }, 2), false)
+  }
+  const gateFail = { exit: 1, line: 'merge-stream: GATE_FAILED — tsc red' }
+  assert.equal(results.mergeFailureDetail(gateFail), results.MERGE_FAILED)
+  const started: string[] = []
+  const dag = await runDag(
+    [
+      { id: 'up', dependsOn: [] },
+      { id: 'down', dependsOn: ['up'] },
+    ],
+    {
+      runNode: async (n: { id: string }) => {
+        started.push(n.id)
+        return { exit: merge.exit, detail: results.mergeFailureDetail(merge) }
+      },
+    },
+  )
+  assert.deepEqual(started, ['up'])
+  assert.equal(dag.get('up').status, 'failed')
+  assert.equal(dag.get('down').status, 'skipped-upstream-failed')
+  assert.notEqual(results.finalExitCode([merge.exit]), 0)
 })
 
 test('failed ticket returns its stored status, exit 1', async t => {
@@ -240,8 +283,8 @@ test('createDagMergeTrain: red main-red.lock never kicks the daemon; deadline re
   })
   const r = await train.enqueue(BRANCH, { stream: 'wait-target', preflightVerified: true })
   assert.equal(r.status, 'STILL_QUEUED')
-  assert.equal(r.exit, 0)
-  assert.equal(r.summary, undefined)
+  assert.equal(r.exit, 1)
+  assert.match(r.summary, /STILL_QUEUED/)
   assert.match(r.line, /merge-train: STILL_QUEUED agents\/wait-target — ticket=queued/)
   assert.ok(
     lines.some(l => l.includes('WAITING agents/wait-target — main is locked red (ci red on main)')),
@@ -268,6 +311,32 @@ test('createDagMergeTrain: real daemon sweep cannot claim a live in_flight ticke
   assert.equal(q.dequeueReadyBatch({ file }).length, 1)
   const r = await train.enqueue(BRANCH, { stream: 'wait-target', preflightVerified: true })
   assert.equal(r.status, 'STILL_QUEUED', lines.join('\n'))
-  assert.equal(r.exit, 0)
+  assert.equal(r.exit, 1)
   assert.match(r.line, /ticket=in_flight/)
+})
+
+test('merge-train-land.mts (real process): a ticket still queued at the wait deadline exits 1, ok=false', async t => {
+  const { repo, state, env } = gitRepo(t)
+  writeFileSync(join(state, 'main-red.lock'), 'reason=ci red on main\n')
+  const mainBefore = spawnSync('git', ['rev-parse', 'main'], { cwd: repo, encoding: 'utf8' }).stdout
+  const r = spawnSync(
+    process.execPath,
+    [join(LIB_DIR, 'merge-train-land.mts'), BRANCH, '--no-push', '--json'],
+    {
+      cwd: repo,
+      env: { ...env, KOVO_MERGE_LOCK_WAIT_SEC: '0.1' },
+      encoding: 'utf8',
+      timeout: 15_000,
+    },
+  )
+  assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`)
+  const summary = JSON.parse(r.stdout)
+  assert.equal(summary.ok, false)
+  assert.equal(summary.status, 'STILL_QUEUED')
+  assert.match(summary.reason, /ticket=queued/)
+  assert.equal(
+    spawnSync('git', ['rev-parse', 'main'], { cwd: repo, encoding: 'utf8' }).stdout,
+    mainBefore,
+  )
+  assert.equal(q.readQueue(q.queuePath(env)).entries[0].state, 'queued')
 })

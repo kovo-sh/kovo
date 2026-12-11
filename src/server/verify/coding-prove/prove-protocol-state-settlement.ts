@@ -551,11 +551,29 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
   return { request, cited: [before, benign, twinRead, denied, probe, after, granted], vulnClass }
 }
 
+/** In-session step-up effects: every arm is the enrolled persona's own session, so persona custody is the credential. */
+const IN_SESSION_EFFECTS = [
+  'factor_removal',
+  'resource_deletion',
+  'secret_rotation',
+  'identity_rebind',
+] as const satisfies readonly StepUpFactorBypassInput['effect'][]
+
+/**
+ * Login-stage elevation needs the credential the factor-less login minted, bound to the principal it resolves to. The
+ * host attests credential identity per persona (`credentialFingerprintOf`), so an enrolled principal's after readback
+ * always repeats its enrollment credential and the kernel's login-stage invariants can never hold on a host-shaped
+ * round. Settlement refuses the effect up front instead of shaping an unconfirmable kernel input (pmr-da5088bd3bea).
+ */
+const LOGIN_SESSION_CUSTODY_GAP =
+  "effect 'session_elevation' is not settleable: the host attests credential identity per persona, not the " +
+  'session a factor-less login mints, so it cannot prove the after readback rides a probe-minted credential'
+
 /** Step-up arms in the shaper's slot order (wrong factor, anonymous control, before, factorless probe, after). */
 const STEP_UP_ARMS = ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'] as const
 
 /** Step-up factor bypass over the run fact log's host-recorded exchanges (`null` = no recording fact log). */
-function shapeStepUp(core: ProveHostCore, state: RoundState): ShapedRequest | null {
+function shapeStepUp(core: ProveHostCore, state: RoundState): ShapeOutcome {
   const factLog = evidenceFactLog(core.evidence)
   if (!factLog) return null
   const factOf = (ex: RecordedRoundExchange) => {
@@ -569,8 +587,16 @@ function shapeStepUp(core: ProveHostCore, state: RoundState): ShapedRequest | nu
   const facts = arms.map(ex => (ex ? factOf(ex) : null))
   const [wrong, unauth, before, probe, after] = facts
   if (!wrong || !unauth || !before || !probe || !after) return null
+  const effect = stringParam(state, 'effect')
+  if (effect === 'session_elevation')
+    return { reasonCode: 'missing_protocol_state_custody', gap: LOGIN_SESSION_CUSTODY_GAP }
+  const inSession = IN_SESSION_EFFECTS.find(e => e === effect)
+  if (!inSession) {
+    const want = [...IN_SESSION_EFFECTS, 'session_elevation'].join(', ')
+    throw new ProtocolParamError(`effect ${JSON.stringify(effect)}: expected one of [${want}]`)
+  }
   const request = stepUpBypassCustodyRequest({
-    effect: stringParam(state, 'effect') as StepUpFactorBypassInput['effect'],
+    effect: inSession,
     statePath: pathArg(state, 'statePath'),
     wrongFactorControl: wrong,
     unauthControl: unauth,

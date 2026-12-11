@@ -43,7 +43,6 @@ import {
 import {
   alignSeedCookieDomain,
   seedStorageInitScript,
-  storageSeedFingerprint,
   toPlaywrightSeedCookie,
 } from '../src/server/boundary/browser/session-seed.ts'
 import { filterCookiesForOrigin } from '../src/server/boundary/browser/scoped-browser.ts'
@@ -544,13 +543,3 @@ test('vault domain cookies re-dot only for strict subdomains; host-only cookies 
   assert.equal(alignSeedCookieDomain({ ...parent, domain: 'localhost' }, 'http://localhost:3000').domain, 'localhost')
 })
 
-test('storage seed fingerprint changes when a refresh rotates the seeded token', () => {
-  const before = seedStorageInitScript({ localStorage: { token: 'eyJpre.refresh.token' } }, APP)
-  const same = seedStorageInitScript({ localStorage: { token: 'eyJpre.refresh.token' } }, APP)
-  const after = seedStorageInitScript({ localStorage: { token: 'eyJpost.refresh.token' } }, APP)
-  assert.equal(storageSeedFingerprint(before), storageSeedFingerprint(same))
-  assert.notEqual(storageSeedFingerprint(before), storageSeedFingerprint(after))
-  assert.equal(storageSeedFingerprint(null), 'none')
-  assert.match(storageSeedFingerprint(after), /^[0-9a-f]{16}$/)
-  assert.equal(storageSeedFingerprint(after).includes('post'), false, 'fingerprint never embeds seed material')
-})

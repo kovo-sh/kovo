@@ -140,7 +140,7 @@ export interface Target {
   readonly path: string
 }
 
-function normalizeOrigin(raw: unknown): string | null {
+export function normalizeProtocolOrigin(raw: unknown): string | null {
   const t = cleanStr(raw)
   if (!t) return null
   let u: URL
@@ -155,13 +155,20 @@ function normalizeOrigin(raw: unknown): string | null {
   return u.origin.toLowerCase()
 }
 
+/** Path segments of a request target or route template (query dropped, one trailing slash folded). */
+export function pathSegments(t: string): string[] {
+  const q = t.indexOf('?')
+  const segs = (q >= 0 ? t.slice(0, q) : t).split('/').slice(1)
+  if (segs.length > 1 && segs[segs.length - 1] === '') segs.pop()
+  return segs
+}
+export const normalizeMethod = (v: unknown): string => cleanStr(v).toUpperCase()
+
 function normalizePath(raw: unknown): string | null {
   const t = typeof raw === 'string' ? raw : ''
   if (!t.startsWith('/') || t.startsWith('//') || t.includes('#') || t.includes('\\')) return null
   for (const ch of t) if (ch.charCodeAt(0) <= 0x20 || ch.charCodeAt(0) === 0x7f) return null
-  const q = t.indexOf('?')
-  const segs = (q >= 0 ? t.slice(0, q) : t).split('/').slice(1)
-  if (segs.length > 1 && segs[segs.length - 1] === '') segs.pop()
+  const segs = pathSegments(t)
   if (segs.some(s => s === '.' || s === '..' || (s === '' && segs.length > 1))) return null
   return `/${segs.join('/')}`
 }
@@ -170,8 +177,8 @@ function normalizePath(raw: unknown): string | null {
 export function targetOf(ex: ProtocolExchange | null | undefined): Target | null {
   if (!ex || typeof ex !== 'object') return null
   if (!cleanStr(ex.exchangeId) || !Number.isSafeInteger(ex.seq) || ex.seq < 0) return null
-  const origin = normalizeOrigin(ex.origin)
-  const method = cleanStr(ex.method).toUpperCase()
+  const origin = normalizeProtocolOrigin(ex.origin)
+  const method = normalizeMethod(ex.method)
   const path = normalizePath(ex.pathAndQuery)
   if (!origin || !path || !KNOWN_METHODS.has(method)) return null
   return { origin, method, path }
@@ -308,8 +315,6 @@ export function cleanPath(p: unknown): JsonPath | null {
   }
   return out
 }
-
-export { normalizeOrigin as normalizeProtocolOrigin }
 
 export type Arm = ProtocolExchange | null | undefined
 export const isGet = (t: Target): boolean => t.method === 'GET'

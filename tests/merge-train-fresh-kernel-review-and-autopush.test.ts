@@ -131,6 +131,7 @@ function trainFixture(t: TestContext, { withOrigin }: { withOrigin: boolean }) {
     KOVO_GATE_STATE_DIR: state,
     KOVO_TMPDIR: join(root, 'tmp'),
     KOVO_GATE_CACHE_BYPASS: '1',
+    KOVO_POOL_OFF: '1',
     KOVO_MERGE_BATCH_GATE_CMD: '',
     KOVO_MERGE_REMOTE_GATE: 'local',
     KOVO_NO_OPUS_REVIEW: '0',

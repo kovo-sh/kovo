@@ -4,7 +4,9 @@
  *   02 the per-project `allowPublicRegistryDeps: false` opt-out reaches `execInPatchedRepo` through the patch workflow;
  *   03 a failed offline Phase-2 rebuild is `toolchain_unavailable: dependency_rebuild_failed`, never a test failure;
  *   04 every toolchain's default registry host is on the Phase-1 egress allowlist (yarn classic included);
- *   05 Tier 1 needs the SELECTED toolchain's own deps dir (an unrelated `vendor/` never bypasses Tier 2).
+ *   05 Tier 1 needs the SELECTED toolchain's own deps dir (an unrelated `vendor/` never bypasses Tier 2);
+ *   06 a concurrent same-key cache publish (rename ENOTEMPTY) reuses the winner's tree instead of throwing;
+ *   07 host-side scratch/cache I/O errors are `toolchain_unavailable: host_error`, never an inapplicable patch.
  */
 import assert from 'node:assert/strict'
 import {
@@ -32,6 +34,7 @@ import {
 } from '../src/server/remediation/repo-exec.ts'
 import {
   detectPreinstalledDeps,
+  lockfileCacheKey,
   REPO_EXEC_REGISTRY_HOSTS,
   REPO_EXEC_TOOLCHAINS,
   selectRepoExecToolchain,
@@ -307,4 +310,104 @@ test('SL3-07-05: an unrelated vendor/ never selects Tier 1 for a lockfile repo w
     egress: () => assert.fail('Tier 1 never opens egress'),
   })
   assert.equal(goRes.tier, 'offline_preinstalled')
+})
+
+const noEgress = async () => ({
+  socketDir: tempDir('sl3-egress-'),
+  denials: [],
+  close: async () => {},
+})
+
+test('SL3-07-06: a concurrent same-key cache publish (rename ENOTEMPTY) reuses the winner tree', async () => {
+  const repo = makeRepo(NPM_FILES)
+  const cacheDir = tempDir('sl3-cache-')
+  const image = 'kovo-worker:test'
+  const npm = REPO_EXEC_TOOLCHAINS.find(t => t.id === 'npm')!
+  const key = lockfileCacheKey(npm, image, [
+    { path: 'package.json', content: NPM_FILES['package.json'] },
+    { path: 'package-lock.json', content: NPM_FILES['package-lock.json'] },
+  ])
+  let testTree: string[] = []
+  const docker: RepoExecDocker = async args => {
+    const src = mountSource(args)
+    if (args.includes('ci')) {
+      mkdirSync(join(src, 'node_modules', 'mine'), { recursive: true })
+      // A sibling run finishes its install first and publishes the same lockfile key before our rename.
+      mkdirSync(join(cacheDir, key, 'node_modules', 'winner'), { recursive: true })
+    } else if (args.at(-1)!.endsWith('npm test')) {
+      testTree = listTree(src)
+    }
+    return ok()
+  }
+  const res = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
+    repoDir: repo,
+    command: 'npm test',
+    image,
+    cacheDir,
+    docker,
+    egress: noEgress,
+  })
+  assert.equal(res.status, 'passed', res.reason ?? res.stderr)
+  assert.equal(res.tier, 'registry_deps')
+  assert.equal(res.cacheHit, false)
+  assert.ok(
+    testTree.includes('node_modules/winner/'),
+    'the published winner tree reaches the test run',
+  )
+  assert.deepEqual(readdirSync(cacheDir), [key], 'the losing pending dir is removed')
+})
+
+test('SL3-07-07: host-side I/O errors are toolchain_unavailable host_error, never an inapplicable patch', async () => {
+  // Phase-1 cache publish fails on the host (cacheDir is a regular file): no verdict on the patch.
+  const cacheFile = join(tempDir('sl3-cache-'), 'not-a-dir')
+  writeFileSync(cacheFile, '')
+  const commands: string[] = []
+  const res = await execInPatchedRepo({
+    registryPolicy: 'allow_public',
+    repoDir: makeRepo(NPM_FILES),
+    command: 'npm test',
+    image: 'kovo-worker:test',
+    cacheDir: cacheFile,
+    docker: async args => {
+      commands.push(args.includes('ci') ? 'install' : 'other')
+      if (args.includes('ci'))
+        mkdirSync(join(mountSource(args), 'node_modules', 'left'), { recursive: true })
+      return ok()
+    },
+    egress: noEgress,
+  })
+  assert.equal(res.status, 'toolchain_unavailable')
+  assert.equal(res.tier, 'registry_deps')
+  assert.equal(res.cacheHit, false)
+  assert.match(res.reason ?? '', /^host_error: /)
+  assert.deepEqual(commands, ['install'], 'no test container runs after the host error')
+
+  // Through Gate 1: an unreadable installed-dependency file (EACCES on copy) keeps the patch applicable.
+  if (process.getuid?.() === 0) return
+  const repo = makeRepo({ ...NPM_FILES, 'node_modules/left/index.js': 'module.exports = 1\n' })
+  chmodSync(join(repo, 'node_modules', 'left', 'index.js'), 0o000)
+  try {
+    const gate = await withDockerShim(async marker => {
+      const out = await verifyPatchApplicability({
+        registryPolicy: 'allow_public',
+        repoRoot: repo,
+        repo: 'app',
+        diff: APP_DIFF,
+        fixBefore: '  return true',
+        fixAfter: '  return Boolean(user && user.isOwner)',
+        codeLocations: [{ repo: 'app', file: 'src/app.js', startLine: 2, endLine: 2 }],
+        backend,
+        testCommand: 'npm test',
+      })
+      assert.equal(existsSync(marker), false, 'no container starts after the host copy error')
+      return out
+    })
+    assert.equal(gate.applicable, true, gate.error ?? 'applicable')
+    assert.equal(gate.repoExec?.status, 'toolchain_unavailable')
+    assert.equal(gate.repoExec?.tier, 'none')
+    assert.match(gate.repoExec?.reason ?? '', /^host_error: EACCES/)
+  } finally {
+    chmodSync(join(repo, 'node_modules', 'left', 'index.js'), 0o644)
+  }
 })

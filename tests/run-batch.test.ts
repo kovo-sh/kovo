@@ -76,10 +76,30 @@ function tmp(prefix = 'kovo-run-batch-'): string {
  */
 const CLI_ENV = { ...process.env, KOVO_POOL_OFF: '1' }
 
-function runCli(args: string[], logDir = tmp(), env: NodeJS.ProcessEnv = CLI_ENV) {
+/** Spawn the CLI asynchronously and timestamp every stderr chunk (to prove streaming, not end-of-batch). */
+function runCliAsync(args: string[], logDir = tmp(), env: NodeJS.ProcessEnv = CLI_ENV) {
   const started = Date.now()
-  const r = spawnSync(process.execPath, [SCRIPT, '--log-dir', logDir, ...args], { encoding: 'utf8', timeout: 30_000, env })
-  return { ...r, logDir, ms: Date.now() - started }
+  const child = spawn(process.execPath, [SCRIPT, '--log-dir', logDir, ...args], { stdio: ['ignore', 'pipe', 'pipe'], env, timeout: 30_000 })
+  let stdout = ''
+  let stderr = ''
+  const stderrAt: Array<{ ms: number; text: string }> = []
+  child.stdout.setEncoding('utf8').on('data', (d: string) => { stdout += d })
+  child.stderr.setEncoding('utf8').on('data', (d: string) => {
+    stderr += d
+    stderrAt.push({ ms: Date.now() - started, text: d })
+  })
+  const done = new Promise<{ status: number | null; ms: number }>((r) =>
+    child.on('close', (c) => r({ status: c, ms: Date.now() - started })),
+  )
+  return { child, done, logDir, out: () => ({ stdout, stderr, stderrAt }) }
+}
+
+/** Run the CLI to completion without blocking the event loop, so independent cases in a describe overlap. */
+async function runCli(args: string[], logDir = tmp(), env: NodeJS.ProcessEnv = CLI_ENV) {
+  const run = runCliAsync(args, logDir, env)
+  const { status, ms } = await run.done
+  const { stdout, stderr } = run.out()
+  return { status, stdout, stderr, logDir, ms }
 }
 
 function alive(pid: number): boolean {
@@ -91,7 +111,7 @@ function alive(pid: number): boolean {
   }
 }
 
-describe('run-batch: argument parsing', () => {
+describe('run-batch: argument parsing', { concurrency: true }, () => {
   it('parses --job, --jobs-file, --max-parallel; retired --fail-fast / --keep-running / --remote-bundle are unknown', () => {
     const files: Record<string, string> = { '/x/jobs.json': JSON.stringify([{ name: 'c', cmd: 'echo c', cwd: '/tmp' }]) }
     const o = mod.parseArgs(['--job', 'a=echo a=1', '--job=b=echo b', '--jobs-file', '/x/jobs.json', '--max-parallel', '2'], {
@@ -104,7 +124,7 @@ describe('run-batch: argument parsing', () => {
     }
   })
 
-  it('rejects bad input with usage exit 2', () => {
+  it('rejects bad input with usage exit 2', async () => {
     for (const bad of [
       [], ['--job', 'noequals'], ['--job', 'a=x', '--job', 'a=y'], ['--job', 'bad name=x'], ['--max-parallel', '0', '--job', 'a=x'],
       ['--keep-running', '--job', 'a=x'], ['--bogus'], ['--on-job-done', ' ', '--job', 'a=x'], ['--job-timeout-sec', '0', '--job', 'a=x'],
@@ -112,7 +132,7 @@ describe('run-batch: argument parsing', () => {
     ]) {
       assert.throws(() => mod.parseArgs(bad), mod.BatchUsageError, JSON.stringify(bad))
     }
-    const r = runCli(['--job', 'oops'])
+    const r = await runCli(['--job', 'oops'])
     assert.equal(r.status, 2)
     assert.match(r.stderr, /--job expects/)
   })
@@ -138,14 +158,14 @@ describe('run-batch: argument parsing', () => {
     }
   })
 
-  it('CLI under CI=true never touches the pool unless --pool is explicit', () => {
+  it('CLI under CI=true never touches the pool unless --pool is explicit', async () => {
     // A malformed pool config fails fast (exit 2) only when the pool is consulted, so it proves
     // CI=true skips the pool entirely while an explicit --pool auto still routes through it.
     const env = { ...process.env, CI: 'true', KOVO_POOL_OFF: '', KOVO_COMPUTE_POOL: '{not json' }
-    const off = runCli(['--job', 'a=true'], tmp(), env)
+    const off = await runCli(['--job', 'a=true'], tmp(), env)
     assert.equal(off.status, 0, off.stderr)
     assert.doesNotMatch(off.stdout, / pool=/)
-    const auto = runCli(['--pool', 'auto', '--job', 'a=true'], tmp(), env)
+    const auto = await runCli(['--pool', 'auto', '--job', 'a=true'], tmp(), env)
     assert.equal(auto.status, 2, auto.stdout)
     assert.match(auto.stderr, /KOVO_COMPUTE_POOL: invalid JSON/)
   })
@@ -165,9 +185,9 @@ describe('run-batch: argument parsing', () => {
   })
 })
 
-describe('run-batch: execution', () => {
-  it('runs jobs in parallel, logs each job, prints ONE table, exits 0', () => {
-    const r = runCli([
+describe('run-batch: execution', { concurrency: true }, () => {
+  it('runs jobs in parallel, logs each job, prints ONE table, exits 0', async () => {
+    const r = await runCli([
       '--job', 'alpha=echo noisy-alpha-1; echo "[dispatch-worker] DONE status=clean exit=0 log=/x"; echo "--- result ---"; echo fine; sleep 0.3',
       '--job', 'beta=echo beta-out; echo beta-err >&2; sleep 0.3',
       '--job', 'gamma=sleep 0.3; echo gamma-done',
@@ -187,8 +207,8 @@ describe('run-batch: execution', () => {
     assert.ok(beta.includes('beta-out') && beta.includes('beta-err'), 'stdout+stderr in the job log')
   })
 
-  it('failed jobs show their last <= 10 lines; exit = first failing code; handoff 42 does not mask failures', () => {
-    const r = runCli([
+  it('failed jobs show their last <= 10 lines; exit = first failing code; handoff 42 does not mask failures', async () => {
+    const r = await runCli([
       '--job', 'ok=echo fine',
       '--job', 'handoff=echo "[dispatch-worker] DONE status=handoff exit=42"; exit 42',
       '--job', 'bad=for i in $(seq 1 30); do echo "bad line $i"; done; sleep 0.2; exit 3',
@@ -200,23 +220,23 @@ describe('run-batch: execution', () => {
     assert.ok(!r.stdout.includes('--- handoff'), 'no tail for handoffs')
   })
 
-  it('exits 42 when the only non-zero exits are handoffs', () => {
-    const r = runCli(['--job', 'a=true', '--job', 'b=exit 42'])
+  it('exits 42 when the only non-zero exits are handoffs', async () => {
+    const r = await runCli(['--job', 'a=true', '--job', 'b=exit 42'])
     assert.equal(r.status, 42)
     assert.match(r.stdout, /handoff=1 exit=42/)
   })
 
-  it('--max-parallel 1 serializes jobs', () => {
-    const r = runCli(['--max-parallel', '1', '--job', 'a=sleep 0.3', '--job', 'b=sleep 0.3', '--job', 'c=sleep 0.3'])
+  it('--max-parallel 1 serializes jobs', async () => {
+    const r = await runCli(['--max-parallel', '1', '--job', 'a=sleep 0.3', '--job', 'b=sleep 0.3', '--job', 'c=sleep 0.3'])
     assert.equal(r.status, 0)
     assert.ok(r.ms >= 850, `serialized (${r.ms}ms)`)
   })
 
-  it('--jobs-file honors cwd', () => {
+  it('--jobs-file honors cwd', async () => {
     const dir = tmp()
     const work = tmp()
     writeFileSync(join(dir, 'jobs.json'), JSON.stringify([{ name: 'where', cmd: 'pwd', cwd: work }]))
-    const r = runCli(['--jobs-file', join(dir, 'jobs.json')])
+    const r = await runCli(['--jobs-file', join(dir, 'jobs.json')])
     assert.equal(r.status, 0, r.stderr)
     // `pwd` prints the physical path; run-fast-tests.sh points TMPDIR at a /tmp symlink, so compare realpaths.
     assert.ok(r.stdout.includes(realpathSync(work)), r.stdout)
@@ -240,22 +260,6 @@ describe('run-batch: execution', () => {
   })
 })
 
-/** Spawn the CLI asynchronously and timestamp every stderr chunk (to prove streaming, not end-of-batch). */
-function runCliAsync(args: string[], logDir = tmp()) {
-  const started = Date.now()
-  const child = spawn(process.execPath, [SCRIPT, '--log-dir', logDir, ...args], { stdio: ['ignore', 'pipe', 'pipe'], env: CLI_ENV })
-  let stdout = ''
-  let stderr = ''
-  const stderrAt: Array<{ ms: number; text: string }> = []
-  child.stdout.setEncoding('utf8').on('data', (d: string) => { stdout += d })
-  child.stderr.setEncoding('utf8').on('data', (d: string) => {
-    stderr += d
-    stderrAt.push({ ms: Date.now() - started, text: d })
-  })
-  const done = new Promise<{ status: number | null; ms: number }>((r) => child.on('close', (c) => r({ status: c, ms: Date.now() - started })))
-  return { child, done, logDir, out: () => ({ stdout, stderr, stderrAt }) }
-}
-
 async function waitFor(pred: () => boolean, timeoutMs = 5000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
@@ -265,7 +269,7 @@ async function waitFor(pred: () => boolean, timeoutMs = 5000): Promise<boolean> 
   return pred()
 }
 
-describe('run-batch: streaming per-job completion', () => {
+describe('run-batch: streaming per-job completion', { concurrency: true }, () => {
   it('HANDOFF_IMMEDIATE hits stderr as soon as a job exits 42, before a slow sibling finishes', async () => {
     const slowDone = join(tmp(), 'slow.done')
     const run = runCliAsync(['--job', 'handoff=sleep 0.1; exit 42', '--job', `slow=sleep 1.5; touch ${slowDone}`])
@@ -283,8 +287,8 @@ describe('run-batch: streaming per-job completion', () => {
     assert.match(stdout, /handoff=1 exit=42/)
   })
 
-  it('no HANDOFF_IMMEDIATE line for non-42 exits', () => {
-    const r = runCli(['--job', 'a=true', '--job', 'b=exit 3'])
+  it('no HANDOFF_IMMEDIATE line for non-42 exits', async () => {
+    const r = await runCli(['--job', 'a=true', '--job', 'b=exit 3'])
     assert.equal(r.status, 3)
     assert.ok(!r.stderr.includes('HANDOFF_IMMEDIATE'), r.stderr)
   })
@@ -312,24 +316,28 @@ describe('run-batch: streaming per-job completion', () => {
     assert.ok(!stdout.includes('hook-ran'), 'hook output never pollutes the summary stdout')
   })
 
-  it('a failing --on-job-done hook is reported on stderr and does not fail the batch', () => {
-    const r = runCli(['--on-job-done', 'exit 5', '--job', 'a=true'])
+  it('a failing --on-job-done hook is reported on stderr and does not fail the batch', async () => {
+    const r = await runCli(['--on-job-done', 'exit 5', '--job', 'a=true'])
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.stderr, /\[run-batch\] on-job-done hook for a exited 5/)
   })
 
-  it('the batch waits for the last job hook before exiting', () => {
+  it('the batch waits for the last job hook before exiting', async () => {
     const marker = join(tmp(), 'late.out')
-    const r = runCli(['--on-job-done', `sleep 0.4; echo "$JOB_NAME" > ${marker}`, '--job', 'only=true'])
+    const r = await runCli(['--on-job-done', `sleep 0.4; echo "$JOB_NAME" > ${marker}`, '--job', 'only=true'])
     assert.equal(r.status, 0)
     assert.equal(readFileSync(marker, 'utf8').trim(), 'only')
   })
 })
 
-describe('run-batch: --job-timeout-sec', () => {
-  it('kills a wedged job (process group) with exit 124 while siblings finish normally', () => {
+describe('run-batch: --job-timeout-sec', { concurrency: true }, () => {
+  it('kills a wedged job (process group) with exit 124 while siblings finish normally', async () => {
     const marker = join(tmp(), 'wedge.pid')
-    const r = runCli(['--job-timeout-sec', '1', '--job', `wedge=echo $$ > ${marker}; echo wedged-start; sleep 30`, '--job', 'ok=sleep 0.2; echo fine'])
+    const r = await runCli([
+      '--job-timeout-sec', '1',
+      '--job', `wedge=echo $$ > ${marker}; echo wedged-start; sleep 30`,
+      '--job', 'ok=sleep 0.2; echo fine',
+    ])
     assert.equal(r.status, 124, r.stdout + r.stderr)
     assert.ok(r.ms < 8000, `did not wait for the wedged job (${r.ms}ms)`)
     assert.match(r.stdout, /ok=1 failed=1 handoff=0 exit=124 /)
@@ -350,8 +358,8 @@ describe('run-batch: --job-timeout-sec', () => {
     assert.equal(alive(Number(readFileSync(marker, 'utf8'))), false)
   })
 
-  it('jobs finishing inside the timeout are unaffected', () => {
-    const r = runCli(['--job-timeout-sec', '5', '--job', 'a=sleep 0.2', '--job', 'b=exit 42'])
+  it('jobs finishing inside the timeout are unaffected', async () => {
+    const r = await runCli(['--job-timeout-sec', '5', '--job', 'a=sleep 0.2', '--job', 'b=exit 42'])
     assert.equal(r.status, 42)
     assert.ok(!r.stdout.includes('TIMEOUT'))
   })

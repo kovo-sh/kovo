@@ -96,6 +96,35 @@ function findingsProvenanceAndGuardsMigration({
   }
 }
 
+/** SQLite extended result code `SQLITE_CONSTRAINT_UNIQUE` (node:sqlite surfaces it on `errcode`). */
+const SQLITE_CONSTRAINT_UNIQUE = 2067
+
+/**
+ * Create a UNIQUE index that pre-v7 rows may already violate. Only the typed
+ * `SQLITE_CONSTRAINT_UNIQUE` result with the index verifiably absent is tolerated (and surfaced as
+ * a process warning); every other failure aborts the migration.
+ */
+function createUniqueIndexOverLegacyRows(
+  ctx: MigrationContext,
+  indexName: string,
+  target: string,
+): void {
+  const exists = () =>
+    ctx.client
+      .prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'index' AND name = ?")
+      .get(indexName) !== undefined
+  if (exists()) return
+  try {
+    ctx.client.exec(`CREATE UNIQUE INDEX ${indexName} ON ${target};`)
+  } catch (error) {
+    if ((error as { errcode?: unknown }).errcode !== SQLITE_CONSTRAINT_UNIQUE || exists())
+      throw error
+    process.emitWarning(`Unique index ${indexName} skipped: legacy duplicate rows`, {
+      code: 'KOVO_LEGACY_UNIQUE_INDEX_SKIPPED',
+    })
+  }
+}
+
 /** Migration v7: tenant isolation + append-only audit log. */
 const TENANT_ISOLATION_AND_AUDIT_MIGRATION: MigrationStep = {
   version: 7,
@@ -136,20 +165,12 @@ const TENANT_ISOLATION_AND_AUDIT_MIGRATION: MigrationStep = {
             SELECT RAISE(ABORT, 'invariant.audit_log_append_only');
           END;
       `)
-    try {
-      ctx.client.exec(
-        'CREATE UNIQUE INDEX IF NOT EXISTS tenant_audit_log_chain_unique ON tenant_audit_log (tenant_id, prev_hash);',
-      )
-    } catch (error) {
-      if (!/UNIQUE constraint failed/i.test((error as Error).message)) throw error
-    }
-    try {
-      ctx.client.exec(
-        'CREATE UNIQUE INDEX IF NOT EXISTS chain_steps_run_seq ON chain_steps (run_id, seq);',
-      )
-    } catch (error) {
-      if (!/UNIQUE constraint failed/i.test((error as Error).message)) throw error
-    }
+    createUniqueIndexOverLegacyRows(
+      ctx,
+      'tenant_audit_log_chain_unique',
+      'tenant_audit_log (tenant_id, prev_hash)',
+    )
+    createUniqueIndexOverLegacyRows(ctx, 'chain_steps_run_seq', 'chain_steps (run_id, seq)')
   },
 }
 

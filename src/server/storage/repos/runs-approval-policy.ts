@@ -15,6 +15,10 @@ import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { Run } from '../store-session.ts'
+import {
+  commitStaleApprovalCancelOnThrow,
+  grantUnscopedRouteLease,
+} from './runs-approval-decisions.ts'
 import { deriveDefaultEnvironmentMode } from './runs-lifecycle.ts'
 import { RunsSurfaceRepository } from './runs-surface.ts'
 
@@ -103,17 +107,24 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
   }
 
   approveSimilarEndpoint(run: Run, approvalId: string) {
-    this.session.transaction(
-      () => {
-        const currentRun = this.run(run.id)
-        const existing = this.getApprovalRequest(currentRun.id, approvalId)
-        this.applyRouteOrPrefixApproval(currentRun, existing, {
-          mode: 'route',
-          allowAlreadyApproved: true,
-          now: Date.now(),
-        })
-      },
-      { behavior: 'immediate' },
+    const staleHost = {
+      session: this.session,
+      run: (id: string) => this.run(id),
+      getApprovalRequest: (runId: string, id: string) => this.getApprovalRequest(runId, id),
+    }
+    commitStaleApprovalCancelOnThrow(staleHost, () =>
+      this.session.transaction(
+        () => {
+          const currentRun = this.run(run.id)
+          const existing = this.getApprovalRequest(currentRun.id, approvalId)
+          this.applyRouteOrPrefixApproval(currentRun, existing, {
+            mode: 'route',
+            allowAlreadyApproved: true,
+            now: Date.now(),
+          })
+        },
+        { behavior: 'immediate' },
+      ),
     )
   }
 
@@ -124,6 +135,7 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
         const now = Date.now()
         const pending = this.listApprovalRequests(currentRun.id, 'pending')
         let approvedCount = 0
+        let leaseWithheldCount = 0
         for (const req of pending) {
           if (req.scopeRevision !== currentRun.scopeRevision) {
             this.session.db
@@ -133,33 +145,26 @@ export abstract class RunsApprovalPolicyRepository extends RunsSurfaceRepository
               .run()
             continue
           }
+          // Same fail-closed lease gate as unscoped `decide_approval`: ineligible cards approve once.
+          const leaseWithheld = grantUnscopedRouteLease(this, currentRun, req)
+          if (leaseWithheld) leaseWithheldCount += 1
           this.session.db
             .update(tables.approvalRequests)
             .set({
               status: 'approved',
               decidedBy: 'operator',
               decidedAt: now,
-              policyNote: 'Batch-approved by operator (Approve all pending).',
+              policyNote: `Batch-approved by operator (Approve all pending)${leaseWithheld ? `; no route lease (${leaseWithheld})` : ''}.`,
             })
             .where(eq(tables.approvalRequests.id, req.id))
             .run()
-          this.grantApprovalLease(currentRun, {
-            origin: req.origin,
-            method: req.method,
-            pathAndQuery: req.pathAndQuery,
-            personaHandle: req.personaHandle,
-            sourceApprovalId: req.id,
-            createdBy: 'operator',
-          })
           approvedCount += 1
         }
         this.session.event(
           currentRun.id,
           'approval.batch_approved',
           `Operator batch-approved ${approvedCount} pending Tier 3 ${approvedCount === 1 ? 'request' : 'requests'}.`,
-          {
-            approvedCount,
-          },
+          { approvedCount, leaseWithheldCount },
         )
         if (approvedCount > 0) {
           this.session.message(

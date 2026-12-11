@@ -13,11 +13,15 @@
  *   that finding is still unverified (`needs_review` / `pending` / `inconclusive`): confirmed or
  *   static-advisory findings are triaged from the finding inspector, never through the leads path.
  * - `reverifyLead` enqueues a host-composed `inject_hint` run command (the command the Queue's
- *   follow-ups send) and wakes execution; the hint is composed here from structured lead fields, so
- *   the client contributes nothing free-form beyond the operator note.
+ *   follow-ups send) and wakes execution. For a stored lead the hint and target asset are composed
+ *   from the server-side row (client lead strings are ignored) and the `reverify_requested`
+ *   disposition commits in the same transaction as the command, so a rejected command leaves it open.
  */
 import { randomUUID } from 'node:crypto'
 import type { FindingStatus } from '../../../domain.ts'
+import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
+import type { Store } from '../../store.ts'
 import {
   buildStoredLeadRecord,
   selectStoredLeads,
@@ -56,7 +60,7 @@ interface ReverifyLeadInput {
   note?: string
 }
 
-function originHost(origin: string | undefined): string | null {
+function originHost(origin: string | null | undefined): string | null {
   if (!origin) return null
   try {
     return new URL(origin).host || null
@@ -65,16 +69,35 @@ function originHost(origin: string | undefined): string | null {
   }
 }
 
+interface LeadHintFacts {
+  title: string
+  origin?: string | null | undefined
+  missingFact?: string | null | undefined
+  rejectCode?: string | null | undefined
+}
+
 /** Coordinator hint for a re-verification request: lead identity, recorded gap facts, operator note. */
-function leadReverifyHint(input: ReverifyLeadInput): string {
-  const where = originHost(input.origin)
+function leadReverifyHint(lead: LeadHintFacts, note: string | undefined): string {
+  const where = originHost(lead.origin)
   const parts = [
-    `Re-verify unverified lead "${input.title.trim()}"${where ? ` on ${where}` : ''} through the confirmation kernel.`,
-    input.missingFact?.trim() ? `Missing fact: ${input.missingFact.trim()}.` : null,
-    input.rejectCode?.trim() ? `Previous reject code: ${input.rejectCode.trim()}.` : null,
-    input.note?.trim() ? `Operator note: ${input.note.trim()}` : null,
+    `Re-verify unverified lead "${lead.title.trim()}"${where ? ` on ${where}` : ''} through the confirmation kernel.`,
+    lead.missingFact?.trim() ? `Missing fact: ${lead.missingFact.trim()}.` : null,
+    lead.rejectCode?.trim() ? `Previous reject code: ${lead.rejectCode.trim()}.` : null,
+    note?.trim() ? `Operator note: ${note.trim()}` : null,
   ]
   return parts.filter(Boolean).join(' ').slice(0, HINT_TEXT_LIMIT)
+}
+
+/** A stored lead that can still be re-verified; unknown or already-confirmed (superseded) leads fail closed. */
+function reverifiableStoredLead(db: Store, runId: string, leadId: string): StoredVerificationLead {
+  const lead = db
+    .listVerificationLeadsForRun(runId, { includeSuperseded: true })
+    .find(l => l.id === leadId)
+  if (!lead) throw new Error('Verification lead not found.')
+  if (lead.supersededByFindingId) {
+    throw new Error('This lead was already confirmed as a finding; there is nothing to re-verify.')
+  }
+  return lead
 }
 
 interface ListVerificationLeadsInput {
@@ -129,16 +152,30 @@ function dismissLead({ store, findings }: ActionContext, data: DismissLeadInput)
 }
 
 function reverifyLead({ runs, execution, store }: ActionContext, data: ReverifyLeadInput) {
-  if (data.leadId) {
-    store().setVerificationLeadDisposition(data.runId, data.leadId, 'reverify_requested', data.note)
-  }
-  const result = runs().command({
-    requestId: data.requestId ?? randomUUID(),
-    runId: data.runId,
-    action: 'inject_hint',
-    hint: leadReverifyHint(data),
-    ...(data.targetAssetId ? { targetAssetId: data.targetAssetId } : {}),
-  })
+  const db = store()
+  const result = db.transaction(
+    () => {
+      const lead = data.leadId ? reverifiableStoredLead(db, data.runId, data.leadId) : null
+      // Stored leads: hint and target come from the server row, never from client-echoed lead strings.
+      const run = db.run(data.runId)
+      const targetAssetId = lead
+        ? run.candidates.find(
+            c => run.approved.includes(c.id) && normalizeOrigin(c.origin) === lead.origin,
+          )?.id
+        : data.targetAssetId
+      const queued = runs().command({
+        requestId: data.requestId ?? randomUUID(),
+        runId: data.runId,
+        action: 'inject_hint',
+        hint: leadReverifyHint(lead ? buildStoredLeadRecord(lead) : data, data.note),
+        ...(targetAssetId ? { targetAssetId } : {}),
+      })
+      if (lead)
+        db.setVerificationLeadDisposition(data.runId, lead.id, 'reverify_requested', data.note)
+      return queued
+    },
+    { behavior: 'immediate' },
+  )
   execution().wake()
   return result
 }

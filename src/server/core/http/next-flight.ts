@@ -4,6 +4,11 @@
  * `rsc_auth_denial`; conflicting headers, cross-origin redirects, in-band error rows, and cut, cyclic, over-deep,
  * ref-amplified, or dangling-ref streams never read as `success` data.
  */
+import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
+import { type HeaderBag, hasMediaType, headerCI } from './header-read.ts'
+
+export { readFlightRows } from './flight-framing.ts'
+export { headerCI } from './header-read.ts'
 
 export const NEXT_ACTION_HEADER = 'next-action'
 
@@ -30,20 +35,11 @@ interface NextActionHeaderState {
   readonly invalid: boolean
 }
 
-const MAX_FLIGHT_BODY_CHARS = 65_536
-const MAX_FLIGHT_REF_DEPTH = 64
 const MAX_REQ_BODY_CHARS = 65_536
 const MAX_CANON_JSON_DEPTH = 16
 const MAX_CANON_JSON_TOKENS = 2048
 
 const CONTROL_CHAR_RE = /[\r\n\0]/
-const FLIGHT_ROW_HEAD_RE = /^([0-9a-f]{1,8}):/i
-/** Length-prefixed rows: `T` text plus React's binary typed-array / byte-stream tags (`<id>:<tag><hexlen>,<bytes>`). */
-const FLIGHT_LEN_ROW_RE = /^([0-9a-fA-F]{1,8}):([TAOoUSsLlGgMmVb])([0-9a-fA-F]{1,8}),/
-const FLIGHT_REF_RE = /^\$@?([0-9a-f]{1,8})$/i
-const FLIGHT_TYPED_REF_RE = /^\$[QWKFhLi]([0-9a-f]{1,8})$/
-/** Data scalars (`$D` date, `$n` bigint, `$NaN`, `$-0`, `$Infinity`) and the bare `$` element tag. */
-const FLIGHT_SCALAR_RE = /^\$(?:[Dn].+|-?Infinity|NaN|-0)?$/
 const ACTION_REDIRECT_MODE_SUFFIX_RE = /;(?:replace|push)\s*$/i
 const LOCALE_SEG_RE = /^[a-z]{2}(?:-[a-z]{2})?$/
 const REDIRECT_ELIGIBLE_STATUSES: ReadonlySet<number> = new Set([200, 301, 302, 303, 307, 308])
@@ -68,8 +64,12 @@ const REDIRECT_PAYLOAD_KEYS: readonly string[] = Object.freeze([
 ])
 const HTTP_UNAUTHORIZED = 401
 const HTTP_FORBIDDEN = 403
+/** Structural auth-denial partition: an unauthenticated (dead / absent session, 401) vs. an authenticated refusal (403). */
+export type AuthDenialKind = 'unauthenticated' | 'forbidden'
+export const httpAuthDenialKind = (status: number | null): AuthDenialKind | null =>
+  status === HTTP_UNAUTHORIZED ? 'unauthenticated' : status === HTTP_FORBIDDEN ? 'forbidden' : null
 export const isHttpAuthDeniedStatus = (status: number | null): boolean =>
-  status === HTTP_UNAUTHORIZED || status === HTTP_FORBIDDEN
+  httpAuthDenialKind(status) !== null
 const FLIGHT_AUTH_FALLBACK_DIGEST_RE = /^NEXT_HTTP_ERROR_FALLBACK;(?:401|403)(?:;|$)/
 const FLIGHT_NOT_FOUND_DIGEST_RE = /^(?:NEXT_NOT_FOUND|NEXT_HTTP_ERROR_FALLBACK;404)(?:;|$)/
 const AUTH_LOGIN_SEG_RE =
@@ -132,21 +132,6 @@ export function nextActionHeadersAgree(
   if (!a.present && !b.present) return true
   if (!a.present || !b.present) return false
   return a.value !== null && a.value === b.value
-}
-
-type HeaderBag = Readonly<Record<string, string>> | null | undefined
-
-/** Shared case-insensitive header read (`''` when absent). */
-export function headerCI(headers: HeaderBag, name: string): string {
-  const want = name.toLowerCase()
-  for (const [k, v] of Object.entries(headers ?? {}))
-    if (k.trim().toLowerCase() === want && typeof v === 'string') return v.trim()
-  return ''
-}
-
-/** Shared media-type rule: `content-type` is exactly `type` (parameters and case ignored). */
-export function hasMediaType(headers: HeaderBag, type: string): boolean {
-  return (headerCI(headers, 'content-type').split(';')[0] ?? '').trim().toLowerCase() === type
 }
 
 export const isFlightMediaType = (headers: HeaderBag): boolean =>
@@ -433,119 +418,6 @@ function scanFlightErrorFrame(
   }
 }
 
-export interface FlightRow {
-  readonly id: string
-  readonly payload: string
-  readonly text?: string
-}
-/** `truncated`: cut mid-chunk or over the body cap; `unframed`: non-blank lines that are neither `<id>:` nor `:` rows. */
-export interface FlightRowRead {
-  readonly rows: FlightRow[]
-  readonly truncated: boolean
-  readonly unframed: number
-}
-
-/** Char index after exactly `bytes` UTF-8 bytes from `s[start..]`; `-1` if the text ends first or mid-character. */
-function utf8CharEnd(s: string, start: number, bytes: number): number {
-  let i = start,
-    b = 0
-  while (b < bytes) {
-    if (i >= s.length) return -1
-    const c = s.charCodeAt(i)
-    const pair = c >= 0xd800 && c <= 0xdbff && i + 1 < s.length
-    b += c < 0x80 ? 1 : c < 0x800 ? 2 : pair ? 4 : 3
-    i += pair ? 2 : 1
-  }
-  return b === bytes ? i : -1
-}
-
-/** Shared NF-01/NF-02 framer: `<id>:<tag><hexlen>,` rows consume exact bytes; other rows end at `\n` only. */
-export function readFlightRows(body: string): FlightRowRead {
-  const rows: FlightRow[] = []
-  if (body.length > MAX_FLIGHT_BODY_CHARS) return { rows, truncated: true, unframed: 0 }
-  let p = 0,
-    unframed = 0
-  while (p < body.length) {
-    const nl = body.indexOf('\n', p)
-    const line = body.slice(p, nl < 0 ? body.length : nl)
-    const lenRow = FLIGHT_LEN_ROW_RE.exec(line)
-    if (lenRow) {
-      const start = p + lenRow[0].length
-      const end = utf8CharEnd(body, start, Number.parseInt(lenRow[3]!, 16))
-      if (end < 0) return { rows, truncated: true, unframed }
-      const tag = lenRow[2]!
-      rows.push({
-        id: lenRow[1]!.toLowerCase(),
-        payload: tag,
-        ...(tag === 'T' ? { text: body.slice(start, end) } : {}),
-      })
-      p = end
-      continue
-    }
-    p = nl < 0 ? body.length : nl + 1
-    const head = FLIGHT_ROW_HEAD_RE.exec(line)
-    if (head)
-      rows.push({
-        id: head[1]!.toLowerCase(),
-        payload: (line.endsWith('\r') ? line.slice(0, -1) : line).slice(head[0].length),
-      })
-    else if (line.trim() && !line.startsWith(':')) unframed += 1
-  }
-  return { rows, truncated: false, unframed }
-}
-
-interface FlightRefState {
-  bad: boolean
-  dangling: boolean
-  readonly strict: boolean
-  n: number
-  readonly active: Set<string>
-  readonly memo: Map<string, [unknown, number]>
-}
-
-/**
- * NF-03: memoized, cycle-safe, depth-bounded `$@<id>`/`$<id>` resolution; `__proto__`-safe. `strict` (codec): typed refs
- * resolve, missing-row refs drop the payload, other sentinels are no data; else unresolved tokens stay raw (stub reads).
- * Expanded size (memo hits add subtree size) is capped at the body ceiling, so shared-ref DAGs never amplify.
- */
-function resolveFlightValue(
-  v: unknown,
-  rows: ReadonlyMap<string, unknown>,
-  st: FlightRefState,
-  depth: number,
-): unknown {
-  if (depth > MAX_FLIGHT_REF_DEPTH || ++st.n > MAX_FLIGHT_BODY_CHARS) return void (st.bad = true)
-  if (typeof v === 'string') {
-    if (!v.startsWith('$')) return v
-    if (v.startsWith('$$')) return v.slice(1)
-    const m = FLIGHT_REF_RE.exec(v),
-      t = st.strict ? FLIGHT_TYPED_REF_RE.exec(v) : null
-    const id = [m?.[1], t?.[1]].map(x => x?.toLowerCase()).find(x => x !== undefined && rows.has(x))
-    if (id === undefined) {
-      if (!st.strict || FLIGHT_SCALAR_RE.test(v)) return v === '$undefined' ? undefined : v
-      return m || t ? void (st.dangling = true) : undefined
-    }
-    const hit = st.memo.get(id)
-    if (hit) return (st.n += hit[1]) > MAX_FLIGHT_BODY_CHARS ? void (st.bad = true) : hit[0]
-    if (st.active.has(id)) return void (st.bad = true)
-    st.active.add(id)
-    const n0 = st.n,
-      out = resolveFlightValue(rows.get(id), rows, st, depth + 1)
-    st.active.delete(id)
-    st.memo.set(id, [out, st.n - n0])
-    return out
-  }
-  if (Array.isArray(v)) return v.map(x => resolveFlightValue(x, rows, st, depth + 1))
-  if (!v || typeof v !== 'object') return v
-  const out: Record<string, unknown> = {}
-  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-    const value = resolveFlightValue(x, rows, st, depth + 1)
-    if (value !== undefined)
-      Object.defineProperty(out, k, { value, enumerable: true, writable: true, configurable: true })
-  }
-  return out
-}
-
 function classifyFlightJsonRow(
   rowId: string,
   parsed: unknown,
@@ -655,17 +527,9 @@ function scanFlightBody(
   if (dup) res.firstDataValue = undefined
   else if (ref) res.firstDataValue = values.get(ref.slice(2).toLowerCase())
   if (res.firstDataValue !== undefined) {
-    const st: FlightRefState = {
-      bad: false,
-      dangling: false,
-      strict,
-      n: 0,
-      active: new Set(),
-      memo: new Map(),
-    }
-    res.firstDataValue = resolveFlightValue(res.firstDataValue, values, st, 0)
+    const st = resolveFlightRefs(res.firstDataValue, values, strict)
     if (st.bad) Object.assign(res, { failClosed: true, firstDataValue: undefined })
-    else if (st.dangling) res.firstDataValue = undefined
+    else res.firstDataValue = st.dangling ? undefined : st.value
   }
   return res
 }
@@ -734,7 +598,7 @@ function canonicalizeNextActionJson(
 }
 
 /** Control body unparseable, or non-array vs a Flight-array probe: a decode-error 500 never spoofs a clean denial. */
-export function hasMalformedNextActionRequestBody(
+function hasMalformedNextActionRequestBody(
   ctrlRequestJson: unknown,
   ctrlRequestBody: string | null | undefined,
   termRequestJson?: unknown,

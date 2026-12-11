@@ -23,7 +23,7 @@ import {
   extractPolicyModel,
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/live-tenancy-verifier.ts'
+import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/role-premise-projection.ts'
 
 type Files = Record<string, string>
 function modelOf(files: Files): PolicyModel {

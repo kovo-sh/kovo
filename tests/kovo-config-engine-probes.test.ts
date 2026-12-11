@@ -17,9 +17,9 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('KovoConfig engine/probes sweep (C15 G5)', () => {
-  it('engine/ and probes/ never read process.env directly', () => {
+  it('engine/ never reads process.env directly (probes/ was deleted)', () => {
     const hits: string[] = []
-    for (const file of [...sourceFiles('src/server/engine'), ...sourceFiles('src/server/probes')]) {
+    for (const file of sourceFiles('src/server/engine')) {
       readFileSync(file, 'utf8')
         .split('\n')
         .forEach((line, i) => {
@@ -42,23 +42,13 @@ describe('KovoConfig engine/probes sweep (C15 G5)', () => {
     )
   })
 
-  it('maxDurationMs keeps positive-finite Number semantics', () => {
-    const cases: Array<[string | undefined, number | undefined]> = [
-      [undefined, undefined],
-      ['', undefined],
-      ['0', undefined],
-      ['-5', undefined],
-      ['abc', undefined],
-      [' 9000 ', 9000],
-      ['1e3', 1000],
-    ]
-    for (const [raw, want] of cases) {
-      assert.equal(
-        readEngineRunConfig({ KOVO_MAX_DURATION_MS: raw }).maxDurationMs,
-        want,
-        String(raw),
-      )
-    }
+  it('engine run-control slice carries only live-read keys (wall clock lives in workload budgets)', () => {
+    const cfg = readEngineRunConfig({ KOVO_MAX_DURATION_MS: '9000' })
+    assert.deepEqual(Object.keys(cfg).sort(), [
+      'llmCassettePlaybackPath',
+      'llmCassetteRecordPath',
+      'llmTurnTimeoutMs',
+    ])
     assert.ok(Object.isFrozen(readEngineRunConfig({})))
   })
 

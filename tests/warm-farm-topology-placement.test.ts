@@ -140,23 +140,11 @@ describe('verify concurrency cap + slot split', () => {
     ])
   })
 
-  test('4 parallel scans split evenly per node; lanes follow home nodes and spill evenly', () => {
+  test('4 parallel scans split evenly per node', () => {
     assert.deepEqual(
       [1, 2, 3, 4].map(n => place.perNodeScanSlots(n)),
       [4, 2, 2, 1],
     )
-    const tp = topo.DEFAULT_TOPOLOGY
-    const lanes = place.planTopologyLanes(
-      [...W2, ...W1, 'x1', 'x2'],
-      ['kovo-worker-1', 'kovo-worker-2'],
-      tp,
-    )
-    assert.deepEqual(lanes, [
-      { worker: 'kovo-worker-1', targets: [...W1, 'x1'] },
-      { worker: 'kovo-worker-2', targets: [...W2, 'x2'] },
-    ])
-    const one = place.planTopologyLanes(['grafana', 'twenty'], ['kovo-worker-1'], tp)
-    assert.deepEqual(one, [{ worker: 'kovo-worker-1', targets: ['twenty', 'grafana'] }])
   })
 
   test('local pool node: KOVO_POOL_NODE, else hostname, only when it is a topology node', () => {

@@ -5,7 +5,7 @@ import { decodeOperationIntent, OperationLedger, operationLedgerForRun } from '.
 import type { OperationIntent } from '../src/server/boundary/ledger/operation-ledger.ts'
 import { classifyBrowserHttpRequest, resolvePersonaForBrowserRequest, ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
-import { affordanceFingerprint, installWireTap, interceptBrowserRequest, routerTrailInitScript } from '../src/server/boundary/browser/wire-tap.ts'
+import { HOP_LEASE_ONLY, affordanceFingerprint, installWireTap, interceptBrowserRequest, routerTrailInitScript } from '../src/server/boundary/browser/wire-tap.ts'
 import type { WireTapContext, WireTapDeps, WireTapRecord, WireTapRoute, WireTapSite } from '../src/server/boundary/browser/wire-tap.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard, isVerifiedReadOnlyGraphqlQuery } from '../src/server/core/scope/policy.ts'
@@ -66,6 +66,7 @@ function makeSite(opts: { runId: string; tier?: number; persona?: string; readOn
     pageOrigin: APP,
     persona: opts.persona,
     brokerScope: { runId: opts.runId },
+    quiesceOf: HOP_LEASE_ONLY,
     secrets: [{ value: SECRET, placeholder: '[redacted:secret]' }],
     timeoutMs: 5_000,
     signal: AbortSignal.timeout(5_000),
@@ -287,7 +288,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
     assert.match(affordanceFingerprint(['admin', APP, '/x', '#/tab']), /^[0-9a-f]{16}$/)
   })
 
-  test('ScopedBrowser pooled and inspect contexts each install exactly ONE route handler: the WireTap', async t => {
+  test('ScopedBrowser inspect context installs exactly ONE route handler: the WireTap', async t => {
     const contexts: Array<{ patterns: string[]; scripts: string[]; handler?: (route: WireTapRoute) => Promise<void> | void }> = []
     const fakeBrowser = {
       newContext: async () => {
@@ -304,21 +305,20 @@ describe('boundary WireTap -> Operation Ledger', () => {
     }
     const { broker, calls } = fakeBroker()
     Object.assign(broker, { getRegisteredSecrets: () => [], getStorage: () => undefined })
-    const scoped = new ScopedBrowser(broker, { launchBrowser: async () => fakeBrowser as unknown as PlaywrightBrowserLike, captureWebSockets: false })
+    const scoped = new ScopedBrowser(broker, { launchBrowser: async () => fakeBrowser as unknown as PlaywrightBrowserLike })
     t.after(() => scoped.close())
     const grant = { canRead: (o: string) => o === APP || o === API, audit: () => undefined, allowLocalLab: false, tier: 1 } as unknown as Grant
     const runId = `run-${randomUUID()}`
     const signal = () => AbortSignal.timeout(5_000)
-    await assert.rejects(scoped.visitPages([{ origin: APP, pathAndQuery: '/pooled', runId }], grant, signal()), /stop-after-route-install/)
     await assert.rejects(scoped.visitPage({ origin: APP, pathAndQuery: '/inspect', runId }, grant, signal()), /stop-after-route-install/)
-    assert.equal(contexts.length, 2)
+    assert.equal(contexts.length, 1)
     for (const ctx of contexts) {
       assert.deepEqual(ctx.patterns, ['**/*'], 'exactly one route handler per context')
       assert.equal(ctx.scripts.filter(s => s === routerTrailInitScript).length, 1, 'the route handler is the WireTap (router capture installed with it)')
     }
     // The inspect context's handler is live WireTap: a cross-origin XHR is brokered and attributed to its TRUE origin.
     const { route, out } = fakeRoute({ url: `${API}/v2/orders`, headers: { referer: `${APP}/inspect` }, resourceType: 'xhr' })
-    await contexts[1]!.handler!(route)
+    await contexts[0]!.handler!(route)
     assert.equal(out.fulfilled?.status, 200)
     assert.deepEqual(calls.map(c => `${c.origin}${c.pathAndQuery}`), [`${API}/v2/orders`])
     assert.deepEqual(operationLedgerForRun(runId).snapshot().rows.map(r => `${r.origin} ${r.opKey} ${r.disposition}`), [`${API} GET /v2/orders sent`])

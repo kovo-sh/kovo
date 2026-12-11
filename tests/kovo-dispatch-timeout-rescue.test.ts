@@ -193,7 +193,7 @@ describe('remote SIGTERM rescue (pool-scheduler remote-exec)', () => {
     assert.match(script, /exit "\$cmd_rc"$/)
     assert.match(
       rescueLib.buildRemoteCmdSignalScript('/r/tmp/kovo-remote-x'),
-      /kill -TERM -- "-\$P"/,
+      /kill -s TERM -- "-\$P"/,
     )
     for (const bad of ['relative', '/a/../b', '/a b', '/a;rm'])
       assert.throws(() => rescueLib.buildRemoteCmdSignalScript(bad), TypeError)
@@ -290,6 +290,7 @@ describe('dirty resume worktree auto-checkpoint before localPinReason', () => {
       branchPrefix: kd.BRANCH_PREFIX,
       git: (cwd: string, args: string[]) => gitRes(cwd, args),
       excludes: [],
+      claim: () => ({ claim: { stream: 'rs1', release() {} } }),
     }
     assert.deepEqual(
       rescueLib.checkpointDirtyResumes({ jobs: [job], pool: 'auto', dryRun: true }, ctx, deps),

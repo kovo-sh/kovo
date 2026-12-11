@@ -23,8 +23,10 @@
  *  - tier `priority_and_r305`: weekly 10-25% (or the 5-hour window <= 20%) -> lanes `r305-review` + `priority`.
  *  - tier `r305_only`: weekly < 10% -> only lane 0 `r305-review` (R3-05 kernel / merge reviews) runs.
  *  A window whose `resetAt` has passed counts as refreshed (100%). Only `requiresClaude` job kinds are gated:
- *  OpenRouter Flash scans (`flash-scan`) and every non-Claude kind are NEVER quota gated. A missing or
- *  unreadable snapshot resolves to `full` with `source` saying why (advisory telemetry, never a hard dependency).
+ *  OpenRouter Flash scans (`flash-scan`) and every non-Claude kind are NEVER quota gated.
+ *  Fail-closed policy (BL-R3-SCRIPTS-B): a snapshot that EXISTS but cannot be read or is not a JSON object resolves
+ *  to `r305_only` (`source: 'unreadable'`), and an unknown tier is refused (`unknown_tier`). Only an absent snapshot
+ *  (`missing`: no usage tracker on this host) or one the tracker itself marks `available: false` resolves to `full`.
  */
 
 import { readdirSync, readFileSync, statfsSync } from 'node:fs'
@@ -304,9 +306,19 @@ export function readUsageQuota({
   try {
     doc = JSON.parse(readFile(usageQuotaPath(env)))
   } catch (err) {
+    // Absent = no tracker configured (advisory); present but unreadable / corrupt fails closed to lane 0.
+    const tier = err?.code === 'ENOENT' ? 'full' : 'r305_only'
     const source = err?.code === 'ENOENT' ? 'missing' : 'unreadable'
-    return { tier: 'full', weeklyPct: null, fiveHourPct: null, source, updatedAt: null }
+    return { tier, weeklyPct: null, fiveHourPct: null, source, updatedAt: null }
   }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc))
+    return {
+      tier: 'r305_only',
+      weeklyPct: null,
+      fiveHourPct: null,
+      source: 'unreadable',
+      updatedAt: null,
+    }
   if (doc?.available === false)
     return {
       tier: 'full',
@@ -336,7 +348,7 @@ export function defaultQuotaLane(mode) {
 
 /**
  * Quota admission for one job kind on one lane. Non-Claude kinds (Flash OpenRouter scans, gates, builds) are
- * never gated. -> { ok, gated, tier, lane, reason }.
+ * never gated; a Claude kind under an unknown tier is refused. -> { ok, gated, tier, lane, reason }.
  */
 export function quotaAdmission({ jobKind, lane = 'standard', quota }) {
   const tier = quota?.tier ?? 'full'
@@ -344,6 +356,8 @@ export function quotaAdmission({ jobKind, lane = 'standard', quota }) {
     return { ok: false, gated: true, tier, lane, reason: 'unknown_lane' }
   if (!JOB_PROFILES[jobKind]?.requiresClaude)
     return { ok: true, gated: false, tier, lane, reason: null }
+  if (!Object.hasOwn(TIER_MAX_LANE, tier))
+    return { ok: false, gated: true, tier, lane, reason: 'unknown_tier' }
   const ok = QUOTA_LANES[lane] <= TIER_MAX_LANE[tier]
   return { ok, gated: true, tier, lane, reason: ok ? null : `quota_${tier}` }
 }

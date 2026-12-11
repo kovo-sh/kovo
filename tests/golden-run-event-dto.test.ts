@@ -134,7 +134,7 @@ describe('golden: shared run-status classification', () => {
   test('canonical status tables', () => {
     assert.deepEqual([...sharedRunStatus.RUN_STATUSES], ['waiting', 'running', 'paused', 'budget_paused', 'stopped', 'failed', 'complete'])
     assert.deepEqual([...sharedRunStatus.WORKER_STATUSES], ['queued', 'running', 'paused', 'waiting_approval', 'complete', 'canceled', 'failed'])
-    assert.deepEqual({ ...sharedRunStatus.RUN_STATUS_CLASSIFICATION }, {
+    assert.deepEqual(Object.fromEntries(sharedRunStatus.RUN_STATUSES.map(s => [s, sharedRunStatus.classifyRunStatus(s)])), {
       waiting: 'resumable_non_terminal',
       running: 'actively_executing',
       paused: 'resumable_non_terminal',
@@ -143,9 +143,6 @@ describe('golden: shared run-status classification', () => {
       failed: 'terminal',
       complete: 'terminal',
     })
-    for (const status of sharedRunStatus.RUN_STATUSES) {
-      assert.equal(sharedRunStatus.classifyRunStatus(status), sharedRunStatus.RUN_STATUS_CLASSIFICATION[status])
-    }
   })
 
   test('predicate truth table (canonical, terminal, active, resumable, non-terminal, canResume, ttl-purge)', () => {
@@ -156,7 +153,7 @@ describe('golden: shared run-status classification', () => {
       sharedRunStatus.isCanonicalRunStatus(s),
       sharedRunStatus.isTerminalRunStatus(s),
       sharedRunStatus.isActivelyExecutingRunStatus(s),
-      sharedRunStatus.isResumableNonTerminalRunStatus(s),
+      sharedRunStatus.isNonTerminalRunStatus(s) && !sharedRunStatus.isActivelyExecutingRunStatus(s),
       sharedRunStatus.isNonTerminalRunStatus(s),
       sharedRunStatus.canResumeRunStatus(s),
       sharedRunStatus.isEligibleForArtifactTtlPurge(s),

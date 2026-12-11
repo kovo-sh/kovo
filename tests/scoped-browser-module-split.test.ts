@@ -1,14 +1,13 @@
 /**
  * `boundary/browser/scoped-browser.ts` facade contract after the sub-module split: the runtime
  * surface is exactly the pre-split one, every moved export is re-exported by identity, and
- * `ScopedBrowser` inherits the pooled-Chromium lifecycle from `ScopedBrowserPool` unchanged.
+ * `ScopedBrowser.close()` aborts in-flight isolated visits (each owns its Chromium) and refuses new ones.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import * as facade from '../src/server/boundary/browser/scoped-browser.ts'
 import * as contextCapture from '../src/server/boundary/browser/scoped-browser-context-capture.ts'
 import * as launchGuards from '../src/server/boundary/browser/scoped-browser-launch-guards.ts'
-import * as pool from '../src/server/boundary/browser/scoped-browser-pool.ts'
 import * as requestPolicy from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import * as wireVault from '../src/server/boundary/browser/scoped-browser-wire-vault.ts'
 import * as sessionBundle from '../src/server/boundary/browser/scoped-browser-session-bundle.ts'
@@ -16,7 +15,6 @@ import * as visitValidation from '../src/server/boundary/browser/scoped-browser-
 import * as interactive from '../src/server/boundary/browser/scoped-browser-interactive.ts'
 import * as probeSnapshot from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
 import * as isolatedVisit from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
-import * as pooledVisits from '../src/server/boundary/browser/scoped-browser-pooled-visits.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
@@ -45,15 +43,12 @@ const FACADE_RUNTIME_EXPORTS = [
   'launchChromium',
   'mintExecutionAttestationNonce',
   'originLockInitScript',
-  'personaSessionBundle',
   'resolvePersonaForBrowserRequest',
-  'waitForBrowserSettle',
 ]
 
 const SUB_MODULES: ReadonlyArray<Record<string, unknown>> = [
   contextCapture,
   launchGuards,
-  pool,
   requestPolicy,
   wireVault,
   sessionBundle,
@@ -61,42 +56,40 @@ const SUB_MODULES: ReadonlyArray<Record<string, unknown>> = [
   interactive,
   probeSnapshot,
   isolatedVisit,
-  pooledVisits,
 ]
 
 const fakeBroker = {} as RequestBroker
 
-function fakeBrowser(): PlaywrightBrowserLike & { closed: number; fireDisconnect: () => void } {
-  const listeners: Array<() => void> = []
-  let connected = true
+/** A browser whose context creation stays pending until the browser is closed (like Playwright on teardown). */
+function wedgedBrowser(): PlaywrightBrowserLike & {
+  closed: number
+  contextRequested: Promise<void>
+} {
+  let onClose = (): void => undefined
+  let markRequested = (): void => undefined
+  const contextRequested = new Promise<void>(resolve => {
+    markRequested = resolve
+  })
   const browser = {
     closed: 0,
-    newContext: async () => {
-      throw new Error('no contexts in the split contract test')
+    contextRequested,
+    newContext: () => {
+      markRequested()
+      return new Promise<never>((_resolve, reject) => {
+        onClose = () => reject(new Error('Target browser has been closed'))
+      })
     },
     close: async () => {
       browser.closed += 1
-      connected = false
-    },
-    isConnected: () => connected,
-    on: (_event: 'disconnected', listener: () => void) => listeners.push(listener),
-    off: (_event: 'disconnected', listener: () => void) => {
-      const at = listeners.indexOf(listener)
-      if (at >= 0) listeners.splice(at, 1)
-    },
-    fireDisconnect: () => {
-      connected = false
-      for (const listener of [...listeners]) listener()
+      onClose()
     },
   }
   return browser
 }
 
-/** Test-only window onto the protected pool launch path inherited by `ScopedBrowser`. */
-class PoolProbe extends facade.ScopedBrowser {
-  launch(): Promise<PlaywrightBrowserLike> {
-    return this.ensurePoolBrowser()
-  }
+async function waitFor(cond: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !cond(); i++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.ok(cond(), 'condition never held')
 }
 
 describe('scoped-browser facade surface', () => {
@@ -114,58 +107,13 @@ describe('scoped-browser facade surface', () => {
         reexported += 1
       }
     }
-    assert.equal(reexported, 13)
+    assert.equal(reexported, 11)
   })
 
   test('sub-module helpers keep their pre-split behavior through the facade', () => {
     const vault = new facade.BrowserWirePlaceholderVault()
     assert.equal(vault.hasPlaceholder('nothing registered'), false)
     assert.equal(facade.isReadOnlyGraphqlOperation('{ viewer { id } }'), true)
-    assert.equal(pool.isBrowserConnected(null), false)
-  })
-})
-
-describe('ScopedBrowser pooled lifecycle via ScopedBrowserPool', () => {
-  test('ScopedBrowser extends the pool base and starts with empty telemetry', async () => {
-    const browser = new facade.ScopedBrowser(fakeBroker)
-    assert.ok(browser instanceof pool.ScopedBrowserPool)
-    assert.ok(browser instanceof pooledVisits.ScopedBrowserPooledVisits)
-    assert.deepEqual(browser.getPoolStats(), {
-      launches: 0,
-      contextsCreated: 0,
-      contextsClosed: 0,
-      pagesCreated: 0,
-      activeContexts: 0,
-    })
-    assert.equal(browser.getRunActiveLeases('run-1'), 0)
-    assert.equal(await browser.releaseRun('run-1'), 0)
-    assert.equal(await browser.releaseRun(''), 0)
-  })
-
-  test('pooled launch is shared, closed on dispose, and reset on disconnect', async () => {
-    const launched: Array<ReturnType<typeof fakeBrowser>> = []
-    const probe = new PoolProbe(fakeBroker, {
-      launchBrowser: async () => {
-        const b = fakeBrowser()
-        launched.push(b)
-        return b
-      },
-    })
-    const [a, b] = await Promise.all([probe.launch(), probe.launch()])
-    assert.equal(a, b)
-    assert.equal(probe.getPoolStats().launches, 1)
-
-    launched[0]!.fireDisconnect()
-    const relaunched = await probe.launch()
-    assert.notEqual(relaunched, a)
-    assert.equal(probe.getPoolStats().launches, 2)
-
-    const first = probe[Symbol.asyncDispose]()
-    assert.equal(probe[Symbol.asyncDispose](), first)
-    await first
-    assert.equal(launched[1]!.closed, 1)
-    await probe.close()
-    assert.equal(launched[1]!.closed, 1)
   })
 })
 
@@ -180,18 +128,42 @@ function fakeGrant(tier: number, audits: string[] = []): Grant {
 }
 
 describe('ScopedBrowser entry points validate before any Chromium launch', () => {
-  test('Tier 0 refuses pooled and isolated entry points', async () => {
+  test('Tier 0 refuses the isolated entry point', async () => {
     const browser = new facade.ScopedBrowser(fakeBroker, {
       launchBrowser: async () => assert.fail('must not launch in Tier 0'),
     })
     const signal = new AbortController().signal
     const req = { origin: 'https://app.example', pathAndQuery: '/' }
-    for (const run of [
-      () => browser.visitPages([req], fakeGrant(0), signal),
-      () => browser.visitPage(req, fakeGrant(0), signal),
-    ]) {
-      await assert.rejects(run(), /disabled in Tier 0/)
-    }
+    await assert.rejects(browser.visitPage(req, fakeGrant(0), signal), /disabled in Tier 0/)
+  })
+
+  test('close() aborts an in-flight isolated visit, closes its Chromium, and refuses new visits', async () => {
+    const launched: Array<ReturnType<typeof wedgedBrowser>> = []
+    const broker = {
+      getRegisteredSecrets: () => [],
+      getStorage: () => undefined,
+    } as unknown as RequestBroker
+    const browser = new facade.ScopedBrowser(broker, {
+      launchBrowser: async () => {
+        const b = wedgedBrowser()
+        launched.push(b)
+        return b
+      },
+    })
+    const req = { origin: 'https://app.example', pathAndQuery: '/' }
+    const visit = browser.visitPage(req, fakeGrant(1), new AbortController().signal)
+    const settled = assert.rejects(visit)
+    await waitFor(() => launched.length === 1)
+    await launched[0]!.contextRequested
+    await browser.close()
+    await settled
+    assert.ok(launched[0]!.closed >= 1, 'the in-flight visit Chromium is closed by close()')
+    await browser.close()
+    await assert.rejects(
+      browser.visitPage(req, fakeGrant(1), new AbortController().signal),
+      /was closed/,
+    )
+    assert.equal(launched.length, 1, 'no Chromium launches after close()')
   })
 
   test('isolated visit rejects unsafe input with an audit and no launch', async () => {

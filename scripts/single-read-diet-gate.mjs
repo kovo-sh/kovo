@@ -22,18 +22,19 @@
  *
  * Usage: node scripts/single-read-diet-gate.mjs [--json] [--dry-run] [--ignore-active-workers]
  *          [--pool-json <path>] [--state-dir <dir>] [--repo-dir <dir>]
- *   --state-dir  worker registry dir; also the main-red.lock dir (else KOVO_GATE_STATE_DIR, else ~/.config/kovo).
+ *   --state-dir  worker registry dir (else KOVO_STATE_DIR, else ~/.config/kovo); also the main-red.lock dir (else
+ *                KOVO_GATE_STATE_DIR, else ~/.config/kovo: the gate dir never follows KOVO_STATE_DIR).
  *   --dry-run  also scan + list candidates when yielding (inspection only; the gate never writes state).
  * Exit: 0 ok (DISPATCH or YIELD) | 1 bad usage | 2 git / manifest failure.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import ts from 'typescript'
 import { activeLeases } from './bug-hunt-gate.mjs'
+import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { claudeQuotaWeeklyUsedPct } from './next-council-gate.mjs'
 import { readJson, reconcileRegistry } from './sync-priorities.mjs'
 
@@ -50,7 +51,6 @@ const TEST_PATH_RE = /(^|\/)tests\/|\.test\./
 const KERNEL_DIR = 'src/server/kernel/'
 const DIET_WORKER_RE = /(^|[/:_-])diet([/:_-]|$)/i
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
-const CONFIG_DIR = join(homedir(), '.config', 'kovo')
 
 const fail = (message, exitCode = 2) => Object.assign(new Error(message), { exitCode })
 
@@ -258,6 +258,16 @@ export function rankCandidates(repo, { leaseFiles = new Set() } = {}) {
   }
 }
 
+/** main-red.lock text, or null when absent (a lock cleared between stat and read is absent, not a crash). */
+function readLockText(path) {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null
+    throw fail(`main-red.lock unreadable (${path}): ${err?.code ?? err?.message}`)
+  }
+}
+
 export function evaluateDietGate({
   repo,
   stateDir,
@@ -279,8 +289,9 @@ export function evaluateDietGate({
   let signals = { weeklyConsumedPct: null, poolHeadroomPct: null, headroomScope: null }
   const yieldWith = (reason, extra = {}) => (yieldOut ??= { action: 'YIELD', reason, ...extra })
 
-  if (existsSync(redLock)) {
-    const why = readFileSync(redLock, 'utf8').split('\n')[0].trim().slice(0, 200) || null // kovo-cap: render:lock-headline
+  const lockText = readLockText(redLock)
+  if (lockText !== null) {
+    const why = lockText.split('\n')[0].trim().slice(0, 200) || null // kovo-cap: render:lock-headline
     yieldWith('main_red_lock', { redLock, redLockReason: why })
   }
   if (!yieldOut && !ignoreActiveWorkers) {
@@ -328,8 +339,9 @@ export function main(
 ) {
   try {
     const { values } = parseArgs({ args: argv, options: OPTIONS, strict: true })
-    const stateDir = resolve(values['state-dir'] ?? env.KOVO_STATE_DIR ?? CONFIG_DIR)
-    const gateStateDir = resolve(values['state-dir'] ?? env.KOVO_GATE_STATE_DIR ?? CONFIG_DIR)
+    const override = values['state-dir'] ? resolve(values['state-dir']) : null
+    const stateDir = override ?? resolveKovoStateDir(env)
+    const gateStateDir = override ?? resolveKovoStatePath('gate', env)
     const result = evaluateDietGate({
       repo: resolve(values['repo-dir']),
       stateDir,

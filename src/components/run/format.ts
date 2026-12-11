@@ -7,12 +7,6 @@ export const fmtN = (n: number | null | undefined) => (n == null ? '—' : Numbe
 const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 /** Grouped USD ("$1,234.56"); matches the grouping of `fmtN` counts beside it. */
 export const fmtUsd = (n: number | null | undefined) => USD.format(Number(n || 0))
-/** Compact token count: "950", "12k", "1.0M", "1.0B" (tiers switch before rounding up to "1000k"/"1000.0M"). */
-export const fmtTok = (n: number) =>
-  n >= 999_950_000 ? (n / 1e9).toFixed(1) + 'B'
-    : n >= 999_500 ? (n / 1e6).toFixed(1) + 'M'
-      : n >= 1e3 ? Math.round(n / 1e3) + 'k'
-        : String(n || 0)
 export const short = (id: string | null | undefined) => String(id ?? '').slice(0, 8)
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -425,14 +419,12 @@ const ROUND0_STEP_DEFS: readonly { id: Round0StageKey; label: string; shortLabel
   { id: 'ranking', label: 'Surface ranking & Round-1 worker plan', shortLabel: 'Ranking' },
 ]
 
-/** Detect the orchestrator Round-0 Threat Model & Surface Ranking worker cleanly. */
-export function isRound0ThreatModelWorker(a: {
-  phase: string
-  stepId?: string | null
-  title?: string | null
-}): boolean {
-  if (a.phase !== 'threat_model' || a.stepId) return false
-  return /Round-0|Threat Model/i.test(a.title ?? '')
+/**
+ * The orchestrator's Round-0 (Phase-0 surface discovery) worker: the only `threat_model` worker the
+ * planner creates without a plan step. Typed fields only — worker titles are display prose.
+ */
+export function isRound0ThreatModelWorker(a: { phase: string; stepId?: string | null }): boolean {
+  return a.phase === 'threat_model' && !a.stepId
 }
 
 function asNonNegInt(v: unknown): number {

@@ -17,6 +17,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import ts from 'typescript'
+import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { evaluateBrowserExec, type BrowserExecInput } from '../../kernel/oracles/browser-exec.ts'
 import {
@@ -59,7 +60,6 @@ import {
   type RaceStateCustody,
 } from './non-authz-custody-observations.ts'
 import { timingDoseTrials } from './timing-dose-carriers.ts'
-import { parseJsonSafe } from './verify-prove-handlers-shared.ts'
 
 export type NonAuthzOracleFamily =
   | 'compute_expr'
@@ -398,7 +398,7 @@ function protocolExchangeOf(transcript: TranscriptStore, arm: CustodyRaceArm) {
     method: rec?.request?.method ?? '',
     pathAndQuery: rec?.request?.pathAndQuery ?? '',
     status: arm.status,
-    responseJson: parseJsonSafe(transcript.body(arm.exchangeId)),
+    responseJson: safeJsonParse<unknown>(transcript.body(arm.exchangeId) ?? '', undefined),
     principalId: rec?.request?.personaHandle ?? null,
     startedAtMs: rec?.startedAt ?? null,
     endedAtMs: rec ? rec.startedAt + rec.durationMs : null,
@@ -530,8 +530,8 @@ function stepUpArmOf(
   fingerprintOf: (persona: string | null) => string | null,
   stepUpFactor?: 'invalid' | 'omitted',
 ) {
-  const requestJson = parseJsonSafe(f.rawRequestBody),
-    responseJson = parseJsonSafe(f.rawResponseBody)
+  const requestJson = safeJsonParse<unknown>(f.rawRequestBody ?? '', undefined),
+    responseJson = safeJsonParse<unknown>(f.rawResponseBody ?? '', undefined)
   return {
     exchangeId: f.exchangeId,
     seq: f.seq,
@@ -585,7 +585,7 @@ export function signedUrlUploadPolicyCustodyRequest(args: {
   readonly nowMs: number
 }): HostClaimCustodyRequest {
   const m = args.mint
-  const json = asObj(parseJsonSafe(m.rawResponseBody)) ?? {}
+  const json = asObj(safeJsonParse<unknown>(m.rawResponseBody ?? '', undefined)) ?? {}
   const headers = asObj(json.headers)
   const policy = typeof json.policy === 'string' ? json.policy : asObj(json.policy)
   const contentType =

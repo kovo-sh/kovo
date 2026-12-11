@@ -12,7 +12,7 @@ import {
   harvestDestructiveReason,
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
-import { interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
+import { HOP_LEASE_ONLY, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   WireTapContext,
   WireTapDeps,
@@ -142,6 +142,7 @@ function harness(runId: string, respHeaders: Record<string, string>) {
     pageOrigin: APP,
     persona,
     brokerScope: { runId },
+    quiesceOf: HOP_LEASE_ONLY,
     secrets: [],
     timeoutMs: 5_000,
     signal: AbortSignal.timeout(5_000),

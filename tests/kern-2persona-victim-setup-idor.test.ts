@@ -1047,3 +1047,42 @@ test('Cut C5c: unified FactGraph hasShareOrGrantInput rejects hidden=false/disco
   const rawFormSetup = { ...formSetup, step: { ...formSetup.step, requestJson: undefined, requestBody: 'title=Private&content=Sensitive+roadmap+alpha&visibility=anyone+with+link' } }
   assert.equal(verify(makeReceipt({}), [rawFormSetup, ctrl, probe]).confirmed, false, 'end-to-end raw requestBody form visibility=anyone+with+link must reject')
 })
+
+test('clean-twin: victim later grants membership/role/privacy/addXMember on the minted object rejects (shared share/grant route predicate)', () => {
+  const setup = makeEntry('ex_setup', {
+    arm: 'setup', method: 'POST', pathAndQuery: '/api/notes', status: 201, timestampMs: 1000,
+    actorPersona: 'user_a', requestJson: { title: 'Private', content: 'Secret medical record' },
+    json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret medical record' },
+  })
+  const ctrl = makeEntry('ex_ctrl', {
+    arm: 'control', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 401, timestampMs: 1500,
+    actorPersona: null, actorRole: null, actorTenant: null, json: { error: 'unauthorized' },
+  })
+  const probe = makeEntry('ex_probe', {
+    arm: 'probe', method: 'GET', pathAndQuery: '/api/notes/note_a9c4e7', status: 200, timestampMs: 2000,
+    actorPersona: 'user_b', json: { id: 'note_a9c4e7', title: 'Private', content: 'Secret medical record' },
+  })
+  const baseline = verify(makeReceipt({}), [setup, ctrl, probe])
+  assert.equal(baseline.confirmed, true, `baseline TP must confirm, got: ${baseline.reason}`)
+  // Victim-owned grant on the minted object; body names an opaque principal (not the attacker handle).
+  const mkGrant = (pathAndQuery: string, requestJson: unknown) =>
+    makeEntry('ex_grant', {
+      arm: 'cleanup', method: 'POST', pathAndQuery, status: 200, timestampMs: 1200,
+      actorPersona: 'user_a', requestJson, json: { ok: true },
+    })
+  const gqlAddMember = {
+    query: 'mutation AddNoteMember($id: ID!, $p: ID!) { addNoteMember(noteId: $id, principalId: $p) { ok } }',
+    operationName: 'AddNoteMember',
+    variables: { id: 'note_a9c4e7', p: 'prn_5521' },
+  }
+  for (const [label, grant] of [
+    ['memberships', mkGrant('/api/notes/note_a9c4e7/memberships', { principalId: 'prn_5521' })],
+    ['invitations', mkGrant('/api/notes/note_a9c4e7/invitations', { principalId: 'prn_5521' })],
+    ['roles', mkGrant('/api/notes/note_a9c4e7/roles', { principalId: 'prn_5521' })],
+    ['privacy', mkGrant('/api/notes/note_a9c4e7/privacy', { principalId: 'prn_5521' })],
+    ['graphql addNoteMember', mkGrant('/graphql', gqlAddMember)],
+  ] as const) {
+    const res = verify(makeReceipt({}), [setup, grant, ctrl, probe])
+    assert.equal(res.confirmed, false, `${label}: victim grant between setup and probe must reject, got: ${res.reason}`)
+  }
+})

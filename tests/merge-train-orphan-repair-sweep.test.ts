@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -142,6 +142,38 @@ describe('merge-train orphan repair sweep', () => {
     assert.ok(e.orphanRepairAt)
   })
 
+  test('a stream containing "/" writes its brief flat in orphan-repairs/ (no ENOENT)', () => {
+    const state = tmp('kovo-orphan-slash-')
+    const file = join(state, 'merge-train-queue.json')
+    q.enqueueBranch({ branch: 'agents/slashy', stream: 'agents/slashy', sha: fakeSha(7) }, { file })
+    q.markFailed('agents/slashy', fakeSha(7), {
+      file,
+      status: 'GATE_FAILED',
+      reason: 'r',
+      mainSha: fakeSha(99),
+    })
+    const launched: { args: string[] }[] = []
+    const says: string[] = []
+    sweep.sweepOrphanRepairs({
+      file,
+      env: { KOVO_STATE_DIR: state },
+      repo: state,
+      intervalMs: MINUTE,
+      now: later,
+      say: (l: string) => says.push(l),
+      processTable: () => [],
+      acquireClaim: () => ({ release() {} }),
+      kernelDiff: () => [],
+      spawnDispatch: (job: { args: string[] }) => (launched.push(job), 4242),
+    })
+    assert.ok(!says.some(l => l.includes('ORPHAN_REPAIR_FAILED')), says.join('\n'))
+    assert.equal(launched.length, 1)
+    const p = launched[0].args[launched[0].args.indexOf('--prompt-file') + 1]
+    assert.equal(dirname(p), join(state, 'orphan-repairs'))
+    assert.match(basename(p), /^agents-slashy-/)
+    assert.ok(existsSync(p))
+  })
+
   test('second sweep at the same sha dispatches nothing', () => {
     const s = injectedSweep({ entries: [['again', 'CONFLICT_DEFERRED']] })
     assert.equal(s.run().length, 1)
@@ -198,6 +230,40 @@ describe('merge-train orphan repair sweep', () => {
       assert.equal(args[args.indexOf('--model') + 1], 'opus')
       assert.ok(args.includes('--allow-kernel') && args.includes('--kernel-review'))
     }
+  })
+
+  test('kernelDiff routes by the kernel lane: new src/server/kernel/ file or manifest-only diff', () => {
+    const repo = tmp('kovo-orphan-lane-')
+    const git = (...a: string[]) => {
+      const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', env: GIT_ENV })
+      assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`)
+    }
+    const put = (f: string, body: string) => {
+      mkdirSync(dirname(join(repo, f)), { recursive: true })
+      writeFileSync(join(repo, f), body)
+    }
+    git('init', '-q', '-b', 'main')
+    put('scripts/kernel-manifest.json', '{"files":["core/kernel/example.ts"]}\n')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'base')
+    const branch = (name: string, f: string, body: string) => {
+      git('checkout', '-q', '-b', name, 'main')
+      put(f, body)
+      git('add', '-A')
+      git('commit', '-q', '-m', name)
+    }
+    branch('agents/newkernel', 'src/server/kernel/x.ts', 'export const x = 1\n')
+    branch(
+      'agents/manifest',
+      'scripts/kernel-manifest.json',
+      '{"files":["core/kernel/other.ts"]}\n',
+    )
+    branch('agents/plain', 'plain.txt', 'p\n')
+    git('checkout', '-q', 'main')
+    assert.deepEqual(sweep.kernelDiff(repo, 'agents/newkernel'), ['src/server/kernel/x.ts'])
+    assert.deepEqual(sweep.kernelDiff(repo, 'agents/manifest'), ['scripts/kernel-manifest.json'])
+    assert.deepEqual(sweep.kernelDiff(repo, 'agents/plain'), [])
+    assert.equal(sweep.kernelDiff(repo, 'agents/absent'), null)
   })
 
   test('fresh failures (younger than the sweep interval) wait', () => {

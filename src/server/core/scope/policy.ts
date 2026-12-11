@@ -1,7 +1,8 @@
 import { createHmac, sign as cryptoSign } from 'node:crypto'
 import { canonicalPathAndQuery, normalizeScopeOrigin, originRoleFor, tenantTagForRun } from './policy-origins.ts'
 import type { OriginRole, ScopeDecision, ScopeDecisionCode, ScopePolicy, ScopeRequest, ScopeSurface } from './policy-origins.ts'
-import { hasDuplicateHeader, headerValue, scanJsonNumberEnd } from './policy-text-scan.ts'
+import { hasDuplicateHeader, headerValue } from './policy-text-scan.ts'
+import { parseStrictJsonObject } from './policy-strict-json.ts'
 import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-override.ts'
 import {
   MAX_GRAPHQL_READONLY_BODY_CHARS,
@@ -70,13 +71,13 @@ export {
 } from './policy-method-override.ts'
 export type { MethodOverrideDetection } from './policy-method-override.ts'
 export { matchesConfirmedGraphqlEndpoint } from './policy-graphql.ts'
+export { parseStrictJsonObject } from './policy-strict-json.ts'
 export type {
   VerifiedGraphqlOptions,
   ApqTier1Negotiation,
 } from './policy-graphql.ts'
 export {
   HOST_INJECTED_TENANT_HEADERS,
-  HOST_INJECTED_STAGING_BODY_FIELD_RE,
   evaluateReadOnlyPrivilegedGuard,
   isAuthTokenExchangeRequest,
   isRouteDenylisted,
@@ -97,185 +98,6 @@ export type {
   ScopeManifestVerification,
 } from './policy-manifest.ts'
 
-/** Auth/asset hops are benign infrastructure, never evidence-bearing targets. */
-export function isBenignInfrastructureOrigin(policy: ScopePolicy, origin: string): boolean {
-  const role = originRoleFor(policy, origin)
-  return role === 'auth' || role === 'asset'
-}
-
-export function resolveEffectiveHttpMethod(input: {
-  method: string
-  pathAndQuery?: string
-  headers?: Record<string, string | string[] | undefined>
-  body?: string | null
-}): string {
-  return detectMethodOverride(input).effectiveMethod
-}
-
-const MAX_JSON_NESTING_DEPTH = 32
-
-/**
- * Strict RFC 8259 JSON structure validator that rejects:
- *  - ANY backslash-escaped top-level key (e.g. `\u0071uery`),
- *  - ANY duplicate key at any object depth (after JSON decoding),
- *  - ANY case-insensitive duplicate top-level key (e.g. `"query"` + `"Query"`),
- *  - malformed tokens, excessive nesting, or trailing bytes.
- */
-export function validateStrictJsonObject(raw: string): boolean {
-  const text = raw.trim()
-  if (!text.startsWith('{') || !text.endsWith('}')) return false
-  let i = 0
-  const n = text.length
-
-  const skipWs = () => {
-    while (i < n) {
-      const c = text.charCodeAt(i)
-      if (c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d) i += 1
-      else break
-    }
-  }
-
-  const parseString = (): { value: string; hasEscape: boolean } | undefined => {
-    if (text[i] !== '"') return undefined
-    const start = i
-    i += 1
-    let hasEscape = false
-    while (i < n) {
-      const ch = text[i]!
-      const code = text.charCodeAt(i)
-      if (code < 0x20) return undefined
-      if (ch === '\\') {
-        hasEscape = true
-        i += 1
-        if (i >= n) return undefined
-        const esc = text[i]!
-        if (esc === 'u') {
-          if (i + 4 >= n) return undefined
-          for (let k = 1; k <= 4; k += 1) {
-            if (!/[0-9a-fA-F]/.test(text[i + k]!)) return undefined
-          }
-          i += 5
-        } else if ('"\\/bfnrt'.includes(esc)) {
-          i += 1
-        } else {
-          return undefined
-        }
-        continue
-      }
-      if (ch === '"') {
-        i += 1
-        try {
-          const decoded = JSON.parse(text.slice(start, i)) as unknown
-          if (typeof decoded !== 'string') return undefined
-          return { value: decoded, hasEscape }
-        } catch {
-          return undefined
-        }
-      }
-      i += 1
-    }
-    return undefined
-  }
-
-  const parseValue = (depth: number): boolean => {
-    if (depth > MAX_JSON_NESTING_DEPTH) return false
-    skipWs()
-    if (i >= n) return false
-    const ch = text[i]!
-    if (ch === '{') return parseObject(depth)
-    if (ch === '[') {
-      i += 1
-      skipWs()
-      if (i < n && text[i] === ']') {
-        i += 1
-        return true
-      }
-      while (i < n) {
-        if (!parseValue(depth + 1)) return false
-        skipWs()
-        if (i < n && text[i] === ',') {
-          i += 1
-          continue
-        }
-        if (i < n && text[i] === ']') {
-          i += 1
-          return true
-        }
-        return false
-      }
-      return false
-    }
-    if (ch === '"') return parseString() !== undefined
-    if (text.startsWith('true', i)) { i += 4; return true }
-    if (text.startsWith('false', i)) { i += 5; return true }
-    if (text.startsWith('null', i)) { i += 4; return true }
-    // JSON number
-    const numEnd = scanJsonNumberEnd(text, i)
-    if (numEnd < 0) return false
-    i = numEnd
-    return true
-  }
-
-  const parseObject = (depth: number): boolean => {
-    if (text[i] !== '{') return false
-    i += 1
-    skipWs()
-    if (i < n && text[i] === '}') {
-      i += 1
-      return true
-    }
-    const seenExact = new Set<string>()
-    const seenLower = depth === 0 ? new Set<string>() : undefined
-    while (i < n) {
-      skipWs()
-      const key = parseString()
-      if (!key) return false
-      if (depth === 0 && key.hasEscape) return false
-      if (seenExact.has(key.value)) return false
-      seenExact.add(key.value)
-      if (seenLower) {
-        const lower = key.value.toLowerCase()
-        if (seenLower.has(lower)) return false
-        seenLower.add(lower)
-      }
-      skipWs()
-      if (i >= n || text[i] !== ':') return false
-      i += 1
-      if (!parseValue(depth + 1)) return false
-      skipWs()
-      if (i < n && text[i] === ',') {
-        i += 1
-        continue
-      }
-      if (i < n && text[i] === '}') {
-        i += 1
-        return true
-      }
-      return false
-    }
-    return false
-  }
-
-  if (!parseObject(0)) return false
-  skipWs()
-  return i === n
-}
-
-export function parseStrictJsonObject(raw: string): Record<string, unknown> | undefined {
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return undefined
-  if (!validateStrictJsonObject(trimmed)) return undefined
-  try {
-    const parsed = JSON.parse(trimmed) as unknown
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
-    return parsed as Record<string, unknown>
-  } catch {
-    return undefined
-  }
-}
-
-const parseJsonObject = parseStrictJsonObject
-
 /**
  * Verified read-only GraphQL (`H-3`):
  *  - MUST NOT carry any method-override header or `_method` parameter/field.
@@ -291,12 +113,20 @@ export function isVerifiedReadOnlyGraphqlQuery(
   headers?: Record<string, string | string[] | undefined>,
   options?: VerifiedGraphqlOptions,
 ): boolean {
-  const trimmed = (body ?? '').trim()
-  if (!trimmed || trimmed.length > MAX_GRAPHQL_READONLY_BODY_CHARS) return false
-
   // H-3 / R3-H-1(b): deny method overrides or override-risk bodies on GraphQL reads.
   const override = detectMethodOverride({ method: options?.method ?? 'POST', pathAndQuery, headers, body })
-  if (override.hasOverrideRisk) return false
+  return !override.hasOverrideRisk && isReadOnlyGraphqlRequestShape(pathAndQuery, body, headers, options)
+}
+
+/** `isVerifiedReadOnlyGraphqlQuery` minus the override scan, for callers that already ran `detectMethodOverride`. */
+function isReadOnlyGraphqlRequestShape(
+  pathAndQuery: string,
+  body: string | null | undefined,
+  headers?: Record<string, string | string[] | undefined>,
+  options?: VerifiedGraphqlOptions,
+): boolean {
+  const trimmed = (body ?? '').trim()
+  if (!trimmed || trimmed.length > MAX_GRAPHQL_READONLY_BODY_CHARS) return false
 
   // 0-FP: only a host-confirmed endpoint qualifies; a cold-start POST (any path, even a valid shorthand document) is a write.
   const confirmed = options?.confirmedEndpoints ?? []
@@ -321,7 +151,7 @@ export function isVerifiedReadOnlyGraphqlQuery(
   if (!isJsonOrUnspecified) return false
 
   if (trimmed.startsWith('{')) {
-    const envelope = parseJsonObject(trimmed)
+    const envelope = parseStrictJsonObject(trimmed)
     if (!envelope) return false
     if (!Object.prototype.hasOwnProperty.call(envelope, 'query')) return false
     const keys = Object.keys(envelope)
@@ -433,9 +263,12 @@ export function evaluateScopeRequest(policy: ScopePolicy, request: ScopeRequest)
 
   if (readOnly) return allow('target')
   const confirmedEndpoints = request.confirmedGraphqlEndpoints ?? policy.confirmedGraphqlEndpoints
-  if (canonical !== null && !override.hasOverrideRisk && effectiveMethod === 'POST' && isVerifiedReadOnlyGraphqlQuery(canonical, request.body, request.headers, {
-    ...(confirmedEndpoints !== undefined ? { confirmedEndpoints } : {}), origin, method: effectiveMethod,
-  })) {
+  // `override` was scanned above with this canonical path, headers and body; never re-scan the body.
+  const graphqlRead = canonical !== null && !override.hasOverrideRisk && effectiveMethod === 'POST'
+    && isReadOnlyGraphqlRequestShape(canonical, request.body, request.headers, {
+      ...(confirmedEndpoints !== undefined ? { confirmedEndpoints } : {}), origin, method: effectiveMethod,
+    })
+  if (graphqlRead) {
     return allow('target', 'Verified read-only GraphQL query.')
   }
 
@@ -452,9 +285,7 @@ export function evaluateScopeRequest(policy: ScopePolicy, request: ScopeRequest)
     return allow('target', `Explicit ${request.hook} hook context.`)
   }
   const ignoreHostInjected = Boolean(request.derivedEnvironmentMode ?? policy.derivedEnvironmentMode)
-  if (canonical !== null && requestCarriesTenantTag({ ...request, pathAndQuery: canonical }, policy.tenantTag, {
-    ignoreHostInjectedHeaders: ignoreHostInjected, ignoreHostInjectedBodyFields: ignoreHostInjected,
-  })) {
+  if (canonical !== null && requestCarriesTenantTag({ ...request, pathAndQuery: canonical }, policy.tenantTag, { ignoreHostInjected })) {
     return allow('target', 'Mutation targets a run-tagged synthetic test tenant.')
   }
   return deny('staging_untagged_mutation', 'target', `staging_isolated mutations must target the run-tagged tenant "${policy.tenantTag ?? tenantTagForRun(policy.runId ?? '')}" or an explicit setup/cleanup hook.`)

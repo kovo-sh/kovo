@@ -3,7 +3,7 @@
  * detour). From the `job-done` pre-merge seam, after the job's commits are pulled back and BEFORE the
  * pre-gate oxfmt / any merge or `ok` report:
  *   `branchOwnChanges` (dispatch-branch-changes.mts: the branch's own commits, never mainline commits it merged)
- *   ∩ (`scripts/kernel-manifest.json` ∪ `src/server/kernel/**`).
+ *   ∩ the kernel lane (`kernelLaneFilesTouched`: manifest entries ∪ `src/server/kernel/**` ∪ the manifest itself).
  * A non-empty intersection on a job without `allowKernel` (`--allow-kernel` / `"allowKernel": true`) or the
  * R3-05 lane (`--kernel-review` / `"kernelReview": true`) fails the job with `KERNEL_MANIFEST_VIOLATION`
  * listing every offending file. The branch and worktree are left untouched for inspection. An unreadable
@@ -12,18 +12,15 @@
  */
 
 import { BranchChangesError, branchOwnChanges } from './dispatch-branch-changes.mts'
-import { KERNEL_REVIEW_BASE, loadKernelManifest } from './kovo-dispatch-kernel-review.mjs'
+import {
+  KERNEL_REVIEW_BASE,
+  kernelLaneFilesTouched,
+  loadKernelManifest,
+} from './kovo-dispatch-kernel-review.mjs'
 import { kernelReviewRequiredDetail } from './kovo-dispatch-auto-merge.mts'
 
 const KERNEL_MANIFEST_VIOLATION = 'KERNEL_MANIFEST_VIOLATION'
 const KERNEL_MANIFEST_GUARD_FAILED = 'KERNEL_MANIFEST_GUARD_FAILED'
-const KERNEL_DIR_PREFIX = 'src/server/kernel/'
-
-/** Sorted changed paths that are kernel-manifest files or live under `src/server/kernel/`. */
-function kernelGuardHits(changed, kernel) {
-  const hit = p => kernel.has(p) || p.startsWith(KERNEL_DIR_PREFIX)
-  return [...new Set(changed.map(p => p.trim()).filter(p => p && hit(p)))].sort()
-}
 
 /**
  * job-done ctx fields: the pre-merge seam trigger (`kernelReview`) is on for every implement job so the
@@ -66,7 +63,7 @@ function checkKernelManifestGuard(job, deps) {
     if (!(err instanceof BranchChangesError)) throw err
     return fail(`cannot read own changes ${base}..${job.branch}: ${err.message}`)
   }
-  const kernelFiles = kernelGuardHits(changed, kernel)
+  const kernelFiles = kernelLaneFilesTouched(changed, kernel)
   const reviewRequired = kernelReviewRequiredDetail(job, kernelFiles)
   if (reviewRequired && job.allowKernel) {
     say(
@@ -94,6 +91,24 @@ function checkKernelManifestGuard(job, deps) {
     detail: `${KERNEL_MANIFEST_VIOLATION} files=${files}`,
     reason: 'kernel-files',
     kernelFiles,
+  }
+}
+
+/**
+ * Auto-repair classification scope: `{ touchesKernel }` from the branch's own changes ∩ kernel files. An
+ * unreadable manifest or undiffable branch counts as touching the kernel (R3-05 hard stops stay armed).
+ */
+export function branchKernelScope({ repoRoot, branch, baseSha, say }) {
+  try {
+    const changed = branchOwnChanges({ repoRoot, branch, baseSha: baseSha || KERNEL_REVIEW_BASE })
+    return {
+      touchesKernel: kernelLaneFilesTouched(changed, loadKernelManifest(repoRoot)).length > 0,
+    }
+  } catch (err) {
+    say(
+      `[kovo-dispatch] KERNEL_SCOPE_UNKNOWN branch=${branch} (${err?.message ?? err}; kernel-review stays armed)`,
+    )
+    return { touchesKernel: true } // fail closed: unknown scope keeps kernel-review a hard stop
   }
 }
 

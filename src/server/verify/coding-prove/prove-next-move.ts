@@ -8,6 +8,8 @@
  *   - `retry_unchanged`       transient / host-resuppliable window (throttling, tainted window, rebindable control)
  *   - `environment_blocked`   host glue or the safety gate held the round (no kernel verdict on the target)
  *   - `target_enforced_pivot` the probe was denied (401 / 403 / 404): the target enforces this operation
+ *   - `reanchor_retry`        a refutation of the proof SETUP (an effective share/grant reached the attacker in the
+ *                             window): re-run with a fresh isolated principal_b canary / never-shared resource
  *   - `target_refuted`        an explicitly classified kernel refutation (the target behaved safely)
  *   - `evidence_gap`          premise / custody / integrity evidence missing with no host-derivable correction
  */
@@ -22,6 +24,7 @@ export type ProveNextMoveClass =
   | 'retry_unchanged'
   | 'environment_blocked'
   | 'target_enforced_pivot'
+  | 'reanchor_retry'
   | 'target_refuted'
   | 'evidence_gap'
 
@@ -44,6 +47,13 @@ export interface ProveNextMove {
 
 /** Lattice `glue` codes that are host scheduling artifacts (throttling): the same script may settle on retry. */
 const TRANSIENT_GLUE_CODES: ReadonlySet<string> = new Set(['throttled_429', 'throttled_503'])
+
+/**
+ * Lattice `flash_suppliable` kernel rejects (never a lead, never a refutation) of a contaminated proof SETUP: the
+ * attacker held a legitimate share/grant of the victim object in the window, so the claim stays live on an isolated
+ * anchor. A plain unchanged re-run would trip the same grant again, so these coach a re-anchor instead.
+ */
+const REANCHORABLE_SETUP_CODES: ReadonlySet<string> = new Set(['intervening_share_or_grant'])
 
 const DENIED_PROBE_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 
@@ -68,6 +78,16 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
   const code = facts.reasonCode
   switch (cls) {
     case 'flash_suppliable':
+      if (REANCHORABLE_SETUP_CODES.has(code.trim().toLowerCase())) {
+        return deniedOr(
+          facts,
+          move(
+            'reanchor_retry',
+            `${code}: a share/grant reached the attacker in the proof window; re-run with a freshly minted ` +
+              'isolated principal_b canary on a never-shared resource (no share/grant/invite step in the round)',
+          ),
+        )
+      }
       return move(
         'retry_unchanged',
         `${code} is host-resuppliable; re-run the same script unchanged`,

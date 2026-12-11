@@ -1,16 +1,14 @@
 /**
- * Role-premise projection parity: the live RBAC verifier's host premises (`buildHostRolePremisesFromPolicy`) and the
+ * Role-premise projection parity: the host-tenancy helpers' host premises (`buildHostRolePremisesFromPolicy`) and the
  * structural coverage index (`buildPolicyOperationIndex`) read ONE projection (`role-premise-projection.ts`), so
  * `op_guarded` is claimed only where the kernel can bind a premise. A restricted operation the projection cannot bind
  * (weak role-less permission guard, non-privileged role premise, a privileged role absent from the guard evidence)
- * settles `op_guarded_unbindable` with a `weak_perm_only` basis instead of a generic missing-premise loop
- * (control vs. variant; the settlement never refutes, never confirms, and the kernel stays untouched).
+ * classifies `op_guarded_unbindable`, never `op_guarded` (the kernel stays untouched).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { settleVerifyFindingRejection } from '../src/server/engine/verify-reject-leads.ts'
-import type { RecordedRequestExchange } from '../src/server/verify/compiler/trace-proof-compiler-types.ts'
-import { buildHostRolePremisesFromPolicy as verifierProjection } from '../src/server/verify/inline/live-tenancy-verifier.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
+import { buildHostRolePremisesFromPolicy as verifierProjection } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   buildPolicyOperationIndex,
   classifyExchangePremiseCoverage,
@@ -23,8 +21,6 @@ import {
 } from '../src/server/verify/inline/role-premise-projection.ts'
 
 const ORIGIN = 'https://app.example.test'
-const RBAC = 'intra_tenant_rbac_bfla'
-const MISSING = 'missing_role_restriction_premise'
 
 const guardPremise = (
   operationHint: string,
@@ -67,21 +63,7 @@ const exchange = (id: string, method: string, pathAndQuery: string): RecordedReq
   timestampMs: 1,
 })
 
-function settle(ex: RecordedRequestExchange, code = MISSING) {
-  const reports: Array<{ status: string }> = []
-  const settled = settleVerifyFindingRejection(
-    { report: r => void reports.push(r as unknown as { status: string }) },
-    null,
-    { oracle: RBAC, terminalExchangeId: ex.exchangeId },
-    { verified: false, mode: 'A', failureCode: code, rejectedBy: `kernel:${RBAC}` },
-    [ex.exchangeId],
-    [ex],
-    INDEX,
-  )
-  return { settled, status: reports[0]?.status }
-}
-
-test('parity: the verifier re-exports the ONE projection and the index guarded set is exactly its bindable keys', () => {
+test('parity: the host-tenancy helpers re-export the ONE projection and the index guarded set is exactly its bindable keys', () => {
   assert.equal(verifierProjection, buildHostRolePremisesFromPolicy)
   const hostKeys = [...new Set(verifierProjection(MODEL.rolePremises).map(p => p.operationKey))]
   assert.deepEqual(hostKeys, ['DELETE /api/widgets/:id'])
@@ -96,53 +78,18 @@ test('parity: the verifier re-exports the ONE projection and the index guarded s
   assert.deepEqual(INDEX.unguarded, ['GET /api/widgets/:id/stats'])
 })
 
-test('(a) a kernel-bindable premise classifies op_guarded and keeps the premise_gap follow-up without a pivot basis', () => {
-  const ex = exchange('hx_del', 'DELETE', '/api/widgets/4021')
-  assert.equal(classifyExchangePremiseCoverage(ex, INDEX), 'op_guarded')
-  const { settled, status } = settle(ex)
-  assert.deepEqual(
-    [
-      settled?.reason,
-      settled?.rejectClass,
-      settled?.premiseCoverage,
-      settled?.premiseBasis,
-      status,
-    ],
-    [MISSING, 'premise_gap', 'op_guarded', undefined, 'needs_follow_up'],
-  )
-})
-
-test('(b) weak_perm-only and unbindable role premises settle op_guarded_unbindable with a weak_perm_only basis', () => {
-  const weak = exchange('hx_patch', 'PATCH', '/api/widgets/4021')
-  const nonPriv = exchange('hx_share', 'POST', '/api/widgets/4021/share')
-  const unnamed = exchange('hx_lock', 'POST', '/api/widgets/4021/lock')
-  for (const ex of [weak, nonPriv, unnamed]) {
-    const { settled, status } = settle(ex)
-    assert.deepEqual(
-      [
-        settled?.reason,
-        settled?.rejectClass,
-        settled?.premiseCoverage,
-        settled?.premiseBasis,
-        status,
-      ],
-      [MISSING, 'premise_gap', 'op_guarded_unbindable', 'weak_perm_only', 'needs_follow_up'],
-      ex.exchangeId,
-    )
-  }
-})
-
-test('(c) zero FP: unguarded stays final, unbound stays a gap, non-premise codes are never re-routed', () => {
-  const stats = settle(exchange('hx_stats', 'GET', '/api/widgets/4021/stats'))
-  assert.deepEqual(
-    [stats.settled?.reason, stats.settled?.premiseCoverage, stats.settled?.premiseBasis],
-    ['premise_not_applicable', 'op_unguarded', undefined],
-  )
-  const unbound = settle(exchange('hx_other', 'DELETE', '/api/gadgets/4021'))
-  assert.deepEqual(
-    [unbound.settled?.reason, unbound.settled?.premiseCoverage, unbound.status],
-    [MISSING, 'op_unbound', 'needs_follow_up'],
-  )
+test('coverage classes: bindable -> op_guarded; weak_perm-only / unbindable -> op_guarded_unbindable; zero FP otherwise', () => {
+  const cover = (id: string, method: string, path: string) =>
+    classifyExchangePremiseCoverage(exchange(id, method, path), INDEX)
+  assert.equal(cover('hx_del', 'DELETE', '/api/widgets/4021'), 'op_guarded')
+  for (const [id, method, path] of [
+    ['hx_patch', 'PATCH', '/api/widgets/4021'],
+    ['hx_share', 'POST', '/api/widgets/4021/share'],
+    ['hx_lock', 'POST', '/api/widgets/4021/lock'],
+  ] as const)
+    assert.equal(cover(id, method, path), 'op_guarded_unbindable', id)
+  assert.equal(cover('hx_stats', 'GET', '/api/widgets/4021/stats'), 'op_unguarded')
+  assert.equal(cover('hx_other', 'DELETE', '/api/gadgets/4021'), 'op_unbound')
   // No model at all: nothing is guarded, unbindable or settled final.
   assert.deepEqual(buildPolicyOperationIndex(null), { guarded: [], unguarded: [] })
 })

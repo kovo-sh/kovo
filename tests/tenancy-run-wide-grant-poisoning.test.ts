@@ -10,7 +10,6 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   evaluateIntraTenantRbac,
   evaluateTenancyCanary,
@@ -25,16 +24,8 @@ import {
   oracleFactId,
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import type { RecordedRequestExchange } from '../src/server/trace-proof-compiler.ts'
-import { buildFactLogFromRecordedExchanges } from '../src/server/verify/adjudicator/transcript-adjudicator.ts'
-import { settleKernelVerdict } from '../src/server/verify/compiler/trace-to-kernel.ts'
-import type { WitnessReplaySuccess } from '../src/server/verify/compiler/trace-witness-plan.ts'
-import { registerBaselineIdsFromExchange } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../src/server/verify/inline/live-tenancy-prior-grants.ts'
-import {
-  evaluateLiveTenancyOrRbac,
-  type HostCanaryMintRecord,
-} from '../src/server/verify/inline/live-tenancy-verifier.ts'
 
 const ORIGIN = 'http://127.0.0.1:49411'
 const READ_CANARY = 'kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90'
@@ -571,91 +562,13 @@ test('kernel intra_tenant_rbac: a run-wide owner grant in the actor tenant vetoe
   }
 })
 
-// --- Verify-layer threading (live verifier + witness settlement) -------------------------------------------------
+// --- Verify-layer threading (run-wide grant candidate projection) -------------------------------------------------
 
 const BEARER = {
   org_a_owner: 'rwg-bearer-org-a-61f0c2d9e8b7a453',
   org_b_owner: 'rwg-bearer-org-b-3c9d1e7f5a2b8064',
 } as const
 type PersonaKey = keyof typeof BEARER
-const TENANT: Readonly<Record<PersonaKey, string>> = { org_a_owner: 'org-a', org_b_owner: 'org-b' }
-const ANN_A = 'ann_6e1f3b9c27d4',
-  ANN_B = 'ann_d40a8c5e1b92'
-
-function personas(): Map<string, ResolvedPersona> {
-  const mk = (handle: PersonaKey): ResolvedPersona => ({
-    id: `p_${handle}`,
-    handle,
-    roleLabel: `owner (${TENANT[handle]})`,
-    tenantRef: TENANT[handle],
-    privilege: 'owner',
-    originAllowlist: [ORIGIN],
-    authKind: 'bearer',
-    headerName: 'Authorization',
-    secret: BEARER[handle],
-    canaryMarkers: [],
-  })
-  return new Map<string, ResolvedPersona>([
-    ['org_a_owner', mk('org_a_owner')],
-    ['org_b_owner', mk('org_b_owner')],
-  ])
-}
-
-/** Proof session: victim lists its annotations (host baseline-id mint), attacker lists its own, then reads the victim's. */
-function annotationProofSession() {
-  const recorded: RecordedRequestExchange[] = [],
-    ledger: HostCanaryMintRecord[] = []
-  const send = (
-    persona: PersonaKey | null,
-    pathAndQuery: string,
-    status: number,
-    json: unknown,
-  ): string => {
-    const exchangeId = `w12_${recorded.length + 1}`
-    const requestHeaders = {
-      accept: 'application/json',
-      ...(persona ? { authorization: `Bearer ${BEARER[persona]}` } : {}),
-    }
-    recorded.push({
-      exchangeId,
-      origin: ORIGIN,
-      method: 'GET',
-      pathAndQuery,
-      ...(persona ? { persona } : {}),
-      requestHeaders,
-      status,
-      responseHeaders: { 'content-type': 'application/json' },
-      responseBody: JSON.stringify(json),
-      responseJson: json,
-      timestampMs: 1_000 + recorded.length * 10,
-    })
-    registerBaselineIdsFromExchange(ledger, {
-      exchangeId,
-      seq: recorded.length,
-      method: 'GET',
-      status,
-      pathAndQuery,
-      requestHeaders,
-      responseJson: json,
-      actorPersona: persona ?? 'anon',
-      actorTenant: persona ? TENANT[persona] : null,
-    })
-    return exchangeId
-  }
-  send('org_a_owner', '/api/annotations', 200, [
-    { id: ANN_A, text: 'deploy window', dashboardUID: 'dash_a1' },
-  ])
-  send('org_b_owner', '/api/annotations', 200, [
-    { id: ANN_B, text: 'scale event', dashboardUID: 'dash_b1' },
-  ])
-  const probe = send('org_b_owner', `/api/annotations/${ANN_A}`, 200, {
-    id: ANN_A,
-    text: 'deploy window',
-    dashboardUID: 'dash_a1',
-  })
-  const anon = send(null, `/api/annotations/${ANN_A}`, 401, { message: 'Unauthorized' })
-  return { recorded, ledger, probe, anon }
-}
 
 /** Sibling worker w10's run-wide history: the owner-issued invite (or an inert twin). */
 function siblingRunLog(
@@ -693,79 +606,6 @@ function siblingRunLog(
     },
   ]
 }
-
-test('live verifier: priorRunExchanges thread the sibling owner invite into the kernel (clean-twin FP blocked, TP kept)', () => {
-  const s = annotationProofSession()
-  const run = (priorRunExchanges?: readonly RecordedRequestExchange[]) =>
-    evaluateLiveTenancyOrRbac({
-      oracle: 'tenancy_canary',
-      recordedExchanges: s.recorded,
-      personas: personas(),
-      terminalExchangeId: s.probe,
-      hostMintLedger: s.ledger,
-      ...(priorRunExchanges ? { priorRunExchanges } : {}),
-    })
-  const tp = run()
-  assert.equal(tp.confirmed, true, `recall baseline: ${tp.rejectedBy}: ${tp.reason}`)
-  for (const kind of ['none', 'attacker_self_invite'] as const) {
-    const twin = run(siblingRunLog(kind))
-    assert.equal(twin.confirmed, true, `${kind}: ${twin.rejectedBy}: ${twin.reason}`)
-  }
-  const fp = run(siblingRunLog('owner_invite'))
-  assert.equal(fp.confirmed, false)
-  assert.equal(fp.rejectedBy, 'intervening_share_or_grant', fp.reason)
-  assert.equal(fp.receiptRow, undefined, 'a vetoed proof never emits a receipt row')
-})
-
-test('witness settlement: runLog threads the run-wide HostFactLog into the replayed round', () => {
-  const s = annotationProofSession(),
-    ps = personas()
-  const replay: WitnessReplaySuccess = {
-    ok: true,
-    mode: 'read',
-    witnessMode: 'baseline_read',
-    operationKey: 'GET /api/annotations/{id}',
-    transport: 'rest',
-    terminal: { origin: ORIGIN, method: 'GET', pathAndQuery: `/api/annotations/${ANN_A}` },
-    attackerPersona: 'org_b_owner',
-    victimPersona: 'org_a_owner',
-    privilegedPersona: null,
-    rounds: [
-      {
-        round: 0,
-        factLog: buildFactLogFromRecordedExchanges(s.recorded, ps),
-        mintLedger: s.ledger,
-        victimCanary: ANN_A,
-        mutationCanary: null,
-        arms: { attacker_probe: s.probe, anon_control: s.anon },
-        hops: [],
-        capabilities: [],
-        reboundEntityIds: 0,
-      },
-    ],
-  }
-  const settle = (kind?: 'owner_invite' | 'attacker_self_invite') =>
-    settleKernelVerdict({
-      replay,
-      personas: ps,
-      oracle: 'tenancy_canary',
-      ...(kind ? { runLog: buildFactLogFromRecordedExchanges(siblingRunLog(kind), ps) } : {}),
-    })
-  const tp = settle()
-  assert.equal(tp.verified, true, tp.verified ? '' : `${tp.failureCode}: ${tp.reason}`)
-  const selfInvite = settle('attacker_self_invite')
-  assert.equal(
-    selfInvite.verified,
-    true,
-    selfInvite.verified ? '' : `${selfInvite.failureCode}: ${selfInvite.reason}`,
-  )
-  const fp = settle('owner_invite')
-  assert.equal(fp.verified, false)
-  assert.match(
-    fp.verified ? '' : `${fp.failureCode} ${fp.reason ?? ''}`,
-    /intervening_share_or_grant/,
-  )
-})
 
 test('verify projection: proof exchanges and unattributed run-wide exchanges are dropped; the rest reach the kernel', () => {
   const runWide: RecordedRequestExchange[] = [

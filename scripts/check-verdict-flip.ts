@@ -17,7 +17,6 @@
  * Usage:
  *   node scripts/check-verdict-flip.ts [--base <ref>] [--root <dir>] [--json] [-h|--help]
  */
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -28,6 +27,7 @@ import {
   type ParsedDiffFile,
 } from './check-contract-change.ts'
 import { KERNEL_TEST_RE } from './test-tiers.ts'
+import { gateGitRead, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
 
 export type VerdictFlipHitKind =
   | 'verdict_assertion_flip'
@@ -354,6 +354,63 @@ function detectCorpusFileHits(fileEntry: ParsedDiffFile, meta: DiffFileMeta | un
   return hits
 }
 
+type PolarLine = { lineNo: number; text: string; polarity: 'true' | 'false' }
+
+const VERDICT_LITERAL_RE = /\b(?:true|false)\b|(['"])(?:confirmed|rejected|unconfirmed|denied|false_positive|not_confirmed)\1/gi
+
+/** Verdict line identity with every polarity literal masked: same key = same case/assertion row. */
+function verdictLineKey(text: string): string {
+  return normalizeJsonOrCodeLine(stripLineComment(text)).replace(VERDICT_LITERAL_RE, '<V>').replace(/\s+/g, ' ')
+}
+
+/** True iff `sub` appears in `sup` as an order-preserving subsequence. */
+function isOrderedSubsequence(sub: readonly string[], sup: readonly string[]): boolean {
+  let j = 0
+  for (const v of sub) {
+    while (j < sup.length && sup[j] !== v) j += 1
+    if (j === sup.length) return false
+    j += 1
+  }
+  return true
+}
+
+/**
+ * Per-key verdict polarity diff for one hunk. Removed/added verdict lines are paired by their text
+ * with the polarity literal masked; a key whose ordered polarity sequence is not preserved in the
+ * added side (flip, swap, or removal) is a hit even when the hunk's true/false totals balance.
+ * Lines whose key changed entirely (renames) fall back to the per-polarity count comparison.
+ */
+function findVerdictPolarityChange(
+  removed: readonly PolarLine[],
+  added: readonly PolarLine[],
+): { removed: PolarLine; added: PolarLine | undefined } | null {
+  const group = (lines: readonly PolarLine[]) => {
+    const byKey = new Map<string, PolarLine[]>()
+    for (const l of lines) {
+      const k = verdictLineKey(l.text)
+      byKey.set(k, [...(byKey.get(k) ?? []), l])
+    }
+    return byKey
+  }
+  const remByKey = group(removed)
+  const addByKey = group(added)
+  for (const [key, rems] of remByKey) {
+    const adds = addByKey.get(key)
+    if (!adds) continue
+    const remSeq = rems.map(r => r.polarity)
+    if (isOrderedSubsequence(remSeq, adds.map(a => a.polarity))) continue
+    const idx = rems.findIndex((r, i) => adds[i]?.polarity !== r.polarity)
+    const at = Math.max(0, idx)
+    return { removed: rems[at]!, added: adds[at] ?? adds.find(a => a.polarity !== rems[at]!.polarity) }
+  }
+  const remLeft = removed.filter(r => !addByKey.has(verdictLineKey(r.text)))
+  const addLeft = added.filter(a => !remByKey.has(verdictLineKey(a.text)))
+  const count = (lines: readonly PolarLine[], p: 'true' | 'false') => lines.filter(l => l.polarity === p).length
+  const flipped = remLeft.find(r => count(remLeft, r.polarity) > count(addLeft, r.polarity))
+  if (!flipped) return null
+  return { removed: flipped, added: addLeft.find(a => a.polarity !== flipped.polarity) ?? addLeft[0] }
+}
+
 function detectKernelTestHits(fileEntry: ParsedDiffFile, meta: DiffFileMeta | undefined): VerdictFlipHit[] {
   const hits: VerdictFlipHit[] = []
   if (meta?.isNewFile) return hits
@@ -364,23 +421,16 @@ function detectKernelTestHits(fileEntry: ParsedDiffFile, meta: DiffFileMeta | un
     // 1. Check verdict polarity changes (`true <-> false` flips or deleted verdict assertions).
     const remVerdicts = hunk.removed
       .map(r => ({ ...r, polarity: extractVerdictPolarity(r.text) }))
-      .filter((r): r is { lineNo: number; text: string; polarity: 'true' | 'false' } => r.polarity !== null)
+      .filter((r): r is PolarLine => r.polarity !== null)
 
     const addVerdicts = hunk.added
       .map(a => ({ ...a, polarity: extractVerdictPolarity(a.text) }))
-      .filter((a): a is { lineNo: number; text: string; polarity: 'true' | 'false' } => a.polarity !== null)
+      .filter((a): a is PolarLine => a.polarity !== null)
 
     if (remVerdicts.length > 0) {
-      const remCounts = { true: 0, false: 0 }
-      const addCounts = { true: 0, false: 0 }
-      for (const r of remVerdicts) remCounts[r.polarity] += 1
-      for (const a of addVerdicts) addCounts[a.polarity] += 1
-
-      if (remCounts.true > addCounts.true || remCounts.false > addCounts.false) {
-        const flippedRem =
-          remVerdicts.find(r => remCounts[r.polarity] > addCounts[r.polarity]) ?? remVerdicts[0]!
-        const oppositeAdd =
-          addVerdicts.find(a => a.polarity !== flippedRem.polarity) ?? addVerdicts[0]
+      const flip = findVerdictPolarityChange(remVerdicts, addVerdicts)
+      if (flip) {
+        const { removed: flippedRem, added: oppositeAdd } = flip
         hits.push({
           kind: 'verdict_assertion_flip',
           file: fileEntry.file,
@@ -503,20 +553,6 @@ export function evaluateVerdictFlipCommit(opts: {
   }
 }
 
-function runGit(rootDir: string, args: string[]): { ok: boolean; stdout: string } {
-  try {
-    const stdout = execFileSync('git', args, {
-      cwd: rootDir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 16 * 1024 * 1024,
-    })
-    return { ok: true, stdout }
-  } catch {
-    return { ok: false, stdout: '' }
-  }
-}
-
 export function checkVerdictFlipRepo(opts: CheckVerdictFlipRepoOptions = {}): VerdictFlipRepoResult {
   const startedAt = performance.now()
   const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
@@ -535,41 +571,29 @@ export function checkVerdictFlipRepo(opts: CheckVerdictFlipRepoOptions = {}): Ve
   }
 
   const range = `${baseRef}..HEAD`
-  const revList = runGit(rootDir, ['rev-list', '--reverse', '--no-merges', range])
-  const shas = revList.ok
-    ? revList.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-    : []
-
+  // Every read below is verdict-bearing: a failed or oversized read throws GateGitReadError (never an empty diff).
+  const listLines = (args: string[]) => gateGitRead(rootDir, args).split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const shas = listLines(['rev-list', '--reverse', '--no-merges', range])
   // Fallback for ranges containing only merge commits (e.g. a squash/merge commit).
-  const targetShas =
-    shas.length > 0
-      ? shas
-      : runGit(rootDir, ['rev-list', '--reverse', range]).stdout
-          .split(/\r?\n/)
-          .map(s => s.trim())
-          .filter(Boolean)
+  const targetShas = shas.length > 0 ? shas : listLines(['rev-list', '--reverse', range])
 
   const commits: VerdictFlipCommitResult[] = []
   for (const sha of targetShas) {
-    const msgRes = runGit(rootDir, ['show', '-s', '--format=%B', sha])
-    const commitMessage = msgRes.stdout
+    const commitMessage = gateGitRead(rootDir, ['show', '-s', '--format=%B', sha])
     const subject = commitMessage.split(/\r?\n/).find(l => l.trim().length > 0)?.trim() ?? ''
-    const diffRes = runGit(rootDir, [
+    const diffText = gateGitRead(rootDir, [
       '-c', 'diff.mnemonicPrefix=false',
       '-c', 'diff.noprefix=false',
       'show', '--no-ext-diff', '--first-parent', '-m', '--format=', '--unified=3', sha,
     ])
-    const filesRes = runGit(rootDir, ['diff-tree', '--no-commit-id', '--name-only', '-r', '--first-parent', '-m', sha])
-    const changedFiles = filesRes.ok
-      ? filesRes.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
-      : undefined
+    const changedFiles = listLines(['diff-tree', '--no-commit-id', '--name-only', '-r', '--first-parent', '-m', sha])
 
     commits.push(
       evaluateVerdictFlipCommit({
         sha,
         subject,
         commitMessage,
-        diffText: diffRes.stdout,
+        diffText,
         changedFiles,
         rootDir,
       }),
@@ -652,15 +676,17 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     return 2
   }
 
-  const result = checkVerdictFlipRepo({ rootDir, baseRef })
-  if (json) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-  } else {
-    const report = `${formatVerdictFlipReport(result)}\n`
-    if (result.ok) process.stdout.write(report)
-    else process.stderr.write(report)
-  }
-  return result.ok ? 0 : 1
+  return runGateFailingClosedOnGitRead('check-verdict-flip', json, () => {
+    const result = checkVerdictFlipRepo({ rootDir, baseRef })
+    if (json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+    } else {
+      const report = `${formatVerdictFlipReport(result)}\n`
+      if (result.ok) process.stdout.write(report)
+      else process.stderr.write(report)
+    }
+    return result.ok ? 0 : 1
+  })
 }
 
 const isMain = process.argv[1] ? import.meta.url === pathToFileURL(resolve(process.argv[1])).href : false

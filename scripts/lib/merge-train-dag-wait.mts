@@ -5,10 +5,14 @@
  * replaced head is UNRESOLVED. While the ticket is still `queued` / `in_flight`, a red `main-red.lock`, a
  * kicked sweep that reports BLOCKED_RED_LOCK / CYCLE_FAILED / STOPPED (operator-killed consumer, merge-batch
  * child that died with an empty summary) is only a logged WAITING progress line: the queue still owns the
- * ticket and a later sweep lands or fails it. No sweep is kicked while the red lock is present. When the
- * deadline passes with the ticket still queued, the wait returns the non-failure STILL_QUEUED (exit 0), so
- * auto-repair (which only handles failed merges) never re-dispatches a branch the queue will still land.
+ * ticket and a later sweep lands or fails it. No sweep is kicked while the red lock is present.
+ *
+ * Exit invariant: exit 0 <=> the ticket reached `landed`. When the deadline passes with the ticket still
+ * queued / in flight the branch is NOT on main, so the wait returns STILL_QUEUED with exit 1: DAG dependents
+ * never start from a main without it and merge-stream.sh never reports it landed. Auto-repair skips it by its
+ * distinct row detail (kovo-dispatch-results.mjs mergeFailureDetail), never re-dispatching a queued branch.
  */
+import { MERGE_STATUS } from './merge-status.mts'
 
 /** Queue states in which the ticket is still owned by the train (keep waiting). */
 const LIVE_STATES: ReadonlySet<string> = new Set(['queued', 'in_flight'])
@@ -90,7 +94,7 @@ export async function waitForTicket<O>(branch: string, sha: string, deps: WaitDe
       )
     lastReason = reason
     if (deps.now() >= deadline)
-      return deps.outcome(branch, 'STILL_QUEUED', 0, `ticket=${ticket.state}`)
+      return deps.outcome(branch, MERGE_STATUS.STILL_QUEUED, 1, `ticket=${ticket.state}`)
     if (red !== null || (sweep !== undefined && PAUSE_SWEEPS.has(sweep.status))) {
       await deps.sleep(deps.lockPollMs)
       sweep = undefined // re-read the ticket (and the red lock) before the next kick

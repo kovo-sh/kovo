@@ -10,6 +10,9 @@ import * as facade from '../src/server/verify/inline/exec-verify.ts'
 import { ExecVerifier, type ExecVerifyHost } from '../src/server/verify/inline/exec-verify.ts'
 import * as identity from '../src/server/verify/inline/exec-verify-finding-identity.ts'
 import * as findingStore from '../src/server/verify/inline/exec-verify-finding-store.ts'
+import * as replayFeedback from '../src/server/replay-feedback.ts'
+import * as replayVerifier from '../src/server/verify/replay/replay-verifier.ts'
+import { persistedAgentScriptOf } from '../src/server/verify/replay/replay-verifier.ts'
 import type { Candidate, Finding } from '../src/domain.ts'
 import type { EvidenceReview } from '../src/server/evidence-checks.ts'
 import type { Run } from '../src/server/store.ts'
@@ -62,7 +65,6 @@ describe('exec-verify facade re-exports', () => {
       [facade.agentProofAttribution, identity.agentProofAttribution],
       [facade.bindConfirmedFindingIdentity, identity.bindConfirmedFindingIdentity],
       [facade.cweFamilyForReceiptClass, identity.cweFamilyForReceiptClass],
-      [facade.extractSpecEndpointAndMethod, identity.extractSpecEndpointAndMethod],
       [facade.isLiveRuntimeVerificationRun, identity.isLiveRuntimeVerificationRun],
       [facade.probeCanaryClass, identity.probeCanaryClass],
       [facade.replayUnclassifiedConfirmationNote, identity.replayUnclassifiedConfirmationNote],
@@ -154,5 +156,69 @@ describe('ExecVerifier delegation to split modules', () => {
     assert.equal(record.existingId, 'f1')
     assert.equal(record.finding.title, 'HSTS could not be assessed')
     assert.equal(record.finding.scopeRevision, 2)
+  })
+})
+
+describe('retired replay-verifier shim stays pruned', () => {
+  test('verifier exposes only its own entrypoints plus the persisted-envelope reader', () => {
+    assert.deepEqual(Object.keys(replayVerifier).sort(), [
+      'RETIRED_LEGACY_SPEC_REASON',
+      'persistedAgentScriptOf',
+      'retestReplaySpec',
+      'verifyReplaySpec',
+    ])
+    assert.equal(replayVerifier.persistedAgentScriptOf, persistedAgentScriptOf)
+    assert.deepEqual(Object.keys(replayFeedback), ['buildInlineVerifyFeedback'])
+    assert.equal('extractSpecEndpointAndMethod' in facade, false)
+    assert.equal('extractSpecEndpointAndMethod' in identity, false)
+  })
+
+  test('a retired spec settles with zero-retry feedback and no wire exchanges', async () => {
+    const audits: string[] = []
+    const grant = {
+      canRead: () => true,
+      audit: (decision: string) => {
+        audits.push(decision)
+      },
+    }
+    const spec = {
+      version: 1,
+      kind: 'http_chain',
+      origin: 'https://app.test',
+      title: 'Retired DSL',
+      category: 'broken-access-control',
+      cwe: 'CWE-639',
+      severity: 'high',
+      severityRationale: 'Retired DSL kind',
+      impact: 'Cross-tenant read',
+      remediation: 'Enforce ownership checks',
+      recheckInstructions: 'Replay the probe step',
+      assertionsJq: '{ controlPassed: true, confirmed: true, observed: "x", expected: "x" }',
+      steps: [
+        {
+          id: 'c1',
+          role: 'control',
+          description: 'C',
+          request: { origin: 'https://app.test', method: 'GET', pathAndQuery: '/c' },
+        },
+        {
+          id: 'p1',
+          role: 'probe',
+          description: 'P',
+          request: { origin: 'https://app.test', method: 'GET', pathAndQuery: '/p' },
+        },
+      ],
+    }
+    const replay = await replayVerifier.verifyReplaySpec({
+      spec,
+      grant,
+      signal: AbortSignal.timeout(2_000),
+    } as unknown as Parameters<typeof replayVerifier.verifyReplaySpec>[0])
+    assert.equal(replay.verdict, 'dismissed')
+    assert.deepEqual(replay.exchanges, [])
+    assert.deepEqual(audits, [])
+    const feedback = replayFeedback.buildInlineVerifyFeedback(spec, replay, 1)
+    assert.equal(feedback.retriesRemaining, 0)
+    assert.equal(feedback.assertionSummary?.reason, replayVerifier.RETIRED_LEGACY_SPEC_REASON)
   })
 })

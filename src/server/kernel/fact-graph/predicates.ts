@@ -10,6 +10,7 @@ import {
   decodeBase64Ascii,
   threeAlignmentBase64Cores,
 } from './text-codecs.ts'
+import type { ByteReading } from './text-codecs.ts'
 import {
   foldStatus,
   outcomeIsAuthDenial,
@@ -18,18 +19,19 @@ import {
   outcomeIsOk,
 } from '../support/typed-outcome.ts'
 import type {
-  ControlBeforeProbeQuery,
   EvidenceFactGraph,
   FactExchange,
-  FactGraphPredicateQuery,
   FactPredicateOutcome,
-  InterveningStateGrantQuery,
   PublicAccessVetoQuery,
-  TargetBoundReadbackQuery,
 } from './types.ts'
 
-const MIN_SLIDING_WINDOW = 12,
-  MAX_WINDOWS = 512
+const MIN_SLIDING_WINDOW = 12
+/** Window count above which one linear set scan beats per-window `includes` (algorithm choice only; both are exact). */
+const SET_SCAN_MIN_WINDOWS = 32
+// Request-JSON reflection walk ceilings; a clipped walk falls back to the full JSON serialization (never silently dropped).
+const MAX_REQUEST_JSON_DEPTH = 6,
+  MAX_REQUEST_PARTS = 256,
+  MAX_REQUEST_ARRAY_ITEMS = 32
 const B64_CHUNK_RE = /[A-Za-z0-9+/_-]{12,}={0,2}/g
 const SHARE_OP_RE =
   /(?:share|grant|invite|collaborator|member|role|permission|acl|visibility|privacy|publish|audience|exposure|listed|discover)/i
@@ -172,7 +174,12 @@ export const isNotFoundOutcome = (exchange: FactExchange): boolean =>
     exchange.semanticOutcome === 'not_found' &&
     exchange.hasTypedDenialError &&
     !exchange.isSubstantive)
-function collectRequestParts(exchange: FactExchange): string[] {
+interface RequestParts {
+  readonly parts: readonly string[]
+  /** A walk ceiling truncated the request JSON and no complete serialization could replace it (fail closed). */
+  readonly clipped: boolean
+}
+function collectRequestParts(exchange: FactExchange): RequestParts {
   const parts: string[] = []
   const push = (v: string | null | undefined): void => {
     if (typeof v === 'string' && v.length > 0) parts.push(v)
@@ -186,70 +193,125 @@ function collectRequestParts(exchange: FactExchange): string[] {
       push(k)
       push(v)
     }
-  for (const [k, v] of Object.entries(exchange.requestHeaders))
-    if (!TRANSPORT_HDR_KEYS.has(k)) {
-      push(k)
-      push(v)
-    }
+  // Every request header value (transport-plane included: `user-agent`, `host`, `accept`, ...) can carry a
+  // caller-supplied needle, so none is exempt from the reflection scan.
+  for (const [k, v] of Object.entries(exchange.requestHeaders)) {
+    push(k)
+    push(v)
+  }
   push(exchange.requestBody)
+  let walkClipped = false
   const walk = (node: unknown, depth: number): void => {
-    if (depth > 6 || parts.length >= 256 || node === null || node === undefined) return
+    if (node === null || node === undefined) return
+    if (depth > MAX_REQUEST_JSON_DEPTH || parts.length >= MAX_REQUEST_PARTS) {
+      walkClipped = true
+      return
+    }
     if (typeof node === 'string' || typeof node === 'number') {
       push(String(node))
       return
     }
     if (Array.isArray(node)) {
-      for (const x of node.slice(0, 32)) walk(x, depth + 1)
+      if (node.length > MAX_REQUEST_ARRAY_ITEMS) walkClipped = true
+      for (const x of node.slice(0, MAX_REQUEST_ARRAY_ITEMS)) walk(x, depth + 1)
       return
     }
     if (typeof node === 'object')
       for (const v of Object.values(node as Record<string, unknown>)) walk(v, depth + 1)
   }
   walk(exchange.requestJson, 0)
-  return parts
+  if (!walkClipped) return { parts, clipped: false }
+  // Clipped walk: append the complete JSON serialization (canonicalization undoes JSON escapes) so leaves past the
+  // ceilings stay visible; an unserializable tree cannot be scanned and is reported clipped (callers fail closed).
+  let full: string | undefined
+  try {
+    full = JSON.stringify(exchange.requestJson)
+  } catch {
+    return { parts, clipped: true }
+  }
+  if (typeof full !== 'string') return { parts, clipped: true }
+  push(full)
+  return { parts, clipped: false }
 }
-/** Anti-reflection: URI/JSON/HTML/zero-width canonicalization, 3-alignment base64, and >=12-char sliding windows. */
+/** Exact: does `text` contain any `MIN_SLIDING_WINDOW`-char substring of `needle`? Every window, every offset. */
+function sharesSlidingWindow(text: string, needle: string): boolean {
+  const windows = needle.length - MIN_SLIDING_WINDOW + 1
+  if (windows <= 0 || text.length < MIN_SLIDING_WINDOW) return false
+  if (windows < SET_SCAN_MIN_WINDOWS) {
+    for (let i = 0; i < windows; i += 1)
+      if (text.includes(needle.slice(i, i + MIN_SLIDING_WINDOW))) return true
+    return false
+  }
+  const set = new Set<string>()
+  for (let i = 0; i < windows; i += 1) set.add(needle.slice(i, i + MIN_SLIDING_WINDOW))
+  for (let i = 0; i + MIN_SLIDING_WINDOW <= text.length; i += 1)
+    if (set.has(text.slice(i, i + MIN_SLIDING_WINDOW))) return true
+  return false
+}
+/**
+ * Anti-reflection: URI/JSON/HTML/zero-width canonicalization, 3-alignment base64, and >=12-char sliding windows.
+ *
+ * Untruncated: every request part is canonicalized whole and every sliding window of the needle is checked, so no
+ * scan ceiling can hide an encoded or split needle. The one unscannable case (a clipped request-JSON walk whose tree
+ * cannot be serialized) fails closed as reflected.
+ */
 export function hasReflectionInRequest(exchange: FactExchange, needle: string): boolean {
   const trimmed = needle.trim()
   if (trimmed.length < 4) return false
-  const parts = collectRequestParts(exchange)
+  const { parts, clipped } = collectRequestParts(exchange)
+  if (clipped) return true
   if (parts.length === 0) return false
   const rawJoined = parts.join(' '),
     rawConcat = parts.join(''),
     b64Cores = threeAlignmentBase64Cores(trimmed)
   if (b64Cores.some(c => rawJoined.includes(c) || rawConcat.includes(c))) return true
-  // Untruncated raw match: canonicalization scans only the first 64 KiB of each part, so a plain needle placed past that
-  // offset in a large body must still count as reflected (fail closed), never bypass the decoded comparison below.
   const needleRawLow = trimmed.toLowerCase()
   if (
     rawJoined.toLowerCase().includes(needleRawLow) ||
     rawConcat.toLowerCase().includes(needleRawLow)
   )
     return true
-  const decodedParts: string[] = []
+  // Both byte readings of every percent run / Base64 payload are scanned in parallel part lists (adjacency kept for the
+  // concatenated scan): UTF-8 catches encoded non-ASCII needles, and the legacy Latin-1 reading stays a subset, so a
+  // server that decodes escapes byte-wise can never echo a needle that only the dropped reading would have matched.
+  const utf8Parts: string[] = [],
+    latin1Parts: string[] = []
   for (const part of parts) {
     const canon = canonicalizeReflectionText(part)
     if (canon.malformed) return true
-    decodedParts.push(canon.text)
+    utf8Parts.push(canon.text)
+    // Only percent decoding reads bytes: a part without `%` canonicalizes identically in both readings.
+    latin1Parts.push(
+      part.includes('%') ? canonicalizeReflectionText(part, 'latin1').text : canon.text,
+    )
     for (const m of part.match(B64_CHUNK_RE) ?? []) {
-      const dec = decodeBase64Ascii(m)
-      if (dec) decodedParts.push(canonicalizeReflectionText(dec).text)
+      const dec = decodeBase64Ascii(m),
+        decLatin1 = decodeBase64Ascii(m, 8, 'latin1')
+      if (dec === null || decLatin1 === null) continue
+      utf8Parts.push(canonicalizeReflectionText(dec).text)
+      latin1Parts.push(canonicalizeReflectionText(decLatin1, 'latin1').text)
     }
   }
+  const needleFor = (r: ByteReading): string =>
+    canonicalizeReflectionText(trimmed, r).text.toLowerCase()
+  return (
+    decodedCarriesNeedle(utf8Parts, b64Cores, needleFor('utf8')) ||
+    decodedCarriesNeedle(latin1Parts, b64Cores, needleFor('latin1'))
+  )
+}
+/** Does one byte reading of the decoded request carry the needle: whole, as a Base64 core, or as a sliding window? */
+function decodedCarriesNeedle(
+  decodedParts: readonly string[],
+  b64Cores: readonly string[],
+  needleLow: string,
+): boolean {
   const decodedSpace = decodedParts.join(' '),
     decodedConcat = decodedParts.join('')
   if (b64Cores.some(c => decodedSpace.includes(c) || decodedConcat.includes(c))) return true
-  const needleLow = canonicalizeReflectionText(trimmed).text.toLowerCase()
   const spaceLow = decodedSpace.toLowerCase(),
     concatLow = decodedConcat.toLowerCase()
   if (spaceLow.includes(needleLow) || concatLow.includes(needleLow)) return true
-  if (needleLow.length < MIN_SLIDING_WINDOW) return false
-  const limit = Math.min(needleLow.length - MIN_SLIDING_WINDOW + 1, MAX_WINDOWS)
-  for (let i = 0; i < limit; i += 1) {
-    const w = needleLow.slice(i, i + MIN_SLIDING_WINDOW)
-    if (spaceLow.includes(w) || concatLow.includes(w)) return true
-  }
-  return false
+  return sharesSlidingWindow(spaceLow, needleLow) || sharesSlidingWindow(concatLow, needleLow)
 }
 
 type ShareGrantKind = 'visibility' | 'public_bool' | 'private_bool' | 'share_list'
@@ -376,19 +438,23 @@ export function connModeStripped({
         ),
       )
 }
+/** Share/grant/membership/role/privacy path segment (query/fragment stripped, case-insensitive). */
+const hasSharePathSegment = (pathAndQuery: string): boolean =>
+  (pathAndQuery.split(/[?#]/, 1)[0] ?? '')
+    .toLowerCase()
+    .split('/')
+    .some(s => SHARE_PATH_SEGS.has(s))
+/** Non-REST operation id carrying share/grant/member/role/privacy intent (e.g. `addXMember`). */
+const isShareOrGrantOpId = (op: { transport: string; opId: string }): boolean =>
+  op.transport !== 'rest' && SHARE_OP_RE.test(op.opId)
 /** Pure scanner for share/grant/visibility/negated-private intent in request/response payloads. */
 export function detectShareOrGrantSignals(
   exchange: FactExchange,
   includeResponse = false,
 ): string[] {
   const signals = new Set<string>()
-  const pathSegs = (exchange.pathAndQuery.split(/[?#]/, 1)[0] ?? '')
-    .toLowerCase()
-    .split('/')
-    .filter(Boolean)
-  if (pathSegs.some(s => SHARE_PATH_SEGS.has(s))) signals.add('path_share_grant')
-  if (exchange.transport !== 'rest' && SHARE_OP_RE.test(exchange.opId))
-    signals.add('op_share_grant')
+  if (hasSharePathSegment(exchange.pathAndQuery)) signals.add('path_share_grant')
+  if (isShareOrGrantOpId(exchange)) signals.add('op_share_grant')
   scanShareOrGrantPayload({
     pathAndQuery: exchange.pathAndQuery,
     requestJson: exchange.requestJson,
@@ -499,194 +565,4 @@ export function hasPublicAccessVeto(
       return fail('public_access_veto', 'public_access_veto')
   }
   return pass('no_public_access_veto')
-}
-/** Full-window all-tenant scan for share/grant/role/visibility mutations or intervening object writes. */
-export function hasInterveningStateGrant(
-  graph: EvidenceFactGraph,
-  query: InterveningStateGrantQuery,
-): FactPredicateOutcome {
-  const startSeq = query.windowStartSeq ?? 0
-  const objStartSeq = query.objectMutationStartSeq ?? startSeq
-  const excluded = new Set(query.excludeExchangeIds ?? [])
-  const wantObj = normToken(query.targetObjectId)
-  const wantTenant = normToken(query.targetTenant)
-  for (const mut of graph.interveningMutations) {
-    if (excluded.has(mut.exchangeId) || mut.seq < startSeq || mut.seq > query.windowEndSeq) continue
-    if (mut.isShareOrGrant) {
-      const hitsObj = Boolean(wantObj && mut.targetObjectIds.includes(wantObj))
-      const hitsTenant = Boolean(wantTenant && mut.tenant === wantTenant)
-      const orgWide =
-        mut.targetObjectIds.length === 0 ||
-        mut.grantSignals.some(s => s.startsWith('path_share_grant') || s.startsWith('share_'))
-      if (hitsObj || hitsTenant || orgWide || !wantObj)
-        return fail('intervening_state_grant', 'intervening_state_grant')
-    }
-    if (wantObj && mut.targetObjectIds.includes(wantObj) && mut.seq >= objStartSeq) {
-      return fail('intervening_object_mutation', 'intervening_state_grant')
-    }
-  }
-  return pass('no_intervening_state_grant')
-}
-/** Verify strict sequence ordering, clean session, same operation/object, distinct persona, and expected control polarity. */
-export function verifyControlBeforeProbe(
-  graph: EvidenceFactGraph,
-  query: ControlBeforeProbeQuery,
-): FactPredicateOutcome {
-  if (!graph.integrity.ok) return fail('transcript_integrity_failed', 'control_before_probe')
-  const ctrl = graph.exchangesById.get(query.controlExchangeId)
-  const probe = graph.exchangesById.get(query.probeExchangeId)
-  if (!ctrl || !probe || ctrl.exchangeId === probe.exchangeId)
-    return fail('missing_control_or_probe', 'control_before_probe')
-  if (!ctrl.cleanSession) return fail('dirty_control_session', 'control_before_probe')
-  if (ctrl.seq >= probe.seq) return fail('control_not_before_probe', 'control_before_probe')
-  if (query.anchorSeq !== undefined && query.anchorSeq !== null && ctrl.seq <= query.anchorSeq)
-    return fail('control_precedes_anchor', 'control_before_probe')
-  if (ctrl.origin !== probe.origin || ctrl.operationKey !== probe.operationKey)
-    return fail('control_operation_mismatch', 'control_before_probe')
-  const wantObj = normToken(query.targetObjectId)
-  if (wantObj && !ctrl.objectIds.includes(wantObj))
-    return fail('control_object_mismatch', 'control_before_probe')
-  if (query.requireNamedPersona && ctrl.isAnonymous)
-    return fail('control_anonymous_disallowed', 'control_before_probe')
-  const distinctFrom =
-    query.distinctFromPersona !== undefined
-      ? normToken(query.distinctFromPersona)
-      : (probe.canonicalActor ?? '')
-  if ((ctrl.canonicalActor ?? '') === distinctFrom)
-    return fail('control_same_persona', 'control_before_probe')
-  const anchorActor = normToken(query.anchorPersona)
-  if (anchorActor && !query.expectPrivilegedControl && ctrl.canonicalActor === anchorActor) {
-    return fail('control_matches_anchor_persona', 'control_before_probe')
-  }
-  if (query.expectPrivilegedControl) {
-    return isSubstantiveSuccess(ctrl)
-      ? pass('control_before_probe_verified')
-      : fail('privileged_control_not_substantive', 'control_before_probe')
-  }
-  return isAuthDenied(ctrl) || (query.allowSightedNotFound === true && isNotFoundOutcome(ctrl))
-    ? pass('control_before_probe_verified')
-    : fail('control_not_denied', 'control_before_probe')
-}
-
-function containsMarkerInInnermostObject(
-  node: unknown,
-  markerLow: string,
-  targetId: string,
-  inherited: readonly string[] = [],
-  depth = 0,
-): boolean {
-  if (depth > 8 || node === null || node === undefined) return false
-  if (Array.isArray(node))
-    return node
-      .slice(0, 64)
-      .some(x => containsMarkerInInnermostObject(x, markerLow, targetId, inherited, depth + 1))
-  if (typeof node === 'string' || typeof node === 'number')
-    return String(node).toLowerCase().includes(markerLow) && inherited.includes(targetId)
-  if (typeof node !== 'object') return false
-  const rec = node as Record<string, unknown>
-  const ownIds = Object.entries(rec)
-    .filter(([k, v]) => isObjectIdKey(k) && (typeof v === 'string' || typeof v === 'number'))
-    .map(([, v]) => normToken(String(v)))
-    .filter(Boolean)
-  const active = ownIds.length > 0 ? ownIds : inherited
-  return Object.values(rec).some(v =>
-    containsMarkerInInnermostObject(v, markerLow, targetId, active, depth + 1),
-  )
-}
-
-function exchangeMentionsMarker(exchange: FactExchange, markerLow: string): boolean {
-  if (exchange.pathAndQuery.toLowerCase().includes(markerLow)) return true
-  if (
-    exchange.requestBody?.toLowerCase().includes(markerLow) ||
-    exchange.responseBody?.toLowerCase().includes(markerLow)
-  )
-    return true
-  const walk = (node: unknown, depth: number): boolean => {
-    if (depth > 6 || node === null || node === undefined) return false
-    if (typeof node === 'string' || typeof node === 'number')
-      return String(node).toLowerCase().includes(markerLow)
-    if (Array.isArray(node)) return node.slice(0, 64).some(x => walk(x, depth + 1))
-    return (
-      typeof node === 'object' &&
-      Object.values(node as Record<string, unknown>).some(v => walk(v, depth + 1))
-    )
-  }
-  return walk(exchange.requestJson, 0) || walk(exchange.responseJson, 0)
-}
-/** Verify post-probe readback bound to innermost target object ID, exact expected persona, and untainted marker provenance. */
-export function verifyTargetBoundReadback(
-  graph: EvidenceFactGraph,
-  query: TargetBoundReadbackQuery,
-): FactPredicateOutcome {
-  if (!graph.integrity.ok) return fail('transcript_integrity_failed', 'target_bound_readback')
-  const probe = graph.exchangesById.get(query.probeExchangeId),
-    rb = graph.exchangesById.get(query.readbackExchangeId)
-  if (!probe || !rb || probe.exchangeId === rb.exchangeId)
-    return fail('missing_probe_or_readback', 'target_bound_readback')
-  if (rb.seq <= probe.seq) return fail('readback_not_after_probe', 'target_bound_readback')
-  if (rb.origin !== probe.origin || !rb.isReadOperation)
-    return fail('readback_invalid_operation', 'target_bound_readback')
-  const wantPersona = normToken(query.expectedPersona),
-    wantObj = normToken(query.targetObjectId)
-  if (!wantPersona || rb.canonicalActor !== wantPersona)
-    return fail('readback_persona_mismatch', 'target_bound_readback')
-  if (!wantObj) return fail('missing_target_object_id', 'target_bound_readback')
-  const excluded = [
-    probe.exchangeId,
-    rb.exchangeId,
-    ...(query.anchorExchangeId ? [query.anchorExchangeId] : []),
-  ]
-  const grantCheck = hasInterveningStateGrant(graph, {
-    mode: query.mode,
-    windowStartSeq: 0,
-    windowEndSeq: rb.seq,
-    targetObjectId: wantObj,
-    excludeExchangeIds: excluded,
-    objectMutationStartSeq:
-      query.anchorSeq !== undefined && query.anchorSeq !== null ? query.anchorSeq + 1 : probe.seq,
-  })
-  if (!grantCheck.ok) return fail(grantCheck.rejectedBy, 'target_bound_readback')
-  if (query.mode === 'delete') {
-    if (!isNotFoundOutcome(rb)) return fail('delete_readback_not_deleted', 'target_bound_readback')
-    return rb.objectIds.includes(wantObj)
-      ? pass('target_bound_readback_verified')
-      : fail('readback_object_mismatch', 'target_bound_readback')
-  }
-  if (!isSubstantiveSuccess(rb)) return fail('readback_not_substantive', 'target_bound_readback')
-  const marker = (query.expectedMarker ?? '').trim()
-  if (marker.length < 4) return fail('missing_readback_marker', 'target_bound_readback')
-  if (query.requireMintedMarker && !graph.mintedCanaries.some(c => c.value === marker))
-    return fail('unminted_readback_marker', 'target_bound_readback')
-  const markerLow = marker.toLowerCase(),
-    allowed = new Set([probe.exchangeId, rb.exchangeId, ...(query.allowedMarkerExchangeIds ?? [])])
-  if (
-    graph.exchanges.some(
-      ex => !allowed.has(ex.exchangeId) && ex.seq < rb.seq && exchangeMentionsMarker(ex, markerLow),
-    )
-  ) {
-    return fail('tainted_marker_provenance', 'target_bound_readback')
-  }
-  return containsMarkerInInnermostObject(rb.responseJson, markerLow, wantObj)
-    ? pass('target_bound_readback_verified')
-    : fail('readback_innermost_object_mismatch', 'target_bound_readback')
-}
-/** Exhaustive dispatcher for declarative clause evaluation over an `EvidenceFactGraph`. */
-export function evaluateFactGraphPredicate(
-  graph: EvidenceFactGraph,
-  check: FactGraphPredicateQuery,
-): FactPredicateOutcome {
-  switch (check.kind) {
-    case 'public_access_veto':
-      return hasPublicAccessVeto(graph, check.query)
-    case 'intervening_state_grant':
-      return hasInterveningStateGrant(graph, check.query)
-    case 'control_before_probe':
-      return verifyControlBeforeProbe(graph, check.query)
-    case 'target_bound_readback':
-      return verifyTargetBoundReadback(graph, check.query)
-    default: {
-      const exhaustive: never = check
-      return fail(`unknown_predicate:${String(exhaustive)}`, 'dispatch')
-    }
-  }
 }

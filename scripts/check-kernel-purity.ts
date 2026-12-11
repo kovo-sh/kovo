@@ -20,16 +20,15 @@
  *   - `async-in-runner`             the same, tracked separately for ObservationPort-eligible
  *                                   prove/replay/verify runner files (`KERNEL_RUNNER_FILES`).
  *
- * Modes:
- *   node scripts/check-kernel-purity.ts                 # per-file+category ratchet vs baseline (default)
- *   node scripts/check-kernel-purity.ts --write-baseline
- *   node scripts/check-kernel-purity.ts --strict        # any violation fails (Wave 4 target)
- *   node scripts/check-kernel-purity.ts --strict-verdict-core   # baseline ratchet + unwaivable zero async-in-verdict-core & disallowed-node-import
- *   node scripts/check-kernel-purity.ts --json          # structured report
- *   [--root <dir>] [--manifest <path>]
+ * Zero tolerance: every manifest file must have zero violations in every category (the former
+ * per-file baseline ratchet was all-zero and has been retired, so there is no waiver file).
+ *
+ * Usage:
+ *   node scripts/check-kernel-purity.ts [--strict | --strict-verdict-core] [--json] [--root <dir>] [--manifest <path>]
+ *     (`--strict` / `--strict-verdict-core` are kept as equivalent labels for the gate `--require` strings)
  */
 import { builtinModules } from 'node:module'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
@@ -54,14 +53,13 @@ export type KernelFileRole = 'verdict-core' | 'runner'
  * classified `verdict-core` and must reach zero async.
  */
 export const KERNEL_RUNNER_FILES: ReadonlySet<string> = new Set([
-  // Cut C2: all async runners (`verify-fix-predicate.ts`, `verify-prove-handlers.ts`, plus W4-A3 runners)
+  // Cut C2: all async runners (`verify-fix-predicate.ts`, the since-deleted `verify-prove-handlers.ts`, plus W4-A3 runners)
   // have been ejected from the confirmation kernel. Every manifest file is pure synchronous `verdict-core`.
 ])
 
 export const ALLOWED_VALUE_PACKAGES: ReadonlySet<string> = new Set(['zod', 'node:crypto', 'crypto'])
 /** Browser-safe pure shared data modules (`layer: shared`, zero Node/I/O/mutable state) permitted in kernel value imports. */
 export const ALLOWED_PURE_SHARED_MODULES: ReadonlySet<string> = new Set(['src/vuln-taxonomy.ts'])
-export const DEFAULT_PURITY_BASELINE_FILE = 'scripts/kernel-purity-baseline.json'
 
 export interface PurityViolation {
   file: string
@@ -72,9 +70,12 @@ export interface PurityViolation {
 
 export type PurityCounts = Record<string, Partial<Record<PurityCategory, number>>>
 
+/** Echoed label only: both modes are the same zero-tolerance check. */
+export type PurityMode = 'strict' | 'strict-verdict-core'
+
 export interface PurityReport {
   ok: boolean
-  mode: 'baseline' | 'strict' | 'strict-verdict-core' | 'write-baseline'
+  mode: PurityMode
   manifestPath: string
   kernelFileCount: number
   roles: Record<string, KernelFileRole>
@@ -82,17 +83,9 @@ export interface PurityReport {
   counts: PurityCounts
   totals: Record<PurityCategory, number>
   total: number
-  regressions: Array<{ file: string; category: PurityCategory; baseline: number; current: number }>
-  improvements: Array<{ file: string; category: PurityCategory; baseline: number; current: number }>
+  /** Every nonzero file/category count (the implicit allowance is zero). */
+  regressions: Array<{ file: string; category: PurityCategory; current: number }>
   error: string | null
-}
-
-export interface PurityBaseline {
-  version: 1
-  generator: 'scripts/check-kernel-purity.ts'
-  totals: Record<PurityCategory, number>
-  total: number
-  files: PurityCounts
 }
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -485,57 +478,10 @@ function countViolations(violations: readonly PurityViolation[]): { counts: Puri
   return { counts, totals, total: violations.length }
 }
 
-/** Strictly parse a purity baseline; throws on missing/corrupt/invalid schema. */
-export function parsePurityBaselineText(raw: string, label: string): PurityBaseline {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch (err) {
-    throw new Error(`kernel-purity: FAIL-CLOSED (${label}): malformed JSON (${err instanceof Error ? err.message : String(err)})`)
-  }
-  const obj = parsed as Partial<PurityBaseline> | null
-  if (!obj || typeof obj !== 'object' || obj.version !== 1 || !obj.files || typeof obj.files !== 'object' || Array.isArray(obj.files)) {
-    throw new Error(`kernel-purity: FAIL-CLOSED (${label}): expected { "version": 1, "files": { <file>: { <category>: <count> } } }`)
-  }
-  for (const [file, cats] of Object.entries(obj.files)) {
-    if (!cats || typeof cats !== 'object' || Array.isArray(cats)) throw new Error(`kernel-purity: FAIL-CLOSED (${label}): invalid entry for ${file}`)
-    for (const [cat, n] of Object.entries(cats)) {
-      if (!(PURITY_CATEGORIES as readonly string[]).includes(cat) || typeof n !== 'number' || !Number.isInteger(n) || n < 0) {
-        throw new Error(`kernel-purity: FAIL-CLOSED (${label}): invalid count ${file}.${cat}=${JSON.stringify(n)}`)
-      }
-    }
-  }
-  return obj as PurityBaseline
-}
-
-export function loadPurityBaseline(path: string): PurityBaseline {
-  if (!existsSync(path)) throw new Error(`kernel-purity: FAIL-CLOSED (${path}): baseline missing; run "node scripts/check-kernel-purity.ts --write-baseline"`)
-  return parsePurityBaselineText(readFileSync(path, 'utf8'), path)
-}
-
-export function serializePurityBaseline(report: Pick<PurityReport, 'counts' | 'totals' | 'total'>): string {
-  const files: PurityCounts = {}
-  for (const file of Object.keys(report.counts).sort()) {
-    const cats = report.counts[file]!
-    const sorted: Partial<Record<PurityCategory, number>> = {}
-    for (const cat of PURITY_CATEGORIES) if (cats[cat]) sorted[cat] = cats[cat]
-    files[file] = sorted
-  }
-  const baseline: PurityBaseline = {
-    version: 1,
-    generator: 'scripts/check-kernel-purity.ts',
-    totals: { ...report.totals },
-    total: report.total,
-    files,
-  }
-  return `${JSON.stringify(baseline, null, 2)}\n`
-}
-
 export interface RunKernelPurityOptions {
   rootDir?: string
   manifestPath?: string | null
-  baselinePath?: string | null
-  mode?: PurityReport['mode']
+  mode?: PurityMode
   /** In-memory source overrides (repo-relative path -> text), e.g. for hermetic tests. */
   sourceOverrides?: ReadonlyMap<string, string>
   /** Override kernel membership (skips manifest load). */
@@ -545,7 +491,7 @@ export interface RunKernelPurityOptions {
 /** Scan the kernel and evaluate it against the requested mode. Never throws: errors fail closed in `error`. */
 export function runKernelPurity(opts: RunKernelPurityOptions = {}): PurityReport {
   const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
-  const mode = opts.mode ?? 'baseline'
+  const mode = opts.mode ?? 'strict'
   const base: PurityReport = {
     ok: false,
     mode,
@@ -557,7 +503,6 @@ export function runKernelPurity(opts: RunKernelPurityOptions = {}): PurityReport
     totals: emptyTotals(),
     total: 0,
     regressions: [],
-    improvements: [],
     error: null,
   }
   let kernelFiles: ReadonlySet<string>
@@ -592,36 +537,14 @@ export function runKernelPurity(opts: RunKernelPurityOptions = {}): PurityReport
     violations.push(...scanKernelFilePurity(file, source, kernelFiles, roles[file]))
   }
   const { counts, totals, total } = countViolations(violations)
-  const report: PurityReport = { ...base, kernelFileCount: kernelFiles.size, roles, violations, counts, totals, total }
-
-  if (mode === 'write-baseline') return { ...report, ok: true }
-  if (mode === 'strict') return { ...report, ok: total === 0 }
-
-  let baseline: PurityBaseline
-  try {
-    baseline = loadPurityBaseline(resolve(rootDir, opts.baselinePath ?? DEFAULT_PURITY_BASELINE_FILE))
-  } catch (err) {
-    return { ...report, error: err instanceof Error ? err.message : String(err) }
-  }
   const regressions: PurityReport['regressions'] = []
-  const improvements: PurityReport['improvements'] = []
-  const files = new Set([...Object.keys(counts), ...Object.keys(baseline.files)])
-  for (const file of [...files].sort()) {
+  for (const file of Object.keys(counts).sort()) {
     for (const category of PURITY_CATEGORIES) {
       const current = counts[file]?.[category] ?? 0
-      const allowed = baseline.files[file]?.[category] ?? 0
-      if (current > allowed) regressions.push({ file, category, baseline: allowed, current })
-      else if (current < allowed) improvements.push({ file, category, baseline: allowed, current })
+      if (current > 0) regressions.push({ file, category, current })
     }
   }
-  if (mode === 'strict-verdict-core') {
-    const ok =
-      regressions.length === 0 &&
-      totals['async-in-verdict-core'] === 0 &&
-      totals['disallowed-node-import'] === 0
-    return { ...report, ok, regressions, improvements }
-  }
-  return { ...report, ok: regressions.length === 0, regressions, improvements }
+  return { ...base, ok: total === 0, kernelFileCount: kernelFiles.size, roles, violations, counts, totals, total, regressions }
 }
 
 export function formatPurityReport(report: PurityReport): string {
@@ -635,34 +558,21 @@ export function formatPurityReport(report: PurityReport): string {
   const width = Math.max(...PURITY_CATEGORIES.map(c => c.length))
   for (const cat of PURITY_CATEGORIES) lines.push(`  ${cat.padEnd(width)}  ${String(report.totals[cat]).padStart(5)}`)
   lines.push(`  ${'total'.padEnd(width)}  ${String(report.total).padStart(5)}`)
-  if (report.mode === 'strict' || report.mode === 'strict-verdict-core') {
-    const shown = report.violations
-      .filter(v => report.mode === 'strict' || v.category === 'async-in-verdict-core' || v.category === 'disallowed-node-import')
-      .slice(0, 40)
-    for (const v of shown) lines.push(`  - ${v.file}:${v.line} [${v.category}] ${v.detail}`)
-  }
-  for (const r of report.regressions) {
-    lines.push(`  NEW ${r.file} [${r.category}] ${r.baseline} -> ${r.current}`)
-    for (const v of report.violations.filter(x => x.file === r.file && x.category === r.category)) {
-      lines.push(`      ${v.file}:${v.line} ${v.detail}`)
-    }
-  }
-  if (report.improvements.length > 0) {
-    lines.push(`  ${report.improvements.length} file/category count(s) below baseline — ratchet with --write-baseline`)
-  }
+  for (const v of report.violations.slice(0, 40)) lines.push(`  - ${v.file}:${v.line} [${v.category}] ${v.detail}`)
+  if (report.violations.length > 40) lines.push(`  ... ${report.violations.length - 40} more (use --json for the full list)`)
   return lines.join('\n')
 }
 
 const usage = `Kovo Confirmation-Kernel Purity Ratchet (W0-B; D1=A, D6=B)
 
 Usage:
-  node scripts/check-kernel-purity.ts [--strict | --strict-verdict-core | --write-baseline] [--json]
+  node scripts/check-kernel-purity.ts [--strict | --strict-verdict-core] [--json]
                                       [--root <dir>] [--manifest <path>]
 `
 
 export function main(argv: string[] = process.argv.slice(2)): number {
   let rootDir = REPO_ROOT
-  let mode: PurityReport['mode'] = 'baseline'
+  let mode: PurityMode = 'strict'
   let json = false
   let manifestPath: string | null = null
   for (let i = 0; i < argv.length; i += 1) {
@@ -671,7 +581,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     if (arg === '--json') { json = true; continue }
     if (arg === '--strict') { mode = 'strict'; continue }
     if (arg === '--strict-verdict-core') { mode = 'strict-verdict-core'; continue }
-    if (arg === '--write-baseline') { mode = 'write-baseline'; continue }
     if (arg === '--root' || arg === '--manifest') {
       const next = argv[i + 1]
       if (!next) { process.stderr.write(`error: ${arg} requires a value\n`); return 2 }
@@ -684,10 +593,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     return 2
   }
   const report = runKernelPurity({ rootDir, mode, manifestPath })
-  if (mode === 'write-baseline' && !report.error) {
-    const out = resolve(rootDir, DEFAULT_PURITY_BASELINE_FILE)
-    writeFileSync(out, serializePurityBaseline(report), 'utf8')
-  }
   if (json) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
   } else {

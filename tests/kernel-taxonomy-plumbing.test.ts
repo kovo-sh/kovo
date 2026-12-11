@@ -19,21 +19,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { Finding } from '../src/domain.ts'
-import type { AgentScriptProofResult, V8CompositeProofBundle } from '../src/server/verify/script/agent-script-proof.ts'
-import type { CompositeProofReceipt, HostSignedTranscript } from '../src/server/composite-receipt.ts'
 import {
   agentProofAttribution,
   cweFamilyForReceiptClass,
   replayUnclassifiedConfirmationNote,
-  resolveAgentProofPersistenceGate,
-  resolveVerifiedProofTerminal,
-  type HostRecordedExchangeView,
 } from '../src/server/verify/inline/exec-verify.ts'
 import {
   auditOracleTaxonomyClosure,
-  citedProofExchangeIds,
   DEFAULT_ORACLE_SPEC_REGISTRY,
-  evaluateProofPromotion,
   MULTI_CLASS_ORACLE_SPEC_IDS,
   resolveProofChainShape,
   type OracleSpec,
@@ -42,190 +35,6 @@ import { attributionFromTaxonomy, cweFamiliesConflict, lookupVulnTaxonomy } from
 import { buildFalsePositiveEvidence, translateFindings } from '../scripts/benchmark-realistic.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-
-// ---------------------------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------------------------
-
-function attempt(n: 1 | 2, digest: string) {
-  return {
-    attempt: n, nonce: `nonce-${digest}`, exitCode: 0, durationMs: 8, oraclePassed: true, failures: [],
-    claimCount: 1, exchangeCount: 2, transcriptDigest: digest, signaturesValid: true, causal: [], title: null,
-    nonceMismatch: false, rejectedBy: null, missingEvidence: [], transcriptSummary: [],
-  }
-}
-
-type ScriptExchange = AgentScriptProofResult['exchanges'][number]
-
-function exchange(id: string, origin: string, method: string, path: string, status: number, role: 'control' | 'probe'): ScriptExchange {
-  return {
-    exchangeId: id, op: 'http', method, pathAndQuery: path, origin, status, durationMs: 3,
-    personaHandle: 'member_a', sessionRole: role, actorRoleLabel: 'member', body: '{}',
-    requestHeaders: {}, responseHeaders: { 'content-type': 'application/json' },
-  }
-}
-
-function proofShell(prefix: string, exchanges: ScriptExchange[]): Omit<AgentScriptProofResult, 'receipt' | 'compositeReceipt' | 'vulnClass' | 'hostTranscript'> {
-  return {
-    verdict: {
-      confirmed: true, reason: 'confirmed', detail: 'Two fresh runs confirmed the proof.',
-      attempts: [attempt(1, `a-${prefix}`), attempt(2, `b-${prefix}`)],
-      disagreements: [], claimTitle: `proof ${prefix}`, rejectedBy: null, missingEvidence: [], transcriptSummary: [],
-    },
-    exchanges,
-    transcriptDigests: [`a-${prefix}`, `b-${prefix}`],
-    sealedCapabilities: [],
-    transcriptRecords: [],
-    claimTitle: `proof ${prefix}`,
-    severity: 'high',
-    description: 'Behavioral fixture proof.',
-  }
-}
-
-/**
- * Single-hop proof: the receipt cites a denied control + succeeding probe on `path`; an extra
- * uncited exchange on `/unrelated/inventory` is recorded by the script but never cited.
- */
-function singleHopProof(opts: {
-  origin: string
-  path: string
-  vulnClass: string
-  prefix: string
-  citeExchanges?: boolean
-}): AgentScriptProofResult {
-  const ctrl = `${opts.prefix}-ctrl`
-  const probe = `${opts.prefix}-probe`
-  const uncited = `${opts.prefix}-uncited`
-  const exchanges = [
-    exchange(uncited, opts.origin, 'GET', '/unrelated/inventory', 200, 'probe'),
-    exchange(ctrl, opts.origin, 'GET', opts.path, 403, 'control'),
-    exchange(probe, opts.origin, 'GET', opts.path, 200, 'probe'),
-  ]
-  return {
-    ...proofShell(opts.prefix, exchanges),
-    receipt: {
-      receipt: {
-        vulnClass: opts.vulnClass,
-        target: { origin: opts.origin, method: 'GET', pathAndQuery: opts.path },
-        exchangeIds: opts.citeExchanges === false ? [] : [ctrl, probe],
-        oobEventIds: [],
-        browserTraceIds: [],
-        claimedDelta: `${opts.vulnClass} delta`,
-      },
-      verification: {
-        confirmed: true, vulnClass: opts.vulnClass, rule: 'impact', reason: `${opts.vulnClass} verified`,
-        observed: '200', expected: '403',
-      },
-    },
-    compositeReceipt: null,
-    vulnClass: opts.vulnClass,
-    hostTranscript: null,
-  }
-}
-
-/**
- * Composite proof with `hopPaths.length` hops (terminal = last), a pre-chain control and a
- * post-chain readback, plus one uncited script exchange on `/unrelated/inventory`.
- */
-function compositeProof(opts: {
-  origin: string
-  chainId: string
-  hopPaths: readonly string[]
-  terminalVulnClass?: string
-}): AgentScriptProofResult {
-  const terminalVulnClass = opts.terminalVulnClass ?? 'dual_tenant_abac'
-  const hopIds = opts.hopPaths.map((_, i) => `${opts.chainId}-h${i + 1}`)
-  const terminalPath = opts.hopPaths[opts.hopPaths.length - 1]!
-  const ctrl = `${opts.chainId}-ctrl`
-  const readback = `${opts.chainId}-rb`
-  const uncited = `${opts.chainId}-uncited`
-  const receipt: CompositeProofReceipt = {
-    chainId: opts.chainId,
-    terminalVulnClass,
-    replayMode: 'fresh_clean_replay',
-    hops: opts.hopPaths.map((path, i) => ({
-      hopId: `h${i + 1}`,
-      surface: 'http',
-      target: { origin: opts.origin, method: 'GET', pathAndQuery: path },
-      exchangeIds: [hopIds[i]!],
-      oobEventIds: [],
-      browserTraceIds: [],
-      claimedDelta: `hop ${i + 1}`,
-      producedCapabilities: [],
-      consumedCapabilities: [],
-    })),
-    causalEdges: [],
-    terminalImpact: {
-      terminalHopId: `h${opts.hopPaths.length}`,
-      claimedImpact: 'Terminal impact verified.',
-      summary: 'Terminal impact verified.',
-      terminalExchangeId: hopIds[hopIds.length - 1]!,
-      oracleFamily: terminalVulnClass as CompositeProofReceipt['terminalImpact']['oracleFamily'],
-      preChainControlExchangeIds: [ctrl],
-      postChainReadbackExchangeIds: [readback],
-    },
-  }
-  const bundle: V8CompositeProofBundle = {
-    receipt,
-    verification: {
-      confirmed: true, chainId: opts.chainId, terminalVulnClass, replayMode: 'fresh_clean_replay',
-      modeBVerified: false, hopCount: opts.hopPaths.length, verifiedEdges: [], reason: 'Composite chain verified.',
-      terminalOracleFamily: terminalVulnClass, terminalEndpoint: terminalPath,
-    },
-    hopActors: Object.fromEntries(opts.hopPaths.map((_, i) => [`h${i + 1}`, 'member_a'])),
-  }
-  const exchanges: ScriptExchange[] = [
-    exchange(uncited, opts.origin, 'GET', '/unrelated/inventory', 200, 'probe'),
-    exchange(ctrl, opts.origin, 'GET', terminalPath, 403, 'control'),
-    ...opts.hopPaths.map((path, i) => exchange(hopIds[i]!, opts.origin, 'GET', path, 200, i === opts.hopPaths.length - 1 ? 'probe' : 'control')),
-    exchange(readback, opts.origin, 'GET', terminalPath, 200, 'control'),
-  ]
-  const hostTranscript: HostSignedTranscript = {
-    entries: exchanges.map((ex, idx) => ({
-      exchangeId: ex.exchangeId,
-      origin: ex.origin,
-      seq: idx + 1,
-      timestampMs: 1_700_000_000_000 + idx * 10,
-      step: {
-        id: ex.exchangeId,
-        arm: ex.sessionRole === 'probe' ? 'probe' : 'control',
-        method: ex.method,
-        pathAndQuery: ex.pathAndQuery,
-        status: ex.status,
-        actor: { handle: 'member_a', role: 'member', tenant: 'tenant_a', auth: 'bearer', sameSite: null },
-      },
-    })),
-  }
-  return {
-    ...proofShell(opts.chainId, exchanges),
-    receipt: null,
-    compositeReceipt: bundle,
-    vulnClass: terminalVulnClass,
-    hostTranscript,
-  }
-}
-
-/**
- * Host-recorded exchange index for a fixture proof: signed transcript entries first, then script
- * exchanges not already indexed (the shape the kernel terminal/persistence gates consume).
- */
-function exchangeIndexOf(proof: AgentScriptProofResult): Map<string, HostRecordedExchangeView> {
-  const byId = new Map<string, HostRecordedExchangeView>()
-  for (const entry of proof.hostTranscript?.entries ?? []) {
-    byId.set(entry.exchangeId, {
-      exchangeId: entry.exchangeId, origin: entry.origin ?? '', method: entry.step.method?.toUpperCase() ?? null,
-      pathAndQuery: entry.step.pathAndQuery ?? '', status: entry.step.status ?? null, sessionRole: entry.step.arm ?? null,
-    })
-  }
-  for (const ex of proof.exchanges) {
-    if (byId.has(ex.exchangeId)) continue
-    byId.set(ex.exchangeId, {
-      exchangeId: ex.exchangeId, origin: ex.origin, method: ex.method.toUpperCase(),
-      pathAndQuery: ex.pathAndQuery, status: ex.status ?? null, sessionRole: ex.sessionRole ?? null,
-    })
-  }
-  return byId
-}
 
 function specFrom(base: OracleSpec, patch: Partial<OracleSpec>): OracleSpec {
   return { ...base, ...patch } as OracleSpec
@@ -317,37 +126,6 @@ test('D1: closure never widens a specific class into its umbrella siblings (attr
   assert.equal(DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel('webhook_forgery', { oobEventIds: [] })?.id, 'webhook')
 })
 
-// ---------------------------------------------------------------------------------------------
-// 2. D2 unclassified confirmation gate
-// ---------------------------------------------------------------------------------------------
-
-const TERMINAL = { method: 'GET', endpoint: '/resource/1', terminalExchangeId: 'ex-1' }
-
-test('D2: promotion gate holds unclassified attributions at needs_review with a structured note', () => {
-  const held = evaluateProofPromotion({ receiptClass: 'zz_unmapped_receipt_class', verifiedTerminal: TERMINAL })
-  assert.equal(held.status, 'needs_review')
-  assert.deepEqual(held.blockers, ['unclassified_attribution'])
-  assert.ok(held.status === 'needs_review' && held.note.includes('unclassified_attribution'))
-  assert.ok(held.status === 'needs_review' && held.note.includes('runtime_confirmed'))
-
-  // The gate's unclassified check agrees with the persisted attribution for the same class.
-  assert.equal(agentProofAttribution('zz_unmapped_receipt_class').unclassified, true)
-  assert.deepEqual(evaluateProofPromotion({ receiptClass: 'bola', verifiedTerminal: TERMINAL }), { status: 'confirmed', blockers: [] })
-  assert.deepEqual(evaluateProofPromotion({ receiptClass: 'zz_unmapped_receipt_class', verifiedTerminal: null }).blockers, ['unclassified_attribution', 'missing_verified_terminal'])
-  assert.deepEqual(evaluateProofPromotion({ receiptClass: 'bola', verifiedTerminal: null }).blockers, ['missing_verified_terminal'])
-  // `undefined` = terminal not applicable (replay specs bind their endpoint separately).
-  assert.deepEqual(evaluateProofPromotion({ receiptClass: 'bola' }), { status: 'confirmed', blockers: [] })
-
-  // The shared persistence gate wires terminal + promotion + chain shape together.
-  const origin = 'http://127.0.0.1:4709'
-  const proof = singleHopProof({ origin, path: '/resource/50', vulnClass: 'zz_unmapped_receipt_class', prefix: 'gate' })
-  const gate = resolveAgentProofPersistenceGate(null, proof.receipt!.receipt, 'zz_unmapped_receipt_class', exchangeIndexOf(proof))
-  assert.equal(gate.promoted, false)
-  assert.deepEqual(gate.verifiedTerminal, { method: 'GET', endpoint: '/resource/50', terminalExchangeId: 'gate-probe' })
-  assert.deepEqual(gate.chainShape, { hopCount: 1, multiStepChain: false })
-  assert.match(gate.note ?? '', /unclassified_attribution/)
-})
-
 test('D2: replay confirmation note fires only for a confirmed receipt with an unclassified class', () => {
   const receipt = (vulnClass: string, confirmed: boolean) => ({
     receipt: {
@@ -362,29 +140,6 @@ test('D2: replay confirmation note fires only for a confirmed receipt with an un
   assert.equal(replayUnclassifiedConfirmationNote(receipt('zz_unmapped_receipt_class', false)), null)
   assert.equal(replayUnclassifiedConfirmationNote(receipt('bola', true)), null)
   assert.equal(replayUnclassifiedConfirmationNote({ receipt: null } as unknown as Parameters<typeof replayUnclassifiedConfirmationNote>[0]), null)
-})
-
-// ---------------------------------------------------------------------------------------------
-// 3. E1 + E3 verified terminal + harness plumbing
-// ---------------------------------------------------------------------------------------------
-
-test('E1: verified terminal comes only from a cited host-recorded exchange', () => {
-  const origin = 'http://127.0.0.1:4703'
-  const single = singleHopProof({ origin, path: '/resource/7', vulnClass: 'bola', prefix: 'term' })
-  const index = exchangeIndexOf(single)
-  assert.deepEqual(
-    resolveVerifiedProofTerminal({ compositeReceipt: null, receipt: single.receipt!.receipt, exchangeById: index }),
-    { method: 'GET', endpoint: '/resource/7', terminalExchangeId: 'term-probe' },
-  )
-  // Uncited script traffic (even a succeeding probe) is never a terminal.
-  assert.equal(resolveVerifiedProofTerminal({ compositeReceipt: null, receipt: { exchangeIds: [] }, exchangeById: index }), null)
-  assert.equal(resolveVerifiedProofTerminal({ compositeReceipt: null, receipt: { exchangeIds: ['not-recorded'] }, exchangeById: index }), null)
-
-  const composite = compositeProof({ origin, chainId: 'term-chain', hopPaths: ['/setup/1', '/resource/9'] })
-  assert.deepEqual(
-    resolveVerifiedProofTerminal({ compositeReceipt: composite.compositeReceipt!.receipt, receipt: null, exchangeById: exchangeIndexOf(composite) }),
-    { method: 'GET', endpoint: '/resource/9', terminalExchangeId: 'term-chain-h2' },
-  )
 })
 
 test('E3: harness route/endpoints prefer the persisted terminal and the verifying spec only', () => {
@@ -430,10 +185,4 @@ test('A4: chain shape is multi_step_chain only for a confirmed composite with >=
   assert.deepEqual(resolveProofChainShape(bundle(3, false)), { hopCount: 1, multiStepChain: false })
   assert.deepEqual(resolveProofChainShape(bundle(2, true)), { findingKind: 'multi_step_chain', hopCount: 2, multiStepChain: true })
   assert.deepEqual(resolveProofChainShape(bundle(4, true)), { findingKind: 'multi_step_chain', hopCount: 4, multiStepChain: true })
-})
-
-test('E2: a composite proof cites exactly its hop, terminal, control, and readback exchanges', () => {
-  const composite = compositeProof({ origin: 'http://127.0.0.1:4708', chainId: 'e2c', hopPaths: ['/setup/48', '/resource/48'] })
-  const cited = citedProofExchangeIds({ compositeReceipt: composite.compositeReceipt!.receipt, receipt: null })
-  assert.deepEqual(cited.sort(), ['e2c-ctrl', 'e2c-h1', 'e2c-h2', 'e2c-rb'])
 })

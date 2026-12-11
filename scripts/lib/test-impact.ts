@@ -23,7 +23,9 @@
  *
  * FAIL-CLOSED → `mode: 'full'` when: forced (`KOVO_GATE_FULL=1` / `forceFull`), any changed file is a
  * confirmation-kernel file (`scripts/kernel-manifest.json`), under `src/server/storage/**`,
- * `src/server/boundary/**`, `scripts/**`, `.github/**`, is `src/server/execution.ts`, `package*.json`,
+ * `src/server/boundary/**`, `.github/**`, is `src/server/execution.ts`, `package*.json`, a `scripts/**` file
+ * that is not `.ts`/`.mts`/`.mjs` (shell, JSON baselines/config), gate/runner/selector tooling (`GATE_TOOLING_RE`),
+ * or a script named by a shell/npm entrypoint (`.sh` edges are not graph-scanned),
  * `tsconfig*.json`, `tests/QUARANTINE.json`, `tests/parity/**`, a deleted code file, a non-code file under
  * `src/`/`worker/`/`tests/`, or any path outside the scoped allowlist; on any scan/resolution error; or when
  * the impacted (non-always-on) closure exceeds `maxClosureRatio` (default 40%) of fast tests.
@@ -76,12 +78,18 @@ const KERNEL_MANIFEST = 'scripts/kernel-manifest.json'
 /** Tier rows (`"tier|tests/x.test.ts|reason"`) in run-fast-tests.sh EXCLUDE_SPECS / UI_TIER_PINNED. */
 const TIER_ROW_RE = /^\s*"[a-z][a-z0-9-]*\|(tests\/[^|"]+\.test\.ts)\|/gm
 
+/** Gate, runner, selector, classifier, static-check, and server entrypoints (and their `scripts/lib` siblings). */
+const GATE_TOOLING_RE =
+  /^scripts\/(?:.*\/)?(?:worker-(?:gate|registry)|run-fast-tests|fast-test-|pre-enqueue|preflight-test-select|merge-(?:batch|gate|train|queue|stream)|remote-sharded-gate|test-impact|test-tiers|gate-|run-static-checks|sim-gate|check-|kernel-manifest|serve\.ts)/
+/** Shell/npm entrypoints: their script invocations are not graph edges, so a script they name forces FULL. */
+const SHELL_ENTRY_DIRS = ['scripts', 'tests']
 /** Changed paths that always force FULL (checked before the allowlist so the reason is specific). */
 const FULL_TRIGGERS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^src\/server\/storage\//, 'storage layer (src/server/storage/**)'],
   [/^src\/server\/boundary\//, 'boundary layer (src/server/boundary/**)'],
   [/^src\/server\/execution\.ts$/, 'execution hub (src/server/execution.ts)'],
-  [/^scripts\//, 'gate/tooling script (scripts/**)'],
+  [/^scripts\/(?!.*\.(?:ts|mts|mjs)$)/, 'non-TS script, shell, or config (scripts/**)'],
+  [GATE_TOOLING_RE, 'gate/runner/selector tooling script (scripts/**)'],
   [/^package[^/]*\.json$/, 'package manifest'],
   [/^tsconfig[^/]*\.json$/, 'TypeScript config'],
   [/^tests\/QUARANTINE\.json$/, 'quarantine ledger'],
@@ -632,12 +640,40 @@ export function listFastTests(root: string): { universe: string[]; excluded: Set
   return { universe: universe.sort(), excluded }
 }
 
-function classifyChanged(root: string, f: string, kernel: ReadonlySet<string>): string | null {
+/** Text of every `.sh` under SHELL_ENTRY_DIRS plus `package.json` (npm scripts), read once per call. */
+function shellEntryText(root: string): string {
+  const parts: string[] = []
+  const walk = (dir: string): void => {
+    if (!existsSync(resolve(root, dir))) return
+    for (const e of readdirSync(resolve(root, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`
+      if (e.isDirectory() && e.name !== 'node_modules') walk(rel)
+      else if (e.isFile() && e.name.endsWith('.sh')) parts.push(readFileSync(resolve(root, rel), 'utf8'))
+    }
+  }
+  for (const dir of SHELL_ENTRY_DIRS) walk(dir)
+  if (existsSync(resolve(root, 'package.json'))) parts.push(readFileSync(resolve(root, 'package.json'), 'utf8'))
+  return parts.join('\n')
+}
+
+/** `token` occurs in `text` not glued to a longer file name (`[\w.-]` before, `[\w-]` after). */
+function hasToken(text: string, token: string): boolean {
+  for (let i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + 1)) {
+    if (!/[\w.-]/.test(text[i - 1] ?? '') && !/[\w-]/.test(text[i + token.length] ?? '')) return true
+  }
+  return false
+}
+
+function classifyChanged(root: string, f: string, kernel: ReadonlySet<string>, shellText: () => string): string | null {
   if (kernel.has(f)) return `touches confirmation-kernel file: ${f}`
   for (const [re, label] of FULL_TRIGGERS) if (re.test(f)) return `touches ${label}: ${f}`
   const top = f.split('/')[0]
   const isCode = CODE_EXT_RE.test(f)
-  if ((top === 'src' || top === 'worker' || top === 'tests') && f.includes('/')) {
+  if (top === 'scripts' && existsSync(resolve(root, f))) {
+    // Over-approximate (fail-closed): any basename token in a shell/npm entrypoint counts as an invocation.
+    if (hasToken(shellText(), posix.basename(f))) return `script named by a shell/npm entrypoint: ${f}`
+  }
+  if ((top === 'src' || top === 'worker' || top === 'tests' || top === 'scripts') && f.includes('/')) {
     if (!isCode) return `non-code file under ${top}/ is not graph-traceable: ${f}`
     if (f.includes('/node_modules/')) return `touches vendored dependency: ${f}`
     if (!existsSync(resolve(root, f))) return `deleted/missing code file requires full inventory: ${f}`
@@ -681,8 +717,10 @@ export function computeImpactedTests(repoRoot: string, changedFiles: readonly st
       if (!Array.isArray(manifest.files)) return full(`malformed ${KERNEL_MANIFEST}`)
       for (const f of manifest.files) if (typeof f === 'string') kernel.add(f.trim())
     }
+    let shell: string | undefined
+    const shellText = (): string => (shell ??= shellEntryText(root))
     for (const f of changed) {
-      const why = classifyChanged(root, f, kernel)
+      const why = classifyChanged(root, f, kernel, shellText)
       if (why) return full(why)
     }
     const { universe } = listFastTests(root)

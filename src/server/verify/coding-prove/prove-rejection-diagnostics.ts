@@ -7,13 +7,11 @@
  *   - `roundDiff`: Round 2 diverged from a settled Round 1 -> the first step whose status changed;
  *   - `expectedRoles` / `contract:`: the `ORACLE_SPEC_REGISTRY` mode contract (roles + synonyms, mints, params,
  *     anonymous control, arm chronology) checked against the rejecting round;
- *   - `literalIdLint`: id-like path segments hard-coded in the script that no earlier response returned;
+ *   - `literalIdLint` (advisory, never a `fix:` line): literal id-like path segments no earlier response returned;
  *   - `console` (both rounds, mint-scrubbed by the console buffer) and `errorLine` / `errorSource`;
- *   - `ProveDiagnosticV2` appended to `hint`: `recorded:` host counts (never values; `roleTags` = exchange
- *     annotations vs `actorRoles` = persona account roles, plus the anchor key behind a publicness veto),
- *     `expected:`, `contract:`, the bounded secret-free `wire:` diff (`prove-wire-diff.ts`), `verdict:`, and
- *     fact-derived `fix:` lines (omitted when the host holds no concrete correction).
- *
+ *   - `ProveDiagnosticV2` appended to `hint`: `recorded:` host counts (never values; `roleTags` = exchange annotations
+ *     vs `actorRoles` = persona account roles, plus a publicness-veto anchor key), `expected:`, `contract:`, the bounded
+ *     secret-free `wire:` diff and `detail:` lines, `verdict:`, and fact-derived `fix:` lines (only when concrete).
  * Every line is clipped to the console line budget (`PROVE_SCRIPT_IO_BUDGETS.consoleLineBytes`, clips counted).
  */
 import type {
@@ -34,6 +32,7 @@ import {
   type RouteOracleSpec,
 } from './oracle-spec-registry.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { oracleModeContractsOf } from './prove-preflight-linter.ts'
 import type { ProveMintKind as HostMintKind, RoundLedgerMintKind } from './prove-round-state.ts'
 import { withProveNotes, type ProveScriptNote } from './prove-sandbox-api.ts'
 import {
@@ -280,24 +279,21 @@ type ResolvedContract =
   | { readonly kind: 'unregistered'; readonly name: string }
 
 /**
- * Resolve the `ORACLE_SPEC_REGISTRY` contract of `oracle` + `mode`: the explicit mode (or dialect id), else the
- * oracle name itself naming a mode (sub-oracle aliases), else the route default, else the route's only mode.
+ * Resolve the `ORACLE_SPEC_REGISTRY` contract of `oracle` + `mode` through the preflight's own resolver
+ * (`oracleModeContractsOf`), so the rejection checklist reads exactly the mode row the preflight and the
+ * settlement read (sibling-settlement modes included); several candidate rows = `mode_unresolved`.
  */
 function resolveContract(oracle: string, mode: string | undefined): ResolvedContract {
   const spec = resolveOracleRoute(oracle)?.spec
-  const named = oracle.trim().toLowerCase()
   if (!spec) {
+    const named = oracle.trim().toLowerCase()
     const v8 = ORACLE_SPEC_REGISTRY.some(s => s.kind === 'v8_family' && s.canonicalName === named)
     return { kind: v8 ? 'v8_family' : 'unregistered', name: oracle }
   }
-  const picked =
-    (mode !== undefined
-      ? spec.modes.find(m => m.mode === mode || m.dialectId === mode)
-      : undefined) ??
-    spec.modes.find(m => m.mode === named) ??
-    spec.modes.find(m => m.mode === spec.defaultMode) ??
-    (spec.modes.length === 1 ? spec.modes[0] : undefined)
-  return picked ? { kind: 'mode', spec, mode: picked } : { kind: 'mode_unresolved', spec }
+  const [picked, ...rest] = oracleModeContractsOf(oracle, mode)
+  return picked && rest.length === 0
+    ? { kind: 'mode', spec, mode: picked }
+    : { kind: 'mode_unresolved', spec }
 }
 
 /** A role and the registry synonyms the settlement also reads (canonical first). */
@@ -491,9 +487,18 @@ function isIdLikeSegment(segment: string): boolean {
   return /\d/.test(segment) && (/^[0-9a-f-]+$/i.test(segment) || segment.length >= 8)
 }
 
+/** `segment` is written in the script as a whole path segment: `/<segment>` then no RFC 3986 segment char. */
+function scriptHasPathSegment(script: string, segment: string): boolean {
+  const needle = `/${segment}`
+  for (let at = script.indexOf(needle); at >= 0; at = script.indexOf(needle, at + 1)) {
+    if (!/[\w.~%-]/.test(script.charAt(at + needle.length) || '/')) return true
+  }
+  return false
+}
+
 /**
- * Id-like segments of each script-authored request path that appear verbatim in the script text yet never
- * appeared in an earlier response of the same round (host mint handles are excluded: they are substituted).
+ * Id-like request path segments the script writes literally that no earlier response of the round returned (mint
+ * handles excluded). Advisory only: a navigated id is legitimate, so it is never a `fix:` line nor drives `verdict:`.
  */
 export function literalIdLintOf(
   script: string,
@@ -506,7 +511,7 @@ export function literalIdLintOf(
     // Raw (still percent-encoded) segments: an id literal is compared exactly as the script wrote it.
     for (const segment of rawPath.split('/')) {
       if (!isIdLikeSegment(segment) || segment.startsWith('__KOVO_MINT_')) continue
-      if (reported.has(segment) || !script.includes(segment)) continue
+      if (reported.has(segment) || !scriptHasPathSegment(script, segment)) continue
       if (exchanges.slice(0, i).some(prev => prev.responseBody.includes(segment))) continue
       reported.add(segment)
       out.push({ step: i + 1, segment, path: rawPath })
@@ -576,6 +581,8 @@ export type RejectedProofRunContext = RejectedProofRounds & {
   readonly result: RejectedRoundResult
   readonly notes: ReadonlyMap<string, ProveScriptNote>
   readonly onCounter: ((name: string) => void) | undefined
+  /** Secret-free setup-level detail lines (`prove-rejection-detail.ts`; grant hop, nearest verified guard). */
+  readonly detail: readonly string[]
 }
 
 /**
@@ -625,6 +632,7 @@ interface ProveDiagnosticV2 extends ProveDiagnostic {
   readonly wireDiff: string
   /** Lattice-driven next-move verdict (`prove-next-move.ts`). */
   readonly nextMove: ProveNextMove
+  readonly detail: readonly string[]
 }
 
 /** Fix lines derived from the structured rejection facts (never from reason-code text). */
@@ -632,7 +640,6 @@ function fixLinesOf(
   input: ProofScriptInput,
   r: RejectedRoundResult,
   checklist: ContractChecklist,
-  lint: readonly ProofScriptLiteralIdLint[],
   diff: ProofScriptRoundDiff | undefined,
   state: ProveStateDelta | null,
 ): string[] {
@@ -661,11 +668,6 @@ function fixLinesOf(
     lines.push(
       `afterRead carries the minted handle only inside a larger value at ${state.substringPath}: ` +
         'send the bare kovo.mint(...) handle as the whole field value',
-    )
-  }
-  for (const l of lint) {
-    lines.push(
-      `step ${l.step}: ${l.segment} is hard-coded; read it from this round's setup response instead`,
     )
   }
   if (diff) {
@@ -697,11 +699,12 @@ function renderProveDiagnostic(
   ].join('\n')
 }
 
-/** `ProveDiagnosticV2` rendering: the 3 parts plus `contract:`, `wire:` (when any) and `verdict:` lines. */
+/** `ProveDiagnosticV2` rendering: the 3 parts plus `contract:`, `wire:` / `detail:` (when any) and `verdict:` lines. */
 function renderProveDiagnosticV2(d: ProveDiagnosticV2, clip: Clip): string {
   return renderProveDiagnostic(d, clip, [
     `contract: ${renderContractChecklist(d.contractChecklist)}`,
     ...(d.wireDiff ? [`wire: ${d.wireDiff}`] : []),
+    ...d.detail.map(line => `detail: ${line}`),
     `verdict: ${d.nextMove.line}`,
   ])
 }
@@ -721,7 +724,6 @@ const tagsOf = (c: ContractChecklist, role: string): readonly string[] =>
 function proveDiagnosticV2Of(
   ctx: RejectedProofRunContext,
   rejecting: RejectedRoundRecord,
-  lint: readonly ProofScriptLiteralIdLint[],
   diff: ProofScriptRoundDiff | undefined,
   roles: ProofScriptExpectedRoles,
 ): ProveDiagnosticV2 {
@@ -743,7 +745,7 @@ function proveDiagnosticV2Of(
     ? `; publicness veto key: #${visibility.step}:${visibility.roleTag} ${visibility.side} ` +
       `${visibility.path} (${visibility.rendered})`
     : ''
-  const fix = fixLinesOf(input, r, checklist, lint, diff, wire.stateDelta)
+  const fix = fixLinesOf(input, r, checklist, diff, wire.stateDelta)
   const probe = rejecting.exchanges.find(
     e => e.roleTag !== undefined && wireInput.probeTags.includes(e.roleTag),
   )
@@ -758,6 +760,7 @@ function proveDiagnosticV2Of(
     contractChecklist: checklist,
     wireDiff: renderProveWireDiff(wire, wireInput, ctx.onCounter),
     nextMove: proveNextMoveOf({ reasonCode: r.reasonCode, fix, visibility, probe }),
+    detail: ctx.detail,
   }
 }
 
@@ -769,7 +772,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
   const diff = ctx.round === 2 ? roundDiffOf(ctx.round1.exchanges, ctx.round2.exchanges) : undefined
   const lint = literalIdLintOf(input.script, rejecting.exchanges)
   const roles = expectedRolesOf(input.oracle, rejecting.exchanges, input.mode)
-  const v2 = proveDiagnosticV2Of(ctx, rejecting, lint, diff, roles)
+  const v2 = proveDiagnosticV2Of(ctx, rejecting, diff, roles)
   const diagnostic = renderProveDiagnosticV2(v2, clip)
   const withDiagnostic = r.hint ? `${r.hint}\n${diagnostic}` : diagnostic
   const hint = withProveNotes(withDiagnostic, ctx.notes) ?? withDiagnostic

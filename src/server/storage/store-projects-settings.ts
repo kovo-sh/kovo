@@ -2,7 +2,7 @@
  * `ProjectsRepository` layer: project create/update, lab configuration, and sandbox write allowlist.
  */
 import { randomUUID } from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
   assetOriginForEnvironment,
@@ -13,7 +13,58 @@ import {
 import type { ApprovedEndpointPattern, LabConfig, newProject } from '../../domain.ts'
 import { redact } from '../redact.ts'
 import * as tables from './schema.ts'
-import { ProjectsRepositoryCore } from './store-projects-core.ts'
+import {
+  LAB_ENV_VALUE_MASK,
+  ProjectsRepositoryCore,
+  toClientProject,
+} from './store-projects-core.ts'
+
+/** Replace masked env values with the stored value; a mask with nothing stored fails closed. */
+function unmaskEnv(
+  next: Record<string, string>,
+  stored: Readonly<Record<string, string>> | undefined,
+  owner: string,
+): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const [key, value] of Object.entries(next)) {
+    if (value !== LAB_ENV_VALUE_MASK) {
+      env[key] = value
+      continue
+    }
+    const kept = stored?.[key]
+    if (kept === undefined) {
+      throw new Error(`Environment variable "${key}"${owner} has no stored value; enter a value.`)
+    }
+    env[key] = kept
+  }
+  return env
+}
+
+/** Inverse of `toClientProject` on save: top-level env and per-service env (matched by service name). */
+function unmaskLabConfigEnv(next: LabConfig | null, stored: LabConfig | null): LabConfig | null {
+  if (!next) return next
+  const storedServiceEnv = new Map((stored?.services ?? []).map(svc => [svc.name, svc.env]))
+  return {
+    ...next,
+    ...(next.env ? { env: unmaskEnv(next.env, stored?.env, '') } : {}),
+    ...(next.services
+      ? {
+          services: next.services.map(svc =>
+            svc.env
+              ? {
+                  ...svc,
+                  env: unmaskEnv(
+                    svc.env,
+                    storedServiceEnv.get(svc.name),
+                    ` (service "${svc.name}")`,
+                  ),
+                }
+              : svc,
+          ),
+        }
+      : {}),
+  }
+}
 
 export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore {
   createProject(input: z.output<typeof newProject>) {
@@ -107,6 +158,12 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
         ...addedSeeds.filter(origin => !project.defaultScope.includes(origin)),
       ]
       const nextLabConfig = nextEnvironment === 'local-lab' ? project.labConfig : null
+      const environmentChanged = nextEnvironment !== project.environment
+      // Removed lab-only seeds are dropped from inventory with the switch; anything else blocks it.
+      const droppedLabSeeds =
+        environmentChanged && nextEnvironment === 'public'
+          ? this.assertScopeFitsPublic(project, nextDefaultScope, removedSeeds)
+          : []
 
       this.session.db
         .update(tables.projects)
@@ -119,6 +176,25 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
         })
         .where(eq(tables.projects.id, project.id))
         .run()
+      if (droppedLabSeeds.length > 0) {
+        this.session.db
+          .delete(tables.projectAssets)
+          .where(
+            and(
+              eq(tables.projectAssets.projectId, project.id),
+              inArray(tables.projectAssets.origin, droppedLabSeeds),
+            ),
+          )
+          .run()
+      }
+      // Wildcard subdomain scope is a public-only grant (createProject/addProjectAsset invariant).
+      if (environmentChanged && nextEnvironment !== 'public') {
+        this.session.db
+          .update(tables.projectAssets)
+          .set({ includeSubdomains: false })
+          .where(eq(tables.projectAssets.projectId, project.id))
+          .run()
+      }
 
       if (addedSeeds.length > 0) {
         this.session.db
@@ -153,6 +229,44 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
     })
   }
 
+  /**
+   * local-lab -> public re-validation (fail closed): every carried-over default-scope origin,
+   * inventory host, and sandbox write-allowlist origin must parse as a public origin, so the
+   * switch never keeps loopback/private/port grants on a public project. Returns the removed
+   * seeds' non-public inventory origins, which the caller deletes with the switch.
+   */
+  private assertScopeFitsPublic(
+    project: { id: string; sandboxWriteAllowlist: readonly ApprovedEndpointPattern[] },
+    nextDefaultScope: readonly string[],
+    removedSeeds: ReadonlySet<string>,
+  ): string[] {
+    const assetOrigins = this.session.db
+      .select({ origin: tables.projectAssets.origin })
+      .from(tables.projectAssets)
+      .where(eq(tables.projectAssets.projectId, project.id))
+      .all()
+      .map(row => row.origin)
+    const notPublic = (origin: string) =>
+      !assetOriginForEnvironment('public').safeParse(origin).success
+    const droppedLabSeeds = assetOrigins.filter(
+      origin => removedSeeds.has(origin) && notPublic(origin),
+    )
+    const rejected = [
+      ...new Set([
+        ...nextDefaultScope,
+        ...assetOrigins.filter(origin => !removedSeeds.has(origin)),
+        ...project.sandboxWriteAllowlist.map(entry => entry.origin),
+      ]),
+    ].filter(notPublic)
+    if (rejected.length > 0) {
+      throw new Error(
+        `Cannot switch project to public: remove ${rejected.length} incompatible ` +
+          `scope/inventory/allowlist origin(s) first (${rejected.join(', ')}).`,
+      )
+    }
+    return droppedLabSeeds
+  }
+
   updateProjectLabConfig(input: {
     requestId: string
     projectId: string
@@ -172,7 +286,10 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
           )
         }
       }
-      const nextConfig = project.environment === 'local-lab' ? input.labConfig : null
+      const nextConfig =
+        project.environment === 'local-lab'
+          ? unmaskLabConfigEnv(input.labConfig, project.labConfig)
+          : null
       this.session.db
         .update(tables.projects)
         .set({ labConfig: nextConfig })
@@ -182,7 +299,8 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
         projectId: project.id,
         enabled: Boolean(nextConfig?.enabled),
       })
-      return { id: project.id, labConfig: nextConfig }
+      // The idempotency record and the caller only ever see the masked config.
+      return toClientProject({ id: project.id, labConfig: nextConfig })
     })
   }
 
@@ -207,6 +325,7 @@ export abstract class ProjectsRepositorySettings extends ProjectsRepositoryCore 
           method,
           pathPattern,
           ...(entry.scopeRevision !== undefined ? { scopeRevision: entry.scopeRevision } : {}),
+          ...(entry.source !== undefined ? { source: entry.source } : {}),
           createdAt: entry.createdAt ?? Date.now(),
         })
       }

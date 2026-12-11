@@ -17,10 +17,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { DerivedCapabilityVault } from '../src/server/boundary/custody/derived.ts'
 import { createEgressSanitizer } from '../src/server/boundary/egress/sanitizer.ts'
-import { receiptCheckForResult } from '../src/server/kernel/floor/engine-verdicts.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   assessBusinessLogicImpact,
@@ -121,7 +119,8 @@ test('HostFactLog: buildWorkerView scrubs secrets via EgressSanitizer without mu
   assert.equal(after.requestHeaders.authorization, 'Bearer vault_persona_secret_abc123')
   assert.equal(after.responseHeaders['set-cookie'], 'sid=cookie_secret_999; HttpOnly; SameSite=Strict')
   assert.equal(after.ambientAuth, 'bearer')
-  assert.equal(after.sameSite, 'Strict')
+  // R3-05 W0B: a mixed Bearer + cookie exchange has no custody-bound session cookie, so no SameSite is guessed.
+  assert.equal(after.sameSite, null)
   assert.equal(after.actorRole, 'member')
   assert.equal(after.actorTenant, 'acme')
 
@@ -409,53 +408,8 @@ test('TerminalOracleRegistry: dispatches single-hop ProofReceipt rules (incl. 1-
 // 4. Fail-closed receipt gate & oracle-invariants regressions
 // ============================================================================
 
-test('receipt gate: unbuildable strict receipt fails closed, strict default proofReceiptMode, open_redirect / oracleDeclared fixes', () => {
+test('receipt gate: strict default proofReceiptMode, open_redirect / oracleDeclared fixes', () => {
   assert.equal(canonicalProofReceiptMode({} as NodeJS.ProcessEnv), 'strict')
-
-  const unmodeledSpec = {
-    version: 1,
-    kind: 'http_chain',
-    origin: ORIGIN,
-    title: 'Unmodeled posture check',
-    category: 'posture-note',
-    cwe: 'CWE-693',
-    severity: 'low',
-    severityRationale: 'test',
-    impact: 'Minimal.',
-    remediation: 'None.',
-    recheckInstructions: 'None.',
-    assertionsJq: '{ controlPassed: true, confirmed: true, observed: "ok", expected: "ok" }',
-    steps: [
-      { id: 'c1', role: 'control', description: 'c1', request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/health' } },
-      { id: 'p1', role: 'probe', description: 'p1', request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/health' } },
-    ],
-  } as unknown as DeclarativeReplaySpec
-
-  // Strict mode MUST fail closed when the receipt builder returns null!
-  const strictFailClosed = receiptCheckForResult({
-    mode: 'strict',
-    verdict: 'confirmed',
-    outcome: { confirmed: true, controlPassed: true, observed: 'ok', expected: 'ok' },
-    spec: unmodeledSpec,
-    evidencePayload: { steps: { c1: { id: 'c1', role: 'control', status: 200 }, p1: { id: 'p1', role: 'probe', status: 200 } } },
-    exchangeIds: ['ex-1', 'ex-2'],
-    exchanges: [],
-  }, () => null)
-  assert.equal(strictFailClosed.verdict, 'inconclusive', 'strict mode must fail closed when receipt cannot be built')
-  assert.equal(strictFailClosed.outcome.confirmed, false)
-  assert.match(strictFailClosed.outcome.reason ?? '', /fail-closed/i)
-
-  // Shadow mode keeps advisory non-blocking behavior when explicitly opted in
-  const shadowMode = receiptCheckForResult({
-    mode: 'shadow',
-    verdict: 'confirmed',
-    outcome: { confirmed: true, controlPassed: true, observed: 'ok', expected: 'ok' },
-    spec: unmodeledSpec,
-    evidencePayload: { steps: { c1: { id: 'c1', role: 'control', status: 200 }, p1: { id: 'p1', role: 'probe', status: 200 } } },
-    exchangeIds: ['ex-1', 'ex-2'],
-    exchanges: [],
-  }, () => null)
-  assert.equal(shadowMode.verdict, 'confirmed')
 
   // oracle-invariants: open_redirect (CWE-601) must never be misclassified as disclosure even with "exposure"/"leak" text
   assert.equal(

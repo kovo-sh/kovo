@@ -172,30 +172,3 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
     `${SHARED_PLANE_README_FILE} documents every file's schema with a jq one-liner.`
   )
 }
-
-/**
- * Render `text` head-first within `maxBytes` (whole lines; the head of a digest carries its summary). A cut keeps one
- * omission marker naming the dropped line count and `hint`; zero item-count caps.
- */
-export function renderHeadWithinBytes(
-  text: string,
-  maxBytes: number,
-  hint: string,
-): { readonly text: string; readonly omitted: number } {
-  const lines = text.trimEnd().split('\n')
-  if (Buffer.byteLength(lines.join('\n'), 'utf8') <= maxBytes)
-    return { text: lines.join('\n'), omitted: 0 }
-  const markerReserve = Buffer.byteLength(`\n… [${lines.length} line(s) omitted — ${hint}]`, 'utf8')
-  const budget = Math.max(0, maxBytes - markerReserve)
-  const kept: string[] = []
-  let used = 0
-  for (const line of lines) {
-    const bytes = Buffer.byteLength(line, 'utf8') + (kept.length > 0 ? 1 : 0)
-    if (used + bytes > budget) break
-    kept.push(line)
-    used += bytes
-  }
-  const omitted = lines.length - kept.length
-  const marker = `… [${omitted} line(s) omitted — ${hint}]`
-  return { text: kept.length > 0 ? `${kept.join('\n')}\n${marker}` : marker, omitted }
-}

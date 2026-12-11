@@ -18,6 +18,7 @@ import { isGate6AdvisoryEligible, isGate6CertifiedPatch, type Execution } from '
 import { redactForExport } from '../../redact.ts'
 import { Store } from '../../store.ts'
 import {
+  advisoryScopedFindings,
   exportAdvisoryBundle,
   listExportedAdvisoryBundles,
   loadKnownAdvisoriesFile,
@@ -43,23 +44,37 @@ export interface AdvisoryRunSummary {
   findings: AdvisoryFindingOutcome[]
 }
 
-/** Confirmed CVSS >= 7.0 finding ids of a run (`isGate6AdvisoryEligible`, the one authoritative band gate). */
+/** In-scope (`advisoryScopedFindings`) confirmed CVSS >= 7.0 finding ids (`isGate6AdvisoryEligible` band gate). */
 export function selectAdvisoryEligibleFindingIds(storage: Store, runId: string): string[] {
-  return storage
-    .runDetail(runId)
-    .findings.filter(f => isGate6AdvisoryEligible(f))
+  return advisoryScopedFindings(storage, runId)
+    .filter(f => isGate6AdvisoryEligible(f))
     .map(f => f.id)
 }
 
 const latestPatch = (storage: Store, runId: string, findingId: string) =>
   storage.listPatchProposals(runId, findingId)[0] ?? null
 
+const errText = (err: unknown) => redactForExport(err instanceof Error ? err.message : String(err))
+
 function outcomeOf(
   findingId: string,
-  res: AdvisoryExportResult,
+  exportBundle: () => AdvisoryExportResult,
   reason?: string,
   certified?: boolean,
 ): AdvisoryFindingOutcome {
+  let res: AdvisoryExportResult
+  try {
+    res = exportBundle()
+  } catch (err) {
+    // A failed bundle write is a per-finding outcome, never a throw: the scan's SARIF / report / leads.json follow.
+    const why = `export_failed: ${errText(err)}`
+    return {
+      findingId,
+      status: 'skipped',
+      gate6Certified: false,
+      reason: reason ? `${reason}; ${why}` : why,
+    }
+  }
   if (res.status !== 'exported')
     return { findingId, status: 'skipped', gate6Certified: false, reason: res.reason }
   return {
@@ -119,13 +134,22 @@ export async function autoCertifyAdvisoriesForRun(opts: {
         })
       else
         findings.push(
-          outcomeOf(findingId, certified.bundle, undefined, isGate6CertifiedPatch(certified.patch)),
+          outcomeOf(
+            findingId,
+            () => certified.bundle,
+            undefined,
+            isGate6CertifiedPatch(certified.patch),
+          ),
         )
     } catch (err) {
       // Gate-6 could not run (no model profile / mounted repo / lab): keep the finding as an uncertified bundle.
-      const reason = `gate6_unavailable: ${redactForExport(err instanceof Error ? err.message : String(err))}`
+      const reason = `gate6_unavailable: ${errText(err)}`
       findings.push(
-        outcomeOf(findingId, exportFor(findingId, latestPatch(storage, runId, findingId)), reason),
+        outcomeOf(
+          findingId,
+          () => exportFor(findingId, latestPatch(storage, runId, findingId)),
+          reason,
+        ),
       )
     }
   }
@@ -141,8 +165,7 @@ export function exportAdvisoriesFromStore(opts: {
 }): AdvisoryRunSummary {
   const outDir = resolve(opts.outDir)
   const findings = selectAdvisoryEligibleFindingIds(opts.storage, opts.runId).map(findingId =>
-    outcomeOf(
-      findingId,
+    outcomeOf(findingId, () =>
       exportAdvisoryBundle({
         storage: opts.storage,
         runId: opts.runId,
@@ -240,7 +263,7 @@ export function runAdvisoryCli(argv: readonly string[]): 0 | 1 {
     console.log(JSON.stringify(summary))
     return 0
   } catch (err) {
-    console.error(`[kovo] ${redactForExport(err instanceof Error ? err.message : String(err))}`)
+    console.error(`[kovo] ${errText(err)}`)
     return 1
   } finally {
     storage?.close()

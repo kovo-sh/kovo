@@ -124,20 +124,6 @@ export function resolveDataAccessObligationScanBudgets(
   }
 }
 
-/**
- * Code Auditor `$0` sink-index walk: the DAO walk whose `maxFiles` FALLBACK is the hard ceiling (Twenty's ~23k source
- * files hit the 20k default). Precedence is the shared one: explicit > `KOVO_DAO_MAX_FILES` > fallback, clamped to the
- * hard ceiling. `maxTotalBytes` stays the OOM bound; the index reports which ceiling truncated it.
- */
-export function resolveCodeAuditorSinkScanBudgets(
-  input: DataAccessObligationScanInput = {},
-): DataAccessObligationScanBudgets {
-  const hard = DATA_ACCESS_OBLIGATION_SCAN_HARD_CEILINGS.maxFiles
-  const envKey = DATA_ACCESS_OBLIGATION_SCAN_ENV_KEYS.maxFiles
-  const maxFiles = resolveBoundedBudgetCap(input.overrides?.maxFiles, envKey, hard, hard, input.env)
-  return { ...resolveDataAccessObligationScanBudgets(input), maxFiles }
-}
-
 export interface PolicyModelScanBudget {
   /** Repo source walk ceilings handed to `buildRepoSourceIndex` (shared shape with the obligation scan). */
   readonly walk: DataAccessObligationScanBudgets

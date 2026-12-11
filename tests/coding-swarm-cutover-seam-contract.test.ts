@@ -3,7 +3,7 @@
  * per mode over an in-memory host runtime and a scripted LLM, plus static guards over `src/`.
  *
  *   - the Root's Turn-0 opening carries the compact `$0` repo topology digest + the run-shared `/kovo-shared` plane
- *     (`coding_swarm.opening.repo_topology_bytes > 0` on white-box; the wire-index line on BB and WB alike) and opens
+ *     (white-box: a 0-byte disk pointer, `coding_swarm.opening.repo_topology_bytes === 0`; the wire-index line on BB and WB alike) and opens
  *     with the live-wire-scout pass (`coding_swarm.live_wire_scout.started > 0`);
  *   - every live session opens with the byte-identical `buildWorkerSystemPrompt()` prefix of its role, and nothing in
  *     `src/` imports the deleted advisory-surface-map / legacy board / surface-jsonl writer;
@@ -124,6 +124,7 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
     ],
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
+      postSourceLead: () => {}, // no durable run board in this harness
       prove: async input => ({
         confirmed: false,
         oracle: input.oracle,
@@ -212,9 +213,10 @@ function assertAppendOnly(seen: readonly Seen[]): void {
 describe('coding-swarm cutover seam contract (live Root run)', () => {
   it('white-box: repo topology + shared plane + wire scout in the Root opening, one prompt per role', async () => {
     const { rt, counters, seen } = await liveRun(true)
-    assert.ok(
-      (counters.get('coding_swarm.opening.repo_topology_bytes') ?? 0) > 0,
-      'repo_topology_bytes > 0',
+    assert.equal(
+      counters.get('coding_swarm.opening.repo_topology_bytes'),
+      0,
+      'repo topology is a 0-byte disk pointer',
     )
     assert.ok(
       (counters.get('coding_swarm.live_wire_scout.started') ?? 0) > 0,
@@ -223,13 +225,17 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
 
     const root = seen.find(s => s.id === ROOT_ID)!
     const opening = text(root.req, 1)
-    assert.ok(
+    assert.equal(
       opening.includes(REPO_TREE.split('\n')[0]!),
-      'opening carries the repo-tree.md digest',
+      false,
+      'the repo-tree.md digest is never inlined in the Turn-0 prefix',
     )
-    assert.match(opening, /Repository topology \(\$0 digest; full doc \S+repo-tree\.md\)/)
+    assert.match(
+      opening,
+      /Repository topology \(\$0 digest, on disk, not inlined\): \S+repo-tree\.md/,
+    )
     assert.match(opening, /Run-shared plane \(read-only, the same for every worker\): /)
-    assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl — \d+ browser frame/)
+    assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl \(/)
     assert.ok(opening.includes(LIVE_WIRE_SCOUT_LINE), 'the Root brief opens the scout')
 
     const rootPrompt = buildWorkerSystemPrompt(rt, TARGET, 'root')
@@ -266,7 +272,7 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
   it('black-box: the shared wire-index plane is cited too (BB + WB parity), no repo topology', async () => {
     const { counters, seen } = await liveRun(false)
     const opening = text(seen.find(s => s.id === ROOT_ID)!.req, 1)
-    assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl — \d+ browser frame/)
+    assert.match(opening, /Run-shared wire index: \S+wire-index\.jsonl \(/)
     assert.equal(opening.includes('Repository topology'), false)
     assert.equal(counters.get('coding_swarm.opening.repo_topology_bytes'), undefined)
     assert.ok((counters.get('coding_swarm.live_wire_scout.started') ?? 0) > 0)

@@ -23,6 +23,8 @@ import {
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scoped-browser.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import type { ProveBrowserCustody } from './prove-browser.ts'
+import { replaceHandlesRaw, substituteUrlHandles } from './prove-sandbox-api.ts'
 import {
   inferPathTemplate,
   type BrowserAttestationRecord,
@@ -73,17 +75,39 @@ export function recordBrowserAttestation(
   return rec
 }
 
+/**
+ * The round's `kovo.browser` custody: navigation urls (path, query, fragment), `attestationNonce` and fill values
+ * resolve round mint handles to host plaintext, and every armed navigation lands in `state.browserAttestations`.
+ */
+export function roundBrowserCustody(state: RoundState, targetOrigin: string): ProveBrowserCustody {
+  return Object.freeze({
+    resolveUrl: (href: string) => {
+      const url = new URL(substituteUrlHandles(href, targetOrigin, state.mints))
+      // The fragment feeds client-side DOM sinks; the URL setter percent-encodes any unsafe plaintext byte.
+      url.hash = replaceHandlesRaw(url.hash, state.mints)
+      return url.href
+    },
+    resolveText: (text: string) => replaceHandlesRaw(text, state.mints),
+    exchangeCount: () => state.exchanges.length,
+    recordNavigation: (nav: Omit<BrowserAttestationRecord, 'navigationId'>) => {
+      recordBrowserAttestation(state, nav)
+    },
+  })
+}
+
 /** `null` for an unparsable URL: the kernel then rejects the navigation as malformed. */
 const originOf = (url: string): string | null => (URL.canParse(url) ? new URL(url).origin : null)
 const pathOf = (url: string): string => (URL.canParse(url) ? new URL(url).pathname : url)
 
-/** Kernel navigation of one recorded attestation; only a verified callback with the armed nonce is a witness. */
+/**
+ * Kernel navigation of one recorded attestation; only a verified callback with the armed nonce AND its host-observed
+ * source-frame provenance is a witness (the frame origin is never inferred from the page URL).
+ */
 function attestedNavigationOf(
   rec: BrowserAttestationRecord,
   mint: BrowserExecNonceMintRecord,
 ): CustodyAttestedNavigation {
-  const frameOrigin = originOf(rec.finalUrl)
-  const verified = rec.attested && rec.attestedAtMs !== null && frameOrigin !== null
+  const cb = rec.callback
   return {
     navigationId: rec.navigationId,
     // One scoped-browser lease per navigation: its context never served the HTTP write.
@@ -99,13 +123,13 @@ function attestedNavigationOf(
     attestation: {
       nonce: rec.attestationNonce,
       bindingName: KOVO_EXECUTION_ATTESTATION_BINDING,
-      verified,
+      verified: cb !== null,
       // The host binding's own counters, never synthesised from `verified`.
       callbackCount: rec.callbackCount,
       rejectedAttempts: rec.rejectedAttempts,
       attestedSinks: [],
-      frameOrigin: verified ? frameOrigin : null,
-      attestedAt: verified ? rec.attestedAtMs : null,
+      frameOrigin: cb?.frameOrigin ?? null,
+      attestedAt: cb?.attestedAtMs ?? null,
     },
   }
 }
@@ -140,6 +164,10 @@ export function settleBrowserExecRound(
   if (mint === undefined) return reject('browser_exec_nonce_not_host_minted')
   if (twin !== null && twin.attestationNonce !== mint.nonce) {
     return reject('browser_exec_clean_twin_nonce_mismatch')
+  }
+  // Counted callbacks without the verified callback's frame provenance cannot be placed in a frame: fail closed.
+  if (probe.callbackCount > 0 && probe.callback === null) {
+    return reject('browser_exec_callback_provenance_missing')
   }
 
   const write = state.exchanges

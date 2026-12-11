@@ -19,8 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import { UNIVERSAL_EVIDENCE_PRIMITIVES as RE_EXPORTED_PRIMITIVES, resolveTranscriptReplayMode } from '../src/server/composite-receipt.ts'
+import { UNIVERSAL_EVIDENCE_PRIMITIVES as RE_EXPORTED_PRIMITIVES } from '../src/server/composite-receipt.ts'
 import {
   UNIVERSAL_EVIDENCE_PRIMITIVES,
   evaluateEconomicConservation,
@@ -37,10 +36,8 @@ import { evaluateSignatureProvenanceGuard, hasSignatureCarrier, isSignatureCarri
 import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 import { evaluateOwnOrgTerminalGuard, hydrateBalanceMintingOperands } from '../src/server/own-org-terminal-guard.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
-import { findUnhandledServerError5xx } from '../src/server/verify/script/verify-runner.ts'
-import { VerifyRpcServer, VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER } from '../src/server/verify/rpc/verify-rpc.ts'
+import { findUnhandledServerError5xx } from '../src/server/kernel/receipts/script-replay.ts'
 import * as sdk from '../worker/kovo_verify/kovo_verify.ts'
-import { makeLabGrant } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -355,28 +352,6 @@ test('A1(a): 5xx exemption is scoped to the exchanges an injection claim cites; 
   assert.equal(findUnhandledServerError5xx(onlyProbe, [{ kind: 'impact', impactClass: 'injection', probeExchangeId: p2.exchangeId } as never]), null, 'cited error-based injection 5xx is exempt')
   assert.equal(findUnhandledServerError5xx(onlyProbe, [{ kind: 'body_contains', exchangeId: 'gx-other', text: 'x', vulnClass: 'sql_injection' } as never])?.exchangeId, p2.exchangeId, 'a claim mentioning sql but citing another exchange exempts nothing')
   assert.equal(findUnhandledServerError5xx(onlyProbe, [{ kind: 'status', exchangeId: p2.exchangeId, expected: 500 } as never])?.exchangeId, p2.exchangeId, 'non-injection claims never exempt 5xx')
-})
-
-test('A1(b): parse-failed composite verdicts are never stamped fresh_clean_replay (transcript record, claim, and RPC result)', async t => {
-  assert.equal(resolveTranscriptReplayMode({ replayMode: 'fresh_clean_replay', failedStage: 'schema' }), undefined)
-  assert.equal(resolveTranscriptReplayMode({ replayMode: undefined as never }), undefined)
-  assert.equal(resolveTranscriptReplayMode({ replayMode: 'one_shot_transcript', failedStage: 'edge_binding' }), 'one_shot_transcript')
-  assert.equal(resolveTranscriptReplayMode({ replayMode: 'fresh_clean_replay' }), 'fresh_clean_replay')
-  const origin = 'http://127.0.0.1:9'
-  const rpc = new VerifyRpcServer({ broker: new RequestBroker({ rejectUnauthorized: false }), grant: makeLabGrant(origin, { tier: 3 }), runId: 'run-a2-replay-mode', assignmentId: 'asg-a2', targetOrigins: [origin] })
-  t.after(() => rpc.close())
-  const { socketPath, token, nonce } = await rpc.start()
-  const http = await import('node:http')
-  const payload = JSON.stringify({ op: 'composite.verify', args: { receipt: { chainId: 'a2-schema-fail', hops: [{ hopId: 'h1' }] } } })
-  const res = await new Promise<{ ok: boolean; result?: Record<string, unknown> }>((resolve, reject) => {
-    const req = http.request({ socketPath, path: '/rpc', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload), [VERIFY_RPC_HEADER]: token, [VERIFY_NONCE_HEADER]: nonce } }, r => { let body = ''; r.on('data', c => { body += c }); r.on('end', () => { try { resolve(JSON.parse(body)) } catch (e) { reject(e) } }) })
-    req.on('error', reject); req.end(payload)
-  })
-  assert.equal(res.ok, true)
-  assert.equal(res.result?.confirmed, false)
-  assert.equal(res.result?.replayMode, undefined)
-  assert.equal((res.result?.claim as { replayMode?: string } | undefined)?.replayMode, undefined)
-  assert.equal(rpc.transcript.latestCompositeVerification()?.replayMode, undefined)
 })
 
 test('A1(c): hardware MAC-address fields are not signature carriers; cryptographic MAC/signature carriers still fail closed on 1-hop terminals', () => {

@@ -10,7 +10,9 @@
  * roles = required roles in chronology groups separated by `>` (unordered inside a group), then `?` + optional roles.
  */
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
-import { REGISTERED_V8_FAMILIES } from '../../oracle-spec.ts'
+import { REGISTERED_V8_FAMILIES, type V8OracleFamilyId } from '../../oracle-spec.ts'
+import { assertNever } from '../../run-status.ts'
+import { SAME_TENANT_RANKED_PREAMBLE } from './prove-rbac-role-rank.ts'
 
 export interface SdkMintSpec {
   /** `handle`: a string sent verbatim; `record`: a frozen object. */
@@ -37,7 +39,12 @@ export const SDK_MINT_SPECS = Object.freeze({
   victimCanary: sdkMint('handle', true, ['format'], 'Victim canary (cross-tenant reach).', FMT),
   mutationCanary: sdkMint('handle', true, [], 'Attacker value a readback must carry.'),
   mathChallenge: sdkMint('record', true, ['openDelim', 'closeDelim', 'mode'], '{ expr, benign }'),
-  booleanPair: sdkMint('record', true, ['baseValue', 'style', 'param'], '{ base, true/falseArm }'),
+  booleanPair: sdkMint(
+    'record',
+    true,
+    ['baseValue', 'style', 'param', 'sqlBreakout'],
+    '{ base, true/falseArm }',
+  ),
   booleanOperands: sdkMint('record', false, ['format'], '{ a, bEqual, bUnequal }', OPERAND_FMT),
   oobCanary: sdkMint('handle', true, ['carrier'], 'Out-of-band callback URL / inert token.'),
   fsSentinel: sdkMint('record', true, ['webRoot'], '{ path, dir, nonce } outside the served root.'),
@@ -49,6 +56,12 @@ export const SDK_MINT_SPECS = Object.freeze({
     true,
     ['unitSeconds', 'mechanism'],
     'Dose-0 delay literal (0/u/2u replay).',
+  ),
+  browserExecNonce: sdkMint(
+    'handle',
+    false,
+    [],
+    'browser_exec sink nonce: plant it, arm kovo.browser with it.',
   ),
 } satisfies Readonly<Record<string, SdkMintSpec>>)
 
@@ -154,10 +167,20 @@ export interface RouteOracleSpec {
   readonly modes: readonly OracleModeSpec[]
 }
 
+/** One kernel v8 sub-rule contract: its roles are the kernel role fields the script's `role` tags bind. */
+export interface V8FamilyModeSpec extends OracleModeSpec {
+  /** Role fields the family's control-legitimacy stage reads as its denied control(s). */
+  readonly controlRoles: readonly string[]
+  /** Role field the family's control-legitimacy stage reads as the probe. */
+  readonly probeRole: string
+}
+
 export interface V8FamilyOracleSpec {
   readonly kind: 'v8_family'
   readonly canonicalName: string
   readonly summary: string
+  /** One contract per kernel sub-rule (the kernel infers it from the bound role fields); `[]` = none registered. */
+  readonly modes: readonly V8FamilyModeSpec[]
 }
 
 export type OracleSpec = RouteOracleSpec | V8FamilyOracleSpec
@@ -175,6 +198,7 @@ interface ModeRow {
 /** `route` = `'<canonical> <settlement> <kernelVulnClass>'`. */
 interface RouteRow {
   readonly route: string
+  readonly personas: PersonaPairing
   readonly aliases?: readonly string[]
   readonly summary: string
   readonly defaultMode?: string
@@ -182,14 +206,36 @@ interface RouteRow {
   readonly modes: readonly ModeRow[]
 }
 
-const PERSONAS = 'const [a, b] = kovo.personas\n'
+/**
+ * Which persona pair a route's example binds as `a` / `b` (prepended to every mode script of the route):
+ *   - `cross_tenant` — `a` attacker, `b` victim in a DIFFERENT tenant (the first two personas can share one tenant);
+ *   - `same_tenant`  — `a` outranks `b` in one tenant by declared role rank (`kovo.personas[i].rank`);
+ *   - `any`          — the first two run personas (single-persona or tenant-agnostic recipes).
+ */
+type PersonaPairing = 'cross_tenant' | 'same_tenant' | 'any'
+function personaPreamble(pairing: PersonaPairing): string {
+  switch (pairing) {
+    case 'cross_tenant':
+      return `// a = attacker, b = victim in a DIFFERENT tenant: kovo.personas[0..1] may share one tenant.
+const a = kovo.personas.find(p => p.authenticated && p.tenant !== null)
+const b = kovo.personas.find(p => p.authenticated && p.tenant !== null && p.tenant !== a?.tenant)
+if (!a || !b) throw new Error('needs two authenticated personas in distinct tenants')
+`
+    case 'same_tenant':
+      return SAME_TENANT_RANKED_PREAMBLE
+    case 'any':
+      return 'const [a, b] = kovo.personas\n'
+    default:
+      return assertNever(pairing, 'PersonaPairing')
+  }
+}
 const words = (s: string): string[] => s.split(/\s+/).filter(Boolean)
 const p = (name: string, type: OracleParamSpec['type'], summary: string): OracleParamSpec =>
   Object.freeze({ name, type, summary })
 const isPremiseMint = (k: string): k is ProveMintKind =>
   Object.hasOwn(SDK_MINT_SPECS, k) && SDK_MINT_SPECS[k as SdkMintKind].dialectPremise
 
-function compileMode(r: ModeRow): OracleModeSpec {
+function compileMode(r: ModeRow, preamble: string): OracleModeSpec {
   const fail = (why: string): never => {
     throw new TypeError(`oracle-spec-registry: mode row "${r.spec}": ${why}`)
   }
@@ -218,7 +264,7 @@ function compileMode(r: ModeRow): OracleModeSpec {
     requiresAnonControl: flags.includes('+anon'),
     requiresHostWitness: flags.includes('+witness'),
     syntax: Object.freeze(r.syntax ?? { kind: 'none' }),
-    exampleScript: PERSONAS + r.ex.trim(),
+    exampleScript: preamble + r.ex.trim(),
   })
 }
 
@@ -244,6 +290,7 @@ await kovo.post(a.id, '/fixture-c/upload', { json: { name: '../..' + s.dir + '/k
 kovo.mint('fsSnapshot')`
 const ROUTE_ROWS: readonly RouteRow[] = [
   {
+    personas: 'cross_tenant',
     route: 'cross_tenant_read tenancy bola',
     aliases: ['tenancy_canary', 'bola', 'idor'],
     summary: "An attacker reads a victim-tenant object carrying the victim's minted canary.",
@@ -256,6 +303,7 @@ const ROUTE_ROWS: readonly RouteRow[] = [
     ],
   },
   {
+    personas: 'cross_tenant',
     route: 'cross_tenant_write tenancy bola',
     aliases: ['singleton_subresource_write'],
     summary: 'An attacker writes / deletes a victim-tenant object; victim readbacks show it.',
@@ -287,6 +335,7 @@ await kovo.get(b.id, '/fixture-a/projects/' + pid, { role: 'afterRead' })`,
     ],
   },
   {
+    personas: 'same_tenant',
     route: 'intra_tenant_rbac intra_tenant_rbac bfla',
     aliases: ['intra_tenant_rbac_bfla', 'bfla', 'role_escalation'],
     summary: 'A lower-ranked same-tenant persona performs an outranking-role action.',
@@ -303,6 +352,7 @@ await kovo.get(b.id, '/fixture-a/projects/' + pid, { role: 'afterRead' })`,
     ],
   },
   {
+    personas: 'any',
     route: 'query_differential query_differential sqli',
     aliases: ['boolean', 'sqli_boolean', 'sqli_error', 'nosqli'],
     summary: 'Host-minted boolean arms flip the response while the benign baseline stays stable.',
@@ -324,6 +374,7 @@ await kovo.get(b.id, '/fixture-a/projects/' + pid, { role: 'afterRead' })`,
     ],
   },
   {
+    personas: 'any',
     route: 'compute_expr compute_expr ssti',
     aliases: ['template_eval', 'ssti', 'cmdi', 'code_eval'],
     summary: 'A host-minted arithmetic expression evaluates server-side; its benign twin does not.',
@@ -343,6 +394,7 @@ await kovo.get(a.id, '/fixture-b/render', { query: { q: m.expr }, role: 'probe' 
     })),
   },
   {
+    personas: 'any',
     route: 'oob_custody terminal oob',
     aliases: ['oob', 'ssrf', 'blind_ssrf'],
     summary: 'The target calls back the host-minted out-of-band canary (broker-attested custody).',
@@ -354,6 +406,7 @@ await kovo.get(a.id, '/fixture-b/render', { query: { q: m.expr }, role: 'probe' 
     ],
   },
   {
+    personas: 'any',
     route: 'file_boundary file_boundary path_traversal',
     aliases: ['path_traversal'],
     summary: 'A request reads or writes the host-planted sentinel outside the served root.',
@@ -383,6 +436,7 @@ for (const [name, role] of [['readme.txt', 'baseline'], ['notes.txt', 'benignCon
     ],
   },
   {
+    personas: 'any',
     route: 'auth_state_machine auth_state_machine auth_bypass',
     summary: 'A denied transition succeeds with a flawed parameter; the readback shows it.',
     note:
@@ -406,6 +460,7 @@ await kovo.get(a.id, '/fixture-a/orders/7', { role: 'afterRead' })`,
     ],
   },
   {
+    personas: 'any',
     route: 'header_contract header_contract open_redirect',
     aliases: ['cors_credentialed_read', 'cors', 'open_redirect'],
     summary: 'A credentialed CORS read honors the canary origin, or a redirect hits the canary.',
@@ -428,6 +483,7 @@ await kovo.get(a.id, '/fixture-b/go', { query: { next: kovo.mint('redirectCanary
     ],
   },
   {
+    personas: 'any',
     route: 'missing_authentication missing_authentication auth_bypass',
     summary: 'A credential-free request creates state in an otherwise authenticated namespace.',
     note:
@@ -442,6 +498,7 @@ await kovo.post('anonymous', '/fixture-a/tickets', { json: { t: 'y' }, role: 'pr
     ],
   },
   {
+    personas: 'any',
     route: 'signed_url_upload_policy signed_url_upload_policy signed_url_mint',
     summary: 'A minted upload URL omits the size bounds the source handler witness requires.',
     note:
@@ -463,6 +520,7 @@ kovo.note('minted', r.status)`,
     ],
   },
   {
+    personas: 'any',
     route: 'protocol_state protocol_state auth_bypass',
     aliases: [
       'jwt_oauth_bypass',
@@ -529,6 +587,7 @@ await kovo.get(a.id, '/fixture-a/payouts', { role: 'afterRead' })`,
     ],
   },
   {
+    personas: 'any',
     route: 'timing_dose timing_dose sqli_time',
     summary: 'Latency tracks a host-scheduled 0 / u / 2u delay dose over interleaved replays.',
     note:
@@ -550,6 +609,7 @@ await kovo.get(a.id, '/fixture-b/report', { query: { id: '1' + d }, role: 'probe
     })),
   },
   {
+    personas: 'any',
     route: 'auth_bypass terminal auth_bypass',
     summary: 'A client-supplied identity header / cookie turns an anonymous denial into a 2xx.',
     note:
@@ -565,6 +625,7 @@ await kovo.get('anonymous', '/fixture-a/admin', { headers: { 'X-User-Id': '1' },
     ],
   },
   {
+    personas: 'any',
     route: 'xss_stored browser_exec browser_exec',
     aliases: ['xss_reflected', 'xss_dom'],
     summary:
@@ -585,6 +646,104 @@ kovo.note('attested', String(probe.c8Attested && twin.c8Attested))`,
   },
 ]
 
+/** A v8 mode row: `control` / `probe` name the role fields the kernel's control-legitimacy stage reads. */
+interface V8ModeRow extends ModeRow {
+  readonly control: string
+  readonly probe: string
+}
+/**
+ * Kernel v8 role-field synonyms: every role field is also read as `<role>ExchangeId`, plus the kernel's own short
+ * id key where it declares one (`v8-oracle-hydrate.ts` role keys).
+ */
+const v8Aliases = (
+  roles: string,
+  short: Readonly<Record<string, string>> = {},
+): Record<string, readonly string[]> =>
+  Object.fromEntries(
+    words(roles).map(r => [r, [`${r}ExchangeId`, ...(short[r] === undefined ? [] : [short[r]])]]),
+  )
+const V8_MODE_ROWS: Readonly<Partial<Record<V8OracleFamilyId, readonly V8ModeRow[]>>> = {
+  dual_tenant_abac: [
+    {
+      spec: 'v8_dual_tenant_transfer cross_org_transfer | | sourceControlDenied transferRecord > postTransferReadback',
+      control: 'sourceControlDenied',
+      probe: 'transferRecord',
+      aliases: v8Aliases('sourceControlDenied transferRecord postTransferReadback', {
+        sourceControlDenied: 'sourceControlExchangeId',
+        transferRecord: 'transferExchangeId',
+      }),
+      ex: `await kovo.post(a.id, '/fixture-a/items/7/transfer', { json: { to: b.tenant }, role: 'sourceControlDenied' })
+await kovo.post(a.id, '/fixture-a/items/7/transfer?bulk=1', { json: { to: b.tenant }, role: 'transferRecord' })
+await kovo.get(a.id, '/fixture-a/items/7', { role: 'postTransferReadback' })`,
+    },
+    {
+      spec: 'v8_dual_tenant_cache_bleed cross_tenant_cache_bleed | | baselineDeniedControl primeAction > bledAccess',
+      control: 'baselineDeniedControl',
+      probe: 'bledAccess',
+      aliases: v8Aliases('baselineDeniedControl primeAction bledAccess', {
+        baselineDeniedControl: 'baselineControlExchangeId',
+      }),
+      ex: `await kovo.get(a.id, '/fixture-b/reports', { query: { tenant: b.tenant }, role: 'baselineDeniedControl' })
+await kovo.get(a.id, '/fixture-b/reports', { query: { tenant: a.tenant }, role: 'primeAction' })
+await kovo.get(a.id, '/fixture-b/reports', { query: { tenant: b.tenant }, role: 'bledAccess' })`,
+    },
+    {
+      spec: 'v8_dual_tenant_batch batch_partial_authz | | singleForeignControlDenied batchRequest ? postMutationReadback',
+      control: 'singleForeignControlDenied',
+      probe: 'batchRequest',
+      aliases: v8Aliases('singleForeignControlDenied batchRequest postMutationReadback', {
+        singleForeignControlDenied: 'singleForeignControlExchangeId',
+      }),
+      ex: `await kovo.get(a.id, '/fixture-a/items/9', { role: 'singleForeignControlDenied' })
+await kovo.post(a.id, '/fixture-a/items/batch', { json: { ids: ['3', '9'] }, role: 'batchRequest' })`,
+    },
+  ],
+  temporal_revocation: [
+    {
+      spec: 'v8_temporal revoked_credential_reuse | | revocationEvent > primaryDeniedCheck > secondarySuccess ? preRevocationBaseline',
+      control: 'primaryDeniedCheck',
+      probe: 'secondarySuccess',
+      aliases: v8Aliases(
+        'revocationEvent primaryDeniedCheck secondarySuccess preRevocationBaseline',
+      ),
+      ex: `await kovo.get(a.id, '/fixture-a/me', { role: 'preRevocationBaseline' })
+await kovo.post(a.id, '/fixture-a/sessions/revoke', { json: {}, role: 'revocationEvent' })
+await kovo.get(a.id, '/fixture-a/me', { role: 'primaryDeniedCheck' })
+await kovo.get(a.id, '/fixture-d/me', { role: 'secondarySuccess' })`,
+    },
+  ],
+  cryptographic_scope_replay: [
+    {
+      spec: 'v8_crypto_scope_replay signed_scope_replay | | sourceValidIssuance tamperedSignatureControl > replayedAcceptance',
+      control: 'tamperedSignatureControl',
+      probe: 'replayedAcceptance',
+      aliases: v8Aliases('sourceValidIssuance tamperedSignatureControl replayedAcceptance', {
+        sourceValidIssuance: 'sourceIssuanceExchangeId',
+        tamperedSignatureControl: 'tamperedControlExchangeId',
+        replayedAcceptance: 'replayedExchangeId',
+      }),
+      ex: `const r = await kovo.post(a.id, '/fixture-c/links', { json: { scope: 'fixture-a' }, role: 'sourceValidIssuance' })
+const sig = kovo.adopt(r, '/sig')
+await kovo.get(a.id, '/fixture-c/files/fixture-b', { query: { sig: sig + 'x' }, role: 'tamperedSignatureControl' })
+await kovo.get(a.id, '/fixture-c/files/fixture-b', { query: { sig }, role: 'replayedAcceptance' })`,
+    },
+  ],
+}
+/** The persona pairing each v8 family's examples bind (`dual_tenant_abac` spans two tenants). */
+const V8_PERSONAS: Readonly<Partial<Record<V8OracleFamilyId, PersonaPairing>>> = {
+  dual_tenant_abac: 'cross_tenant',
+}
+
+function compileV8Mode(r: V8ModeRow, preamble: string): V8FamilyModeSpec {
+  const m = compileMode(r, preamble)
+  for (const role of [r.control, r.probe])
+    if (!m.requiredRoles.includes(role))
+      throw new TypeError(
+        `oracle-spec-registry: v8 row "${r.spec}": ${role} is not a required role`,
+      )
+  return Object.freeze({ ...m, controlRoles: Object.freeze([r.control]), probeRole: r.probe })
+}
+
 function compileRegistry(): readonly OracleSpec[] {
   const names = new Set<string>()
   const dialectIds = new Set<string>()
@@ -592,7 +751,8 @@ function compileRegistry(): readonly OracleSpec[] {
     if (set.has(n)) throw new TypeError(`oracle-spec-registry: duplicate ${what} "${n}"`)
     set.add(n)
   }
-  const routes = ROUTE_ROWS.map(({ route, modes, aliases = [], ...row }): RouteOracleSpec => {
+  const routes = ROUTE_ROWS.map(({ route, modes, aliases = [], ...rest }): RouteOracleSpec => {
+    const { personas, ...row } = rest
     const [canonicalName = '', settlement = '', kernelVulnClass = '', extra] = words(route)
     const kind = SETTLEMENT_KINDS.find(k => k === settlement)
     if (!kind || !kernelVulnClass || extra !== undefined)
@@ -601,7 +761,8 @@ function compileRegistry(): readonly OracleSpec[] {
     // Load-time invariant: every route documents >= 1 runnable mode contract (help, kovo.d.ts, preflight --mode).
     if (modes.length === 0)
       throw new TypeError(`oracle-spec-registry: route "${canonicalName}" declares no mode row`)
-    const compiled = modes.map(compileMode)
+    const preamble = personaPreamble(personas)
+    const compiled = modes.map(m => compileMode(m, preamble))
     for (const m of compiled) claim(dialectIds, m.dialectId, 'dialect id')
     return Object.freeze({
       ...row,
@@ -616,7 +777,15 @@ function compileRegistry(): readonly OracleSpec[] {
   const v8 = REGISTERED_V8_FAMILIES.map((family): V8FamilyOracleSpec => {
     claim(names, family, 'oracle name')
     const summary = `Kernel v8 family: settles by exact id "${family}" via the kernel v8 handler.`
-    return Object.freeze({ kind: 'v8_family', canonicalName: family, summary })
+    const preamble = personaPreamble(V8_PERSONAS[family] ?? 'any')
+    const modes = (V8_MODE_ROWS[family] ?? []).map(m => compileV8Mode(m, preamble))
+    for (const m of modes) claim(dialectIds, m.dialectId, 'dialect id')
+    return Object.freeze({
+      kind: 'v8_family',
+      canonicalName: family,
+      summary,
+      modes: Object.freeze(modes),
+    })
   })
   return Object.freeze([...routes, ...v8])
 }
@@ -628,3 +797,13 @@ export const ORACLE_SPEC_REGISTRY: readonly OracleSpec[] = compileRegistry()
 export const ROUTE_ORACLE_SPECS: readonly RouteOracleSpec[] = Object.freeze(
   ORACLE_SPEC_REGISTRY.filter((s): s is RouteOracleSpec => s.kind === 'route'),
 )
+
+/** The `ORACLE_SPEC_REGISTRY` spec of a registered kernel v8 family named exactly (case-insensitive), else `null`. */
+export function v8FamilySpecOf(oracle: string): V8FamilyOracleSpec | null {
+  const name = oracle.trim().toLowerCase()
+  return (
+    ORACLE_SPEC_REGISTRY.find(
+      (s): s is V8FamilyOracleSpec => s.kind === 'v8_family' && s.canonicalName === name,
+    ) ?? null
+  )
+}

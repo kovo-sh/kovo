@@ -6,6 +6,10 @@
  *   `socketio:CONNECT /socket.io#ns:<namespace>|connect`            (`40[/ns,][{auth}]`)
  *   `socketio:ENGINE /socket.io#engineio:<handshake|poll|...>`       (Engine.IO-level transport traffic)
  *
+ * Every WebSocket frame is exactly one Engine.IO packet: a recorded conversation decodes frame by frame (the recorder's
+ * `{ textFrames }` envelope, else its newline-joined body), so each namespace / event keeps its own key and a
+ * `CONNECT_ERROR` frame anywhere in a `101` reply denies the conversation.
+ *
  * Distinct namespaces and distinct events never share an operation key. Response classification is fail-closed:
  * a Socket.IO `CONNECT_ERROR` (`44`) is a protocol denial whatever the HTTP status, error-shaped ACK / event payloads
  * (`43id[{"error":...}]`, `{"ok":false}`, the protocol-reserved `error` / `connect_error` events) are never `ok`, and
@@ -37,6 +41,7 @@ import {
   valueTypeOf,
   worstOutcome,
 } from './rest.ts'
+import { splitWsFrameText, wsTextFramesOf } from './jsonrpc-ws.ts'
 
 /** Engine.IO protocol revisions this codec frames (`EIO=3` length-prefixed polling, `EIO=4` record-separated polling). */
 const ENGINE_IO_VERSIONS: ReadonlySet<string> = new Set(['3', '4'])
@@ -109,6 +114,13 @@ type FrameDecode =
   | { readonly ok: true; readonly packets: readonly EnginePacket[]; readonly overflow: boolean }
   | { readonly ok: false; readonly oversized: boolean }
 type PayloadSplit = { readonly parts: readonly string[]; readonly overflow: boolean }
+/**
+ * An Engine.IO payload: a polling body (`version` = request `EIO`, `undefined` on responses) or a WebSocket conversation
+ * (one packet per frame, `chars` = its total frame text length).
+ */
+type EnginePayload =
+  | { readonly transport: 'polling'; readonly text: string; readonly version: string | undefined }
+  | { readonly transport: 'websocket'; readonly frames: readonly string[]; readonly chars: number }
 
 /** True for an Engine.IO exchange: `?EIO=3|4[&transport=polling|websocket]`, or a WebSocket frame on the `/socket.io/` mount. */
 function isEngineIoRequest(
@@ -149,22 +161,37 @@ function splitV3Payload(text: string): PayloadSplit | null {
   return { parts, overflow: false }
 }
 
+const boundedParts = (parts: readonly string[]): PayloadSplit => ({
+  parts: parts.slice(0, MAX_PACKETS),
+  overflow: parts.length > MAX_PACKETS,
+})
+
 /**
- * Split a polling payload into Engine.IO packets (v4 `\x1e`, v3 `<len>:` prefixes); WebSocket frames are one packet.
- * `version` is the request's `EIO` (`undefined` on responses: v3 framing is detected structurally — no v4 packet can
- * start with `<digits>:`); a request whose declared revision contradicts its framing fails closed.
+ * Split a payload into Engine.IO packets: polling v4 `\x1e` / v3 `<len>:` prefixes; a WebSocket frame is exactly one
+ * packet. `version` is the request's `EIO` (`undefined` on responses: v3 framing is detected structurally — no v4 packet
+ * can start with `<digits>:`); a request whose declared revision contradicts its framing fails closed.
  */
-function splitEnginePayload(
-  text: string,
-  version: string | undefined,
-  singleFrame: boolean,
-): PayloadSplit | null {
-  if (singleFrame) return { parts: [text], overflow: false }
+function splitEnginePayload(payload: EnginePayload): PayloadSplit | null {
+  if (payload.transport === 'websocket') return boundedParts(payload.frames)
+  const { text, version } = payload
   const v3Framed = V3_FRAMING_RE.test(text)
   if (version !== undefined && v3Framed !== (version === '3')) return null
   if (v3Framed) return splitV3Payload(text)
-  const parts = text.split(RECORD_SEPARATOR, MAX_PACKETS + 1)
-  return { parts: parts.slice(0, MAX_PACKETS), overflow: parts.length > MAX_PACKETS }
+  return boundedParts(text.split(RECORD_SEPARATOR, MAX_PACKETS + 1))
+}
+
+/**
+ * A recorded WebSocket conversation direction: the recorder's `{ textFrames }` frame array when present, else its
+ * newline-joined body text (one frame per line; a frame's own newline splits into parts that must each decode).
+ */
+function wsPayload(frames: readonly string[] | null, text: string): EnginePayload {
+  if (frames !== null)
+    return { transport: 'websocket', frames, chars: frames.reduce((n, f) => n + f.length, 0) }
+  return {
+    transport: 'websocket',
+    frames: splitWsFrameText(text, MAX_PACKETS + 1),
+    chars: text.length,
+  }
 }
 
 /** Parse the Socket.IO packet inside an Engine.IO `message` (`<type>[<n>-][/ns,][ackId][json]`); `null` when malformed. */
@@ -201,9 +228,10 @@ function parseSocketIoPacket(data: string): SocketIoPacket | null {
   return { kind, namespace, ackId, event: null, args, payload }
 }
 
-function decodeFrame(text: string, version: string | undefined, singleFrame: boolean): FrameDecode {
-  if (text.length > MAX_PAYLOAD_CHARS) return { ok: false, oversized: true }
-  const split = splitEnginePayload(text, version, singleFrame)
+function decodeFrame(payload: EnginePayload): FrameDecode {
+  const chars = payload.transport === 'websocket' ? payload.chars : payload.text.length
+  if (chars > MAX_PAYLOAD_CHARS) return { ok: false, oversized: true }
+  const split = splitEnginePayload(payload)
   if (!split) return { ok: false, oversized: false }
   const packets: EnginePacket[] = []
   for (const part of split.parts) {
@@ -281,20 +309,24 @@ const engineOp = (opId: string, isRead = false): CodecRequestMatch => ({
 /**
  * Decode an Engine.IO / Socket.IO request; `null` when the exchange is not Engine.IO-shaped. Empty GET polls are reads
  * (`engineio:handshake` without a `sid`, else `engineio:poll`); Socket.IO packets become `ns:<ns>|<kind>` operations
- * (`ns:<ns>|event:<name>` for EVENT / BINARY_EVENT), a multi-packet payload a position-preserving batch. Malformed or
- * oversized payloads fail closed as non-read `engineio:malformed` / `engineio:oversized` operations.
+ * (`ns:<ns>|event:<name>` for EVENT / BINARY_EVENT), a multi-packet payload or multi-frame WebSocket conversation a
+ * position-preserving batch. Malformed or oversized payloads fail closed as non-read `engineio:malformed` /
+ * `engineio:oversized` operations.
  */
 export function decodeSocketIoRequest(req: ProtocolRequestView): CodecRequestMatch | null {
   if (!isEngineIoRequest(req)) return null
-  const singleFrame = isWsExchange(req)
+  const ws = isWsExchange(req)
+  const frames = ws ? wsTextFramesOf(req.bodyJson) : null
   const text = payloadText(req)
-  if (text.length === 0) {
-    if (singleFrame) return engineOp('upgrade')
+  if (frames === null && text.length === 0) {
+    if (ws) return engineOp('upgrade')
     return req.method === 'GET'
       ? engineOp(req.query.sid === undefined ? 'handshake' : 'poll', true)
       : engineOp('malformed')
   }
-  const frame = decodeFrame(text, req.query.EIO, singleFrame)
+  const frame = decodeFrame(
+    ws ? wsPayload(frames, text) : { transport: 'polling', text, version: req.query.EIO },
+  )
   if (!frame.ok) return engineOp(frame.oversized ? 'oversized' : 'malformed')
   const sockets = frame.packets.flatMap(p => (p.type === 'message' ? [p.socket] : []))
   if (sockets.length === 0)
@@ -385,9 +417,10 @@ interface SocketIoRequestFacts {
 }
 
 /**
- * Classify an Engine.IO / Socket.IO response (polling body or WebSocket reply frame). Fail-closed: `CONNECT_ERROR`
- * is `denied` even inside an HTTP `200`, error-shaped ACK / event payloads are never `ok`, an Engine.IO `close` or
- * malformed / oversized payload is `error`, and an ACK whose id the request never asked for can only deny, never credit.
+ * Classify an Engine.IO / Socket.IO response (polling body, or the reply frames of a `101` WebSocket conversation, each
+ * frame one packet). Fail-closed: `CONNECT_ERROR` is `denied` even inside an HTTP `200` or after an open / CONNECT
+ * frame, error-shaped ACK / event payloads are never `ok`, an Engine.IO `close` or malformed / oversized payload is
+ * `error`, and an ACK whose id the request never asked for can only deny, never credit.
  */
 export function decodeSocketIoResponse(
   res: ProtocolResponseView,
@@ -403,12 +436,19 @@ export function decodeSocketIoResponse(
     const denial = base === 'denied' ? { denialReason: `http_${res.status}` } : {}
     return { outcome: base === 'ok' ? 'error' : base, ...denial, hasSubstantiveData: false }
   }
-  // R3-05 review: a JSON body (or JSON-only record) that is no Engine.IO payload keeps REST semantics (envelope denials
-  // survive an `EIO` query on any route), never an empty `ok` poll or a framing `error` read as partial data.
-  if (res.bodyText === undefined && res.json !== undefined) return decodeRestResponse(res)
-  if (text.trim().length === 0 || text === 'ok') return { outcome: 'ok', hasSubstantiveData: false }
-  const frame = decodeFrame(text, undefined, false)
-  if (!frame.ok && res.json !== undefined) return decodeRestResponse(res)
+  // BH33: a recorded frame array is the conversation itself (never a REST body, never an empty reply).
+  const frames = isUpgrade ? wsTextFramesOf(res.json) : null
+  if (frames === null) {
+    // R3-05 review: a JSON body (or JSON-only record) that is no Engine.IO payload keeps REST semantics (envelope denials
+    // survive an `EIO` query on any route), never an empty `ok` poll or a framing `error` read as partial data.
+    if (res.bodyText === undefined && res.json !== undefined) return decodeRestResponse(res)
+    if (text.trim().length === 0 || text === 'ok')
+      return { outcome: 'ok', hasSubstantiveData: false }
+  }
+  const frame = decodeFrame(
+    isUpgrade ? wsPayload(frames, text) : { transport: 'polling', text, version: undefined },
+  )
+  if (!frame.ok && frames === null && res.json !== undefined) return decodeRestResponse(res)
   if (!frame.ok || frame.overflow) return { outcome: 'error', hasSubstantiveData: false }
   const askedAcks = req.rpcIds ? new Set(req.rpcIds.filter(id => id !== '')) : null
   const decoded: PacketOutcome[] = []

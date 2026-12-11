@@ -9,17 +9,14 @@
  */
 
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
-import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import ts from 'typescript'
 import { checkExhaustiveSource, loadDefaultGuardedUnions, runExhaustiveCheck } from '../scripts/check-exhaustive.ts'
-import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import { buildVerdict } from '../src/components/run/model.ts'
 import type { Detail, FindingRow } from '../src/components/run/model.ts'
 import { newProject, newRun } from '../src/domain.ts'
@@ -27,8 +24,6 @@ import type { Finding, InlineVerifyFeedback, ReportBody } from '../src/domain.ts
 import { projectRunFindings } from '../src/findings-view.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { reportHighlights } from '../src/report-summary.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { leadsRpc } from '../src/server/app/rpc/leads.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { FINDING_QUERY_PAGE_ROWS } from '../src/server/core/budgets/run-safety-budgets-storage.ts'
@@ -37,7 +32,6 @@ import { assessBooleanDifferential } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt } from '../src/server/proof-receipt.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import { classifyAgentScriptOracleFailure } from '../src/server/retest-health.ts'
-import type { RetestHealthAssessment } from '../src/server/retest-health.ts'
 import {
   deriveBooleanRemediationCode,
   deriveImpactRemediationCode,
@@ -63,26 +57,11 @@ import {
   noteLatestProviderFailureForProfile,
   shouldRetryProviderTransport,
 } from '../src/server/runtime/llm/retry-backoff.ts'
-import type {
-  VerifyScriptRequest,
-  VerifyScriptResult,
-  WorkerBackend,
-  WorkerSession,
-  WorkerSessionOptions,
-} from '../src/server/runtime/sandbox/worker-backend.ts'
 import { buildSarifLog, exportReportSarif } from '../src/server/sarif-export.ts'
 import { deleteProjectWithActiveGuard, deleteRunWithActiveGuard, Store } from '../src/server/store.ts'
 import { makeDeleteControls } from './helpers/delete-controls.ts'
-import { retestPersistedAgentScript, runAgentScriptProof } from '../src/server/verify/replay/replay-verifier.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_CONTEXT_NAME,
-  VERIFY_RPC_HEADER,
-  VERIFY_RPC_SOCKET_NAME,
-  VERIFY_RPC_TOKEN_NAME,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 import { chainStepStatuses, STEP_STATUS } from '../src/step-status.ts'
-import { makeLabGrant, makeStore } from './v4-tier-helpers.ts'
+import { makeStore } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
@@ -106,94 +85,6 @@ describe('typed failure codes and transport retry helpers', () => {
    */
 
   const ORIGIN = 'https://r3-14-typed-retry.example.invalid'
-
-  function sha256(s: string): string {
-    return createHash('sha256').update(s, 'utf8').digest('hex')
-  }
-
-  function makeAuthGrant(origin: string): Grant {
-    const personas = new Map([
-      ['owner_a', {
-        id: 'p-owner-a', handle: 'owner_a', roleLabel: 'owner (tenant-a)',
-        originAllowlist: [origin], authKind: 'bearer' as const, headerName: 'Authorization', secret: 'tok-owner-a', canaryMarkers: [],
-      }],
-      ['viewer_b', {
-        id: 'p-viewer-b', handle: 'viewer_b', roleLabel: 'viewer (tenant-b)',
-        originAllowlist: [origin], authKind: 'bearer' as const, headerName: 'Authorization', secret: 'tok-viewer-b', canaryMarkers: [],
-      }],
-      ['member_b', {
-        id: 'p-member-b', handle: 'member_b', roleLabel: 'member (tenant-b)',
-        originAllowlist: [origin], authKind: 'bearer' as const, headerName: 'Authorization', secret: 'tok-member-b', canaryMarkers: [],
-      }],
-    ])
-    return makeLabGrant(origin, { tier: 3, personas })
-  }
-
-  async function rpcCall(
-    socketPath: string,
-    token: string,
-    nonce: string,
-    op: string,
-    args: Record<string, unknown>,
-  ): Promise<{ ok: boolean; result?: Record<string, unknown>; error?: string }> {
-    const body = JSON.stringify({ op, args })
-    return await new Promise((resolvePromise, rejectPromise) => {
-      const req = httpRequest(
-        {
-          socketPath,
-          path: '/rpc',
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'content-length': Buffer.byteLength(body),
-            [VERIFY_RPC_HEADER]: token,
-            [VERIFY_NONCE_HEADER]: nonce,
-          },
-        },
-        res => {
-          let data = ''
-          res.setEncoding('utf8')
-          res.on('data', chunk => { data += chunk })
-          res.on('end', () => {
-            try { resolvePromise(JSON.parse(data) as { ok: boolean; result?: Record<string, unknown>; error?: string }) }
-            catch (err) { rejectPromise(err) }
-          })
-        },
-      )
-      req.on('error', rejectPromise)
-      req.end(body)
-    })
-  }
-
-  function makeScriptBackend(
-    fn: (ctx: {
-      req: VerifyScriptRequest
-      nonce: string
-      rpc: (op: string, args: Record<string, unknown>) => Promise<{ ok: boolean; result?: Record<string, unknown>; error?: string }>
-    }) => Promise<VerifyScriptResult>,
-  ): WorkerBackend {
-    return {
-      async run() { throw new Error('unused') },
-      async verifyStaticAst() { throw new Error('unused') },
-      async openSession(_id: string, _signal: AbortSignal, opts?: WorkerSessionOptions): Promise<WorkerSession> {
-        const rpcDir = opts?.rpcMountDir ?? ''
-        return {
-          async stage() { throw new Error('unused') },
-          async exec() { throw new Error('unused') },
-          async runScript() { throw new Error('unused') },
-          async verifyStaticAst() { throw new Error('unused') },
-          async verifyScript(req: VerifyScriptRequest): Promise<VerifyScriptResult> {
-            const socketPath = join(rpcDir, VERIFY_RPC_SOCKET_NAME)
-            const token = readFileSync(join(rpcDir, VERIFY_RPC_TOKEN_NAME), 'utf8').trim()
-            const ctx = JSON.parse(readFileSync(join(rpcDir, VERIFY_RPC_CONTEXT_NAME), 'utf8')) as { nonce: string }
-            const rpc = (op: string, args: Record<string, unknown>) => rpcCall(socketPath, token, ctx.nonce, op, args)
-            return fn({ req, nonce: ctx.nonce, rpc })
-          },
-          async close() {},
-        }
-      },
-    }
-  }
 
   // ============================================================================
   // 2. Persisted failureKind survives truncation/redaction
@@ -238,173 +129,6 @@ describe('typed failure codes and transport retry helpers', () => {
     assert.equal(loadedQuota[0]!.failureKind, 'quota')
     assert.equal(classifyProviderFailure(loadedQuota[0]!.lastError ?? ''), null)
     assert.equal(loadedQuota[0]!.failureHard, true)
-  })
-
-  // ============================================================================
-  // 3. Fail-safe default in agent-script-proof.ts
-  // ============================================================================
-
-  test('R3-14.3: agent-script-proof fails closed on unclassified/empty-claim/unhealthy oracle failures instead of defaulting to claim_not_reproduced', async (t) => {
-    // Pure unit checks for classifyAgentScriptOracleFailure
-    assert.equal(
-      classifyAgentScriptOracleFailure({
-        hasCompositeFailure: false,
-        drifted: false,
-        hasCaptureWithClaims: false,
-        receiptBuilt: false,
-        attempts: [{ exitCode: 0, signaturesValid: true, nonceMismatch: false, oraclePassed: false }],
-        exchanges: [],
-      }),
-      'receipt_unbuildable',
-      'missing capture/claims must never default to claim_not_reproduced',
-    )
-    assert.equal(
-      classifyAgentScriptOracleFailure({
-        hasCompositeFailure: false,
-        drifted: false,
-        hasCaptureWithClaims: true,
-        receiptBuilt: true,
-        verdictReason: 'oracle_failed',
-        oracleFailureCode: 'remediation_access_denied',
-        attempts: [{ exitCode: 1, signaturesValid: true, nonceMismatch: false, oraclePassed: false }],
-        exchanges: [
-          { exchangeId: 'c1', origin: ORIGIN, method: 'GET', pathAndQuery: '/a', status: 200, body: '{}', sessionRole: 'control', personaHandle: 'owner_a' },
-          { exchangeId: 'p1', origin: ORIGIN, method: 'GET', pathAndQuery: '/a', status: 403, body: '{}', sessionRole: 'probe', personaHandle: 'member_b' },
-        ],
-        vulnClass: 'bola',
-      }),
-      'baseline_unhealthy',
-      'non-zero script exit must fail closed',
-    )
-    // F1 & F2 regression guard: healthy authenticated 200 control + 403 probe + built receipt (rule != none),
-    // but NO positive remediation OracleFailureCode (structural rejection / oracle_disagreement / omitted)
-    // MUST fail closed to receipt_unbuildable / probe_unhealthy — NEVER claim_not_reproduced/fixed!
-    const healthyBolaExchanges = [
-      { exchangeId: 'c1', origin: ORIGIN, method: 'GET', pathAndQuery: '/a', status: 200, body: '{}', sessionRole: 'control' as const, personaHandle: 'owner_a' },
-      { exchangeId: 'p1', origin: ORIGIN, method: 'GET', pathAndQuery: '/a', status: 403, body: '{}', sessionRole: 'probe' as const, personaHandle: 'member_b' },
-    ]
-    const cleanAttempt = [{ exitCode: 0, signaturesValid: true, nonceMismatch: false, oraclePassed: false }]
-    assert.equal(
-      classifyAgentScriptOracleFailure({
-        hasCompositeFailure: false, drifted: false, hasCaptureWithClaims: true, receiptBuilt: true,
-        verdictReason: 'oracle_failed', oracleFailureCode: 'oracle_disagreement', rejectedByReceipt: true,
-        attempts: cleanAttempt, exchanges: healthyBolaExchanges, vulnClass: 'bola',
-      }),
-      'receipt_unbuildable',
-      'F1: structural receipt rejection with healthy arms must stay receipt_unbuildable, never claim_not_reproduced',
-    )
-    assert.equal(
-      classifyAgentScriptOracleFailure({
-        hasCompositeFailure: false, drifted: false, hasCaptureWithClaims: true, receiptBuilt: true,
-        verdictReason: 'oracle_failed', oracleFailureCode: null, rejectedByReceipt: true,
-        attempts: cleanAttempt, exchanges: healthyBolaExchanges, vulnClass: 'bola',
-      }),
-      'receipt_unbuildable',
-      'F1: missing oracleFailureCode on receipt rejection with healthy arms must fail closed',
-    )
-    assert.equal(
-      classifyAgentScriptOracleFailure({
-        hasCompositeFailure: false, drifted: false, hasCaptureWithClaims: true, receiptBuilt: true,
-        verdictReason: 'oracle_failed', oracleFailureCode: null, rejectedByReceipt: false,
-        attempts: cleanAttempt, exchanges: healthyBolaExchanges, vulnClass: 'bola',
-      }),
-      'probe_unhealthy',
-      'F2: oracle_failed with healthy arms and no positive remediation code must fail closed',
-    )
-    assert.equal(
-      classifyAgentScriptOracleFailure({
-        hasCompositeFailure: false, drifted: false, hasCaptureWithClaims: true, receiptBuilt: true,
-        verdictReason: 'oracle_failed', oracleFailureCode: 'remediation_access_denied', rejectedByReceipt: false,
-        attempts: cleanAttempt, exchanges: healthyBolaExchanges, vulnClass: 'bola',
-      }),
-      'claim_not_reproduced',
-      'positive host remediation code plus healthy arms emits claim_not_reproduced',
-    )
-
-    // Live runAgentScriptProof + retestPersistedAgentScript checks
-    let probeStatus = 403
-    const server = createServer((req, res) => {
-      req.resume()
-      res.setHeader('content-type', 'application/json')
-      const auth = req.headers.authorization ?? ''
-      if (auth === 'Bearer tok-owner-a') {
-        res.statusCode = 200
-        res.end(JSON.stringify({ id: 'inv_1', owner_id: 'owner_a', tenant_id: 'tenant-a', email: 'a@tenant-a.example' }))
-        return
-      }
-      if (auth === 'Bearer tok-viewer-b') {
-        res.statusCode = 403
-        res.end(JSON.stringify({ error: 'forbidden' }))
-        return
-      }
-      res.statusCode = probeStatus
-      res.end(JSON.stringify({ error: `status-${probeStatus}` }))
-    })
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
-    t.after(async () => {
-      server.closeAllConnections()
-      await new Promise<void>(r => server.close(() => r()))
-    })
-
-    const broker = new RequestBroker({ rejectUnauthorized: false })
-    const grant = makeAuthGrant(origin)
-    const script = '// r3-14 fail-safe test\nexport default async () => ({})\n'
-    const envelope = {
-      kind: 'agent_script' as const,
-      runtime: 'ts' as const,
-      script,
-      scriptSha256: sha256(script),
-      verdict: 'confirmed' as const,
-      exchangeIds: ['orig-1'],
-      vulnClass: 'bola',
-      transcriptDigests: [],
-      confirmedAt: Date.now(),
-    }
-
-    // (a) Script emits 0 claims despite 200/403 HTTP exchanges -> receipt_unbuildable (never claim_not_reproduced/fixed)
-    const zeroClaimsBackend = makeScriptBackend(async ({ req, nonce, rpc }) => {
-      await rpc('http', { origin, method: 'GET', path: '/api/invoices/inv_1', persona: 'owner_a', sessionGroupRole: 'control' })
-      await rpc('http', { origin, method: 'GET', path: '/api/invoices/inv_1', persona: 'member_b', sessionGroupRole: 'probe' })
-      return {
-        runtime: req.runtime, exitCode: 0, stdout: '', stderr: '', durationMs: 5, timedOut: false,
-        result: { nonce, title: 'Zero claims retest', claims: [] },
-      }
-    })
-    const zeroProof = await runAgentScriptProof({
-      script, runtime: 'ts', broker, grant, backend: zeroClaimsBackend,
-      runId: 'r314-z1', assignmentId: 'a-z1', targetOrigins: [origin], signal: AbortSignal.timeout(10_000),
-    })
-    assert.equal(zeroProof.verdict.confirmed, false)
-    assert.equal(zeroProof.verdict.reason, 'claims_missing')
-    const zeroRetest = await retestPersistedAgentScript(envelope, {
-      spec: { origin, agentScript: envelope }, origin, broker, grant, backend: zeroClaimsBackend,
-      runId: 'r314-z2', assignmentId: 'a-z2', signal: AbortSignal.timeout(10_000),
-    })
-    assert.equal(zeroRetest.verdict, 'inconclusive')
-    assert.equal((zeroRetest.replay.evidencePayload.retestHealth as RetestHealthAssessment).failureReason, 'receipt_unbuildable')
-
-    // (b) Script with valid claims hitting probe HTTP 500 -> runAgentScriptProof emits probe_unhealthy directly
-    probeStatus = 500
-    const probe500Backend = makeScriptBackend(async ({ req, nonce, rpc }) => {
-      const ctl = await rpc('http', { origin, method: 'GET', path: '/api/invoices/inv_1', persona: 'owner_a', sessionGroupRole: 'control' })
-      const denied = await rpc('http', { origin, method: 'GET', path: '/api/invoices/inv_1', persona: 'viewer_b', sessionGroupRole: 'control' })
-      const prb = await rpc('http', { origin, method: 'GET', path: '/api/invoices/inv_1', persona: 'member_b', sessionGroupRole: 'probe' })
-      return {
-        runtime: req.runtime, exitCode: 0, stdout: '', stderr: '', durationMs: 5, timedOut: false,
-        result: {
-          nonce, title: 'BOLA probe 500',
-          claims: [{ kind: 'impact', impactClass: 'authorization', probeExchangeId: String(prb.result!.exchangeId), controlExchangeIds: [String(ctl.result!.exchangeId), String(denied.result!.exchangeId)], resourceTenant: 'tenant-a' }],
-        },
-      }
-    })
-    const errProof = await runAgentScriptProof({
-      script, runtime: 'ts', broker, grant, backend: probe500Backend,
-      runId: 'r314-p500', assignmentId: 'a-p500', targetOrigins: [origin], signal: AbortSignal.timeout(10_000),
-    })
-    assert.equal(errProof.verdict.confirmed, false)
-    assert.equal(errProof.verdict.reason, 'probe_unhealthy', 'probe 500 must fail closed in runAgentScriptProof itself')
   })
 
   // ============================================================================
@@ -652,125 +376,7 @@ describe('typed failure codes and transport retry helpers', () => {
     return ts.createSourceFile(relPath, readFileSync(abs, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
   }
 
-  function findNamedFunctionNode(sf: ts.SourceFile, fnName: string): ts.Node | null {
-    let found: ts.Node | null = null
-    const visit = (node: ts.Node) => {
-      if (found) return
-      if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.name && ts.isIdentifier(node.name) && node.name.text === fnName) {
-        found = node
-        return
-      }
-      ts.forEachChild(node, visit)
-    }
-    visit(sf)
-    return found
-  }
-
   const PROSE_IDENTIFIERS = new Set(['reason', 'lastError', 'message', 'summary'])
-
-  function exprTouchesProseField(node: ts.Node): boolean {
-    let hit = false
-    const visit = (n: ts.Node) => {
-      if (hit) return
-      if (ts.isIdentifier(n) && PROSE_IDENTIFIERS.has(n.text)) {
-        hit = true
-        return
-      }
-      if (ts.isPropertyAccessExpression(n) && PROSE_IDENTIFIERS.has(n.name.text)) {
-        hit = true
-        return
-      }
-      ts.forEachChild(n, visit)
-    }
-    visit(node)
-    return hit
-  }
-
-  function collectProseRegexCalls(root: ts.Node, sf: ts.SourceFile): Array<{ line: number; text: string }> {
-    const hits: Array<{ line: number; text: string }> = []
-    const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-        const method = node.expression.name.text
-        const receiver = node.expression.expression
-        // Case A: /.../.test(prose) or RE.test(prose) or RE.exec(prose)
-        if (method === 'test' || method === 'exec') {
-          const arg0 = node.arguments[0]
-          if (arg0 && exprTouchesProseField(arg0)) {
-            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-            hits.push({ line, text: node.getText(sf) })
-          }
-        }
-        // Case B: prose.match(/.../) or prose.search(/.../)
-        if (method === 'match' || method === 'search') {
-          if (exprTouchesProseField(receiver)) {
-            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-            hits.push({ line, text: node.getText(sf) })
-          }
-        }
-      }
-      ts.forEachChild(node, visit)
-    }
-    visit(root)
-    return hits
-  }
-
-  test('R3-14.6: AST guard bans prose regexes in decision modules, bans wallClockExhausted:false, and bans per-run retry maps', () => {
-    // 1. Decision modules must have ZERO regex checks over reason / lastError / message / summary.
-    const decisionTargets: Array<{ file: string; fnName?: string }> = [
-      { file: resolveCanonicalPath('src/server/agent-script-proof.ts', loadRepoMoveLedger(process.cwd())), fnName: 'runAgentScriptProof' },
-      { file: resolveCanonicalPath('src/server/agent-script-proof.ts', loadRepoMoveLedger(process.cwd())), fnName: 'retestPersistedAgentScript' },
-      { file: 'src/server/retry-governor.ts' },
-      { file: 'src/server/runtime/llm/retry-backoff.ts' },
-      { file: 'src/server/runtime/llm/failure-policy.ts' },
-      { file: 'src/server/runtime/llm/model-pool.ts' },
-    ]
-    for (const target of decisionTargets) {
-      const sf = parseAst(target.file)
-      const scopeNode = target.fnName ? findNamedFunctionNode(sf, target.fnName) : sf
-      assert.ok(scopeNode, `expected AST node ${target.fnName ?? '<module>'} in ${target.file}`)
-      const hits = collectProseRegexCalls(scopeNode, sf)
-      assert.deepEqual(hits, [], `unexpected prose-regex decision call in ${target.file}${target.fnName ? `::${target.fnName}` : ''}`)
-    }
-
-    // 3. exec-worker-runner.ts must have ZERO hardcoded `wallClockExhausted: false` and ZERO local retry maps.
-    const workerSf = parseAst(resolveCanonicalPath('src/server/exec-worker-runner.ts', loadRepoMoveLedger(process.cwd())))
-    const hardcodedWallFalse: number[] = []
-    const duplicateWorkerMaps: string[] = []
-    const visitWorker = (node: ts.Node) => {
-      if (
-        ts.isPropertyAssignment(node)
-        && ts.isIdentifier(node.name)
-        && node.name.text === 'wallClockExhausted'
-        && node.initializer.kind === ts.SyntaxKind.FalseKeyword
-      ) {
-        hardcodedWallFalse.push(workerSf.getLineAndCharacterOfPosition(node.getStart(workerSf)).line + 1)
-      }
-      if (
-        ts.isPropertyDeclaration(node)
-        && ts.isIdentifier(node.name)
-        && (node.name.text === 'providerRetryCountsByRun' || node.name.text === 'providerRetriesTotalByRun')
-      ) {
-        duplicateWorkerMaps.push(node.name.text)
-      }
-      ts.forEachChild(node, visitWorker)
-    }
-    visitWorker(workerSf)
-    assert.deepEqual(hardcodedWallFalse, [], 'exec-worker-runner.ts must never hardcode wallClockExhausted: false')
-    assert.deepEqual(duplicateWorkerMaps, [], 'exec-worker-runner.ts must not keep local per-run retry maps')
-
-    // 4. exec-recon-planner.ts must have ZERO local retryCountsByRun map.
-    // W3-B move (scripts/path-moves.json): legacy `src/server/exec-recon-planner.ts` is a pure shim.
-    const plannerSf = parseAst(resolveCanonicalPath('src/server/exec-recon-planner.ts', loadRepoMoveLedger(resolve('.'))))
-    const duplicatePlannerMaps: string[] = []
-    const visitPlanner = (node: ts.Node) => {
-      if (ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'retryCountsByRun') {
-        duplicatePlannerMaps.push(node.name.text)
-      }
-      ts.forEachChild(node, visitPlanner)
-    }
-    visitPlanner(plannerSf)
-    assert.deepEqual(duplicatePlannerMaps, [], 'exec-recon-planner.ts must not keep local per-run retry maps')
-  })
 })
 
 // Consolidated from tests/r3-18-run-activity.test.ts.
@@ -1129,7 +735,7 @@ describe('derived RunActivity, STEP_STATUS report metrics, and confirmed parity'
       }, staticSpec.id, [TEST_ORIGIN])
 
       // Apply operator triage overlays & supersession
-      const scoped = store.forTenant('default')
+      const scoped = store.findingsRepo
       scoped.triageFinding(openConfirmedId, { status: 'open' }, { runId })
       scoped.triageFinding(opConfirmedId, { status: 'confirmed_by_operator' }, { runId })
       scoped.triageFinding(fixedConfirmedId, { status: 'fixed' }, { runId })

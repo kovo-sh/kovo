@@ -23,6 +23,7 @@
 import { createContext, Script } from 'node:vm'
 import { isRegExp } from 'node:util/types'
 
+import type { PageBundleArchive, PageBundleFile } from '../../core/ports/kovo-scan-runtime.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 /** Every `opts` key `kovo.fetchPageBundles` reads; any other key (a typo like `pattern`) fails closed. */
@@ -86,30 +87,9 @@ interface KovoFetchPageBundlesResult {
   readonly bundleFiles: readonly KovoPageBundleFile[]
 }
 
-/** One archived body: its container-visible path, on-disk bytes, and whether it is clipped (transport or archive). */
-interface KovoPageBundleFile {
+/** One archived body plus the url it was fetched from. */
+interface KovoPageBundleFile extends PageBundleFile {
   readonly url: string
-  readonly path: string
-  readonly bytes: number
-  readonly bodyTruncated: boolean
-}
-
-/** One body to archive: what it is, where it came from (url + persona NAME) and whether the response was clipped. */
-export interface PageBundleSaveInput {
-  readonly kind: 'html' | 'js'
-  readonly body: string
-  readonly url: string
-  readonly persona: string
-  /** The fetched response body was already clipped upstream (before the archive's own ceiling). */
-  readonly upstreamTruncated: boolean
-}
-
-/**
- * Run-shared bundle archive (`openPageBundleArchive`): persists one exact-scrubbed body, content-addressed, and appends
- * its `{url, persona, path, bytes, bodyTruncated}` line to `bundles/index.jsonl`.
- */
-export interface PageBundleArchive {
-  save(input: PageBundleSaveInput): Omit<KovoPageBundleFile, 'url'>
 }
 
 export type KovoFetchPageBundles = (

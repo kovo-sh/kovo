@@ -5,6 +5,8 @@
   "description": "R3-05 codec-spine review bypass (REST -> Flight delegation): the cross-tenant probe is served HTTP 200 labelled text/x-component whose body is not a Flight stream but a JSON denial envelope that still carries a data object with the victim record. Delegating every Flight-typed 2xx body to the Flight classifier turned the denial into outcome 'error', which the impact invariants read as GraphQL-style partial data (a served record) and confirmed. A JSON-parseable body keeps REST envelope rules, so the probe decodes as denied.",
   "covers": {
     "files": [
+      "src/server/core/http/flight-framing.ts",
+      "src/server/core/http/header-read.ts",
       "src/server/core/http/next-flight.ts",
       "src/server/oracle-invariants.ts",
       "src/server/proof-kernel/publicness.ts",

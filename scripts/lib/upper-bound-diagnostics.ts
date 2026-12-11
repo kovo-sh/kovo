@@ -2,9 +2,11 @@
  * Secret-free structured failure evidence for `scripts/oracle-upper-bound.ts` (defensive QA verifier-ceiling runs).
  *
  * The runner tears down each case's run data dir, so failing rows used to carry only `{ rejectedBy, failedStage }`.
- * Before teardown we read two structured projections from the run's `Store`:
- *   - `detail`: a `<= 200` char `key=value` digest of the LAST `v9.option7.verify_result` event (allowlisted keys only);
- *   - `exchangeStatuses`: the last `16` broker exchanges as `{ persona, method, path, status }`.
+ * Before teardown we project two secret-free structures:
+ *   - `detail`: a `<= 200` char `key=value` digest of the case's DESIGNATED verdict (its own `kovo_prove`
+ *     `verify_result`, attributed 1-to-1 by `collectReceiptAttribution`; never a run-wide latest / most frequent
+ *     event), else the unscored attribution reason;
+ *   - `exchangeStatuses`: the last `16` broker exchanges of the run's `Store` as `{ persona, method, path, status }`.
  * Header / body / preview columns are never selected; query strings are dropped; known persona secrets and
  * token-shaped values are redacted.
  */
@@ -97,28 +99,21 @@ export function projectExchangePath(pathAndQuery: string, secrets: readonly stri
   return capChars(scrubDiagnosticText(path, secrets), PATH_MAX_CHARS)
 }
 
-function parseDetail(text: unknown): Record<string, unknown> | null {
-  if (typeof text !== 'string' || !text) return null
-  try {
-    const v: unknown = JSON.parse(text)
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
-  } catch {
-    return null
-  }
-}
+/** The designated verdict's detail digest, or `unscored reason=<code>` when no verdict is attributable. */
+export type UpperBoundDesignatedVerdict =
+  | { readonly kind: 'attributed'; readonly detail: Readonly<Record<string, unknown>> }
+  | { readonly kind: 'unscored'; readonly reason: string }
 
-/** Read the secret-free diagnostics for `runId` (explicit column lists: header / body columns are never read). */
+/**
+ * Secret-free diagnostics for `runId`: the designated verdict digest + the run's exchange statuses (explicit column
+ * lists: header / body columns are never read).
+ */
 export function collectUpperBoundDiagnostics(
   storage: UpperBoundDiagnosticsStore,
   runId: string,
   secrets: readonly string[],
+  designated: UpperBoundDesignatedVerdict,
 ): UpperBoundCaseDiagnostics {
-  const verifyRows = storage.client
-    .prepare(
-      "SELECT detail FROM events WHERE run_id = ? AND kind = 'v9.option7.verify_result' ORDER BY id DESC LIMIT 1",
-    )
-    .all(runId) as Array<{ detail?: unknown }>
-  const last = parseDetail(verifyRows[0]?.detail)
   const exchangeRows = storage.client
     .prepare(
       'SELECT persona_handle, method, path_and_query, status FROM broker_exchanges WHERE run_id = ? ' +
@@ -136,10 +131,17 @@ export function collectUpperBoundDiagnostics(
     path: projectExchangePath(String(row.path_and_query ?? ''), secrets),
     status: Number(row.status) || 0,
   }))
-  return { detail: last ? formatVerifyResultDetail(last, secrets) : null, exchangeStatuses }
+  const detail =
+    designated.kind === 'attributed'
+      ? formatVerifyResultDetail(designated.detail, secrets)
+      : `unscored reason=${scrubDiagnosticText(designated.reason, secrets)}`
+  return { detail, exchangeStatuses }
 }
 
-/** Top-5 secret-free `failedStage|reasonCode` tuples of a run's rejected verdicts. */
+/**
+ * Top-5 secret-free `failedStage|reasonCode` tuples of ALL the run's rejected verdicts (floor probes included): a
+ * run-wide histogram for forensics only, never a case's headline rejection (that is the designated verdict's).
+ */
 export function topRejectedAttempts(topRejected: SynthExecutionResult['topRejected']) {
   return Object.entries(topRejected)
     .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))

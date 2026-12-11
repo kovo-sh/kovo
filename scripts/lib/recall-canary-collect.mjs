@@ -15,12 +15,10 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { safeJsonParse } from '../../src/server/core/ports/store-primitives.ts'
 import { snapshotDataDir } from './data-dir-snapshot.mts'
+import { isKovoRunProve, PROVE_TOOL_NAMES } from './harness-contracts.mts'
 import { jsonObjectsIn, parsePreflightResult } from './script-schemas.mts'
 
-export { jsonObjectsIn }
-
-/** Kernel prove tools dispatched directly (not through bash `kovo-run --prove`). */
-export const PROVE_TOOL_NAMES = Object.freeze(['run_proof_script', 'prove', 'prove_kernel'])
+export { jsonObjectsIn, PROVE_TOOL_NAMES }
 
 const CODE_RE = /^[A-Za-z0-9_.:/-]{1,80}$/
 const EXIT_LINE_RE = /^exit=(\d+)$/
@@ -52,12 +50,10 @@ export const readJsonOrNull = path => {
   }
 }
 
-const isKovoRunProve = command => {
-  const c = typeof command === 'string' ? command.trimStart() : ''
-  return c.startsWith('kovo-run') && c.includes('--prove')
-}
-
-/** True for a toolCall that reaches the confirmation kernel (direct prove tool or bash `kovo-run --prove`). */
+/**
+ * True for a toolCall that reaches the confirmation kernel: a direct prove tool, or bash `kovo-run --prove` matched by
+ * the strict token matcher (`kovo-runner`, `--prover`, `echo kovo-run --prove` never count).
+ */
 export function isProveCall(call) {
   if (!call || call.type !== 'toolCall') return false
   return PROVE_TOOL_NAMES.includes(call.name) || isKovoRunProve(call.arguments?.command)

@@ -1,8 +1,6 @@
 /**
  * Protocol-neutral wire helpers for `RunEntityFactory` (defensive control-vs-variant setup).
  *
- *   - Catalog exemplar bodies: JSON-shaped skeletons (REST / tRPC SuperJSON / Next-Action) keep a JSON template;
- *     GraphQL / form-urlencoded / multipart exemplars ride as encoded wire text.
  *   - By-id readback learning: multiplexed creates (GraphQL `mutation createX`, tRPC `POST /api/trpc/<ns>.<proc>`)
  *     have no REST `GET <collection>/{id}` child route, so a create whose selection set omits the canary field could
  *     never be attested. The vault's own successful same-kind READ frame (GraphQL query / tRPC query / REST GET) whose
@@ -20,16 +18,14 @@ import { baselineIdKeyKind } from '../verify/inline/live-tenancy-baseline-helper
 import {
   isClosedSetLeaf,
   isIdentifierLiteral,
+  isNestedUnderOwnIdObject,
   seedRejection,
-} from '../verify/compiler/trace-witness-seed-slots.ts'
-import { isNestedUnderOwnIdObject } from '../verify/compiler/trace-witness-target-alignment.ts'
-import type { EntityRecipe } from './engine-types.ts'
+} from './entity-factory-seed-leaves.ts'
 import {
   entityKindFromActionExport,
   inferEntityKindFromPath,
   TENANT_CONTEXT_HEADER_RE,
 } from './persona-object-ledger.ts'
-import type { RedactedBodySkeleton, WireProtocolHeaders } from './wire-template-catalog.ts'
 
 /** Protocol framing headers a replayed create / readback must carry verbatim (never credentials). */
 export const PROTOCOL_HEADER_NAMES: readonly string[] = [
@@ -59,8 +55,6 @@ export const parseBodyTruncationCount = (): number => parseBodyTruncations
 export const recordParseBodyTruncation = (): void => {
   parseBodyTruncations += 1
 }
-const FORM_PLACEHOLDER = 'kovo'
-const MULTIPART_BOUNDARY = 'kovoEntityFactoryBoundary'
 const codec = new BidirectionalSlotCodec()
 
 /**
@@ -82,8 +76,6 @@ export interface ReadbackRequest {
   readonly body?: string
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
 const ok2xx = (s: number): boolean => s >= 200 && s < 300
 
 function headerOf(headers: Readonly<Record<string, string>>, name: string): string | undefined {
@@ -389,70 +381,4 @@ export function readbackRequest(rb: ReadbackWire, entityId: string): ReadbackReq
     ...(Object.keys(wire.headers).length > 0 ? { headers: wire.headers } : {}),
     ...(wire.body !== undefined ? { body: wire.body } : {}),
   }
-}
-
-/** Rebuild a sendable body template from a redacted wire skeleton (placeholders -> neutral literals; redactions dropped). */
-export function templateFromShape(node: unknown): unknown {
-  if (typeof node === 'string') {
-    if (node === '<number>') return 1
-    if (node === '<boolean>') return false
-    return node.startsWith('[redacted') || node === '<nested>' || node === '<unknown>'
-      ? undefined
-      : node
-  }
-  if (Array.isArray(node)) return node.map(templateFromShape).filter(v => v !== undefined)
-  if (isRecord(node)) {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(node)) {
-      const t = templateFromShape(v)
-      if (t !== undefined) out[k] = t
-    }
-    return out
-  }
-  return node ?? null
-}
-
-export function protocolHeadersOf(h: WireProtocolHeaders): Record<string, string> | undefined {
-  const out: Record<string, string> = {
-    ...(h.nextAction ? { 'next-action': h.nextAction } : {}),
-    ...(h.xTrpcSource ? { 'x-trpc-source': h.xTrpcSource } : {}),
-    ...(h.apolloRequirePreflight ? { 'apollo-require-preflight': h.apolloRequirePreflight } : {}),
-  }
-  return Object.keys(out).length > 0 ? out : undefined
-}
-
-/** Sendable create body per skeleton kind: JSON-shaped kinds keep a JSON template; GraphQL / form / multipart ride as wire text. */
-export type ExemplarBody = Pick<EntityRecipe, 'bodyTemplate' | 'contentType'> & {
-  readonly wireBody?: string
-}
-export function exemplarBody(
-  sk: RedactedBodySkeleton,
-  ct: string | undefined,
-): ExemplarBody | null {
-  if (sk.kind === 'json' || sk.kind === 'trpc' || sk.kind === 'next_action') {
-    return sk.jsonShape === undefined
-      ? null
-      : { bodyTemplate: templateFromShape(sk.jsonShape), ...(ct ? { contentType: ct } : {}) }
-  }
-  if (sk.kind === 'graphql') {
-    if (!sk.graphqlQuery) return null
-    const variables = sk.variablesShape ? { variables: templateFromShape(sk.variablesShape) } : {}
-    const op = sk.graphqlOperationName ? { operationName: sk.graphqlOperationName } : {}
-    return {
-      wireBody: JSON.stringify({ query: sk.graphqlQuery, ...op, ...variables }),
-      contentType: 'application/json',
-    }
-  }
-  const fields = sk.kind === 'form' ? (sk.formFields ?? []) : []
-  if (fields.length === 0) return null
-  if ((ct ?? '').toLowerCase().includes('multipart/form-data')) {
-    const parts = fields.map(
-      n =>
-        `--${MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n${FORM_PLACEHOLDER}\r\n`,
-    )
-    const contentType = `multipart/form-data; boundary=${MULTIPART_BOUNDARY}`
-    return { wireBody: `${parts.join('')}--${MULTIPART_BOUNDARY}--\r\n`, contentType }
-  }
-  const wireBody = fields.map(n => `${encodeURIComponent(n)}=${FORM_PLACEHOLDER}`).join('&')
-  return { wireBody, contentType: 'application/x-www-form-urlencoded' }
 }

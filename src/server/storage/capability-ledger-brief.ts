@@ -1,14 +1,10 @@
 /**
  * CapabilityLedger hop-checkpoint brief helpers: secret-free text / handle sanitizers, workflow
- * notebook scrubbing, ordered byte-budget trim stages, and primary root-to-terminal spine selection.
+ * notebook scrubbing, and ordered byte-budget trim stages.
  */
 import { redact, scanSecrets } from '../redact.ts'
 import { DERIVED_HANDLE_GLOBAL_RE } from './capability-ledger-types.ts'
-import type {
-  CausalEdge,
-  HopCheckpointBrief,
-  HopWorkflowNotebook,
-} from './capability-ledger-types.ts'
+import type { HopCheckpointBrief, HopWorkflowNotebook } from './capability-ledger-types.ts'
 
 const OPAQUE_BRIEF_HANDLE_RE =
   /^(?:cap|state|ref|hop|handle|secret|artifact|id):[A-Za-z0-9:._/-]{1,96}$/
@@ -242,37 +238,4 @@ export function compactSpineHops(brief: HopCheckpointBrief, overBudget: () => bo
   })
   while (overBudget() && brief.verifiedHops.length > 0)
     noteOmittedHop(brief, brief.verifiedHops.length > 2 ? 1 : brief.verifiedHops.length - 1)
-}
-
-/**
- * Primary root-to-terminal spine: walk back from the terminal cap, always through the precondition
- * with the longest path to an attacker root (ties broken lexically), so side branches are off-spine.
- */
-export function primaryHopSpine(
-  terminalCapId: string,
-  incomingEdgeByCap: ReadonlyMap<string, CausalEdge>,
-): Set<string> {
-  const height = new Map<string, number>()
-  const heightOf = (capId: string, visiting: Set<string>): number => {
-    const known = height.get(capId)
-    if (known !== undefined) return known
-    if (visiting.has(capId)) return 0
-    visiting.add(capId)
-    const pre = incomingEdgeByCap.get(capId)?.preconditionCapIds ?? []
-    const h = pre.length ? 1 + Math.max(...pre.map(id => heightOf(id, visiting))) : 0
-    visiting.delete(capId)
-    height.set(capId, h)
-    return h
-  }
-  const spine = new Set<string>([terminalCapId])
-  let cur: string | undefined = terminalCapId
-  while (cur) {
-    const pre: string[] = incomingEdgeByCap.get(cur)?.preconditionCapIds ?? []
-    const next: string | undefined = [...pre]
-      .filter(id => !spine.has(id))
-      .sort((a, b) => heightOf(b, new Set()) - heightOf(a, new Set()) || a.localeCompare(b))[0]
-    if (next) spine.add(next)
-    cur = next
-  }
-  return spine
 }

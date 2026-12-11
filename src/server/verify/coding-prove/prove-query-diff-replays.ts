@@ -42,15 +42,20 @@ function recordedBooleanPair(ctx: QueryDiffReplayContext): BooleanMintRecord | u
   )
 }
 
-/** Mint a fresh host pair (`rec`'s baseValue / param, `style`) and map `rec`'s arm handles onto it. */
+/** Mint a fresh host pair (`rec`'s baseValue / param / sqlBreakout, `style`) and map `rec`'s arm handles onto it. */
 function freshPairSwaps(
   ctx: QueryDiffReplayContext,
   mint: ReturnType<typeof roundMintApi>,
   rec: BooleanMintRecord,
   style: BooleanPairStyle,
 ): HandleSwaps {
-  const { baseValue, param } = rec.pair
-  mint('booleanPair', { baseValue, style, ...(param != null ? { param } : {}) })
+  const { baseValue, param, sqlBreakout } = rec.pair
+  mint('booleanPair', {
+    baseValue,
+    style,
+    ...(param != null ? { param } : {}),
+    ...(sqlBreakout !== undefined ? { sqlBreakout } : {}),
+  })
   const fresh = ctx.state.booleanPairs.at(-1)!
   return [
     [rec.trueHandle, fresh.trueHandle],
@@ -60,8 +65,8 @@ function freshPairSwaps(
 
 /**
  * Pair 2 for a round that recorded only pair 1, sent nested (ABBA, mirroring pair 1's order) with fresh operands:
- * a new `booleanOperands` record (in-URL / body handles) or a new `booleanPair` (same baseValue / style / param).
- * Arms carrying no host handle replay verbatim, which the kernel rejects (fail closed).
+ * a new `booleanOperands` record (in-URL / body handles) or a new `booleanPair` (same baseValue / style / param /
+ * sqlBreakout). Arms carrying no host handle replay verbatim, which the kernel rejects (fail closed).
  */
 export async function replayFreshSecondPair(
   ctx: QueryDiffReplayContext,
@@ -93,9 +98,9 @@ export async function replayFreshSecondPair(
 /**
  * `identical_error_envelopes` on a 2xx baseline: the minted boolean style broke the statement for both arms (a
  * quote style on a numeric slot). For each `ALLOWED_BOOLEAN_STYLES` style the round never sent and the pair's
- * `baseValue` admits, mint TWO fresh host pairs (same baseValue / param, one per replayed pair) and replay both
- * recorded arms nested (`tA fA fB tB`) with only the arm handles swapped; the caller settles each style through the
- * same untouched kernel. `booleanOperands` arms (no style) yield nothing.
+ * `baseValue` admits, mint TWO fresh host pairs (same baseValue / param / sqlBreakout, one per replayed pair) and
+ * replay both recorded arms nested (`tA fA fB tB`) with only the arm handles swapped; the caller settles each style
+ * through the same untouched kernel. `booleanOperands` arms (no style) yield nothing.
  */
 export async function* untriedBooleanStyleReplays(
   ctx: QueryDiffReplayContext,

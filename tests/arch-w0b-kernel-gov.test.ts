@@ -169,13 +169,9 @@ test('W0-B.1: script-replay.ts/evaluateScriptReplayVerdict is a confirmation-ent
   assert.equal(NON_KERNEL_INFRA_BOUNDARY_FILES.has(SCRIPT_REPLAY_KERNEL), false)
   assert.deepEqual(CONFIRMATION_ENTRY_ROOTS.find(r => r.file === SCRIPT_REPLAY_KERNEL)?.symbols, ['evaluateScriptReplayVerdict', 'findUnhandledServerError5xx'])
   assert.equal(CONFIRMATION_ENTRY_ROOTS.some(r => r.file === VERIFY_RUNNER || r.file === VERIFY_RUNNER_SHELL), false)
-  // verifyScript delegates exclusively: it imports and returns the kernel verdict and never builds one itself.
-  const runnerSrc = readFileSync(join(REPO_ROOT, VERIFY_RUNNER_SHELL), 'utf8')
+  // DEL-LEGACY: the demoted verify-runner I/O shell is deleted; coding-prove is the only live script-verify path.
   assert.equal(existsSync(join(REPO_ROOT, VERIFY_RUNNER)), false, 'W4-D: the flat verify-runner.ts D3=A shim is retired')
-  assert.ok(runnerSrc.includes("from '../../kernel/receipts/script-replay.ts'"), 'verify-runner must import the kernel script-replay core')
-  const verifyScriptBody = runnerSrc.slice(runnerSrc.indexOf('export async function verifyScript('))
-  assert.ok(verifyScriptBody.includes('return evaluateScriptReplayVerdict('), 'verifyScript must return the kernel verdict')
-  assert.equal(/confirmed:\s*true/.test(runnerSrc), false, 'verify-runner must never build a confirmed verdict')
+  assert.equal(existsSync(join(REPO_ROOT, VERIFY_RUNNER_SHELL)), false, 'DEL-LEGACY: the verify/script runner shell is deleted')
   assert.deepEqual(checkConfirmationEntryRoots(REPO_ROOT), [], 'every CONFIRMATION_ENTRY_ROOTS file/symbol must exist')
   const raw = JSON.parse(readFileSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), 'utf8')) as {
     files: string[]
@@ -265,11 +261,7 @@ test('W0-B.3: verdict tripwire is clean on the repo and catches synthetic non-ke
   assert.deepEqual(live.violations, [], `unexpected non-kernel verdict producers: ${JSON.stringify(live.violations)}`)
   assert.deepEqual(live.staleAllowlist, [])
   assert.ok(live.scannedFiles > 100)
-  // W4-A3: the demoted verify-runner shell is scanned; its only hit is the allowlisted verifyScript relay.
-  assert.deepEqual(
-    live.hits.filter(h => h.file === VERIFY_RUNNER_SHELL).map(h => `${h.rule}:${h.context}`),
-    ['verdict-return-type:verifyScript'],
-  )
+  assert.deepEqual(live.hits.filter(h => h.file === VERIFY_RUNNER_SHELL), [], 'DEL-LEGACY: deleted runner shell has no hits')
   for (const entry of VERDICT_TRIPWIRE_ALLOWLIST) assert.ok(entry.justification.length > 40 && entry.maxHits >= 1)
 
   const producer = [

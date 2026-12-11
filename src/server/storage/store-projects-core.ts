@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import { shortText } from '../../domain.ts'
-import type { importProjectSpec } from '../../domain.ts'
+import type { importProjectSpec, LabConfig } from '../../domain.ts'
 import { operatorConfirmedFindingPredicateSql } from '../core/dedup/finding-codec.ts'
 import { redact } from '../redact.ts'
 import { deriveRunActivity } from '../run-status.ts'
@@ -59,7 +59,37 @@ function redactNonJsonSpecContent(content: string): string {
   return out.join('\n')
 }
 
-function redactProjectSpecContent(content: string): string {
+/**
+ * Lab env values are write-only: every project row that leaves the server goes through `toClientProject`, and
+ * `updateProjectLabConfig` treats a masked value as "keep the stored value" for that key.
+ */
+export const LAB_ENV_VALUE_MASK = '********'
+
+function maskEnv(env: Readonly<Record<string, string>>): Record<string, string> {
+  return Object.fromEntries(Object.keys(env).map(key => [key, LAB_ENV_VALUE_MASK]))
+}
+
+/**
+ * The one client-facing project projection (RPC results, idempotency records): masks every write-only lab env
+ * value, top-level and per-service. Internal consumers (LabRunner launch) read the stored row instead.
+ */
+export function toClientProject<T extends { readonly labConfig: LabConfig | null }>(project: T): T {
+  const lab = project.labConfig
+  if (!lab) return project
+  return {
+    ...project,
+    labConfig: {
+      ...lab,
+      ...(lab.env ? { env: maskEnv(lab.env) } : {}),
+      ...(lab.services
+        ? { services: lab.services.map(svc => (svc.env ? { ...svc, env: maskEnv(svc.env) } : svc)) }
+        : {}),
+    },
+  }
+}
+
+/** Structure-preserving spec redaction: JSON values / YAML path-key values, never keys or layout. */
+export function redactProjectSpecContent(content: string): string {
   const trimmed = content.trimStart()
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     let parsed: unknown

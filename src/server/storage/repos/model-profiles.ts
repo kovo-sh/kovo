@@ -47,20 +47,12 @@ export class ModelProfilesRepository {
   }
 
   find(profileId: string): ModelProfileRow | undefined {
-    return this.db
-      .select()
-      .from(modelProfiles)
-      .where(and(eq(modelProfiles.id, profileId), eq(modelProfiles.workspaceId, this.workspaceId)))
-      .get()
+    return this.db.select().from(modelProfiles).where(this.inWorkspace(profileId)).get()
   }
 
   /** Workspace-scoped health transition (cooldown open/half-open/closed). */
   setHealth(profileId: string, health: ModelProfileHealth): void {
-    this.db
-      .update(modelProfiles)
-      .set(health)
-      .where(and(eq(modelProfiles.id, profileId), eq(modelProfiles.workspaceId, this.workspaceId)))
-      .run()
+    this.db.update(modelProfiles).set(health).where(this.inWorkspace(profileId)).run()
   }
 
   insert(profileId: string, values: ModelProfileValues): void {
@@ -70,13 +62,17 @@ export class ModelProfilesRepository {
       .run()
   }
 
-  /** Update a row already resolved through {@link find}. */
+  /** Workspace-scoped update (a foreign workspace's row is never touched). */
   update(profileId: string, values: Partial<ModelProfileValues>): void {
-    this.db.update(modelProfiles).set(values).where(eq(modelProfiles.id, profileId)).run()
+    this.db.update(modelProfiles).set(values).where(this.inWorkspace(profileId)).run()
   }
 
-  /** Delete a row already resolved through {@link find}. */
+  /** Workspace-scoped delete (a foreign workspace's row is never touched). */
   delete(profileId: string): void {
-    this.db.delete(modelProfiles).where(eq(modelProfiles.id, profileId)).run()
+    this.db.delete(modelProfiles).where(this.inWorkspace(profileId)).run()
+  }
+
+  private inWorkspace(profileId: string) {
+    return and(eq(modelProfiles.id, profileId), eq(modelProfiles.workspaceId, this.workspaceId))
   }
 }

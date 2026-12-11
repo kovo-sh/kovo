@@ -3,7 +3,7 @@
  * members/messages.
  */
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, gt, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray } from 'drizzle-orm'
 import {
   boardHandlePattern,
   boardSystemHandles,
@@ -13,7 +13,6 @@ import {
   specialistProfiles,
   type BoardMemberRole,
   type BoardMemberState,
-  type BoardMessageKind,
   type SpecialistProfile,
 } from '../../../domain.ts'
 import { validateLifecycleTransition } from '../../core/ports/lifecycle.ts'
@@ -242,6 +241,10 @@ export abstract class RunsEventsRepository extends RunsStateRepository {
     return cleaned.slice(0, maxBoardBodyLength - 1) + '…'
   }
 
+  /**
+   * With a `sinceSeq` cursor, page forward (oldest-first) past it; without one, return the NEWEST
+   * `limit` posts in seq order so a busy board never hides its latest traffic behind old rows.
+   */
   listBoardMessages(
     runId: string,
     opts: {
@@ -249,33 +252,27 @@ export abstract class RunsEventsRepository extends RunsStateRepository {
       limit?: number
       includeTainted?: boolean
       authorHandle?: string
-      kind?: BoardMessageKind
-      mentionHandle?: string
-      approvalId?: string
     } = {},
   ): BoardMessageRow[] {
     this.assertTenantRun(runId)
-    const sinceSeq = Math.max(0, Math.round(opts.sinceSeq ?? 0))
-    const limit = Math.min(Math.max(1, opts.limit ?? 200), 500)
+    const limit = Math.max(1, Math.round(opts.limit ?? 200))
     const authorHandle = opts.authorHandle ? normalizeBoardHandle(opts.authorHandle) : null
-    const mentionHandle = opts.mentionHandle ? normalizeBoardHandle(opts.mentionHandle) : null
-    return this.session.db
+    const forward = opts.sinceSeq !== undefined
+    const rows = this.session.db
       .select()
       .from(tables.boardMessages)
       .where(
         and(
           eq(tables.boardMessages.runId, runId),
-          gt(tables.boardMessages.seq, sinceSeq),
+          gt(tables.boardMessages.seq, Math.max(0, Math.round(opts.sinceSeq ?? 0))),
           ...(opts.includeTainted ? [] : [eq(tables.boardMessages.tainted, false)]),
-          ...(opts.kind ? [eq(tables.boardMessages.kind, opts.kind)] : []),
           ...(authorHandle ? [eq(tables.boardMessages.authorHandle, authorHandle)] : []),
-          ...(opts.approvalId ? [eq(tables.boardMessages.refApprovalId, opts.approvalId)] : []),
         ),
       )
-      .orderBy(asc(tables.boardMessages.seq))
+      .orderBy(forward ? asc(tables.boardMessages.seq) : desc(tables.boardMessages.seq))
+      .limit(limit)
       .all()
-      .filter(message => !mentionHandle || message.mentions.includes(mentionHandle))
-      .slice(0, limit)
+    return forward ? rows : rows.reverse()
   }
 
   /**

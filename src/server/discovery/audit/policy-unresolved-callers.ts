@@ -84,16 +84,16 @@ export function unresolvedCallersOf<U extends { readonly file: string }>(
 
 /**
  * Route hint of a cleanly unguarded handler (`none` / `authn_only` tier), else `undefined`. An opaque deny, an ambiguous
- * binding, an unproven route-bound filter / policy check (`unprovenGuard`, e.g. a Rails halting `before_action` no literal
- * role reduces), an unresolved imported callee, or an unproven named guard (`namesUnprovenGuard`, evaluated last and only when
- * needed) keeps it unbound (fail closed). Dependency-free so `policy-callee-guards.ts` can import this module cycle-free.
+ * binding, an unresolved imported callee, or an unproven named guard (`namesUnprovenGuard`, evaluated last and only when
+ * needed) keeps it unbound (fail closed). A routed Rails filter / policy check that proves no role already lifts the tier to
+ * `weak_perm` (`applyRailsRouteTable` adds an empty-role `policy_authorize` guard). Dependency-free so
+ * `policy-callee-guards.ts` can import this module cycle-free.
  */
 export function cleanlyUnguardedOperation<
   U extends {
     readonly routeHint?: string | undefined
     readonly ambiguous?: boolean | undefined
     readonly denySignal: boolean
-    readonly unprovenGuard?: boolean | undefined
   },
 >(
   u: U,
@@ -102,6 +102,6 @@ export function cleanlyUnguardedOperation<
   namesUnprovenGuard: () => boolean,
 ): string | undefined {
   if (tier !== 'none' && tier !== 'authn_only') return undefined
-  if (u.ambiguous || u.denySignal || u.unprovenGuard || !u.routeHint) return undefined
+  if (u.ambiguous || u.denySignal || !u.routeHint) return undefined
   return callee.unresolvedCallers.has(u) || namesUnprovenGuard() ? undefined : u.routeHint
 }

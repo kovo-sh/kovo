@@ -18,7 +18,12 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { RedactionUnavailableError } from '../src/server/core/result/stage-result.ts'
 import { MAX_REDACT_INPUT_BYTES } from '../src/server/core/redact/redact-heuristic.ts'
 import { redactExportText, splitForRedaction } from '../src/server/redact.ts'
-import { exportReportMarkdown, exportRunReceiptBundle } from '../src/server/report-export.ts'
+import {
+  exportReportMarkdown,
+  exportReportText,
+  exportRunReceiptBundle,
+} from '../src/server/report-export.ts'
+import { redactCredentialText } from '../src/secret-redaction.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -129,6 +134,32 @@ test('P0-1: structured SARIF redaction keeps verified fix code byte-identical an
   assert.deepEqual(JSON.parse(JSON.stringify(out)), out)
 })
 
+test('SARIF redactDeep rides redactJsonTree: number/boolean literals and ZDR PII-named keys never leak', () => {
+  const numericSecret = 987654321
+  const secrets = [{ value: String(numericSecret), placeholder: '[redacted:pin]' }]
+  const input = {
+    results: [
+      {
+        properties: {
+          note: numericSecret,
+          ok: true,
+          ssn: 'plain-id-value',
+          card: 4111111111111111,
+        },
+      },
+    ],
+  }
+  const plain = redactDeep(input, secrets).results[0]!.properties
+  assert.equal(plain.note, '[redacted:pin]', 'an exact secret stored as a JSON number is scrubbed')
+  assert.equal(plain.ok, true)
+  assert.equal(plain.ssn, 'plain-id-value', 'PII-named keys are a ZDR-only class')
+  const zdr = redactDeep(input, secrets, true).results[0]!.properties
+  assert.equal(zdr.note, '[redacted:pin]')
+  assert.equal(zdr.ssn, '[pii:redacted]', 'ZDR scrubs PII-named keys structurally')
+  assert.equal(zdr.card, '[pii:card]', 'ZDR scrubs a Luhn-valid card stored as a JSON number')
+  assert.deepEqual(JSON.parse(JSON.stringify(zdr)), zdr)
+})
+
 test('P0-1: exportReportSarif content is exactly the serialized redacted log (no post-serialization pass)', t => {
   const { store } = makeStore(t)
   // A goal whose redaction would meet JSON escapes if it ran over serialized text.
@@ -214,4 +245,55 @@ test('P0-3: unreadable persona vault credential fails Markdown, SARIF and receip
       return true
     })
   }
+})
+
+// --- Plain-text report export: server-side, exact-secret + ZDR redaction ----------------------------------------
+
+test('plain-text report export scrubs exact stored secrets the client pattern redactor cannot know', t => {
+  const { store } = makeStore(t)
+  const { runId, reportId } = setupReportedRun(
+    store,
+    `Assess ${PERSONA_SECRET} for ${PII_EMAIL}`,
+    true,
+  )
+  // A bare secret value carries no credential shape: only the run's stored keyring can recognise it.
+  assert.ok(redactCredentialText(`Assess ${PERSONA_SECRET}`).includes(PERSONA_SECRET))
+  const text = withZdrEnv(undefined, () => exportReportText(store, runId, reportId))
+  assert.equal(text.filename, `kovo-report-${runId.slice(0, 8)}-v1.txt`)
+  assert.match(text.content, /^Kovo (?:partial|complete) report • Version 1\n/)
+  for (const heading of ['\nFindings\n', '\nCoverage\n', '\nCoverage gaps'])
+    assert.ok(text.content.includes(heading), heading)
+  assert.doesNotMatch(text.content, new RegExp(PERSONA_SECRET))
+  assert.ok(text.content.includes(PII_EMAIL), 'non-secret prose survives without ZDR')
+})
+
+test('plain-text report export honours KOVO_ZDR_MODE through the RPC like Markdown and SARIF', t => {
+  const { store } = makeStore(t)
+  const { runId, reportId } = setupReportedRun(store, `Assess contact ${PII_EMAIL}`, false)
+  const ctx = { store: () => store } as unknown as ActionContext
+  const rpc = () => reportsRpc.exportReportText(ctx, { runId, reportId }).content
+  const zdrOn = withZdrEnv('1', rpc)
+  assert.doesNotMatch(zdrOn, new RegExp(PII_EMAIL.replace(/\./g, '\\.')))
+  assert.match(zdrOn, /\[pii:email\]/)
+  assert.ok(withZdrEnv(undefined, rpc).includes(PII_EMAIL))
+  assert.ok(
+    withZdrEnv(
+      '1',
+      () => exportReportText(store, runId, reportId, { zdr: false }).content,
+    ).includes(PII_EMAIL),
+  )
+})
+
+test('plain-text report export fails closed on an unreadable persona vault credential', t => {
+  const { dir, store } = makeStore(t)
+  const { runId, reportId, personaId } = setupReportedRun(store, 'Assess keyring', true)
+  assert.ok(exportReportText(store, runId, reportId).content.length > 0)
+  const row = store.client
+    .prepare('SELECT credential_id AS cid FROM personas WHERE id = ?')
+    .get(personaId) as { cid: string }
+  chmodSync(join(dir, 'credentials', row.cid), 0o644)
+  assert.throws(
+    () => exportReportText(store, runId, reportId),
+    (error: unknown) => error instanceof RedactionUnavailableError,
+  )
 })

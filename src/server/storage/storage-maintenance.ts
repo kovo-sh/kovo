@@ -11,21 +11,20 @@
  *    `agent-sessions/` that never deletes active run dirs, live references, or in-flight files
  *    within the grace window.
  *  - C8-S5 fail-closed GC: every destructive stage (TTL purge, operations retention, orphan sweep)
- *    consumes ONE transactional liveness snapshot (`repos/evidence-pins.ts`) that pins active-run
- *    evidence in `evidence_pins`. If ANY liveness query errors (SQLITE_BUSY after bounded retry,
- *    missing required table, corrupt reference JSON) the whole GC aborts with zero rows/files deleted
- *    and the report carries the `StageResult` fault plus a `RunCompletenessReport`.
+ *    consumes ONE liveness snapshot (`repos/evidence-pins.ts`): a short write transaction pins active-run
+ *    evidence in `evidence_pins`, then one read transaction takes every full-table liveness scan. If ANY
+ *    liveness query errors (SQLITE_BUSY after bounded retry, missing required table, corrupt reference
+ *    JSON) the whole GC aborts with zero rows/files deleted
+ *    and the report carries the `StageResult` fault plus a `RunCompletenessReport`. A GC walk that hits
+ *    its registered entry ceiling (`walkTruncated`) degrades the completeness verdict (`gc.walk`).
  */
-import { lstatSync, unlinkSync } from 'node:fs'
-import { isAbsolute, relative, resolve } from 'node:path'
-import { mintScopedArtifactPath } from '../core/fs/scoped-path.ts'
+import { resolve } from 'node:path'
 import { buildRunCompletenessReport, stageFault, toStageFailure, unwrapStage, attempt } from '../core/result/stage-result.ts'
 import type { StageFailureCode, StageResult } from '../core/result/stage-result.ts'
 import { isEligibleForArtifactTtlPurge } from '../run-status.ts'
-import { SqliteCanaryOutbox } from './repos/canary-outbox.ts'
 import { collectGcLivenessSnapshot } from './repos/evidence-pins.ts'
 import type { GcLivenessSnapshot } from './repos/evidence-pins.ts'
-import { purgeExpiredArtifacts } from './artifact-ttl.ts'
+import { jailedUnlinker, purgeExpiredArtifacts } from './artifact-ttl.ts'
 import { liveStagedScratchDirRegistry } from '../core/scratch/live-staged-scratch-dirs.ts'
 import type { ArtifactTtlPolicy, ArtifactTtlPurgeResult } from './artifact-ttl.ts'
 import { sweepOrphansWithSnapshot } from './storage-maintenance-orphans.ts'
@@ -168,24 +167,20 @@ export interface StorageMaintenanceHealth {
   } | null
 }
 
-/**
- * Reference-checked unlink jailed under the data dir by the single filesystem jail (`ScopedArtifactPath`):
- * a path with ANY symlink component, or one that escapes `dataDir`, is skipped (reported as a symlink skip).
- */
-function jailedUnlinker(dataDir: string): (path: string) => { deleted: boolean; bytes: number; skippedSymlink: boolean } {
-  return path => {
-    const rel = relative(dataDir, path)
-    if (rel === '' || isAbsolute(rel)) return { deleted: false, bytes: 0, skippedSymlink: true }
-    try {
-      const scoped = mintScopedArtifactPath(dataDir, rel)
-      if (scoped === null) return { deleted: false, bytes: 0, skippedSymlink: true }
-      const info = lstatSync(scoped)
-      if (!info.isFile()) return { deleted: false, bytes: 0, skippedSymlink: false }
-      unlinkSync(scoped)
-      return { deleted: true, bytes: info.size, skippedSymlink: false }
-    } catch {
-      return { deleted: false, bytes: 0, skippedSymlink: false }
-    }
+/** Completeness stage for a GC walk that hit its registered entry ceiling (entries past it were kept). */
+function walkTruncatedStage(sources: readonly string[]): StageResult<null> {
+  return {
+    status: 'degraded',
+    stage: 'gc.walk',
+    value: null,
+    failures: sources.map(stage => ({
+      stage,
+      code: 'walk_truncated',
+      errorName: 'WalkTruncated',
+      message: `${stage} walk hit its registered entry ceiling; remaining entries were kept for the next cycle.`,
+      transient: true,
+      attempts: 1,
+    })),
   }
 }
 
@@ -335,6 +330,7 @@ export class StorageMaintenanceController {
       isRunEligibleForGc: status => isEligibleForArtifactTtlPurge(status),
       tenantSegment: tenantBlobSegment,
       inWriteTransaction: fn => this.store.transaction(fn, { behavior: 'immediate' }),
+      inReadTransaction: fn => this.store.transaction(fn, { behavior: 'deferred' }),
       maxBusyAttempts: 2,
       now: options.now ?? this.nowFn(),
     })
@@ -449,7 +445,6 @@ export class StorageMaintenanceController {
     let ttl: ArtifactTtlPurgeResult | null = null
     let operations: OperationsPruneReport = { deleted: 0, cutoff: now, retentionMs: this.operationsRetentionMs }
     let orphans: OrphanSweepReport = emptyOrphanSweepReport()
-    let canaryOutbox: StorageMaintenanceReport['canaryOutbox'] = null
     let checkpoint: WalCheckpointReport = {
       mode: 'passive',
       busy: 0,
@@ -487,13 +482,11 @@ export class StorageMaintenanceController {
         operations = recordStage(attempt('gc.operations', () => this.pruneOperations({ now })), 'operations') ?? operations
         orphans = recordStage(this.sweepOrphansStage({ now, graceMs: options.graceMs, liveness }), 'orphans') ?? orphans
 
-        // Canary outbox retention: only `promoted` rows age out; observed/dead-letter rows are kept.
-        const outbox = new SqliteCanaryOutbox(this.store.client, { now: () => now })
-        const pruned = recordStage(outbox.prunePromoted(this.operationsRetentionMs, now), 'canary_outbox_prune')
-        const counts = recordStage(outbox.counts(), 'canary_outbox_counts')
-        if (pruned !== undefined && counts) {
-          canaryOutbox = { observed: counts.observed, promoted: counts.promoted, deadLetter: counts.dead_letter, pruned }
-        }
+        const truncatedWalks = [
+          ...(ttl?.walkTruncated ? ['gc.ttl'] : []),
+          ...(orphans.walkTruncated ? ['gc.orphans'] : []),
+        ]
+        if (truncatedWalks.length > 0) stages.push(walkTruncatedStage(truncatedWalks))
       }
 
       checkpoint = recordStage(attempt('gc.checkpoint', () => this.runCheckpoint({ allowTruncate: !gcAborted })), 'checkpoint') ?? checkpoint
@@ -508,7 +501,6 @@ export class StorageMaintenanceController {
         errors,
         gcAborted,
         pins: liveness?.pins ?? { pinned: 0, released: 0, expired: 0 },
-        canaryOutbox,
         completeness: buildRunCompletenessReport(stages),
       }
       this.latestReport = report

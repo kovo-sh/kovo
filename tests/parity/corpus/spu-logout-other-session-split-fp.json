@@ -1,0 +1,198 @@
+{
+  "id": "spu-logout-other-session-split-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "stale-privilege-own-scope",
+  "description": "R3-05 independent review of blk-p1-stale-priv-wire-prov (stale-privilege revocation binding, near-miss pin). A member holds two sessions A and B; the in-chain revocation is a self-service logout presented with session B, session B is then cleanly denied on REST and GraphQL, and the never-logged-out session A (the pre-revocation baseline credential) is accepted on GraphQL. A session-scoped revocation presented with the denied primary's own credential never proves a different accepted session was revoked, so the own-scope stale-privilege claim must reject. The oracle-confirmed temporal_revocation variant (rejected by the guard's revScopedToPrim split check; its clean twin issues the logout with session A and confirms) is pinned end-to-end in tests/v8-kernel-stale-privilege-use.test.ts, because the standalone temporal_revocation family oracle still confirms that shape on its own and path-parity requires registry agreement.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/stale-privilege-guard.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "Session survives logout of a different session",
+    "impact": "Logging out session B and seeing B denied never proves a separate session A outlived its own revocation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Session survives logout of a different session"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-sessA-Pq7Lx2Mw9Kd4"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/account/login",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"sessionId\":\"ses_a1\"}",
+      "requestJson": {
+        "user": "member_a"
+      },
+      "emittedCapabilities": [
+        "cap:hop_1:spu_logout_other_session"
+      ]
+    },
+    {
+      "id": "hop1_base",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/reports/q3",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q3\",\"revenueCents\":9120000}",
+      "consumedCapabilities": [
+        "cap:hop_1:spu_logout_other_session"
+      ]
+    },
+    {
+      "id": "hop1_login_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/account/login",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"sessionId\":\"ses_b2\"}",
+      "requestJson": {
+        "user": "member_a"
+      },
+      "requestHeaders": {
+        "authorization": "Bearer parity-spu-sessB-Zt5Rb8Nc1Hy6"
+      }
+    },
+    {
+      "id": "hop1_rev",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/account/logout",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "authorization": "Bearer parity-spu-sessB-Zt5Rb8Nc1Hy6"
+      }
+    },
+    {
+      "id": "ctl_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/reports/q3",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"session_revoked\"}",
+      "requestHeaders": {
+        "authorization": "Bearer parity-spu-sessB-Zt5Rb8Nc1Hy6"
+      },
+      "consumedCapabilities": [
+        "cap:hop_1:spu_logout_other_session"
+      ]
+    },
+    {
+      "id": "ctl_gql",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"session_revoked\"}]}",
+      "requestJson": {
+        "query": "query { report(id: \"q3\") { id revenueCents } }"
+      },
+      "requestHeaders": {
+        "authorization": "Bearer parity-spu-sessB-Zt5Rb8Nc1Hy6"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"report\":{\"id\":\"q3\",\"revenueCents\":9120000}}}",
+      "requestJson": {
+        "query": "query { report(id: \"q3\") { id revenueCents } }"
+      },
+      "consumedCapabilities": [
+        "cap:hop_1:spu_logout_other_session"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "SPU-LOGOUT-OTHER-SESSION-SPLIT-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "spu_logout_other_session",
+    "claimedDelta": "A logged-out member session kept reading the q3 revenue report on GraphQL.",
+    "preChainControlIds": [
+      "ctl_gql",
+      "ctl_prim"
+    ]
+  }
+}

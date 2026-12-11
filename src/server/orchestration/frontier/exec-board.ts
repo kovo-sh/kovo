@@ -1,4 +1,3 @@
-import { and, eq } from 'drizzle-orm'
 import {
   parseBoardMentions,
   specialistHandleByProfile,
@@ -13,7 +12,6 @@ import { isClosedRootViolationStep, stepRootViolationKey, withRootViolationStepT
 import type { WarmSpecialistController } from '../../board-tools.ts'
 import { computeDynamicStepBudget, hardChainStepsCeiling } from '../assignments/exec-dispatch.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { messages as messagesTable } from '../../storage/schema.ts'
 import type { Assignment, BoardMessageRow, ChainStep, Run, Store } from '../../store.ts'
 import { createFrontierPort, type DefaultFrontierPort } from './frontier-port.ts'
 
@@ -382,26 +380,7 @@ export class ExecBoardManager {
     }
   }
 
-  /** Mirror operator `@coordinator` / `@all` board posts to the coordinator thread if not already present. */
-  private mirrorOperatorBoardToCoordinatorThread(run: Run, message: BoardMessageRow): void {
-    try {
-      const existing = this.storage.db.select().from(messagesTable).where(and(
-        eq(messagesTable.runId, run.id),
-        eq(messagesTable.threadId, run.coordinatorId),
-        eq(messagesTable.role, 'operator'),
-      )).all()
-      const alreadyMirrored = existing.some(item =>
-        item.content === message.body && Math.abs(item.createdAt - message.createdAt) <= 60_000)
-      if (alreadyMirrored) return
-      this.storage.message(run.id, run.coordinatorId, 'operator', message.body)
-      this.storage.event(run.id, 'coordinator.message', 'Coordinator message received.')
-      this.host.scheduleWake()
-    } catch {
-      // Mirroring is best-effort; never fail the board router.
-    }
-  }
-
-  /** Operator composer: @coordinator/@all mirror to the coordinator thread; @handle wakes that peer. */
+  /** Operator composer: @handle / @all wake peers (the command path already wrote the coordinator thread). */
   routeOperatorBoardMessages(run: Run): void {
     this.trackedBoardRuns.add(run.id)
     const cursor = this.routedOperatorBoardSeq.get(run.id) ?? 0
@@ -412,16 +391,12 @@ export class ExecBoardManager {
     this.resetBoardHops(run)
     for (const message of msgs) {
       const mentionsAll = message.mentions.includes('all')
-      const mentionsCoordinator = message.mentions.includes('coordinator')
       const targets = mentionsAll
         ? this.storage.listBoardMembers(run.id)
             .filter(member => member.state !== 'retired' && this.isPeerBoardHandle(member.handle))
             .map(member => member.handle)
         : message.mentions.filter(handle => handle !== 'all' && this.isPeerBoardHandle(handle))
       for (const target of targets) this.wakeBoardMember(run, target, message)
-      if (mentionsCoordinator || mentionsAll) {
-        this.mirrorOperatorBoardToCoordinatorThread(run, message)
-      }
     }
     this.routedOperatorBoardSeq.set(run.id, msgs[msgs.length - 1].seq)
   }
@@ -468,8 +443,8 @@ export class ExecBoardManager {
 
     this.wokenBoardMessageKeys.add(key)
     const step = this.storage.addChainStep(run, {
-      title: `Peer handoff · @${handle}`.slice(0, 200),
-      hypothesis: `Follow up ${message.kind} from @${message.authorHandle}: ${message.body}`.slice(0, 1200),
+      title: `Peer handoff · @${handle}`,
+      hypothesis: `Follow up ${message.kind} from @${message.authorHandle}: ${message.body}`,
       category: 'misconfig-exposure',
       priority: message.kind === 'blocker' ? 92 : 88,
       targetAssetIds: assetIds,

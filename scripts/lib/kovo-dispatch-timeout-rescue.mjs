@@ -53,7 +53,8 @@ export function buildRemoteCmdSignalScript(remoteTmp) {
     `i=0; while [ ! -s "${pidFile}" ] && [ "$i" -lt ${PID_WAIT_TRIES} ]; do sleep 0.5; i=$((i + 1)); done`,
     `P=$(cat "${pidFile}" 2>/dev/null || true)`,
     'if [ -z "$P" ]; then echo "kovo-rescue: no remote CMD_PID" >&2; exit 3; fi',
-    'kill -TERM -- "-$P" 2>/dev/null || kill -TERM "$P"',
+    // `kill -s SIG --` (not `kill -SIG --`): dash's builtin rejects `--` after a `-SIG` operand (Illegal number).
+    'kill -s TERM -- "-$P" 2>/dev/null || kill -s TERM -- "$P"',
   ].join('\n')
 }
 
@@ -199,19 +200,33 @@ export function checkpointWorktree(wt, { subject, git, excludes = [] }) {
 /**
  * Auto-checkpoint every dirty, checked-out `<branchPrefix><stream>` resume worktree BEFORE placement, so a
  * retry on a dirty worktree is not pinned local by `localPinReason`. Never for `--pool local` / dry runs.
+ * `claim(stream)` -> `{ claim }` | `{ owner }` (probeRepairClaim): a stream whose repair claim another live
+ * process holds is skipped (`RESUME_CHECKPOINT_SKIPPED_OWNED`), never committed into.
  */
-export function checkpointDirtyResumes(opts, ctx, { branchPrefix, git, excludes, say = () => {} }) {
+export function checkpointDirtyResumes(
+  opts,
+  ctx,
+  { branchPrefix, git, excludes, claim, say = () => {} },
+) {
   if (opts.dryRun || opts.pool === 'local') return []
   const done = []
   for (const job of opts.jobs ?? []) {
     if (job.mode !== 'implement' || job.targetMirror) continue
     const wt = ctx.worktreeByBranch.get(`${branchPrefix}${job.stream}`)
     if (wt === undefined || !ctx.worktreeDirty(wt)) continue
-    const r = checkpointWorktree(wt, {
-      subject: resumeCheckpointSubject(job.stream),
-      git,
-      excludes,
-    })
+    const probe = claim(job.stream)
+    if (!probe.claim) {
+      say(
+        `[kovo-dispatch] RESUME_CHECKPOINT_SKIPPED_OWNED stream=${job.stream} owner=${probe.owner}`,
+      )
+      continue
+    }
+    let r
+    try {
+      r = checkpointWorktree(wt, { subject: resumeCheckpointSubject(job.stream), git, excludes })
+    } finally {
+      probe.claim.release()
+    }
     say(
       `[kovo-dispatch] RESUME_AUTO_CHECKPOINT job=${job.stream} worktree=${wt} committed=${r.committed ? 1 : 0}${r.error ? ` reason=${r.error}` : ''}`,
     )

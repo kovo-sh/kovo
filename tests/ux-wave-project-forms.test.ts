@@ -8,6 +8,7 @@ import ts from 'typescript'
 import { newRun } from '../src/domain.ts'
 import * as tables from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
+import { readPersonaFormModalSource } from './helpers/persona-form-modal-source.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 
@@ -270,7 +271,7 @@ test('B1/B2/B3 + #607: ProjectNewRunSheet 3-card Scan Mode picker, removes Worke
 })
 
 test('A9c/B6/#608: PersonaFormModal offers 3 universal login adapters, auto handles/labels, outer Header name, no canaryMarkers UI', () => {
-  const modalSrc = readSrc('src/components/project/PersonaFormModal.tsx')
+  const modalSrc = readPersonaFormModalSource()
   const tabSrc = readSrc('src/components/project/ProjectPersonasTab.tsx')
 
   // Login adapter select offers exactly the 3 universal adapters; imported credentials get their own input
@@ -339,10 +340,10 @@ test('A8/B6: Inventory unifies reversible toggle + delete & hides Prepared JSON;
   assert.match(invSrc, /Delete host/)
   assert.match(invSrc, /onDeleteAsset/)
 
-  // Overview: Approve write rules removed from Finish setup; run delete uses isActive
+  // Overview: Approve write rules removed from Finish setup; run delete (shared) stops runs the server would block
   assert.doesNotMatch(ovSrc, /Approve write rules/)
   assert.doesNotMatch(ovSrc, /AllowlistSetupSvg/)
-  assert.match(ovSrc, /runToDelete\.isActive/)
+  assert.match(readSrc('src/components/project/RunRowActions.tsx'), /isRunDeleteBlocked\(run\.activity\)/)
 
   // Guardrails: GET removed from write-rules method selector while POST/PUT/PATCH remain
   assert.match(grdSrc, /<option value="POST">POST<\/option>/)

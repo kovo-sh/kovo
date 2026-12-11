@@ -751,15 +751,14 @@ function verdictFromEdgeBindingFailure(
       `Composite patch retest inconclusive (edge_binding): ${verification.reason}`,
       { compositeVerification: verification },
     )
-  // R4-H-9: Do NOT blindly map edge_binding failures caused by replay/harness re-binding gaps or
-  // unhealthy ablation controls to 'fixed'. Fail closed as inconclusive.
-  const ablationUnhealthy = fe.kind === 'state_transition_binding' && /ablation/i.test(fe.reason)
-  const rebindGap =
-    fe.kind === 'value_binding' &&
-    usesBrokerRunner &&
+  // R4-H-9: an edge that fails while both of its hops still succeeded is a replay/harness binding gap
+  // (state-transition ablation control, broker re-binding), not a patch-induced break: fail closed.
+  const bothHopsSucceeded =
     st.priorHops[fe.fromHopId]?.outcome === 'succeeded' &&
     st.priorHops[fe.toHopId]?.outcome === 'succeeded'
-  if (ablationUnhealthy || rebindGap) {
+  const bindingGapKind =
+    fe.kind === 'state_transition_binding' || (fe.kind === 'value_binding' && usesBrokerRunner)
+  if (bothHopsSucceeded && bindingGapKind) {
     return emit(
       'inconclusive',
       `Composite patch retest inconclusive (edge_binding ${fe.fromHopId} -> ${fe.toHopId}): ${fe.reason}`,

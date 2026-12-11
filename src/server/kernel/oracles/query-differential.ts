@@ -6,13 +6,14 @@
  */
 import {
   foldOutcome,
+  outcomeIsMalformedRefusal,
   outcomeIsOk,
   type OutcomeExchange,
   type TypedOutcome,
 } from '../support/typed-outcome.ts'
 import { booleanCarrierRejection } from '../support/boolean-pair.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import { walkJsonLeaves } from '../wire-leaves.ts'
+import { MAX_WIRE_LEAVES, walkJsonLeaves, type WireLeaf } from '../wire-leaves.ts'
 import {
   deriveRepeatDrift,
   unexplainedDrift,
@@ -56,7 +57,7 @@ const REASONS = {
   same_request_repeats:
     'an operand separating the true and false arms recurs across arms (each round needs freshly minted operands)',
   true_arm_replays_baseline: 'true arm replays the baseline request (no injected predicate)',
-  intentional_query_dsl_slot: 'baseline carrier arg is absent or a query-DSL expression',
+  intentional_query_dsl_slot: 'baseline carrier is absent, ambiguous, or a query-DSL expression',
   baseline_error: 'baseline outcome is error / non-2xx / error envelope',
   identical_error_envelopes: 'both arms return the same error envelope',
   true_not_baseline_equivalent: 'true arm is not structurally equivalent to the baseline',
@@ -64,7 +65,8 @@ const REASONS = {
   volatile_only_divergence: 'true/false arms differ only in volatile fields',
   non_repeatable_pair: 'only one of two independent pairs diverges',
   false_arm_unstable: 'false arms disagree structurally across pairs',
-  false_arm_error: 'boolean-class false arm is a server error / throttle, not a predicate flip',
+  false_arm_error: 'boolean-class false arm fails without an observable predicate result',
+  error_only_evidence: 'error differential lacks independent semantic evidence',
   false_arm_not_error: 'error-class false arm does not surface an error outcome',
 } as const
 
@@ -280,8 +282,8 @@ type OperandRequest = Pick<
   'method' | 'pathAndQuery' | 'requestHeaders' | 'requestJson' | 'requestBody'
 >
 
-/** Decoded arg groups + raw repeated query keys (decoder keeps the last), siblings space-joined; null over cap. */
-function argGroups(e: OperandRequest): Map<string, string> | null {
+/** Decoded arg leaves + raw repeated query keys (the decoder keeps the last); null over cap. */
+function wireArgLeaves(e: OperandRequest): readonly WireLeaf[] | null {
   const { method, pathAndQuery: path, requestHeaders, requestJson, requestBody } = e
   const body = requestJson ?? requestBody ?? undefined
   const req = { method, path, headers: requestHeaders ?? undefined, body }
@@ -291,10 +293,80 @@ function argGroups(e: OperandRequest): Map<string, string> | null {
     pushTo(raw, groupOf(k), v)
   const dup = Object.fromEntries([...raw].filter(([, vs]) => vs.length > 1))
   const w = walkJsonLeaves({ args: decodeProtocolRequest(req).args, dup }, { onOverflow: 'fail' })
-  if (!w.ok) return null
+  return w.ok ? w.leaves : null
+}
+
+/** Group -> sibling values (array items / repeated keys) in an unambiguous encoding (never a space-join). */
+const encodeGroups = (leaves: readonly { group: string; value: string }[]): Map<string, string> => {
   const out = new Map<string, string[]>()
-  for (const l of w.leaves) pushTo(out, groupOf(l.path), l.value)
-  return new Map([...out].map(([g, vs]) => [g, vs.join(' ')]))
+  for (const l of leaves) pushTo(out, l.group, l.value)
+  return new Map([...out].map(([g, vs]) => [g, JSON.stringify(vs)]))
+}
+
+/** Wire-level arg groups (fresh-operand precondition); null over cap. */
+function argGroups(e: OperandRequest): Map<string, string> | null {
+  const leaves = wireArgLeaves(e)
+  return leaves && encodeGroups(leaves.map(l => ({ group: groupOf(l.path), value: l.value })))
+}
+
+/** Concrete scalar leaf; `carrier` is the wire arg group whose (possibly JSON-in-string) value it came from. */
+interface ConcreteLeaf {
+  readonly group: string
+  readonly carrier: string
+  readonly value: string
+}
+
+/**
+ * Concrete leaves: every query / form / body string holding a JSON object or array is unwrapped recursively (bounded
+ * by the wire leaf and depth caps), so the DSL guard sees the literals a server evaluates, not the JSON text around
+ * them. A value that does not parse stays one opaque leaf at its own path. null over cap (fail closed).
+ */
+function concreteArgLeaves(e: OperandRequest): ConcreteLeaf[] | null {
+  const wire = wireArgLeaves(e)
+  if (!wire) return null
+  const out: ConcreteLeaf[] = []
+  const unwrap = (value: string, group: string, carrier: string, depth: number): boolean => {
+    if (out.length >= MAX_WIRE_LEAVES || depth > MAX_DEPTH) return false
+    const t = value.trim()
+    let parsed: unknown
+    if (t.startsWith('{') || t.startsWith('[')) {
+      try {
+        parsed = JSON.parse(t) as unknown
+      } catch {
+        parsed = undefined // not JSON: an opaque scalar leaf
+      }
+    }
+    if (parsed === null || typeof parsed !== 'object') {
+      out.push({ group, carrier, value })
+      return true
+    }
+    const w = walkJsonLeaves(parsed, { onOverflow: 'fail', prefix: `${group}\u0000` })
+    return w.ok && w.leaves.every(l => unwrap(l.value, groupOf(l.path), carrier, depth + 1))
+  }
+  for (const l of wire) if (!unwrap(l.value, groupOf(l.path), groupOf(l.path), 0)) return null
+  return out
+}
+
+/**
+ * A rewritten group needs an unambiguous baseline carrier. Validate its concrete value in isolation.
+ * Multiple leaves are ambiguous unless every value consists solely of decimal digits, which cannot span a clause.
+ */
+function dslCarrierRewritten(
+  base: readonly ConcreteLeaf[],
+  trues: readonly (readonly ConcreteLeaf[])[],
+): boolean {
+  const [bl, ...ts] = [base, ...trues].map(encodeGroups)
+  const groups = new Set([...bl!.keys(), ...ts.flatMap(t => [...t.keys()])])
+  const valuesByCarrier = new Map<string, string[]>()
+  for (const { carrier, value } of base) pushTo(valuesByCarrier, carrier, value)
+  return [...groups].some(g => {
+    if (ts.every(t => t.get(g) === bl!.get(g))) return false
+    const leaf = base.find(l => l.group === g)
+    const values = leaf && valuesByCarrier.get(leaf.carrier)
+    if (!values) return true
+    if (values.length > 1 && !values.every(v => v.length > 0 && [...v].every(isDigit))) return true
+    return values.some(v => booleanCarrierRejection(v) !== null)
+  })
 }
 
 /**
@@ -389,13 +461,13 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
   const replay = pairs.find(p => key(p.trueStep) === key(base))
   if (replay) return no('true_arm_replays_baseline', replay.trueStep)
   const [bl, t1, f1, t2, f2] = all.map(argGroups)
-  if (!bl || !t1 || !f1 || !t2 || !f2) return no('input_over_cap', base)
-  // Every group a true arm rewrites must be a baseline data literal (absent -> reject).
-  const rewritten = [...new Set([...bl.keys(), ...t1.keys(), ...t2.keys()])].filter(
-    g => t1.get(g) !== bl.get(g) || t2.get(g) !== bl.get(g),
-  )
-  if (rewritten.some(g => !bl.has(g) || booleanCarrierRejection(bl.get(g)!)))
-    return no('intentional_query_dsl_slot', base)
+  const [cb, ct1, cf1, ct2, cf2] = all.map(concreteArgLeaves)
+  if (!bl || !t1 || !f1 || !t2 || !f2 || !cb || !ct1 || !cf1 || !ct2 || !cf2)
+    return no('input_over_cap', base)
+  if (dslCarrierRewritten(cb, [ct1, ct2])) return no('intentional_query_dsl_slot', base)
+  // R3-05 C53 review: freshness must also hold on the concrete groups the DSL guard reads, else a true arm that only
+  // re-serializes the baseline JSON carrier is wire-fresh yet rewrites no concrete group the guard ever checks.
+  const concreteArms = [ct1, cf1, ct2, cf2].map(c => encodeGroups(c))
   const outcomes = new Map(all.map(e => [e.exchangeId, foldOutcome(e)] as const))
   const oc = (e: QueryDiffExchange): TypedOutcome => outcomes.get(e.exchangeId)!
   const fps = new Map<string, Fingerprint>()
@@ -456,10 +528,17 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
     return no('non_repeatable_pair', (diverges[0] ? p2 : p1).falseStep)
   if (cmp(p1.falseStep, p2.falseStep) !== 'equal') return no('false_arm_unstable', p2.falseStep)
   const falseKind = oc(p1.falseStep).kind
-  if (vc === 'sqli_error' && falseKind !== 'error') return no('false_arm_not_error', p1.falseStep)
-  if (vc !== 'sqli_error' && (falseKind === 'error' || falseKind === 'throttled'))
+  if (vc === 'sqli_error') {
+    return no(falseKind === 'error' ? 'error_only_evidence' : 'false_arm_not_error', p1.falseStep)
+  }
+  if (
+    falseKind === 'error' ||
+    falseKind === 'throttled' ||
+    outcomeIsMalformedRefusal(oc(p1.falseStep))
+  )
     return no('false_arm_error', p1.falseStep)
   // Confirmation precondition, checked last so every response-plane defect keeps its own reason code.
-  if (operandsRepeat([t1, f1, t2, f2], hdrs.length)) return no('same_request_repeats', p2.trueStep)
+  if (operandsRepeat([t1, f1, t2, f2], hdrs.length) || operandsRepeat(concreteArms, 0))
+    return no('same_request_repeats', p2.trueStep)
   return verdict('confirmed', p2.falseStep.exchangeId, vc)
 }

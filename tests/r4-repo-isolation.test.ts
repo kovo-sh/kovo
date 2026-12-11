@@ -373,83 +373,43 @@ test('R4-H-8: production callers thread explicit runId into verifyBaselineJob', 
   )
 })
 
-test('R4-H-18: amplifying .gitattributes (ident, working-tree-encoding=UTF-16, macro) is rejected pre-checkout with zero working-tree bytes written', async t => {
-  const work = makeTempDir(t, 'kovo-r4-h18-reject-')
+test('R4-H-18: ident / working-tree-encoding / macro .gitattributes sync with raw blob bytes and zero amplification', async t => {
+  const work = makeTempDir(t, 'kovo-r4-h18-raw-')
   const patPath = writeTestPat(work)
   const reposDir = projectReposDir(work, 'proj-r4-h18')
 
-  // 20 KiB of `$Id$\n` (4,000 occurrences): under `ident` + `working-tree-encoding=UTF-16LE` + `eol=crlf`
-  // git checkout expands this ~38x (~760 KiB), blowing far past the 64 KiB cap!
-  // Commit payload first, then `.gitattributes` (exact real-world amplification commit sequence).
+  // 20 KiB of `$Id$\n`: under `ident` + `working-tree-encoding=UTF-16LE` + `eol=crlf` a git checkout would expand
+  // this ~38x past the 64 KiB cap; raw `cat-file --batch` materialization must write the exact committed bytes.
   const idPayload = '$Id$\n'.repeat(4_000)
+  // Commit payload first, then the `.gitattributes` files (git applies working-tree-encoding at `add` time).
   const { originRoot, barePath } = createBareOriginRepo(work, 'acme', 'amp-combo', {
     'payload.txt': idPayload,
+    'doc.md': '$Id$\n'.repeat(1_000),
+    'sub/data.txt': 'A'.repeat(4_000),
   })
   const ampStage = join(work, 'src-amp-commit2')
   execFileSync('git', ['clone', barePath, ampStage], { stdio: 'ignore' })
   runGitSync(ampStage, ['config', 'user.email', 'qa@example.test'])
   runGitSync(ampStage, ['config', 'user.name', 'QA Bot'])
-  writeFileSync(join(ampStage, '.gitattributes'), '*.txt ident working-tree-encoding=UTF-16LE eol=crlf\n')
-  runGitSync(ampStage, ['add', '.gitattributes'])
+  writeFileSync(join(ampStage, '.gitattributes'), '*.txt ident working-tree-encoding=UTF-16LE eol=crlf\n[attr]boom ident\n*.md boom\n')
+  writeFileSync(join(ampStage, 'sub', '.gitattributes'), '*.txt working-tree-encoding=UTF-32LE\n')
+  runGitSync(ampStage, ['add', '.gitattributes', 'sub/.gitattributes'])
   runGitSync(ampStage, ['commit', '-m', 'add amplifying gitattributes'])
   runGitSync(ampStage, ['push', 'origin', 'main:main'])
 
-  let checkoutReached = false
-  await assert.rejects(
-    () => cloneGithubRepos(['acme/amp-combo'], reposDir, undefined, {
-      patPath,
-      gitBaseUrl: `file://${originRoot}`,
-      allowLocalFileProtocol: true,
-      maxRepoDiskBytes: 64 * 1024,
-      onBeforeCheckout: () => { checkoutReached = true },
-    }),
-    err => err instanceof Error && (err as Error & { code?: string }).code === 'REPO_UNSAFE_GITATTRIBUTES',
-  )
-  assert.equal(checkoutReached, false, 'amplifying .gitattributes must be rejected BEFORE checkout')
-  assert.equal(existsSync(join(reposDir, 'acme', 'amp-combo')), false)
-  assert.deepEqual(cleanupOrphanedRepoDirs(reposDir).removed, [])
-  assert.equal(await measureDirectoryBytes(reposDir), 0, 'zero bytes left on disk after pre-checkout rejection')
-
-  // Nested subdirectory `.gitattributes` with `working-tree-encoding=UTF-32LE` is also rejected pre-checkout.
-  const nested = createBareOriginRepo(work, 'acme', 'amp-nested-enc', {
-    'sub/data.txt': 'A'.repeat(20_000),
+  const synced = await cloneGithubRepos(['acme/amp-combo'], reposDir, undefined, {
+    patPath,
+    gitBaseUrl: `file://${originRoot}`,
+    allowLocalFileProtocol: true,
+    maxRepoDiskBytes: 64 * 1024,
   })
-  const nestedStage = join(work, 'src-nested-commit2')
-  execFileSync('git', ['clone', nested.barePath, nestedStage], { stdio: 'ignore' })
-  runGitSync(nestedStage, ['config', 'user.email', 'qa@example.test'])
-  runGitSync(nestedStage, ['config', 'user.name', 'QA Bot'])
-  writeFileSync(join(nestedStage, 'sub', '.gitattributes'), '*.txt working-tree-encoding=UTF-32LE\n')
-  runGitSync(nestedStage, ['add', 'sub/.gitattributes'])
-  runGitSync(nestedStage, ['commit', '-m', 'add nested utf32'])
-  runGitSync(nestedStage, ['push', 'origin', 'main:main'])
-
-  let nestedCheckoutReached = false
-  await assert.rejects(
-    () => cloneGithubRepos(['acme/amp-nested-enc'], reposDir, undefined, {
-      patPath,
-      gitBaseUrl: `file://${originRoot}`,
-      allowLocalFileProtocol: true,
-      maxRepoDiskBytes: 64 * 1024,
-      onBeforeCheckout: () => { nestedCheckoutReached = true },
-    }),
-    err => err instanceof Error && (err as Error & { code?: string }).code === 'REPO_UNSAFE_GITATTRIBUTES',
-  )
-  assert.equal(nestedCheckoutReached, false, 'nested working-tree-encoding must be rejected BEFORE checkout')
-
-  // Macro indirection `[attr]boom ident` is also rejected pre-checkout.
-  createBareOriginRepo(work, 'acme', 'amp-macro', {
-    '.gitattributes': '[attr]boom ident\n* boom\n',
-    'doc.txt': '$Id$\n'.repeat(1_000),
-  })
-  await assert.rejects(
-    () => cloneGithubRepos(['acme/amp-macro'], reposDir, undefined, {
-      patPath,
-      gitBaseUrl: `file://${originRoot}`,
-      allowLocalFileProtocol: true,
-      maxRepoDiskBytes: 64 * 1024,
-    }),
-    err => err instanceof Error && (err as Error & { code?: string }).code === 'REPO_UNSAFE_GITATTRIBUTES',
-  )
+  assert.equal(synced.length, 1)
+  const repoDir = join(reposDir, 'acme', 'amp-combo')
+  assert.equal(readFileSync(join(repoDir, 'payload.txt'), 'utf8'), idPayload, 'ident/UTF-16LE/crlf never applied')
+  assert.equal(readFileSync(join(repoDir, 'doc.md'), 'utf8'), '$Id$\n'.repeat(1_000), 'macro-expanded ident never applied')
+  assert.equal(readFileSync(join(repoDir, 'sub', 'data.txt'), 'utf8'), 'A'.repeat(4_000), 'nested UTF-32LE never applied')
+  const measuredBytes = await measureDirectoryBytes(repoDir)
+  assert.ok(measuredBytes <= 64 * 1024, `total repo bytes (${measuredBytes}) must remain <= 64 KiB cap`)
 })
 
 test('R4-H-18: eol=crlf / text / filter .gitattributes is neutralized with zero byte amplification, .git/info/attributes written, and quota respected', async t => {
@@ -490,4 +450,87 @@ test('R4-H-18: eol=crlf / text / filter .gitattributes is neutralized with zero 
 
   const measuredBytes = await measureDirectoryBytes(repoDir)
   assert.ok(measuredBytes <= 80 * 1024, `total repo bytes (${measuredBytes}) must remain <= 80 KiB cap`)
+})
+
+
+type PreflightFailureCase = {
+  label: string
+  fetchImpl: typeof fetch
+  status: number
+  causeCode?: string
+}
+
+function jsonResponse(body: string, status = 200): Response {
+  return new Response(body, { status, headers: { 'content-type': 'application/json' } })
+}
+
+test('repo size preflight fails closed before git clone on HTTP errors, transport errors, and unusable metadata', async t => {
+  const work = makeTempDir(t, 'kovo-preflight-fail-closed-')
+  const patPath = writeTestPat(work)
+  const reposDir = projectReposDir(work, 'proj-preflight')
+  const transportError = Object.assign(new Error('connect refused'), { code: 'ECONNREFUSED' })
+  const cases: PreflightFailureCase[] = [
+    { label: '403', fetchImpl: async () => jsonResponse('{"message":"Forbidden"}', 403), status: 403 },
+    { label: '429', fetchImpl: async () => jsonResponse('{}', 429), status: 429 },
+    { label: '500', fetchImpl: async () => jsonResponse('upstream', 500), status: 500 },
+    { label: '503', fetchImpl: async () => jsonResponse('', 503), status: 503 },
+    {
+      label: 'transport',
+      fetchImpl: async () => {
+        throw new TypeError('fetch failed', { cause: transportError })
+      },
+      status: 502,
+      causeCode: 'ECONNREFUSED',
+    },
+    { label: 'bad-json', fetchImpl: async () => jsonResponse('{not json'), status: 502 },
+    { label: 'no-size', fetchImpl: async () => jsonResponse('{"full_name":"acme/repo"}'), status: 502 },
+    { label: 'string-size', fetchImpl: async () => jsonResponse('{"size":"12"}'), status: 502 },
+    { label: 'negative-size', fetchImpl: async () => jsonResponse('{"size":-1}'), status: 502 },
+    { label: 'json-null', fetchImpl: async () => jsonResponse('null'), status: 502 },
+  ]
+  for (const c of cases) {
+    await assert.rejects(
+      () => cloneGithubRepos([`acme/${c.label}`], reposDir, undefined, {
+        patPath,
+        apiBaseUrl: 'https://api.github.test',
+        gitBaseUrl: 'https://github.test',
+        fetchImpl: c.fetchImpl,
+        maxRepoDiskBytes: 512 * 1024,
+      }),
+      (err: unknown) => {
+        const typed = err as Error & { code?: string; status?: number; cause?: unknown }
+        assert.equal(typed.code, 'REPO_SIZE_PREFLIGHT_FAILED', `${c.label}: typed preflight failure`)
+        assert.equal(typed.status, c.status, `${c.label}: status preserved for failure classification`)
+        assert.ok(typed.message.includes('refusing to clone'), `${c.label}: fail-closed message`)
+        assert.ok(!typed.message.includes('github_pat_'), `${c.label}: no credential material in message`)
+        if (c.causeCode) {
+          const rootCause = (typed.cause as { cause?: { code?: string } } | undefined)?.cause
+          assert.equal(rootCause?.code, c.causeCode, `${c.label}: transport cause chain kept`)
+        }
+        return true
+      },
+    )
+    assert.equal(existsSync(join(reposDir, 'acme', c.label)), false, `${c.label}: nothing materialized`)
+  }
+  assert.equal(await measureDirectoryBytes(reposDir), 0, 'zero bytes on disk after fail-closed preflight')
+})
+
+test('repo size preflight propagates the caller abort reason instead of a preflight failure', async t => {
+  const work = makeTempDir(t, 'kovo-preflight-abort-')
+  const controller = new AbortController()
+  const abortReason = new Error('run aborted')
+  const fetchImpl: typeof fetch = async () => {
+    controller.abort(abortReason)
+    throw abortReason
+  }
+  await assert.rejects(
+    () => cloneGithubRepos(['acme/aborted'], projectReposDir(work, 'proj-abort'), controller.signal, {
+      patPath: writeTestPat(work),
+      apiBaseUrl: 'https://api.github.test',
+      gitBaseUrl: 'https://github.test',
+      fetchImpl,
+      maxRepoDiskBytes: 512 * 1024,
+    }),
+    (err: unknown) => err === abortReason,
+  )
 })

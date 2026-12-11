@@ -1,6 +1,8 @@
 import { id as evidenceId } from '../../../domain.ts'
 import type { EvidenceSummary } from '../../../domain.ts'
-import { redact, redactHeaders, redactJsonValue } from '../../redact.ts'
+import { redactExportJson } from '../../core/redact/redact-export.ts'
+import { redact, redactHeaders } from '../../redact.ts'
+import type { RedactionPolicy } from '../../redact.ts'
 import { isReportSource, projectReportEvidence } from '../../report-evidence.ts'
 import type { ReportExportContext } from './report-export-context.ts'
 import { evidenceLabels, linkTo } from './report-export-markdown.ts'
@@ -12,7 +14,14 @@ export interface ReportEvidenceRegistry {
   evidenceLinks(origin: string, ids: string[], exchangeIds?: string[]): string
 }
 
-export function createReportEvidenceRegistry(ctx: ReportExportContext): ReportEvidenceRegistry {
+/**
+ * Entry JSON is redacted structurally under the full export `policy` (signed-URL scrub, ZDR PII, secrets) BEFORE it
+ * is serialized and hashed, so the appendix digest labels exactly the bytes shipped (see `restoreHashedEvidenceBlocks`).
+ */
+export function createReportEvidenceRegistry(
+  ctx: ReportExportContext,
+  policy: RedactionPolicy,
+): ReportEvidenceRegistry {
   const { storage, run, secrets, body, createdAt, approved, assignments, runExchanges } = ctx
   const attachments = new Map<string, Attachment>()
 
@@ -68,7 +77,7 @@ export function createReportEvidenceRegistry(ctx: ReportExportContext): ReportEv
     if (sources.some(source => !source?.json)) return entry
     // Structural redaction: scrubbing serialized JSON text can corrupt it (a needle meeting JSON syntax).
     entry.json = JSON.stringify(
-      redactJsonValue(
+      redactExportJson(
         {
           kind: record.kind,
           artifactId: record.id,
@@ -80,7 +89,8 @@ export function createReportEvidenceRegistry(ctx: ReportExportContext): ReportEv
           ...(projected.sources ? { inputEvidence: [...new Set(projected.sources)] } : {}),
           ...projected.data,
         },
-        secrets,
+        policy,
+        null,
       ),
       null,
       2,
@@ -97,7 +107,7 @@ export function createReportEvidenceRegistry(ctx: ReportExportContext): ReportEv
     const allOrigins = [ex.origin, ex.finalOrigin, ...ex.redirectOrigins]
     if (allOrigins.some(o => !approved.has(o))) return undefined
     const payload = JSON.stringify(
-      redactJsonValue(
+      redactExportJson(
         {
           kind: 'exchange',
           exchangeId: ex.id,
@@ -118,7 +128,8 @@ export function createReportEvidenceRegistry(ctx: ReportExportContext): ReportEv
           durationMs: ex.durationMs,
           capturedAt: new Date(ex.createdAt).toISOString(),
         },
-        secrets,
+        policy,
+        null,
       ),
       null,
       2,
