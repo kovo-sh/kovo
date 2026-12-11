@@ -57,7 +57,9 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
     openFrontier: () => ({
-      tier0Open: [{ method: 'GET', pathTemplate: '/x', oracleFamily: 'idor', handlerRef: null }],
+      tier0Open: [
+        { method: 'GET', pathTemplate: '/x', oracleFamily: 'idor', handlerRef: null, attempts: 0 },
+      ],
     }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => clock.spend,

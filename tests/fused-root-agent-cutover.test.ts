@@ -410,6 +410,7 @@ function orchestrator(f: {
         pathTemplate: `/api/t${i}`,
         oracleFamily: 'idor',
         handlerRef: null,
+        attempts: landed > 0 ? 1 : 0,
       })),
     }),
     sourceModulesProgress: () => f.modules ?? { inspected: 1, total: 4 },
@@ -437,7 +438,7 @@ function orchestrator(f: {
         arguments: JSON.stringify({ disposition: 'inconclusive', summary: 's' }),
       },
     })
-  /** One kernel prove lands (work between two `finish_scan` calls). */
+  /** The Root proves the listed tier-0 leads (work between two `finish_scan` calls). */
   const prove = (): void => void (landed += 1)
   return { root, counters, finish, prove }
 }
@@ -458,8 +459,9 @@ describe('C49 6B: one universal reflection on the first finish_scan', () => {
         'seconds_to_deadline=500 left=$1.50 (75%) / 500s active_children=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
         'confirmed=0 (authz=0 non_authz=0) tier0_open=3 source_modules=1/4\n' +
         '[host facts] tier0_open: GET /api/t0 oracle=idor; GET /api/t1 oracle=idor; GET /api/t2 oracle=idor\n' +
-        '[host facts] tier0_open=3: the next finish_scan call is accepted once a prove, a spawn_worker or a ' +
-        'worker report lands after this reflection; with none, it is held once with these facts, then accepted.',
+        '[host facts] tier0_unattempted=3: finish_scan is applied once every tier-0 obligation was attempted, ' +
+        'the runway left cannot fund one more prove at the realized usd_per_prove / sec_per_prove, or ' +
+        'the runway spent since the last tier-0 attempt reaches tier0_unattempted_cost.',
     )
     assert.deepEqual(
       counters.filter(c => c.startsWith('root.finish.reflection')),

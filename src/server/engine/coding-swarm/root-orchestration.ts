@@ -19,11 +19,14 @@
  *     they were posted (`board_leads_unclaimed`, board order) ahead of the first `ROOT_REFLECTION_TIER0_LEADS` open
  *     tier-0 obligations (the ledger's frontier order), with no nudge either way (C49 Move 6A). G2: a later call gets
  *     ONE fresh non-terminal `[host facts]` delta when new lead hand-offs / worker reports landed since the previous
- *     reflection. ENGINE-STRESS-AUDIT: on a bounded runway with tier-0 obligations open, the call right after a
- *     reflection with ZERO work in between (no prove, no spawn, no worker report, no tier-0 obligation closed) is not
- *     applied: a reflection attempts no obligation, so ONE hold per reflection restates the exact runway, the open
- *     tier-0 leads and the zero work counts; the call after that hold is accepted (raw facts, never a loop, a turn
- *     cap or a budget-share cap). Any landed work, `tier0_open=0` or a spent runway lets the call through at once.
+ *     reflection. ENGINE-STRESS-AUDIT (Reflex #19): on a bounded runway, every later call is held while tier-0
+ *     obligations no prove ever attempted remain (`tier0_unattempted`, ledger `attempts === 0`): each hold restates
+ *     the exact runway, those leads and the work since the previous call. Every settled attempt (any outcome, a
+ *     transient error included) removes its obligation for good, so the hold shrinks monotonically with real work
+ *     and never loops on a dead target; it is released once each tier-0 obligation was attempted, the remaining
+ *     runway cannot fund ONE more prove at the run's realized per-prove cost, the runway spent since the last tier-0
+ *     progress reaches the realized cost of attempting every unattempted one (`root-finish-runway.ts`: a declining
+ *     Root never spins the hold into a loop), or the budget / window is spent (never a turn cap or a share cap).
  *     `disposition=verified` with `confirmed=0` and unresolved transport-error proves is refused toward `inconclusive`
  *     (a label honesty fact: `inconclusive` is always accepted, so this never holds the scan open).
  *   - `hostFacts()`: the raw per-turn footer facts (remaining runway `left=$<usd> (<pct>%) / <sec>s` read off the
@@ -54,6 +57,12 @@ import {
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
+import {
+  realizedProveRunway,
+  renderProveRunway,
+  type ProveRunway,
+  type RunwayMark,
+} from './root-finish-runway.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   DEFAULT_ROOT_WORKER_MODE,
@@ -173,6 +182,8 @@ export interface RootFrontierLead {
   readonly oracleFamily: string
   /** Repo-relative handler / entrypoint file (`null` for black-box surfaces). */
   readonly handlerRef: string | null
+  /** Settled attempts on the obligation (`0`: no prove ever attempted it; a transient error still counts one). */
+  readonly attempts: number
 }
 
 /** The open frontier the Root's facts read (complete, best tier first). */
@@ -304,24 +315,16 @@ const isWorkerMode = (v: unknown): v is RootWorkerMode => ROOT_WORKER_MODES.some
 const isDisposition = (v: unknown): v is TerminalDisposition =>
   ROOT_TERMINAL_DISPOSITIONS.some(d => d === v)
 
-/** Board head + dispatch / prove / frontier counts a reflection showed the Root. */
+/** Board head + dispatch / prove / frontier counts the previous reflection or hold showed the Root. */
 interface ReflectionSnapshot {
   readonly cursor: number
   readonly proves: number
   readonly spawned: number
-  readonly tier0Open: number
+  readonly tier0Unattempted: number
 }
 
-/** Work that landed between two reflections (all zero = a no-op repeat `finish_scan`). */
-interface WorkSince {
-  readonly proves: number
-  readonly spawns: number
-  readonly reports: number
-  readonly tier0Closed: number
-}
-
-const noWork = (w: WorkSince): boolean =>
-  w.proves === 0 && w.spawns === 0 && w.reports === 0 && w.tier0Closed === 0
+const unattemptedTier0 = (f: RootOpenFrontier): readonly RootFrontierLead[] =>
+  f.tier0Open.filter(l => l.attempts === 0)
 
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
 export class RootOrchestrator {
@@ -329,10 +332,10 @@ export class RootOrchestrator {
   private readonly topologyResolved: ResolvedMaxSubWorkers
   private readonly burnMeter: AgentBurnMeter
   private spawned = 0
-  /** Host snapshot the previous reflection showed (`null`: none yet); a delta needs a moved snapshot. */
+  /** Host snapshot the previous reflection or hold showed (`null`: none yet); a delta needs a moved snapshot. */
   private reflected: ReflectionSnapshot | null = null
-  /** The one no-work hold for the current reflection was shown (the next zero-work call is accepted). */
-  private noWorkHeld = false
+  /** Spend / wall clock at the last tier-0 progress (set by the reflection): the start of the idle runway. */
+  private tier0Progress: RunwayMark | null = null
   private finished: TerminalDisposition | null = null
 
   constructor(o: RootOrchestratorOptions) {
@@ -601,7 +604,7 @@ export class RootOrchestrator {
 
   /**
    * The first `finish_scan` while budget and time remain gets ONE raw-fact reflection (no class or budget-share
-   * threshold); a later one is weighed against the work landed since (`delta`); `null` = accept.
+   * threshold); a later one is weighed against the unattempted tier-0 frontier and the work since (`delta`).
    */
   private reflection(spend: number, secondsLeft: number | null): string | null {
     const { o } = this
@@ -611,11 +614,11 @@ export class RootOrchestrator {
       cursor,
       proves: splitTotal(o.host.provesRun()),
       spawned: this.spawned,
-      tier0Open: frontier.tier0Open.length,
+      tier0Unattempted: unattemptedTier0(frontier).length,
     }
     if (this.reflected !== null) return this.delta(this.reflected, now, events, frontier)
     this.reflected = now
-    this.noWorkHeld = false
+    this.tier0Progress = this.mark()
     o.host.counter('root.finish.reflection')
     o.host.counter(`root.finish.reflection.${this.reflectionLabel()}`)
     const boardLeads = unclaimedBoardLeads(events)
@@ -631,9 +634,9 @@ export class RootOrchestrator {
   }
 
   /**
-   * A later `finish_scan`: the first no-op repeat (zero work since the previous reflection) with tier-0 obligations
-   * open on a bounded runway is held once; otherwise a non-terminal `[host facts]` delta only when new lead hand-offs
-   * or worker reports (board events past the previous cursor the Root did not post itself) landed, else accepted.
+   * A later `finish_scan`: held while unattempted tier-0 obligations remain on a bounded runway that still funds one
+   * more prove at the realized per-prove cost; otherwise a non-terminal `[host facts]` delta only when new lead
+   * hand-offs or worker reports (board events past the previous cursor the Root did not post itself) landed.
    */
   private delta(
     previous: ReflectionSnapshot,
@@ -644,19 +647,14 @@ export class RootOrchestrator {
     const { o } = this
     const newLeads = unclaimedBoardLeads(events).filter(l => l.seq > previous.cursor)
     const reports = events.filter(e => e.seq > previous.cursor && e.workerId !== o.rootId).length
-    const work: WorkSince = {
-      proves: now.proves - previous.proves,
-      spawns: now.spawned - previous.spawned,
-      reports,
-      tier0Closed: Math.max(0, previous.tier0Open - now.tier0Open),
-    }
-    if (now.tier0Open > 0 && this.runwayBounded() && noWork(work)) {
-      if (!this.noWorkHeld) return this.noWorkRefusal(now, work, frontier)
-      o.host.counter('root.finish.accepted_after_no_work_hold')
+    if (now.tier0Unattempted < previous.tier0Unattempted) this.tier0Progress = this.mark()
+    if (now.tier0Unattempted > 0 && this.runwayBounded()) {
+      const runway = this.proveRunway(now.tier0Unattempted)
+      if (runway.release === null) return this.tier0Hold(previous, now, reports, frontier, runway)
+      o.host.counter(`root.finish.accepted_${runway.release}`)
     }
     if (newLeads.length === 0 && reports === 0) return null
     this.reflected = now
-    this.noWorkHeld = false
     o.host.counter('root.finish.reflection_delta')
     const since = reports === 0 ? '' : ` (board #${previous.cursor + 1}..#${now.cursor})`
     return [
@@ -670,36 +668,66 @@ export class RootOrchestrator {
     ].join('\n')
   }
 
-  /** The one hold of a zero-work repeat `finish_scan` after a reflection: the exact runway and open tier-0 leads. */
-  private noWorkRefusal(
+  /** A held `finish_scan`: tier-0 obligations no prove attempted yet, the exact runway and the work since the last. */
+  private tier0Hold(
+    previous: ReflectionSnapshot,
     now: ReflectionSnapshot,
-    work: WorkSince,
+    reports: number,
     frontier: RootOpenFrontier,
+    runway: ProveRunway,
   ): string {
     const { host } = this.o
-    this.noWorkHeld = true
-    host.counter('root.finish.refused_no_work')
-    const counts =
-      `proves_since=${work.proves} spawns_since=${work.spawns} worker_reports_since=${work.reports} ` +
-      `tier0_closed_since=${work.tier0Closed}`
+    this.reflected = now
+    host.counter('root.finish.refused_tier0_unattempted')
+    const since =
+      `proves_since=${now.proves - previous.proves} spawns_since=${now.spawned - previous.spawned} ` +
+      `worker_reports_since=${reports} ` +
+      `tier0_attempted_since=${Math.max(0, previous.tier0Unattempted - now.tier0Unattempted)}`
     return [
-      `[host facts] finish_scan not applied: no dispatch or prove work since the previous reflection (${counts}): ` +
-        `elapsed_sec=${host.elapsedSec()} ${this.runwayFacts(host.spendUsd(), this.secondsLeft())}`,
-      this.leadsLine('tier0_open', frontier.tier0Open, ROOT_REFLECTION_TIER0_LEADS),
-      `[host facts] a reflection attempts no obligation: tier0_open=${now.tier0Open} stays open until a prove ` +
-        `attempts each one (directly or through a ${SPAWN_WORKER_PI_TOOL.name} verify worker).`,
-      '[host facts] the next finish_scan call with an explicit disposition is accepted.',
+      `[host facts] finish_scan not applied: tier0_unattempted=${now.tier0Unattempted} ` +
+        `(since the previous finish_scan: ${since}): elapsed_sec=${host.elapsedSec()} ` +
+        `${this.runwayFacts(host.spendUsd(), this.secondsLeft())} ${renderProveRunway(runway)}`,
+      this.leadsLine('tier0_unattempted', unattemptedTier0(frontier), ROOT_REFLECTION_TIER0_LEADS),
+      `[host facts] a reflection or a ${FINISH_SCAN_PI_TOOL.name} call attempts no obligation; each one above ` +
+        `stays unattempted until a prove settles it (directly or through a ${SPAWN_WORKER_PI_TOOL.name} verify worker).`,
+      this.tier0HeldLine(now.tier0Unattempted),
     ].join('\n')
   }
 
-  /** The reflection's last line: when the next `finish_scan` is applied, given the open tier-0 frontier. */
+  /** When the next `finish_scan` is applied, given the unattempted tier-0 frontier. */
   private nextFinishLine(now: ReflectionSnapshot, accepted: string): string {
-    if (now.tier0Open === 0 || !this.runwayBounded()) return `[host facts] ${accepted}`
+    if (now.tier0Unattempted === 0 || !this.runwayBounded()) return `[host facts] ${accepted}`
+    return this.tier0HeldLine(now.tier0Unattempted)
+  }
+
+  private tier0HeldLine(unattempted: number): string {
     return (
-      `[host facts] tier0_open=${now.tier0Open}: the next finish_scan call is accepted once a prove, a ` +
-      `${SPAWN_WORKER_PI_TOOL.name} or a worker report lands after this reflection; with none, it is held once ` +
-      'with these facts, then accepted.'
+      `[host facts] tier0_unattempted=${unattempted}: finish_scan is applied once every tier-0 obligation was ` +
+      'attempted, the runway left cannot fund one more prove at the realized usd_per_prove / sec_per_prove, or ' +
+      'the runway spent since the last tier-0 attempt reaches tier0_unattempted_cost.'
     )
+  }
+
+  /** The realized per-prove cost against the runway left and the idle runway (raw telemetry, no share or turn cap). */
+  private proveRunway(tier0Unattempted: number): ProveRunway {
+    const { cfg } = this.o
+    const mark = this.mark()
+    return realizedProveRunway({
+      ...mark,
+      budgetUsd: cfg.budgetUsd,
+      secondsLeft: this.secondsLeft(),
+      tier0Unattempted,
+      since: this.tier0Progress ?? mark,
+    })
+  }
+
+  private mark(): RunwayMark {
+    const { host } = this.o
+    return {
+      spendUsd: host.spendUsd(),
+      elapsedSec: host.elapsedSec(),
+      provesRun: splitTotal(host.provesRun()),
+    }
   }
 
   /** `spend=$<usd>/$<budget> seconds_to_deadline=<n|none> <host facts>`. */
@@ -712,10 +740,14 @@ export class RootOrchestrator {
     ].join(' ')
   }
 
-  /** The budget or the window bounds the run (an unbounded run without a deadline is never held for no work). */
+  /**
+   * The runway measurably drains: a deadline, or a finite budget the run's spend has started to consume. An
+   * unbounded budget, or one an unpriced / `$0` model never draws down, with no deadline is never held for tier-0.
+   */
   private runwayBounded(): boolean {
     const budget = this.o.cfg.budgetUsd
-    return (budget > 0 && Number.isFinite(budget)) || this.o.cfg.deadlineMs !== undefined
+    const drains = budget > 0 && Number.isFinite(budget) && this.o.host.spendUsd() > 0
+    return drains || this.o.cfg.deadlineMs !== undefined
   }
 
   /** `[host facts] board_leads_unclaimed=<n>: <lead>; <lead> (+N more)` (worker hand-offs, ahead of the frontier). */
