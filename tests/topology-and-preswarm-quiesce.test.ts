@@ -94,9 +94,10 @@ test('SE-01: the seam topology reaches the engine config and is counted', async 
   const dir = mkdtempSync(join(tmpdir(), 'w1s5-topology-'))
   dirs.push(dir)
   const fields = sessionSeamRunFields(
-    cast<Pick<RunSession, 'graph' | 'assignment'>>({
+    cast<Pick<RunSession, 'graph' | 'assignment' | 'fsSentinel'>>({
       graph: { broker: {} },
       assignment: { id: ASSIGNMENT },
+      fsSentinel: { kind: 'host_local_tmp', reason: 'test' },
     }),
     { approvedHosts: () => 1, mountedRepos: () => 0, explicitOverride: 3 },
   )

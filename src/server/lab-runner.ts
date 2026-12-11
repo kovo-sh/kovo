@@ -310,8 +310,12 @@ export class LabRunner extends LabRunnerBase {
 
   /** Host view of the run's out-of-root FS sentinels (`ctx.prove.fileBoundary`); undefined when none was minted. */
   fsSentinelFor(runId: string): LabFsSentinelHostView | undefined {
-    const mount = this.launchProfiles.get(runId)?.fsSentinelMount
+    const mount = this.fsSentinelMountFor(runId)
     return mount ? labFsSentinelHostView(mount) : undefined
+  }
+  /** The run's minted / adopted sentinel mount (the live session binds it as `seam.v9FsSentinel`). */
+  fsSentinelMountFor(runId: string): LabFsSentinelMount | undefined {
+    return this.launchProfiles.get(runId)?.fsSentinelMount
   }
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {

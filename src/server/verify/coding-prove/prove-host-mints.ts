@@ -17,7 +17,6 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
@@ -34,8 +33,8 @@ import type {
 import { ALLOWED_BOOLEAN_STYLES, ALLOWED_MINT_KINDS } from './prove-dialects-catalog.ts'
 import { SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { mintRoundOobCanary, oobMintCarrierOf } from './prove-oob-custody.ts'
-import { FS_SENTINEL_UNAVAILABLE } from './prove-host-ports.ts'
-import { assertNever } from '../../run-status.ts'
+import { FS_SENTINEL_READ_ONLY } from './prove-host-ports.ts'
+import { FS_SENTINEL_USAGE, fsSentinelPlantSiteOf } from './prove-fs-sentinel-site.ts'
 import {
   kovoMintUsage,
   normalizeBooleanOperandsMintOpts,
@@ -94,10 +93,14 @@ const FS_SENTINEL_BYTES = 32
 const FS_SENTINEL_MIN_DISTINCT_HEX = 12
 
 /**
- * One host-planted out-of-root FS sentinel: a secret file (`path`) and an empty write-drop directory (`dir`), both as
- * the TARGET resolves them (container paths on a `mounted_lab` mount); `hostDropDir` is where the host attests `dir`.
+ * One out-of-root FS sentinel: a secret file (`path`) and an empty write-drop directory (`dir`), both as the TARGET
+ * resolves them (container paths on a `mounted_lab` mount); `hostDropDir` is where the host attests `dir`. A
+ * `pre_planted_read_only` sentinel is a read-only lab's existing read file (no drop dir / nonce: read proofs only).
  */
 export interface FsSentinelRecord {
+  readonly access: 'planted' | 'pre_planted_read_only'
+  /** Host-side file holding the secret (the host attests it is still present when a read proof misses it). */
+  readonly hostSecretPath: string
   readonly secret: string
   readonly nonce: string
   readonly path: string
@@ -176,42 +179,6 @@ function roundNonceHex(core: ProveHostCore, state: RoundState): string {
 }
 
 /**
- * Where the port plants sentinel trees: the host dir it writes (`hostParent`) and the dir the TARGET resolves the same
- * tree at (`targetParent`). `unavailable` refuses the mint (fail closed, never an unreachable host temp file).
- */
-function fsSentinelPlantSiteOf(core: ProveHostCore): {
-  readonly hostParent: string
-  readonly targetParent: string
-  readonly shared: boolean
-} {
-  const port = core.fsSentinels
-  switch (port.kind) {
-    case 'mounted_lab':
-      return {
-        hostParent: realpathSync(join(port.mount.hostDir, 'write')),
-        targetParent: port.mount.writeDir,
-        shared: true,
-      }
-    case 'host_local_tmp': {
-      const parent = realpathSync(tmpdir())
-      return { hostParent: parent, targetParent: parent, shared: false }
-    }
-    case 'unavailable':
-      core.onCounter?.('coding_prove.fs_sentinel.unavailable_refused')
-      throw new ProveSandboxApiMisuseError(
-        `kovo.mint("fsSentinel"): no target-reachable FS sentinel mount backs this prove host (${port.reason}); a ` +
-          'host temp file is invisible to a containerized target, so file_boundary cannot be proven on this run. ' +
-          'Run the target as a Kovo lab (it bind-mounts the out-of-root sentinel) or hand its mount over ' +
-          '(KOVO_LAB_FS_SENTINEL_FILE), then re-prove; meanwhile pivot to another oracle',
-        FS_SENTINEL_USAGE,
-        FS_SENTINEL_UNAVAILABLE,
-      )
-    default:
-      return assertNever(port, 'ProveFsSentinelPort')
-  }
-}
-
-/**
  * Plant a fresh out-of-root sentinel tree under the port's plant site: `<root>/secret-<hex>` (0444) + `<root>/drop/`
  * (0777, the target's write drop). The read secret registers in the round's mint scrub (it never reaches the script).
  */
@@ -219,6 +186,7 @@ function plantFsSentinel(
   core: ProveHostCore,
   state: RoundState,
   webRoot: unknown,
+  mode: ProofScriptInput['mode'],
 ): FsSentinelRecord {
   if (typeof webRoot !== 'string' || !isAbsolute(webRoot)) {
     throw new ProveSandboxApiMisuseError(
@@ -226,9 +194,9 @@ function plantFsSentinel(
       FS_SENTINEL_USAGE,
     )
   }
-  const site = fsSentinelPlantSiteOf(core)
+  const site = fsSentinelPlantSiteOf(core, mode)
   // The kernel rejects a sentinel inside the served root (`sentinel_inside_web_root`): refuse it before planting.
-  const sentinelParent = site.targetParent
+  const sentinelParent = site.kind === 'plant' ? site.targetParent : site.mount.readPath
   const servedRoot = resolve(webRoot)
   if (isPathWithin(sentinelParent, servedRoot)) {
     throw new ProveSandboxApiMisuseError(
@@ -240,6 +208,8 @@ function plantFsSentinel(
       'sentinel_inside_web_root',
     )
   }
+  if (site.kind === 'pre_planted_read_only')
+    return readOnlyFsSentinel(core, state, site.mount, webRoot)
   const { ledger, roots } = nonAuthzSlotOf(state)
   const root = realpathSync(mkdtempSync(join(site.hostParent, 'kovo-fs-')))
   roots.push(root)
@@ -258,12 +228,32 @@ function plantFsSentinel(
   const handle = mintHandle()
   state.mints.set(handle, { handle, kind: 'fsSentinel', plaintext: secret })
   const rec: FsSentinelRecord = {
-    ...{ secret, nonce: roundNonceHex(core, state), webRoot, hostDropDir: join(root, 'drop') },
+    ...{ access: 'planted', hostSecretPath: join(root, secretName), secret, webRoot },
+    ...{ nonce: roundNonceHex(core, state), hostDropDir: join(root, 'drop') },
     ...{ path: posix.join(targetRoot, secretName), dir: posix.join(targetRoot, 'drop') },
     mintedSeq: ++state.seq,
     snapshots: [],
   }
   ledger.fsSentinels.push(rec)
+  return rec
+}
+
+/** A read-only lab's pre-planted read sentinel (host secret `<hostDir>/read`); the secret joins the round's mint scrub. */
+function readOnlyFsSentinel(
+  core: ProveHostCore,
+  state: RoundState,
+  mount: { readonly readPath: string; readonly readSecret: string; readonly hostDir: string },
+  webRoot: string,
+): FsSentinelRecord {
+  core.onCounter?.('coding_prove.fs_sentinel.read_only_bound')
+  const handle = mintHandle()
+  state.mints.set(handle, { handle, kind: 'fsSentinel', plaintext: mount.readSecret })
+  const rec: FsSentinelRecord = {
+    ...{ access: 'pre_planted_read_only', hostSecretPath: join(mount.hostDir, 'read') },
+    ...{ secret: mount.readSecret, nonce: '', webRoot, hostDropDir: '' },
+    ...{ path: mount.readPath, dir: '', mintedSeq: ++state.seq, snapshots: [] },
+  }
+  nonAuthzSlotOf(state).ledger.fsSentinels.push(rec)
   return rec
 }
 
@@ -297,6 +287,13 @@ function snapshotFsSentinel(
   state: RoundState,
   rec: FsSentinelRecord,
 ): { readonly seq: number; readonly entries: number } {
+  if (rec.access === 'pre_planted_read_only') {
+    throw new ProveSandboxApiMisuseError(
+      'kovo.mint("fsSnapshot"): the read-only lab sentinel has no write-drop dir to snapshot (out_of_root_read only)',
+      FS_SENTINEL_USAGE,
+      FS_SENTINEL_READ_ONLY,
+    )
+  }
   const entries = readdirSync(rec.hostDropDir)
     .sort()
     .map(name => {
@@ -310,11 +307,6 @@ function snapshotFsSentinel(
   rec.snapshots.push(snap)
   return Object.freeze({ seq: snap.seq, entries: entries.length })
 }
-
-const FS_SENTINEL_USAGE =
-  'const s = kovo.mint("fsSentinel", { webRoot: "/abs/served/root" }) // { path, dir, nonce, snapshot(), ' +
-  'traversalFrom(baseDir) }; send s.path / s.traversalFrom(baseDir) / s.dir / s.nonce; write modes: s.snapshot() ' +
-  'before / after the benign control and after the variant'
 
 /**
  * A host-minted external canary origin (`https://<label>-<hex>.invalid`): never resolvable, never target-related.
@@ -684,7 +676,7 @@ export function roundMintApi(
     }
     if (kind === 'fsSentinel') {
       // The read secret never leaves the host: the script aims at `path` / `dir` and writes `nonce` (write modes).
-      const rec = plantFsSentinel(core, state, mintOpts?.webRoot)
+      const rec = plantFsSentinel(core, state, mintOpts?.webRoot, inputMode)
       return structuredMint(
         kind,
         {

@@ -70,6 +70,9 @@ import { adoptV9RunWorldState } from '../engine/run-world-state.ts'
 import { buildSessionStaticSurface, type SessionStaticSurface } from './session-static-surface.ts'
 import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-handoff.ts'
 import { peekSharedLabRunner } from '../lab-runner.ts'
+import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
+import type { LabFsSentinelMount } from '../runtime/lab/lab-runner-types.ts'
+import { labFsSentinelPortOf } from '../verify/coding-prove/prove-host-ports.ts'
 
 type TurnSourceKind = 'llm' | 'null'
 
@@ -107,6 +110,17 @@ export interface RunSession extends LiveRunSession {
   dispose(): Promise<RunScopeDrainReport>
   /** C21 W1-A: the run's ONE static white-box surface (identical for every turn source; empty on black-box runs). */
   readonly staticSurface: SessionStaticSurface
+  /** The run's FS sentinel binding (`seam.v9FsSentinel`): its lab mount, else `unavailable` (never a host temp dir). */
+  readonly fsSentinel: SeamFsSentinelBinding
+}
+
+/**
+ * A live run's sentinel binding: the lab mount the run's LabRunner holds (writable -> `mounted_lab`, read-only ->
+ * `mounted_lab_read_only`); none -> `unavailable` (`run_no_lab_fs_sentinel_mount`): a live target is remote or
+ * containerized, so a host temp file would be unreachable.
+ */
+export function runFsSentinelBinding(mount: LabFsSentinelMount | undefined): SeamFsSentinelBinding {
+  return { kind: 'mounted_lab', port: labFsSentinelPortOf(mount, 'run_no_lab_fs_sentinel_mount') }
 }
 
 interface SessionPersonas {
@@ -178,10 +192,13 @@ export function openRunSession(
   }
   markV9InvestigationPhase(graph, run)
   resumeRunFrontierOnOpen(graph, run.id) // C39-W0-E: re-seed OPEN obligations a prior (paused) close saved
+  const labRunner = peekSharedLabRunner()
   emitLabFsSentinelAvailability(
     (kind, message, detail) => storage.event(run.id, kind, message, detail),
-    peekSharedLabRunner()?.fsSentinelFor(run.id), // the same lookup `agent-script-proof` resolves
+    labRunner?.fsSentinelFor(run.id),
   )
+  // The run's lab mount (booted / CLI-adopted / descriptor hand-off) is the ONE sentinel the prove host plants against.
+  const fsSentinel = runFsSentinelBinding(labRunner?.fsSentinelMountFor(run.id))
   const approvedCandidateOrigins = [
     ...new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)),
   ]
@@ -340,6 +357,7 @@ export function openRunSession(
     approvedOrigins,
     approvedCandidateOrigins,
     primaryOrigin,
+    fsSentinel,
     edgeProtectedOrigins: v9EdgeProtectedOrigins(priorQuarantine, approvedOrigins),
     routes,
     repoDir,

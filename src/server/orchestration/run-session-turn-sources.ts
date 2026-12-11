@@ -46,16 +46,17 @@ function codeAuditorSeamSession(session: RunSession): RunSession {
  * The run-level seam fields both live seam roots (`driveLiveEngine`, the in-process cell) bind over the session: the
  * Root Agent topology (`workerConcurrencyOverride` -> `explicitOverride`; absent => budget/window-scaled) and the
  * prove-round custody on the run broker (exclusive quiesce leases + round session-jar disposal) under the session
- * assignment the seam transport sends as.
+ * assignment the seam transport sends as, and the run's FS sentinel binding (its lab mount, `RunSession.fsSentinel`).
  */
 export function sessionSeamRunFields(
-  session: Pick<RunSession, 'graph' | 'assignment'>,
+  session: Pick<RunSession, 'graph' | 'assignment' | 'fsSentinel'>,
   concurrency: ScaleRunWorkerConcurrencyInput | undefined,
-): Pick<V9Option7ExecutionSeam, 'concurrencyTopology' | 'v9ProveRoundBroker'> {
+): Pick<V9Option7ExecutionSeam, 'concurrencyTopology' | 'v9ProveRoundBroker' | 'v9FsSentinel'> {
   const explicitOverride = concurrency?.explicitOverride
   return {
     concurrencyTopology: explicitOverride !== undefined ? { explicitOverride } : {},
     v9ProveRoundBroker: { workerId: session.assignment.id, broker: session.graph.broker },
+    v9FsSentinel: session.fsSentinel,
   }
 }
 
