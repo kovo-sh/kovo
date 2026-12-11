@@ -29,6 +29,7 @@ export async function awaitOriginRecovery(
     if (signal?.aborted) return { kind: 'aborted', attempts }
     attempts += 1
     const remaining = Math.max(1, deadline - Date.now())
+    const windowTruncated = remaining < attemptTimeoutMs
     const timeout = AbortSignal.timeout(Math.min(attemptTimeoutMs, remaining))
     try {
       const res = await fetch(url, {
@@ -40,7 +41,9 @@ export async function awaitOriginRecovery(
       if (res.status < 500) return { kind: 'recovered', status: res.status, attempts }
       lastError = `HTTP ${res.status}`
     } catch (err) {
-      lastError = describeProbeError(err)
+      // A later attempt cut short by the caller's window observed nothing about the origin: keep the earlier real answer.
+      const windowRanOut = windowTruncated && timeout.aborted && !signal?.aborted
+      if (!(windowRanOut && attempts > 1)) lastError = describeProbeError(err)
     }
     const wait = Math.min(pollIntervalMs, deadline - Date.now())
     if (wait > 0) await delay(wait, undefined, signal ? { signal } : {}).catch(() => undefined)
