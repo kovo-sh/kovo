@@ -20,26 +20,31 @@
  *     (`src/server/routes/**`, and its current home `src/server/app/rpc/**`). Pure `...args` forwarders are skipped.
  *   - `WORDLIST-REGEX` (d) — in `src/server/engine/**` and `src/server/discovery/**`, a regex literal or
  *     `RegExp('..')` with a single alternation holding > 6 bare words.
+ *   - `ALIASED-CAP-CONST` (b') — rule (b) for the alias spellings it misses: camelCase `max*` / `default*` and
+ *     `*_MAX` / `*_MAX_*` names (physical-unit tokens split on `_` and camelCase humps stay allowed).
+ *   - `CORE-WORDLIST-REGEX` (d') — rule (d) in `src/server/core/**` and `src/server/protocol/**`.
+ * Counts under `src/server/core/budgets/**` (the registered budget modules) are exempt from (b) / (b').
  *
- * `scripts/**\/*.{ts,mts,cts,mjs}` (minus this checker, tests and `.d.*ts`) is a second ratcheted scope holding rule (b) only, with the
+ * `scripts/**\/*.{ts,mts,cts,mjs}` (minus this checker, tests and `.d.*ts`) is a second ratcheted scope holding rules (b)/(b') only, with the
  * name set widened to `*_LIMIT` and TTL names (`*_TTL_*`, never physical): briefs and tooling must not invent count /
  * TTL / LOC hard caps either (`NO-ARBITRARY-CAPS-PROPOSALS`, AGENTS.md); prefer structural invariants + telemetry.
  *
- * Exemptions for (a)-(c): a `// kovo-cap: physical:<GUARD_ID>` or `// kovo-cap: render:<reason>` comment on the hit's
+ * Exemptions for (a)-(c), (b'): a `// kovo-cap: physical:<GUARD_ID>` or `// kovo-cap: render:<reason>` comment on the hit's
  * line(s) or in the contiguous comment block directly above it. Calls to `boundedTake(..)` never match (a).
  *
  * Ratchet (`scripts/arbitrary-caps-baseline.json`): per-file, per-rule counts move DOWN only. A new hit in a file
  * absent from the baseline, or any per-rule count above its baseline, fails (exit 1); decreases pass and are
  * reported as lowerable. `--update-baseline` rewrites the baseline downward and refuses increases unless
- * `--force-init` (initial bootstrap only). The baseline's `scopes` lists the ratcheted scan roots (absent = `src/server`)
- * and `scriptExts` the ratcheted `scripts/` extensions (absent = `ts`, `mjs`); files under a scope / extension the base
- * baseline does not list yet are bootstrapped once, then move down only. With `KOVO_GATE_BASE_REF` set, the committed
- * baseline may not raise any count above the base ref's baseline (`scripts/lib/ratchet-base-compare.ts`).
+ * `--force-init` (initial bootstrap only). The baseline's `scopes` / `rules` list the ratcheted scan roots / rules
+ * (see `scripts/lib/arbitrary-caps-baseline.ts`) and `scriptExts` the ratcheted `scripts/` extensions (absent = `ts`,
+ * `mjs`); counts under a scope / extension / rule the base baseline does not list yet are bootstrapped once, then move
+ * down only. With `KOVO_GATE_BASE_REF` set, the committed baseline may not raise any count above the base ref's
+ * baseline (`scripts/lib/ratchet-base-compare.ts`).
  *
  * Render-exemption blind-spot audit (`--audit-render-exemptions`, diagnostic; `--strict-render` makes hits fail).
  * Inventories what the ratchet cannot see, without changing the default gate verdict:
  *   - `RENDER-NOT-LANE`    — a `// kovo-cap: render:<reason>` not of the form `render:lane=<id>`;
- *   - `EVASIVE-CAP-CONST`  — a numeric `*_PER_*` / `*_MAX` / `*_MAX_*` const the `MAX_*`/`DEFAULT_*` prefix rule misses;
+ *   - `EVASIVE-CAP-CONST`  — a numeric `*_PER_*` const neither (b) nor (b') ratchets;
  *   - `INLINE-MIN-CLAMP`   — `Math.min(<literal >= 2>, ..)` concurrency / render clamps in `src/server/engine/**`.
  * Only `physical:<GUARD_ID>` or `render:lane=<id>` annotations exempt EVASIVE-CAP-CONST / INLINE-MIN-CLAMP hits.
  *
@@ -55,31 +60,47 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
+import {
+  ARBITRARY_CAP_RULES,
+  type ArbitraryCapBaseline,
+  type ArbitraryCapRule,
+  DEFAULT_BASELINE_REL,
+  EMPTY_BASELINE,
+  loadBaseline,
+  compareBaselineToBase,
+  fileExt,
+  nextBaseline,
+  parseBaseline,
+  SCAN_ROOT_REL,
+  type ScanScope,
+  SCRIPT_SCAN_EXTS,
+  SCRIPTS_SCAN_ROOT_REL,
+  serializeBaseline,
+} from './lib/arbitrary-caps-baseline.ts'
 
-export type ArbitraryCapRule = 'ARBITRARY-SLICE' | 'COUNT-CAP-CONST' | 'UNPAGED-STORE-READ' | 'WORDLIST-REGEX'
-export const ARBITRARY_CAP_RULES: readonly ArbitraryCapRule[] = ['ARBITRARY-SLICE', 'COUNT-CAP-CONST', 'UNPAGED-STORE-READ', 'WORDLIST-REGEX']
-
-export const DEFAULT_BASELINE_REL = 'scripts/arbitrary-caps-baseline.json'
-export const SCAN_ROOT_REL = 'src/server'
-/** Second scan root: rule (b) only, widened names (`SCRIPT_CAP_NAME_RES`); this checker itself is not scanned. */
-export const SCRIPTS_SCAN_ROOT_REL = 'scripts'
-export type ScanScope = typeof SCAN_ROOT_REL | typeof SCRIPTS_SCAN_ROOT_REL
-export const ARBITRARY_CAP_SCOPES: readonly ScanScope[] = [SCAN_ROOT_REL, SCRIPTS_SCAN_ROOT_REL]
+export * from './lib/arbitrary-caps-baseline.ts'
 const SCRIPTS_EXCLUDED: readonly string[] = ['check-no-arbitrary-caps.ts']
 /** `src/server`-relative prefixes never scanned. */
 export const EXCLUDED_PREFIXES: readonly string[] = ['kernel/']
 /** `src/server`-relative files where count constants are the point (`COUNT-CAP-CONST` exempt). */
 export const BUDGET_FILES: ReadonlySet<string> = new Set(['run-safety-budgets.ts'])
+/** `src/server`-relative directory of the split budget modules (`COUNT-CAP-CONST` / `ALIASED-CAP-CONST` exempt). */
+export const BUDGET_DIR_PREFIX = 'core/budgets/'
+const isBudgetFile = (serverRel: string): boolean => BUDGET_FILES.has(serverRel) || serverRel.startsWith(BUDGET_DIR_PREFIX)
 /** `src/server`-relative route-layer prefixes (`UNPAGED-STORE-READ` exempt). */
 export const ROUTE_LAYER_PREFIXES: readonly string[] = ['routes/', 'app/rpc/']
 /** `src/server`-relative prefixes where `WORDLIST-REGEX` applies. */
 export const WORDLIST_REGEX_PREFIXES: readonly string[] = ['engine/', 'discovery/']
+/** `src/server`-relative prefixes where `CORE-WORDLIST-REGEX` applies (same detector, separately ratcheted). */
+export const CORE_WORDLIST_REGEX_PREFIXES: readonly string[] = ['core/', 'protocol/']
 export const PHYSICAL_UNIT_TOKENS: ReadonlySet<string> = new Set(['BYTES', 'MS', 'USD', 'REQUESTS', 'RPS', 'DEPTH', 'CONCURRENCY'])
 export const STORE_READ_OPTIONS_INDEX: ReadonlyMap<string, number> = new Map([['listEndpoints', 1], ['listFacts', 1], ['searchExchanges', 2]])
 /** A single alternation with MORE than this many bare words is a word list. */
 export const WORDLIST_MAX_BARE_WORDS = 6
 
 const COUNT_CAP_NAME_RES: readonly RegExp[] = [/^MAX_[A-Z0-9_]+$/, /^DEFAULT_[A-Z0-9_]+$/, /^[A-Z][A-Z0-9_]*_CAP$/, /^TOP_?N(?:_[A-Z0-9_]+)?$/, /^topN(?:[A-Z]\w*)?$/]
+/** Alias spellings of the same caps (`ALIASED-CAP-CONST`): camelCase `maxFoo` / `defaultFoo`, and `FOO_MAX[_BAR]`. */
+const ALIASED_CAP_NAME_RES: readonly RegExp[] = [/^(?:max|default)[A-Z][A-Za-z0-9]*$/, /^[A-Z][A-Z0-9_]*_MAX(?:_[A-Z0-9_]+)?$/]
 /** `scripts/` only: `*_LIMIT` counts and TTL hard-fails (a TTL is a cap even in `_MS`, so it never gets the unit pass). */
 const SCRIPT_CAP_NAME_RES: readonly RegExp[] = [/^[A-Z][A-Z0-9_]*_LIMIT$/]
 const TTL_NAME_RE = /^(?:[A-Z][A-Z0-9_]*_)?TTL(?:_[A-Z0-9_]+)?$/
@@ -89,11 +110,6 @@ const BARE_WORD_RE = /^[A-Za-z][A-Za-z_-]{2,}$/
 /** RFC 9110 / 5789 method tokens are wire grammar, not domain vocabulary: never counted toward a word list. */
 const HTTP_METHOD_TOKENS: ReadonlySet<string> = new Set(['get', 'head', 'post', 'put', 'delete', 'connect', 'options', 'trace', 'patch'])
 const SKIP_FILE_RE = /(?:\.test|\.spec)\.[^./\\]+$|\.d\.[cm]?ts$/i
-/** Extensions scanned under `scripts/` (every script dialect `check-no-new-mjs` admits, plus the legacy `.mjs`). */
-export const SCRIPT_SCAN_EXTS: readonly string[] = ['ts', 'mts', 'cts', 'mjs']
-/** `scripts/` extensions ratcheted by a baseline that predates `scriptExts`. */
-const LEGACY_SCRIPT_EXTS: readonly string[] = ['ts', 'mjs']
-const fileExt = (name: string): string => name.slice(name.lastIndexOf('.') + 1)
 const scopeScans = (scope: ScanScope, name: string): boolean =>
   scope === SCAN_ROOT_REL ? fileExt(name) === 'ts' : SCRIPT_SCAN_EXTS.includes(fileExt(name))
 
@@ -121,17 +137,6 @@ export interface ArbitraryCapExemption {
   readonly line: number
   readonly kind: 'physical' | 'render'
   readonly detail: string
-}
-
-export interface ArbitraryCapBaseline {
-  readonly version: 1
-  readonly description?: string
-  /** Ratcheted scan roots (absent = `[SCAN_ROOT_REL]`, the pre-`scripts/` baseline). */
-  readonly scopes?: readonly string[]
-  /** Ratcheted `scripts/` file extensions (absent = {@link LEGACY_SCRIPT_EXTS}, the pre-`.mts` baseline). */
-  readonly scriptExts?: readonly string[]
-  /** Repo-relative POSIX path -> per-rule count (only non-zero rules / files listed). */
-  readonly files: Readonly<Record<string, Readonly<Partial<Record<ArbitraryCapRule, number>>>>>
 }
 
 export interface ArbitraryCapViolation {
@@ -429,11 +434,19 @@ const calleeName = (expr: ts.Expression): string | undefined => {
   return undefined
 }
 
+/** Upper-cased name tokens split on `_` and camelCase humps (`maxJsonBodyBytes` -> MAX JSON BODY BYTES). */
+const nameTokens = (name: string): string[] => name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase().split('_')
+const hasPhysicalUnit = (name: string): boolean => nameTokens(name).some(tok => PHYSICAL_UNIT_TOKENS.has(tok))
+
 function isCountCapName(name: string, scripts: boolean): boolean {
   if (scripts && TTL_NAME_RE.test(name)) return true
   if (!COUNT_CAP_NAME_RES.some(re => re.test(name)) && !(scripts && SCRIPT_CAP_NAME_RES.some(re => re.test(name)))) return false
-  return !name.split('_').some(tok => PHYSICAL_UNIT_TOKENS.has(tok))
+  return !hasPhysicalUnit(name)
 }
+
+/** An alias-spelled count cap that `isCountCapName` misses (never both: one hit per const). */
+const isAliasedCapName = (name: string, scripts: boolean): boolean =>
+  !isCountCapName(name, scripts) && ALIASED_CAP_NAME_RES.some(re => re.test(name)) && !hasPhysicalUnit(name)
 
 function hasOffsetProperty(obj: ts.ObjectLiteralExpression): boolean {
   return obj.properties.some(p => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && nameOf(p) === 'offset')
@@ -459,9 +472,11 @@ function scanSourceFile(sf: ts.SourceFile, opts: ScanOptions): ScanResult {
   const hits: ArbitraryCapHit[] = []
   const exemptions: ArbitraryCapExemption[] = []
   const badAnnotations: ArbitraryCapViolation[] = []
-  const budgetFile = !scripts && BUDGET_FILES.has(opts.serverRel)
+  const budgetFile = !scripts && isBudgetFile(opts.serverRel)
   const routeLayer = scripts || ROUTE_LAYER_PREFIXES.some(p => opts.serverRel.startsWith(p))
-  const wordlistScope = !scripts && WORDLIST_REGEX_PREFIXES.some(p => opts.serverRel.startsWith(p))
+  const inScope = (prefixes: readonly string[]): boolean => !scripts && prefixes.some(p => opts.serverRel.startsWith(p))
+  const wordlistRule: ArbitraryCapRule | undefined = inScope(WORDLIST_REGEX_PREFIXES) ? 'WORDLIST-REGEX'
+    : inScope(CORE_WORDLIST_REGEX_PREFIXES) ? 'CORE-WORDLIST-REGEX' : undefined
 
   const record = (rule: ArbitraryCapRule, node: ts.Node, exemptable: boolean): void => {
     const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
@@ -505,15 +520,17 @@ function scanSourceFile(sf: ts.SourceFile, opts: ScanOptions): ScanResult {
     if (!budgetFile && ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Const) !== 0) {
       ancestors.push(node)
       for (const d of node.declarations) {
-        const capName = ts.isIdentifier(d.name) && isCountCapName(d.name.text, scripts)
-        if (capName && d.initializer && isNumericExpression(d.initializer)) record('COUNT-CAP-CONST', d, true)
+        const name = ts.isIdentifier(d.name) ? d.name.text : undefined
+        const rule = name === undefined ? undefined : isCountCapName(name, scripts) ? 'COUNT-CAP-CONST'
+          : isAliasedCapName(name, scripts) ? 'ALIASED-CAP-CONST' : undefined
+        if (rule && d.initializer && isNumericExpression(d.initializer)) record(rule, d, true)
       }
       ancestors.pop()
     }
     // (d) word-list regexes
-    if (wordlistScope) {
+    if (wordlistRule) {
       const src = regexSourceOf(node)
-      if (src !== undefined && maxAlternationBareWords(src) > WORDLIST_MAX_BARE_WORDS) record('WORDLIST-REGEX', node, false)
+      if (src !== undefined && maxAlternationBareWords(src) > WORDLIST_MAX_BARE_WORDS) record(wordlistRule, node, false)
     }
     ancestors.push(node)
     ts.forEachChild(node, visit)
@@ -536,7 +553,7 @@ export interface RenderBlindSpotHit {
   readonly excerpt: string
 }
 const LANE_RE = /^lane=[A-Za-z][A-Za-z0-9_.:-]*$/
-const EVASIVE_CAP_NAME_RES: readonly RegExp[] = [/^[A-Z][A-Z0-9_]*_PER_[A-Z0-9_]+$/, /^[A-Z][A-Z0-9_]*_MAX(?:_[A-Z0-9_]+)?$/]
+const EVASIVE_CAP_NAME_RES: readonly RegExp[] = [/^[A-Z][A-Z0-9_]*_PER_[A-Z0-9_]+$/]
 /** `src/server`-relative prefixes where `INLINE-MIN-CLAMP` applies. */
 export const INLINE_CLAMP_PREFIXES: readonly string[] = ['engine/']
 /** `Math.min(1, x)` / `Math.min(0, x)` are ratio / sign normalizations, not caps. */
@@ -558,15 +575,15 @@ function scanRenderBlindSpots(sf: ts.SourceFile, serverRel: string): RenderBlind
     void hits.push({ rule, file: rel, line, excerpt: (lines[line - 1] ?? '').trim().slice(0, 160) })
   for (const a of ann.values()) if (a.kind === 'render' && !LANE_RE.test(a.detail)) push('RENDER-NOT-LANE', a.line)
   const clampScope = INLINE_CLAMP_PREFIXES.some(p => serverRel.startsWith(p))
-  const budgetFile = BUDGET_FILES.has(serverRel)
+  const budgetFile = isBudgetFile(serverRel)
   const ancestors: ts.Node[] = []
   const lineOf = (node: ts.Node): number => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
   const visit = (node: ts.Node): void => {
     const numericConst = ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined
     if (!budgetFile && numericConst && isNumericExpression(node.initializer!)) {
       const name = (node.name as ts.Identifier).text
-      const physicalUnit = name.split('_').some(tok => PHYSICAL_UNIT_TOKENS.has(tok))
-      const evasive = EVASIVE_CAP_NAME_RES.some(re => re.test(name)) && !isCountCapName(name, false) && !physicalUnit
+      const ratcheted = isCountCapName(name, false) || isAliasedCapName(name, false)
+      const evasive = EVASIVE_CAP_NAME_RES.some(re => re.test(name)) && !ratcheted && !hasPhysicalUnit(name)
       if (evasive && !laneOrPhysical(findAnnotation(sf, node, ancestors, lines, ann))) push('EVASIVE-CAP-CONST', lineOf(node))
     }
     if (clampScope && ts.isCallExpression(node)) {
@@ -639,64 +656,6 @@ function collectTsFiles(dirPath: string, relPrefix: string, out: string[], scope
   }
 }
 
-export const EMPTY_BASELINE: ArbitraryCapBaseline = Object.freeze({ version: 1, files: {} })
-
-export function loadBaseline(path: string): ArbitraryCapBaseline | null {
-  if (!existsSync(path)) return null
-  return parseBaseline(readFileSync(path, 'utf8'), path)
-}
-
-export function parseBaseline(raw: string, label: string): ArbitraryCapBaseline {
-  const parsed = JSON.parse(raw) as Partial<ArbitraryCapBaseline>
-  if (parsed.version !== 1 || typeof parsed.files !== 'object' || parsed.files === null) {
-    throw new Error(`malformed arbitrary-caps baseline: ${label}`)
-  }
-  for (const [file, perRule] of Object.entries(parsed.files)) {
-    for (const [rule, n] of Object.entries(perRule ?? {})) {
-      if (!ARBITRARY_CAP_RULES.includes(rule as ArbitraryCapRule) || !Number.isSafeInteger(n) || (n as number) < 0) {
-        throw new Error(`malformed arbitrary-caps baseline entry ${file} ${rule}=${String(n)}: ${label}`)
-      }
-    }
-  }
-  const { scopes } = parsed
-  const knownScope = (s: unknown): boolean => ARBITRARY_CAP_SCOPES.some(k => k === s)
-  if (scopes !== undefined && !(Array.isArray(scopes) && scopes.every(knownScope))) {
-    throw new Error(`malformed arbitrary-caps baseline scopes ${JSON.stringify(scopes)}: ${label}`)
-  }
-  const { scriptExts } = parsed
-  if (scriptExts !== undefined && !(Array.isArray(scriptExts) && scriptExts.every(e => SCRIPT_SCAN_EXTS.includes(e)))) {
-    throw new Error(`malformed arbitrary-caps baseline scriptExts ${JSON.stringify(scriptExts)}: ${label}`)
-  }
-  const optional = { ...(scopes ? { scopes } : {}), ...(scriptExts ? { scriptExts } : {}) }
-  return { version: 1, description: parsed.description, ...optional, files: parsed.files }
-}
-
-/**
- * Base-relative ratchet: the candidate's committed baseline may never exceed the base ref's baseline (otherwise a
- * branch could raise its own allowance in the same diff that adds the hits). Returns one reason per raised count.
- */
-export function compareBaselineToBase(base: ArbitraryCapBaseline, candidate: ArbitraryCapBaseline): string[] {
-  const raised = ratchetedScopes(base).filter(s => !ratchetedScopes(candidate).includes(s)).map(s => `scope ${s} dropped`)
-  const dropped = ratchetedScriptExts(base).filter(e => !ratchetedScriptExts(candidate).includes(e))
-  raised.push(...dropped.map(e => `scripts extension .${e} dropped`))
-  for (const file of Object.keys(candidate.files).sort()) {
-    for (const rule of ARBITRARY_CAP_RULES) {
-      const cur = candidate.files[file]?.[rule] ?? 0
-      const allowed = base.files[file]?.[rule] ?? 0
-      if (cur > allowed && !isBootstrapFile(base, file)) raised.push(`${file} ${rule} ${allowed} -> ${cur}`)
-    }
-  }
-  return raised
-}
-
-/** Scan roots a baseline already ratchets (a baseline without `scopes` predates `scripts/` and covers `src/server`). */
-const ratchetedScopes = (b: ArbitraryCapBaseline): readonly string[] => b.scopes ?? [SCAN_ROOT_REL]
-const ratchetedScriptExts = (b: ArbitraryCapBaseline): readonly string[] => b.scriptExts ?? LEGACY_SCRIPT_EXTS
-/** A file under a scope / `scripts/` extension the baseline does not ratchet yet: one-time bootstrap, then down-only. */
-const isBootstrapFile = (b: ArbitraryCapBaseline, file: string): boolean =>
-  !ratchetedScopes(b).some(s => file.startsWith(`${s}/`))
-  || (file.startsWith(`${SCRIPTS_SCAN_ROOT_REL}/`) && !ratchetedScriptExts(b).includes(fileExt(file)))
-
 export function runArbitraryCapsCheck(root: string, baseline: ArbitraryCapBaseline): ArbitraryCapReport {
   const started = Date.now()
   const serverDir = join(resolve(root), SCAN_ROOT_REL)
@@ -754,50 +713,6 @@ export function runArbitraryCapsCheck(root: string, baseline: ArbitraryCapBaseli
     .sort()
   const [ok, filesScanned, durationMs] = [violations.length === 0, scanned.length, Date.now() - started]
   return { ok, root: resolve(root), filesScanned, hits, exemptions, violations, counts, totals, lowerable, durationMs }
-}
-
-/** Next baseline from current counts: decreases / deletions always apply; increases are refused unless `forceInit`. */
-export function nextBaseline(prev: ArbitraryCapBaseline, counts: ArbitraryCapReport['counts'], forceInit: boolean): { baseline: ArbitraryCapBaseline; refused: string[] } {
-  const refused: string[] = []
-  const files: Record<string, Partial<Record<ArbitraryCapRule, number>>> = {}
-  for (const file of Object.keys(counts).sort()) {
-    const base = prev.files[file]
-    const entry: Partial<Record<ArbitraryCapRule, number>> = {}
-    for (const rule of ARBITRARY_CAP_RULES) {
-      const cur = counts[file]![rule] ?? 0
-      const allowed = base?.[rule] ?? 0
-      if (cur > allowed && !forceInit && !isBootstrapFile(prev, file)) {
-        refused.push(`${file} ${rule} ${allowed} -> ${cur}`)
-        if (allowed > 0) entry[rule] = allowed
-        continue
-      }
-      if (cur > 0) entry[rule] = cur
-    }
-    if (Object.keys(entry).length > 0) files[file] = entry
-  }
-  return {
-    baseline: {
-      version: 1,
-      description: prev.description ?? 'Generated by scripts/check-no-arbitrary-caps.ts --update-baseline. Per-file, per-rule counts only move down.',
-      scopes: ARBITRARY_CAP_SCOPES,
-      scriptExts: SCRIPT_SCAN_EXTS,
-      files,
-    },
-    refused,
-  }
-}
-
-/** Stable JSON, one line per file (small, reviewable diffs as the baseline moves down). */
-export function serializeBaseline(baseline: ArbitraryCapBaseline): string {
-  const entries = Object.keys(baseline.files).sort().map(file => {
-    const perRule = baseline.files[file]!
-    const body = ARBITRARY_CAP_RULES.filter(r => perRule[r] !== undefined).map(r => `${JSON.stringify(r)}: ${perRule[r]}`).join(', ')
-    return `    ${JSON.stringify(file)}: { ${body} }`
-  })
-  const files = entries.length === 0 ? '{}' : `{\n${entries.join(',\n')}\n  }`
-  const scopes = baseline.scopes ? `\n  "scopes": ${JSON.stringify(baseline.scopes)},` : ''
-  const exts = baseline.scriptExts ? `\n  "scriptExts": ${JSON.stringify(baseline.scriptExts)},` : ''
-  return `{\n  "version": 1,\n  "description": ${JSON.stringify(baseline.description ?? '')},${scopes}${exts}\n  "files": ${files}\n}\n`
 }
 
 // ---------------------------------------------------------------------------------------------------------------

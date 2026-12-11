@@ -1,8 +1,10 @@
 /**
- * Kernel-lane auto-merge contract: an R3-05 implement job (`kernelReview: true, autoMerge: true`) reaches the
- * pre-enqueue check and the merge / merge-train enqueue ONLY after a passing kernel review chain. A failing or
- * throwing review fails closed (no pre-enqueue, no merge, no `mergePending`); `autoMerge: false` never enqueues.
- * Drives the real job-done hook (`runJobDoneWithResume`) against a hermetic temp git repo.
+ * Kernel-lane auto-merge contract: an R3-05 implement job (`kernelReview: true, autoMerge: true`) runs the
+ * pre-gate oxfmt first, then the kernel review chain and the pre-enqueue check concurrently; the merge /
+ * merge-train enqueue happens ONLY when both pass. A failing or throwing review fails closed (no merge, no
+ * `mergePending`); `autoMerge: false` never runs the pre-enqueue check nor enqueues.
+ * Drives the real job-done hook (`runJobDoneWithResume`) against a hermetic temp git repo; the pre-enqueue
+ * check runs in-thread (`preEnqueueWithHeads`) so the injected git observes it.
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -16,6 +18,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
 const kd = await load('scripts/kovo-dispatch.mjs')
 const rs = await load('scripts/lib/kovo-dispatch-results.mjs')
+
+const ov = await load('scripts/lib/kovo-dispatch-kernel-overlap.mts')
 const kg = await load('scripts/lib/kovo-dispatch-kernel-guard.mjs')
 
 const GIT_ENV = {
@@ -38,7 +42,7 @@ function tmp(t: TestContext, prefix: string) {
   return d
 }
 
-/** main + agents/feat one commit ahead touching a kernel file; repo stays checked out on main. */
+/** main + agents/feat one commit ahead touching a kernel file; repo stays checked out on the branch (clean). */
 function setup(t: TestContext) {
   const repo = tmp(t, 'kovo-ae-repo-')
   const git = (...args: string[]) => {
@@ -56,7 +60,6 @@ function setup(t: TestContext) {
   writeFileSync(join(repo, KERNEL_FILE), 'export const v = 1\n')
   git('add', '-A')
   git('commit', '-q', '-m', 'feat')
-  git('checkout', '-q', 'main')
   return { repo, base }
 }
 
@@ -109,6 +112,7 @@ async function jobDone(
     },
     git,
     spawnSync: spawn,
+    startPreEnqueue: async (job: unknown, d: unknown) => ov.preEnqueueWithHeads(job, d),
   })
   const resultFile = join(resultsDir, 'feat.json')
   const readResult = () =>
@@ -120,7 +124,7 @@ const enqueued = (seen: string[]) => seen.some(s => s.startsWith('spawn:'))
 
 describe('kovo-dispatch kernel lane: auto-merge enqueues only after a passing R3-05 chain', () => {
   for (const deferMerge of [true, false]) {
-    test(`(1) failing review -> exit 1, no pre-enqueue, no merge/enqueue (deferMerge=${deferMerge})`, async t => {
+    test(`(1) failing review -> exit 1, no merge/enqueue (deferMerge=${deferMerge})`, async t => {
       const h = await jobDone(t, {
         review: () => ({ ok: false, detail: 'kernel-review-failed' }),
         autoMerge: true,
@@ -132,12 +136,12 @@ describe('kovo-dispatch kernel lane: auto-merge enqueues only after a passing R3
       assert.equal(result.detail, 'kernel-review-failed')
       assert.equal(result.mergePending, undefined, 'never queued for the merge train')
       assert.equal(result.merge, null)
-      assert.deepEqual(h.seen, ['oxfmt', 'review'], 'stops at the review')
-      assert.doesNotMatch(h.err.join(''), /MERGE_DEFERRED|MERGE_START|PRE_ENQUEUE/)
+      assert.deepEqual(h.seen, ['oxfmt', 'pre-enqueue', 'review'], 'concurrent check, then stop')
+      assert.doesNotMatch(h.err.join(''), /MERGE_DEFERRED|MERGE_START/)
     })
   }
 
-  test('(2) throwing review fails closed: hook rejects, no result file, no pre-enqueue / enqueue', async t => {
+  test('(2) throwing review fails closed: hook rejects, no result file, no enqueue', async t => {
     const h = await jobDone(t, {
       review: () => {
         throw new Error('reviewer spawn exploded')
@@ -148,7 +152,7 @@ describe('kovo-dispatch kernel lane: auto-merge enqueues only after a passing R3
     await assert.rejects(h.run, /reviewer spawn exploded/)
     // A missing result file settles as `job-done-hook-failed` (exit 1) and the merge train is never called.
     assert.equal(h.readResult(), null)
-    assert.deepEqual(h.seen, ['oxfmt', 'review'])
+    assert.deepEqual(h.seen, ['oxfmt', 'pre-enqueue', 'review'])
     assert.equal(enqueued(h.seen), false)
   })
 
@@ -160,7 +164,7 @@ describe('kovo-dispatch kernel lane: auto-merge enqueues only after a passing R3
       const result = h.readResult()
       assert.equal(result.exit, 0, h.err.join(''))
       assert.equal(result.mergePending, true)
-      assert.deepEqual(h.seen, ['oxfmt', 'review', 'pre-enqueue'])
+      assert.deepEqual(h.seen, ['oxfmt', 'pre-enqueue', 'review'])
       assert.match(h.err.join(''), /MERGE_DEFERRED job=feat branch=agents\/feat/)
     })
 
@@ -168,12 +172,12 @@ describe('kovo-dispatch kernel lane: auto-merge enqueues only after a passing R3
       const h = await jobDone(t, { review: () => review, autoMerge: true, deferMerge: false })
       await assert.rejects(h.run, /no merge train/)
       assert.equal(h.readResult(), null, 'no result file: settles as job-done-hook-failed')
-      assert.deepEqual(h.seen, ['oxfmt', 'review', 'pre-enqueue'])
+      assert.deepEqual(h.seen, ['oxfmt', 'pre-enqueue', 'review'])
       assert.equal(enqueued(h.seen), false)
     })
   }
 
-  test('non-lane review job (kernelLane=false): review still gates pre-gate oxfmt + enqueue', async t => {
+  test('non-lane review job (kernelLane=false): serial review gates pre-gate oxfmt + enqueue', async t => {
     const failing = await jobDone(t, {
       review: () => ({ ok: false, detail: 'kernel-review-failed' }),
       autoMerge: true,

@@ -12,9 +12,9 @@ import { parseStrictJson } from './policy-strict-json.ts'
 // Physical OOM/DoS ceilings for the walk, registered through the `run-safety-budgets.ts` facade
 // re-export. They live in this leaf so `approval-pattern.ts` keeps a pure runtime closure (arch-p1).
 // A body past any ceiling is `unscannable` and fails closed, so a bound can never become a bypass.
-export const LEASE_BODY_SCAN_MAX_CHARS = 64 * 1024 // kovo-cap: physical: lease body chars scanned
-export const LEASE_BODY_SCAN_MAX_DEPTH = 16 // kovo-cap: physical: JSON recursion depth for the lease body walk
-export const LEASE_BODY_SCAN_MAX_STEPS = 512 // kovo-cap: physical: JSON node visits for the lease body walk
+export const LEASE_BODY_SCAN_MAX_CHARS = 64 * 1024 // kovo-cap: physical:LEASE_BODY_SCAN_MAX_CHARS (lease body chars scanned)
+export const LEASE_BODY_SCAN_MAX_DEPTH = 16 // kovo-cap: physical:LEASE_BODY_SCAN_MAX_DEPTH (JSON recursion depth for the lease body walk)
+export const LEASE_BODY_SCAN_MAX_STEPS = 512 // kovo-cap: physical:LEASE_BODY_SCAN_MAX_STEPS (JSON node visits for the lease body walk)
 
 export type LeaseBodyScanResult =
   | { readonly kind: 'safe' }

@@ -323,6 +323,18 @@ describe('kovo-dispatch wiring', () => {
     assert.deepEqual(seen, ['preflight'])
   })
 
+  test('runPreMergeChain: the composed head is attested only when the kernel chain passed on that same head', () => {
+    const chains = (kernelHead: string | undefined) => ({
+      kernel: () => ({ ok: true, head: kernelHead }),
+      preflight: () => ({ ok: true, head: 'h1', base: 'b' }),
+    })
+    const job = { kernelLane: true, preflightReview: true }
+    assert.equal(pr.runPreMergeChain(job, {}, chains('h1')).head, 'h1')
+    // A foreign commit between the kernel pass (h0) and the preflight range (h1): h1 is unattested.
+    assert.equal(pr.runPreMergeChain(job, {}, chains('h0')).head, null)
+    assert.equal(pr.runPreMergeChain(job, {}, chains(undefined)).head, null)
+  })
+
   test('end to end: the job-done hook runs the branch gate + real opus-diff-review CLI and notes the head', async t => {
     const s = setup(t)
     chmodSync(join(s.wt, 'scripts', 'worker-gate.sh'), 0o755)

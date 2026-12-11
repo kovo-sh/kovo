@@ -31,7 +31,6 @@ import { reportsRpc } from '../src/server/app/rpc/reports.ts'
 import { runControlsRpc } from '../src/server/app/rpc/run-controls.ts'
 import { triageRpc } from '../src/server/app/rpc/triage.ts'
 import * as dedupIndex from '../src/server/core/dedup/index.ts'
-import { originsEquivalent } from '../src/server/core/dedup/origin-policy.ts'
 import {
   createOriginPolicy,
   DEDUP_RULES,
@@ -646,16 +645,17 @@ describe('dedup SPI, storage repos and RPC delegation', () => {
   test('agent-proof origin shim is retired; dedup origin equivalence is the single D2=B policy predicate', () => {
     assert.equal('originsEquivalentForAgentProofDedupe' in dedupIndex, false, 'the ignored-endpoint shim is deleted')
     assert.equal('defaultOriginPolicy' in dedupIndex, false, 'the camelCase DEFAULT_ORIGIN_POLICY alias is deleted')
+    assert.equal('originsEquivalent' in dedupIndex, false, 'the origin-equivalence wrapper is deleted')
     // D2=B: distinct loopback ports never collapse without a declared alias.
-    assert.equal(originsEquivalent('http://127.0.0.1:4201', 'http://localhost:4202'), false)
-    assert.equal(originsEquivalent('http://127.0.0.1:4201', 'http://127.0.0.1:4202'), false)
-    assert.equal(originsEquivalent('https://api-a.example.test', 'https://api-b.example.test'), false)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://127.0.0.1:4201', 'http://localhost:4202'), false)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://127.0.0.1:4201', 'http://127.0.0.1:4202'), false)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('https://api-a.example.test', 'https://api-b.example.test'), false)
     // Same-port loopback spellings still merge.
-    assert.equal(originsEquivalent('http://127.0.0.1:4201', 'http://localhost:4201'), true)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://127.0.0.1:4201', 'http://localhost:4201'), true)
     // A declared topology alias merges distinct ports.
     const declared = createOriginPolicy([{ origins: ['http://127.0.0.1:4201', 'http://127.0.0.1:4202'], reason: 'proxy -> upstream' }])
-    assert.equal(originsEquivalent('http://127.0.0.1:4201', 'http://localhost:4202', declared), true)
-    assert.equal(originsEquivalent('http://127.0.0.1:4201', 'http://localhost:4203', declared), false)
+    assert.equal(declared.equivalent('http://127.0.0.1:4201', 'http://localhost:4202'), true)
+    assert.equal(declared.equivalent('http://127.0.0.1:4201', 'http://localhost:4203'), false)
     assert.equal('isLoopbackOrigin' in dedupIndex, false, 'the D2=A loopback-collapse helper is retired')
   })
 

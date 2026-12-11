@@ -6,7 +6,7 @@
  *     the store `eventsAfter` row type and the UI `RunEvent` interface.
  *  2. `src/shared/run-status.ts` classification tables and predicate truth tables.
  *  3. `src/shared/curl-parse.ts` parsing outputs for benign synthetic QA credentials.
- *  4. `src/server/{run-status,curl-parse}.ts` are pure re-export shims (identical bindings).
+ *  4. `src/server/run-status.ts` is a pure re-export shim (identical bindings).
  *  5. Compile-time structural parity of `src/shared` DTO mirrors vs. their server-owned sources.
  */
 import assert from 'node:assert/strict'
@@ -21,7 +21,6 @@ import type {
 import type { ProjectMountedRepo as ServerProjectMountedRepo } from '../src/server/remediation/github-repo-sync.ts'
 import type { RunsRepository } from '../src/server/storage/repos/runs.ts'
 import type * as ServerWorkerSession from '../src/server/worker-session-reader.ts'
-import * as serverCurlParse from '../src/server/curl-parse.ts'
 import * as serverRunStatus from '../src/server/run-status.ts'
 import * as sharedCurlParse from '../src/shared/curl-parse.ts'
 import type {
@@ -66,7 +65,6 @@ assertTrue<Parity<SharedWorkerSession.WorkerShellArtifact, ServerWorkerSession.W
 
 assertTrue<Equal<serverRunStatus.RunActivity, sharedRunStatus.RunActivity>>()
 assertTrue<Equal<serverRunStatus.RunStatusCategory, sharedRunStatus.RunStatusCategory>>()
-assertTrue<Equal<serverCurlParse.ParsedCurlCommand, sharedCurlParse.ParsedCurlCommand>>()
 
 // ---------------------------------------------------------------------------
 // 1. RunEventDto v1
@@ -335,14 +333,6 @@ describe('golden: src/server re-export shims', () => {
     assert.deepEqual(Object.keys(serverRunStatus).sort(), Object.keys(sharedRunStatus).sort())
     for (const key of Object.keys(sharedRunStatus) as Array<keyof typeof sharedRunStatus>) {
       assert.equal(serverRunStatus[key], sharedRunStatus[key], `run-status export ${key} must be the shared binding`)
-    }
-  })
-
-  test('src/server/curl-parse.ts re-exports every shared binding by identity', () => {
-    assert.deepEqual(Object.keys(serverCurlParse).sort(), ['parseCurlCommand', 'parseCurlOrHeaderInput', 'tokenizeCurlArgs'])
-    assert.deepEqual(Object.keys(serverCurlParse).sort(), Object.keys(sharedCurlParse).sort())
-    for (const key of Object.keys(sharedCurlParse) as Array<keyof typeof sharedCurlParse>) {
-      assert.equal(serverCurlParse[key], sharedCurlParse[key], `curl-parse export ${key} must be the shared binding`)
     }
   })
 })

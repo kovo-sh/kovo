@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import {
   clearQaAnomalies,
-  inspectRunPostCompletionAnomalies,
   isQaAnomaliesEnabled,
   listQaAnomalies,
   QA_ANOMALIES_MAX_ENTRIES,
@@ -37,17 +36,9 @@ describe('Move 4 — Opt-In QA Anomaly Recorder (src/server/qa-anomalies.ts)', (
     })
     assert.equal(dropped, null)
     assert.deepEqual(listQaAnomalies(), [])
-
-    const postDropped = inspectRunPostCompletionAnomalies(
-      { id: 'run-off', status: 'complete', phase: 'complete' },
-      [{ id: 'asg-1', status: 'running' }],
-      [{ id: 'f-1', status: 'static_verified', verificationTier: 'static_verified' }],
-    )
-    assert.deepEqual(postDropped, [])
-    assert.deepEqual(listQaAnomalies(), [])
   })
 
-  it('records all 7 structured anomaly kinds when KOVO_QA_ANOMALIES=1 and supports filtering/clearing', () => {
+  it('records every structured anomaly kind when KOVO_QA_ANOMALIES=1 and supports filtering/clearing', () => {
     using _env = withEnv({ KOVO_QA_ANOMALIES: '1' })
     assert.equal(isQaAnomaliesEnabled(), true)
 
@@ -182,76 +173,5 @@ describe('Move 4 — Opt-In QA Anomaly Recorder (src/server/qa-anomalies.ts)', (
     assert.equal('bootstrapSecret' in (rec.detail ?? {}), false)
     assert.equal((rec.detail?.nested as Record<string, unknown>)?.safeStatus, 502)
     assert.equal((rec.detail?.nested as Record<string, unknown>)?.self, '[circular]')
-  })
-
-  it('inspectRunPostCompletionAnomalies detects orphaned running/queued assignments and zero_runtime_from_static on terminal runs', () => {
-    using _env = withEnv({ KOVO_QA_ANOMALIES: '1' })
-
-    // 1. Non-terminal run should produce ZERO post-completion anomalies even with running assignments.
-    const activeRunAnomalies = inspectRunPostCompletionAnomalies(
-      { id: 'run-live', status: 'running', phase: 'investigation', candidates: [{ origin: 'http://127.0.0.1:4000' }] },
-      [{ id: 'asg-live', status: 'running' }],
-      [{ id: 'f-static', status: 'static_verified', verificationTier: 'static_verified' }],
-    )
-    assert.deepEqual(activeRunAnomalies, [])
-    assert.equal(listQaAnomalies().length, 0)
-
-    // 2. Terminal run with stuck running + queued assignments AND static_verified > 0, runtime_confirmed === 0.
-    const detected = inspectRunPostCompletionAnomalies(
-      { id: 'run-done-bad', status: 'complete', phase: 'complete', candidates: [{ origin: 'http://127.0.0.1:4000' }] },
-      [
-        { id: 'asg-ok', status: 'complete' },
-        { id: 'asg-stuck-run', status: 'running' },
-        { id: 'asg-stuck-q', status: 'queued' },
-        { id: 'asg-canceled', status: 'canceled' },
-      ],
-      [
-        { id: 'f-static-1', status: 'static_verified', verificationTier: 'static_verified' },
-        { id: 'f-static-2', status: 'static_verified', verificationClass: 'static_verified' },
-        { id: 'f-base', status: 'confirmed', findingKind: 'baseline_check', verificationTier: 'baseline_confirmed' },
-        { id: 'f-superseded', status: 'confirmed', verificationTier: 'runtime_confirmed', supersededByFindingId: 'f-static-1' },
-      ],
-    )
-
-    assert.equal(detected.length, 2)
-    const orphan = detected.find(a => a.kind === 'orphaned_running_assignment')
-    const zeroRuntime = detected.find(a => a.kind === 'zero_runtime_from_static')
-    assert.ok(orphan, 'Expected orphaned_running_assignment anomaly')
-    assert.equal(orphan.detail?.orphanedCount, 2)
-    assert.equal(orphan.detail?.runningCount, 1)
-    assert.equal(orphan.detail?.queuedCount, 1)
-    assert.deepEqual(orphan.detail?.orphanedAssignmentIds, ['asg-stuck-run', 'asg-stuck-q'])
-
-    assert.ok(zeroRuntime, 'Expected zero_runtime_from_static anomaly')
-    assert.equal(zeroRuntime.detail?.staticVerifiedCount, 2)
-    assert.equal(zeroRuntime.detail?.runtimeConfirmedCount, 0)
-
-    // Both anomalies are also recorded in the ring buffer.
-    assert.equal(listQaAnomalies().length, 2)
-  })
-
-  it('inspectRunPostCompletionAnomalies produces zero anomalies for healthy terminal runs', () => {
-    using _env = withEnv({ KOVO_QA_ANOMALIES: '1' })
-
-    const healthyWithRuntime = inspectRunPostCompletionAnomalies(
-      { id: 'run-good-1', status: 'complete', phase: 'complete' },
-      [
-        { id: 'asg-1', status: 'complete' },
-        { id: 'asg-2', status: 'failed' },
-      ],
-      [
-        { id: 'f-static', status: 'static_verified', verificationTier: 'static_verified' },
-        { id: 'f-runtime', status: 'confirmed', verificationTier: 'runtime_confirmed' },
-      ],
-    )
-    assert.deepEqual(healthyWithRuntime, [])
-
-    const healthyNoStatic = inspectRunPostCompletionAnomalies(
-      { id: 'run-good-2', status: 'stopped', phase: 'investigation' },
-      [{ id: 'asg-3', status: 'canceled' }],
-      [{ id: 'f-dismissed', status: 'dismissed' }],
-    )
-    assert.deepEqual(healthyNoStatic, [])
-    assert.deepEqual(listQaAnomalies(), [])
   })
 })

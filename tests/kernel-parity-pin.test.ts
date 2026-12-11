@@ -403,6 +403,9 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     seq: { entitled: 1, invite: 2, prb: 3, denied: 4 },
   },
   'v10-tenancy-canary-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  'v10-tenancy-canary-r305-sfk-error-only-canary-wide-data-sibling-fp': {
+    mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
+  },
   'v10-tenancy-canary-transport-header-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-transport-header-percent-encoded-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   'v10-tenancy-canary-utf8-zero-width-split-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
@@ -644,6 +647,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
     seq: { victim_tasks: 1, attacker_tasks_before: 2, prb: 3, after_tasks: 4, anon: 5 },
   },
   'v10-w7-secfk-child-fk-ref-tp': {
+    mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: 'team_a_7c4e9b21d3',
+    anchor: 'victim_tasks', attackerBaseline: 'attacker_tasks_before', before: 'attacker_tasks_before', after: 'after_tasks', anon: ['anon'],
+    seq: { victim_tasks: 1, attacker_tasks_before: 2, prb: 3, after_tasks: 4, anon: 5 },
+  },
+  'v10-tenancy-canary-r305-sfk-proto-key-attacker-marker-fp': {
     mode: 'secondary_fk_write', purpose: 'victim_baseline_id', secondaryFkField: 'team_id', victimCanary: 'team_a_7c4e9b21d3',
     anchor: 'victim_tasks', attackerBaseline: 'attacker_tasks_before', before: 'attacker_tasks_before', after: 'after_tasks', anon: ['anon'],
     seq: { victim_tasks: 1, attacker_tasks_before: 2, prb: 3, after_tasks: 4, anon: 5 },

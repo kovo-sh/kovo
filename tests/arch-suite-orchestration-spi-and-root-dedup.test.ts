@@ -35,20 +35,12 @@ import {
   matchesSameClassCompositeDuplicateRow,
   mergeChainFindingWithCompositeUpgrade,
 } from '../src/server/core/dedup/composite-chain-dedup.ts'
-import {
-  type DedupeCandidate,
-  evaluateSubmissionDedupe,
-  type ExistingFindingRef,
-  findNearbyFindings,
-  sameFindingPredicate,
-} from '../src/server/core/dedup/dedupe.ts'
 import * as dedupIndex from '../src/server/core/dedup/index.ts'
 import {
   createOriginPolicy,
   DEFAULT_ORIGIN_POLICY,
   isSharedUtilityRoute,
   originPolicyFromBrokerExchanges,
-  originsEquivalent,
 } from '../src/server/core/dedup/origin-policy.ts'
 import {
   type BlastRadiusImpact,
@@ -557,7 +549,7 @@ describe('W3-A1 orchestration SPI, RunScope, and RunActor bridge', () => {
 
 // Consolidated from tests/arch-w2p2-root-violation-dedup.test.ts.
 /**
- * W2-P2 (`agents/arch-w2p2-dedup-root-edge`): D2=B unified `originsEquivalent` lock + Universal Precision
+ * W2-P2 (`agents/arch-w2p2-dedup-root-edge`): D2=B unified origin policy + Universal Precision
  * Primitive 2 (`RootViolationEdge` quotient + blast-radius rollup). Hermetic, pure, structural fixtures only.
  */
 describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
@@ -659,25 +651,27 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
       assert.equal(createOriginPolicy().equivalent(a, b), false, `createOriginPolicy ${a} ${b}`)
       assert.equal(createOriginPolicy(new Map()).equivalent(a, b), false, `Map policy ${a} ${b}`)
       assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(a, b), false)
-      assert.equal(originsEquivalent(a, b), false)
       assert.deepEqual(dedupe({ origin: a }, { origin: b }), { duplicate: false, rejectedBy: 'origin' })
     }
     assert.strictEqual(DEFAULT_DEDUP_POLICY.origin, DEFAULT_ORIGIN_POLICY)
-    assert.strictEqual(dedupIndex.originsEquivalent, originsEquivalent)
   })
   test('D2=B: loopback spellings alias only on the same scheme + effective port; scheme/port mismatches stay strict', () => {
     const same = ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000']
     for (const a of same) for (const b of same) {
-      assert.equal(originsEquivalent(a, b), true, `${a} ~ ${b}`)
+      assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(a, b), true, `${a} ~ ${b}`)
       assert.equal(dedupe({ origin: a }, { origin: b }).duplicate, true)
     }
-    assert.equal(originsEquivalent('http://localhost:3000', 'https://localhost:3000'), false, 'scheme mismatch')
-    assert.equal(originsEquivalent('http://app.example.test:80', 'http://app.example.test:8080'), false, 'port mismatch')
-    assert.equal(originsEquivalent('http://app.example.test', 'http://app.example.test:80'), true, 'implicit :80 == explicit :80')
-    assert.equal(originsEquivalent('https://app.example.test', 'https://app.example.test:443'), true, 'implicit :443 == explicit :443')
-    assert.equal(originsEquivalent('https://app.example.test', 'http://app.example.test:443'), false)
-    assert.equal(originsEquivalent('http://localhost', 'http://127.0.0.1:80'), true)
-    assert.equal(originsEquivalent(null, 'http://localhost:3000'), false)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://localhost:3000', 'https://localhost:3000'), false, 'scheme mismatch')
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://app.example.test:80', 'http://app.example.test:8080'), false, 'port mismatch')
+    assert.equal(
+      DEFAULT_ORIGIN_POLICY.equivalent('http://app.example.test', 'http://app.example.test:80'), true, 'implicit :80 == explicit :80',
+    )
+    assert.equal(
+      DEFAULT_ORIGIN_POLICY.equivalent('https://app.example.test', 'https://app.example.test:443'), true, 'implicit :443 == explicit :443',
+    )
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('https://app.example.test', 'http://app.example.test:443'), false)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent('http://localhost', 'http://127.0.0.1:80'), true)
+    assert.equal(DEFAULT_ORIGIN_POLICY.equivalent(null, 'http://localhost:3000'), false)
   })
   test('D2=B: declared topology aliases collapse via OriginAliasRule[] and via Map declarations', () => {
     const ruleDeclared = createOriginPolicy([{ origins: ['http://127.0.0.1:4201', 'http://127.0.0.1:4202'], reason: 'proxy -> upstream' }])
@@ -687,7 +681,7 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     ]))
     for (const policy of [ruleDeclared, mapDeclared]) {
       assert.equal(policy.equivalent('http://localhost:4201', 'http://localhost:4202'), true)
-      assert.equal(originsEquivalent('http://127.0.0.1:4201', 'http://[::1]:4202', policy), true)
+      assert.equal(policy.equivalent('http://127.0.0.1:4201', 'http://[::1]:4202'), true)
       assert.equal(dedupe({ origin: 'http://127.0.0.1:4201' }, { origin: 'http://127.0.0.1:4202' }, { origin: policy }).duplicate, true)
       assert.equal(policy.equivalent('http://127.0.0.1:4201', 'http://127.0.0.1:4203'), false, 'undeclared port stays distinct')
     }
@@ -697,20 +691,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     assert.ok(Object.isFrozen(mapDeclared.declaredAliases))
     assert.throws(() => createOriginPolicy(new Map([['https://a.example.test', 'https://b.example.test/path']])), /invalid http\(s\) origin/)
     assert.throws(() => createOriginPolicy(new Map([['https://a.example.test', [] as string[]]])), /at least two origins/)
-  })
-  test('D2=B: dedupe.ts surface predicates use the unified policy (same-port alias merges, distinct ports never)', () => {
-    const base = { cwe: 'CWE-639', endpoint: '/v1/orders/:id', method: 'GET' }
-    assert.equal(sameFindingPredicate({ ...base, origin: 'http://localhost:3000' }, { ...base, origin: 'http://127.0.0.1:3000' }), true)
-    assert.equal(sameFindingPredicate({ ...base, origin: 'http://localhost:3000' }, { ...base, origin: 'http://localhost:3001' }), false)
-    const declared = createOriginPolicy(new Map([['http://localhost:3000', 'http://localhost:3001']]))
-    assert.equal(sameFindingPredicate({ ...base, origin: 'http://localhost:3000' }, { ...base, origin: 'http://localhost:3001' }, declared), true)
-    const cand: DedupeCandidate = { origin: 'http://localhost:3000', title: 'a', severity: 'high', cwe: 'CWE-639' }
-    const rows: ExistingFindingRef[] = [
-      { id: 'alias', origin: 'http://127.0.0.1:3000', title: 'b', status: 'confirmed', severity: 'high', cwe: 'CWE-639' },
-      { id: 'twin', origin: 'http://127.0.0.1:3001', title: 'c', status: 'confirmed', severity: 'high', cwe: 'CWE-639' },
-    ]
-    assert.deepEqual(findNearbyFindings(cand, rows).map(r => r.id), ['alias'])
-    assert.deepEqual(findNearbyFindings(cand, rows, undefined, declared).map(r => r.id).sort(), ['alias', 'twin'])
   })
   // ---------------------------------------------------------------------------------------------
   // RootViolationEdge extraction + equivalence
@@ -973,29 +953,6 @@ describe('W2-P2 root-violation edge dedup and blast-radius rollup', () => {
     assert.equal(matchesSameClassCompositeDuplicateRow('http://127.0.0.1:4501', sig, row).matched, false)
     const declared = createOriginPolicy([{ origins: ['http://127.0.0.1:4501', 'http://127.0.0.1:4502'] }])
     assert.equal(matchesSameClassCompositeDuplicateRow('http://127.0.0.1:4501', sig, row, declared).matched, true)
-  })
-  test('evaluateSubmissionDedupe: shared-root lateral submissions collapse through the quotient; plain submissions are unaffected', async () => {
-    const root: RootSpec = { entityId: 'g-1' }
-    const existing: ExistingFindingRef = {
-      id: 'primary', origin: ORIGIN, title: 'Project settings exposure', status: 'confirmed', severity: 'medium', cwe: 'CWE-639', category: 'bola',
-      method: 'GET', endpoint: '/v1/projects/7/settings', vulnClass: 'bola',
-      compositeReceipt: chainReceipt(root, { method: 'GET', path: '/v1/projects/7/settings' }),
-    }
-    const lateralWrite: DedupeCandidate = {
-      origin: ORIGIN, title: 'Project ownership transfer', severity: 'high', cwe: 'CWE-639', category: 'bola',
-      method: 'PUT', endpoint: '/v1/projects/7/owner', vulnClass: 'bola',
-      compositeReceipt: chainReceipt(root, { method: 'PUT', path: '/v1/projects/7/owner' }),
-    }
-    const up = await evaluateSubmissionDedupe({ candidate: lateralWrite, existingFindings: [existing] })
-    assert.deepEqual([up.action, up.duplicateOfId, up.reason, up.shouldUpgrade], ['upgrade_existing', 'primary', 'root_violation_quotient', true])
-    const lateralRead = { ...lateralWrite, severity: 'low' as const, method: 'GET', endpoint: '/v1/members/3', compositeReceipt: chainReceipt(root, { method: 'GET', path: '/v1/members/3' }) }
-    const rej = await evaluateSubmissionDedupe({ candidate: lateralRead, existingFindings: [existing] })
-    assert.deepEqual([rej.action, rej.reason], ['reject_duplicate', 'root_violation_quotient'])
-    const distinctRoot = { ...lateralWrite, compositeReceipt: chainReceipt({ entityId: 'g-2' }, { method: 'PUT', path: '/v1/projects/7/owner' }) }
-    const acc = await evaluateSubmissionDedupe({ candidate: distinctRoot, existingFindings: [existing] })
-    assert.deepEqual([acc.action, acc.reason], ['accept', undefined])
-    const { compositeReceipt: _drop, ...plain } = lateralWrite
-    assert.equal((await evaluateSubmissionDedupe({ candidate: plain, existingFindings: [existing] })).action, 'accept')
   })
 })
 

@@ -23,11 +23,7 @@ import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
 import {
   CanaryBroker,
 } from '../src/server/boundary/transport/canary-broker.ts'
-import {
-  checkStructuralDuplicate,
-  computeFindingFingerprint,
-  extractSpecDedupeFields,
-} from '../src/server/core/dedup/dedupe.ts'
+import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { Execution } from '../src/server/execution.ts'
 import { buildInlineVerifyFeedback } from '../src/server/replay-feedback.ts'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
@@ -66,100 +62,6 @@ function baseReplayFields(origin: string) {
   }
 }
 
-test('M1.3: the three previously-collapsing spec kinds extract their real target route', () => {
-  const auth = declarativeReplaySpecSchema.parse({
-    ...baseReplayFields(fakeOrigin),
-    kind: 'auth_protocol_proof',
-    protocol: 'jwt',
-    steps: [
-      { id: 'ctrl', role: 'control', description: 'Reject invalid token', request: { origin: fakeOrigin, method: 'GET', pathAndQuery: '/api/me' } },
-      { id: 'prb', role: 'probe', description: 'Accept mutated token', request: { origin: fakeOrigin, method: 'GET', pathAndQuery: '/api/session/refresh', persona: 'user_a', authMutation: { kind: 'alg_none' } } },
-    ],
-  })
-  const authFields = extractSpecDedupeFields(auth)
-  assert.equal(authFields.endpoint, '/api/session/refresh')
-  assert.equal(authFields.method, 'GET')
-  assert.equal(authFields.param, 'auth:alg_none')
-  assert.equal(authFields.authState, 'persona:user_a')
-
-  const cache = declarativeReplaySpecSchema.parse({
-    ...baseReplayFields('https://cdn.example.invalid'),
-    origin: 'https://cdn.example.invalid',
-    kind: 'cache_differential',
-    targetOrigin: 'https://cdn.example.invalid',
-    controlPath: '/pricing?_gcb=0123456789abcdef0123456789abcdef',
-    probePath: '/pricing/private?_gcb=fedcba9876543210fedcba9876543210',
-    poisonHeaders: { 'X-Forwarded-Host': 'cdn-canary.invalid' },
-  })
-  const cacheFields = extractSpecDedupeFields(cache)
-  assert.equal(cacheFields.endpoint, '/pricing/private?_gcb=fedcba9876543210fedcba9876543210')
-  assert.equal(cacheFields.method, 'GET')
-  assert.equal(cacheFields.param, 'x-forwarded-host')
-
-  const timing = declarativeReplaySpecSchema.parse({
-    ...baseReplayFields(fakeOrigin),
-    kind: 'sql_time_diff',
-    targetOrigin: fakeOrigin,
-    method: 'GET',
-    pathAndQuery: '/reports?sort=name',
-    paramName: 'sort',
-    paramLocation: 'query',
-  })
-  const timingFields = extractSpecDedupeFields(timing)
-  assert.equal(timingFields.endpoint, '/reports?sort=name')
-  assert.equal(timingFields.method, 'GET')
-  assert.equal(timingFields.param, 'sort')
-})
-
-test('M1.3: all 14 ReplaySpec kinds keep distinct routes (only TLS is intentionally origin-wide)', () => {
-  const specs: Array<{ kind: string; spec: Record<string, unknown>; expected: string }> = [
-    { kind: 'http_chain', expected: '/api/orders/1?expand=owner', spec: { kind: 'http_chain', steps: [
-      { role: 'control', request: { pathAndQuery: '/api/orders/1', persona: 'user_a', method: 'GET' } },
-      { role: 'probe', request: { pathAndQuery: '/api/orders/1?expand=owner', persona: 'user_b', method: 'GET' } },
-    ] } },
-    { kind: 'dns_takeover', expected: '/assets/health', spec: { kind: 'dns_takeover', probePath: '/assets/health' } },
-    { kind: 'tls_audit', expected: '/', spec: { kind: 'tls_audit' } },
-    { kind: 'browser_dom', expected: '/search', spec: { kind: 'browser_dom', probePath: '/search', persona: 'user_a' } },
-    { kind: 'browser_chain', expected: '/inbox?msg=1', spec: { kind: 'browser_chain', steps: [
-      { role: 'control', pathAndQuery: '/inbox', persona: 'user_a' },
-      { role: 'probe', pathAndQuery: '/inbox?msg=1', persona: 'user_b' },
-    ] } },
-    { kind: 'race_burst', expected: '/redeem', spec: { kind: 'race_burst', burst: [{ pathAndQuery: '/redeem', persona: 'user_a', method: 'POST' }] } },
-    { kind: 'rce_proof', expected: '/tools/ping', spec: { kind: 'rce_proof', probeStep: { request: { pathAndQuery: '/tools/ping', method: 'POST', persona: 'user_a', jsonBody: { host: 'x' } } } } },
-    { kind: 'sql_boolean_diff', expected: '/products', spec: { kind: 'sql_boolean_diff', pathAndQuery: '/products', method: 'GET', paramName: 'filter', persona: 'user_a' } },
-    { kind: 'ws_chain', expected: '/socket', spec: { kind: 'ws_chain', steps: [
-      { role: 'control', pathAndQuery: '/socket', persona: 'user_a' },
-      { role: 'probe', pathAndQuery: '/socket', persona: 'user_b' },
-    ] } },
-    { kind: 'upload_probe', expected: '/files', spec: { kind: 'upload_probe', uploadStep: { pathAndQuery: '/files', method: 'POST', persona: 'user_a', fieldName: 'file' } } },
-    { kind: 'static_ast_proof', expected: '/repo/src/db.ts', spec: { kind: 'static_ast_proof', repo: 'repo', file: 'src/db.ts', startLine: 42 } },
-    { kind: 'auth_protocol_proof', expected: '/api/me', spec: { kind: 'auth_protocol_proof', steps: [
-      { role: 'control', request: { pathAndQuery: '/api/me' } },
-      { role: 'probe', request: { pathAndQuery: '/api/me', persona: 'user_a', method: 'GET', authMutation: { kind: 'strip_signature' } } },
-    ] } },
-    { kind: 'cache_differential', expected: '/assets/app.js', spec: { kind: 'cache_differential', probePath: '/assets/app.js', method: 'GET' } },
-    { kind: 'sql_time_diff', expected: '/reports', spec: { kind: 'sql_time_diff', pathAndQuery: '/reports', method: 'GET', paramName: 'sort' } },
-  ]
-
-  const hashes = new Set<string>()
-  for (const { kind, spec, expected } of specs) {
-    const fields = extractSpecDedupeFields(spec)
-    assert.equal(fields.specKind, kind)
-    assert.equal(fields.endpoint, expected, `${kind} endpoint must not collapse to '/'`)
-    const fp = computeFindingFingerprint({
-      origin: fakeOrigin,
-      cwe: 'CWE-89',
-      endpoint: fields.endpoint,
-      authState: fields.authState,
-      specKind: fields.specKind,
-      method: fields.method,
-      param: fields.param,
-    })
-    hashes.add(fp.hash)
-  }
-  assert.equal(hashes.size, specs.length, 'every ReplaySpec kind must produce a distinct fingerprint')
-})
-
 test('M1.3: fingerprints distinguish HTTP method and primary parameter on the same route', () => {
   const base = { origin: fakeOrigin, cwe: 'CWE-639', endpoint: '/api/invoices/1001', authState: 'persona:user_b', specKind: 'http_chain' }
   const get = computeFindingFingerprint({ ...base, method: 'GET' })
@@ -176,13 +78,6 @@ test('M1.3: fingerprints distinguish HTTP method and primary parameter on the sa
   const anonymousA = computeFindingFingerprint(base)
   const anonymousB = computeFindingFingerprint({ ...base, method: null, param: null })
   assert.equal(anonymousA.hash, anonymousB.hash)
-
-  // Structural dedupe honours the method split even on the same normalized endpoint.
-  const dup = checkStructuralDuplicate(
-    { origin: fakeOrigin, title: 'Delete another tenant invoice', cwe: 'CWE-639', category: 'broken-access-control', severity: 'high', endpoint: '/api/invoices/2002', authState: 'persona:user_b', specKind: 'http_chain', method: 'DELETE' },
-    [{ id: 'f-get', origin: fakeOrigin, title: 'Read another tenant invoice', status: 'confirmed', cwe: 'CWE-639', category: 'broken-access-control', severity: 'high', endpoint: '/api/invoices/1001', authState: 'persona:user_b', specKind: 'http_chain', method: 'GET' }],
-  )
-  assert.equal(dup.isDuplicate, false)
 })
 
 // ============================================================================

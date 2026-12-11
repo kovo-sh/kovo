@@ -14,7 +14,7 @@ import {
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import type { PlaywrightBrowserLike, PlaywrightStorageState } from '../src/server/boundary/auth/browser-session-auth.ts'
-import { parseCurlCommand, parseCurlOrHeaderInput, tokenizeCurlArgs } from '../src/server/curl-parse.ts'
+import { parseCurlCommand, parseCurlOrHeaderInput, tokenizeCurlArgs } from '../src/shared/curl-parse.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import type { ObservedCustodyManifest } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import {

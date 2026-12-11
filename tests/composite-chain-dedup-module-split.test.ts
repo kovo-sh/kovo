@@ -12,7 +12,9 @@ import * as classCompat from '../src/server/core/dedup/composite-chain-dedup-cla
 import * as rootViolation from '../src/server/core/dedup/composite-chain-dedup-root-violation.ts'
 import * as signature from '../src/server/core/dedup/composite-chain-dedup-signature.ts'
 import * as facade from '../src/server/core/dedup/composite-chain-dedup.ts'
-import { originsEquivalent } from '../src/server/core/dedup/origin-policy.ts'
+import { DEFAULT_ORIGIN_POLICY } from '../src/server/core/dedup/origin-policy.ts'
+
+const originsEquivalent = (a: string, b: string): boolean => DEFAULT_ORIGIN_POLICY.equivalent(a, b)
 
 const ORIGIN = 'https://app.example.test'
 

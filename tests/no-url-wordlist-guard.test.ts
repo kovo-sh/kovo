@@ -36,12 +36,9 @@ const WORDLIST_TOKENS = [
 const MIN_EXTRA_TOKENS = 2
 /**
  * Frozen pre-existing URL-segment wordlists outside the confirmation kernel (counts may only go down; a shrunk entry
- * must be pruned). Identifier hits are never baselined. `graph-coordinator.ts` `ROLE_PATH_RE` only orders advisory
- * coordinator scheduling (`isRoleExclusive`); its deletion is a separate stream outside this guard's lease.
+ * must be pruned). Identifier hits are never baselined.
  */
-const LEGACY_WORDLIST_REGEXES: Readonly<Record<string, number>> = {
-  'src/server/graph-coordinator.ts': 1,
-}
+const LEGACY_WORDLIST_REGEXES: Readonly<Record<string, number>> = {}
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(d => {

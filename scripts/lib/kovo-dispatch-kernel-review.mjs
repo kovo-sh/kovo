@@ -243,6 +243,14 @@ function kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts }) {
   return false
 }
 
+/** Commit SHA of `refs/heads/<branch>`, or null when git fails. */
+function branchHeadSha(repoRoot, branch, spawnSync) {
+  const args = ['-C', repoRoot, 'rev-parse', '--verify', `refs/heads/${branch}^{commit}`]
+  const r = spawnSync('git', args, { encoding: 'utf8' })
+  const sha = String(r.stdout ?? '').trim()
+  return r.status === 0 && sha ? sha : null
+}
+
 /** argv (after `node`) of this module's `train-parity` child: the merge train's verdict on `special`. */
 export function buildTrainParityArgv({ worktree, special, base = KERNEL_REVIEW_BASE }) {
   return [
@@ -289,8 +297,11 @@ function trainParityGap(job, kernelFiles, { spawnSync, opts }) {
   return { missing: named.length ? named : kernelFiles, note }
 }
 
-/** One reviewer session + both post-review gates; returns the failure detail, or null when all pass. */
-function runReviewPass(job, prompt, { repoRoot, env, say, spawnSync, opts }) {
+/**
+ * One reviewer session + both post-review gates; returns the failure detail, or null when all pass.
+ * `headMoved()` (the chain's reviewer-commit attestation) runs between the session and the gates.
+ */
+function runReviewPass(job, prompt, { repoRoot, env, say, spawnSync, opts }, headMoved) {
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-kernel-review-'))
   try {
     const promptFile = join(tmp, 'review.md')
@@ -309,6 +320,8 @@ function runReviewPass(job, prompt, { repoRoot, env, say, spawnSync, opts }) {
     }
     const rev = runPostJobSession(job, session, { repoRoot, env: opts.env, say, spawnSync })
     if (rev.status !== 0) return `reviewer exit=${rev.status ?? 'signal'}: ${tail(rev)}`
+    const moved = headMoved()
+    if (moved) return `branch moved during the review: ${moved}`
     return kernelGatesFailure(job, { spawnSync, opts })
   } finally {
     rmSync(tmp, { recursive: true, force: true })
@@ -316,7 +329,35 @@ function runReviewPass(job, prompt, { repoRoot, env, say, spawnSync, opts }) {
 }
 
 /**
- * Run the chain for one finished job. Returns `{ ok, skipped?, detail?, kernelFiles? }`.
+ * Reviewer-session attestation: null when `to` is `from` or descends from it through commits that ALL carry the
+ * reviewer's `Author-model: <KERNEL_REVIEW_MODEL>` trailer (the brief's commit protocol); otherwise the reason the
+ * head moved under the review (a foreign commit, a rewrite, or a git failure) -> the chain fails closed.
+ */
+function reviewerHeadMoveProblem(repoRoot, from, to, spawnSync) {
+  if (from === to) return null
+  const git = args => spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' })
+  if (git(['merge-base', '--is-ancestor', from, to]).status !== 0)
+    return `head ${from.slice(0, 12)} -> ${to.slice(0, 12)} is not a descendant`
+  const log = git([
+    'log',
+    '--format=%H %(trailers:key=Author-model,valueonly,separator=%x2C)',
+    `${from}..${to}`,
+  ])
+  if (log.status !== 0) return `cannot list ${from.slice(0, 12)}..${to.slice(0, 12)}`
+  const foreign = String(log.stdout ?? '')
+    .split('\n')
+    .filter(Boolean)
+    .filter(l => l.slice(l.indexOf(' ') + 1).trim() !== KERNEL_REVIEW_MODEL)
+  return foreign.length
+    ? `commit(s) without the reviewer's Author-model trailer: ${foreign.map(l => l.slice(0, 12)).join(',')}`
+    : null
+}
+
+/**
+ * Run the chain for one finished job. Returns `{ ok, skipped?, detail?, kernelFiles?, head? }`; for a fresh
+ * overlapping review, `head` is where both gates passed, reached from the reviewer session's start only through
+ * the reviewer's own commits (anything else fails closed), so job-done can tell the reviewer's commit from any
+ * other head movement while the pre-enqueue check overlapped the review.
  * `deps`: { repoRoot, env, say, spawnSync, exists, readFile }.
  */
 export function runKernelReviewChain(job, deps) {
@@ -354,6 +395,14 @@ export function runKernelReviewChain(job, deps) {
   }
   const memoCtx = { repoRoot, branch: job.branch, base: KERNEL_REVIEW_BASE, env, spawnSync, kernel }
   const passDeps = { repoRoot, env, say, spawnSync, opts }
+  // Overlap binding (auto-merge kernel lane): every reviewer pass may only advance the head by its own commits.
+  const from =
+    job.autoMerge && job.kernelLane ? branchHeadSha(repoRoot, job.branch, spawnSync) : null
+  let head = null
+  const headMoved = () => {
+    head = from ? branchHeadSha(repoRoot, job.branch, spawnSync) : null
+    return from && head ? reviewerHeadMoveProblem(repoRoot, from, head, spawnSync) : null
+  }
   const review = (coverageGap = null) => {
     const { stream, branch } = job
     const prompt = buildKernelReviewPrompt({ stream, branch, kernelFiles, coverageGap })
@@ -361,7 +410,7 @@ export function runKernelReviewChain(job, deps) {
     say(
       `[kovo-dispatch] KERNEL_REVIEW_START job=${stream} files=${kernelFiles.length} model=${KERNEL_REVIEW_MODEL} pass=${pass}`,
     )
-    return runReviewPass(job, prompt, passDeps)
+    return runReviewPass(job, prompt, passDeps, headMoved)
   }
   const memoHit = kernelReviewMemoHit(job, memoCtx, { say, spawnSync, opts })
   if (!memoHit) {
@@ -388,7 +437,7 @@ export function runKernelReviewChain(job, deps) {
       ? `[kovo-dispatch] KERNEL_REVIEW_MEMO_RECORDED job=${job.stream} fingerprint=${memo.record.fingerprint}`
       : `[kovo-dispatch] KERNEL_REVIEW_MEMO_SKIPPED job=${job.stream} (${memo.reason})`,
   )
-  return { ok: true, kernelFiles }
+  return { ok: true, kernelFiles, head }
 }
 
 /**

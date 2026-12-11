@@ -27,7 +27,7 @@ import type {
   WorkerSession,
   WorkerSessionOptions,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { originsEquivalent } from '../src/server/core/dedup/origin-policy.ts'
+import { DEFAULT_ORIGIN_POLICY } from '../src/server/core/dedup/origin-policy.ts'
 import { isGenericSharedAuthOrUtilityEndpoint } from '../src/server/storage/repos/findings.ts'
 import { findings } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
@@ -35,6 +35,8 @@ import { VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER } from '../src/server/verify-cla
 import { VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/core/ports/kernel-host-ports.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { eq } from 'drizzle-orm'
+
+const originsEquivalent = (a: string, b: string): boolean => DEFAULT_ORIGIN_POLICY.equivalent(a, b)
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 

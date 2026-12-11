@@ -68,6 +68,7 @@ const FACADE_VALUE_EXPORTS = [
   'detectLabDatabaseKind',
   'getSharedContainerSupervisor',
   'getSharedLabRunner',
+  'labBootTimeoutMs',
   'labDataVolumeName',
   'labProxySocketMode',
   'labRunRecordPath',

@@ -147,13 +147,26 @@ export function buildBoundedRunProjection(
     events: clampCap(options?.limits?.events, RUN_DETAIL_PROJECTION_CAPS.events),
   }
 
+  // Ascending append-only feeds (chat, board, facts, evidence) project their NEWEST `cap` rows, still in
+  // ascending order, so post #cap+1 onward stays visible; older rows page in via an offset-paged `runDetail` read.
+  db.flushNow()
+  const newestWindow = (
+    table: typeof deps.tables.messages | typeof deps.tables.boardMessages | typeof deps.tables.facts | typeof deps.tables.evidence,
+    cap: number,
+  ) => {
+    const row = db.db.select({ count: deps.sql<number>`count(*)` }).from(table).where(deps.eq(table.runId, runId)).get()
+    return { limit: cap, offset: Math.max(0, Number(row?.count ?? 0) - cap) }
+  }
+  const windows = {
+    evidence: newestWindow(deps.tables.evidence, caps.evidence),
+    facts: newestWindow(deps.tables.facts, caps.facts),
+    messages: newestWindow(deps.tables.messages, caps.messages),
+    boardMessages: newestWindow(deps.tables.boardMessages, caps.boardMessages),
+  }
   const detail = db.runDetail(runId, {
-    evidence: { limit: caps.evidence },
-    facts: { limit: caps.facts },
+    ...windows,
     exchanges: { limit: caps.exchanges },
     endpoints: { limit: caps.endpoints },
-    messages: { limit: caps.messages },
-    boardMessages: { limit: caps.boardMessages },
     includeTotals: true,
   })
 
@@ -235,14 +248,16 @@ export function buildBoundedRunProjection(
         boardMessages: totals.boardMessages > detail.boardMessages.length,
         events: totals.events > caps.events,
       },
+      // Offsets where the next OLDER page continues: newest-first exchanges resume after the inline page; the
+      // ascending newest-N feeds resume below their window start (an offset-paged `runDetail` read below the cursor).
       cursors: {
         eventsHead: detail.cursor,
         exchangesOffset: detail.exchangesSummary.length,
-        messagesOffset: detail.messages.length,
-        factsOffset: detail.facts.length,
-        evidenceOffset: detail.evidence.length,
+        messagesOffset: windows.messages.offset,
+        factsOffset: windows.facts.offset,
+        evidenceOffset: windows.evidence.offset,
         endpointsOffset: detail.endpoints.length,
-        boardMessagesOffset: detail.boardMessages.length,
+        boardMessagesOffset: windows.boardMessages.offset,
       },
     },
   }

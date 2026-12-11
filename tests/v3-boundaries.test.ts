@@ -26,8 +26,7 @@ import { assetOriginForEnvironment, labAssetOrigin, publicAssetOrigin, scopedAss
 import { BrokerApprovalRequired, BrokerCircuitOpen, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { checkStructuralDuplicate, evaluateSubmissionDedupe, normalizeEndpointTemplate } from '../src/server/core/dedup/dedupe.ts'
-import type { ExistingFindingRef } from '../src/server/core/dedup/dedupe.ts'
+import { computeFindingFingerprint, normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { LabRunner, assertLocalLabAllowed } from '../src/server/lab-runner.ts'
 import { generateAndReviewPatch } from '../src/server/remediation/patch-workflow.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
@@ -339,61 +338,18 @@ test(
 })
 
 // ============================================================================
-// A3. Submission-time dedupe (§4.5B)
+// A3. Finding fingerprint identity (§4.5B)
 // ============================================================================
 
-test('A3 dedupe: structural fingerprint rejects duplicates, normalizes IDs, upgrades higher severity, collapses v2 CORS pairs, accepts distinct bugs', async () => {
+test('A3 fingerprint: ID-normalized endpoints collapse on one origin; a different origin or CWE stays distinct', () => {
   const origin = 'https://bulletin.dyad.sh'
-  const existing: ExistingFindingRef[] = [
-    { id: 'f-cors-low', origin, title: 'CORS reflects arbitrary origin', status: 'confirmed', cwe: 'CWE-942', category: 'cors-client-side', severity: 'low', endpoint: '/', authState: 'anonymous', specKind: 'http_chain' },
-    { id: 'f-bola', origin, title: 'Invoice BOLA', status: 'confirmed', cwe: 'CWE-639', category: 'broken-access-control', severity: 'high', endpoint: '/api/invoices/1001', authState: 'persona', specKind: 'http_chain' },
-  ]
   assert.equal(normalizeEndpointTemplate('/api/invoices/1001?x=1'), normalizeEndpointTemplate('/api/invoices/2002'))
   assert.equal(normalizeEndpointTemplate('/api/orgs/0b8f8a8e-1111-4c4c-9d9d-1234567890ab/members'), normalizeEndpointTemplate('/api/orgs/9f9f9f9f-2222-4c4c-9d9d-abcdefabcdef/members'))
-
-  const dupBola = await evaluateSubmissionDedupe({
-    candidate: { origin, title: 'IDOR on invoices', cwe: 'CWE-639', category: 'broken-access-control', severity: 'high', endpoint: '/api/invoices/2002', authState: 'persona', specKind: 'http_chain' },
-    existingFindings: existing,
-  })
-  assert.equal(dupBola.action, 'reject_duplicate')
-  assert.equal(dupBola.stage, 'structural')
-  assert.equal(dupBola.duplicateOfId, 'f-bola')
-  assert.match(dupBola.instruction ?? '', /update_proposed_finding/)
-
-  const upgrade = await evaluateSubmissionDedupe({
-    candidate: { origin, title: 'IDOR on invoices (critical: write access)', cwe: 'CWE-639', category: 'broken-access-control', severity: 'critical', endpoint: '/api/invoices/7', authState: 'persona', specKind: 'http_chain' },
-    existingFindings: existing,
-  })
-  assert.equal(upgrade.action, 'upgrade_existing')
-  assert.equal(upgrade.duplicateOfId, 'f-bola')
-
-  // v2 dyad-v2-smoke regression: Low + Medium credentialed CORS on the same host collapse into one finding.
-  const corsMedium = await evaluateSubmissionDedupe({
-    candidate: { origin, title: 'Credentialed CORS reflection on session API', cwe: 'CWE-942', category: 'cors-client-side', severity: 'medium', endpoint: '/api/session', authState: 'anonymous', specKind: 'http_chain' },
-    existingFindings: existing,
-  })
-  assert.equal(corsMedium.isDuplicate, true)
-  assert.equal(corsMedium.duplicateOfId, 'f-cors-low')
-  assert.equal(corsMedium.action, 'upgrade_existing')
-
-  const distinct = await evaluateSubmissionDedupe({
-    candidate: { origin, title: 'Boolean SQLi in product filter', cwe: 'CWE-89', category: 'injection-input', severity: 'high', endpoint: '/api/products', authState: 'anonymous', specKind: 'sql_boolean_diff' },
-    existingFindings: existing,
-  })
-  assert.equal(distinct.action, 'accept')
-  const otherHost = checkStructuralDuplicate(
-    { origin: 'https://accounts.dyad.sh', title: 'Invoice BOLA', cwe: 'CWE-639', category: 'broken-access-control', severity: 'high', endpoint: '/api/invoices/1001', authState: 'persona', specKind: 'http_chain' },
-    existing,
-  )
-  assert.equal(otherHost.isDuplicate, false, 'same bug on a different origin is a distinct finding')
-
-  // An LLM judge cannot invent a duplicate target outside the nearby set.
-  const llmLies = await evaluateSubmissionDedupe({
-    candidate: { origin, title: 'Webhook fails open', cwe: 'CWE-347', category: 'auth-identity', severity: 'high', endpoint: '/api/webhooks/billing', authState: 'anonymous', specKind: 'http_chain' },
-    existingFindings: existing,
-    llmCall: async () => JSON.stringify({ isDuplicate: true, duplicateOfId: 'f-nonexistent', shouldUpgrade: false, rationale: 'x' }),
-  })
-  assert.equal(llmLies.action, 'accept')
+  const bola = { origin, cwe: 'CWE-639', category: 'broken-access-control', authState: 'persona', specKind: 'http_chain' }
+  const a = computeFindingFingerprint({ ...bola, endpoint: '/api/invoices/1001' })
+  assert.equal(computeFindingFingerprint({ ...bola, endpoint: '/api/invoices/2002' }).hash, a.hash)
+  assert.notEqual(computeFindingFingerprint({ ...bola, origin: 'https://accounts.dyad.sh', endpoint: '/api/invoices/1001' }).hash, a.hash)
+  assert.notEqual(computeFindingFingerprint({ ...bola, cwe: 'CWE-89', endpoint: '/api/invoices/1001' }).hash, a.hash)
 })
 
 // ============================================================================
