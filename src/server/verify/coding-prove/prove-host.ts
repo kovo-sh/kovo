@@ -205,7 +205,8 @@ export class CodingProveHost {
     roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
     try {
       // A quiesce-window round holds its target-origin lease before any setup exchange reaches the wire.
-      await acquireQuietWindowAtRoundOpen(this.core, state, input.oracle)
+      const quietWindow = await acquireQuietWindowAtRoundOpen(this.core, state, input.oracle)
+      if (quietWindow.kind === 'refused') return quietWindow.result
       const scriptFailure = await this.runRoundScriptPhase(round, input, state, vmContext, scope, {
         roundAbort,
         timeoutMs,

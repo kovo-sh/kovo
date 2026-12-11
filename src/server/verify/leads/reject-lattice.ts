@@ -248,6 +248,9 @@ const HOST_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   formatted_victim_canary_read_only: G,
   missing_host_victim_canary: G,
   settlement_transport_error: G,
+  // A window-sensitive round's exclusive origin quiesce lease stayed contested past the barrier's wait ceiling: the round
+  // never ran (no unleased setup), a host scheduling artifact like throttling — never a refutation.
+  quiesce_lease_contested: G,
   // OOB settlement: the host drain observed >= 1 broker callback on the round's canaries that the kernel probe carrier
   // never bound (or a kernel-confirmed callback the carrier re-drain lost). Unattributed evidence, never a refutation.
   oob_callback_unattributed: I,

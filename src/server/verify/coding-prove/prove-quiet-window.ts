@@ -16,7 +16,7 @@ import type { ProveSettlementKind } from './oracle-spec-registry.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
-import type { RoundState } from './prove-round-state.ts'
+import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 
 /** The kernel window-soundness reject a quiet-window replay retries (a non-agent concurrency race). */
 export const QUIET_WINDOW_RACE_REJECT = 'foreign_mutations_in_window'
@@ -50,26 +50,53 @@ export function oracleReadsQuiesceWindow(oracle: string): boolean {
   return route !== null && readsOriginQuiesceWindow(route.settlement)
 }
 
+/** Host reject of a quiet-window round whose exclusive target-origin lease was refused (contested past the wait ceiling). */
+export const QUIET_WINDOW_LEASE_CONTESTED = 'quiesce_lease_contested'
+
 /**
- * Round open: acquire the round's exclusive lease on the target origin before any script hop. A refused acquisition
- * (`wait_timeout` / `aborted` / `barrier_disposed`) stays the session's rejected hold, so every hop of the round on the
- * origin fails closed on it; it is counted here and never becomes a verdict.
+ * Round open outcome: `proceed` (the round holds its exclusive target-origin lease, or does not settle on a window),
+ * else `refused` with the round's rejecting result — the round never runs its script unleased.
+ */
+export type QuietWindowOpen =
+  | { readonly kind: 'proceed' }
+  | { readonly kind: 'refused'; readonly result: RoundExecutionResult }
+
+const PROCEED: QuietWindowOpen = Object.freeze({ kind: 'proceed' })
+
+/**
+ * Round open: acquire the round's exclusive lease on the target origin before any script hop. A contested origin
+ * queues FIFO on the barrier (round clock paused, bounded by the run signal and the barrier's registered
+ * `ORIGIN_QUIESCE_WAIT_MAX_MS`) until the holder releases. A refused acquisition (`wait_timeout` / `aborted` /
+ * `barrier_disposed`) rejects the round BEFORE its script runs (`run_aborted` on the run's cancellation, else
+ * {@link QUIET_WINDOW_LEASE_CONTESTED}): a window-sensitive round never sends a setup exchange outside its hold.
  */
 export async function acquireQuietWindowAtRoundOpen(
   core: ProveHostCore,
   state: Pick<RoundState, 'explore' | 'session' | 'clock' | 'signal'>,
   oracle: string,
-): Promise<void> {
+): Promise<QuietWindowOpen> {
   if (state.explore || core.originQuiesce.kind !== 'bound' || !oracleReadsQuiesceWindow(oracle))
-    return
+    return PROCEED
   core.onCounter?.('coding_prove.quiesce.lease_at_round_open')
   try {
     await roundHopQuiesceOf(core, state, core.targetOrigin, state.signal)
+    return PROCEED
   } catch (err) {
-    const code = (err as { code?: unknown } | null)?.code
-    core.onCounter?.(
-      `coding_prove.quiesce.lease_at_round_open_refused.${typeof code === 'string' ? code : 'error'}`,
-    )
+    const raw = (err as { code?: unknown } | null)?.code
+    const code = typeof raw === 'string' ? raw : 'error'
+    core.onCounter?.(`coding_prove.quiesce.lease_at_round_open_refused.${code}`)
+    const reasonCode = state.signal.aborted ? 'run_aborted' : QUIET_WINDOW_LEASE_CONTESTED
+    const msg = err instanceof Error ? err.message : String(err)
+    return {
+      kind: 'refused',
+      result: {
+        confirmed: false,
+        failedStage: 'quiesce_lease_at_round_open',
+        reasonCode,
+        errorClass: reasonCode === 'run_aborted' ? 'script_error' : 'http_error',
+        hint: `exclusive ${core.targetOrigin} quiesce lease refused at round open (${code}); the round did not run: ${msg}`,
+      },
+    }
   }
 }
 

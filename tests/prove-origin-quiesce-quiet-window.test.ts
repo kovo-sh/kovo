@@ -6,7 +6,9 @@
  *    wire (even when that setup goes to another approved origin first); a non-window oracle still leases lazily;
  *  - quiet-window replay: a round whose window settles `foreign_mutations_in_window` because a sibling worker's
  *    mutation raced it is replayed ONCE in a fresh quiet window — the vulnerable twin then confirms, the clean twin
- *    stays unconfirmed (0 FP), and a persistent sibling race still surfaces the reject after the single replay.
+ *    stays unconfirmed (0 FP), and a persistent sibling race still surfaces the reject after the single replay;
+ *  - contested round open: a tenancy round whose target origin is held by a sibling worker queues until the release
+ *    (never runs unleased in parallel); a lease still contested past the wait ceiling rejects the round before any hop.
  *
  * Defensive QA verification only: benign loopback requests against host-owned fixtures.
  */
@@ -18,19 +20,25 @@ import {
 } from '../src/server/boundary/transport/broker-origin-quiesce.ts'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import type { OriginQuiesceLeaseSnapshot } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { ProveOriginQuiescePort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { ex23CrossWorkerDeleteCascadeTwin } from './fixtures/micro-exercises/ex23-cross-worker-delete-cascade-twin.ts'
 import {
   launchExercise,
   type ExerciseMode,
   type LaunchedExercise,
 } from './fixtures/micro-exercises/types.ts'
-import { barrierQuiescePort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  barrierQuiescePort,
+  enterBarrierLikeTransport,
+  proveHostTestPorts,
+} from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const OTHER = 'http://127.0.0.1:10'
@@ -116,6 +124,99 @@ describe('round open: a tenancy round leases its target origin before any setup 
     const h = host('header_contract')
     await h.run()
     assert.equal(h.log[0], `acquire ${OTHER}`, h.log.join(' | '))
+  })
+})
+
+describe('contested round open: a tenancy round never runs unleased beside a sibling hold', () => {
+  /** Worker B's prove host on the run barrier that sibling worker A shares; every hop is admitted like the broker. */
+  function siblingRun(waitMaxMs?: number) {
+    const barrier = new OriginQuiesceBarrierRegistry(
+      waitMaxMs === undefined ? {} : { waitMaxMs },
+    ).forRun('contested')
+    const log: string[] = []
+    const windows: OriginQuiesceLeaseSnapshot[] = []
+    const counters = new Map<string, number>()
+    const port = barrierQuiescePort(barrier, 'asg-b')
+    if (port.kind !== 'bound') throw new Error('bound port expected')
+    const prove = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: 'contested',
+      targetOrigin: ORIGIN,
+      allowedOrigins: [ORIGIN, OTHER],
+      personas: [],
+      originQuiesce: { ...port, release: t => (windows.push(port.release(t)), windows.at(-1)!) },
+      onCounter: (n, d) => void counters.set(n, (counters.get(n) ?? 0) + (d ?? 1)),
+      send: async (_persona, req, signal) => {
+        const origin = new URL(req.url).origin
+        if (req.leaseToken !== undefined) {
+          // Round-leased hop: re-enter B's exclusive hold, recording the origin mutation epoch it lands on.
+          const hop = await barrier.enterHop({
+            ...{ origin, leaseToken: req.leaseToken, workerId: 'asg-b', signal },
+            ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+          })
+          log.push(`B ${req.method} ${origin} @${hop.epoch}`)
+          hop.release()
+        } else {
+          const release = await enterBarrierLikeTransport(barrier, req, signal, 'asg-b')
+          log.push(`B ${req.method} ${origin}`)
+          release()
+        }
+        return { status: 200, headers: {}, body: '{}' }
+      },
+    })
+    const script = `
+      await kovo.http('anonymous', { method: 'POST', url: '${OTHER}/api/setup', json: {} })
+      await kovo.http('anonymous', { method: 'POST', url: '/api/items', json: {} })
+    `
+    const run = () => prove.runProofScript({ oracle: 'tenancy_canary', timeoutMs: 2_000, script })
+    return { barrier, log, windows, counters, run }
+  }
+
+  it('worker B queues behind worker A, then runs inside its own exclusive window', async () => {
+    const h = siblingRun()
+    const leaseA = await h.barrier.acquireExclusiveLease({
+      ...{ origin: ORIGIN, workerId: 'asg-a', signal: null },
+    })
+    const mutateAsA = async () => {
+      const hop = await h.barrier.enterHop({
+        ...{ origin: ORIGIN, leaseToken: leaseA, workerId: 'asg-a', signal: null },
+        ...{ mode: 'EXCLUSIVE_PROVE', mutating: true },
+      })
+      h.log.push('A POST')
+      hop.release()
+      return hop.epoch
+    }
+    await mutateAsA()
+    const roundB = h.run()
+    assert.equal(await settledWithin(roundB, 60), 'pending', 'B waits for the sibling hold')
+    const lastEpochA = await mutateAsA()
+    assert.deepEqual(h.log, ['A POST', 'A POST'], 'no B hop (any origin) went out unleased')
+    const windowA = h.barrier.releaseLease(leaseA)
+    assert.equal(windowA.foreignMutationsInWindow, 0, "B never collided with A inside A's window")
+    const out = await roundB
+    assert.doesNotMatch(String(out.reasonCode), /quiesce|foreign_mutations/, JSON.stringify(out))
+    // B's target hop lands on the very next origin epoch after A's last write: nothing foreign in between.
+    assert.deepEqual(h.log.slice(2), [`B POST ${OTHER} @1`, `B POST ${ORIGIN} @${lastEpochA + 1}`])
+    const targetWindow = h.windows.find(w => w.ownMutatingExchanges > 0)
+    assert.ok(targetWindow, 'B held its own target-origin window')
+    assert.equal(targetWindow.uncertainEpoch, false)
+    assert.ok(targetWindow.lockWaitMs > 0, 'B queued on the barrier instead of proceeding')
+    assert.equal(h.counters.get('coding_prove.quiesce.lease_at_round_open'), 1)
+    assert.ok(![...h.counters.keys()].some(k => k.includes('lease_at_round_open_refused')))
+  })
+
+  it('a lease contested past the wait ceiling rejects the round before any hop (glue, never refuted)', async () => {
+    const h = siblingRun(40)
+    const leaseA = await h.barrier.acquireExclusiveLease({
+      ...{ origin: ORIGIN, workerId: 'asg-a', signal: null },
+    })
+    const out = await h.run()
+    h.barrier.releaseLease(leaseA)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'quiesce_lease_contested', JSON.stringify(out))
+    assert.deepEqual(h.log, [], 'the refused round sent nothing, not even its other-origin setup')
+    assert.equal(h.counters.get('coding_prove.quiesce.lease_at_round_open_refused.wait_timeout'), 1)
+    assert.equal(classifyKernelRejectCode('quiesce_lease_contested'), 'glue')
   })
 })
 
