@@ -180,7 +180,12 @@ function scanKeyTraversalEscapes(
   const sameStore = (u: ParsedSignedCloudUrl) =>
     nonEchoedControlUrls.filter(c => c.host === u.host && c.bucket === u.bucket)
   const inPrefix = (u: ParsedSignedCloudUrl, peers: readonly ParsedSignedCloudUrl[]) =>
-    peers.some(c => u.normalizedParentDir.startsWith(c.normalizedParentDir))
+    peers.some(
+      c =>
+        c.host === u.host &&
+        c.bucket === u.bucket &&
+        u.normalizedParentDir.startsWith(c.normalizedParentDir),
+    )
   for (const prbUrl of nonEchoedProbeUrls) {
     if (nonEchoedControlUrls.some(c => c.signature === prbUrl.signature)) {
       sawSameSignature = true
@@ -197,7 +202,7 @@ function scanKeyTraversalEscapes(
         sawNoTraversalInput = true
         continue
       }
-      // Ablation is bound the same way: one in-prefix URL, and no URL leaving every same-store control prefix.
+      // Ablation is bound the same way: one same-store in-prefix URL, and no URL leaving every same-store control prefix.
       if (
         ablationUrls &&
         !(

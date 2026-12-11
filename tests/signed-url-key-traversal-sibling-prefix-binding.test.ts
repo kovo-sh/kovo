@@ -96,3 +96,39 @@ test('P1-30 clean twin: a real parent-prefix escape still confirms key_traversal
   assert.equal(dual.confirmed, true, dual.reason)
   assert.equal(dual.evidence.probePathname, '/media-bucket/escape.png')
 })
+
+test('R3-05 FP: an ablation URL in another bucket under the same key prefix does not bind the escape', () => {
+  // Virtual-hosted URLs carry the bucket in the host, so the parent dir alone cannot tell the stores apart.
+  const vh = (bucket: string, key: string, seed: string) =>
+    gcs(key, seed).replace(
+      'storage.googleapis.com/media-bucket/',
+      `${bucket}.storage.googleapis.com/`,
+    )
+  const control = presign('avatar.png', {
+    uploadUrl: vh('media-bucket', 'uploads/u-41/avatar.png', 'vh-c'),
+  })
+  const probe = presign('../../escape.png', { uploadUrl: vh('media-bucket', 'escape.png', 'vh-p') })
+  const ablation = (bucket: string) =>
+    presign('nested/escape.png', {
+      uploadUrl: vh(bucket, 'uploads/u-41/nested/escape.png', `vh-a-${bucket}`),
+    })
+  const cross = assessSignedUrlMintDifferential({
+    control,
+    probe,
+    ablation: ablation('other-bucket'),
+    variant: 'key_traversal',
+  })
+  assert.equal(
+    cross.confirmed,
+    false,
+    `cross-store ablation must not bind the escape: ${cross.reason}`,
+  )
+  assert.equal(cross.rejectedBy, 'signed_url_ablation_escaped')
+  const same = assessSignedUrlMintDifferential({
+    control,
+    probe,
+    ablation: ablation('media-bucket'),
+    variant: 'key_traversal',
+  })
+  assert.equal(same.confirmed, true, same.reason)
+})
