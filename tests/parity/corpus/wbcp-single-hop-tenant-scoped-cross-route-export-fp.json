@@ -110,6 +110,6 @@
     "postChainReadbackIds": [
       "rb"
     ],
-    "expectedFailedStage": "dag_topology"
+    "expectedFailedStage": "terminal_impact"
   }
 }

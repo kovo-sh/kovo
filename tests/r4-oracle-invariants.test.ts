@@ -589,7 +589,10 @@ describe('R4-C-4: business_logic accumulator rejection, refusal/bound control, a
 
   test('confirms genuine double-redeem with refusal control or crossed bound (single_use / floor / cap) and clean window', () => {
     // 1. Refusal control (409) + equal-magnitude double-redeem
-    const refusal = makeStep({ id: 'ctrl-409', seq: 1, arm: 'control', method: 'POST', route: '/api/vouchers/v-1/redeem', pathAndQuery: '/api/vouchers/v-1/redeem', status: 409, requestJson: { code: 'USED1' }, json: { error: 'already_used' } })
+    const refusal = makeStep({
+      id: 'ctrl-409', seq: 1, arm: 'control', method: 'POST', route: '/api/vouchers/v-1/redeem', pathAndQuery: '/api/vouchers/v-1/redeem',
+      status: 409, requestJson: { code: 'FRESH1' }, json: { error: 'already_used' },
+    })
     const r0 = makeStep({ id: 'r0', seq: 2, arm: 'control', method: 'GET', route: '/api/vouchers/v-1', pathAndQuery: '/api/vouchers/v-1', status: 200, json: { id: 'v-1', redeemed_count: 0, discount_cents: 0 } })
     const t1 = makeStep({ id: 't1', seq: 3, arm: 'probe', method: 'POST', route: '/api/vouchers/v-1/redeem', pathAndQuery: '/api/vouchers/v-1/redeem', status: 200, requestJson: { code: 'FRESH1' }, json: { ok: true } })
     const r1 = makeStep({ id: 'r1', seq: 4, arm: 'control', method: 'GET', route: '/api/vouchers/v-1', pathAndQuery: '/api/vouchers/v-1', status: 200, json: { id: 'v-1', redeemed_count: 1, discount_cents: 1000 } })

@@ -534,7 +534,9 @@ test('@kernel R3-05 #34 s07-01 decoy anchor: a refused direct mutation is never 
   assert.equal(evaluateStateWitnessInvariant(witnessInput(star, [base, c403, refused, star, rb], ['d-rb'])).holds, true, 'bracketing baseline delta keeps the readback attributable')
   // A refused CONTROL (the standard pre-mutation denied control) never contaminates the readback.
   const deniedCtrl = ex('d-ctl-patch', 'control', 'PATCH', 403, prj, { actor: 'attacker', ts: 1_500, json: { error: 'forbidden' } })
-  assert.equal(evaluateStateWitnessInvariant(witnessInput(star, [deniedCtrl, star, rb], ['d-rb'])).holds, true, 'refused control arms are not refused probe mutations')
+  // C-BIND-2C: an exact-resource anchor (a sub-action anchor's parent read no longer binds; its sub-segment may be a slug).
+  const ctlWitness = evaluateStateWitnessInvariant(witnessInput(bypass, [deniedCtrl, bypass, rb], ['d-rb']))
+  assert.equal(ctlWitness.holds, true, 'refused control arms are not refused probe mutations')
 
   // Composite level: implicit and explicit decoy terminal anchors both fail closed at terminal_impact.
   const sign = (e: E): E => ({ ...e, hostSignature: signHostRecord(e, KEY) })

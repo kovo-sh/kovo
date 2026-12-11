@@ -1147,7 +1147,10 @@ describe('v6-verifier-harden', () => {
     const repeated = assessBusinessLogicImpact({
       impactClass: 'business_logic',
       steps: [
-        { id: 'refusal', arm: 'control', method: 'POST', route: '/api/invites/inv-1/accept', pathAndQuery: '/api/invites/inv-1/accept', status: 409, actor: ownerActor, requestJson: { token: 'used-once' }, json: { error: 'already_accepted' } },
+        {
+          id: 'refusal', arm: 'control', method: 'POST', route: '/api/invites/inv-1/accept', pathAndQuery: '/api/invites/inv-1/accept',
+          status: 409, actor: ownerActor, requestJson: { token: 't1' }, json: { error: 'already_accepted' },
+        },
         { id: 'r0', arm: 'control', method: 'GET', route: '/api/invites/inv-1', pathAndQuery: '/api/invites/inv-1', status: 200, actor: ownerActor, json: { id: 'inv-1', seats_used: 0, accepted_by: [] } },
         { id: 'first', arm: 'probe', method: 'POST', route: '/api/invites/inv-1/accept', pathAndQuery: '/api/invites/inv-1/accept', status: 200, actor: ownerActor, requestJson: { token: 't1' }, json: { ok: true } },
         { id: 'r1', arm: 'control', method: 'GET', route: '/api/invites/inv-1', pathAndQuery: '/api/invites/inv-1', status: 200, actor: ownerActor, json: { id: 'inv-1', seats_used: 1, accepted_by: ['persona_a'] } },

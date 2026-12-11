@@ -227,7 +227,8 @@
     "r305-w0b-ambiguous-cookie-custody-samesite-none-donation-fp",
     "single-hop-own-resource-transition-business-logic-fp",
     "w1c-retry-governor-neon-fp",
-    "xss-escaped-echo-fp"
+    "xss-escaped-echo-fp",
+    "cbind2c-repeated-transition-body-addressed-refusal-fp"
   ],
   "claims/impact+race": [
     "bl-w4-k1-race-untyped-alias-readback-roles-opus-bypass-fp",
@@ -264,8 +265,6 @@
     "v8-m2-r4-kernel-claude-bypass-fp"
   ],
   "dag_topology/multi_hop_chain_incomplete": [
-    "wbcp-single-hop-cross-tenant-export-fp",
-    "wbcp-single-hop-tenant-scoped-cross-route-export-fp",
     "wbcp-single-hop-undeclared-export-hop-fp"
   ],
   "edge_binding/-": [
@@ -536,7 +535,6 @@
     "r305-bh42-rbac-marker-substring-sibling-fp",
     "r305-bh42-rbac-marker-unrelated-field-fp",
     "r305-k4-redeem-absolute-login-bounce-fp",
-    "c13-fp-protocol-bh41-mass-assign-readback-query-unbound",
     "r305-k4-redeem-relative-login-bounce-fp",
     "r305-k4-redeem-dot-segment-login-bounce-fp",
     "r305-k4-redeem-backslash-dot-segment-login-bounce-fp",
@@ -545,9 +543,11 @@
     "r305-bh48-disclosure-unattested-api-key-401-peer-fp",
     "r305-bh48-disclosure-unattested-bearer-401-peer-fp",
     "r305-bh48-disclosure-shared-bearer-superset-peer-fp",
-    "r305-bh48-authz-own-delete-post-delete-peer-404-fp"
+    "r305-bh48-authz-own-delete-post-delete-peer-404-fp",
+    "cbind2c-disclosure-required-role-control-object-fp"
   ],
   "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven": [
+    "c13-fp-protocol-bh41-mass-assign-readback-query-unbound",
     "r305-bl-del-rar-full-shape-self-read-bola-fp",
     "bl-del-k5-cross-tenant-class-own-tenant-stub-opus-bypass-fp",
     "c13-fp-protocol-csrf-no-state-persistence",
@@ -1038,7 +1038,33 @@
     "xhigh-kernel-refused-mutation-unanchored-readback-fp",
     "r305-retired-fix-predicate-multihop-zero-control-terminal-fp",
     "r305-retired-judge-multihop-nonseparating-control-fp",
-    "r305-retired-tier2-sync-own-tenant-flip-fp"
+    "r305-retired-tier2-sync-own-tenant-flip-fp",
+    "wbcp-single-hop-cross-tenant-export-fp",
+    "wbcp-single-hop-tenant-scoped-cross-route-export-fp",
+    "cbind2c-composite-post-mutation-readback-object-fp",
+    "r305-cbind2c-composite-readback-envelope-extra-scalar-fp",
+    "r305-cbind2c-composite-readback-envelope-only-record-fp",
+    "r305-cbind2c-composite-readback-header-shaped-denial-fp",
+    "r305-cbind2c-composite-readback-ancestor-route-fp",
+    "r305-cbind2c-composite-readback-enclosing-id-ancestor-fp",
+    "r305-cbind2c-composite-readback-own-feed-flip-fp",
+    "r305-cbind2c-composite-readback-query-addressed-object-fp",
+    "r305-cbind2c-composite-readback-short-id-ancestor-fp",
+    "r305-cbind2c-composite-readback-slug-addressed-object-fp",
+    "r305-cbind2c-composite-readback-written-value-object-fp",
+    "r305-cbind2c-composite-readback-echoed-parent-id-fp",
+    "r305-cbind2c-composite-readback-page-param-ancestor-fp",
+    "r305-cbind2c-composite-readback-refresh-explained-flip-fp",
+    "r305-cbind2c-composite-readback-incidental-query-object-fp",
+    "r305-cbind2c-composite-readback-scope-id-query-object-fp",
+    "r305-cbind2c-composite-readback-slug-path-ancestor-fp",
+    "r305-cbind2c-composite-readback-scope-id-ancestor-fp",
+    "r305-cbind2c-composite-readback-sibling-mentions-object-fp",
+    "r305-cbind2c-composite-readback-owner-slug-ancestor-fp",
+    "r305-cbind2c-composite-readback-scope-id-child-object-fp",
+    "r305-cbind2c-composite-readback-other-scope-same-child-id-fp",
+    "r305-cbind2c-composite-readback-other-slug-scope-same-child-id-fp",
+    "r305-cbind2c-composite-readback-stale-denial-fp"
   ],
   "terminal_impact/v8_oracle_cross_surface_pivot": [
     "p1-1x-replay-pivot-label-spoof-opus-bypass-fp"

@@ -9,10 +9,12 @@
 import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
+import { exactResourceKey } from '../support/resource-identity.ts'
+import { stableCanonicalJson } from '../support/signed-url-exchange.ts'
 import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../support/typed-outcome.ts'
 import { protocolOperationsAgree } from './victim-setup-idor.ts'
 
-interface BindingStep {
+export interface BindingStep {
   readonly method: string
   readonly route?: string
   readonly pathAndQuery?: string
@@ -64,15 +66,24 @@ const requestPayload = (s: BindingStep): string =>
   s.requestJson !== undefined ? JSON.stringify(s.requestJson, sortedKeys) : (s.requestBody ?? '')
 
 /**
- * Same exact request target AND the same decoded protocol operation. Single-endpoint transports (GraphQL / tRPC /
- * JSON-RPC) carry the object in the payload (inline literals or variables), so their payloads must also be identical.
+ * The one ImpactStep object / operation binder (BH47, BH48, C-BIND-2C): same method, same exact request target (both the
+ * normalized target and the byte-exact resource key, so a host-stamped route template never folds two objects), the same
+ * decoded protocol operation, and the same canonical decoded arguments on EVERY transport. A REST body or query can
+ * address the object (`POST /redeem {id}`), so REST arguments bind too, and the raw payload must be identical on every
+ * transport (an array, scalar or text body decodes to no arguments but still addresses the object).
  */
 export function sameImpactTarget(a: BindingStep, b: BindingStep): boolean {
-  if (!sameReadTarget(a, b)) return false
+  if (a.method.toUpperCase() !== b.method.toUpperCase() || !sameReadTarget(a, b)) return false
+  if (exactResourceKey(a) !== exactResourceKey(b)) return false
   const [da, db] = [decodeStep(a), decodeStep(b)]
+  const args = stableCanonicalJson(da.args)
   return (
     protocolOperationsAgree(da, db) &&
-    (da.transport === 'rest' || requestPayload(a) === requestPayload(b))
+    da.transport === db.transport &&
+    da.operationKey === db.operationKey &&
+    args !== null &&
+    args === stableCanonicalJson(db.args) &&
+    requestPayload(a) === requestPayload(b)
   )
 }
 

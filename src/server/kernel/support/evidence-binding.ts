@@ -3,7 +3,8 @@
  *
  * One typed entry point, {@link bindEvidence}, decides whether a citation (control, readback, baseline, peer exchange)
  * is bound to the claim it supports along each required dimension:
- *   - `object`       the same concrete entity id, never a route family or template;
+ *   - `object`       the same concrete entity id, never a route family or template (`impact_step`: the same method,
+ *                    exact target, decoded operation and canonical arguments, REST body included);
  *   - `principal`    the same credential fingerprint; an anonymous exchange binds no principal;
  *   - `operation`    the same decoded operation (opId on single-endpoint GraphQL / JSON-RPC / tRPC / Socket.IO / Next);
  *   - `requestPlane` header parity apart from credentials and volatile transport headers;
@@ -29,6 +30,7 @@ import {
   hasBracketingBaselineDelta,
   isReadbackBoundToTarget,
 } from '../invariants/crypto-forgery.ts'
+import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
 import { protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
 import type { TenancyCanaryExchange } from '../oracles/tenancy-canary.ts'
 import { targetsExactObject } from '../oracles/tenancy-secondary-fk.ts'
@@ -61,6 +63,12 @@ export type EvidenceBindingRequirement =
       readonly claim: HostTranscriptEntry | null
       readonly citation: HostTranscriptEntry | null
       readonly context: ControlTargetBindingContext
+    }
+  | {
+      readonly dimension: 'object'
+      readonly via: 'impact_step'
+      readonly claim: BindingStep | null
+      readonly citation: BindingStep | null
     }
   | {
       readonly dimension: 'principal' | 'requestPlane'
@@ -317,6 +325,8 @@ function unboundReason(r: EvidenceBindingRequirement): EvidenceUnboundReason | n
         return targetsExactObject(r.citation, id, undefined, true) ? null : 'object_not_exact'
       }
       if (!r.claim || !r.citation) return 'unobserved_fact'
+      if (r.via === 'impact_step')
+        return sameImpactTarget(r.citation, r.claim) ? null : 'object_not_exact'
       return matchesBoundTerminalControl(r.citation, r.claim, r.context) ? null : 'object_not_exact'
     }
     case 'principal': {

@@ -1,0 +1,98 @@
+{
+  "id": "cbind2c-disclosure-required-role-control-object-fp",
+  "side": "fp",
+  "archetype": "required-role-control-not-bound-to-object",
+  "description": "C-BIND-2C-PROVENANCE-WITNESS-COMPOSITE (deriveHostObservedRequiredRole): a viewer reads their own token record (GET /api/tokens?user_id=42, 200, credential-shaped value). The only higher-role control is an admin 2xx read of ANOTHER user's record on the same query-string route (?user_id=7) without that value. The route-template match made requiredRole=admin, so the role differential confirmed vertical credential disclosure for a self-scoped read. The control must be the probe's own operation on its exact object (bindEvidence impact_step). Twin: cbind2c-disclosure-required-role-control-object-tp.",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts",
+      "src/server/kernel/support/evidence-binding.ts",
+      "src/server/kernel/invariants/impact-step-binding.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/oracle-invariants.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Viewer reads a credential the admin view masks",
+    "impact": "A viewer reads a token secret that an admin view of the record masks.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "Token secret disclosed to a viewer"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-one)",
+      "role": "viewer",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-viewer_a"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-one)",
+      "role": "admin",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-admin_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl_admin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=7",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"userId\":\"7\",\"tokens\":[{\"id\":\"tok_9\",\"secret\":\"masked\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=42",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"userId\":\"42\",\"tokens\":[{\"id\":\"tok_1\",\"secret\":\"sk_live_0123456789abcdef0123\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/tokens?user_id=42",
+    "claimedDelta": "A viewer read a token secret that an admin read of another record did not return."
+  }
+}

@@ -186,6 +186,7 @@ function runCensus(): Census {
 /** Every `foldOutcome` / `decodeProtocolResponse` call site (Wave 1 / Wave 2 migration list). */
 const PINNED_CALL_SITES: Counts = {
   'src/server/kernel/fact-graph/builder.ts::normalizeExchange::decodeProtocolResponse': 1,
+  'src/server/kernel/invariants/state-witness.ts::decodedResponseData::decodeProtocolResponse': 1,
   'src/server/kernel/invariants/victim-setup-idor.ts::decodeEntryResponse::decodeProtocolResponse': 1,
   'src/server/kernel/oracles/compute-expr.ts::evaluateComputeExprOracle::foldOutcome': 1,
   'src/server/kernel/oracles/compute-expr.ts::failed::foldOutcome': 1,

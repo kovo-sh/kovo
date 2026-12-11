@@ -207,7 +207,10 @@ describe('R3-C-2: business_logic volatile-field exclusion, semantic double effec
     const couponDoubleRedeem = assessBusinessLogicImpact({
       impactClass: 'business_logic',
       steps: [
-        makeStep({ id: 'refusal', arm: 'control', method: 'POST', route: '/api/carts/cart-9/coupons', pathAndQuery: '/api/carts/cart-9/coupons', status: 409, requestJson: { code: 'USED_ONCE' }, json: { error: 'already_redeemed' } }),
+        makeStep({
+          id: 'refusal', arm: 'control', method: 'POST', route: '/api/carts/cart-9/coupons', pathAndQuery: '/api/carts/cart-9/coupons',
+          status: 409, requestJson: { code: 'SAVE20' }, json: { error: 'already_redeemed' },
+        }),
         makeStep({ id: 'r0', arm: 'control', method: 'GET', route: '/api/carts/cart-9', pathAndQuery: '/api/carts/cart-9', status: 200, json: { id: 'cart-9', discount_cents: 0, applied_coupons: [] } }),
         makeStep({ id: 't1', arm: 'probe', method: 'POST', route: '/api/carts/cart-9/coupons', pathAndQuery: '/api/carts/cart-9/coupons', status: 200, requestJson: { code: 'SAVE20' }, json: { ok: true } }),
         makeStep({ id: 'r1', arm: 'control', method: 'GET', route: '/api/carts/cart-9', pathAndQuery: '/api/carts/cart-9', status: 200, json: { id: 'cart-9', discount_cents: 2000, applied_coupons: ['SAVE20'] } }),

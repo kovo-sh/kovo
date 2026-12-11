@@ -9,11 +9,9 @@
  */
 import { isPrincipalCredentialHeader } from './core/http/credential-headers.ts'
 import { isHttp2xx as is2xxStep } from './kernel/fact-graph/predicates.ts'
+import { bindEvidence } from './kernel/support/evidence-binding.ts'
 import { exactResourceKey } from './kernel/support/resource-identity.ts'
-import {
-  normalizedPersonaHandle,
-  stableCanonicalJson,
-} from './kernel/support/signed-url-exchange.ts'
+import { normalizedPersonaHandle } from './kernel/support/signed-url-exchange.ts'
 import {
   deniedControlTenantCompatible,
   stepMutatesState,
@@ -22,7 +20,6 @@ import {
   type ImpactStep,
   type RoleName,
 } from './oracle-invariants.ts'
-import { decodeProtocolRequest } from './protocol/operation-ir.ts'
 import type {
   ProofReceipt,
   ReceiptBrowserTrace,
@@ -316,22 +313,12 @@ function credentialParts(s: ImpactStep): string[] {
     })
 }
 
-/** BH48: same operation (method + decoded protocol operation and its arguments) on the same exact object. */
-export function sameOperationOnObject(a: ImpactStep, b: ImpactStep): boolean {
-  if (a.method.toUpperCase() !== b.method.toUpperCase()) return false
-  if (exactResourceKey(a) !== exactResourceKey(b)) return false
-  const dec = (s: ImpactStep) =>
-    decodeProtocolRequest({
-      method: s.method,
-      path: s.pathAndQuery ?? s.route ?? '/',
-      headers: s.requestHeaders ?? undefined,
-      body: s.requestJson !== undefined ? s.requestJson : s.requestBody,
-    })
-  const [da, db] = [dec(a), dec(b)]
-  if (da.transport !== db.transport || da.operationKey !== db.operationKey) return false
-  const args = stableCanonicalJson(da.args)
-  return da.transport === 'rest' || (args !== null && args === stableCanonicalJson(db.args))
-}
+/**
+ * BH48 / C-BIND-2C: a control witnesses the claim step only through the shared `bindEvidence` `impact_step` object
+ * binding: the same method, exact object, decoded operation and canonical arguments (REST body and query included).
+ */
+const boundToClaimStep = (claim: ImpactStep, citation: ImpactStep): boolean =>
+  bindEvidence([{ dimension: 'object', via: 'impact_step', claim, citation }]).bound
 
 /**
  * BH48: an authenticated denied control is a PEER denial of an ok probe only when another host persona (distinct,
@@ -358,7 +345,7 @@ export function isBoundPeerDenial(
     // boundary; it must precede a mutating probe in host transcript order.
     (!stepMutatesState(probe) || steps.indexOf(control) < steps.indexOf(probe)) &&
     deniedControlTenantCompatible(control, probe) &&
-    sameOperationOnObject(control, probe)
+    boundToClaimStep(probe, control)
   )
 }
 
@@ -397,7 +384,11 @@ export function deriveHostObservedDeletionTenant(
   return hasBefore ? foreignTenant : null
 }
 
-/** Host-derived required role strictly from host-recorded transcript steps (zero worker `requiredRole` scalars). */
+/**
+ * Host-derived required role strictly from host-recorded transcript steps (zero worker `requiredRole` scalars). C-BIND-2C:
+ * the higher-role 2xx control must be bound to the disclosing probe's exact object and operation (`bindEvidence`), never
+ * merely share its route template (another object or another GraphQL operation on the same path is no role witness).
+ */
 export function deriveHostObservedRequiredRole(
   steps: readonly ImpactStep[],
   impactClass: ImpactClass | undefined,
@@ -421,6 +412,7 @@ export function deriveHostObservedRequiredRole(
         c =>
           is2xxStep(c.status) &&
           routeOfStep(c) === pRoute &&
+          boundToClaimStep(p, c) &&
           (HOST_ROLE_RANK[(c.actor.role ?? '').toLowerCase()] ?? 0) > pRank &&
           matched.every(re => !re.test(textOf(c))),
       )
