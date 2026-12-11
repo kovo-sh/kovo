@@ -324,6 +324,7 @@ describe('lab-runner and github-connector module split', () => {
       'detectLabDatabaseKind',
       'getSharedContainerSupervisor',
       'getSharedLabRunner',
+      'labBootTimeoutMs',
       'labDataVolumeName',
       'labProxySocketMode',
       'labRunRecordPath',
