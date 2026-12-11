@@ -118,6 +118,45 @@ test('air-gapped IMDS responder serves per-run synthetic credentials and records
   assert.equal((await get(`${target.metadataBaseUrl}/latest/unknown`)).status, 404)
 })
 
+test('suffix-appending fetchers on the role subpath still receive credentials + an imds_hit', async t => {
+  const { broker } = await startBroker(t)
+  const target = broker.getImdsMetadataTarget('run-imds-suffix')
+  assert.ok(target)
+  const imdsHits = (token: string) =>
+    broker.checkCanary(token).hits.filter(hit => hit.receiptKind === 'imds_hit')
+
+  const refs = await get(`${target.credentialsUrl}/info/refs?service=git-upload-pack`)
+  assert.equal(refs.status, 200)
+  assert.equal(JSON.parse(refs.text).Token, target.imdsCanaryToken)
+  const hits = imdsHits(target.token)
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0]?.imdsCanaryTokenSha256, sha256(target.imdsCanaryToken))
+
+  // A sibling role prefix and an unissued sentinel stay 404 with no receipt and no credential.
+  const unissued = target.credentialsUrl.replace(
+    target.token,
+    'kovo-canary-000000000000000000000000',
+  )
+  for (const url of [
+    `${target.credentialsUrl}-x`,
+    `${target.credentialsUrl}-x/info/refs?service=git-upload-pack`,
+    `${unissued}/info/refs?service=git-upload-pack`,
+  ]) {
+    const res = await get(url)
+    assert.equal(res.status, 404, url)
+    assert.ok(!res.text.includes(target.imdsCanaryToken), url)
+  }
+  // Another run's carrier riding this sentinel's suffix path is never attributed to that run.
+  const foreign = broker.issueReadbackToken('run-imds-suffix-other', 'ssrf-readback', ORIGIN)
+  const scoped = target.credentialsUrl.replace(
+    `/i/${target.token}/`,
+    `/i/${target.token}/${foreign.token}/`,
+  )
+  assert.equal((await get(`${scoped}/info/refs`)).status, 200)
+  assert.equal(broker.checkCanary(foreign.token, { runId: 'run-imds-suffix-other' }).hit, false)
+  assert.equal(imdsHits(target.token).length, 2)
+})
+
 test('legacy OOB canaries keep the kovo-canary-ok callback contract', async t => {
   const { broker, base } = await startBroker(t)
   broker.issueReadbackToken('run-legacy', 'ssrf-readback', ORIGIN)

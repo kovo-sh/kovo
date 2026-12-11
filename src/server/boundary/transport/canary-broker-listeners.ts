@@ -205,7 +205,9 @@ function imdsReply(
   if (method !== 'GET' && method !== 'HEAD') return notFound(token)
   if (path === IMDS_CREDENTIALS_PATH)
     return { status: 200, contentType: TEXT, body: IMDS_ROLE_NAME, token }
-  if (path !== `${IMDS_CREDENTIALS_PATH}/${IMDS_ROLE_NAME}`) return notFound(token)
+  // Suffix-appending fetchers (git `/info/refs`, Helm `/index.yaml`, ...) still read the role document.
+  const role = `${IMDS_CREDENTIALS_PATH}/${IMDS_ROLE_NAME}`
+  if (path !== role && !path.startsWith(`${role}/`)) return notFound(token)
   const body = JSON.stringify({
     Code: 'Success',
     LastUpdated: new Date(imds.issuedAt).toISOString(),

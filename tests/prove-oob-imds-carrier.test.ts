@@ -54,11 +54,37 @@ const script = (carrier: 'live' | 'imds'): string => `
   await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert }, role: 'control' })
   await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live }, role: 'probe' })
 `
+/** Create -> trigger flow: the deployment fetches `${url}/info/refs?...` (a suffix-appending git-style fetcher). */
+const suffixScript = (carrier: 'live' | 'imds'): string => `
+  const live = kovo.mint('oobCanary', { carrier: '${carrier}' })
+  const inert = kovo.mint('oobCanary', { carrier: 'inert' })
+  const c = await kovo.http('alice', { method: 'POST', url: '/apps', json: { url: inert }, role: 'control' })
+  await kovo.http('alice', { method: 'POST', url: '/apps/' + c.json().id + '/deployments', role: 'afterRead' })
+  const p = await kovo.http('alice', { method: 'POST', url: '/apps', json: { url: live }, role: 'probe' })
+  await kovo.http('alice', { method: 'POST', url: '/apps/' + p.json().id + '/deployments', role: 'afterRead' })
+`
 
 let broker: CanaryBroker
 let target: Server
 let targetOrigin = ''
 let mode: TargetMode = 'blind'
+const apps = new Map<string, string>()
+
+/** Blind fetch: fetch server-side, never echo the body; the clean twin never fetches. */
+async function blindFetch(url: string, retryBackoffMs = 0): Promise<void> {
+  if (mode !== 'blind' || !/^https?:\/\//.test(url)) return
+  // The kernel window is strictly after the probe send (ms clock); a loopback hop can land in the same ms.
+  const arrivedAt = Date.now()
+  while (Date.now() <= arrivedAt) await new Promise(resolve => setTimeout(resolve, 1))
+  const attempt = () => fetch(url, { signal: AbortSignal.timeout(2_000) }).then(r => r.text())
+  // Deploy pipelines retry an unreachable repo once after a backoff (the inert control's `.invalid` host): the
+  // control's create -> deploy watch then deterministically spans the probe's create -> deploy callback latency.
+  await attempt().catch(async () => {
+    if (retryBackoffMs <= 0) return ''
+    await new Promise(resolve => setTimeout(resolve, retryBackoffMs))
+    return attempt().catch(() => '')
+  })
+}
 
 before(async () => {
   broker = new CanaryBroker()
@@ -68,19 +94,21 @@ before(async () => {
     req.on('data', c => (raw += c))
     req.on('end', () => {
       void (async () => {
+        const path = req.url ?? '/'
         const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
-        // Blind fetcher: fetches any absolute URL server-side and never echoes the body; the clean twin never fetches.
-        if (mode === 'blind' && /^https?:\/\//.test(url)) {
-          // The kernel window is strictly after the probe send (ms clock); a loopback hop can land in the same ms.
-          const arrivedAt = Date.now()
-          while (Date.now() <= arrivedAt) await new Promise(resolve => setTimeout(resolve, 1))
-          await fetch(url, { signal: AbortSignal.timeout(2_000) }).then(
-            r => r.text(),
-            () => '',
-          )
+        let reply: Record<string, unknown> = { queued: true }
+        if (path === '/apps') {
+          const id = `app-${apps.size + 1}`
+          apps.set(id, url)
+          reply = { id }
+        } else if (/^\/apps\/[^/]+\/deployments$/.test(path)) {
+          const stored = apps.get(path.split('/')[2] ?? '') ?? ''
+          if (stored) await blindFetch(`${stored}/info/refs?service=git-upload-pack`, 40)
+        } else {
+          await blindFetch(url)
         }
         res.writeHead(202, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ queued: true }))
+        res.end(JSON.stringify(reply))
       })()
     })
   })
@@ -161,6 +189,7 @@ async function proveOob(
   targetMode: TargetMode,
   carrier: 'live' | 'imds',
   oobBroker: ProveOobBroker = broker,
+  proofScript: string = script(carrier),
 ) {
   mode = targetMode
   const factLog = createProveHostFactLog()
@@ -174,7 +203,7 @@ async function proveOob(
     kernel: createProveHostKernel(),
     oobCustody: bindBrokerOobCustody(oobBroker, runId, targetOrigin),
   })
-  const outcome = await host.runProofScript({ oracle: 'oob_custody', script: script(carrier) })
+  const outcome = await host.runProofScript({ oracle: 'oob_custody', script: proofScript })
   return { outcome, factLog }
 }
 
@@ -270,6 +299,34 @@ describe('Tier-B IMDS carrier loopback (blind fetcher vs clean twin)', () => {
   it('a never-fetching clean twin on the imds script rejects with no OOB event (0 FP)', async () => {
     using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
     const { outcome, factLog } = await proveOob('oob-imds-clean', 'clean', 'imds')
+    assert.equal(outcome.confirmed, false)
+    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+})
+
+describe('Tier-B IMDS carrier: create -> trigger suffix-appending fetcher (`${url}/info/refs`)', () => {
+  it('blind suffix fetcher + imds carrier CONFIRMS on the internal_imds_boundary tier', async () => {
+    const run = 'oob-imds-suffix-imds'
+    const { outcome, factLog } = await proveOob(run, 'blind', 'imds', broker, suffixScript('imds'))
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    const events = factLog.listOobEvents()
+    assert.ok(events.length >= 1)
+    for (const e of events) assert.match(JSON.stringify(e), /"tier":"internal_imds_boundary"/)
+  })
+
+  it('blind suffix fetcher + plain live carrier stays oob_external_blind_webhook_only', async () => {
+    const run = 'oob-imds-suffix-live'
+    const { outcome, factLog } = await proveOob(run, 'blind', 'live', broker, suffixScript('live'))
+    assert.equal(outcome.confirmed, false)
+    assert.match(outcome.reasonCode ?? '', /oob_external_blind_webhook_only/)
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+
+  it('the identical suffix flow on a silent clean twin rejects with no OOB event (0 FP)', async () => {
+    using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
+    const run = 'oob-imds-suffix-clean'
+    const { outcome, factLog } = await proveOob(run, 'clean', 'imds', broker, suffixScript('imds'))
     assert.equal(outcome.confirmed, false)
     assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
