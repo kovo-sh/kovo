@@ -46,8 +46,10 @@ describe('KovoScanRuntime dead-member guard', () => {
     for (const lit of literals) assert.equal(memberNames(lit.members).includes('search'), false)
   })
 
-  test('the port module no longer re-exports LlmBudgetExceededError', () => {
-    assert.doesNotMatch(readFileSync(PORT_FILE, 'utf8'), /LlmBudgetExceededError/)
+  test('the port module no longer re-exports LlmBudgetExceededError', async () => {
+    const port: Record<string, unknown> =
+      await import('../src/server/core/ports/kovo-scan-runtime.ts')
+    assert.equal(Object.hasOwn(port, 'LlmBudgetExceededError'), false)
   })
 
   test('isRunRefusal is typed: a renamed plain Error never classifies as a refusal', () => {

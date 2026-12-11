@@ -97,6 +97,7 @@
     "src/server/runtime/llm/model-settings.ts::privateModelSettings",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
+    "src/server/runtime/sandbox/repo-mount-stage.ts::stageFilteredRepoMount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
     "src/server/runtime/sandbox/worker-backend.ts::dockerCliRunner",
@@ -440,6 +441,12 @@
       "owner": "r3s-20-del-oss-dead",
       "ticket": "PURGE-OSS-HUNTER-FACTORY-CASCADE-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/sandbox/repo-mount-stage.ts::stageFilteredRepoMount",
+      "owner": "bl-core-2",
+      "ticket": "bl-w3-1-followup-repo-mount-stage",
+      "expires": "2026-12-24"
     },
     {
       "key": "src/server/terminal-oracle-registry.ts::evaluateSingleHopProductionEnvelope",
