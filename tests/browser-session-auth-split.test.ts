@@ -99,7 +99,6 @@ const PRE_SPLIT_VALUE_EXPORTS = [
   'startInteractiveLoginCapture',
   'summarizeBrowserStorageBundle',
   'updateBrowserSessionPersonaFromAction',
-  'updateBrowserSessionPersonaMeta',
   'wwwSiblingOrigin',
 ]
 

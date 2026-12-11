@@ -1,7 +1,7 @@
 /**
- * Open chain hypotheses (zero LLM, read-only): audit / LLM chain suspects whose declared
- * `Hop 1 -> Hop 2 -> ...` trajectory exceeds the max host-verified CapabilityLedger hop, plus the
- * priority-ordered suspect queue and open-chain stop hold used by assignment dispatch.
+ * Open chain hypotheses (zero LLM, read-only): audit / LLM chain suspects declaring a
+ * `Hop 1 -> Hop 2 -> ...` trajectory, plus the priority-ordered suspect queue and open-chain stop
+ * hold used by assignment dispatch.
  */
 import { isTerminalStepStatus } from '../../../step-status.ts'
 import { DEAD_END_STRIKE_LIMIT } from '../../core/ports/discovery-misc.ts'
@@ -13,10 +13,10 @@ const MAX_PARSED_HOPS = 12
 const HOP_MARKER_RE = /\bhop\s*(\d{1,2})\b/gi
 const HOP_ROUTE_RE = /(?:^|[\s(,])(?:(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+)?(\/[A-Za-z0-9_\-.~:{}[\]/]*)/i
 
-/** Bounded open chain hypothesis: declared hops exceed max host-verified hop depth. */
+/** Bounded open chain hypothesis: a suspect declaring at least one chain hop. */
 export interface WorldGraphOpenChain {
   /** Audit suspect fact id (cite it in `dependsOnFactIds` when proposing the next hop). */
-  id: string; origin: string; declaredHops: number; maxVerifiedHop: number
+  id: string; origin: string; declaredHops: number
   stalledEndpoint?: string; nextHop?: string; attempts: number
 }
 
@@ -62,15 +62,13 @@ function factHopSource(fact: Pick<WorldGraphFactInput, 'summary' | 'data'>): str
 export interface OpenChainHypothesis extends WorldGraphOpenChain { converted: boolean; active: boolean; exhausted: boolean }
 
 /**
- * Derive open chain hypotheses: audit suspects whose declared hop count exceeds the max hop whose
- * endpoint matches a host-verified CapabilityLedger hop. A converted hypothesis is exhausted once
- * `attemptLimit` dependent steps reached a terminal state with none still in flight.
+ * Derive open chain hypotheses: audit suspects declaring at least one chain hop; the stalled hop is
+ * the first declared one. A converted hypothesis is exhausted once `attemptLimit` dependent steps
+ * reached a terminal state with none still in flight.
  */
 export function deriveOpenChainHypotheses(input: {
-  suspects: readonly WorldGraphFactInput[]; verifiedEndpoints: Iterable<string>
-  steps?: readonly OpenChainStepInput[]; attemptLimit?: number
+  suspects: readonly WorldGraphFactInput[]; steps?: readonly OpenChainStepInput[]; attemptLimit?: number
 }): OpenChainHypothesis[] {
-  const verified = new Set([...input.verifiedEndpoints].map(e => normalizeRouteTemplate(e)))
   const limit = Math.max(1, Math.floor(input.attemptLimit ?? DEAD_END_STRIKE_LIMIT))
   const out: OpenChainHypothesis[] = []
   const seen = new Set<string>()
@@ -79,38 +77,26 @@ export function deriveOpenChainHypotheses(input: {
     seen.add(fact.id)
     const hops = parseDeclaredChainHops(factHopSource(fact))
     const declaredHops = hops.reduce((max, h) => Math.max(max, h.hop), 0)
-    const maxVerifiedHop = hops.reduce((max, h) => (h.endpoint && verified.has(h.endpoint) ? Math.max(max, h.hop) : max), 0)
-    if (declaredHops < 1 || maxVerifiedHop >= declaredHops) continue
+    if (declaredHops < 1) continue
     const deps = (input.steps ?? []).filter(step => step.dependsOnFactIds.includes(fact.id))
     const attempts = deps.filter(step => isTerminalStepStatus(step.status)).length
     const active = deps.some(step => !isTerminalStepStatus(step.status))
-    const stalled = hops.find(h => h.hop > maxVerifiedHop)
+    const stalled = hops[0]
     const stalledEndpoint = stalled ? hopRoute(stalled) : ''
     out.push({
-      id: fact.id, origin: fact.origin, declaredHops, maxVerifiedHop,
+      id: fact.id, origin: fact.origin, declaredHops,
       ...(stalledEndpoint ? { stalledEndpoint: cleanText(stalledEndpoint, 72) } : {}),
       ...(stalled?.label ? { nextHop: cleanText(stalled.label, 64) } : {}),
       attempts, converted: deps.length > 0, active, exhausted: !active && attempts >= limit,
     })
   }
-  return out.sort((a, b) => Number(a.exhausted) - Number(b.exhausted) || b.maxVerifiedHop - a.maxVerifiedHop ||
-    b.declaredHops - a.declaredHops || a.id.localeCompare(b.id))
-}
-
-/** Endpoint a host-verified ledger hop landed on (edge metadata first, then its postcondition capability). */
-function ledgerEdgeEndpoint(...sources: Array<Record<string, unknown> | null | undefined>): string | undefined {
-  for (const meta of sources) {
-    for (const key of ['endpoint', 'targetRoute', 'route', 'path']) {
-      const value = meta?.[key]
-      if (typeof value === 'string' && value.trim().startsWith('/')) return value.trim()
-    }
-  }
-  return undefined
+  return out.sort((a, b) => Number(a.exhausted) - Number(b.exhausted) || b.declaredHops - a.declaredHops ||
+    a.id.localeCompare(b.id))
 }
 
 /**
  * Store-backed open chain hypotheses for the stop guard: every untainted audit or LLM chain
- * hypothesis of the run (bounded page), matched against every host-verified CapabilityLedger hop.
+ * hypothesis of the run (bounded page).
  */
 export function collectOpenChainHypotheses(storage: Store, run: Pick<Run, 'id' | 'goalRevision'>): OpenChainHypothesis[] {
   const suspects = [
@@ -118,30 +104,17 @@ export function collectOpenChainHypotheses(storage: Store, run: Pick<Run, 'id' |
     ...storage.listFacts(run.id, { includeTainted: false, kind: 'chain_hypothesis', limit: OPEN_CHAIN_SUSPECT_SAMPLE_LIMIT }),
   ]
   if (!suspects.length) return []
-  const ledger = storage.capabilityLedger(run.id)
-  const verifiedEndpoints = ledger.listCausalEdges().flatMap(edge => {
-    const post = edge.postconditionCapId ? ledger.getCapability(edge.postconditionCapId) : null
-    const endpoint = ledgerEdgeEndpoint(edge.metadata, post?.metadata)
-    return endpoint ? [endpoint] : []
-  })
-  return deriveOpenChainHypotheses({ suspects, verifiedEndpoints, steps: storage.listChainSteps(run.id, run.goalRevision) })
+  return deriveOpenChainHypotheses({ suspects, steps: storage.listChainSteps(run.id, run.goalRevision) })
 }
 
 // ---------------------------------------------------------------------------
-// Recall Lever 1: Priority-Ordered Suspect Queue & Open-Chain Stop Hold
+// Recall Lever 1: Open-Chain Stop Hold
 // ---------------------------------------------------------------------------
 
 /** Wall-clock reserve below which open chain hypotheses no longer hold the run open. */
 export const OPEN_CHAIN_WALL_RESERVE_MS = 60_000
 /** Reserve share of `maxDurationMs` (the smaller of the two reserves applies). */
 export const OPEN_CHAIN_WALL_RESERVE_SHARE = 0.1
-
-export interface SuspectRankKey { priority: number; declaredHops: number; index: number }
-
-/** Deterministic suspect order: priority desc, declared chain hops desc, then record order (`index`). */
-export function rankSuspectsByPriority<T extends SuspectRankKey>(items: readonly T[]): T[] {
-  return [...items].sort((a, b) => b.priority - a.priority || b.declaredHops - a.declaredHops || a.index - b.index)
-}
 
 export interface OpenChainHoldInput {
   /** Converted chain hypotheses whose declared hops exceed their max verified hop (not exhausted). */

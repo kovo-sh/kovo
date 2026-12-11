@@ -6,7 +6,7 @@
 import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
-import type { KovoConcurrencyTopology } from '../core/ports/kovo-scan-runtime.ts'
+import type { KovoConcurrencyTopology, RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
 import type { PersistHostConfirmedReceipt } from './coding-swarm/seam-host-receipt.ts'
@@ -26,6 +26,7 @@ import type { V9WebSocketTransport } from './live-adapters.ts'
 import type { Option7TurnRecord } from './live-transcript-writer.ts'
 import type { GridPrincipal, GridRoute } from './proxy-grid.ts'
 import type { WorkerShellPool } from './worker-shell-pool.ts'
+import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'
 import type { SwarmQuarantineView } from './swarm-wind-down.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 
@@ -103,6 +104,8 @@ export interface V9Option7ExecutionSeam {
     readonly liveRoleDenialLedger?: LiveRoleDenialLedger | null
     /** The run's silent kernel-rejection tap (`ReviewLeadEscrow`): rejected proof rounds become leads. */
     readonly leadTap?: LeadRejectionTap | null
+    /** Persist one worker source lead (`kovo-board lead` / child final reply) to `board_messages`, secrets scrubbed. */
+    readonly persistSwarmLead: (lead: RuntimeSourceLead) => void
     /** Store a host-confirmed proof script as its finding's Gate-6 retest artifact (`finding_prove_artifacts`). */
     readonly persistProveArtifact?: ((findingId: string, artifact: PersistedProveArtifact) => void) | null
     /** Persist a prove-host 2-round receipt no `verify_finding` oracle re-settles (`file_boundary`, `auth_state_machine`). */
@@ -111,6 +114,11 @@ export interface V9Option7ExecutionSeam {
     readonly oobCustody?: ProveOobCustodyPort | null
   }
   readonly deadlineMs?: number
+  /**
+   * The live run's ONE stall-credited horizon (`buildV9LiveSeam`): when bound it IS the run's deadline + signal (its
+   * `deadlineMs` is a live read), so the engine's stop gate and Root runway honor credited provider stalls.
+   */
+  readonly horizon?: StallCreditedRunTimeHorizon
   readonly budgetUsd?: number
   readonly signal?: AbortSignal
   readonly onTurn?: (record: Option7TurnRecord) => void

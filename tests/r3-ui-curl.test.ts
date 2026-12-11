@@ -22,12 +22,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  formatExchangeAsCurl,
-  normalizeCurlHttpMethod,
-  quotePosixShellArg,
-  tokenizeShellArgs,
-} from '../src/components/curl-parser.ts'
 import { httpMethods } from '../src/domain.ts'
 import {
   buildCommandHint,
@@ -36,6 +30,8 @@ import {
 } from '../src/server/receipt-export.ts'
 import { findings as findingsTable, replaySpecs } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
+import { tokenizeCurlArgs } from '../src/shared/curl-parse.ts'
+import { formatExchangeAsCurl, normalizeCurlHttpMethod, quotePosixShellArg } from '../src/shared/curl-parser.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -185,7 +181,7 @@ test('R3-H-7: formatExchangeAsCurl blocks all shell injection classes and preser
     advBody.replace(/\0/g, ''),
   ])
 
-  // Also verify valid methods pass through uppercased and round-trip cleanly via tokenizeShellArgs
+  // Also verify valid methods pass through uppercased and round-trip cleanly via tokenizeCurlArgs
   for (const m of httpMethods) {
     const validCmd = formatExchangeAsCurl({
       method: m.toLowerCase(),
@@ -195,7 +191,7 @@ test('R3-H-7: formatExchangeAsCurl blocks all shell injection classes and preser
     })
     const res = harness.runShell(validCmd)
     assert.deepEqual(res.argv, ['-i', '-X', m, `${origin}/safe/item'1?k=v`, '-H', 'X-Check: ok'])
-    assert.deepEqual(tokenizeShellArgs(validCmd), ['curl', '-i', '-X', m, `${origin}/safe/item'1?k=v`, '-H', 'X-Check: ok'])
+    assert.deepEqual(tokenizeCurlArgs(validCmd), ['curl', '-i', '-X', m, `${origin}/safe/item'1?k=v`, '-H', 'X-Check: ok'])
   }
 })
 

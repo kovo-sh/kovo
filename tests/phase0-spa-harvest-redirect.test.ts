@@ -11,7 +11,7 @@ import {
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import type { PlaywrightPage } from '../src/server/boundary/browser/scoped-browser-types.ts'
-import { interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
+import { HOP_LEASE_ONLY, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   WireTapContext,
   WireTapDeps,
@@ -106,6 +106,7 @@ function tapSite(respond: (pathAndQuery: string) => BrokerExchangeResult, runId?
     pageOrigin: APP,
     persona: 'owner',
     brokerScope: runId ? { runId } : {},
+    quiesceOf: HOP_LEASE_ONLY,
     secrets: [],
     timeoutMs: 5_000,
     signal: AbortSignal.timeout(5_000),

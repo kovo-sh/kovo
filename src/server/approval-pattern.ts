@@ -26,6 +26,8 @@ import {
   isVerifiedReadOnlyGraphqlQuery,
 } from './core/scope/policy.ts'
 import { parseStrictJson } from './core/scope/policy-strict-json.ts'
+import { isDocumentBoundApqExtension } from './core/scope/policy-graphql.ts'
+import { parseGraphqlExecutableDocument } from './core/graphql/lexer.ts'
 import type { EnvironmentMode } from './core/scope/policy.ts'
 import { LEASE_BODY_SCAN_MAX_CHARS, scanLeaseBody } from './core/scope/lease-body-walk.ts'
 import type { LeaseBodyScanResult } from './core/scope/lease-body-walk.ts'
@@ -363,39 +365,78 @@ function isGraphqlPathForLease(pathAndQuery: string): boolean {
   return segments.length > 0 && segments[segments.length - 1]!.toLowerCase() === 'graphql'
 }
 
-function isGraphqlMutationBodyForLease(
+/**
+ * True when one GraphQL document can run a non-`query` operation under the single spec parser
+ * (`core/graphql/lexer.ts`): comments, directives, fragments, and multi-op documents read exactly as a
+ * spec server reads them. A budget-truncated parse fails closed; a non-executable document cannot run.
+ */
+function graphqlDocumentMayMutate(document: string): boolean {
+  const parsed = parseGraphqlExecutableDocument(document, null)
+  return parsed.ok ? parsed.operations.some(op => op.type !== 'query') : parsed.truncated
+}
+
+/**
+ * One GraphQL-over-HTTP envelope (object root, batch element, or URL/form params). A persisted query
+ * (`extensions.persistedQuery`) can resolve server-side to any operation, so it fails closed unless its
+ * hash is bound to the inline document the server then executes.
+ */
+function graphqlEnvelopeMayMutate(item: unknown): boolean {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return false
+  const { query, extensions } = item as Record<string, unknown>
+  const ext = typeof extensions === 'string' ? parseStrictJson(extensions) : extensions
+  // A string the strict validator rejects (duplicate/escaped key, malformed) may still hide a persisted query.
+  if (typeof extensions === 'string' && extensions.trim() !== '' && ext === undefined) return true
+  const persisted =
+    ext !== null && typeof ext === 'object' && !Array.isArray(ext) && Object.prototype.hasOwnProperty.call(ext, 'persistedQuery')
+  if (typeof query !== 'string') return persisted
+  if (persisted && !isDocumentBoundApqExtension(ext, query)) return true
+  return graphqlDocumentMayMutate(query)
+}
+
+/** URL-query or form-urlencoded GraphQL params; every `query` × `extensions` pairing a server may pick is checked. */
+function graphqlParamsMayMutate(params: URLSearchParams): boolean {
+  const extensions = params.getAll('extensions')
+  const queries = params.getAll('query')
+  const exts: Array<string | undefined> = extensions.length > 0 ? extensions : [undefined]
+  if (queries.length === 0) return exts.some(ext => graphqlEnvelopeMayMutate({ extensions: ext }))
+  return queries.some(query => exts.some(ext => graphqlEnvelopeMayMutate({ query, extensions: ext })))
+}
+
+/**
+ * Lease-side GraphQL body class: `mutation` = a document/persisted query that may run a non-`query` operation
+ * (or an unverified request on a GraphQL mount/media type); `ambiguous` = a JSON root the strict validator
+ * rejects (duplicate/escaped keys, malformed), which may hide an operation and therefore fails closed.
+ */
+function classifyGraphqlBodyForLease(
   pathAndQuery: string,
   body: string | null | undefined,
   headers?: Record<string, string>,
   options?: { confirmedEndpoints?: readonly string[]; origin?: string; method?: string },
-): boolean {
+): 'none' | 'mutation' | 'ambiguous' {
   const trimmed = (body ?? '').trim()
   const contentType = leaseHeaderLookup(headers, 'content-type').toLowerCase()
-  if (isGraphqlPathForLease(pathAndQuery)) {
-    return !isVerifiedReadOnlyGraphqlQuery(pathAndQuery, body ?? null, headers, options)
+  if (isGraphqlPathForLease(pathAndQuery) || contentType.includes('application/graphql')) {
+    return isVerifiedReadOnlyGraphqlQuery(pathAndQuery, body ?? null, headers, options) ? 'none' : 'mutation'
   }
-  if (!trimmed || trimmed.length > LEASE_BODY_SCAN_MAX_CHARS) return false
-  if (contentType.includes('application/graphql')) {
-    return !isVerifiedReadOnlyGraphqlQuery(pathAndQuery, body ?? null, headers, options)
-  }
+  // GraphQL-over-HTTP servers also read `query` / `extensions` URL params on POST.
+  const queryAt = pathAndQuery.indexOf('?')
+  const search = queryAt >= 0 ? (pathAndQuery.slice(queryAt + 1).split('#', 1)[0] ?? '') : ''
+  if (search && graphqlParamsMayMutate(new URLSearchParams(search))) return 'mutation'
+  if (!trimmed) return 'none'
+  // Over-cap bodies are refused structurally before this runs; never classify a partial view as safe.
+  if (trimmed.length > LEASE_BODY_SCAN_MAX_CHARS) return 'ambiguous'
+  let mayMutate: boolean
   if (trimmed[0] === '{' || trimmed[0] === '[') {
-    if (!/"query"\s*:|"operations"\s*:|\\u0071/i.test(trimmed)) return false
     // Strict for object AND array roots: a duplicate `query` key must never let the last copy mask a mutation.
     const parsed = parseStrictJson(trimmed)
-    if (parsed === undefined) return true
-    const items = Array.isArray(parsed) ? parsed : [parsed]
-    for (const item of items) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
-      const rec = item as Record<string, unknown>
-      if (typeof rec.query === 'string') {
-        const q = rec.query.trim()
-        if (/^\s*(?:mutation|subscription)\b/i.test(q) || /\b(?:mutation|subscription)\s*(?:[A-Za-z_]\w*)?\s*[({]/i.test(q)) {
-          return true
-        }
-      }
-    }
+    if (parsed === undefined) return 'ambiguous'
+    mayMutate = (Array.isArray(parsed) ? parsed : [parsed]).some(graphqlEnvelopeMayMutate)
+  } else if (contentType.split(';', 1)[0]!.trim() === 'application/x-www-form-urlencoded') {
+    mayMutate = graphqlParamsMayMutate(new URLSearchParams(trimmed))
+  } else {
+    mayMutate = graphqlDocumentMayMutate(trimmed)
   }
-  return false
+  return mayMutate ? 'mutation' : 'none'
 }
 
 /** Lease-side JSON-RPC envelope parse; like admission, a method name never proves a read. */
@@ -497,9 +538,9 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
     : input.mutationKind === 'jsonrpc_mutation' ? 'mutation'
     : classifyJsonRpcForLease(input.body ?? null, input.headers)
 
-  const graphqlMutation =
-    input.mutationKind === 'graphql_mutation_or_unverified' ||
-    isGraphqlMutationBodyForLease(pathAndQuery, input.body ?? null, input.headers, {
+  const graphqlBody =
+    input.mutationKind === 'graphql_mutation_or_unverified' ? 'mutation'
+    : classifyGraphqlBodyForLease(pathAndQuery, input.body ?? null, input.headers, {
       ...(input.confirmedGraphqlEndpoints !== undefined ? { confirmedEndpoints: input.confirmedGraphqlEndpoints } : {}),
       ...(input.origin ? { origin: input.origin } : {}),
       method: effectiveMethod,
@@ -527,11 +568,20 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
         reason: 'Destructive or malformed JSON-RPC payloads are ineligible for durable approval leases.',
       }
     }
-    if (graphqlMutation) {
+    if (graphqlBody === 'mutation') {
       return {
         eligible: false,
         code: 'graphql_mutation',
         reason: 'GraphQL mutations and unverified GraphQL requests are ineligible for durable approval leases.',
+      }
+    }
+    // Broad scopes refuse strict-JSON rejections in the body scan below (`body_unscannable`); a route
+    // lease has no body scan, so an envelope that may hide a GraphQL operation is refused here.
+    if (graphqlBody === 'ambiguous' && input.scope === 'route') {
+      return {
+        eligible: false,
+        code: 'graphql_mutation',
+        reason: 'Strict-JSON-rejected bodies may hide a GraphQL mutation and are ineligible for durable approval leases.',
       }
     }
   }
@@ -566,7 +616,7 @@ export function evaluateLeaseEligibility(input: LeaseEligibilityInput): LeaseEli
       reason: 'High-risk requests must be evaluated by the Safety Judge / human operator and cannot use a lease.',
     }
   }
-  if (graphqlMutation) {
+  if (graphqlBody === 'mutation') {
     return {
       eligible: false,
       code: 'graphql_mutation',

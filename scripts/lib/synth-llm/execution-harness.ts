@@ -19,6 +19,12 @@ import {
   type WorkerBackend,
 } from '../../../src/server/runtime/sandbox/worker-backend.ts'
 import { Store } from '../../../src/server/store.ts'
+import {
+  VERIFY_SETTLEMENT_SOURCES,
+  type VerifySettlementSource,
+  verifySettlementSourceOf,
+} from '../../../src/server/engine/coding-swarm/swarm-floor.ts'
+import type { CanaryListenerOptions } from '../../../src/server/boundary/transport/canary-broker-types.ts'
 import { readWorkerSession } from '../../../src/server/worker-session-reader.ts'
 import { applyEnv, SIM_GATE_NO_CHROMIUM } from '../../../tests/sim/cassette-replay-harness.ts'
 import { createStubWorkerBackend } from '../../../tests/sim/flight-sim.ts'
@@ -100,10 +106,27 @@ export interface SynthExecutionInput {
   /** Default `stub`; `docker` runs sandbox trace modes (scriptRunId / `ctx.prove.*`) on the real worker image. */
   readonly verifier?: SynthVerifierKind
   /**
+   * This run's OOB canary listener, bound on the run's OWN broker before `Execution` starts (never via process-global
+   * `KOVO_CANARY_*`), so concurrent runs keep independent canary endpoints; absent = the broker's env/loopback bind.
+   */
+  readonly canaryListener?: SynthCanaryListener
+  /**
    * Read-only inspection of the run's `Store` after the run settles and before its data dir is torn down (callers
    * extract secret-free structured diagnostics; never persist or return raw rows).
    */
   readonly onBeforeTeardown?: (storage: Store, runId: string) => void
+}
+
+/** Structured-clone-safe subset of `CanaryListenerOptions` a caller may pin per run. */
+export type SynthCanaryListener = Pick<
+  CanaryListenerOptions,
+  'host' | 'advertiseHost' | 'port' | 'publicBaseUrl'
+>
+
+/** Host verdict counts of one settlement source. */
+export interface VerifyTally {
+  readonly confirmed: number
+  readonly rejected: number
 }
 
 export interface SynthExecutionResult {
@@ -119,6 +142,11 @@ export interface SynthExecutionResult {
   readonly eventKinds: Readonly<Record<string, number>>
   /** Secret-free `failedStage|errorCode` tuples of rejected verdicts (structured failure evidence). */
   readonly topRejected: Readonly<Record<string, number>>
+  /**
+   * Verdicts per settlement `source` (`floor` single-hop differential vs `agent_prove` proof script); `untagged` = a
+   * verdict event without the tag, so floor rejections never inflate the agent's rejection denominator.
+   */
+  readonly verifyBySource: Readonly<Record<VerifySettlementSource | 'untagged', VerifyTally>>
   /** Persisted `verification_leads` rows for the run (`0` while the table does not exist yet). */
   readonly unverifiedLeadsCount: number
   readonly leadAdmissionEvaluated: number
@@ -169,7 +197,7 @@ export async function waitSynthRunTerminal(
 
 type EventSnapshot = Pick<
   SynthExecutionResult,
-  'eventKinds' | 'verifyRejections' | 'verifyConfirmations' | 'topRejected'
+  'eventKinds' | 'verifyRejections' | 'verifyConfirmations' | 'topRejected' | 'verifyBySource'
 > &
   LeadEventCounts
 
@@ -181,15 +209,24 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
   let verifyRejections = 0
   let verifyConfirmations = 0
   const topRejected: Record<string, number> = {}
+  const verifyBySource = Object.fromEntries(
+    [...VERIFY_SETTLEMENT_SOURCES, 'untagged' as const].map(s => [
+      s,
+      { confirmed: 0, rejected: 0 },
+    ]),
+  ) as Record<VerifySettlementSource | 'untagged', { confirmed: number; rejected: number }>
   for (const row of rows) {
     eventKinds[row.kind] = (eventKinds[row.kind] ?? 0) + 1
     if (row.kind !== 'v9.option7.verify_result' || !row.detail) continue
     const d = JSON.parse(row.detail) as Record<string, unknown>
+    const bySource = verifyBySource[verifySettlementSourceOf(d)]
     if (d.verified === true) {
       verifyConfirmations += 1
+      bySource.confirmed += 1
       continue
     }
     verifyRejections += 1
+    bySource.rejected += 1
     const key = [d.failedStage ?? d.compositeFailedStage, d.errorCode ?? d.rejectedBy]
       .map(v => String(v ?? '-'))
       .join('|')
@@ -200,6 +237,7 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
     verifyRejections,
     verifyConfirmations,
     topRejected,
+    verifyBySource,
     ...countLeadEvents(rows),
   }
 }
@@ -361,6 +399,7 @@ export async function runSynthExecution(input: SynthExecutionInput): Promise<Syn
       })
     }
     backend = await createRunBackend(input.verifier ?? 'stub', storage)
+    if (input.canaryListener) await runtime.canaryBroker.startListener({ ...input.canaryListener })
     const started = Date.now()
     execution = new Execution(storage, {
       backend,

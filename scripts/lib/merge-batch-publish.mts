@@ -3,6 +3,10 @@
  *
  * With `--push`, every landing (plain batch pass, lone rolling passer, rolling group, bisect half) reaches origin
  * as soon as it lands, not when the whole solo fan-out ends:
+ *   - `createLandingPublisher().land()` sequences one landing: the flocked `prepare` stage (red-lock re-check, base
+ *     CAS, fast-forward feasibility, PASS stamp; base untouched) -> `pushLanding()` -> the `follow` stage that moves
+ *     the local base after origin. Every fail-closed check runs before origin moves; once origin accepted the
+ *     landing it is landed (a local follow failure only warns that local <base> lags origin).
  *   - `pushLanding()` pushes the gated landing commit as a plain fast-forward of origin's <base> (never force)
  *     BEFORE the local CAS fast-forward, so a rejected push never leaves a local-only landing. A rejection where
  *     origin really moved (fetched origin tip not contained in the landing) is `rejected`: merge-batch re-gates
@@ -19,6 +23,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import type { FastForwardResult, LandingStage } from './merge-batch-landing.mts'
 
 const SCRIPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -165,10 +170,41 @@ export interface PublisherIo extends PushIo {
   readonly onLanded: (l: { readonly branches: readonly string[]; readonly sha: string }) => void
 }
 
+export type LandOutcome =
+  /** `localLag`: origin accepted the landing but the local `follow` fast-forward failed (local <base> lags). */
+  | { readonly kind: 'landed'; readonly localLag: string }
+  | { readonly kind: 'rejected'; readonly originTip: string }
+  /** A fail-closed landing check refused; nothing was published and the base is untouched. */
+  | { readonly kind: 'refused'; readonly ff: Exclude<FastForwardResult, { ok: true }> }
+
 export function createLandingPublisher(io: PublisherIo) {
   let pushedSha = ''
   let syncedSha = ''
   return {
+    /** One landing: `prepare` -> push -> `follow` with --push, else the single `full` flocked fast-forward. */
+    land(l: Landing, ff: (stage: LandingStage) => FastForwardResult): LandOutcome {
+      const pre = ff(io.push ? 'prepare' : 'full')
+      if (!pre.ok) return { kind: 'refused', ff: pre }
+      const pushed = this.push(l)
+      if (pushed?.kind === 'rejected') return { kind: 'rejected', originTip: pushed.originTip }
+      if (pushed) {
+        const r = ff(pushed.kind === 'pushed' ? 'follow' : 'full')
+        if (!r.ok && pushed.kind !== 'pushed') return { kind: 'refused', ff: r }
+        const lag = r.ok
+          ? ''
+          : r.status === 'BASE_MOVED'
+            ? `${io.base} moved to ${r.current}`
+            : r.reason
+        if (lag)
+          io.warn(
+            `--push: ${l.sha.slice(0, 8)} is on origin but local ${io.base} did not follow (${lag})`,
+          )
+        this.landed(l, pushed)
+        return { kind: 'landed', localLag: lag }
+      }
+      this.landed(l, null)
+      return { kind: 'landed', localLag: '' }
+    },
     /** Before the local fast-forward: publish the landing to origin (null when --push is off). */
     push(l: Landing): PushOutcome | null {
       if (!io.push) return null
@@ -203,7 +239,9 @@ export function createLandingPublisher(io: PublisherIo) {
     /** End-of-run housekeeping over the final landed base. */
     finish(finalSha: string, opts: HookOpts, deps: HookDeps): HookOutcome {
       if (syncedSha !== finalSha) io.startSync()
-      const catchUp = io.push && pushedSha !== finalSha
+      // Nothing to catch up when the final local base is contained in the last pushed landing (a lagging follow).
+      const catchUp =
+        io.push && pushedSha !== finalSha && !(pushedSha && io.isAncestor(finalSha, pushedSha))
       const out = runPostLandingHooks({ ...opts, push: catchUp }, deps)
       return io.push && !catchUp ? { push: 'ok', ...out } : out // every landing already reached origin
     },

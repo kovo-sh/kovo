@@ -9,8 +9,9 @@
  *   - board delivery: the Root reads every foreign board event; a child reads its O(N) scoped view
  *     (`SwarmBoard.readScopedDeltaFor`: confirmations, notes addressed to it, overlapping-lease lifecycle), counted as
  *     `coding_swarm.board.scoped_delivery`;
- *   - control dispatch: Root control calls go to the run's `RootOrchestrator` as ordered barriers; an accepted
- *     `finish_scan` ends the Root session (in-flight sub-workers are drained by the engine);
+ *   - control dispatch: Root control calls go to the run's `RootOrchestrator`; `spawn_worker` / `message_worker`
+ *     are concurrent (several spawns in one turn fan out together), `wait_for_workers` / `finish_scan` stay ordered
+ *     barriers; an accepted `finish_scan` ends the Root session (in-flight sub-workers are drained by the engine);
  *   - egress: an `audit` child never reaches the target (`kovo-run` is refused before any broker exchange); the Root's
  *     own `kovo-run` rounds are counted as `coding_swarm.root.direct_kovo_run`;
  *   - narration: a tool-less Root reply is NEVER terminal (one `[host notice]` fact line is appended); a child's
@@ -19,8 +20,16 @@
  *     `proves_run` facts (`coding_swarm.root.host_facts_injected`).
  */
 import type { Tool } from '@earendil-works/pi-ai'
-import { COORDINATOR_SWARM_TOOLS, type RootWorkerMode } from './coordinator-tool-surface.ts'
+import {
+  COORDINATOR_SWARM_TOOLS,
+  FINISH_SCAN_PI_TOOL,
+  MESSAGE_WORKER_PI_TOOL,
+  SPAWN_WORKER_PI_TOOL,
+  WAIT_FOR_WORKERS_PI_TOOL,
+  type RootWorkerMode,
+} from './coordinator-tool-surface.ts'
 import type { RootOrchestrator } from './root-orchestration.ts'
+import { isZeroEgressKovoRun } from './kovo-run-render.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardDelta } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
@@ -107,12 +116,31 @@ export function unseenBoardEvents(
   }
 }
 
-/** Root control calls are ordered barriers (one at its index); every other call keeps the bash scheduling. */
+/**
+ * Root control scheduling: `spawn_worker` / `message_worker` settle synchronously inside the orchestrator (slot check,
+ * lease claim and launch / board post run without an await, ids assigned in call-index order), so a turn's spawns fan
+ * out together; `wait_for_workers` and `finish_scan` are ordered barriers (one at its index). An unknown name settles
+ * as the orchestrator's usage error (ordered). Every non-control call keeps the bash scheduling.
+ */
+function rootControlScheduling(name: string): ToolCallScheduling {
+  switch (name) {
+    case SPAWN_WORKER_PI_TOOL.name:
+    case MESSAGE_WORKER_PI_TOOL.name:
+      return 'concurrent'
+    case WAIT_FOR_WORKERS_PI_TOOL.name:
+    case FINISH_SCAN_PI_TOOL.name:
+    default:
+      return 'ordered'
+  }
+}
+
 export function sessionCallScheduling(
   role: SwarmSessionRole,
   call: SwarmLlmToolCall,
 ): ToolCallScheduling {
-  return isRootControl(role, call) ? 'ordered' : codingSwarmCallScheduling(call)
+  return isRootControl(role, call)
+    ? rootControlScheduling(call.function.name)
+    : codingSwarmCallScheduling(call)
 }
 
 /** One Root control call's tool output; `finished` once `finish_scan` was accepted. */
@@ -140,10 +168,14 @@ export async function dispatchRootControl(
   }
 }
 
-/** `kovo-run` admission: an audit child is refused before any broker exchange; the Root's own runs are counted. */
+/**
+ * `kovo-run` admission: an audit child is refused before any broker exchange unless `argv` sends zero requests
+ * (`--help`, `--prove <oracle> --dry-run`); the Root's own runs are counted.
+ */
 export function kovoRunRefusal(
   role: SwarmSessionRole,
   counter: SwarmCounter,
+  argv: readonly string[],
 ): CodingSwarmToolOutput | null {
   switch (role.kind) {
     case 'root':
@@ -151,6 +183,10 @@ export function kovoRunRefusal(
       return null
     case 'child':
       if (role.mode === 'verify') return null
+      if (isZeroEgressKovoRun(argv)) {
+        counter('worker.audit_kovo_run_zero_egress')
+        return null
+      }
       counter('worker.audit_kovo_run_refused')
       return usageError(
         'kovo-run: this audit-mode worker has no target egress; read the source, post leads with kovo-board ' +

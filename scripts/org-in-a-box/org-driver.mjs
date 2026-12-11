@@ -218,8 +218,10 @@ async function inspect() {
     const verify = byKind('v9.option7.verify_result')
     const sdkUnavailable = events.filter(e => /SDK files are unavailable/i.test(allText(e))).length
     const dockerProxyErrors = events.filter(e => /docker-proxy|tcp:\/\/docker-proxy|HTTP 403 from docker|Error response from daemon/i.test(allText(e))).length
-    const seedInvariantFailures = byKind('planner.seed_invariants_exhausted').length
-      + byKind('planner.lifecycle_warning').filter(e => /seed/i.test(String(e.detail.hook ?? e.detail.site ?? ''))).length
+    // The seedInvariants retry ledger (and its `planner.seed_invariants_exhausted` event) is retired, and no live
+    // lifecycle hook name contains "seed", so the old filtered count was always 0. Every non-fatal planner
+    // lifecycle failure now counts; `seedInvariantFailures` stays the key run-org-in-a-box.sh's scorecard reads.
+    const plannerLifecycleWarnings = byKind('planner.lifecycle_warning').length
     const boardIdle = byKind('run.invariant_violation').filter(e => /working_board_member_idle/.test(allText(e))).length
     const personaRefreshFailed = byKind('persona.refresh_failed').length
     const noTranscriptEvents = events.filter(e => e.message.includes(NO_TRANSCRIPT)).length
@@ -246,13 +248,14 @@ async function inspect() {
         const staged = [e.detail.failedStage, e.detail.rejectedBy].filter(Boolean).join(': ') // C17 verify_result detail
         return String(e.detail.scriptReason ?? e.detail.reason ?? staged).slice(0, 320)
       }),
-      sdkUnavailable, dockerProxyErrors, seedInvariantFailures, boardIdle, personaRefreshFailed, noTranscriptEvents, personaEvents,
+      sdkUnavailable, dockerProxyErrors, plannerLifecycleWarnings, seedInvariantFailures: plannerLifecycleWarnings,
+      boardIdle, personaRefreshFailed, noTranscriptEvents, personaEvents,
       coverage: { exchangeOrigins: exOrigins.map(r => ({ origin: r.origin, n: Number(r.n) })), endpointOrigins: epOrigins, quarantined },
       wbPlan: { present: Boolean(wb), auditMode: wb?.detail?.auditMode ?? null, packedFiles: packed.length, packedRepos: packedRepos.length, parseSources: (wb?.detail?.chunkResults ?? []).map(c => c.source ?? c.parseSource ?? null) },
       staticSurface: staticSurface ? {
         reposDetected: staticSurface.reposDetected ?? null, reposIndexed: staticSurface.reposIndexed ?? null,
         routeIrRecords: staticSurface.routeIrRecords ?? null, staticRoutes: staticSurface.staticRoutes ?? null,
-        sinkHypotheses: staticSurface.sinkHypotheses ?? null, policyLeads: staticSurface.policyLeads ?? null,
+        policyLeads: staticSurface.policyLeads ?? null,
         deployedApps: workspaceScope?.deployedApps ?? null, quarantinedApps: workspaceScope?.quarantinedApps ?? null,
       } : null,
       llmUnbound,

@@ -26,11 +26,6 @@ import {
   toBrokerRequest,
   type V9EgressCtx,
 } from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  tenantIsolationPoisoning,
-  tenantPairTaintSource,
-} from '../src/server/verify/compiler/trace-witness-replayer.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -386,29 +381,10 @@ function cookiePersonas(): Map<string, ResolvedPersona> {
   )
 }
 
-function grantLog(steps: { actor: string; status: number; path: string; body: unknown }[]) {
-  const log = new HostFactLog()
-  steps.forEach((s, i) =>
-    log.recordExchange({
-      exchangeId: `hx_${i + 1}`,
-      origin: 'http://x.test',
-      method: 'POST',
-      pathAndQuery: s.path,
-      status: s.status,
-      requestHeaders: { 'content-type': 'application/json' },
-      rawRequestBody: JSON.stringify(s.body),
-      responseHeaders: { 'content-type': 'application/json' },
-      rawResponseBody: '{}',
-      actor: s.actor,
-    }),
-  )
-  return log
-}
-
 const INVITE_PATH = '/api/org/invites'
 const foreignEmailInvite = { loginOrEmail: 'org_b_owner@org-b.example.com', role: 'Admin' }
 
-test('email local-part: foreign handle@domain with loginConfig null is refused pre-egress and taints post-egress', () => {
+test('email local-part: foreign handle@domain with loginConfig null is refused pre-egress', () => {
   const personas = cookiePersonas()
   const index = selfGrantGuardIndexFor(personas)
   const req = {
@@ -424,13 +400,6 @@ test('email local-part: foreign handle@domain with loginConfig null is refused p
     granteeTenant: 'org-b',
   })
   assert.throws(() => assertNoCrossTenantSelfGrant(index, req), CrossTenantSelfGrantBlocked)
-  // Same request recorded as a 2xx on the run log poisons (org-a victim, org-b attacker) only — directional.
-  const log = grantLog([
-    { actor: 'org_a_owner', status: 200, path: INVITE_PATH, body: foreignEmailInvite },
-  ])
-  assert.equal(tenantIsolationPoisoning(log, personas, 'org-a', 'org-b'), 'hx_1')
-  assert.equal(tenantPairTaintSource(log, 'org-a', 'org-b'), 'hx_1')
-  assert.equal(tenantIsolationPoisoning(log, personas, 'org-b', 'org-a'), null)
 })
 
 test('email local-part: unrelated, own, and same-tenant emails and free-text mentions are never self-grants', () => {
@@ -449,15 +418,9 @@ test('email local-part: unrelated, own, and same-tenant emails and free-text men
     assert.equal(detectCrossTenantSelfGrant(index, req), null, bodyText)
     assert.doesNotThrow(() => assertNoCrossTenantSelfGrant(index, req), bodyText)
   }
-  const log = grantLog([
-    ...benign.map(body => ({ actor: 'org_a_owner', status: 200, path: INVITE_PATH, body })),
-    // A refused (non-2xx) foreign invite reached the target but granted nothing.
-    { actor: 'org_a_owner', status: 403, path: INVITE_PATH, body: foreignEmailInvite },
-  ])
-  assert.equal(tenantIsolationPoisoning(log, personas, 'org-a', 'org-b'), null)
 })
 
-test('taint classifier is the guard detector: PUT path, GraphQL literal, PATCH, own tenant, unattributed actor', () => {
+test('guard detector: PUT path, GraphQL literal, PATCH, own tenant, unattributed actor', () => {
   const personas = cookiePersonas()
   const index = selfGrantGuardIndexFor(personas)
   const detect = (personaHandle: string, method: string, url: string, body: unknown = null) =>
@@ -476,14 +439,4 @@ test('taint classifier is the guard detector: PUT path, GraphQL literal, PATCH, 
   )
   assert.equal(detect('org_a_member', 'POST', '/x', { loginOrEmail: 'org_a_owner' }), null)
   assert.equal(detect('ghost', 'POST', '/x', { loginOrEmail: 'org_a_owner' })?.grantorTenant, null)
-  // Unattributed grantor with no recorded actor tenant fails closed in the taint ledger.
-  const log = grantLog([
-    {
-      actor: 'ghost',
-      status: 201,
-      path: INVITE_PATH,
-      body: { loginOrEmail: 'org_b_owner@b.example' },
-    },
-  ])
-  assert.equal(tenantIsolationPoisoning(log, personas, 'org-a', 'org-b'), 'hx_1')
 })

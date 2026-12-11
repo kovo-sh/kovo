@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import test, { describe } from 'node:test'
 import { defineLatePort } from '../src/server/core/ports/late-port.ts'
 import { prepareVerifyScript } from '../src/server/core/ports/runtime-execution-ports.ts'
-import { detectKovoVerifyScriptAliases } from '../src/server/verify/script/verify-runner.ts'
 
 const SDK = "import { runEntrypoint as __kovo_run } from './kovo_verify.ts'\n"
 
@@ -18,12 +17,6 @@ function prepared(code: string): string {
 }
 
 describe('AST verify-script normalizer', () => {
-  test('`export default` inside a template literal is not rewritten', () => {
-    const code = 'const s = `\nexport default 1`\nconsole.log(s)'
-    assert.equal(prepared(code), code)
-    assert.deepEqual(detectKovoVerifyScriptAliases(code), [])
-  })
-
   test('`ctx` only in a comment or string runs verbatim (no fabricated entrypoint)', () => {
     const code = "// uses ctx later\nconsole.log('ctx')"
     assert.equal(prepared(code), code)
@@ -58,19 +51,6 @@ describe('AST verify-script normalizer', () => {
       entry,
       `${SDK}import a from './kovo_verify.ts'\nawait __kovo_run((\nasync function (ctx) { await import('./kovo_verify.ts') }\n), "T")\n`,
     )
-  })
-
-  test('SDK-argument alias keys come from object literals only', () => {
-    assert.deepEqual(
-      detectKovoVerifyScriptAliases("await ctx.http_send({ route: '/a' }) // { persona: 'x' }"),
-      [],
-    )
-    assert.deepEqual(detectKovoVerifyScriptAliases("await ctx.http_send({ persona: 'x' })"), [
-      'sdk_arg:persona',
-    ])
-    assert.deepEqual(detectKovoVerifyScriptAliases('const verify = async (ctx) => {}'), [
-      'script:named_verify_fn',
-    ])
   })
 })
 

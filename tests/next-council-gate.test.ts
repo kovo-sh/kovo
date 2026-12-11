@@ -49,7 +49,8 @@ function base(over: Record<string, unknown> = {}) {
   return {
     now: NOW,
     redLock: { present: false, reason: null },
-    activeCouncils: 0,
+    codingCouncils: 0,
+    deliberatingCouncils: 0,
     activePlanTitles: [],
     activeWave0Pct: null,
     queuedBlueprints: 0,
@@ -129,7 +130,7 @@ describe('next-council-gate YIELD branch', () => {
   })
 
   it('yields on a full council pipeline, met recall target, and low headroom', () => {
-    assert.equal(evaluate({ ...cliff, activeCouncils: 2 }).reason, 'council_pipeline_full')
+    assert.equal(evaluate({ ...cliff, codingCouncils: 3 }).reason, 'council_pipeline_full')
     assert.equal(evaluate({ ...cliff, recallPct: 82 }).reason, 'recall_target_met')
     assert.equal(
       evaluate({ recallPct: 82, cleanTwinFp: 1, ...cliff }).action,
@@ -140,7 +141,11 @@ describe('next-council-gate YIELD branch', () => {
       'PROPOSE_NEXT_COUNCIL',
     )
     assert.equal(evaluate({ ...cliff, headroomPct: 24.9 }).reason, 'low_cluster_headroom')
+    // `--skip-telemetry-probe` (no pool source) keeps null headroom/quota open; a failed live probe fails closed.
     assert.equal(evaluate({ ...cliff, headroomPct: null }).action, 'PROPOSE_NEXT_COUNCIL')
+    const down = evaluate({ ...cliff, headroomPct: null, poolUnavailable: true })
+    assert.equal(down.action, 'YIELD')
+    assert.equal(down.reason, 'pool_status_unavailable')
   })
 
   it('splits coding vs deliberating councils: 3 coding or 2 deliberating fill the pipeline', () => {
@@ -205,7 +210,16 @@ describe('next-council-gate YIELD branch', () => {
     assert.deepEqual(gate.countCouncils(pri, { proposals }, Date.parse(NOW)), {
       codingCouncils: 2,
       deliberatingCouncils: 2,
+      staleLaunchedCouncils: [],
     })
+    // An unsynced launched entry untouched past the window is surfaced, never auto-expired.
+    const stale = [...proposals, { id: 'C13', status: 'launched', updatedAt: at(72) }]
+    const counted = gate.countCouncils(pri, { proposals: stale }, Date.parse(NOW))
+    assert.equal(counted.codingCouncils, 3)
+    assert.deepEqual(counted.staleLaunchedCouncils, ['C13'])
+    const full = evaluate({ ...cliff, ...counted })
+    assert.equal(full.reason, 'council_pipeline_full')
+    assert.deepEqual(full.signals.staleLaunchedCouncils, ['C13'])
   })
 
   it('yields silently when no trigger fires', () => {
@@ -254,15 +268,15 @@ describe('next-council-gate REFRESH_DATA_FIRST branch', () => {
 
 describe('next-council-gate PROPOSE_NEXT_COUNCIL triggers', () => {
   it('RUNWAY_PIPELINING: Wave 0 crossed with an empty blueprint queue', () => {
-    const r = evaluate({ activeCouncils: 1, activeWave0Pct: 75, queuedBlueprints: 0 })
+    const r = evaluate({ codingCouncils: 1, activeWave0Pct: 75, queuedBlueprints: 0 })
     assert.equal(r.action, 'PROPOSE_NEXT_COUNCIL')
     assert.deepEqual(r.triggers, ['RUNWAY_PIPELINING'])
     assert.equal(r.candidates[0].topic, 'runway:next-blueprint')
     assert.equal(
-      evaluate({ activeCouncils: 1, activeWave0Pct: 75, queuedBlueprints: 1 }).action,
+      evaluate({ codingCouncils: 1, activeWave0Pct: 75, queuedBlueprints: 1 }).action,
       'YIELD',
     )
-    assert.equal(evaluate({ activeCouncils: 1, activeWave0Pct: 60 }).action, 'YIELD')
+    assert.equal(evaluate({ codingCouncils: 1, activeWave0Pct: 60 }).action, 'YIELD')
   })
 
   it('FUNNEL_CLIFF: multi-app reject cluster >= 5 and ubCeiling > confirmed', () => {
@@ -312,7 +326,7 @@ describe('next-council-gate PROPOSE_NEXT_COUNCIL triggers', () => {
 describe('next-council-gate candidate slate', () => {
   it('ranks the top 3 deterministically with evidence, lease status, and anti-FP notes', () => {
     const r = evaluate({
-      activeCouncils: 1,
+      codingCouncils: 1,
       activePlanTitles: ['C40 Collapse missing_premise wall'],
       rejectionClusters: [
         { reasonCode: 'missing_premise', total: 30, apps: ['grafana', 'twenty', 'xwiki'] },
@@ -351,7 +365,7 @@ describe('next-council-gate candidate slate', () => {
           targetApps: [],
         },
       ],
-      { nowMs: Date.parse(NOW), signals: { activeCouncils: 1 } },
+      { nowMs: Date.parse(NOW), signals: { codingCouncils: 1 } },
     )
     assert.equal(debt[0].leaseStatus, 'WAIT_FOR_CUTOVER')
   })
@@ -759,5 +773,53 @@ describe('next-council-gate RECOMMEND_TRAJECTORY_AUDIT (diminishing returns)', (
     const r2 = cli(sb, args)
     assert.equal(r2.json.action, 'YIELD')
     assert.equal(r2.json.trajectoryAudit.evidence.lastAuditAt, '2026-12-05T00:00:00.000Z')
+  })
+})
+
+describe('next-council-gate host state resolution (real process)', () => {
+  /** Host env minus every `KOVO_*` override (the hermetic runner injects `suiteStateEnv` state dirs). */
+  const hostEnv = (over: Record<string, string>) => {
+    const env: Record<string, string> = {}
+    for (const [k, v] of Object.entries(process.env))
+      if (v !== undefined && !k.startsWith('KOVO_') && k !== 'NODE_TEST_CONTEXT') env[k] = v
+    return { ...env, ...over }
+  }
+  const run = (cwd: string, env: Record<string, string>, args: string[]) => {
+    const r = spawnSync(process.execPath, [SCRIPT, '--json', '--now', NOW, ...args], {
+      encoding: 'utf8',
+      cwd,
+      env,
+    })
+    return { code: r.status, stderr: r.stderr, json: r.status === 0 ? JSON.parse(r.stdout) : null }
+  }
+
+  it('reads main-red.lock under ~/.config/kovo even when KOVO_STATE_DIR points elsewhere', () => {
+    const { dir: home } = sandbox()
+    const { dir: state } = sandbox()
+    mkdirSync(join(home, '.config', 'kovo'), { recursive: true })
+    writeFileSync(join(home, '.config', 'kovo', 'main-red.lock'), 'merge gate red\n')
+    const env = hostEnv({ HOME: home, KOVO_STATE_DIR: state })
+    const r = run(state, env, ['--skip-telemetry-probe'])
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.json.reason, 'main_red_lock')
+    assert.equal(r.json.redLockReason, 'merge gate red')
+  })
+
+  it('yields pool_status_unavailable when the live pool probe fails', () => {
+    const { dir: home } = sandbox()
+    const { dir: state } = sandbox()
+    // Only the pool probe reads the corrupt registry: the gate's warm-farm topology comes from its own file.
+    writeFileSync(join(state, 'compute-pool.json'), '{corrupt')
+    const node = { apps: ['grafana'], role: 'headless', maxStandingContainers: 1 }
+    const topology = { schema: 'warm-farm-topology/v1', nodes: { w1: node } }
+    writeFileSync(join(state, 'warm-farm-topology.json'), JSON.stringify(topology))
+    const env = hostEnv({ HOME: home, KOVO_STATE_DIR: state })
+    const r = run(state, env, ['--non-test-commits-since-sweep', '0', '--coding-councils', '0'])
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.json.action, 'YIELD')
+    assert.equal(r.json.reason, 'pool_status_unavailable')
+    assert.equal(r.json.sources.pool, 'unavailable')
+    assert.ok(r.json.probeErrors.some((e: string) => e.startsWith('pool_status_unavailable:')))
+    assert.ok(r.json.probeErrors.some((e: string) => e.startsWith('bl_audit_root_missing:')))
   })
 })

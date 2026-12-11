@@ -93,45 +93,14 @@ export function dedupePendingQueueItems(items: readonly QueueItem[]): DedupedQue
   return groups
 }
 
-const normOrg = (o: string) => o.trim().toLowerCase().replace(/\/+$/, '')
-
-/**
- * Compute IDs of OTHER currently pending approvals that will ALSO be resolved by executing
- * `scope` on `ap` (used for both blast-radius preview counts and optimistic queue updates).
- */
-export function matchingPendingApprovalIds(
-  ap: Pick<Approval, 'id' | 'origin' | 'method' | 'pathAndQuery' | 'riskLevel'>,
-  activePending: readonly Pick<Approval, 'id' | 'origin' | 'method' | 'pathAndQuery' | 'riskLevel'>[],
-  scope: ApprovalScope,
-): string[] {
-  if (scope === 'once') return []
-  const orig = normOrg(ap.origin)
-  const meth = ap.method.trim().toUpperCase()
-  const key = scope === 'route' ? approvalRouteDedupeKey(ap) : ''
-  const pref = scope === 'prefix' ? eligibleApprovalPrefixPattern(ap) : null
-  const base = pref ? pref.slice(0, -3) : ''
-  if (scope === 'prefix' && !pref) return []
-  if (scope === 'host_nondestructive' && !isHostNonDestructiveEligibleCard(ap)) return []
-  return activePending.filter(o => {
-    if (o.id === ap.id) return false
-    if (scope === 'route') return approvalRouteDedupeKey(o) === key
-    if (normOrg(o.origin) !== orig) return false
-    if (scope === 'host_nondestructive') return isHostNonDestructiveEligibleCard(o)
-    if (o.method.trim().toUpperCase() !== meth || !eligibleApprovalPrefixPattern(o)) return false
-    const n = normalizeClientApprovalPath(o.pathAndQuery)
-    return Boolean(n) && !n.includes('%2a') && (n === base || n.startsWith(`${base}/`))
-  }).map(o => o.id)
-}
-
 export function formatApprovalBlastRadius(opts: {
   ap: Pick<Approval, 'origin' | 'method' | 'pathAndQuery' | 'personaHandle'>
   scope: ApprovalScope
   routePattern: string
   prefixPattern: string | null
-  extraResolvedCount: number
-  serverPreview?: ApprovalBlastRadiusPreview | null
+  serverPreview: ApprovalBlastRadiusPreview | null
 }): string {
-  const total = opts.serverPreview ? Math.max(1, opts.serverPreview.pendingApprovalCount) : opts.extraResolvedCount + 1
+  const total = Math.max(1, opts.serverPreview?.pendingApprovalCount ?? 1)
   const extra = total - 1
   return formatApprovalScopeHint(opts.scope, {
     method: opts.ap.method,
@@ -168,7 +137,7 @@ function commandFor(
     const asset = model.run.candidates.find(c => c.origin === x.origin && model.run.approved.includes(c.id))
     return {
       action: 'inject_hint',
-      hint: `Follow up on ${host(x.origin)} · ${prettyCat(x.category)}: ${x.summary}`.slice(0, 2000),
+      hint: `Follow up on ${host(x.origin)} · ${prettyCat(x.category)}: ${x.summary}`,
       ...(asset ? { targetAssetId: asset.id } : {}),
     }
   }
@@ -210,13 +179,8 @@ function runDecision(
   const command = commandFor(it, act, model, resolvedScope, opts.crossPersona)
   if (!command) return false
 
-  let alsoKeys: string[] = [...(opts.alsoKeys ?? [])]
-  if (it.kind === 'approval' && resolvedScope && alsoKeys.length === 0) {
-    const pendingPool = opts.crossPersona
-      ? q.activePendingApprovals
-      : q.activePendingApprovals.filter(other => (other.personaHandle?.trim() || null) === (it.ap.personaHandle?.trim() || null))
-    alsoKeys = matchingPendingApprovalIds(it.ap, pendingPool, resolvedScope).map(id => 'ap:' + id)
-  }
+  // Sibling cards come only from the server preview's `pendingApprovalIds`; without one, the next refresh resolves them.
+  const alsoKeys = opts.alsoKeys ?? []
   const affectedSet = new Set([key, ...alsoKeys])
   const order = visibleOrder.length ? visibleOrder : openKeys(q)
   const idx = order.indexOf(key)
@@ -260,7 +224,6 @@ function useAsk() {
 function useQueueKeys(priority: number) {
   const nav = useNav()
   const model = useRunModel()
-  const q = useDecisions()
   const decide = useDecide()
   const ask = useAsk()
   const cur = () => (nav.sel?.kind === 'queue' ? nav.sel.id : null)
@@ -270,10 +233,8 @@ function useQueueKeys(priority: number) {
     const it = model.queueItem.get(key)
     const a = actionsFor(it).find(x => x[2] === l)
     if (!a) return false
-    if (it?.kind === 'approval' && a[0] === 'deny') {
-      const siblingIds = matchingPendingApprovalIds(it.ap, q.activePendingApprovals, 'route')
-      return decide(key, 'deny', siblingIds.length > 0 ? { scope: 'route' } : undefined) ? undefined : false
-    }
+    // Route-scoped deny: the server also denies duplicate pending cards for the same route (none → plain deny).
+    if (it?.kind === 'approval' && a[0] === 'deny') return decide(key, 'deny', { scope: 'route' }) ? undefined : false
     return decide(key, a[0]) ? undefined : false
   }
   useShortcuts([
@@ -618,7 +579,7 @@ function QueueInspector({ sel }: InspectorProps) {
   const ask = useAsk()
   const [previewScope, setPreviewScope] = useState<ApprovalScope | null>(null)
   const [crossPersona, setCrossPersona] = useState(false)
-  const [serverPreviews, setServerPreviews] = useState<Record<ApprovalScope, ApprovalBlastRadiusPreview> | null>(null)
+  const [serverPreviews, setServerPreviews] = useState<Awaited<ReturnType<typeof previewApprovalBlastRadiusAction>> | null>(null)
   const it = model.queueItem.get(sel.id)
   const pendingApprovalId = it?.kind === 'approval' && it.ap.status === 'pending' ? it.ap.id : null
   useEffect(() => {
@@ -676,11 +637,8 @@ function QueueInspector({ sel }: InspectorProps) {
     ? (serverPreviews?.prefix.pattern || clientPrefix)
     : null
   const hostEligible = Boolean(envCard && isHostNonDestructiveEligibleCard(envCard) && (serverPreviews ? serverPreviews.host_nondestructive.eligible : true))
-  const routeSiblings = activeApproval ? matchingPendingApprovalIds(activeApproval, q.activePendingApprovals, 'route') : []
+  const siblingKeys = (s: ApprovalScope) => (serverPreviews?.[s].pendingApprovalIds ?? []).map(id => 'ap:' + id)
   const effectivePreviewScope: ApprovalScope = previewScope ?? primaryScope
-  const pendingPool = activeApproval
-    ? (crossPersona ? q.activePendingApprovals : q.activePendingApprovals.filter(o => (o.personaHandle?.trim() || null) === (activeApproval.personaHandle?.trim() || null)))
-    : []
   const activeServerPreview = serverPreviews?.[effectivePreviewScope] ?? null
   const blastRadiusText = activeApproval
     ? formatApprovalBlastRadius({
@@ -688,7 +646,6 @@ function QueueInspector({ sel }: InspectorProps) {
         scope: effectivePreviewScope,
         routePattern,
         prefixPattern,
-        extraResolvedCount: matchingPendingApprovalIds(activeApproval, pendingPool, effectivePreviewScope).length,
         serverPreview: activeServerPreview,
       })
     : null
@@ -715,7 +672,9 @@ function QueueInspector({ sel }: InspectorProps) {
       onMouseLeave={() => setPreviewScope(null)}
       onFocus={() => setPreviewScope(s)}
       onBlur={() => setPreviewScope(null)}
-      onClick={() => decide(it.key, 'approve', { scope: s, ...(s !== 'once' && crossPersona ? { crossPersona: true } : {}) })}
+      onClick={() => decide(it.key, 'approve', {
+        scope: s, alsoKeys: siblingKeys(s), ...(s !== 'once' && crossPersona ? { crossPersona: true } : {}),
+      })}
     >
       {opts.primary && <Icon name="check" />}{label}{opts.primary && <Kbd inverted className="ml-0.5">A</Kbd>}
     </button>
@@ -748,7 +707,7 @@ function QueueInspector({ sel }: InspectorProps) {
       <PaneBody><div className={cn(RW.detail, 'pb-6')}>
         {banner}
         {it.kind === 'finding' ? <ReadFinding it={it} />
-          : it.kind === 'approval' ? <ReadApproval it={it} now={now} duplicateCount={routeSiblings.length + 1} />
+          : it.kind === 'approval' ? <ReadApproval it={it} now={now} duplicateCount={siblingKeys('route').length + 1} />
             : it.kind === 'follow' ? <ReadFollow it={it} />
               : <ReadConsent />}
       </div></PaneBody>
@@ -803,7 +762,7 @@ function QueueInspector({ sel }: InspectorProps) {
               type="button"
               className={runBtn({ variant: 'default', size: 'sm' })}
               data-testid="approval-btn-deny"
-              onClick={() => decide(it.key, 'deny', routeSiblings.length > 0 ? { scope: 'route' } : undefined)}
+              onClick={() => decide(it.key, 'deny', { scope: 'route', alsoKeys: siblingKeys('route') })}
             >
               <Icon name="x" />Deny<Kbd className="ml-0.5">D</Kbd>
             </button>

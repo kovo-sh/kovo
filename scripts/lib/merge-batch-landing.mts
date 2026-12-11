@@ -89,7 +89,7 @@ export function identityEnv(repo: string): Record<string, string> {
 }
 
 const REF_UPDATE_SH = `set -u
-base_ref="$1"; old="$2"; new="$3"; label="$4"; red_lock="\${5:-}"; waived_ino="\${6:-}"; waived_body="\${7:-}"; note="$8"
+base_ref="$1"; old="$2"; new="$3"; label="$4"; red_lock="\${5:-}"; waived_ino="\${6:-}"; waived_body="\${7:-}"; note="$8"; stage="$9"
 if [ -n "$red_lock" ] && [ -e "$red_lock" ]; then
   ino="$(ls -di -- "$red_lock" 2>/dev/null | awk '{print $1}')"
   if [ -z "$waived_ino" ] || [ "$ino" != "$waived_ino" ] || ! printf '%s' "$waived_body" | cmp -s - "$red_lock"; then
@@ -98,24 +98,37 @@ if [ -n "$red_lock" ] && [ -e "$red_lock" ]; then
 fi
 cur="$(git rev-parse --verify --quiet "refs/heads/$base_ref^{commit}")" || { echo "FF_FAILED base ref missing"; exit 4; }
 [ "$cur" = "$old" ] || { echo "BASE_MOVED $cur"; exit 3; }
-if ! err="$(git notes --ref=refs/notes/merge-gate add -f -m "$note" "$new" 2>&1 >/dev/null)"; then
-  echo "STAMP_FAILED $(printf '%s' "$err" | tail -n 1)"; exit 6
-fi
 wt=""; path=""
 while IFS= read -r line; do
   case "$line" in "worktree "*) path="\${line#worktree }";; "branch refs/heads/$base_ref") wt="$path"; break;; esac
 done <<EOF
 $(git worktree list --porcelain)
 EOF
+if [ -n "$wt" ] && ! git -C "$wt" read-tree -n -m -u "$old" "$new" >/dev/null 2>&1; then
+  echo "FF_FAILED base worktree $wt blocks the fast-forward"; exit 4
+fi
+if ! err="$(git notes --ref=refs/notes/merge-gate add -f -m "$note" "$new" 2>&1 >/dev/null)"; then
+  echo "STAMP_FAILED $(printf '%s' "$err" | tail -n 1)"; exit 6
+fi
+[ "$stage" = prepare ] && { echo OK; exit 0; }
 if [ -n "$wt" ]; then git -C "$wt" merge --ff-only --quiet "$new" >/dev/null 2>&1 || { echo "FF_FAILED merge --ff-only in $wt"; exit 4; }
 else git update-ref -m "merge-batch: Fast-forward $label" "refs/heads/$base_ref" "$new" "$old" || { echo "FF_FAILED update-ref refused"; exit 4; }; fi
 echo OK`
+
+/**
+ * `full`: the whole landing below. With --push the landing splits around the push so every fail-closed check
+ * precedes publication: `prepare` runs the red-lock / CAS / fast-forward-feasibility checks and the PASS stamp, then
+ * stops (base untouched); `follow` (origin already accepted the landing) only CAS-moves the local base after it —
+ * a red lock that appears once the landing is published can no longer veto it, only split origin from local.
+ */
+export type LandingStage = 'full' | 'prepare' | 'follow'
 
 /**
  * Stamp `merge-gate: PASS <sha256(old|new|tree|gate cmd)> <tree>` on `newSha`, then CAS fast-forward
  * refs/heads/<base> from `oldSha`, all under a short repo-wide flock (.git/kovo-ref-update.lock).
  * `redLockFile` (optional): refuse with BLOCKED_RED_MAIN when it exists, checked under that same flock —
  * unless it still is exactly the `waived` snapshot (same inode + content) that --clear-red-lock observed at preflight.
+ * A base worktree whose local files would block `merge --ff-only` refuses before the stamp (FF_FAILED).
  */
 export function fastForward(
   repo: string,
@@ -125,6 +138,7 @@ export function fastForward(
   label: string,
   redLockFile = '',
   waived: RedLockSnapshot | null = null,
+  stage: LandingStage = 'full',
 ): FastForwardResult {
   const common = git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
   const tree = git(repo, ['rev-parse', '--verify', `${newSha}^{tree}`])
@@ -142,10 +156,11 @@ export function fastForward(
     oldSha,
     newSha,
     label,
-    redLockFile,
+    stage === 'follow' ? '' : redLockFile,
     waived?.ino || '',
     waived?.content ?? '',
     `merge-gate: PASS ${digest} ${tree.out}`,
+    stage,
   ]
   const env = ensureKovoTmpEnv({ ...process.env, ...identityEnv(repo) })
   const hasFlock = spawnSync('flock', ['--version'], { encoding: 'utf8' }).status === 0

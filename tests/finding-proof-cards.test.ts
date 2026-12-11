@@ -24,7 +24,8 @@ const GENERIC_REMEDIATION = 'Enforce server-side version/config hardening, stric
 const GENERIC_RECHECK = 'Re-run the corroborated confirmation-kernel oracle against the patched deployment.'
 const COMPOSITE_REASON = 'CompositeProofReceipt confirmed (1 hop(s), 0 verified causal edge(s), mode=fresh_clean_replay).'
 const UPLOAD_REASON = `Confirmed unbounded gcs_v4 upload URL on storage.googleapis.com/dyad-chat-upload minted for "anon" (${EX_UP[1]}) matching dyad-sh/dyad-chat-uploader/index.js:<anonymous>.`
-const XFF_REASON = `Confirmed X-Forwarded-For rate-limit bypass on POST ${XF}/v1/auth/login: baseline 903->902->901 (step 1), spoofed 198.51.100.77 986->985, control 900.`
+// Kernel wording (`xff-ratelimit-bypass.ts`): prose is parsed for legacy facts only, never classified.
+const XFF_REASON = `Confirmed XFF rate-limit bypass on POST ${XF}/v1/auth/login: baseline 903->902->901 (step 1), spoofed 198.51.100.77 986->985, control 900.`
 
 function uploadEvidence(mintedAt: number) {
   return {
@@ -79,7 +80,9 @@ describe('[5B] oracle evidence parsing (legacy + structured payloads)', () => {
 
   it('classifies families and only pairs genuine two-exchange differentials', () => {
     assert.equal(classifyProofFamily({ category: 'unrestricted_upload' }, null, false), 'upload_policy')
-    assert.equal(classifyProofFamily({ reason: XFF_REASON }, null, false), 'xff_ratelimit')
+    assert.equal(classifyProofFamily({ category: 'rate_limit_bypass', reason: XFF_REASON }, null, false), 'xff_ratelimit')
+    assert.equal(classifyProofFamily({}, { verification: { rule: 'xff_ratelimit_bypass' } }, false), 'xff_ratelimit')
+    assert.equal(classifyProofFamily({ reason: XFF_REASON }, null, false), 'differential', 'reason prose alone never picks the family')
     assert.equal(classifyProofFamily({}, { verification: { rule: 'signed_url_upload_policy' } }, false), 'upload_policy')
     assert.equal(classifyProofFamily({ reason: COMPOSITE_REASON }, null, false), 'access_chain')
     assert.equal(classifyProofFamily({ category: 'broken-access-control' }, null, true), 'access_chain')

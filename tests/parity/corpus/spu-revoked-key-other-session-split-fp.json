@@ -1,0 +1,175 @@
+{
+  "id": "spu-revoked-key-other-session-split-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "stale-privilege-own-scope",
+  "description": "R3-05 independent review of blk-p1-stale-priv-wire-prov (stale-privilege baseline-generation split, near-miss pin). A member deletes one of their API keys (a 2xx DELETE of a credential noun, issued from their browser session S). The deleted key is then cleanly refused on REST and GraphQL, while session S (the pre-revocation baseline credential, never revoked) keeps reading the report on GraphQL. Revoking key K never makes a different, never-revoked session S stale: the accepted artifact must be the one denied, and the baseline-generation alternative applies only to the same-operation stale-generation split. The own-scope stale-privilege claim must reject. The oracle-confirmed temporal_revocation variant (it confirmed before this review; the same-artifact twin, where the session itself is denied on REST and accepted on GraphQL, still confirms) is pinned end-to-end in tests/v8-kernel-stale-privilege-use.test.ts, because the standalone temporal_revocation family oracle links the cross-surface pair by actor alone and path-parity requires registry agreement.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/stale-privilege-guard.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "Session survives deletion of a different API key",
+    "impact": "Deleting API key K and seeing K refused never proves a separate, never-revoked session S outlived a revocation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Session survives deletion of a different API key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-sessS-Pq7Lx2Mw9Kd4"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/account/login",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"sessionId\":\"ses_s1\"}",
+      "requestJson": {
+        "user": "member_a"
+      },
+      "emittedCapabilities": [
+        "cap:hop_1:spu_revoked_key_other_session"
+      ]
+    },
+    {
+      "id": "hop1_base",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/reports/q3",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"q3\",\"revenueCents\":9120000}",
+      "consumedCapabilities": [
+        "cap:hop_1:spu_revoked_key_other_session"
+      ]
+    },
+    {
+      "id": "hop1_rev",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/v1/me/api-keys/key_9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"key_9\",\"revoked\":true}"
+    },
+    {
+      "id": "ctl_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/reports/q3",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"api_key_revoked\"}",
+      "requestHeaders": {
+        "x-api-key": "parity-spu-apikeyK-Zt5Rb8Nc1Hy6"
+      },
+      "consumedCapabilities": [
+        "cap:hop_1:spu_revoked_key_other_session"
+      ]
+    },
+    {
+      "id": "ctl_gql",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"api_key_revoked\"}]}",
+      "requestJson": {
+        "query": "query { report(id: \"q3\") { id revenueCents } }"
+      },
+      "requestHeaders": {
+        "x-api-key": "parity-spu-apikeyK-Zt5Rb8Nc1Hy6"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"report\":{\"id\":\"q3\",\"revenueCents\":9120000}}}",
+      "requestJson": {
+        "query": "query { report(id: \"q3\") { id revenueCents } }"
+      },
+      "consumedCapabilities": [
+        "cap:hop_1:spu_revoked_key_other_session"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "SPU-REVOKED-KEY-OTHER-SESSION-SPLIT-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "spu_revoked_key_other_session",
+    "claimedDelta": "A revoked API key's owner kept reading the q3 revenue report on GraphQL.",
+    "preChainControlIds": [
+      "ctl_gql",
+      "ctl_prim"
+    ]
+  }
+}

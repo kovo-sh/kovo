@@ -118,7 +118,7 @@ describe('engine prompt/tool parity: prompts name only tools the engine offers',
       targetMode: { kind: 'blackbox', liveBaseUrl: TARGET },
       floorSummary: 'floor: 0 confirmed',
       maxChildren: 0,
-      wireIndex: { path: '/kovo-shared/wire-index.jsonl', frames: 0 },
+      wireIndex: { path: '/kovo-shared/wire-index.jsonl' },
       repoTopology: null,
     })
     assert.deepEqual(unbacked(rootBrief, offered), [])

@@ -387,3 +387,154 @@ test('@kernel B/C/D (hardened): post-revocation read-echo capability seal, unrec
   assert.equal(resSelf.confirmed, false)
   assert.equal(resSelf.rejectedBy, 'terminal_impact_unproven', resSelf.reason)
 })
+
+// ---------------------------------------------------------------------------------------------
+// Wire-credential vocabulary (no cookie-name wordlist), query parsing, and revocation binding
+// ---------------------------------------------------------------------------------------------
+
+/** Cookie-session temporal revocation: an unlisted framework session cookie is denied on REST after logout, accepted on GraphQL. */
+function cookieTemporalChain(secCookie: string) {
+  const cap = 'cap:hop_1:spu_cookie_session', capX = { consumedCapabilities: [cap] }
+  const sess = { cookie: '.AspNetCore.Cookies=CfDJ8gen1Qw7Lp2Kx9' }
+  const gql = { query: 'query { report(id: "q3") { id revenueCents } }' }, report = { id: 'q3', revenueCents: 9_120_000 }
+  const login = ex('ck-login', 'probe', 'POST', 200, '/v1/account/login', {
+    requestJson: { user: 'member_a' }, json: { ok: true, sessionId: 'ses_ck1' }, extra: { emittedCapabilities: [cap] },
+  })
+  const base = ex('ck-base', 'probe', 'GET', 200, '/v1/reports/q3', { headers: sess, json: report, extra: capX })
+  const rev = ex('ck-rev', 'probe', 'POST', 200, '/v1/account/logout', { headers: sess, json: { ok: true } })
+  const prim = ex('ck-prim', 'control', 'GET', 401, '/v1/reports/q3', { headers: sess, json: { error: 'session_revoked' }, extra: capX })
+  const ctl = ex('ck-gql-ctl', 'control', 'POST', 401, '/graphql', {
+    headers: { cookie: '.AspNetCore.Cookies=CfDJ8oldRevoked00' }, requestJson: gql, json: { errors: [{ message: 'session_revoked' }] },
+  })
+  const sec = ex('ck-sec', 'probe', 'POST', 200, '/graphql', {
+    headers: { cookie: secCookie }, requestJson: gql, json: { data: { report } }, extra: capX,
+  })
+  const r = receiptOf('spu-cookie-temporal', 'stale_privilege_use',
+    [{ hopId: 'hop_1', exs: [login, base, rev], produced: [cap] }, { hopId: 'hop_2', exs: [sec], consumed: [cap] }],
+    [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }], [ctl.exchangeId, prim.exchangeId], {
+      oracleFamily: 'temporal_revocation',
+      oracleInput: {
+        credentialKind: 'session', preRevocationBaselineExchangeId: base.exchangeId, revocationEventExchangeId: rev.exchangeId,
+        primaryDeniedCheckExchangeId: prim.exchangeId, secondarySuccessExchangeId: sec.exchangeId,
+      },
+    })
+  return { r, entries: [login, base, rev, prim, ctl, sec] }
+}
+
+test('@kernel B: a regenerated session cookie under a name outside any cookie vocabulary rejects; the SAME cookie confirms', () => {
+  const regen = cookieTemporalChain('.AspNetCore.Cookies=CfDJ8gen2Zt5Rb8Nc1')
+  const res = verify(regen.r, regen.entries)
+  assert.equal(res.confirmed, false, 'an unlisted regenerated session cookie must never be unobservable (fail-open)')
+  assert.ok(res.reason.includes('credential_regenerated_after_revocation'), res.reason)
+  const same = cookieTemporalChain('.AspNetCore.Cookies=CfDJ8gen1Qw7Lp2Kx9')
+  const ok = verify(same.r, same.entries)
+  assert.equal(ok.confirmed, true, ok.reason)
+})
+
+test('@kernel B (helper): a broker-attested custody header outside the forwarding vocabulary is a credential component', () => {
+  const prov = (h: string) => ({
+    wireCredentialProvenance: { ...mutated.wireCredentialProvenance, authMutated: false, headerNames: [h], vaultHeaderNames: [h] },
+  })
+  const rev = ex('ha-rev', 'probe', 'POST', 200, '/v1/sessions/revoke', {
+    headers: { 'private-token': 'glpat-gen1Aa11' }, json: { revoked: true }, extra: prov('private-token'),
+  })
+  const mk = (id: string, tok: string) => ex(id, 'probe', 'GET', 200, '/v1/billing/invoices/inv_9', {
+    headers: { 'private-token': tok }, json: { id: 'inv_9', tenantId: 'org_b' }, extra: prov('private-token'),
+  })
+  const run = (term: E) =>
+    evaluateStalePrivilegeUseGuard(params(term, { chainExchangeIds: [rev.exchangeId, term.exchangeId], entries: [rev] }))
+  assert.equal(run(mk('ha-same', 'glpat-gen1Aa11')), null)
+  assert.ok(run(mk('ha-fresh', 'glpat-gen2Bb22'))?.includes('credential_regenerated_after_revocation'))
+})
+
+test('@kernel A (helper): query parsing keeps every parameter after the first "?" (a later "?" never truncates the comparison)', () => {
+  const term = ex('hq-term', 'probe', 'GET', 200, '/v1/files/f_1?sig=good0001&expires=99?scope=own', { json: { id: 'f_1', tenantId: 'org_b' } })
+  const ctl = ex('hq-ctl', 'control', 'GET', 403, '/v1/files/f_1?sig=bad00001&expires=99?scope=all', { json: { error: 'forbidden' } })
+  const run = (c: E) => evaluateStalePrivilegeUseGuard(params(term, { terminalCtrl: c, preChainControlIds: [c.exchangeId], entries: [c] }))
+  assert.equal(run(ctl), null, 'non-signature parameters differ, so this is not a signature-only variation')
+  const sigOnly = ex('hq-sig', 'control', 'GET', 403, '/v1/files/f_1?sig=bad00001&expires=99?scope=own', { json: { error: 'bad_signature' } })
+  assert.ok(run(sigOnly)?.includes('control_credential_mutated'))
+})
+
+test('@kernel C.1 (helper): an unbound revocation-shaped event by ANOTHER principal never proves revocation', () => {
+  const OTHER: Persona = { handle: 'member_b', role: 'member', tenant: 'org_a', label: 'member (org_a)' }
+  const cred = { authorization: 'Bearer sess_gen1_Pq7Lx2Mw9Kd4' }
+  const base = ex('hx-base', 'probe', 'GET', 200, '/v1/admin/reports', { headers: cred, json: { reports: [{ id: 'r1' }] } })
+  const mkRev = (persona: Persona, entityId?: string) => ex(`hx-rev-${persona.handle}-${entityId ?? 'none'}`, 'probe', 'POST', 200,
+    '/v1/sessions/ses_9/revoke', {
+      persona, headers: { authorization: `Bearer ${persona.handle}-tok` }, json: { revoked: true },
+      ...(entityId ? { extra: { entityId } } : {}),
+    })
+  const decoy = mkRev(OTHER), bound = mkRev(OTHER, 'member_a'), self = mkRev(MEMBER)
+  const prim = ex('hx-prim', 'control', 'GET', 403, '/v1/admin/reports', { headers: cred, json: { error: 'forbidden' } })
+  const sec = ex('hx-sec', 'probe', 'GET', 200, '/v1/admin/reports', { headers: cred, json: { reports: [{ id: 'r1' }] } })
+  const run = (rev: E) => evaluateStalePrivilegeUseGuard(params(sec, {
+    hasForeignTenantData: false, temporalOracleConfirmed: true, oracleFamily: 'temporal_revocation', terminalCtrl: prim,
+    preChainControlIds: [prim.exchangeId], chainExchangeIds: [base.exchangeId, rev.exchangeId, sec.exchangeId], entries: [base, rev, prim],
+    oracleInput: {
+      preRevocationBaseline: base.exchangeId, revocationEvent: rev.exchangeId,
+      primaryDeniedCheck: prim.exchangeId, secondarySuccess: sec.exchangeId,
+    },
+  }))
+  assert.ok(run(decoy)?.startsWith('terminal_impact_unproven'), 'unrelated principal revocation decoy must reject')
+  assert.equal(run(bound), null, 'a revocation bound to the replayed principal entity confirms')
+  assert.equal(run(self), null, 'self-service revocation by the replayed principal confirms')
+})
+
+test('@kernel C.1: a revocation of session B / API key K (then denied) never proves a different accepted session A was revoked', () => {
+  const A = { authorization: 'Bearer sess_A_Pq7Lx2Mw9Kd4' }, B = { authorization: 'Bearer sess_B_Zt5Rb8Nc1Hy6' }
+  const K = { 'x-api-key': 'key_K_Hy6Wd3Vb8Rt1' }
+  const cap = 'cap:hop_1:spu_sess', capX = { consumedCapabilities: [cap] }
+  const gql = { query: 'query { report(id: "q3") { id revenueCents } }' }, report = { id: 'q3', revenueCents: 9_120_000 }
+  let n = 0
+  const run = (
+    revHeaders: Record<string, string>, denied: Record<string, string> = B, [revMethod, revPath] = ['POST', '/v1/account/logout'],
+  ) => {
+    const id = `lo-${++n}`
+    const login = ex(`${id}-login`, 'probe', 'POST', 200, '/v1/account/login', {
+      requestJson: { user: 'member_a' }, json: { ok: true }, extra: { emittedCapabilities: [cap] },
+    })
+    const base = ex(`${id}-base`, 'probe', 'GET', 200, '/v1/reports/q3', { headers: A, json: report, extra: capX })
+    const loginB = ex(`${id}-loginB`, 'probe', 'POST', 200, '/v1/account/login', {
+      headers: B, requestJson: { user: 'member_a' }, json: { ok: true },
+    })
+    const rev = ex(`${id}-rev`, 'probe', revMethod, 200, revPath, { headers: revHeaders, json: { ok: true } })
+    const prim = ex(`${id}-prim`, 'control', 'GET', 401, '/v1/reports/q3', {
+      headers: denied, json: { error: 'session_revoked' }, extra: capX,
+    })
+    const ctl = ex(`${id}-ctl`, 'control', 'POST', 401, '/graphql', {
+      headers: denied, requestJson: gql, json: { errors: [{ message: 'session_revoked' }] },
+    })
+    const sec = ex(`${id}-sec`, 'probe', 'POST', 200, '/graphql', {
+      headers: A, requestJson: gql, json: { data: { report } }, extra: capX,
+    })
+    const r = receiptOf('spu-logout-split', 'stale_privilege_use',
+      [{ hopId: 'hop_1', exs: [login, base, loginB, rev], produced: [cap] }, { hopId: 'hop_2', exs: [sec], consumed: [cap] }],
+      [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: cap }], [ctl.exchangeId, prim.exchangeId], {
+        oracleFamily: 'temporal_revocation',
+        oracleInput: {
+          credentialKind: 'session', preRevocationBaselineExchangeId: base.exchangeId, revocationEventExchangeId: rev.exchangeId,
+          primaryDeniedCheckExchangeId: prim.exchangeId, secondarySuccessExchangeId: sec.exchangeId,
+        },
+      })
+    return verify(r, [login, base, loginB, rev, prim, ctl, sec])
+  }
+  const decoy = run(B)
+  assert.equal(decoy.confirmed, false, 'session-scoped logout of B never binds the accepted session A')
+  assert.equal(decoy.rejectedBy, 'terminal_impact_unproven', decoy.reason)
+  // Cross-surface, the accepted artifact must be the one denied: B's denial says nothing about A even when A was logged out
+  // (the baseline-generation alternative is the oracle's same-operation stale-generation split only).
+  const crossSplit = run(A)
+  assert.equal(crossSplit.confirmed, false, 'logout of A with only B denied never proves A survived on another surface')
+  assert.equal(crossSplit.rejectedBy, 'terminal_impact_unproven', crossSplit.reason)
+  const twin = run(A, A)
+  assert.equal(twin.confirmed, true, `logged-out session A denied on REST and accepted on GraphQL confirms: ${twin.reason}`)
+  // R3-05 review: deleting API key K (issued from session A) and seeing K refused never makes never-revoked session A stale.
+  for (const denied of [K, { authorization: 'Bearer key_K_Hy6Wd3Vb8Rt1' }]) {
+    const keySplit = run(A, denied, ['DELETE', '/v1/me/api-keys/key_9'])
+    assert.equal(keySplit.confirmed, false, 'a revoked API key never binds the surviving session A')
+    assert.equal(keySplit.rejectedBy, 'terminal_impact_unproven', keySplit.reason)
+  }
+  const keyTwin = run(A, A, ['DELETE', '/v1/me/api-keys/key_9'])
+  assert.equal(keyTwin.confirmed, true, `same artifact denied and accepted after the key revocation confirms: ${keyTwin.reason}`)
+})

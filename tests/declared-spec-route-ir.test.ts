@@ -1,22 +1,13 @@
 /**
  * Declared-spec route IR (the single production `RouteGuardIRRecord` producer after the framework route extractors
- * were retired) plus the two framework-agnostic AST helpers that outlived them: the `'use server'` declaration scanner
- * and the syntactic passthrough-middleware test.
+ * were retired).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
-import ts from 'typescript'
-import { isPassthroughMiddlewareFn } from '../src/server/discovery/audit/middleware-passthrough.ts'
-import { compileSinkHypotheses } from '../src/server/discovery/audit/sink-hypothesis-compiler.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
-import {
-  extractRepoServerActionDeclarations,
-  extractServerActionDeclarations,
-} from '../src/server/discovery/server-action-declarations.ts'
-import { pairStaticServerActions } from '../src/server/engine/app-knowledge-static-ops.ts'
 
 const OPENAPI_JSON = JSON.stringify(
   {
@@ -161,21 +152,6 @@ describe('extractDeclaredRouteIR', () => {
     assert.equal(mem.filesScanned, 1, 'source files are not declared-spec candidates')
   })
 
-  it('declared-spec records never reach the sink compiler as unresolved code entry points', () => {
-    using r = repo({
-      'openapi.json': OPENAPI_JSON,
-      'src/server.ts': 'export const handler = () => 1\n',
-    })
-    const ir = extractDeclaredRouteIR({
-      source: { kind: 'root', root: r.root },
-      signal: null,
-    })
-    assert.equal(ir.records.length, 3)
-    const report = compileSinkHypotheses({ repoDir: r.root, routeIr: ir.records })
-    assert.equal(report.entrypoints, 0)
-    assert.equal(report.unresolvedEntrypoints, 0)
-  })
-
   it('mounts every pathTemplate under the declared servers[].url path / Swagger 2 basePath', () => {
     const spec = (head: Record<string, unknown>, path: string): string =>
       JSON.stringify({ ...head, paths: { [path]: { get: { responses: {} } } } })
@@ -228,119 +204,6 @@ describe('extractDeclaredRouteIR', () => {
           signal: ac.signal,
         }),
       /run aborted/,
-    )
-  })
-})
-
-describe('extractServerActionDeclarations', () => {
-  it('lists file-level `use server` exports and inline `use server` functions with their lines', () => {
-    const fileLevel = [
-      "'use server'",
-      'export async function createDoc(form) {}',
-      'export const removeDoc = withAuth(async id => {})',
-      'const rename = async () => {}',
-      'export { rename }',
-    ].join('\n')
-    assert.deepEqual(extractServerActionDeclarations('app/actions.ts', fileLevel), [
-      { name: 'createDoc', line: 2 },
-      { name: 'removeDoc', line: 3 },
-      { name: 'rename', line: 5 },
-    ])
-    const inline = [
-      'export default function Page() {',
-      '  async function save(data) {',
-      "    'use server'",
-      '  }',
-      '  return null',
-      '}',
-    ].join('\n')
-    assert.deepEqual(extractServerActionDeclarations('app/page.tsx', inline), [
-      { name: 'save', line: 2 },
-    ])
-    assert.deepEqual(extractServerActionDeclarations('lib/util.ts', 'export const x = 1'), [])
-  })
-})
-
-describe('static server actions: repo declarations -> live pairing', () => {
-  it('pairs a live action by export name and attaches its colocated page', () => {
-    using r = repo({
-      'app/projects/[projectId]/actions.ts': [
-        "'use server'",
-        'export async function createTask(input: { title: string; projectId: string }) { return input }',
-        'export async function archiveTask(input: { taskId: string }) { return input }',
-      ].join('\n'),
-      'lib/plain.ts': 'export const createTask = 1',
-    })
-    const ac = new AbortController()
-    const { declarations, truncated } = extractRepoServerActionDeclarations({
-      root: r.root,
-      signal: ac.signal,
-    })
-    assert.deepEqual(truncated, [])
-    assert.deepEqual(
-      declarations.map(d => `${d.file}:${d.line}:${d.name}`),
-      [
-        'app/projects/[projectId]/actions.ts:2:createTask',
-        'app/projects/[projectId]/actions.ts:3:archiveTask',
-      ],
-    )
-    const actionId = 'a'.repeat(40)
-    const live = {
-      origin: 'http://app.test',
-      actionId,
-      exportName: 'createTask',
-      pageRoute: '/projects/p-1',
-    }
-    const paired = pairStaticServerActions([live], declarations)
-    assert.equal(paired.live[0]!.source?.page, '/projects/:projectId')
-    assert.deepEqual(
-      paired.sourceOnly.map(s => [s.symbol, s.pathTemplate]),
-      [['archiveTask', '/projects/:projectId']],
-    )
-  })
-})
-
-describe('isPassthroughMiddlewareFn', () => {
-  const fnOf = (src: string): ts.FunctionLikeDeclaration => {
-    const sf = ts.createSourceFile('m.ts', src, ts.ScriptTarget.Latest, true)
-    let hit: ts.FunctionLikeDeclaration | undefined
-    const visit = (n: ts.Node): void => {
-      if (!hit && (ts.isArrowFunction(n) || ts.isFunctionExpression(n))) hit = n
-      ts.forEachChild(n, visit)
-    }
-    visit(sf)
-    return hit!
-  }
-
-  it('accepts a body that only calls next and rejects one that denies', () => {
-    assert.equal(
-      isPassthroughMiddlewareFn(fnOf('const m = async (c, next) => { c.log(); await next() }')),
-      true,
-    )
-    assert.equal(isPassthroughMiddlewareFn(fnOf('const m = (c, next) => next()')), true)
-    assert.equal(
-      isPassthroughMiddlewareFn(
-        fnOf('const m = async (c, next) => { if (!c.user) return c.json({}, 429); return next() }'),
-      ),
-      true,
-    )
-    assert.equal(
-      isPassthroughMiddlewareFn(
-        fnOf('const m = async (c, next) => { if (!c.user) return c.json({}, 401); await next() }'),
-      ),
-      false,
-    )
-    assert.equal(
-      isPassthroughMiddlewareFn(
-        fnOf('const m = async (c, next) => { if (!c.user) throw new Error("x"); await next() }'),
-      ),
-      false,
-    )
-    assert.equal(
-      isPassthroughMiddlewareFn(
-        fnOf('const m = async (c, next) => { if (!c.user) return; await next() }'),
-      ),
-      false,
     )
   })
 })

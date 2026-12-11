@@ -6,7 +6,7 @@ import type { PersonaResourceQueueItem } from '../../runtime/agent/agent-session
 import type { WaveProgressDecision } from '../../frontier-scheduler.ts'
 import type { ProviderFailureError, ProviderFailureKind } from '../../runtime/llm/provider.ts'
 import type { RunSafetyBudgets } from '../../run-safety-budgets.ts'
-import type { Fact, Run, Store } from '../../store.ts'
+import type { Run, Store } from '../../store.ts'
 
 export interface ProbeSelection<T> {
   targets: T[]
@@ -549,30 +549,6 @@ export interface AssignmentThroughputMetrics {
     rejected: number
     byCode: Record<string, { accepted: number; rejected: number }>
   }
-}
-
-export interface NormalizedCodeAuditSuspect {
-  fact: Fact
-  asset: Run['candidates'][number]
-  explicitSuspect: boolean
-  routeOrAction: string
-  endpointHint: string
-  fileLoc: string
-  hypothesisBody: string
-  authCheck: string
-  ownershipCheck: string
-  /** Auditor-attested `recommendedTier` from the structured `code_audit_suspect` fact; tier 3 ranks first. */
-  recommendedTier: 1 | 2 | 3 | null
-  missingAuthOrOwner: boolean
-  host: string
-}
-
-export interface PlannedCodeAuditSuspect {
-  item: NormalizedCodeAuditSuspect
-  title: string
-  priority: number
-  declaredHops: number
-  index: number
 }
 
 export interface BolaConsumerVariant {

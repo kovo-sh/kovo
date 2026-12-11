@@ -7,14 +7,15 @@
  * `sse:<n>:event` / `sse:<n>:id`, headers `hdr:<lower-name>`, `Set-Cookie` `cookie:<name>`. A missing / generic / wrong
  * `Content-Type` falls back to structural sniffing. Paths may repeat: consumers needing one value MUST fail closed.
  *
- * Invariants: pure, synchronous, zero I/O, no semantic vocabulary; XML never resolves DTDs / external entities. Every
- * recursion / size dimension has a physical ceiling that sets `truncated` (never a prefix posing as the whole message),
- * so absence claims MUST fail closed on it. The second half holds the Plane-1 witnessed-exchange views of the oracles.
+ * Invariants: pure, synchronous, zero I/O, no semantic vocabulary; XML (shared `tokenizeXml`) rejects DTD subsets and
+ * unknown entities. Every recursion / size dimension has a physical ceiling that sets `truncated` (never a prefix
+ * posing as the whole message), so absence claims MUST fail closed on it. The second half holds the Plane-1 witnessed-exchange views of the oracles.
  */
 import { createHash } from 'node:crypto'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
+import { tokenizeXml, xmlRefusedForStrictness } from '../core/http/xml-wire-codec.ts'
 import { isHttp2xx, isHttpAuthDenied } from './fact-graph/predicates.ts'
 import {
   isHostVerifiedExchangeWitness,
@@ -74,7 +75,6 @@ const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9a-z-]+$/
 const FLIGHT_ROW_HEAD_RE = /^([0-9a-f]{1,8}):/i
 const FLIGHT_LEN_ROW_RE = /^([0-9a-fA-F]{1,8}):([TAOoUSsLlGgMmVb])([0-9a-fA-F]{1,8}),/
 const SSE_FIELDS: ReadonlySet<string> = new Set(['data', 'event', 'id', 'retry'])
-const XML_NAME_START_RE = /^[A-Za-z_:]/
 const XML_SPACE_RE = /\s/
 const DECIMAL_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
 
@@ -332,158 +332,28 @@ const decodeSse: Decoder = (body, sink) => {
   return sawField && idx > 0
 }
 
-const XML_ENTITIES: Readonly<Record<string, string>> = Object.freeze({
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-})
-/** Decodes only predefined + numeric entities; any other `&name;` is kept literally (no DTD expansion, no XXE). */
-function decodeXmlText(s: string): string {
-  if (!s.includes('&')) return s
-  let out = '',
-    i = 0
-  while (i < s.length) {
-    const amp = s.indexOf('&', i)
-    if (amp < 0) {
-      out += s.slice(i)
-      break
-    }
-    out += s.slice(i, amp)
-    const semi = s.indexOf(';', amp)
-    const ref = semi > amp && semi - amp <= 10 ? s.slice(amp + 1, semi) : ''
-    let rep: string | null = null
-    if (ref.startsWith('#x') || ref.startsWith('#X'))
-      rep = codePoint(Number.parseInt(ref.slice(2), 16))
-    else if (ref.startsWith('#')) rep = codePoint(Number.parseInt(ref.slice(1), 10))
-    else if (Object.hasOwn(XML_ENTITIES, ref)) rep = XML_ENTITIES[ref]!
-    if (rep === null) {
-      out += '&'
-      i = amp + 1
-    } else {
-      out += rep
-      i = semi + 1
-    }
-  }
-  return out
-}
-const codePoint = (n: number): string | null =>
-  Number.isInteger(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : null
-
-function readXmlName(s: string, i: number): { name: string; end: number } | null {
-  if (!XML_NAME_START_RE.test(s[i] ?? '')) return null
-  let e = i
-  while (e < s.length && !XML_SPACE_RE.test(s[e]!) && s[e] !== '/' && s[e] !== '>' && s[e] !== '=')
-    e++
-  return { name: s.slice(i, e), end: e }
-}
-
-/** Well-formedness-checked XML tokenizer: element text + attributes become leaves; DOCTYPE is skipped. */
+/** XML / SVG through the shared fail-closed tokenizer: element text + attributes become leaves (no DTD, no XXE). */
 const decodeXml: Decoder = (body, sink) => {
-  const s = body.trim()
-  if (!s.startsWith('<')) return false
-  const stack: { name: string; path: string; text: string }[] = []
-  let i = 0,
-    elements = 0,
-    closedRoot = false
-  while (i < s.length) {
-    const lt = s.indexOf('<', i)
-    const text = s.slice(i, lt < 0 ? s.length : lt)
-    if (text.trim()) {
-      if (stack.length === 0) return false
-      stack[stack.length - 1]!.text += decodeXmlText(text)
-    }
-    if (lt < 0) break
-    if (s.startsWith('<?', lt)) {
-      const e = s.indexOf('?>', lt + 2)
-      if (e < 0) return false
-      i = e + 2
-      continue
-    }
-    if (s.startsWith('<!--', lt)) {
-      const e = s.indexOf('-->', lt + 4)
-      if (e < 0) return false
-      i = e + 3
-      continue
-    }
-    if (s.startsWith('<![CDATA[', lt)) {
-      const e = s.indexOf(']]>', lt + 9)
-      if (e < 0 || stack.length === 0) return false
-      stack[stack.length - 1]!.text += s.slice(lt + 9, e)
-      i = e + 3
-      continue
-    }
-    if (s.startsWith('<!', lt)) {
-      // DOCTYPE / markup declaration: skipped (internal subset brackets balanced), never interpreted.
-      let depth = 0,
-        e = lt + 2
-      for (; e < s.length; e++) {
-        const c = s[e]
-        if (c === '[') depth++
-        else if (c === ']') depth--
-        else if (c === '>' && depth <= 0) break
-      }
-      if (e >= s.length) return false
-      i = e + 1
-      continue
-    }
-    if (s[lt + 1] === '/') {
-      const nm = readXmlName(s, lt + 2),
-        top = stack.pop()
-      if (!nm || !top || top.name !== nm.name) return false
-      const gt = s.indexOf('>', nm.end)
-      if (gt < 0 || s.slice(nm.end, gt).trim()) return false
-      const t = top.text.trim()
+  const stack: { readonly name: string; readonly path: string; text: string }[] = []
+  const res = tokenizeXml(body, {
+    open: (name, attrs, depth) => {
+      if (depth >= MAX_WIRE_DEPTH) return false
+      const path = `${depth > 0 ? stack[depth - 1]!.path : 'xml:'}/${name}`
+      for (const [an, v] of attrs) push(sink, stringLeaf(`${path}/@${an}`, 'xml', an, v))
+      stack.push({ name, path, text: '' })
+      return true
+    },
+    text: chunk => {
+      stack[stack.length - 1]!.text += chunk
+    },
+    close: () => {
+      const top = stack.pop()!,
+        t = top.text.trim()
       if (t) push(sink, stringLeaf(top.path, 'xml', top.name, t))
-      if (stack.length === 0) closedRoot = true
-      i = gt + 1
-      continue
-    }
-    if (closedRoot) return false
-    const nm = readXmlName(s, lt + 1)
-    if (!nm) return false
-    const parentPath = stack.length ? stack[stack.length - 1]!.path : 'xml:'
-    const path = `${parentPath}/${nm.name}`
-    let j = nm.end,
-      selfClose = false
-    for (;;) {
-      while (j < s.length && XML_SPACE_RE.test(s[j]!)) j++
-      if (j >= s.length) return false
-      if (s[j] === '>') {
-        j++
-        break
-      }
-      if (s[j] === '/' && s[j + 1] === '>') {
-        selfClose = true
-        j += 2
-        break
-      }
-      const an = readXmlName(s, j)
-      if (!an || s[an.end] !== '=') return false
-      const q = s[an.end + 1]
-      if (q !== '"' && q !== "'") return false
-      const qe = s.indexOf(q, an.end + 2)
-      if (qe < 0) return false
-      push(
-        sink,
-        stringLeaf(`${path}/@${an.name}`, 'xml', an.name, decodeXmlText(s.slice(an.end + 2, qe))),
-      )
-      j = qe + 1
-    }
-    elements++
-    if (selfClose) {
-      if (stack.length === 0) closedRoot = true
-    } else {
-      if (stack.length >= MAX_WIRE_DEPTH) {
-        sink.truncated = true
-        return true
-      }
-      stack.push({ name: nm.name, path, text: '' })
-    }
-    i = j
-  }
-  return elements > 0 && stack.length === 0 && closedRoot
+    },
+  })
+  if (res === 'stopped') sink.truncated = true
+  return res !== 'malformed'
 }
 
 function safeDecodeComponent(s: string): string {
@@ -570,14 +440,28 @@ const decodeMultipart: Decoder = (body, sink, declaredBoundary) => {
   return parts > 0
 }
 
-const DECODERS: Readonly<Record<WireBodyFormat, Decoder>> = Object.freeze({
-  json: decodeJson,
-  flight: decodeFlight,
-  sse: decodeSse,
-  xml: decodeXml,
-  multipart: decodeMultipart,
-  form: decodeForm,
-})
+/** Named dispatch (exhaustive over `WireBodyFormat`) so every decoder stays on the kernel call graph. */
+function decodeBody(
+  fmt: WireBodyFormat,
+  body: string,
+  sink: Sink,
+  boundary: string | null,
+): boolean {
+  switch (fmt) {
+    case 'json':
+      return decodeJson(body, sink, null)
+    case 'flight':
+      return decodeFlight(body, sink, null)
+    case 'sse':
+      return decodeSse(body, sink, null)
+    case 'xml':
+      return decodeXml(body, sink, null)
+    case 'multipart':
+      return decodeMultipart(body, sink, boundary)
+    case 'form':
+      return decodeForm(body, sink, null)
+  }
+}
 /** Sniff order: strict grammars first; form (the loosest) last. */
 const SNIFF_ORDER: readonly WireBodyFormat[] = Object.freeze([
   'json',
@@ -700,12 +584,16 @@ export function extractWireLeafSet(input: WireLeafInput): WireLeafExtraction {
       ? [declared, ...SNIFF_ORDER.filter(f => f !== declared)]
       : SNIFF_ORDER) {
       const trial = newSink(room(sink))
-      if (!DECODERS[fmt](body, trial, fmt === 'multipart' ? boundary : null)) continue
+      if (!decodeBody(fmt, body, trial, boundary)) continue
       for (const l of trial.leaves) push(sink, l)
       if (trial.truncated) sink.truncated = true
       bodyFormat = fmt
       break
     }
+    // XML the strict tokenizer refuses (declared, or sniffed and tag-balanced) is unreadable, not leaf-less: absence
+    // claims fail closed.
+    if (bodyFormat === 'opaque' && (declared === 'xml' || xmlRefusedForStrictness(body)))
+      sink.truncated = true
   } else if (input.body !== undefined && input.body !== null && typeof input.body !== 'string') {
     sink.truncated = true
   }

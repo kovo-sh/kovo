@@ -3,40 +3,28 @@
  * planning primitives in `exec-dispatch-plan.ts`, pure helpers in `exec-dispatch-helpers.ts`, and the
  * per-run state shape in `exec-dispatch-runner.ts`; all are re-exported below. This module keeps the
  * store-backed and env-backed entry points, origin-unavailability reconciliation, the
- * re-investigation guard, code-audit suspect conversion, and `RunOrchestrationStateStore`.
+ * re-investigation guard, the open-chain stop hold, and `RunOrchestrationStateStore`.
  */
-import { and, eq } from 'drizzle-orm'
-import type { CodeAuditSuspectData } from '../../runtime/agent/agent-session.ts'
 import { normalizeEndpointTemplate } from '../../core/dedup/index.ts'
 import { resolveTargetLoadPolicy } from '../../target-load-policy.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import {
   collectOpenChainHypotheses,
   evaluateOpenChainHold,
-  parseDeclaredChainHops,
-  rankSuspectsByPriority,
   type OpenChainHoldDecision,
 } from '../../discovery/graph/world-graph.ts'
 import { isTerminalStepStatus } from '../../../step-status.ts'
-import { findings } from '../../storage/schema.ts'
-import type { ChainStep, Fact, Run, Store } from '../../store.ts'
-import { hasActiveSourceAuditContext, isClosedOrRefutedAuditFact } from '../planner/greybox-coverage.ts'
+import type { ChainStep, Run, Store } from '../../store.ts'
 import type {
-  NormalizedCodeAuditSuspect,
   OriginQuarantineReason,
   PhaseRequestBudgets,
-  PlannedCodeAuditSuspect,
   ReconcileUnavailableOriginStepsInput,
   ReconcileUnavailableOriginStepsResult,
   ReinvestigationVerdict,
   StructuredStepTarget,
 } from './exec-dispatch-types.ts'
 import { isStepOriginUnavailable } from './exec-dispatch-plan.ts'
-import {
-  collectAllPages,
-  confirmedCategoryFamily,
-  dedupePromotableCodeAuditFacts,
-} from './exec-dispatch-helpers.ts'
+import { confirmedCategoryFamily } from './exec-dispatch-helpers.ts'
 import {
   createRunOrchestrationState,
   extractPrefixedRunId,
@@ -74,7 +62,7 @@ export type {
 } from './exec-dispatch-plan.ts'
 export {
   PROVIDER_STALL_TURN_MS, classifyWorkerErrorToStepStatus, collectAllPages, confirmedCategoryFamily,
-  dedupePromotableCodeAuditFacts, detectQuarantinedOrigins, hasAuthenticatedPersonaForOrigin, isDetLeadDispatchStep,
+  detectQuarantinedOrigins, hasAuthenticatedPersonaForOrigin, isDetLeadDispatchStep,
   isLiveNon401HttpStatus, percentile, summarizeTurnLatencies,
 } from './exec-dispatch-helpers.ts'
 export {
@@ -86,8 +74,6 @@ export type {
 } from './exec-dispatch-runner.ts'
 
 export const hardChainStepsCeiling = 300
-/** Legacy K=6 label retained for observability tests; it is no longer a halt threshold. */
-export const diminishingReturnsDryThreshold = 6
 
 /**
  * v6 budget split (Phase-B starvation fix). The run's `budgetRequests` is one shared ledger, but
@@ -367,135 +353,13 @@ export function parseEnvPhaseBConcurrencyOverride(env: NodeJS.ProcessEnv = proce
   return resolveTargetLoadPolicy({ env }).lanes.phaseBConcurrencyOverride ?? undefined
 }
 
-export function countConsecutiveDrySteps(
-  storage: Store,
-  run: Pick<Run, 'id' | 'goalRevision'>,
-  excludedAssignmentIds: ReadonlySet<string> = new Set(),
-): number {
-  const completedSteps = storage.listChainSteps(run.id, run.goalRevision)
-    .filter(s => s.status === 'complete')
-    .sort((a, b) => b.updatedAt - a.updatedAt || b.seq - a.seq)
-  if (completedSteps.length === 0) return 0
-
-  const productiveWorkerIds = new Set<string>()
-  const runFacts = storage.listFacts(run.id, { includeTainted: false, limit: 500 })
-  for (const f of runFacts) {
-    // The concurrent deterministic lane (v5.1 Slice 3) is not a specialist step: its facts and
-    // findings must never reset the K=6 dry-streak counter.
-    if (f.data?.source === 'deterministic_engine') continue
-    if (f.assignmentId && !excludedAssignmentIds.has(f.assignmentId)) productiveWorkerIds.add(f.assignmentId)
-  }
-  const runFindings = storage.db.select().from(findings).where(and(
-    eq(findings.runId, run.id),
-    eq(findings.goalRevision, run.goalRevision),
-  )).all()
-  const runSpecs = storage.listReplaySpecs(run.id)
-  for (const sp of runSpecs) {
-    if (sp.assignmentId && excludedAssignmentIds.has(sp.assignmentId)) continue
-    if (runFindings.some(f => f.id === sp.findingId && f.finding.status !== 'dismissed')) {
-      if (sp.assignmentId) productiveWorkerIds.add(sp.assignmentId)
-    }
-  }
-
-  let dry = 0
-  for (const st of completedSteps) {
-    if (!st.assignedWorkerId || !productiveWorkerIds.has(st.assignedWorkerId)) {
-      dry += 1
-    } else {
-      break
-    }
-  }
-  return dry
-}
-
-const CODE_AUDIT_NON_DEFECT_SUBKINDS = new Set(['hop_checkpoint', 'chain_hop'])
-
-/**
- * Promotable Source-First Code Audit lead: an untainted, open (see `isClosedOrRefutedAuditFact`) fact whose
- * structured `kind` / `data.subkind` is `code_audit_suspect`. General facts are never promoted (no prose classification).
- */
-export function isPromotableCodeAuditFact(
-  fact: { kind: string; data: unknown; tainted?: boolean }, options?: { sourceMounted?: boolean },
-): boolean {
-  if (fact.tainted || options?.sourceMounted === false || isClosedOrRefutedAuditFact(fact)) return false
-  const data = (fact.data && typeof fact.data === 'object' ? fact.data : {}) as Record<string, unknown>
-  if (data.source === 'deterministic_engine') return false
-  const subkind = typeof data.subkind === 'string' ? data.subkind : ''
-  if (CODE_AUDIT_NON_DEFECT_SUBKINDS.has(subkind)) return false
-  return String(fact.kind) === 'code_audit_suspect' || subkind === 'code_audit_suspect'
-}
-
-/**
- * Recall Lever 1: priority-ranked conversion plan over every eligible audit suspect. A suspect is
- * converted once a step cites it as its primary dependency (sibling-lead mentions do not count), so
- * overflow suspects stay queued until promoted. Empty once the hard chain-step ceiling is reached.
- */
-function planCodeAuditSuspectConversion(
-  storage: Store, run: Run, suspects: readonly Fact[], options?: { sourceMounted?: boolean },
-): { planned: PlannedCodeAuditSuspect[]; normalized: NormalizedCodeAuditSuspect[]; totalSteps: number } {
-  if (options?.sourceMounted === false) return { planned: [], normalized: [], totalSteps: storage.listChainSteps(run.id, run.goalRevision).length }
-  const approvedOrigins = new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin))
-  const existingSteps = storage.listChainSteps(run.id, run.goalRevision)
-  // Identity is the fact id: two distinct suspects may share a truncated display title (DA2 L02 P0-3).
-  const coveredFactIds = new Set(existingSteps.flatMap(s => s.dependsOnFactIds.slice(0, 1)))
-  const text = (value: unknown): string => (typeof value === 'string' && value.trim() ? value.trim() : '')
-
-  const normalized: NormalizedCodeAuditSuspect[] = []
-  for (const fact of dedupePromotableCodeAuditFacts(suspects.filter(f => isPromotableCodeAuditFact(f, options)))) {
-    const asset = !fact.tainted && approvedOrigins.has(fact.origin) ? run.candidates.find(c => c.origin === fact.origin && run.approved.includes(c.id)) : undefined
-    if (!asset) continue
-    const data = fact.data as Partial<CodeAuditSuspectData> & Record<string, unknown>
-    const routeOrAction = text(data.routeOrAction)
-    const endpointHint = text(data.endpoint) || routeOrAction
-    const fileLoc = text(data.file) ? `${text(data.file)}${typeof data.line === 'number' ? `:${data.line}` : ''}` : ''
-    const hypothesisBody = text(data.hypothesis) || fact.summary
-    const authCheck = typeof data.authCheck === 'string' ? data.authCheck : 'unknown'
-    const ownershipCheck = typeof data.ownershipCheck === 'string' ? data.ownershipCheck : 'unknown'
-    normalized.push({
-      fact, asset, routeOrAction, endpointHint, fileLoc, hypothesisBody, authCheck, ownershipCheck,
-      explicitSuspect: String(fact.kind) === 'code_audit_suspect' || data.subkind === 'code_audit_suspect',
-      host: new URL(fact.origin).hostname,
-      recommendedTier: data.recommendedTier === 1 || data.recommendedTier === 2 || data.recommendedTier === 3
-        ? data.recommendedTier
-        : null,
-      missingAuthOrOwner: /missing|none|weak|bypass|absent|unverified|no |asymmetry|leak|expos|untrusted|forged|spoof/i.test(`${authCheck} ${ownershipCheck} ${fact.summary}`),
-    })
-  }
-
-  if (existingSteps.length >= hardChainStepsCeiling) return { planned: [], normalized, totalSteps: existingSteps.length }
-  // Deterministic tie-break independent of the listing source: oldest suspect first, then fact id.
-  const recordOrder = new Map([...normalized].sort((a, b) => a.fact.createdAt - b.fact.createdAt || (a.fact.id < b.fact.id ? -1 : a.fact.id > b.fact.id ? 1 : 0))
-    .map((item, index) => [item.fact.id, index]))
-  const planned: PlannedCodeAuditSuspect[] = []
-  for (const item of normalized) {
-    const title = `Source audit verify · ${item.routeOrAction ? item.routeOrAction.slice(0, 90) : item.fact.summary.slice(0, 80)} (${item.host})`
-    if (coveredFactIds.has(item.fact.id)) continue
-    coveredFactIds.add(item.fact.id)
-    const declaredHops = parseDeclaredChainHops(`${item.fact.summary} ${item.hypothesisBody}`).reduce((max, h) => Math.max(max, h.hop), 0)
-    const topTier = item.recommendedTier === 3
-    const priority = item.missingAuthOrOwner ? (topTier ? 96 : 92) : (topTier ? 90 : 85)
-    planned.push({ item, title, priority, declaredHops, index: recordOrder.get(item.fact.id) ?? 0 })
-  }
-  return { planned: rankSuspectsByPriority(planned), normalized, totalSteps: existingSteps.length }
-}
-
-/** Ranked eligible audit suspects not yet converted into chain steps (the deferred suspect queue). */
-export function planDeferredCodeAuditSuspects(storage: Store, run: Run, suspects: readonly Fact[]): Fact[] {
-  return planCodeAuditSuspectConversion(storage, run, suspects).planned.map(p => p.item.fact)
-}
-
-/** Durable deferred-suspect pool: every untainted open audit suspect plus carried Wave-1 overflow (white-box only). */
-export function deferredCodeAuditSuspectPool(storage: Store, run: Pick<Run, 'id' | 'projectId'>, carried: readonly Fact[] = [], options?: { sourceMounted?: boolean }): Fact[] {
-  if (!hasActiveSourceAuditContext(storage, run, options?.sourceMounted)) return []
-  const explicit = collectAllPages((offset, limit) => storage.listFacts(run.id, { includeTainted: false, kind: 'code_audit_suspect', limit, offset })).filter(f => isPromotableCodeAuditFact(f, { sourceMounted: true }))
-  return dedupePromotableCodeAuditFacts([...explicit, ...carried.filter(f => isPromotableCodeAuditFact(f, { sourceMounted: true }) && !explicit.some(e => e.id === f.id))])
-}
-
-/** Lever 1 stop hold: open chain hypotheses and (unless `carried` is null) deferred suspects, within run bounds. */
-export function openChainHoldForRun(storage: Store, run: Run, opts: { maxDurationMs: number; carried: readonly Fact[] | null }): OpenChainHoldDecision {
-  const deferred = opts.carried ? planDeferredCodeAuditSuspects(storage, run, deferredCodeAuditSuspectPool(storage, run, opts.carried)).length : 0
-  return evaluateOpenChainHold({ openChainCount: collectOpenChainHypotheses(storage, run).filter(c => c.converted && !c.exhausted).length, deferredSuspectCount: deferred,
-    elapsedMs: Date.now() - run.createdAt, maxDurationMs: opts.maxDurationMs, budgetUsdSpent: run.spentUsd, budgetUsdLimit: run.budgetUsd, requestsSpent: run.spentRequests, requestBudget: run.budgetRequests })
+/** Lever 1 stop hold: converted open chain hypotheses keep the high-priority queue open within run bounds. */
+export function openChainHoldForRun(storage: Store, run: Run, opts: { maxDurationMs: number }): OpenChainHoldDecision {
+  const openChainCount = collectOpenChainHypotheses(storage, run).filter(c => c.converted && !c.exhausted).length
+  return evaluateOpenChainHold({
+    openChainCount, deferredSuspectCount: 0, elapsedMs: Date.now() - run.createdAt, maxDurationMs: opts.maxDurationMs,
+    budgetUsdSpent: run.spentUsd, budgetUsdLimit: run.budgetUsd, requestsSpent: run.spentRequests, requestBudget: run.budgetRequests,
+  })
 }
 
 /**

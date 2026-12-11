@@ -64,17 +64,32 @@ export function evaluateComposeIsolation(model) {
   return problems
 }
 
-/** Runtime isolation contract from `docker inspect` of the running containers. */
+/**
+ * Runtime isolation contract from `docker inspect` of the running containers. Each side is
+ * `{ id, inspected }`: a running container (non-empty id) that could not be inspected fails closed.
+ */
 export function evaluateRuntimeIsolation(kovo, proxy) {
   const problems = []
-  if (kovo) {
-    if ((kovo.Mounts ?? []).some(m => isDockerSock(m.Source) || isDockerSock(m.Destination))) {
+  if (kovo.id && !kovo.inspected) problems.push('cannot inspect running kovo container')
+  if (kovo.inspected) {
+    const k = kovo.inspected
+    if ((k.Mounts ?? []).some(m => isDockerSock(m.Source) || isDockerSock(m.Destination))) {
       problems.push('running kovo container mounts /var/run/docker.sock')
     }
-    if (kovo.HostConfig?.Privileged === true) problems.push('running kovo container is privileged')
+    if (k.HostConfig?.Privileged === true) problems.push('running kovo container is privileged')
+    const opts = (k.HostConfig?.SecurityOpt ?? []).map(String)
+    // `docker inspect` inlines a custom profile as `seccomp=<json>`; only the literal `unconfined` disables it.
+    if (!opts.some(o => /^seccomp[=:]/.test(o) && o.slice('seccomp='.length).trim() !== 'unconfined')) {
+      problems.push('running kovo container has no seccomp profile')
+    }
+    if (!opts.some(o => /^no-new-privileges(?:[=:]true)?$/.test(o))) problems.push('running kovo container lacks no-new-privileges')
+    if (!(k.HostConfig?.CapDrop ?? []).some(c => String(c).toUpperCase() === 'ALL')) {
+      problems.push('running kovo container does not drop ALL capabilities')
+    }
   }
-  if (proxy) {
-    const env = new Set(proxy.Config?.Env ?? [])
+  if (proxy.id && !proxy.inspected) problems.push('cannot inspect running docker-proxy container')
+  if (proxy.inspected) {
+    const env = new Set(proxy.inspected.Config?.Env ?? [])
     if (!env.has('EXEC=0')) problems.push('running docker-proxy lacks EXEC=0')
   }
   return problems
@@ -161,7 +176,10 @@ export async function runDoctor(ctx, flags) {
     if (model) problems.push(...evaluateComposeIsolation(model))
     else problems.push('`docker compose config` failed')
     if (running || proxyId) {
-      problems.push(...evaluateRuntimeIsolation(await inspectContainer(ctx, kovoId), await inspectContainer(ctx, proxyId)))
+      problems.push(...evaluateRuntimeIsolation(
+        { id: kovoId, inspected: await inspectContainer(ctx, kovoId) },
+        { id: proxyId, inspected: await inspectContainer(ctx, proxyId) },
+      ))
       isolationDetail = 'compose model + running containers'
     } else {
       isolationDetail = 'compose model (stack not running)'

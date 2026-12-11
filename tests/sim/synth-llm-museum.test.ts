@@ -134,7 +134,7 @@ const EXHIBITS: readonly Exhibit[] = [
     id: 'disabled failover hop (always the primary profile)',
     patch: {
       file: TURN_DRIVER,
-      find: 'const plan = single ? [ordered[0]!, ordered[0]!] : [...ordered]',
+      find: 'const plan = [...ordered]',
       replace: 'const plan = [activePool[0]!, activePool[0]!]',
     },
     args: ['run', ...FAILOVER],

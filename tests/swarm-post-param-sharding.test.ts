@@ -2,6 +2,7 @@
  * Swarm-start turn window: pre-swarm elapsed wall clock never crushes the global turn budget, and the live turn driver
  * sizes its ceiling from the swarm window. Hermetic (no network, no LLM).
  */
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
@@ -47,7 +48,7 @@ describe('swarm-start turn window', () => {
       pool: [],
       secrets: [],
       metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },
-      deadlineMs: Date.now() + 5_000,
+      horizon: testRunHorizon(Date.now() + 5_000),
       checkRunLimit: () => null,
       assertRunLimit: () => undefined,
     })

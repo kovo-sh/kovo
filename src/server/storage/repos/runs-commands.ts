@@ -14,7 +14,7 @@ import { isProvenanceOriginAllowed } from '../../core/scope/policy.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import { InvariantError, type Run } from '../store-session.ts'
-import { isRetryableStepStatus, isTerminalStepStatus } from '../../../step-status.ts'
+import { isCancelableStepStatus } from '../../../step-status.ts'
 import type { BoardPostInput } from './runs-board.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 import { NON_TERMINAL_ASSIGNMENT_STATUSES } from './runs-lifecycle.ts'
@@ -186,7 +186,7 @@ export function cancelStepCommand(
   if (!step) throw new Error('Chain step not found.')
   // Idempotent no-op on a settled step (complete/canceled/failed-class, not retry-eligible): never
   // rewrite a terminal outcome or emit a spurious event. Retryable terminals can still be canceled.
-  if (isTerminalStepStatus(step.status) && !isRetryableStepStatus(step.status)) return
+  if (!isCancelableStepStatus(step.status)) return
   host.updateChainStep(step.id, { status: 'canceled', assignedWorkerId: null })
   const worker = step.assignedWorkerId
     ? host.session.db

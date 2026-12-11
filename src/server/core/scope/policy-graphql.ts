@@ -10,6 +10,10 @@ import { parseGraphqlExecutableDocument } from '../graphql/lexer.ts'
 export const MAX_GRAPHQL_READONLY_BODY_CHARS = 64 * 1024
 export const graphqlEnvelopeKeys = new Set(['query', 'operationName', 'variables', 'extensions'])
 
+/** Endpoint comparison key: canonical pathname, query dropped, lower-cased, trailing slashes trimmed. */
+const graphqlPathnameKey = (canonical: string): string =>
+  canonical.split('?', 1)[0]!.toLowerCase().replace(/\/+$/, '') || '/'
+
 /**
  * Exact match against host-confirmed GraphQL endpoints (`H-3`).
  * Entries may be canonical pathnames (`/graphql`, `/api/v2/gql`) or full URLs
@@ -22,7 +26,7 @@ export function matchesConfirmedGraphqlEndpoint(
 ): boolean {
   const canonical = canonicalPathAndQuery(pathAndQuery)
   if (canonical === null) return false
-  const reqPathname = canonical.split('?', 1)[0]!.toLowerCase().replace(/\/+$/, '') || '/'
+  const reqPathname = graphqlPathnameKey(canonical)
   const reqOrigin = origin ? normalizeScopeOrigin(origin) : null
 
   for (const rawEntry of confirmedEndpoints) {
@@ -35,16 +39,14 @@ export function matchesConfirmedGraphqlEndpoint(
         const entryCanon = canonicalPathAndQuery(`${parsed.pathname}${parsed.search}`)
         if (!entryOrigin || entryCanon === null) continue
         if (reqOrigin && entryOrigin !== reqOrigin) continue
-        const entryPathname = entryCanon.split('?', 1)[0]!.toLowerCase().replace(/\/+$/, '') || '/'
-        if (entryPathname === reqPathname) return true
+        if (graphqlPathnameKey(entryCanon) === reqPathname) return true
       } catch {
         continue
       }
     } else {
       const entryCanon = canonicalPathAndQuery(entry)
       if (entryCanon === null) continue
-      const entryPathname = entryCanon.split('?', 1)[0]!.toLowerCase().replace(/\/+$/, '') || '/'
-      if (entryPathname === reqPathname) return true
+      if (graphqlPathnameKey(entryCanon) === reqPathname) return true
     }
   }
   return false

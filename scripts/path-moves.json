@@ -70,7 +70,7 @@
       "wave": "W1",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "5b81ae4a501462748299b5486b0c198b48ac362d1485b83763b13903cc2ade2b"
+      "astFingerprint": "101576a6d68491336a3e9e265bfcb946cdeabd617bef8bc870386910b872bcdf"
     },
     {
       "from": "src/server/subdomain-discovery.ts",
@@ -386,7 +386,7 @@
       "wave": "W3",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "982c2b4ac26807f5c16f795e43480bc03666fa4b2bc7c63228d9012038ff2df8"
+      "astFingerprint": "97d460878256fe00b1f36402f2f0884bfb70b985a42a77406091f1fd7f00985c"
     },
     {
       "from": "src/server/exec-worker-runner.ts",
@@ -418,7 +418,7 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "6a66e397ddafe554c76349d98c95f9fdd876781533eee87e9c7f436f9e488f11"
+      "astFingerprint": "1a6c5a397f010e835cd93bb564c7daef4947e24c5969b4747eaac5f3378b6fad"
     },
     {
       "from": "src/server/exec-verify.ts",
@@ -426,39 +426,7 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move",
-      "astFingerprint": "0540ced5a14de186c17a638f8626be85aefcc1704160b328adaeb9913fa7c452"
-    },
-    {
-      "from": "src/server/verify-rpc.ts",
-      "to": "src/server/verify/rpc/verify-rpc.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move",
-      "astFingerprint": "8fea2a3074f36303b6440888adea0a84dd2bfc8e347b9d7f71d193f5513299e0"
-    },
-    {
-      "from": "src/server/verify-support.ts",
-      "to": "src/server/verify/script/verify-support.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move",
-      "astFingerprint": "a5107d24e7ba7035e2c342eaf01c101cbc19781e633f32582fcd65fdc8e87d72"
-    },
-    {
-      "from": "src/server/verify-runner.ts",
-      "to": "src/server/verify/script/verify-runner.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move",
-      "astFingerprint": "435cafac9a083a44e5e8957dada936365d2aa29ff436ac5dbb17dbf7b3c41891"
-    },
-    {
-      "from": "src/server/agent-script-proof.ts",
-      "to": "src/server/verify/script/agent-script-proof.ts",
-      "wave": "W4",
-      "shimExpiresWave": "W4-D",
-      "kind": "move",
-      "astFingerprint": "c06b9b83581afa2591a6831d709b4c1204c8c86ece6057a9dd5f7b221541d873"
+      "astFingerprint": "ed73298e257366711e7af593fde23501d9c5ebc642f79dc416438167f6ec27b8"
     },
     {
       "from": "src/server/experiments/coding-swarm-minimal/worker-loop.ts",

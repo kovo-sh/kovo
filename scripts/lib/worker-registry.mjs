@@ -4,7 +4,14 @@
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { kovoStateDir, readJson, reconcileRegistry, writeFileAtomic } from '../sync-priorities.mjs'
+import {
+  kovoStateDir,
+  readJson,
+  reconcileRegistry,
+  SYNC_PRIORITIES_REPO_ENV,
+  underTestRunner,
+  writeFileAtomic,
+} from '../sync-priorities.mjs'
 
 export const HANDOFF_EXIT_CODE = 42
 /** Basename every `pool-scheduler.mjs remote-exec` / `pool-exec.mjs` worktree shares (`$REMOTE_TMP/wt`). */
@@ -92,8 +99,23 @@ function gitOut(cwd, args) {
   return r.status === 0 ? r.stdout.trim() : null
 }
 
-function syncPrioritiesArgs(registryPath) {
-  return [SYNC_PRIORITIES_SCRIPT, '--quiet', '--registry', registryPath]
+/**
+ * argv for the live `sync-priorities` refresh, or null when it must not run. Under the test runner the sync
+ * only runs against a repo the test names via `$KOVO_SYNC_PRIORITIES_REPO` (passed through as `--repo`):
+ * the script's default repo is its own checkout, and from a gate/worker worktree that fans `git status`
+ * out over every real worktree.
+ */
+function syncPrioritiesArgs(registryPath, env = process.env) {
+  const repo = String(env[SYNC_PRIORITIES_REPO_ENV] ?? '').trim()
+  // Both the caller-supplied env and this process: a test may hand in a hand-built env without NODE_TEST_CONTEXT.
+  if (!repo && (underTestRunner(env) || underTestRunner())) return null
+  return [
+    SYNC_PRIORITIES_SCRIPT,
+    '--quiet',
+    '--registry',
+    registryPath,
+    ...(repo ? ['--repo', repo] : []),
+  ]
 }
 
 /** Record a worker start; returns a handle for `registerWorkerExit`, or null when disabled. */
@@ -131,13 +153,16 @@ export function registerWorkerStart(
       finishedAt: null,
       headSha: null,
     })
-    const child = spawnImpl(process.execPath, syncPrioritiesArgs(path), {
-      detached: true,
-      stdio: ['ignore', 'ignore', 'inherit'],
-      env,
-    })
-    child.on?.('error', () => {})
-    child.unref?.()
+    const syncArgs = syncPrioritiesArgs(path, env)
+    if (syncArgs) {
+      const child = spawnImpl(process.execPath, syncArgs, {
+        detached: true,
+        stdio: ['ignore', 'ignore', 'inherit'],
+        env,
+      })
+      child.on?.('error', () => {})
+      child.unref?.()
+    }
     return { path, stream, worktree, env, pid }
   } catch (err) {
     writeLine(stderr, `[dispatch-worker] worker registry start skipped: ${err?.message ?? err}`)
@@ -159,7 +184,7 @@ export function registerWorkerModel(handle, model, { stderr = process.stderr } =
 export function registerWorkerExit(
   handle,
   exitCode,
-  { stderr = process.stderr, oom = false, subagents } = {},
+  { stderr = process.stderr, oom = false, subagents, spawnSyncImpl = spawnSync } = {},
 ) {
   if (!handle) return
   try {
@@ -178,7 +203,9 @@ export function registerWorkerExit(
       )
       return
     }
-    spawnSync(process.execPath, syncPrioritiesArgs(handle.path), {
+    const syncArgs = syncPrioritiesArgs(handle.path, handle.env)
+    if (!syncArgs) return
+    spawnSyncImpl(process.execPath, syncArgs, {
       stdio: ['ignore', 'ignore', 'inherit'],
       env: handle.env,
       timeout: 5000,

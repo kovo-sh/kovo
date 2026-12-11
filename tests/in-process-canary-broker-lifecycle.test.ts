@@ -2,7 +2,9 @@
  * `createInProcessExecutionSeam` canary listener lifecycle (Rung-1 loopback): a `local-lab` cell mints reachable
  * `http://127.0.0.1:<port>/c/...` OOB callbacks through the seam's own `oobCustody` (never the synthetic `https://`
  * fallback), the listener it started is stopped at dispose with no leaked server handle, a caller-started listener
- * is left running, concurrent cells share one refcounted listener, and a `public` cell starts nothing.
+ * is left running, concurrent cells share one refcounted listener, and a `public` cell starts nothing. A loopback
+ * callback origin raises one structured `canary.loopback_callback_origin` diagnostic naming the bind/advertise overrides;
+ * a non-loopback advertised origin raises none.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -75,7 +77,12 @@ type Harness = {
     environment?: InProcessExecutionSeamOptions['environment'],
   ) => Promise<InProcessExecutionSeam>
   readonly canary: ReturnType<typeof getAppRuntime>['canaryBroker']
+  readonly loopbackDiagnostics: (cell: InProcessExecutionSeam) => readonly LoopbackDiagnostic[]
 }
+
+type LoopbackDiagnostic = { readonly message: string; readonly detail: Record<string, unknown> }
+const LOOPBACK_DIAGNOSTIC = 'canary.loopback_callback_origin'
+const LOOPBACK_COUNTER = 'seam.in_process.canary_loopback_callback_origin'
 
 async function withHarness(fn: (h: Harness) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'in-process-canary-'))
@@ -115,7 +122,12 @@ async function withHarness(fn: (h: Harness) => Promise<void>): Promise<void> {
       signal: new AbortController().signal,
     })
   try {
-    await fn({ cell, canary })
+    const loopbackDiagnostics = (c: InProcessExecutionSeam): readonly LoopbackDiagnostic[] =>
+      storage
+        .eventsAfter(c.run.id, 0)
+        .filter(e => e.kind === LOOPBACK_DIAGNOSTIC)
+        .map(e => ({ message: e.message, detail: e.detail as Record<string, unknown> }))
+    await fn({ cell, canary, loopbackDiagnostics })
   } finally {
     await canary.stopListener()
     await runtime.dispose()
@@ -135,7 +147,7 @@ function mintLive(cell: InProcessExecutionSeam): { token: string; value: string 
 
 describe('createInProcessExecutionSeam canary listener lifecycle', () => {
   it('local-lab: starts a loopback listener, records hits, and stops it at dispose without leaks', async () => {
-    await withHarness(async ({ cell, canary }) => {
+    await withHarness(async ({ cell, canary, loopbackDiagnostics }) => {
       assert.equal(canary.listenerInfo().running, false, 'no caller started the listener')
       const handlesBefore = serverHandles()
       const c = await cell()
@@ -143,6 +155,20 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
       assert.equal(info.running, true)
       assert.equal(info.host, '127.0.0.1')
       assert.equal(c.counters()['seam.in_process.canary_listener_owned'], 1)
+      assert.equal(c.counters()[LOOPBACK_COUNTER], 1)
+      const [diag, ...extra] = loopbackDiagnostics(c)
+      assert.ok(diag, 'loopback callback origin raises a structured run diagnostic')
+      assert.equal(extra.length, 0, 'exactly one diagnostic per cell')
+      assert.equal(diag.detail['callbackOrigin'], `http://127.0.0.1:${info.port}`)
+      assert.equal(diag.detail['bindHost'], '127.0.0.1')
+      assert.deepEqual(diag.detail['overrideEnv'], [
+        'KOVO_CANARY_HOST',
+        'KOVO_CANARY_ADVERTISE_HOST',
+        'KOVO_CANARY_PUBLIC_URL',
+      ])
+      assert.match(diag.message, /container or network namespace/)
+      assert.match(diag.message, /KOVO_CANARY_HOST/)
+      assert.match(diag.message, /KOVO_CANARY_ADVERTISE_HOST/)
       const minted = mintLive(c)
       assert.match(
         minted.value,
@@ -165,10 +191,16 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
   })
 
   it('caller-started listener is reused and left running at dispose', async () => {
-    await withHarness(async ({ cell, canary }) => {
+    await withHarness(async ({ cell, canary, loopbackDiagnostics }) => {
       const started = await canary.startListener({ host: '127.0.0.1', port: 0 })
       const c = await cell()
       assert.equal(c.counters()['seam.in_process.canary_listener_external'], 1)
+      assert.equal(
+        c.counters()[LOOPBACK_COUNTER],
+        1,
+        'a caller-started loopback listener is diagnosed too',
+      )
+      assert.equal(loopbackDiagnostics(c).length, 1)
       assert.equal(c.counters()['seam.in_process.canary_listener_owned'], undefined)
       assert.ok(mintLive(c).value.startsWith(`http://127.0.0.1:${started.port}/`))
       await c.dispose()
@@ -190,12 +222,36 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
     })
   })
 
+  it('local-lab: a non-loopback advertised callback origin raises no loopback diagnostic', async () => {
+    await withHarness(async ({ cell, canary, loopbackDiagnostics }) => {
+      await canary.startListener({
+        host: '127.0.0.1',
+        port: 0,
+        publicBaseUrl: 'https://oob.kovo-lab.test',
+      })
+      assert.equal(
+        new URL(canary.listenerInfo().effectiveBaseUrl ?? '').hostname,
+        'oob.kovo-lab.test',
+      )
+      const c = await cell()
+      try {
+        assert.equal(c.counters()['seam.in_process.canary_listener_external'], 1)
+        assert.equal(c.counters()[LOOPBACK_COUNTER], undefined)
+        assert.equal(loopbackDiagnostics(c).length, 0)
+      } finally {
+        await c.dispose()
+      }
+    })
+  })
+
   it('public cell never starts the listener', async () => {
-    await withHarness(async ({ cell, canary }) => {
+    await withHarness(async ({ cell, canary, loopbackDiagnostics }) => {
       const c = await cell('public')
       try {
         assert.equal(canary.listenerInfo().running, false)
         assert.equal(c.counters()['seam.in_process.canary_listener_owned'], undefined)
+        assert.equal(c.counters()[LOOPBACK_COUNTER], undefined)
+        assert.equal(loopbackDiagnostics(c).length, 0)
       } finally {
         await c.dispose()
       }

@@ -8,7 +8,7 @@
  * Layer `discovery`: type-only module. This file is also the registry for the `discovery` extension seam
  * (`scripts/layer-map.json`).
  */
-import type { SurfaceParamLocation } from '../probes/context.ts'
+import type { UniversalParamLocation } from '../../replay-spec.ts'
 
 /** Exact `file:line` code location (repo-relative POSIX path). */
 export interface CodeLocation {
@@ -34,7 +34,7 @@ export interface DiscoveredParamCandidate {
   readonly method: string
   readonly routeTemplate: string
   readonly name: string
-  readonly location: SurfaceParamLocation
+  readonly location: UniversalParamLocation
   /** Extractor that proposed the parameter. */
   readonly source: string
 }

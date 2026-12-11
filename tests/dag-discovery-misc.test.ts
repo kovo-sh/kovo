@@ -74,7 +74,6 @@ describe('discovery -> kernel/orchestration edge elimination', () => {
     const exhaustedAfter = (terminalSteps: number): boolean[] =>
       deriveOpenChainHypotheses({
         suspects: [suspect],
-        verifiedEndpoints: ['/api/v1/alpha'],
         steps: Array.from({ length: terminalSteps }, () => ({
           status: 'blocked',
           dependsOnFactIds: ['fact-chain-a'],

@@ -23,9 +23,7 @@ import {
   shouldReturnJsonAuthError, type ServeRouteContext,
 } from './lib/serve-http-guards.ts'
 import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportRequest } from './lib/serve-ops-routes.ts'
-import {
-  handleAuthCaptureActionRequest, handleAuthCapturePersonaConfigRequest, handleAuthCaptureStartRequest,
-} from './lib/serve-auth-capture-routes.ts'
+import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
 import { hardenHostProcess } from './lib/serve-host-hardening.ts'
 import {
   consumeServeBootstrap, formatServePaths, prepareServeState, resolveServeStatePaths, writeServeBootstrapUrl,
@@ -45,7 +43,6 @@ const pairingLinkPath = '/_kovo/auth/pairing-link'
 const rotateSessionPath = '/_kovo/auth/rotate-session'
 const authStatusPath = '/_kovo/auth/status'
 const authCaptureStartPath = '/_kovo/auth-capture/start'
-const authCapturePersonaConfigPath = '/_kovo/auth-capture/persona-config'
 const authCaptureActionRegex = /^\/_kovo\/auth-capture\/([A-Za-z0-9_-]{6,128})\/(stream|input|complete|cancel)$/
 const qaAnomaliesPath = '/_kovo/qa/anomalies'
 const killSwitchPath = '/api/ops/kill-switch'
@@ -410,10 +407,6 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       return handleAuthCaptureStartRequest(routeCtx)
     }
 
-    if (path.pathname === authCapturePersonaConfigPath) {
-      return handleAuthCapturePersonaConfigRequest(routeCtx)
-    }
-
     const captureMatch = authCaptureActionRegex.exec(path.pathname)
     if (captureMatch) {
       return handleAuthCaptureActionRequest(routeCtx, captureMatch[1]!, captureMatch[2]!)
@@ -753,7 +746,15 @@ async function main() {
   process.once('SIGTERM', () => shutdown(0))
   process.once('SIGINT', () => shutdown(0))
 
+  // A bind failure (EADDRINUSE/EACCES) is an isolated uncaught exception to the host guard, so without this
+  // listener the process stays alive, unbound. Exit non-zero instead; detached once the socket is bound.
+  const onListenError = (err: NodeJS.ErrnoException) => {
+    console.error(`[kovo] Failed to listen on ${listenHost}:${port}: ${err.code ?? err.message}`)
+    shutdown(1)
+  }
+  local.server.once('error', onListenError)
   local.server.listen(port, listenHost, () => {
+    local.server.off('error', onListenError)
     writeServeBootstrapUrl(servePaths, local.bootstrapUrl(localOrigin))
     console.log(`Kovo listening on http://${listenHost}:${port}`)
     console.log(bannerRef!())

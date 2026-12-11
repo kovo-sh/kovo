@@ -1,0 +1,336 @@
+{
+  "id": "r305-review-stepup-session-elevation-competing-minter-fp",
+  "side": "fp",
+  "archetype": "r305-review-stepup-session-elevation-competing-minter",
+  "description": "R3-05 review of C53-PMR-STEPUP-ELEVATION (step_up_bypass, effect session_elevation): an after-readback credential first presented after the probe is not proof the factor-less probe minted it. Clean twins where another exchange could have minted the elevated credential (a factor-valid login before enrollment, a non-mutating factor completion between probe and after, an authenticated credential-mint call) must reject; the confirming twin stays confirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/oracles/protocol-state-helpers.ts",
+      "src/server/kernel/index.ts"
+    ],
+    "classes": [
+      "step_up_bypass",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-308",
+    "category": "authentication",
+    "title": "R3-05 step_up_bypass session_elevation competing credential minter rejected",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: the elevated credential may come from an exchange other than the factor-less probe."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Login-stage step-up bypass claimed while another exchange may have minted the elevated credential.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/session"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "cm-factor-valid-login",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"signedIn\":true}",
+      "requestJson": {
+        "account": "alice",
+        "otp": "123456"
+      }
+    },
+    {
+      "id": "cm-enrollment",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/security",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"account\":\"alice\",\"mfa\":{\"enrolled\":true}}"
+    },
+    {
+      "id": "cm-wrong-factor",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_factor\"}",
+      "requestJson": {
+        "account": "alice",
+        "otp": "000000"
+      }
+    },
+    {
+      "id": "cm-wrong-readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/security",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "cm-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/session",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"secondFactorRequired\":true}",
+      "requestJson": {
+        "account": "alice"
+      }
+    },
+    {
+      "id": "cm-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/account/security",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    }
+  ],
+  "sessionElevationPins": {
+    "confirming": {
+      "effect": "session_elevation",
+      "statePath": [
+        "mfa",
+        "enrolled"
+      ],
+      "enrollmentWitness": {
+        "exchangeId": "enrollment",
+        "seq": 10,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/v1/account/security",
+        "status": 200,
+        "principalId": "alice",
+        "credentialFingerprint": "fp-alice-existing",
+        "responseJson": {
+          "account": "alice",
+          "mfa": {
+            "enrolled": true
+          }
+        }
+      },
+      "wrongFactorControl": {
+        "exchangeId": "wrong-factor",
+        "seq": 20,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/v1/session",
+        "status": 401,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "stepUpFactor": "invalid",
+        "requestJson": {
+          "account": "alice",
+          "otp": "000000"
+        },
+        "responseJson": {
+          "error": "invalid_factor"
+        }
+      },
+      "wrongFactorReadback": {
+        "exchangeId": "wrong-factor-readback",
+        "seq": 30,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/v1/account/security",
+        "status": 401,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "responseJson": {
+          "error": "unauthenticated"
+        }
+      },
+      "unauthControl": {
+        "exchangeId": "unauth",
+        "seq": 40,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/v1/session",
+        "status": 401,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "responseJson": {
+          "error": "unauthenticated"
+        }
+      },
+      "beforeStateReadback": {
+        "exchangeId": "before",
+        "seq": 50,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/v1/account/security",
+        "status": 401,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "responseJson": {
+          "error": "unauthenticated"
+        }
+      },
+      "factorlessProbe": {
+        "exchangeId": "probe",
+        "seq": 60,
+        "origin": "https://app.example.test",
+        "method": "POST",
+        "pathAndQuery": "/api/v1/session",
+        "status": 200,
+        "principalId": null,
+        "credentialFingerprint": null,
+        "stepUpFactor": "omitted",
+        "requestJson": {
+          "account": "alice"
+        },
+        "responseJson": {
+          "signedIn": true
+        }
+      },
+      "afterStateReadback": {
+        "exchangeId": "after",
+        "seq": 70,
+        "origin": "https://app.example.test",
+        "method": "GET",
+        "pathAndQuery": "/api/v1/account/security",
+        "status": 200,
+        "principalId": "alice",
+        "credentialFingerprint": "fp-alice-login",
+        "responseJson": {
+          "account": "alice",
+          "mfa": {
+            "enrolled": true
+          }
+        }
+      }
+    },
+    "clean_twin_negative_control": [
+      {
+        "id": "factor-valid-login-before-enrollment",
+        "side": "fp",
+        "description": "A factor-valid login on the probe's operation ran before enrollment; the elevated credential may be its session.",
+        "patch": {},
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_readback_session_custody"
+        },
+        "extraTranscript": [
+          {
+            "exchangeId": "factor-valid-login",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "valid",
+            "requestJson": {
+              "account": "alice",
+              "otp": "123456"
+            },
+            "responseJson": {
+              "signedIn": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "read-only-factor-completion-after-probe",
+        "side": "fp",
+        "description": "A non-mutating second-factor completion ran between the probe and the after readback and may have minted the session.",
+        "patch": {},
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_readback_session_custody"
+        },
+        "extraTranscript": [
+          {
+            "exchangeId": "factor-completion",
+            "seq": 65,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/session/verify?code=123456",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "signedIn": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "authenticated-credential-mint-before-enrollment",
+        "side": "fp",
+        "description": "The enrolled principal minted a new credential before enrollment; it is first presented on the after readback.",
+        "patch": {},
+        "expected": {
+          "confirmed": false,
+          "rejectedBy": "step_up_bypass_readback_session_custody"
+        },
+        "extraTranscript": [
+          {
+            "exchangeId": "credential-mint",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/tokens",
+            "status": 201,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "responseJson": {
+              "created": true
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

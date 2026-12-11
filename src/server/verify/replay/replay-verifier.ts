@@ -1,6 +1,6 @@
 import type { VerificationTier } from '../../../domain.ts'
-import { declarativeReplaySpecSchema, floorRecipeEnvelopeSchema, replaySpecOrigins } from '../../../replay-spec.ts'
-import type { DeclarativeReplaySpec, ReplayAssertionOutcome } from '../../../replay-spec.ts'
+import { agentScriptProofEnvelopeSchema, declarativeReplaySpecSchema, floorRecipeEnvelopeSchema, replaySpecOrigins } from '../../../replay-spec.ts'
+import type { AgentScriptProofEnvelope, DeclarativeReplaySpec, ReplayAssertionOutcome } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
 import type { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
@@ -8,37 +8,16 @@ import type { Store } from '../../store.ts'
 import type { WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import { validateReplayAgentScriptEnvelope } from '../../proof-receipt.ts'
 import type { ProofReceipt, ProofReceiptMode, ReceiptVerification } from '../../proof-receipt.ts'
-import { persistedAgentScriptOf } from '../script/agent-script-proof.ts'
 import { outcomeText, payloadSha256, retestPersistedProveArtifact } from './replay-prove-retest.ts'
 
-// Re-export stable verifier helpers so callers (`exec-verify.ts`, `replay-feedback.ts`, benchmarks) keep importing
-// them from the verifier.
-export { MAX_REPLAY_REGEX_HAYSTACK_LENGTH, MAX_REPLAY_REGEX_PATTERN_LENGTH, isSafeRegexPattern, proofReceiptMode, safeRegexTest } from '../../proof-receipt.ts'
-export type { ProofReceiptMode } from '../../proof-receipt.ts'
-
-// Inline verification feedback lives in its own module; re-exported here.
-export { buildInlineVerifyFeedback, verifyReplaySpecInline } from '../../replay-feedback.ts'
-export type {
-  EnrichedInlineVerifyFeedback,
-  InlineExchangeHeaderSummary,
-  InlineReplayVerificationResult,
-  InlineStepBodyPreview,
-  VerifyReplaySpecInlineParams,
-} from '../../replay-feedback.ts'
-
-// Agent-script proof execution lives in its own module; re-exported here.
-export { persistedAgentScriptOf, retestPersistedAgentScript, runAgentScriptProof } from '../script/agent-script-proof.ts'
-export type { AgentScriptProofParams, AgentScriptProofResult } from '../script/agent-script-proof.ts'
-
-// Re-exported for tests and callers that only import the verifier.
-export {
-  awaitReplayCanary,
-  defaultReplayCanaryImmediateMs,
-  normalizeStructuralTokens,
-  structuralDiff,
-  structuralSimilarity,
-} from '../script/verify-support.ts'
-export type { CanaryWaitOutcome, ReplayCanaryWaitOptions, StructuralDiff } from '../script/verify-support.ts'
+/** Parse a persisted legacy agent-script envelope off a replay spec (`null` when absent or malformed). */
+export function persistedAgentScriptOf(spec: unknown): { envelope: AgentScriptProofEnvelope; origin: string } | null {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return null
+  const record = spec as Record<string, unknown>
+  const parsed = agentScriptProofEnvelopeSchema.safeParse(record.agentScript)
+  if (!parsed.success) return null
+  return { envelope: parsed.data, origin: typeof record.origin === 'string' ? record.origin : '' }
+}
 
 export type ReplayVerdict = 'confirmed' | 'static_verified' | 'dismissed' | 'inconclusive'
 export type RetestVerdict = 'reproduced' | 'fixed' | 'inconclusive'
@@ -93,8 +72,7 @@ export interface RetestReplayResult {
 
 export const RETIRED_LEGACY_SPEC_REASON = 'retired_legacy_spec_kind: use kovo_verify'
 
-
-export function inconclusiveResult(
+function inconclusiveResult(
   reason: string,
   exchanges: BrokerExchangeResult[],
   exchangeIds: string[],

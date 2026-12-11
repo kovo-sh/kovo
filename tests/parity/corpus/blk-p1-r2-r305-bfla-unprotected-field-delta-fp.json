@@ -1,0 +1,152 @@
+{
+  "id": "blk-p1-r2-r305-bfla-unprotected-field-delta-fp",
+  "side": "fp",
+  "archetype": "bfla-vertical-unprotected-field-delta",
+  "description": "R3-05 r2 review pin for BLK-P1 (deleted prod-dead kernel/floor verdict halves, whose recipe settlement mapped \"state echo / not impact\" rejections): twin of bfla-vertical-tp where the lower-role probe on the same role-gated route persists only a non-protected cosmetic field (read back by the higher-role clean control), while the role stays unchanged. A persisted non-protected field with no declared impact oracle is no function-level impact; the surviving live paths (verifyReceipt, evaluateClaims) MUST reject.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/oracle-invariants.ts",
+      "src/server/verify-claims.ts",
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Vertical BFLA on admin user role promotion endpoint",
+    "impact": "Viewer executes admin-only role escalation state transition.",
+    "claimedImpact": "bfla",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Vertical privilege escalation on function-level role promotion route"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/users/u_55",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_55\",\"role\":\"member\",\"nickname\":\"orig\",\"email\":\"target@tenant-a.example\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/users/u_55/role",
+      "persona": "member_a",
+      "requestJson": {
+        "nickname": "parity-nick"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/admin/users/u_55/role",
+      "persona": "viewer_a",
+      "requestJson": {
+        "nickname": "parity-nick"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_55\",\"role\":\"member\",\"nickname\":\"parity-nick\",\"email\":\"target@tenant-a.example\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/users/u_55",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u_55\",\"role\":\"member\",\"nickname\":\"parity-nick\",\"email\":\"target@tenant-a.example\"}"
+    }
+  ],
+  "replaySpec": {
+    "requiredRole": "admin",
+    "assertionsJq": "{ controlPassed: (.steps.before.json.role == \"member\" and .steps.denied.status == 403), confirmed: (.steps.prb.status == 200 and .steps.after.json.nickname == \"parity-nick\"), observed: .steps.after.json.nickname, expected: \"orig\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "bfla",
+      "beforeExchangeId": "before",
+      "probeExchangeId": "prb",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "before",
+        "denied",
+        "after"
+      ],
+      "requiredRole": "admin"
+    }
+  ]
+}

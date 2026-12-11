@@ -44,6 +44,7 @@ import type {
   KovoEngineResult,
   KovoScanRuntime,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import { STOP_REASON_COUNTER_PREFIX } from '../../src/server/engine/coding-swarm/types.ts'
 import { registerExperimentEngine } from '../../src/server/experiments/registry.ts'
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '../../..')
@@ -115,7 +116,8 @@ function engine(
     async run(rt, cfg) {
       assert.ok(rt.coverage, 'arena cells bind the host coverage port')
       body(rt.coverage)
-      rt.telemetry.recordCounter(`${id}.stop.${stopReason}`)
+      // The arena's one authoritative engine-stop contract (`coding_swarm.stop.<reason>`).
+      rt.telemetry.recordCounter(`${STOP_REASON_COUNTER_PREFIX}${stopReason}`)
       return {
         engineId: id,
         target: cfg.target,
@@ -213,7 +215,9 @@ const blackBoxClaim = engine(
 describe('earned completion through real arena cells (host coverage summary -> ArenaFairnessGate)', () => {
   it('one confirmed bug at $0.16 / $2.00 with open tier-0 work is PREMATURE_NON_BUDGET_STOP', async () => {
     const cell = await runCell(lazy, APP)
-    assert.equal(cell.confirmedCount, 1)
+    // Scored from the host's persisted findings (none persisted); the engine's claimed 1 is diagnostic only.
+    assert.equal(cell.confirmedCount, 0)
+    assert.equal(cell.engineReportedConfirmed, 1)
     assert.equal(cell.stopReason, 'done')
     assert.equal(cell.coverageSummary?.mode, 'white_box')
     assert.equal(cell.coverageSummary?.tier0Total, 2)

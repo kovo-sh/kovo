@@ -3,7 +3,6 @@
   "generator": "node scripts/check-strict-scope.ts --config tsconfig.scripts.json --baseline scripts/scripts-scope-baseline.json --update-baseline",
   "description": "Per-file checkJs diagnostic counts under tsconfig.scripts.json (legacy leaf .mjs). Down-only ratchet: counts may only fall.",
   "files": {
-    "scripts/lib/cli-bridge-providers.mjs": 9,
     "scripts/lib/fast-test-batches.mjs": 17,
     "scripts/lib/recall-canary-collect.mjs": 9
   }

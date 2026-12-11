@@ -20,7 +20,7 @@ import {
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import type { ProveWsQuiesce } from '../src/server/verify/coding-prove/prove-ws-external.ts'
+import type { ProveHopQuiesce } from '../src/server/verify/coding-prove/prove-round-quiesce.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'https://app.prove-ws-lease.example'
@@ -46,7 +46,7 @@ const settledWithin = <T>(p: Promise<T>, ms: number): Promise<T | 'pending'> =>
 /** A prove host core over a real broker barrier: its quiesce port is the broker's, `kovo.ws` rides `probeWebsocket`. */
 function harness(round: 0 | 1) {
   const wire: string[] = []
-  const quiesces: ProveWsQuiesce[] = []
+  const quiesces: ProveHopQuiesce[] = []
   const httpLeases: Array<string | undefined> = []
   const broker = new RequestBroker({
     resolve: async () => [PUBLIC_ADDR],

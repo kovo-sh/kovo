@@ -1,5 +1,6 @@
 /**
- * Host-attested provider-stall deadline credit for the v9 turn driver (one ledger per driver = one per run).
+ * Host-attested provider-stall deadline credit of a live run: ONE ledger per run, owned by its stall-credited
+ * `RunTimeHorizon` (`coding-swarm/seam-contracts.ts`), so the turn driver and the run-limit checks read one clock.
  *
  * A provider attempt that fails on `stall` / `stall_timeout` / `429` / `5xx` and hands the turn to another hop produced
  * zero accepted output: its wall clock is a provider outage, not the run's work. The ledger credits that discarded wait

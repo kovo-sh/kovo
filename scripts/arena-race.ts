@@ -4,13 +4,15 @@
  *
  *   node scripts/arena-race.ts --engines <e1,e2,...> --apps <a1,a2,...> [--twins <t1,t2,...>] [--run-dir <dir>]
  *        [--budget 4] [--target-urls <app=url,...>] [--repo-dirs <target=dir,...>]
+ *        [--variant-leads <target=ghsa-variant-leads.json,...>]
  *        [--personas-json <path>] [--personas-dir <warm-farm state>] [--transcript-dir <dir>]
  *        [--templates-json <path>] [--data-dir <dir>] [--profile-filter <substr>] [--no-llm] [--skip-smoke]
  *        [--dry-run] [--local] [--out <json>] [--timeout-sec <n>]
  *        [--record-cassettes <dir> | --playback-cassettes <dir>]
  *   node scripts/arena-race.ts merge --out <merged.json> <race.json>...   (cells carry `role`: self-scoring docs)
  * Targets / run dir (`lib/arena-targets.ts`, `lib/arena-run-dir.ts`): `--repo-dirs` maps every target or none (a twin
- * never shares an app's realpath); the LLM pool loads ONCE from a lock-free data-dir snapshot (no per-cell Store).
+ * never shares an app's realpath); `--variant-leads` scopes `KOVO_VARIANT_LEADS_PATH` per in-process cell (an unmapped
+ * cell clears it: never inherits an ambient leads file; a twin is mapped iff its paired app is); the LLM pool loads ONCE from a lock-free data-dir snapshot (no per-cell Store).
  *
  * Engines: `default` (the production engine via `kovo-bench`; `--no-llm` races `--mode no-llm`, `--budget-usd` always
  * forwarded) plus quarantined experiments, each resolved by one slug (or a short swarm alias, incl. the single-lane
@@ -46,17 +48,22 @@
  * OOB custody (`lib/arena-oob-broker.ts`): one real canary listener per race backs every cell's `oob_custody` rounds.
  * Role cost: in-process cells carry `roleCost` (coordinator vs worker USD + cached-input shares), printed per engine.
  */
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { InProcessPersonaConfig } from '../src/server/app/in-process-execution-seam.ts'
+import {
+  loadLabFsSentinelMap,
+  type LabFsSentinelMap,
+} from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import type {
   ExperimentManifest,
   KovoEngine,
   KovoEngineResult,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { SWARM_DRAIN_FLUSH_GRACE_MS } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import * as arms from './lib/arena-engine-arms.ts'
 import { resolveArenaCassetteMode } from './lib/arena-cassette.mts'
 import { createArenaOobBroker, type ArenaOobBroker } from './lib/arena-oob-broker.ts'
@@ -116,6 +123,8 @@ export const DEFAULT_ENGINE_ID = 'default'
 arms.registerArenaSwarmArms()
 const DEFAULT_BUDGET_USD = 4
 const ROOT = resolve(fileURLToPath(import.meta.url), '../..')
+/** One path segment: the cassette / transcript safe-segment rule, so a URL target never puts `/` in a temp path. */
+const safeSegment = (s: string): string => s.replace(/[^A-Za-z0-9._-]/g, '_')
 
 export interface ArenaOptions {
   engines: string[]
@@ -126,10 +135,14 @@ export interface ArenaOptions {
   targetUrls: Record<string, string>
   /** White-box repo per target (`--repo-dirs`): complete or empty (`lib/arena-targets.ts`). */
   repoDirs: Record<string, string>
+  /** `ghsa-variant-leads.json` per target (`--variant-leads`); unmapped = unassisted cell (`lib/arena-targets.ts`). */
+  variantLeads: Record<string, string>
   /** Race run dir (`--run-dir`, default `~/.cache/kovo/arena/<runId>`). */
   runDir: string | null
   /** Profile pool loaded once from the startup data-dir snapshot (never argv; empty = no LLM port). */
   llmPool: arenaRunDir.ArenaRunDir['llmPool']
+  /** Multi-origin FS sentinel map loaded ONCE at startup (`KOVO_LAB_FS_SENTINEL_MAP`, consumed before any cell). */
+  fsSentinels: LabFsSentinelMap
   personasJson: string | null
   /** Warm-farm state root: every target (and clean twin) loads `<dir>/<target>/personas.json`. */
   personasDir: string | null
@@ -181,8 +194,10 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     budgetUsd: DEFAULT_BUDGET_USD,
     targetUrls: {},
     repoDirs: {},
+    variantLeads: {},
     runDir: null,
     llmPool: [],
+    fsSentinels: new Map(),
     personasJson: null,
     personasDir: null,
     transcriptDir: null,
@@ -212,6 +227,7 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
     else if (a === '--budget') opts.budgetUsd = Number(val())
     else if (a === '--out') opts.out = val()
     else if (a === '--repo-dirs') opts.repoDirs = arenaTargets.parseRepoDirs(val())
+    else if (a === '--variant-leads') opts.variantLeads = arenaTargets.parseVariantLeads(val())
     else if (a === '--repo-dir' || a === '--repo')
       throw new ArenaUsageError(
         `${a} was replaced by --repo-dirs <target>=<dir>,... (one repo per target)`,
@@ -240,6 +256,11 @@ export function parseArenaArgs(argv: readonly string[]): ArenaOptions {
   }
   if (opts.engines.length === 0) throw new ArenaUsageError('--engines is required')
   arenaTargets.validateArenaTargets(opts)
+  // Only in-process cells project `/surface/`; `kovo-bench` would silently race the default arm unassisted.
+  if (Object.keys(opts.variantLeads).length > 0 && opts.engines.includes(DEFAULT_ENGINE_ID))
+    throw new ArenaUsageError(
+      `--variant-leads applies to in-process experiment cells only (drop '${DEFAULT_ENGINE_ID}' from --engines)`,
+    )
   if (!Number.isFinite(opts.budgetUsd) || opts.budgetUsd <= 0)
     throw new ArenaUsageError('--budget must be a positive USD amount')
   if (new Set(opts.engines.map(arms.resolveArenaEngineSelector)).size !== opts.engines.length)
@@ -389,7 +410,7 @@ function cellTranscriptDir(
   const root = opts.transcriptDir ?? (opts.out ? `${opts.out}.transcripts` : null)
   if (root === null)
     return { dir: mkdtempSync(join(tmpdir(), 'kovo-arena-transcript-')), persisted: false }
-  return { dir: join(resolve(root), cellId.replace(/[^A-Za-z0-9._-]/g, '_')), persisted: true }
+  return { dir: join(resolve(root), safeSegment(cellId)), persisted: true }
 }
 
 /** Declared `runCell` personas for `target` (auth kind, secret custody and privilege tier intact). */
@@ -416,6 +437,7 @@ export async function runExperimentStep(
     secrets: personaSecrets(loadPersonasForTarget(opts, step.target)),
     seedTemplates: loadTemplatesForTarget(opts, step.target),
     repoDir: arenaTargets.targetRepoDir(opts, step.target),
+    variantLeadsPath: arenaTargets.targetVariantLeads(opts, step.target),
     cellDir: cellTranscriptDir(opts, `${step.engineId}@${step.target}`),
     sourceDataDir: arenaRunDir.resolveArenaSourceDataDir(opts, process.env),
     profileFilter: opts.profileFilter,
@@ -423,6 +445,7 @@ export async function runExperimentStep(
     cassette: opts.cassette,
     llmPool: opts.llmPool,
     raceStop,
+    fsSentinels: opts.fsSentinels,
     oob,
   })
 }
@@ -490,31 +513,133 @@ async function guardedSmokePreflight(
   }
 }
 
-function runStep(step: ArenaStep): ArenaCellOutcome {
-  const outPath = `/tmp/kovo-arena-${process.pid}-${step.engineId}-${step.target}.json`
-  const cmd = [...step.benchCmd!, '--out', outPath]
-  const via = (argv: string[]): string[] => (step.node ? ['ssh', step.node, '--', ...argv] : argv)
-  const [bin, ...args] = via(cmd)
-  const run = spawnSync(bin!, args, { stdio: ['ignore', 'inherit', 'inherit'] })
-  if (run.status !== 0)
-    throw new Error(`${step.engineId}@${step.target}: bench exited ${run.status ?? run.signal}`)
-  const [catBin, ...catArgs] = via(['cat', outPath])
-  const read = spawnSync(catBin!, catArgs, { encoding: 'utf8' })
-  if (read.status !== 0)
-    throw new Error(`${step.engineId}@${step.target}: cannot read bench result`)
-  const json = JSON.parse(read.stdout) as {
-    stopReason?: unknown
-    summary?: { stopReason?: unknown }
+/** How often a running `default`-engine bench child re-checks the race stop (`raceStop.interrupted()`) and deadline. */
+const BENCH_STOP_POLL_MS = 200
+
+type ArenaChildEnd =
+  | { readonly stop: arenaStop.ArenaStopReason }
+  | {
+      readonly code: number | null
+      readonly signal: NodeJS.Signals | null
+      readonly stdout: string
+    }
+
+/**
+ * Run `argv` without blocking the event loop (SIGTERM / SIGINT handlers stay live). Once the race is interrupted or
+ * `deadlineMs` passes, the child gets SIGTERM (SIGKILL after the registered flush grace) and the run resolves with
+ * the stop reason instead of its exit status.
+ */
+function runArenaChild(
+  argv: readonly string[],
+  o: {
+    readonly captureStdout: boolean
+    readonly deadlineMs: number | null
+    readonly interrupted: () => boolean
+  },
+): Promise<ArenaChildEnd> {
+  const [bin, ...args] = argv
+  const child = spawn(bin!, args, {
+    stdio: ['ignore', o.captureStdout ? 'pipe' : 'inherit', 'inherit'],
+  })
+  let stdout = ''
+  child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
+  return new Promise((resolvePromise, reject) => {
+    let stop: arenaStop.ArenaStopReason | null = null
+    let killTimer: NodeJS.Timeout | null = null
+    const check = (): void => {
+      if (stop !== null) return
+      if (o.interrupted()) stop = 'signal'
+      else if (o.deadlineMs !== null && Date.now() >= o.deadlineMs) stop = 'wall_clock'
+      else return
+      child.kill('SIGTERM')
+      killTimer = setTimeout(() => child.kill('SIGKILL'), SWARM_DRAIN_FLUSH_GRACE_MS)
+    }
+    const poll = setInterval(check, BENCH_STOP_POLL_MS)
+    const settle = (end: () => void): void => {
+      clearInterval(poll)
+      if (killTimer !== null) clearTimeout(killTimer)
+      end()
+    }
+    child.once('error', err => settle(() => reject(err)))
+    child.once('close', (code, signal) =>
+      settle(() => resolvePromise(stop !== null ? { stop } : { code, signal, stdout })),
+    )
+  })
+}
+
+/**
+ * `default`-engine cell: `kovo-bench` (over `ssh` on the target's home node unless `--local`) as an async child under
+ * the per-cell `--timeout-sec` deadline and the race's SIGTERM / SIGINT stop. A stopped cell has no bench result: it
+ * is recorded failed with the attested `stopReason: wall_clock | signal`. The `--out` temp file is always removed
+ * (remote: a stopped bench is also signalled by its unique out path).
+ */
+async function runStep(
+  step: ArenaStep,
+  raceStop: arenaStop.ArenaRaceStop,
+): Promise<ArenaCellOutcome> {
+  const label = `${step.engineId}@${step.target}`
+  const started = Date.now()
+  const timeoutMs = raceStop.cellTimeoutMs()
+  const live = {
+    deadlineMs: timeoutMs === null ? null : started + timeoutMs,
+    interrupted: () => raceStop.interrupted(),
   }
-  const reported = json.stopReason ?? json.summary?.stopReason
-  const stopReason =
-    typeof reported === 'string' && reported !== '' ? reported : UNREPORTED_STOP_REASON
-  return {
-    ...resultFromBenchJson(step, json),
-    role: step.role,
-    stopReason,
-    budgetUsd: step.budgetUsd,
+  const outPath = `/tmp/kovo-arena-${process.pid}-${safeSegment(step.engineId)}-${safeSegment(step.target)}.json`
+  const via = (argv: readonly string[]): string[] =>
+    step.node === null ? [...argv] : ['ssh', step.node, '--', ...argv]
+  let stopped = false
+  try {
+    const run = await runArenaChild(via([...step.benchCmd!, '--out', outPath]), {
+      ...live,
+      captureStdout: false,
+    })
+    if (!('stop' in run) && run.code !== 0)
+      throw new Error(`${label}: bench exited ${run.code ?? run.signal}`)
+    const read =
+      'stop' in run || step.node === null
+        ? run
+        : await runArenaChild(via(['cat', '--', outPath]), { ...live, captureStdout: true })
+    if ('stop' in read) {
+      stopped = true
+      console.error(`[arena-race] ${label}: bench cell stopped (stopReason=${read.stop})`)
+      return { ...failedCellResult(step, (Date.now() - started) / 1000), stopReason: read.stop }
+    }
+    if (read.code !== 0) throw new Error(`${label}: cannot read bench result`)
+    const raw = step.node === null ? readFileSync(outPath, 'utf8') : read.stdout
+    const json = JSON.parse(raw) as {
+      stopReason?: unknown
+      summary?: { stopReason?: unknown }
+    }
+    const reported = json.stopReason ?? json.summary?.stopReason
+    const stopReason =
+      typeof reported === 'string' && reported !== '' ? reported : UNREPORTED_STOP_REASON
+    return {
+      ...resultFromBenchJson(step, json),
+      role: step.role,
+      stopReason,
+      budgetUsd: step.budgetUsd,
+    }
+  } finally {
+    await removeBenchOut(step.node, outPath, stopped)
   }
+}
+
+/** Remove a bench `--out` temp file; a remote stop first signals the bench still holding that unique path. */
+async function removeBenchOut(
+  node: string | null,
+  outPath: string,
+  stopped: boolean,
+): Promise<void> {
+  if (node === null) return rmSync(outPath, { force: true })
+  // `[/]` keeps the pkill pattern from matching the remote shell's own command line (it carries the literal).
+  const kill = stopped ? `pkill -TERM -f -- '[/]${outPath.slice(1)}'; ` : ''
+  const end = await runArenaChild(['ssh', node, '--', `${kill}rm -f -- '${outPath}'`], {
+    captureStdout: false,
+    deadlineMs: Date.now() + SWARM_DRAIN_FLUSH_GRACE_MS,
+    interrupted: () => false,
+  })
+  if ('stop' in end || end.code !== 0)
+    console.error(`[arena-race] WARN remote bench out cleanup failed on ${node}: ${outPath}`)
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
@@ -523,6 +648,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
   try {
     if (argv[0] === 'merge') return arenaStop.runArenaMerge(argv.slice(1))
     const opts = parseArenaArgs(raceStop.parseArgs(argv))
+    // Once, before any preflight / cell / worker: the map env is consumed so no sandbox or grandchild inherits it.
+    opts.fsSentinels = loadLabFsSentinelMap(process.env)
+    console.error(`[arena-race] fs-sentinel-origins=${opts.fsSentinels.size}`)
     await loadExperimentEngines()
     const topo = (await import(
       pathToFileURL(join(ROOT, 'scripts/lib/warm-farm-topology.mjs')).href
@@ -541,6 +669,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         budgetUsdPerCell: opts.budgetUsd,
         topology: topology.source,
         smokePreflight: buildSmokePreflightPlan(opts, plan),
+        variantLeads: opts.variantLeads,
         steps: plan,
       }
       console.log(JSON.stringify(doc, null, 2))
@@ -605,7 +734,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       >({
         url: targetBaseUrl(opts, s.target),
         run: async () =>
-          s.benchCmd !== null ? runStep(s) : runExperimentStep(s, opts, raceStop, oob),
+          s.benchCmd !== null ? runStep(s, raceStop) : runExperimentStep(s, opts, raceStop, oob),
         connRefusedOf: cell => cell.connRefused ?? 0,
       })
       for (const n of guarded.notes) {

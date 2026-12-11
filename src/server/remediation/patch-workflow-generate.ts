@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import type { HostAsyncPollRecord, HostBrowserTrace, HostOobEvent } from '../composite-receipt.ts'
 import { providerOptionsFor } from '../provider-runtime-policy.ts'
-import { redact, type NamedSecret } from '../redact.ts'
+import { redactExactValues, type NamedSecret } from '../redact.ts'
 import {
   isProfileHealthy,
   resolveProfilePoolForRole,
@@ -88,10 +88,17 @@ export function makeFreshProviderCall(
         thinkingLevel: primary?.thinkingLevel === 'off' ? 'off' : 'high',
       }),
     )
+    // Code-bearing prompts (cited source, diffs, tool output): exact-value secret redaction ONLY. Prose `redact()`
+    // rewrites ordinary code (`password = ...`, header literals) and clips long text, so the author would echo a
+    // `fixBefore` that never matches the file verbatim. The provider egress scrub re-applies exact secrets anyway.
     const stream = models.stream(model, {
-      systemPrompt: redact(systemPrompt, options.secrets),
+      systemPrompt: redactExactValues(systemPrompt, options.secrets),
       messages: [
-        { role: 'user', content: redact(userPrompt, options.secrets), timestamp: Date.now() },
+        {
+          role: 'user',
+          content: redactExactValues(userPrompt, options.secrets),
+          timestamp: Date.now(),
+        },
       ],
       tools: [],
     })
@@ -99,6 +106,13 @@ export function makeFreshProviderCall(
     for await (const ev of stream)
       if (ev.type === 'text_delta' && typeof ev.delta === 'string') out += ev.delta
     const res = await stream.result()
+    // A failed provider turn (size ceiling, transport, abort) surfaces its typed reason; never erased into ''.
+    if (res.stopReason === 'error' || res.stopReason === 'aborted') {
+      options.signal?.throwIfAborted()
+      throw new Error(
+        `Patch author provider call failed (${res.stopReason}): ${res.errorMessage ?? 'no provider error message'}`,
+      )
+    }
     if (!out && Array.isArray(res.content)) {
       out = res.content
         .filter(

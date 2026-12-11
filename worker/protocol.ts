@@ -138,7 +138,7 @@ export interface OfflineScriptRequest {
 }
 
 /**
- * Runner stream contract (offline script / verify / PTC): `stdout` / `stderr` are secret-masked and bounded by the
+ * Runner stream contract (offline script / verify): `stdout` / `stderr` are secret-masked and bounded by the
  * worker's inline budget. Truncation is never silent: a cut stream ends with a
  * `[kovo: <stream> truncated — showing <n> of <total> bytes; full masked output: <outputPath>]` notice, where
  * `outputPath` is the worker-scratch spill of the full masked capture (readable via `shell_exec`).
@@ -196,33 +196,6 @@ export interface VerifyScriptResult {
 }
 
 // ---------------------------------------------------------------------------
-// Programmatic tool calling (PTC)
-// ---------------------------------------------------------------------------
-
-/** Host-validated PTC request (agent-facing). */
-export interface HostPtcExecRequest {
-  code: string
-  timeoutMs?: number
-  maxOutputBytes?: number
-}
-
-/** PTC request as sent over the wire (host injects the RPC client source). */
-export interface PtcExecRequest extends HostPtcExecRequest {
-  clientCode: string
-}
-
-export interface PtcExecResult {
-  ok: boolean
-  result: unknown
-  stdout: string
-  stderr: string
-  exitCode: number
-  durationMs: number
-  timedOut?: boolean
-  error?: string
-}
-
-// ---------------------------------------------------------------------------
 // Static AST verification
 // ---------------------------------------------------------------------------
 
@@ -266,7 +239,6 @@ export type SessionMessage =
   | ({ id: string; op: 'shell_exec' } & ShellExecRequest)
   | ({ id: string; op: 'script' } & OfflineScriptRequest)
   | ({ id: string; op: 'verify' } & VerifyScriptRequest)
-  | ({ id: string; op: 'ptc' } & PtcExecRequest)
   | ({ id: string; op: 'ast_verify' } & AstVerifyRequest)
   | { id: string; op: 'shutdown' }
 

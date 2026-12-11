@@ -14,7 +14,9 @@
  * ramping and the workers' `[host progress]` line see the real wall clock, and the engine aborts its lanes on a stop.
  * The stop is still enforced host-side: the engine run is raced against the cell signal; on a stop the cell result is read from the HOST runtime (counters, metered spend, elapsed time, the
  * coverage summary via `hostCellStop`), never engine self-report, and the normal cell teardown then disposes the
- * runtime so the engine's in-flight calls fail fast. The abandoned engine promise is tracked (its late settlement is
+ * runtime so the engine's in-flight calls fail fast. On a stop the engine first gets the registered physical flush grace
+ * (`SWARM_DRAIN_FLUSH_GRACE_MS`) to run its own `finally` (attested `coding_swarm.stop.<reason>`, `workersSpawned`)
+ * before the host counters are read; only a run that misses the grace is abandoned and tracked (its late settlement is
  * logged, never an unhandled rejection) and `exitAfterArenaStop` force-exits only while one is still pending — after
  * the result document has been written synchronously.
  *
@@ -28,6 +30,7 @@ import type {
   KovoEngineResult,
   KovoScanRuntime,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import { SWARM_DRAIN_FLUSH_GRACE_MS } from '../../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { ArenaUsageError } from './arena-cell-runtime.ts'
 import { hostCellStop, type CellHostStop } from './arena-host-coverage.ts'
 import {
@@ -284,29 +287,48 @@ function topRejectedAttempts(
 }
 
 /**
- * Host-attested partial result of a stopped cell, from host counters, completed exchanges and the spend meter.
- * `confirmedCount` is the run's distinct persisted confirmed findings (a repeat proof the FindingSink merges into an
- * existing finding is not a new one), never the `kernel.confirmed` prove-event counter; unreadable metrics fail the
- * cell closed (no credit, and a twin cell is a failed twin, never a clean 0). The per-oracle confirmation breakdown
- * is only available from the completed engine result.
+ * The ONE confirmation basis every in-process arena cell (completed or stopped) scores: the run's distinct persisted
+ * confirmed findings (the seam's FindingSink-backed `confirmedPersisted`; a repeat proof the sink merges into an
+ * existing finding is not a new one), never the engine's self-reported count or the `kernel.confirmed` prove-event
+ * counter. Unreadable metrics fail the cell closed (no credit; a twin cell is a failed twin, never a clean 0). The
+ * per-oracle split has no persisted basis, so it is zeroed and marked `confirmationBasis` (unscored NON_AUTHZ).
  */
+export function persistedCellConfirmations(
+  metrics: LiveCellCounters['metrics'],
+  cell: {
+    readonly engineId: string
+    readonly target: string
+    readonly phase: 'completed' | 'stopped'
+  },
+): Pick<KovoEngineResult, 'confirmedCount' | 'nonAuthzConfirmedCount' | 'confirmedByOracle'> & {
+  readonly confirmationBasis: 'persisted_findings'
+} {
+  if (metrics.kind !== 'measured')
+    throw new Error(
+      `${cell.engineId}@${cell.target}: ${cell.phase} cell confirmed findings unknown (${metrics.reason}); not credited`,
+    )
+  return {
+    confirmedCount: metrics.confirmedPersisted,
+    nonAuthzConfirmedCount: 0,
+    confirmedByOracle: {},
+    confirmationBasis: 'persisted_findings',
+  }
+}
+
+/** Host-attested partial result of a stopped cell, from host counters, completed exchanges and the spend meter. */
 function stoppedCellResult(
   rt: ArenaStopRuntime,
   counters: Readonly<Record<string, number>>,
   step: { readonly engineId: string; readonly target: string },
   http: Pick<KovoEngineResult, 'distinct2xxOps' | 'twoXxRate'>,
-): KovoEngineResult & { readonly partialResult: true } {
-  const metrics = rt.runMetrics()
-  if (metrics.kind !== 'measured')
-    throw new Error(
-      `${step.engineId}@${step.target}: stopped cell confirmed findings unknown (${metrics.reason}); not credited`,
-    )
+): KovoEngineResult & {
+  readonly partialResult: true
+  readonly confirmationBasis: 'persisted_findings'
+} {
   return {
     engineId: step.engineId,
     target: step.target,
-    confirmedCount: metrics.confirmedPersisted,
-    nonAuthzConfirmedCount: 0,
-    confirmedByOracle: {},
+    ...persistedCellConfirmations(rt.runMetrics(), { ...step, phase: 'stopped' }),
     ...http,
     turnsUsed: counters['llm.calls'] ?? 0,
     spendUsd: rt.telemetry.spendUsd(),
@@ -318,11 +340,17 @@ function stoppedCellResult(
 /** Engine runs abandoned by a stop that have not settled yet (each removes itself once it settles). */
 const abandoned = new Set<Promise<unknown>>()
 
+/** How an aborted engine run unwound inside the registered flush grace (`SWARM_DRAIN_FLUSH_GRACE_MS`). */
+type EngineUnwind = 'settled' | 'flush_grace_expired'
+
 /**
- * Await `work` unless `signal` aborts first; then resolve with `onStop()` and track the abandoned run (its late
- * outcome is logged, never an unhandled rejection) until it settles.
+ * Await `work` unless `signal` aborts first. On abort the engine's own unwind (its `finally`: the
+ * `coding_swarm.stop.<reason>` counter, `workersSpawned`, the transcript flush) gets up to the registered physical
+ * `SWARM_DRAIN_FLUSH_GRACE_MS` to settle BEFORE `onStop()` reads the host counters, so the stopped cell never loses its attested stop
+ * reason. Only a run that misses the grace is abandoned (logged, tracked until it settles; never an unhandled
+ * rejection) and the cell hard-returns its host-attested partial result.
  */
-function raceCellStop<T>(
+export function raceCellStop<T>(
   work: Promise<T>,
   signal: AbortSignal,
   label: string,
@@ -336,22 +364,43 @@ function raceCellStop<T>(
       signal.removeEventListener('abort', onAbort)
       fn()
     }
+    const finishStop = (): void => {
+      try {
+        resolvePromise(onStop())
+      } catch (err) {
+        rejectPromise(err)
+      }
+    }
     function onAbort(): void {
       settle(() => {
-        const tracked = work.then(
-          () => console.error(`${label}: engine settled after the stop (result discarded)`),
-          (err: unknown) =>
+        let graceTimer: ReturnType<typeof setTimeout> | null = null
+        const unwound = work.then(
+          () => 'settled' as const,
+          (err: unknown) => {
             console.error(
-              `${label}: engine failed after the stop (${err instanceof Error ? err.message : String(err)})`,
-            ),
+              `${label}: engine unwound with an error after the stop (${err instanceof Error ? err.message : String(err)})`,
+            )
+            return 'settled' as const
+          },
         )
-        abandoned.add(tracked)
-        void tracked.finally(() => abandoned.delete(tracked))
-        try {
-          resolvePromise(onStop())
-        } catch (err) {
-          rejectPromise(err)
-        }
+        // Ref'd and bounded: a stopped cell waits at most the registered grace, never on a wedged engine forever.
+        const grace = new Promise<EngineUnwind>(res => {
+          graceTimer = setTimeout(() => res('flush_grace_expired'), SWARM_DRAIN_FLUSH_GRACE_MS)
+        })
+        void Promise.race([unwound, grace]).then(unwind => {
+          if (graceTimer !== null) clearTimeout(graceTimer)
+          if (unwind === 'flush_grace_expired') {
+            console.error(
+              `${label}: engine did not unwind within the ${SWARM_DRAIN_FLUSH_GRACE_MS}ms flush grace (partial result, run abandoned)`,
+            )
+            const tracked = unwound.then(() =>
+              console.error(`${label}: engine settled after the stop (result discarded)`),
+            )
+            abandoned.add(tracked)
+            void tracked.finally(() => abandoned.delete(tracked))
+          }
+          finishStop()
+        })
       })
     }
     if (signal.aborted) return onAbort()
@@ -383,6 +432,8 @@ export interface ArenaRaceStop {
   parseArgs(argv: readonly string[]): string[]
   /** `true` once SIGTERM / SIGINT reached the race: no further cell starts. */
   interrupted(): boolean
+  /** The operator's per-cell wall clock (`--timeout-sec`, ms); `null` when unarmed (the run budget resolver decides). */
+  cellTimeoutMs(): number | null
   cell(
     rt: ArenaStopRuntime,
     step: { readonly engineId: string; readonly target: string },
@@ -426,6 +477,7 @@ export function createArenaRaceStop(proc: StopProcess = process): ArenaRaceStop 
       return rest
     },
     interrupted: () => race.signal.aborted,
+    cellTimeoutMs: () => (timeoutSec === null ? null : timeoutSec * 1000),
     cell(rt, step) {
       const ctl = new AbortController()
       let reason: ArenaStopReason | null = null

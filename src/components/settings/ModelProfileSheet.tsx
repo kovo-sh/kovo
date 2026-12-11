@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { saveModel, testModel } from '../../actions.ts'
-import { DEFAULT_PROVIDER, roleAffinities, thinkingLevels } from '../../domain.ts'
-import type { PublicModelProfile, RoleAffinity, ThinkingLevel } from '../../domain.ts'
+import {
+  DEFAULT_PROVIDER,
+  MIN_EXPLICIT_CONTEXT_WINDOW,
+  providerProtocols,
+  roleAffinities,
+  thinkingLevels,
+} from '../../domain.ts'
+import type { ProviderProtocol, PublicModelProfile, RoleAffinity, ThinkingLevel } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { useAction } from '../common.tsx'
 import { Icon } from '../run/icons.tsx'
@@ -11,6 +17,15 @@ import { Checkbox } from '../ui/checkbox.tsx'
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog.tsx'
 import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
 import { Input, NativeSelect } from '../ui/input.tsx'
+import {
+  AUTO_LIMIT_FIELDS,
+  type AutoLimitField,
+  autoLimitPrefill,
+  pickOption,
+  type ProfileFormDefaults,
+  readAutoLimitFields,
+} from './model-profile-form.ts'
+import { CLOSE_ICON_CLASS } from './settings-ui-shared.tsx'
 import { useServerDraft } from './useServerDraft.ts'
 
 export interface ModelProfileSheetProps {
@@ -25,8 +40,6 @@ type SetupMode = 'default' | 'custom'
 
 const FIELD_CLASS = 'flex flex-col gap-1 text-[12px] font-medium text-fg-muted'
 const SELECT_CLASS = 'w-full bg-panel font-normal text-fg'
-const CLOSE_ICON_CLASS =
-  'block size-3.5 shrink-0 fill-none stroke-current [stroke-width:1.5] [stroke-linecap:round] [stroke-linejoin:round]'
 
 function OpenRouterIllustration() {
   return (
@@ -64,14 +77,36 @@ function CustomProviderIllustration() {
   )
 }
 
-const PROTOCOL_PILL: Record<typeof DEFAULT_PROVIDER.protocol | 'chat-completions' | 'messages', string> = {
-  responses: 'Responses',
-  'chat-completions': 'Chat Completions',
-  messages: 'Messages',
+const PROTOCOL_LABEL: Record<ProviderProtocol, string> = {
+  responses: 'OpenAI Responses',
+  'chat-completions': 'OpenAI Chat Completions',
+  messages: 'Anthropic Messages',
 }
+const ROLE_LABEL: Record<RoleAffinity, string> = {
+  reasoning: 'Reasoning (audit, repair, patch)',
+  tactical: 'Tactical (specialists, planner)',
+  fast: 'Fast (triage, dedupe)',
+  any: 'Any (all roles)',
+}
+const THINKING_LABEL: Record<ThinkingLevel, string> = { off: 'Off', low: 'Low', medium: 'Medium', high: 'High' }
+const PRICE_FIELDS: ReadonlyArray<{ name: Exclude<AutoLimitField, 'contextWindow'>; label: string }> = [
+  { name: 'inputCostPerMtok', label: 'Input cost ($ / 1M)' },
+  { name: 'cachedInputCostPerMtok', label: 'Cached input ($ / 1M)' },
+  { name: 'outputCostPerMtok', label: 'Output cost ($ / 1M)' },
+]
 
-/** Default-provider card summary derived from DEFAULT_PROVIDER.name ("OpenRouter <model>" -> "OpenRouter · <model>"). */
-const DEFAULT_PROVIDER_SUMMARY = DEFAULT_PROVIDER.name.replace(/^OpenRouter\s+/, 'OpenRouter · ')
+/** Default-provider endpoint badge ("openrouter.ai/api/v1"), derived from the structured endpoint. */
+const DEFAULT_ENDPOINT_BADGE = (({ host, pathname }: URL) => `${host}${pathname}`.replace(/\/$/, ''))(
+  new URL(DEFAULT_PROVIDER.endpoint),
+)
+
+/** The default model's known limits and prices; only the fixed default-provider form prefills them. */
+const DEFAULT_PROVIDER_AUTO_LIMITS: Required<Pick<ProfileFormDefaults, AutoLimitField>> = {
+  contextWindow: DEFAULT_PROVIDER.contextWindow,
+  inputCostPerMtok: DEFAULT_PROVIDER.inputCostPerMtok,
+  cachedInputCostPerMtok: DEFAULT_PROVIDER.cachedInputCostPerMtok,
+  outputCostPerMtok: DEFAULT_PROVIDER.outputCostPerMtok,
+}
 
 /** Editable configuration of a profile (no health fields), used to detect edits made elsewhere. */
 function profileConfigKey(profile: PublicModelProfile): string {
@@ -79,6 +114,10 @@ function profileConfigKey(profile: PublicModelProfile): string {
   return JSON.stringify([name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens, thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok])
 }
 
+/**
+ * Pre-fill suggestion only: the server (`resolveUniqueProfileName`) is authoritative and de-duplicates on insert,
+ * so this mirror just keeps the suggested name from visibly colliding with an existing row.
+ */
 function suggestUniqueProfileName(baseName: string, profiles: readonly PublicModelProfile[]): string {
   const base = baseName.trim()
   const existing = new Set(profiles.map(profile => profile.name.trim().toLowerCase()))
@@ -107,6 +146,8 @@ export function ModelProfileSheet({
   // configuration changes elsewhere while the sheet is open, offer a reload instead.
   const [openedFor, setOpenedFor] = useState<string | null>(null)
   const [formSource, setFormSource] = useState<PublicModelProfile>()
+  // Auto fields (window/prices) the operator typed into since the form was (re)keyed; never auto-cleared.
+  const touchedAutoFields = useRef(new Set<string>())
   const liveEditing = editing ? profiles.find(profile => profile.id === editing.id) ?? editing : undefined
   const [, , serverDraft] = useServerDraft(liveEditing ? profileConfigKey(liveEditing) : '', {
     hold: Boolean(open && editing && openedFor === editing.id),
@@ -132,21 +173,24 @@ export function ModelProfileSheet({
   const suggestedName = isDefaultMode || profiles.length === 0
     ? suggestUniqueProfileName(DEFAULT_PROVIDER.name, profiles)
     : suggestUniqueProfileName(`Custom profile ${profiles.length + 1}`, profiles)
-  const defaults = (editing ? formSource ?? editing : undefined) ?? {
+  // A new custom profile leaves the window and prices blank: omitted fields let the server discover the real window
+  // and apply conservative fallback pricing instead of silently inheriting the default model's 1M window and rates.
+  const defaults: ProfileFormDefaults = (editing ? formSource ?? editing : undefined) ?? {
     name: suggestedName,
     endpoint: DEFAULT_PROVIDER.endpoint,
     model: DEFAULT_PROVIDER.model,
     protocol: DEFAULT_PROVIDER.protocol,
     priority: nextPriority,
     enabled: true,
-    contextWindow: DEFAULT_PROVIDER.contextWindow,
     maxTokens: DEFAULT_PROVIDER.maxTokens,
     thinkingLevel: DEFAULT_PROVIDER.thinkingLevel,
     roleAffinity: DEFAULT_PROVIDER.roleAffinity,
-    inputCostPerMtok: DEFAULT_PROVIDER.inputCostPerMtok,
-    cachedInputCostPerMtok: DEFAULT_PROVIDER.cachedInputCostPerMtok,
-    outputCostPerMtok: DEFAULT_PROVIDER.outputCostPerMtok,
+    ...(isDefaultMode ? DEFAULT_PROVIDER_AUTO_LIMITS : {}),
   }
+
+  useEffect(() => {
+    touchedAutoFields.current = new Set()
+  }, [formKey])
 
   function selectMode(next: SetupMode) {
     if (next === mode) return
@@ -211,38 +255,37 @@ export function ModelProfileSheet({
         <form
           key={formKey}
           className="flex min-h-0 min-w-0 flex-1 flex-col"
-          onInput={() => setFeedback('')}
+          onInput={event => {
+            setFeedback('')
+            const target = event.target as HTMLInputElement
+            if ((AUTO_LIMIT_FIELDS as readonly string[]).includes(target.name)) touchedAutoFields.current.add(target.name)
+            if (target.name !== 'model') return
+            // Editing the model ID: untouched window/price fields stop carrying the previous model's values.
+            for (const field of AUTO_LIMIT_FIELDS) {
+              const input = event.currentTarget.elements.namedItem(field)
+              if (input instanceof HTMLInputElement && !touchedAutoFields.current.has(field)) {
+                input.value = autoLimitPrefill(defaults, field, target.value)
+              }
+            }
+          }}
           onSubmit={event => {
             event.preventDefault()
             setFeedback('')
             const form = new FormData(event.currentTarget)
             const command = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')
-            const thinkingRaw = String(form.get('thinkingLevel') ?? DEFAULT_PROVIDER.thinkingLevel)
-            const thinkingLevel = (thinkingLevels as readonly string[]).includes(thinkingRaw)
-              ? thinkingRaw as ThinkingLevel : DEFAULT_PROVIDER.thinkingLevel
-            const roleRaw = String(form.get('roleAffinity') ?? DEFAULT_PROVIDER.roleAffinity)
-            const roleAffinity = (roleAffinities as readonly string[]).includes(roleRaw)
-              ? roleRaw as RoleAffinity : DEFAULT_PROVIDER.roleAffinity
             const data = {
               ...(editing ? { id: editing.id } : {}),
               name: String(form.get('name') ?? '').trim() || defaults.name,
               endpoint: String(form.get('endpoint') ?? DEFAULT_PROVIDER.endpoint),
               model: String(form.get('model') ?? DEFAULT_PROVIDER.model),
-              protocol: form.get('protocol') === 'messages'
-                ? 'messages' as const
-                : form.get('protocol') === 'chat-completions'
-                  ? 'chat-completions' as const
-                  : 'responses' as const,
+              protocol: pickOption(providerProtocols, form.get('protocol'), DEFAULT_PROVIDER.protocol),
               key: String(form.get('key') ?? ''),
               priority: Number(form.get('priority') ?? nextPriority),
               enabled: form.has('enabled'),
-              contextWindow: Number(form.get('contextWindow') ?? DEFAULT_PROVIDER.contextWindow),
               maxTokens: Number(form.get('maxTokens') ?? DEFAULT_PROVIDER.maxTokens),
-              thinkingLevel,
-              roleAffinity,
-              inputCostPerMtok: Number(form.get('inputCostPerMtok') ?? DEFAULT_PROVIDER.inputCostPerMtok),
-              cachedInputCostPerMtok: Number(form.get('cachedInputCostPerMtok') ?? DEFAULT_PROVIDER.cachedInputCostPerMtok),
-              outputCostPerMtok: Number(form.get('outputCostPerMtok') ?? DEFAULT_PROVIDER.outputCostPerMtok),
+              thinkingLevel: pickOption(thinkingLevels, form.get('thinkingLevel'), DEFAULT_PROVIDER.thinkingLevel),
+              roleAffinity: pickOption(roleAffinities, form.get('roleAffinity'), DEFAULT_PROVIDER.roleAffinity),
+              ...readAutoLimitFields(form),
             }
             const element = event.currentTarget
             void action.submit(
@@ -283,7 +326,7 @@ export function ModelProfileSheet({
                       Default provider
                     </strong>
                     <span className="text-[11.5px] leading-4 text-fg-muted">
-                      {DEFAULT_PROVIDER_SUMMARY}. Paste one key; Kovo pre-fills endpoint, model, and limits.
+                      {DEFAULT_PROVIDER.name}. Paste one key; Kovo pre-fills endpoint, model, and limits.
                     </span>
                   </div>
                 </button>
@@ -327,12 +370,12 @@ export function ModelProfileSheet({
                   aria-label="Pre-filled OpenRouter defaults"
                 >
                   <Badge variant="neutral" className="bg-panel font-mono font-medium text-fg-muted">
-                    openrouter.ai/api/v1
+                    {DEFAULT_ENDPOINT_BADGE}
                   </Badge>
                   <Badge variant="neutral" className="bg-panel font-mono font-medium text-fg-muted">
                     {DEFAULT_PROVIDER.model}
                   </Badge>
-                  <Badge variant="neutral" className="font-medium">{PROTOCOL_PILL[DEFAULT_PROVIDER.protocol]}</Badge>
+                  <Badge variant="neutral" className="font-medium">{PROTOCOL_LABEL[DEFAULT_PROVIDER.protocol]}</Badge>
                 </div>
 
                 <label className={FIELD_CLASS}>
@@ -369,157 +412,16 @@ export function ModelProfileSheet({
                       Customize profile name &amp; limits
                     </DisclosureTrigger>
                     <DisclosureContent keepMounted className="flex flex-col gap-2.5 border-t border-line p-3">
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                        <label className={FIELD_CLASS}>
-                          Profile name
-                          <Input className="w-full" name="name" required maxLength={160} defaultValue={defaults.name} />
-                        </label>
-                        <label className={FIELD_CLASS}>
-                          Priority (higher tried first)
-                          <Input
-                            className="w-full tabular-nums"
-                            name="priority"
-                            type="number"
-                            min={0}
-                            max={1000}
-                            step={1}
-                            required
-                            defaultValue={defaults.priority}
-                          />
-                        </label>
-                        <label className={FIELD_CLASS}>
-                          Role affinity
-                          <NativeSelect className={SELECT_CLASS} name="roleAffinity" defaultValue={DEFAULT_PROVIDER.roleAffinity}>
-                            <option value="any">Any (all roles)</option>
-                            <option value="reasoning">Reasoning (audit, repair, patch)</option>
-                            <option value="tactical">Tactical (specialists, planner)</option>
-                            <option value="fast">Fast (triage, dedupe)</option>
-                          </NativeSelect>
-                        </label>
-                      </div>
-
-                      <label className="inline-flex cursor-pointer select-none items-center gap-2 text-[12.5px] font-[450] text-fg-muted">
-                        <Checkbox
-                          name="enabled"
-                          defaultChecked
-                          aria-label="Enable this profile for automatic failover"
-                        />
-                        Enable this profile for automatic failover
-                      </label>
-
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                        <label className={FIELD_CLASS}>
-                          Context window
-                          <Input
-                            className="w-full tabular-nums"
-                            name="contextWindow"
-                            type="number"
-                            min={32000}
-                            max={2000000}
-                            step={1}
-                            required
-                            defaultValue={DEFAULT_PROVIDER.contextWindow}
-                          />
-                        </label>
-                        <label className={FIELD_CLASS}>
-                          Max output tokens
-                          <Input
-                            className="w-full tabular-nums"
-                            name="maxTokens"
-                            type="number"
-                            min={512}
-                            max={393216}
-                            step={1}
-                            required
-                            defaultValue={DEFAULT_PROVIDER.maxTokens}
-                          />
-                        </label>
-                        <label className={FIELD_CLASS}>
-                          Thinking level
-                          <NativeSelect className={SELECT_CLASS} name="thinkingLevel" defaultValue={DEFAULT_PROVIDER.thinkingLevel}>
-                            <option value="off">Off</option>
-                            <option value="low">Low</option>
-                            <option value="medium">Medium</option>
-                            <option value="high">High</option>
-                          </NativeSelect>
-                        </label>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                        <label className={FIELD_CLASS}>
-                          Input cost ($ / 1M)
-                          <Input
-                            className="w-full tabular-nums"
-                            name="inputCostPerMtok"
-                            type="number"
-                            min={0}
-                            max={500}
-                            step="any"
-                            required
-                            defaultValue={DEFAULT_PROVIDER.inputCostPerMtok}
-                          />
-                        </label>
-                        <label className={FIELD_CLASS}>
-                          Cached input ($ / 1M)
-                          <Input
-                            className="w-full tabular-nums"
-                            name="cachedInputCostPerMtok"
-                            type="number"
-                            min={0}
-                            max={500}
-                            step="any"
-                            required
-                            defaultValue={DEFAULT_PROVIDER.cachedInputCostPerMtok}
-                          />
-                        </label>
-                        <label className={FIELD_CLASS}>
-                          Output cost ($ / 1M)
-                          <Input
-                            className="w-full tabular-nums"
-                            name="outputCostPerMtok"
-                            type="number"
-                            min={0}
-                            max={500}
-                            step="any"
-                            required
-                            defaultValue={DEFAULT_PROVIDER.outputCostPerMtok}
-                          />
-                        </label>
-                      </div>
+                      <ProfileBasicsFields defaults={defaults} />
+                      <EnabledCheckbox defaultChecked={defaults.enabled} />
+                      <LimitsPricingFields defaults={defaults} />
                     </DisclosureContent>
                   </Disclosure>
                 </div>
               </>
             ) : (
               <>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  <label className={FIELD_CLASS}>
-                    Profile name
-                    <Input className="w-full" name="name" required maxLength={160} defaultValue={defaults.name} />
-                  </label>
-                  <label className={FIELD_CLASS}>
-                    Priority (higher tried first)
-                    <Input
-                      className="w-full tabular-nums"
-                      name="priority"
-                      type="number"
-                      min={0}
-                      max={1000}
-                      step={1}
-                      required
-                      defaultValue={defaults.priority}
-                    />
-                  </label>
-                  <label className={FIELD_CLASS}>
-                    Role affinity
-                    <NativeSelect className={SELECT_CLASS} name="roleAffinity" defaultValue={defaults.roleAffinity}>
-                      <option value="any">Any (all roles)</option>
-                      <option value="reasoning">Reasoning (audit, repair, patch)</option>
-                      <option value="tactical">Tactical (specialists, planner)</option>
-                      <option value="fast">Fast (triage, dedupe)</option>
-                    </NativeSelect>
-                  </label>
-                </div>
+                <ProfileBasicsFields defaults={defaults} />
 
                 <label className={FIELD_CLASS}>
                   Base URL
@@ -534,9 +436,9 @@ export function ModelProfileSheet({
                   <label className={FIELD_CLASS}>
                     Protocol
                     <NativeSelect className={SELECT_CLASS} name="protocol" defaultValue={defaults.protocol}>
-                      <option value="responses">OpenAI Responses</option>
-                      <option value="chat-completions">OpenAI Chat Completions</option>
-                      <option value="messages">Anthropic Messages</option>
+                      {providerProtocols.map(protocol => (
+                        <option key={protocol} value={protocol}>{PROTOCOL_LABEL[protocol]}</option>
+                      ))}
                     </NativeSelect>
                   </label>
                 </div>
@@ -565,14 +467,7 @@ export function ModelProfileSheet({
                   </small>
                 </label>
 
-                <label className="inline-flex cursor-pointer select-none items-center gap-2 text-[12.5px] font-[450] text-fg-muted">
-                  <Checkbox
-                    name="enabled"
-                    defaultChecked={defaults.enabled}
-                    aria-label="Enable this profile for automatic failover"
-                  />
-                  Enable this profile for automatic failover
-                </label>
+                <EnabledCheckbox defaultChecked={defaults.enabled} />
 
                 <Disclosure open={advancedOpen} onOpenChange={setAdvancedOpen}>
                   <DisclosureTrigger className="-ml-1.5 h-6 w-auto gap-1.5 rounded-[5px] bg-transparent px-1.5 py-0 text-[12px] font-medium text-fg-muted shadow-none hover:bg-hover hover:text-fg">
@@ -583,85 +478,7 @@ export function ModelProfileSheet({
                     keepMounted
                     className="mt-2 flex flex-col gap-2.5 rounded-lg border border-line bg-sunk p-3"
                   >
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                      <label className={FIELD_CLASS}>
-                        Context window
-                        <Input
-                          className="w-full tabular-nums"
-                          name="contextWindow"
-                          type="number"
-                          min={32000}
-                          max={2000000}
-                          step={1}
-                          required
-                          defaultValue={defaults.contextWindow}
-                        />
-                      </label>
-                      <label className={FIELD_CLASS}>
-                        Max output tokens
-                        <Input
-                          className="w-full tabular-nums"
-                          name="maxTokens"
-                          type="number"
-                          min={512}
-                          max={393216}
-                          step={1}
-                          required
-                          defaultValue={defaults.maxTokens}
-                        />
-                      </label>
-                      <label className={FIELD_CLASS}>
-                        Thinking level
-                        <NativeSelect className={SELECT_CLASS} name="thinkingLevel" defaultValue={defaults.thinkingLevel}>
-                          <option value="off">Off</option>
-                          <option value="low">Low</option>
-                          <option value="medium">Medium</option>
-                          <option value="high">High</option>
-                        </NativeSelect>
-                      </label>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                      <label className={FIELD_CLASS}>
-                        Input cost ($ / 1M tokens)
-                        <Input
-                          className="w-full tabular-nums"
-                          name="inputCostPerMtok"
-                          type="number"
-                          min={0}
-                          max={500}
-                          step="any"
-                          required
-                          defaultValue={defaults.inputCostPerMtok}
-                        />
-                      </label>
-                      <label className={FIELD_CLASS}>
-                        Cached input ($ / 1M tokens)
-                        <Input
-                          className="w-full tabular-nums"
-                          name="cachedInputCostPerMtok"
-                          type="number"
-                          min={0}
-                          max={500}
-                          step="any"
-                          required
-                          defaultValue={defaults.cachedInputCostPerMtok}
-                        />
-                      </label>
-                      <label className={FIELD_CLASS}>
-                        Output cost ($ / 1M tokens)
-                        <Input
-                          className="w-full tabular-nums"
-                          name="outputCostPerMtok"
-                          type="number"
-                          min={0}
-                          max={500}
-                          step="any"
-                          required
-                          defaultValue={defaults.outputCostPerMtok}
-                        />
-                      </label>
-                    </div>
+                    <LimitsPricingFields defaults={defaults} />
                   </DisclosureContent>
                 </Disclosure>
               </>
@@ -689,6 +506,109 @@ export function ModelProfileSheet({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+function ProfileBasicsFields({ defaults }: { defaults: ProfileFormDefaults }) {
+  return (
+    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+      <label className={FIELD_CLASS}>
+        Profile name
+        <Input className="w-full" name="name" required maxLength={160} defaultValue={defaults.name} />
+      </label>
+      <label className={FIELD_CLASS}>
+        Priority (higher tried first)
+        <Input
+          className="w-full tabular-nums"
+          name="priority"
+          type="number"
+          min={0}
+          max={1000}
+          step={1}
+          required
+          defaultValue={defaults.priority}
+        />
+      </label>
+      <label className={FIELD_CLASS}>
+        Role affinity
+        <NativeSelect className={SELECT_CLASS} name="roleAffinity" defaultValue={defaults.roleAffinity}>
+          {roleAffinities.map(role => <option key={role} value={role}>{ROLE_LABEL[role]}</option>)}
+        </NativeSelect>
+      </label>
+    </div>
+  )
+}
+
+function EnabledCheckbox({ defaultChecked }: { defaultChecked: boolean }) {
+  return (
+    <label className="inline-flex cursor-pointer select-none items-center gap-2 text-[12.5px] font-[450] text-fg-muted">
+      <Checkbox
+        name="enabled"
+        defaultChecked={defaultChecked}
+        aria-label="Enable this profile for automatic failover"
+      />
+      Enable this profile for automatic failover
+    </label>
+  )
+}
+
+/** Window and prices are optional: blank means the server discovers the window and applies fallback pricing. */
+function LimitsPricingFields({ defaults }: { defaults: ProfileFormDefaults }) {
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <label className={FIELD_CLASS}>
+          Context window
+          <Input
+            className="w-full tabular-nums"
+            name="contextWindow"
+            type="number"
+            min={MIN_EXPLICIT_CONTEXT_WINDOW}
+            max={2000000}
+            step={1}
+            placeholder="Auto-detect"
+            defaultValue={defaults.contextWindow ?? ''}
+          />
+        </label>
+        <label className={FIELD_CLASS}>
+          Max output tokens
+          <Input
+            className="w-full tabular-nums"
+            name="maxTokens"
+            type="number"
+            min={512}
+            max={393216}
+            step={1}
+            required
+            defaultValue={defaults.maxTokens}
+          />
+        </label>
+        <label className={FIELD_CLASS}>
+          Thinking level
+          <NativeSelect className={SELECT_CLASS} name="thinkingLevel" defaultValue={defaults.thinkingLevel}>
+            {thinkingLevels.map(level => <option key={level} value={level}>{THINKING_LABEL[level]}</option>)}
+          </NativeSelect>
+        </label>
+      </div>
+
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        {PRICE_FIELDS.map(({ name, label }) => (
+          <label key={name} className={FIELD_CLASS}>
+            {label}
+            <Input
+              className="w-full tabular-nums"
+              name={name}
+              type="number"
+              min={0}
+              max={500}
+              step="any"
+              placeholder="Auto"
+              defaultValue={defaults[name] ?? ''}
+            />
+          </label>
+        ))}
+      </div>
+    </>
   )
 }
 

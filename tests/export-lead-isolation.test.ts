@@ -29,10 +29,9 @@ import { Store } from '../src/server/store.ts'
 const fixPromptUrl = pathToFileURL(
   join(import.meta.dirname, '../packages/cli/src/fix-prompt.mjs'),
 ).href
-const { findingDisposition, formatFixPrompt, isVerifiedFinding } = (await import(fixPromptUrl)) as {
+const { findingDisposition, formatFixPrompt } = (await import(fixPromptUrl)) as {
   findingDisposition: (f: Record<string, unknown>) => 'confirmed' | 'advisory' | 'unverified'
   formatFixPrompt: (detail: Record<string, unknown>) => string
-  isVerifiedFinding: (f: Record<string, unknown>) => boolean
 }
 
 const ORIGIN = 'https://exports-isolation.example.test'
@@ -234,7 +233,7 @@ test('MCP fix brief (L7): only runtime-confirmed rows say "What Kovo confirmed"'
     { ...base, status: 'pending' },
     { ...base, status: 'confirmed', verificationStatus: 'needs_review' },
   ]) {
-    assert.equal(isVerifiedFinding(lead), false)
+    assert.equal(findingDisposition(lead), 'unverified')
     const md = formatFixPrompt({ ...lead, disposition: findingDisposition(lead) })
     assert.ok(!md.includes('What Kovo confirmed'), JSON.stringify(lead))
     assert.match(md, /Unverified lead \(not confirmed by Kovo\)/)

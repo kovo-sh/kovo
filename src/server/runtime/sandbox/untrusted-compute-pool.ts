@@ -82,7 +82,8 @@ let hostComputeClampReported = false
 
 /**
  * Host-compute lane limits shared by repo search, post-ProgramGraph scanners (`R4-H-15`, `R4-H-16`) and any routed
- * `host-compute` worker entry (10s deadline).
+ * `host-compute` worker entry (10s deadline). `search_repo` tasks are floored past their resolved scan deadline
+ * (`searchRepoHardTimeoutMs`), so a registered 15s operator deadline returns partial matches, never a timeout.
  */
 const HOST_COMPUTE_POOL_OPTIONS: Readonly<UntrustedComputePoolOptions> = Object.freeze({
   isolation: 'thread',

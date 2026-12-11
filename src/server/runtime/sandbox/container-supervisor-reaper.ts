@@ -274,9 +274,13 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
 
   /**
    * Synchronous best-effort reaping used from SIGINT/SIGTERM/exit handlers where async cleanup
-   * cannot run.
+   * cannot run. `spawnDockerSync` yields `''` on any failure, so a network/volume counts as removed
+   * only when Docker echoes its name back; otherwise the crash record is kept so the next
+   * `recoverAll` reaps it (and its `/28` subnet) instead of the resource leaking unrecorded.
    */
   reapSyncAll(): void {
+    const removedSync = (args: string[], name: string): boolean =>
+      name !== '' && spawnDockerSync(args).trim().split(/\s+/).includes(name)
     for (const [runId, state] of this.active.entries()) {
       for (const name of [state.proxyContainerName, ...state.containerNames]) {
         if (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name))
@@ -296,11 +300,17 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
         .filter(Boolean)) {
         spawnDockerSync(['container', 'rm', '--force', listed])
       }
-      spawnDockerSync(['network', 'rm', state.handle.networkName])
-      for (const volume of state.volumes) spawnDockerSync(['volume', 'rm', '--force', volume])
+      const { networkName } = state.handle
+      const networkGone = removedSync(['network', 'rm', networkName], networkName)
+      if (networkGone) releaseLabNetworkSubnet(networkName)
+      const volumesLeft = state.volumes.filter(v => !removedSync(['volume', 'rm', '--force', v], v))
       safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
       safeRemoveLabTempDir(state.proxyDir, [LAB_PATHS.proxyPrefix])
-      removeLabRunRecord(this.stateDir, runId)
+      if (networkGone && volumesLeft.length === 0) removeLabRunRecord(this.stateDir, runId)
+      else
+        console.warn(
+          `[container-supervisor] lab run ${runId}: exit reap left network/volumes for recoverAll`,
+        )
     }
     this.active.clear()
   }

@@ -49,11 +49,9 @@ import {
 import { exportReportMarkdown } from '../src/server/report-export.ts'
 import {
   ACTIVELY_EXECUTING_RUN_STATUSES,
-  CANONICAL_RESUMABLE_NON_TERMINAL_RUN_STATUSES,
   LEGACY_TERMINAL_RUN_STATUS_ALIASES,
   RESUMABLE_NON_TERMINAL_RUN_STATUSES,
   RUN_STATUSES,
-  RUN_STATUS_CLASSIFICATION,
   TERMINAL_RUN_STATUSES,
   WORKER_STATUSES,
   classifyRunStatus,
@@ -61,7 +59,6 @@ import {
   isCanonicalRunStatus,
   isCanonicalWorkerStatus,
   isNonTerminalRunStatus,
-  isResumableNonTerminalRunStatus,
   isTerminalRunStatus,
 } from '../src/server/run-status.ts'
 import { buildSarifLog, exportReportSarif } from '../src/server/sarif-export.ts'
@@ -334,8 +331,8 @@ describe('Matrix 1: RunStatus canonical partition & artifact-ttl / storage-maint
 
       const terminal = isTerminalRunStatus(status)
       const active = isActivelyExecutingRunStatus(status)
-      const resumable = isResumableNonTerminalRunStatus(status)
       const nonTerminal = isNonTerminalRunStatus(status)
+      const resumable = nonTerminal && !active
 
       assert.equal(
         Number(terminal) + Number(nonTerminal),
@@ -347,14 +344,9 @@ describe('Matrix 1: RunStatus canonical partition & artifact-ttl / storage-maint
         1,
         `RunStatus "${status}" must belong to exactly one of terminal/active/resumable`,
       )
-      assert.equal(
-        nonTerminal,
-        active || resumable,
-        `RunStatus "${status}" nonTerminal must equal active || resumable`,
-      )
 
       const category = classifyRunStatus(status)
-      assert.equal(RUN_STATUS_CLASSIFICATION[status], category)
+      assert.equal(category === 'resumable_non_terminal', resumable, `${status} resumable must match classifyRunStatus`)
       if (category === 'terminal') {
         assert.equal(terminal, true)
         assert.equal(active, false)
@@ -381,7 +373,10 @@ describe('Matrix 1: RunStatus canonical partition & artifact-ttl / storage-maint
     // Strictly verify set contents.
     assert.deepEqual([...TERMINAL_RUN_STATUSES], ['complete', 'stopped', 'failed'])
     assert.deepEqual([...ACTIVELY_EXECUTING_RUN_STATUSES], ['running'])
-    assert.deepEqual([...CANONICAL_RESUMABLE_NON_TERMINAL_RUN_STATUSES], ['waiting', 'paused', 'budget_paused'])
+    assert.deepEqual(
+      RUN_STATUSES.filter(status => classifyRunStatus(status) === 'resumable_non_terminal'),
+      ['waiting', 'paused', 'budget_paused'],
+    )
     assert.deepEqual([...RESUMABLE_NON_TERMINAL_RUN_STATUSES], ['queued', 'waiting', 'paused', 'budget_paused'])
   })
 
@@ -398,7 +393,6 @@ describe('Matrix 1: RunStatus canonical partition & artifact-ttl / storage-maint
     assert.equal(isTerminalRunStatus('queued'), false)
     assert.equal(isArtifactTtlTerminalRunStatus('queued'), false)
     assert.equal(isActivelyExecutingRunStatus('queued'), false)
-    assert.equal(isResumableNonTerminalRunStatus('queued'), true)
     assert.equal(isNonTerminalRunStatus('queued'), true)
 
     // Case / whitespace normalization
@@ -412,7 +406,6 @@ describe('Matrix 1: RunStatus canonical partition & artifact-ttl / storage-maint
       assert.equal(isTerminalRunStatus(bogus), false, `fail-closed terminal check for ${String(bogus)}`)
       assert.equal(isArtifactTtlTerminalRunStatus(bogus), false)
       assert.equal(isActivelyExecutingRunStatus(bogus), false)
-      assert.equal(isResumableNonTerminalRunStatus(bogus), false)
       assert.equal(isNonTerminalRunStatus(bogus), false)
       assert.equal(isCanonicalRunStatus(bogus), false)
     }

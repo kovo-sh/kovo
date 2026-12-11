@@ -51,7 +51,8 @@ function enqueue(name: string, ...extra: string[]) {
     {
       cwd: REPO_ROOT,
       encoding: 'utf8',
-      env: { ...process.env, KOVO_STATE_DIR: stateDir },
+      // KOVO_POOL_OFF pins the pre-enqueue check local: a loaded host would place it on a real pool node.
+      env: { ...process.env, KOVO_POOL_OFF: '1', KOVO_STATE_DIR: stateDir },
       timeout: 20_000,
     },
   )
@@ -102,6 +103,7 @@ describe('merge-train-queue.mjs enqueue runs the pre-enqueue check (real process
   it('a clean branch is checked (selected + elapsed reported) and ticketed at its head', () => {
     const r = enqueue('ok')
     assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /POST_JOB_PLACEMENT job=agents\/ok kind=pre-enqueue-check host=local/)
     assert.match(
       r.stderr,
       /PRE_ENQUEUE_CHECK branch=agents\/ok sha=[0-9a-f]{12} ok=1 selected=2 elapsed_ms=\d+ tsc=ok/,

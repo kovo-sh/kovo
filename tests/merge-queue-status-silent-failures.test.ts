@@ -174,7 +174,18 @@ describe('merge-queue --status silent failures', () => {
         landed: ['agents/reviewed'],
         ts: iso(0),
       },
-      { kind: 'review_skipped', landed: ['agents/skipped'], ts: iso(0) },
+      {
+        kind: 'review_skipped',
+        reviewId: 'r2',
+        base: SHA,
+        head: SHA,
+        landed: ['agents/skipped'],
+        reason: 'premerge_notes',
+        ts: iso(0),
+      },
+      { kind: 'p0_claimed', id: 'p0-1', stream: 'fix-p0-1', pid: 123, reclaim: false, ts: iso(0) },
+      // The speculative `skipped` alias is not a coverage record: agents/gap stays a gap.
+      { kind: 'skipped', landed: ['agents/gap'], ts: iso(0) },
     ]
     writeFileSync(
       join(dir, 'post-merge-reviews.jsonl'),
@@ -185,6 +196,14 @@ describe('merge-queue --status silent failures', () => {
       s.postMergeReviewGaps.map(g => g.branch),
       ['agents/gap'],
     )
+    assert.equal(s.postMergeLedgerMalformed, 0)
+    writeFileSync(
+      join(dir, 'post-merge-reviews.jsonl'),
+      `${JSON.stringify({ kind: 'review_skipped', reviewId: 'r3', ts: iso(0) })}\n`,
+    )
+    const torn = collectSilentFailures(deps(dir, { entries }))
+    assert.equal(torn.postMergeLedgerMalformed, 1)
+    assert.equal(torn.postMergeReviewGaps.length, 3)
   })
 
   test('strayConsumers: parent not the lock owner, or orphaned past the longest batch', t => {

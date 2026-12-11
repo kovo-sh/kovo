@@ -59,11 +59,8 @@ import {
   resolveSpecifier,
 } from './lib/ts-imports.ts'
 import type { ImportEdgeKind, ResolverConfig } from './lib/ts-imports.ts'
-import { DEFAULT_LAYER_MAP, loadLayerMap, matchesAnyGlob, matchesGlob } from './check-extension-footprint.ts'
-import type { LayerMap } from './check-extension-footprint.ts'
-
-// Layer-map schema types, glob matching, and structural validation live in the TypeScript-free
-// `check-extension-footprint.ts` so its `--self-check` stays well under 100ms.
+import { DEFAULT_LAYER_MAP, isGlobPattern, loadLayerMap, matchesAnyGlob, matchesGlob } from './lib/layer-map.ts'
+import type { LayerMap } from './lib/layer-map.ts'
 
 export interface BaselineEdge {
   readonly from: string
@@ -97,10 +94,6 @@ const FLAT_SERVER_RE = /^src\/server\/[^/]+\.(?:ts|tsx|mts|cts)$/
 const LAYERED_SERVER_RE = /^src\/server\/([^/]+)\//
 const EXPERIMENTS_PREFIX = 'src/server/experiments/'
 const isExperimentFile = (f: string): boolean => f.startsWith(EXPERIMENTS_PREFIX)
-
-function isGlobPattern(s: string): boolean {
-  return /[*?{]/.test(s)
-}
 
 function loadBaseline(path: string): LayerBaseline | null {
   if (!existsSync(path)) return null

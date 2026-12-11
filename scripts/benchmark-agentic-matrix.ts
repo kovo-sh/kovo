@@ -39,11 +39,14 @@ import {
 import {
   CERTIFYING_MIN_HELDOUT_SEEDS,
   DEFAULT_LEDGER_PATH,
+  EXPOSED_SEEDS_PATH,
   appendPerRunLedgerRow,
   assertNoBurnedSeeds,
   computeBenchmarkVersion,
-  drawUnburnedHeldoutSeeds,
+  drawUnburnedHeldoutSeedsWithMeta,
+  loadExposedSeedState,
   promoteLedgerRows,
+  recordExposedHeldoutSeeds,
   resolveGitState,
   type EffectiveConfigSnapshot,
   type LedgerRow,
@@ -113,6 +116,10 @@ export interface MatrixArgs {
   ledgerPath?: string | null
   /** Escape hatch for ad-hoc scratch/dry-runs: disable default per-run ledger emission. */
   noLedger?: boolean
+  /** Held-out exposure registry (`--exposed-seeds`, default `EXPOSED_SEEDS.json`); certifying seeds are recorded there. */
+  exposedSeedsPath?: string
+  /** HMAC index bounds of the certify-domain draw (absent for explicit `--seeds` / smoke draws). */
+  heldoutDraw?: { startIndex: number; endIndex: number }
   help: boolean
 }
 
@@ -306,7 +313,7 @@ export function parseMatrixArgs(
     'out-dir', 'data-dir', 'no-llm', 'verifier', 'keep-data-dirs', 'smoke',
     'timeout-ms', 'min-free-gb', 'max-workers', 'no-warm-workers',
     'no-model-gate', 'max-inflight-streams',
-    'held-out', 'certify', 'allow-burned-dev', 'ledger', 'no-ledger', 'help',
+    'held-out', 'certify', 'allow-burned-dev', 'ledger', 'no-ledger', 'exposed-seeds', 'help',
   ])
   for (const key of Object.keys(flags)) if (!known.has(key)) fail(`unknown flag --${key}`)
 
@@ -327,6 +334,8 @@ export function parseMatrixArgs(
   const boolFlag = (key: string): boolean => flags[key] === true
 
   if (flags['apps'] === true) fail('--apps requires a value')
+  if (flags['exposed-seeds'] === true) fail('--exposed-seeds requires a path')
+  const exposedSeedsPath = stringFlag('exposed-seeds')
   const appsRaw = stringFlag('apps')
   const apps = appsRaw === undefined || appsRaw === 'all'
     ? [...MATRIX_KNOWN_APPS]
@@ -338,6 +347,7 @@ export function parseMatrixArgs(
   }
 
   let seeds: number[]
+  let heldoutDraw: MatrixArgs['heldoutDraw']
   const seedsRaw = stringFlag('seeds')
   if (seedsRaw !== undefined) {
     seeds = [...new Set(seedsRaw.split(',').map(s => s.trim()).filter(Boolean).map(s => {
@@ -351,9 +361,12 @@ export function parseMatrixArgs(
       fail('held-out seeds (>= 1000000) require KOVO_RB_HELDOUT_SALT (>= 16 chars)')
     }
     const drawCount = smoke ? 1 : CERTIFYING_MIN_HELDOUT_SEEDS
-    seeds = drawUnburnedHeldoutSeeds(drawCount, salt, undefined, undefined, {
+    const draw = drawUnburnedHeldoutSeedsWithMeta(drawCount, salt, undefined, undefined, {
       domain: smoke ? 'smoke' : 'certify',
+      ...(exposedSeedsPath ? { exposedPath: exposedSeedsPath } : {}),
     })
+    seeds = draw.seeds
+    if (draw.domain === 'certify') heldoutDraw = { startIndex: draw.startIndex, endIndex: draw.endIndex }
   } else {
     seeds = [1]
   }
@@ -403,6 +416,12 @@ export function parseMatrixArgs(
     allowBurnedDev,
     context: 'benchmark-agentic-matrix',
   })
+  // Explicit held-out seeds already exposed by an earlier certifying run are no longer held out.
+  const exposure = seedsRaw !== undefined && heldOutSeeds.length > 0 ? loadExposedSeedState(exposedSeedsPath) : null
+  const exposedSeeds = exposure ? heldOutSeeds.filter(seed => exposure.exposedSeeds.has(seed)) : []
+  if (certifyFlag && exposedSeeds.length > 0) {
+    fail(`--certify refuses held-out seeds already exposed by a certifying run: ${exposedSeeds.join(',')}`)
+  }
   if (certifyFlag && heldOutSeeds.length < CERTIFYING_MIN_HELDOUT_SEEDS) {
     fail(
       `--certify requires >= ${CERTIFYING_MIN_HELDOUT_SEEDS} fresh unburned salted held-out seeds `
@@ -418,6 +437,9 @@ export function parseMatrixArgs(
   } else if (allowBurnedDev || burnedCheck.burned.length > 0) {
     certifying = false
     nonCertifyingReason = `burned-dev-seed (${burnedCheck.burned.join(',') || 'allow-burned-dev'})`
+  } else if (exposedSeeds.length > 0) {
+    certifying = false
+    nonCertifyingReason = `exposed-heldout-seed (${exposedSeeds.join(',')})`
   } else if (heldOutSeeds.length >= CERTIFYING_MIN_HELDOUT_SEEDS) {
     certifying = true
     nonCertifyingReason = null
@@ -452,8 +474,26 @@ export function parseMatrixArgs(
     nonCertifyingReason,
     ledgerPath,
     ...(noLedger ? { noLedger: true } : {}),
+    ...(exposedSeedsPath ? { exposedSeedsPath } : {}),
+    ...(heldoutDraw ? { heldoutDraw } : {}),
     help,
   }
+}
+
+/**
+ * Persist a certifying run's held-out seeds to the exposure registry BEFORE any cell runs, so the
+ * next certify draw starts past them and explicit `--certify --seeds` reuse is refused.
+ */
+export function recordMatrixSeedExposure(args: MatrixArgs, certificateId: string, gitSha: string): void {
+  if (!args.certifying) return
+  recordExposedHeldoutSeeds({
+    certificateId,
+    domain: 'certify',
+    startIndex: args.heldoutDraw?.startIndex ?? -1,
+    endIndex: args.heldoutDraw?.endIndex ?? -1,
+    seeds: args.seeds.filter(seed => seed >= HELDOUT_SEED_FLOOR),
+    gitSha,
+  }, args.exposedSeedsPath)
 }
 
 /** Stable app -> seed -> mode ordering (the order cells are scheduled in). */
@@ -951,6 +991,7 @@ Flags:
   --allow-burned-dev      dev-2 debugging only: allow seeds in BURNED_SEEDS (stamps certifying=false)
   --ledger [path]         promote validated per-run rows to committed ledger (default: ${DEFAULT_LEDGER_PATH})
   --no-ledger             disable default per-run ledger emission (ad-hoc scratch/dry-runs only)
+  --exposed-seeds <path>  held-out exposure registry (default: ${EXPOSED_SEEDS_PATH})
   --modes m,...           ${MATRIX_KNOWN_MODES.join(' | ')} (default: grey-box)
   --budget-usd <n>        per-cell USD budget (default: ${DEFAULT_MATRIX_BUDGET_USD})
   --max-duration-ms <n>   per-cell wall cap (default: ${DEFAULT_MATRIX_MAX_DURATION_MS})
@@ -998,7 +1039,7 @@ export interface ParallelStatus {
   gate: AimdStats | null
   gatePort: number | null
   pauses: Array<{ at: number; reason: string; memGiB: number; workers: number; resumedAt?: number }>
-  orphans: number
+  orphans: number | null
 }
 
 export function renderParallelStatus(status: ParallelStatus): string {
@@ -1010,7 +1051,7 @@ export function renderParallelStatus(status: ParallelStatus): string {
     ? status.pauses.map(p => `${p.reason}@${Math.round(p.at / 1000)}s(`
       + `${p.memGiB.toFixed(1)}GiB/${p.workers}w${p.resumedAt ? ` resume@${Math.round(p.resumedAt / 1000)}s` : ',open'})`).join(' ')
     : 'none'
-  return `parallel ${gate} pauses=${status.pauses.length} [${pauses}] orphans=${status.orphans}`
+  return `parallel ${gate} pauses=${status.pauses.length} [${pauses}] orphans=${status.orphans ?? 'unknown (docker ps failed)'}`
 }
 
 export function writeAgenticMatrixLedgerRows(input: {
@@ -1133,8 +1174,22 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     process.stderr.write('error: agentic cells need worker sessions: use --verifier docker (local-jq cannot run agents)\n')
     return 2
   }
-  mkdirSync(args.outDir, { recursive: true, mode: 0o700 })
   const started = Date.now()
+  const runId = `agentic-matrix-${new Date(started).toISOString().replace(/[:.]/g, '-')}-${process.pid}`
+  // Provenance is resolved once, before any spend: a certifying ledger row refuses a dirty tree, so fail
+  // now rather than after the matrix budget; the exposure registry write below never flips `dirty`.
+  const gitState = resolveGitState()
+  if (args.certifying && !args.noLedger && gitState.dirty) {
+    process.stderr.write('error: certifying held-out runs need a clean git tree (commit or stash first, or pass --no-ledger)\n')
+    return 2
+  }
+  try {
+    recordMatrixSeedExposure(args, runId, gitState.gitSha)
+  } catch (error) {
+    process.stderr.write(`error: held-out seed exposure not recorded: ${error instanceof Error ? error.message : String(error)}\n`)
+    return 2
+  }
+  mkdirSync(args.outDir, { recursive: true, mode: 0o700 })
   let gate: ModelGate | undefined
   const cells = buildCells(args)
   const reaper = new CellReaper(cells.map(cell => cell.label))
@@ -1149,7 +1204,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     ),
     onResume: event => process.stderr.write(`[matrix] resumed: ${event.reason} cleared\n`),
   })
-  let orphans = 0
+  let orphans: number | null = null
   try {
     if (!args.noLlm && args.modelGate !== false) {
       gate = new ModelGate({ maxInFlightStreams: args.maxInFlightStreams ?? 28 })
@@ -1192,7 +1247,6 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     })
     const effectiveConfigHash = firstObservedCell?.effectiveConfigHash ?? cfgResolved.effectiveConfigHash
     const effectiveConfig = cfgResolved.effectiveConfig
-    const gitState = resolveGitState()
     const matrix = {
       generatedAt: new Date().toISOString(),
       gitSha: gitState.gitSha,
@@ -1233,6 +1287,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       effectiveConfigHash,
       effectiveConfig,
       certifying: Boolean(args.certifying),
+      runId,
       ledgerPath: args.ledgerPath,
       noLedger: args.noLedger,
     })

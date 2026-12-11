@@ -18,6 +18,9 @@ const mb = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'merge-batch.mj
 const q = await import(
   pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
 )
+const pub = await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts', 'lib', 'merge-batch-publish.mts')).href
+)
 
 const GIT_ENV = {
   ...process.env,
@@ -199,9 +202,13 @@ describe('merge-batch per-landing push', () => {
     let syncs = 0
     type CycleEnd = { before: Entry[]; after: Entry[]; settled: { landed: string[] } }
     const cycleEnds: CycleEnd[] = []
+    const dequeueSlots: (number | undefined)[] = [] // the probed pool (3 hosts) sizes the batch ceiling
     const queue = {
       claimableCount: q.claimableCount,
-      dequeueReadyBatch: q.dequeueReadyBatch,
+      dequeueReadyBatch: (o: { soloSlots?: number }) => {
+        dequeueSlots.push(o.soloSlots)
+        return q.dequeueReadyBatch(o)
+      },
       releaseClaims: q.releaseClaims,
       applyBatchResults: (claims: unknown, results: unknown, o: unknown) => {
         const before = q.readQueue(env.file).entries
@@ -226,6 +233,10 @@ describe('merge-batch per-landing push', () => {
       ),
     )
     assert.deepEqual([...s.merged].sort(), ['p1', 'p2', 'p3', 'p4', 'p5'])
+    assert.ok(
+      dequeueSlots.length > 0 && dequeueSlots.every(n => n === 3),
+      `soloSlots ${dequeueSlots}`,
+    )
     assert.ok(slowestEnd > 0, 'the slow solo ran')
     const pushed = [
       ...stderr.matchAll(/LANDING_PUSHED group=(\d+) sha=([0-9a-f]{40}) ms_since_pass=(\d+)/g),
@@ -361,5 +372,130 @@ describe('merge-batch per-landing push', () => {
     const main = env.git('rev-parse', 'main')
     assert.equal(env.originMain(), main)
     assert.match(r.stderr, new RegExp(`LANDING_PUSHED group=1 sha=${main} ms_since_pass=\\d+`))
+  })
+})
+
+describe('merge-batch push ordering: every fail-closed landing check runs before origin moves', () => {
+  test('a red lock that appears while the landing is pushed never splits origin from local', async t => {
+    const env = setup(t, ['b1'])
+    const clock = virtualClock()
+    const lock = join(env.stateDir, 'main-red.lock')
+    const pushes: string[][] = []
+    const runHook = (cmd: string, args: string[], o: { cwd: string }) => {
+      const r = spawnSync(cmd, args, { cwd: o.cwd, encoding: 'utf8', env: GIT_ENV })
+      if (cmd === 'git' && args[0] === 'push') {
+        pushes.push(args)
+        writeFileSync(lock, JSON.stringify({ reason: 'ci-auto-heal raced the push' })) // red lock lands mid-push
+      }
+      return r
+    }
+    const landed: { branches: string[]; sha: string }[] = []
+    const { value: s } = await captureStderr(() =>
+      clock.drive<Summary>(
+        mb.runMergeBatch(batchOpts(env, { branches: ['b1'], push: true }), {
+          ...commonDeps(clock),
+          gate: async () => ({ ok: true, host: 'mock' }),
+          runHook,
+          skipSync: true,
+          onLanded: (l: { branches: string[]; sha: string }) => landed.push(l),
+        }),
+      ),
+    )
+    assert.equal(pushes.length, 1)
+    const main = env.git('rev-parse', 'main')
+    assert.equal(env.originMain(), main, 'local <base> follows the published landing')
+    assert.deepEqual(s.merged, ['b1'])
+    assert.match(
+      env.git('notes', '--ref=refs/notes/merge-gate', 'show', main),
+      /^merge-gate: PASS /,
+    )
+    assert.deepEqual(landed, [{ branches: ['b1'], sha: main }])
+  })
+
+  test('real process: a base worktree that blocks the fast-forward refuses BEFORE the push', t => {
+    const env = setup(t, ['b1'])
+    const before = env.git('rev-parse', 'main')
+    writeFileSync(join(env.repo, 'b1.txt'), 'local scratch\n') // untracked: `merge --ff-only` would refuse
+    const r = spawnSync(
+      process.execPath,
+      [
+        join(REPO_ROOT, 'scripts', 'merge-batch.mjs'),
+        'b1',
+        '--push',
+        '--remote-gate',
+        'off',
+        '--no-opus-review',
+        '--json',
+      ],
+      {
+        cwd: env.repo,
+        encoding: 'utf8',
+        timeout: 20_000,
+        env: {
+          ...GIT_ENV,
+          KOVO_MERGE_BATCH_GATE_CMD: 'true',
+          KOVO_GATE_STATE_DIR: env.stateDir,
+          KOVO_MERGE_LOCK_DIR: join(tmp(t, 'kovo-push-lock-'), 'merge.lock'),
+          KOVO_MERGE_NO_PUSH: '',
+        },
+      },
+    )
+    assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`)
+    const s = JSON.parse(r.stdout)
+    assert.equal(s.results[0].status, 'FF_FAILED')
+    assert.equal(env.originMain(), before, 'origin never moved')
+    assert.equal(env.git('rev-parse', 'main'), before)
+    assert.doesNotMatch(r.stderr, /LANDING_PUSHED/)
+  })
+})
+
+describe('landing publisher sequencing', () => {
+  const harness = (pushStatus: number) => {
+    const calls: string[] = []
+    const settled: string[] = []
+    const publisher = pub.createLandingPublisher({
+      repo: '/nonexistent',
+      base: 'main',
+      push: true,
+      now: () => 0,
+      say: () => {},
+      warn: (m: string) => calls.push(`warn:${m}`),
+      run: (_cmd: string, args: string[]) => {
+        calls.push(`git:${args[0]}`)
+        return { status: args[0] === 'push' ? pushStatus : 0, stderr: '' }
+      },
+      revParse: () => '',
+      isAncestor: () => true,
+      startSync: () => {},
+      onLanded: (l: { sha: string }) => settled.push(l.sha),
+    })
+    return { calls, settled, publisher }
+  }
+  const landing = { group: 1, sha: 'a'.repeat(40), branches: ['b1'], passedAt: 0 }
+
+  test('a refused prepare never pushes', () => {
+    const { calls, publisher } = harness(0)
+    const out = publisher.land(landing, (stage: string) => {
+      calls.push(`ff:${stage}`)
+      return { ok: false, status: 'BLOCKED_RED_MAIN', reason: 'red' }
+    })
+    assert.equal(out.kind, 'refused')
+    assert.deepEqual(calls, ['ff:prepare'])
+  })
+
+  test('a published landing whose local follow fails is landed; finish skips the catch-up push', () => {
+    const { calls, settled, publisher } = harness(0)
+    const out = publisher.land(landing, (stage: string) => {
+      calls.push(`ff:${stage}`)
+      return stage === 'prepare' ? { ok: true } : { ok: false, status: 'FF_FAILED', reason: 'busy' }
+    })
+    assert.deepEqual(out, { kind: 'landed', localLag: 'busy' })
+    assert.deepEqual(calls.slice(0, 3), ['ff:prepare', 'git:push', 'ff:follow'])
+    assert.deepEqual(settled, [landing.sha])
+    const before = calls.length
+    assert.deepEqual(publisher.finish('b'.repeat(40), { repo: '/nonexistent', base: 'main' }, {}), {
+      push: 'ok',
+    })
+    assert.equal(calls.slice(before).filter(c => c === 'git:push').length, 0)
   })
 })

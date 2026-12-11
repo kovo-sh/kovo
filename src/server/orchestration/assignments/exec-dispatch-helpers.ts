@@ -3,7 +3,6 @@
  * public name here): paging, provider-error classification, evidence-based origin quarantine,
  * det-lead/route text helpers, turn-latency telemetry, and code-audit suspect normalization.
  */
-import { normalizeEndpointTemplate } from '../../core/dedup/index.ts'
 import { intentFamily } from '../../discovery/detectors/deterministic-engine.ts'
 import { classifyProviderFailure } from '../../runtime/llm/provider.ts'
 import { resolveRunSafetyBudgets } from '../../run-safety-budgets.ts'
@@ -319,83 +318,6 @@ export function summarizeTurnLatencies(
     stallTurns: clean.filter(ms => ms > stallMs).length,
     stallMs,
   }
-}
-
-/**
- * First-seen dedupe of code-audit suspects by source location `(repo, file, line, sinkKind)`; suspects with no file
- * fall back to their id. Inlined here (pure) so the exec scheduler has no audit-pipeline dependency.
- */
-function dedupeCodeAuditSuspects<T extends { id: string; data: unknown }>(
-  suspects: readonly T[],
-): T[] {
-  const kept = new Map<string, T>()
-  for (const suspect of suspects) {
-    const raw = suspect.data
-    const d = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-    const text = (v: unknown): string => (typeof v === 'string' ? v : '')
-    const line = typeof d.line === 'number' && Number.isFinite(d.line) ? d.line : 0
-    const key = text(d.file)
-      ? [text(d.repo), text(d.file), String(line), text(d.sinkKind)].join('|')
-      : `id:${suspect.id}`
-    if (!kept.has(key)) kept.set(key, suspect)
-  }
-  return [...kept.values()]
-}
-
-/**
- * Deduplicate promotable code-audit facts, keeping explicit `code_audit_suspect` facts ahead of
- * general cross-cutting facts and collapsing duplicates by `(repo, file, line, sinkKind)`,
- * normalized endpoint+sink, or normalized summary prefix.
- */
-export function dedupePromotableCodeAuditFacts<
-  T extends { id: string; kind: string; summary: string; data: unknown },
->(facts: readonly T[]): T[] {
-  const ordered = [...facts].sort((a, b) => {
-    const aExplicit =
-      String(a.kind) === 'code_audit_suspect' ||
-      (a.data as Record<string, unknown> | undefined)?.subkind === 'code_audit_suspect'
-    const bExplicit =
-      String(b.kind) === 'code_audit_suspect' ||
-      (b.data as Record<string, unknown> | undefined)?.subkind === 'code_audit_suspect'
-    return Number(bExplicit) - Number(aExplicit)
-  })
-  const byLocation = dedupeCodeAuditSuspects(ordered)
-  const seenKeys = new Set<string>()
-  const out: T[] = []
-  for (const fact of byLocation) {
-    const data = (fact.data && typeof fact.data === 'object' ? fact.data : {}) as Record<
-      string,
-      unknown
-    >
-    const file = typeof data.file === 'string' ? data.file.trim().toLowerCase() : ''
-    const line =
-      typeof data.line === 'number' && Number.isFinite(data.line) ? String(data.line) : ''
-    const sink = typeof data.sinkKind === 'string' ? data.sinkKind.trim().toLowerCase() : ''
-    let key: string
-    if (file) {
-      // Preserve distinct source locations (matching `codeAuditSuspectLocationKey`), while collapsing
-      // duplicate explicit suspects and plain notes that cite the exact same file:line:sink.
-      key = `loc:${file}:${line}:${sink}`
-    } else {
-      const endpoint =
-        typeof data.endpoint === 'string' && data.endpoint.trim()
-          ? normalizeEndpointTemplate(data.endpoint.trim())
-          : typeof data.routeOrAction === 'string' && data.routeOrAction.trim()
-            ? normalizeEndpointTemplate(data.routeOrAction.trim())
-            : ''
-      const summaryKey = fact.summary.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 96)
-      key =
-        endpoint && sink
-          ? `ep:${endpoint}:${sink}`
-          : summaryKey
-            ? `sum:${summaryKey}`
-            : `id:${fact.id}`
-    }
-    if (seenKeys.has(key)) continue
-    seenKeys.add(key)
-    out.push(fact)
-  }
-  return out
 }
 
 /**

@@ -2,7 +2,7 @@
  * Real-Chromium E2E + visual/geometry QA for Settings → Code Auditor backend (Dual-Role Code Auditor, AGENTS.md →
  * "UI visual & geometry QA gate"):
  *   - all 3 backends (same-as-primary / separate profile / host CLI bridge) persist through the RPC and survive a reload;
- *   - the live `GET /v1/health` Test Connection runs against a REAL `createCliBridgeServer` (no CLI is ever spawned) and
+ *   - the live `GET /v1/health` Test Connection runs against a real loopback HTTP health endpoint (bearer-gated) and
  *     reports `ok` / `unavailable` with fixed copy: the bridge token never reaches the page or the stored setting;
  *   - an in-progress edit survives a background revalidation that also changes the saved value underneath it;
  *   - zero horizontal overflow, no clipped cards/buttons, no overlapping controls, Save visible in a 1280×720 viewport;
@@ -12,16 +12,13 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import type { Browser, Locator, Page } from '@playwright/test'
-import {
-  createCliBridgeServer,
-  listenCliBridge,
-  type CliBridgeServer,
-} from '../../scripts/lib/cli-bridge-core.mjs'
 import { spawnKovoServer, type KovoServerProcess } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 
@@ -34,6 +31,27 @@ const SYSTEM_CHROMIUM = [
 const SHOT_DIR =
   process.env.KOVO_UI_SCREENSHOT_DIR?.trim() || resolve('.kovo-scratch/dual-role-auditor-ui')
 const TOKEN = 'u'.repeat(64)
+
+/** Loopback `GET /v1/health` endpoint speaking the bridge wire contract parsed by `cli-bridge-client.ts`. */
+async function startHealthEndpoint(): Promise<{ close(): Promise<void>; addr: string }> {
+  const healthServer = createServer((req, res) => {
+    const authed = req.headers.authorization === `Bearer ${TOKEN}`
+    const ok = authed && req.method === 'GET' && req.url === '/v1/health'
+    res.writeHead(ok ? 200 : authed ? 404 : 401, { 'content-type': 'application/json' })
+    const providers = {
+      claude: { available: true },
+      codex: { available: true },
+      gemini: { available: false },
+    }
+    res.end(JSON.stringify(ok ? { ok: true, providers } : { status: 'error' }))
+  })
+  await new Promise<void>(done => healthServer.listen(0, '127.0.0.1', done))
+  const close = () => {
+    healthServer.closeAllConnections()
+    return new Promise<void>(done => healthServer.close(() => done()))
+  }
+  return { close, addr: `http://127.0.0.1:${(healthServer.address() as AddressInfo).port}` }
+}
 
 interface PlaywrightModule {
   chromium: {
@@ -152,13 +170,13 @@ function writeSetting(dataDir: string, value: unknown) {
 }
 
 describe(
-  'Settings → Code Auditor backend — real Chromium + real CLI bridge health',
+  'Settings → Code Auditor backend — real Chromium + live bridge health endpoint',
   { timeout: 180_000 },
   () => {
     let skip: string | null = null
     let browser: Browser | undefined
     let server: KovoServerProcess | undefined
-    let bridge: CliBridgeServer | undefined
+    let bridge: Awaited<ReturnType<typeof startHealthEndpoint>> | undefined
     let dataDir = ''
     const pageErrors: string[] = []
 
@@ -180,7 +198,7 @@ describe(
     after(async () => {
       await browser?.close().catch(() => {})
       await server?.stop().catch(() => {})
-      await bridge?.close().catch(() => {})
+      await bridge?.close()
       if (dataDir) await rm(dataDir, { recursive: true, force: true })
     })
 
@@ -189,19 +207,9 @@ describe(
       dataDir = await mkdtemp(join(tmpdir(), 'kovo-e2e-auditor-'))
       await seedEnabledModelProfile(dataDir, { name: 'Primary fixture' })
       const auditorId = await seedEnabledModelProfile(dataDir, { name: 'Auditor fixture' })
-      // Health only: the bridge reports which CLI binaries resolve; no mission (no CLI process) is ever started.
-      bridge = createCliBridgeServer({
-        token: TOKEN,
-        snapshotsRoot: dataDir,
-        tmpRoot: dataDir,
-        bins: {
-          claude: process.execPath,
-          codex: process.execPath,
-          gemini: join(dataDir, 'missing-gemini'),
-        },
-        env: { PATH: process.env.PATH },
-      })
-      const bridgeAddr = await listenCliBridge(bridge, { port: 0 })
+      // Health only: the endpoint reports which CLI providers resolve; no mission is ever started.
+      bridge = await startHealthEndpoint()
+      const bridgeAddr = bridge.addr
       server = await spawnKovoServer({
         dataDir,
         env: {

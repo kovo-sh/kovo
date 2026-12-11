@@ -131,8 +131,14 @@ describe('kovo.ws custody parity', () => {
     assert.equal(canary.mintedInExchangeId, ex.exchangeId)
   })
 
-  test('JSON lines in one frame project to { frames }; a lone JSON frame stays its value; text stays undefined', async () => {
-    const replies = [['{"a":1}\n{"b":2}\n'], ['{"only":true}'], ['hello', '{"x":1}']]
+  test('JSON lines project to { frames }; a lone JSON frame stays its value; text frames keep their boundaries', async () => {
+    const replies = [
+      ['{"a":1}\n{"b":2}\n'],
+      ['{"only":true}'],
+      ['hello', '{"x":1}'],
+      ['hello'],
+      ['a\nb'],
+    ]
     let i = 0
     const h = harness(({ req }) => wsResult(req, replies[i++]!))
     for (let n = 0; n < replies.length; n += 1) {
@@ -140,7 +146,18 @@ describe('kovo.ws custody parity', () => {
     }
     assert.deepEqual(
       h.state.exchanges.map(e => e.responseJson),
-      [{ frames: [{ a: 1 }, { b: 2 }] }, { only: true }, undefined],
+      [
+        { frames: [{ a: 1 }, { b: 2 }] },
+        { only: true },
+        { textFrames: ['hello', '{"x":1}'] },
+        undefined,
+        { textFrames: ['a\nb'] },
+      ],
+    )
+    assert.equal(
+      h.state.exchanges[2]?.responseBody,
+      'hello\n{"x":1}',
+      'the body stays the joined frame texts',
     )
   })
 
@@ -170,7 +187,7 @@ describe('kovo.ws custody parity', () => {
       h.state,
     )
     const probe = h.state.exchanges.at(-1)!
-    await ensureAnonControl(h.core, h.state, probe, undefined, true)
+    await ensureAnonControl(h.core, h.state, probe, { placement: 'after_probe', keepSecrets: [] })
     assert.equal(h.httpCalls.length, 0, 'no HTTP method "WS" request reaches the wire')
     assert.equal(h.wsCalls.length, 2)
     const anon = h.wsCalls[1]!
@@ -191,16 +208,19 @@ describe('kovo.ws custody parity', () => {
     assert.ok(control.seq > probe.seq)
     assert.equal(h.counters.get('coding_prove.anon_control.ws_upgrade'), 1)
     // An existing post-probe anonymous WS exchange satisfies the control: no second upgrade.
-    await ensureAnonControl(h.core, h.state, probe, undefined, true)
+    await ensureAnonControl(h.core, h.state, probe, { placement: 'after_probe', keepSecrets: [] })
     assert.equal(h.wsCalls.length, 2)
   })
 
-  test('the keepSecret canary survives the anonymous WS control byte-identical', async () => {
+  test('a kept secret survives the anonymous WS control byte-identical', async () => {
     const h = harness(({ req }) => wsResult(req, ['{"ok":true}']))
     const handle = String(h.mint('victimCanary'))
     const plaintext = h.state.mints.get(handle)!.plaintext
     await runProveWebsocket(h.core, ['alice', { url: '/socket', messages: [handle] }], h.state)
-    await ensureAnonControl(h.core, h.state, h.state.exchanges.at(-1)!, undefined, false, plaintext)
+    await ensureAnonControl(h.core, h.state, h.state.exchanges.at(-1)!, {
+      placement: 'any',
+      keepSecrets: [plaintext],
+    })
     assert.deepEqual(h.wsCalls[1]?.req.sendMessages, [plaintext])
   })
 })

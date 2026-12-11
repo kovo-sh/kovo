@@ -174,6 +174,12 @@ export interface BrokerExchangeResult {
   bodySha256: string
   bodyBytes: number
   bodyTruncated: boolean
+  /**
+   * Redacted projection of the originating request's wire body (first hop; a 307/308 re-sends it, a 301-303 rewrite
+   * drops it): `null` when the request carried no body. Evidence/display only — never a confirmation-kernel input.
+   * Absent on exchanges no H1/H2 dispatch projected (WebSocket, replayed / synthesized exchanges).
+   */
+  reqBody?: BrokerRequestBodyProjection | null
   durationMs: number
   /**
    * H-14: True wire credential provenance (header/cookie names & auth sources, never secret values).
@@ -199,6 +205,16 @@ export interface BrokerExchangeResult {
   originQuiesce?: OriginQuiesceStamp
   /** Present when the returned hop is an expiry sent under a superseded persona credential generation (never retried). */
   evidenceInvalid?: 'stale_generation'
+}
+
+/** Redacted request-body projection: scrubbed BEFORE clipping to the exchange's body ceiling (`maxBodyBytes`). */
+export interface BrokerRequestBodyProjection {
+  /** Secret-scrubbed UTF-8 text, clipped to `min(maxBodyBytes ?? defaultMaxBodyBytes, hardMaxBodyBytes)` bytes. */
+  readonly text: string
+  /** Byte length of the body actually written on the wire (pre-redaction). */
+  readonly wireBytes: number
+  /** True when `text` was clipped at the body ceiling (truncation telemetry). */
+  readonly truncated: boolean
 }
 
 /** Attested quiesce attribution of one exchange (persisted as `broker_exchanges` attribution columns). */
@@ -422,14 +438,31 @@ export class BrokerCircuitOpen extends Error {
   }
 }
 
-/** Admission deferred by target rate limiting (Retry-After / queue wait over budget) — never a network timeout. */
+/**
+ * Admission deferred by target rate limiting (Retry-After / queue wait over budget) — never a network timeout, and
+ * never a hard circuit: zero wire bytes left, so callers wait out `retryAfterMs` (or surface the typed
+ * `BROKER_THROTTLED` fact) instead of failing as circuit-open. It still `instanceof BrokerCircuitOpen` for admission
+ * stop/quarantine consumers; seams that must distinguish check `brokerThrottleOf` FIRST.
+ */
 export class BrokerThrottled extends BrokerCircuitOpen {
   readonly code = 'BROKER_THROTTLED'
   readonly retryAfterMs: number
   constructor(origin: string, retryAfterMs: number, detail: string) {
     super(origin, `rate-limited, deferred ${Math.ceil(retryAfterMs / 1000)}s (${detail}).`)
+    this.message = `Rate-limit admission deferral for ${origin}: ${this.reason}`
     this.retryAfterMs = retryAfterMs
   }
+}
+
+/** The `BrokerThrottled` pre-wire deferral on `err` or its `cause` chain (cycle-safe), else `null`. */
+export function brokerThrottleOf(err: unknown): BrokerThrottled | null {
+  const seen = new Set<unknown>()
+  for (let cur: unknown = err; cur !== null && typeof cur === 'object' && !seen.has(cur);) {
+    if (cur instanceof BrokerThrottled) return cur
+    seen.add(cur)
+    cur = (cur as { cause?: unknown }).cause
+  }
+  return null
 }
 
 /** Route-breaker scope: a bare string is a GET template; objects add the method and Next.js Server Action selector. */
@@ -686,6 +719,10 @@ export type OriginHealth = {
   /** Adaptive rate cap after 429 pressure; recovers toward the configured cap on healthy responses. */
   adaptiveRps?: number | undefined
   retryAfterUntil?: number | undefined
+  /** Last AIMD 429 pace step (`stepThrottlePacing`); its echo credits expire with the circuit window. */
+  throttlePacedAt?: number | undefined
+  /** Requests already in flight at that pace step whose responses are echoes (never re-pace nor charge the breaker). */
+  throttleEchoCredit?: number | undefined
 }
 
 /**

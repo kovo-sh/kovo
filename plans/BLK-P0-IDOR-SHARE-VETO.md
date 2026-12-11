@@ -7,8 +7,8 @@
 
 ## Audit IDs
 
-| ID | Oracle / seam | Gap | Fail-closed invariants kept |
-|----|---------------|-----|-----------------------------|
+| ID                     | Oracle / seam                                            | Gap                                                                                                                                                                                                                                                                                                                                                                                             | Fail-closed invariants kept                                                                                                                                                                            |
+| ---------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | BLK-P0-IDOR-SHARE-VETO | 2-persona victim-setup IDOR (`findVictimSetupCandidate`) | The victim-later-share veto used a local share/grant regex that drifted from `predicates.ts` (missed membership/role/privacy segments and `addXMember`-style op ids), then still depended on an exact-segment wordlist (share-link / sharing / `shares.json` / percent-encoded / query-action sub-routes slipped through). A victim's own later sharing of the minted object confirmed as IDOR. | Any landed victim mutation naming the minted id inside the setup..terminal window vetoes the candidate (no wordlist). Setup-time share/grant/visibility input still vetoes via `hasShareOrGrantInput`. |
 
 ## Rejecting FP pins

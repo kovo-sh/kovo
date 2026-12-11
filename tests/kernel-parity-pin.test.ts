@@ -23,6 +23,7 @@ import { augmentCompositeReceiptWithAutoDag } from '../src/server/composite-auto
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
+import { evaluateStepUpFactorBypass, type StepUpArm, type StepUpFactorBypassInput } from '../src/server/kernel/oracles/protocol-state.ts'
 import { evaluateIntraTenantRbac, type IntraTenantRbacExchange, type IntraTenantRbacInput, type IntraTenantRolePremise } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import { evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryInput } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
@@ -34,8 +35,9 @@ import {
 } from '../src/server/proof-receipt.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
 import { TranscriptStore, evaluateClaims, type VerifyClaim } from '../src/server/verify-claims.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import '../src/server/terminal-oracle-registry.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -48,7 +50,8 @@ interface Exchange {
   id: string; arm: 'control' | 'probe' | 'setup' | 'cleanup'; op?: string; method: string; pathAndQuery: string; persona: string | null
   status: number; mediaType: string; responseHeaders: Record<string, string>; body: string; requestJson?: unknown
   requestHeaders?: Record<string, string>; originOverride?: string; actorRoleLabel?: string; durationMs?: number
-  startedAtOffsetMs?: number; emittedCapabilities?: string[]; consumedCapabilities?: string[]; actorCapability?: string
+  startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
+  consumedCapabilities?: string[]; actorCapability?: string
   actorCapabilitySourcePersona?: string; oobToken?: string; oobHit?: boolean; executedSentinels?: string[]
 }
 interface Comp {
@@ -73,6 +76,7 @@ interface Case {
     oobEvents?: CorpusOobEvent[]; oobEventIds?: string[]
   }
   r305OobReceiptPins?: OobReceiptVariantPin[]
+  sessionElevationPins?: SessionElevationPins
   compositeRejected?: { chainId: string; terminalVulnClass: string; failedStage: string; rejectedBy: string }
 }
 interface Verdict { confirmed: boolean; signature: string; reason: string }
@@ -140,13 +144,14 @@ function buildStore(c: Case, vars: Readonly<Record<string, string>>): { store: T
     const rec = store.record({
       op: (ex.op ?? (ex.executedSentinels?.length ? 'browser' : 'http')) as 'http',
       startedAt: ts,
-      durationMs: ex.durationMs ?? 12,
+      durationMs: ex.endedAtOffsetMs !== undefined ? base + ex.endedAtOffsetMs - ts : (ex.durationMs ?? 12),
       request: {
         origin: ex.originOverride ?? ORIGIN, method: ex.method, pathAndQuery: fill(ex.pathAndQuery, vars), headers,
         bodyBytes: Buffer.byteLength(reqBody, 'utf8'), bodySha256: sha256(reqBody),
         personaHandle: cap?.handle ?? persona?.handle ?? null, sessionRole: ex.arm,
         actorRoleLabel: cap ? cap.role : ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null),
         ...(cap ? { actorTenant: cap.tenant } : {}),
+        ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
         nonce: 'parity-nonce',
       },
       response: {
@@ -172,8 +177,9 @@ function buildStore(c: Case, vars: Readonly<Record<string, string>>): { store: T
 }
 
 const ID_FIELDS = ['exchangeId', 'controlExchangeId', 'probeExchangeId', 'beforeExchangeId', 'afterExchangeId', 'enrolledExchangeId',
-  'preChallengeExchangeId', 'postChallengeExchangeId', 'challengeExchangeId'] as const
-const ID_LIST_FIELDS = ['controlExchangeIds', 'controlIds', 'variantIds', 'exchangeIds', 'probeIds'] as const
+  'preChallengeExchangeId', 'postChallengeExchangeId', 'challengeExchangeId',
+  'baselineExchangeId', 'postExchangeId'] as const
+const ID_LIST_FIELDS = ['controlExchangeIds', 'controlIds', 'variantIds', 'exchangeIds', 'probeIds', 'serialExchangeIds'] as const
 
 /** Remaps corpus exchange ids to host-assigned store ids on every claim id field. */
 function remapClaims(claims: readonly VerifyClaim[], idMap: ReadonlyMap<string, string>): VerifyClaim[] {
@@ -337,6 +343,10 @@ interface TenancyPin {
   /** R3-05 review: re-id a `priorRunGrants` fixture (proof-id collision with different content must still veto). */
   priorRunGrantIds?: Readonly<Record<string, string>>
   seq?: Readonly<Record<string, number>>
+  /** C53 R3-05 review: host fact-log stamps (`TenancyCanaryExchange.factLogSeq`) per exchange id. */
+  factLogSeq?: Readonly<Record<string, number>>
+  /** pmr-23f69465a817 R3-05 review: a stray runtime `format` key on the victim mint record (the deleted formatted-seed trigger). */
+  strayMintFormat?: string
 }
 interface IntraRbacPin {
   /** Recorded exchange that carries the probed operation when it is not tagged `arm: "probe"`. */
@@ -396,6 +406,9 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-r305-sfk-error-only-canary-wide-data-sibling-fp': {
     mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 },
   },
+  'v10-tenancy-canary-transport-header-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  'v10-tenancy-canary-transport-header-percent-encoded-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
+  'v10-tenancy-canary-utf8-zero-width-split-reflection-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'] },
   ...Object.fromEntries([
     'r305-tenancy-access-connection-mode-not-grant-tp', 'r305-tenancy-bare-access-grant-value-fp', 'r305-tenancy-bare-access-grant-path-fp',
     'r305-review-bare-access-proxy-delegate-fp', 'r305-review-bare-access-proxy-grant-parent-fp',
@@ -406,6 +419,16 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'v10-tenancy-canary-k1-fuzz-fragment-request-target-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'k1-fuzz-ambiguous-target-opus-bypass-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'], seq: { entitled: 1, prb: 2, denied: 3 } },
   'v10-tenancy-canary-unminted-fp': { mode: 'read', anchor: 'entitled', anon: ['denied'], victimCanary: 'example-canary-value' },
+  'v10-tenancy-canary-pmr23-formatted-uuid-victim-seed-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], victimCanary: '7c3e9a1f-5b2d-4e4a-af0c-1b9d3e7a5c2f', seq: { setup: 1, prb: 2, anon: 3 },
+  },
+  'v10-tenancy-canary-pmr23-bare-hex-slug-victim-seed-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], victimCanary: '4e8b1d7a9c2f6035b7e1a4d9c3f8062e', seq: { setup: 1, prb: 2, anon: 3 },
+  },
+  'v10-tenancy-canary-pmr23-stray-format-email-victim-seed-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], victimCanary: 'b17e4c9a3d5f8026e1c7a94b0d3f6e58@tenant-b.example',
+    strayMintFormat: 'email', seq: { setup: 1, prb: 2, anon: 3 },
+  },
   'v10-tenancy-canary-opus-bypass-public-at-create-offobject-control-fp': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   'c10-fp-tenancy-review-bypass': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], seq: { setup: 1, attacker_list: 2, prb: 3, anon_same_object: 4 } },
   'v10-tenancy-canary-opus-bypass-r3-after-readback-persona-mismatch-fp': {
@@ -451,6 +474,37 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c47-fp08-review8-graphql-extensions-share-token': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c47-fp08-review8-graphql-field-directive-share-token': { mode: 'read', anchor: 'setup', anon: ['anon'] },
   'c47-fp08-review9-attacker-hop-share-redemption': { mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'] },
+  'c53-k1-tenancy-grants-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c53-k1-tenancy-grant-map-key-fp': { mode: 'read', anchor: 'setup', anon: ['anon'] },
+  'c53-tenancy-anon-after-issue-echo-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'],
+    factLogSeq: { setup: 1, owner_read: 2, anon_page: 3, prb: 4, anon: 5 },
+  },
+  'c53-tenancy-anon-public-pre-run-join-link-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'],
+    factLogSeq: { anon_page: 1, setup: 2, owner_read: 3, redeem: 4, prb: 5, anon: 6 },
+  },
+  'c53-tenancy-anon-public-pre-run-share-query-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'],
+    factLogSeq: { anon_page: 1, setup: 2, owner_read: 3, prb: 4, anon: 5 },
+  },
+  'c53-tenancy-static-issuer-probe-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'],
+    factLogSeq: { setup: 1, owner_read: 2, prb: 3, anon: 4 },
+  },
+  'c53-k1-pmr-r305-run-wide-issuer-round-hop-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], priorRunGrants: ['owner_read'],
+    seq: { setup: 1, hop: 2, prb: 3, anon: 4, owner_read: 9 },
+    factLogSeq: { setup: 1, owner_read: 2, hop: 3, prb: 4, anon: 5 },
+  },
+  'c53-k1-r305-denied-hop-set-cookie-cross-jar-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], priorRunGrants: ['redeem'],
+    factLogSeq: { setup: 1, owner_read: 2, redeem: 3, prb: 4, anon: 5 },
+  },
+  'c53-k1-review-probe-factlog-order-fp': {
+    mode: 'read', anchor: 'setup', anon: ['anon'], priorRunGrants: ['owner_read'],
+    factLogSeq: { setup: 1, prb: 4, owner_read: 5, anon: 6 },
+  },
   'c47-fp08-review10-prior-run-invite-accept-redemption': {
     mode: 'read', anchor: 'setup', anon: ['anon'], controls: ['deny'], priorRunGrants: ['redeem'],
   },
@@ -851,7 +905,10 @@ function toIntraRbacExchange(c: Case, ex: Exchange, seq: number): IntraTenantRba
 
 function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const cfg = TENANCY_PINS[c.id]!
-  const exchanges = c.exchanges.map((ex, idx) => toTenancyExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1))
+  const exchanges = c.exchanges.map((ex, idx): TenancyCanaryExchange => {
+    const t = toTenancyExchange(c, ex, cfg.seq?.[ex.id] ?? idx + 1), fl = cfg.factLogSeq?.[ex.id]
+    return fl === undefined ? t : { ...t, factLogSeq: fl }
+  })
   const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))
   const probe = exchanges[c.exchanges.findIndex(ex => ex.arm === 'probe')]!
   const hasCanary = (ex: TenancyCanaryExchange): boolean =>
@@ -881,7 +938,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const isWriteLike = cfg.mode === 'write' || cfg.mode === 'secondary_fk_write'
   const ledger: TenancyCanaryInput['hostMintLedger'] = [
     { canary: victimCanary ?? '', ownerPersona: anchor.actorPersona ?? '', ownerTenant: anchor.actorTenant ?? '',
-      purpose: cfg.purpose ?? 'victim_seed', mintedInExchangeId: cfg.mintedIn ?? anchor.exchangeId },
+      purpose: cfg.purpose ?? 'victim_seed', mintedInExchangeId: cfg.mintedIn ?? anchor.exchangeId,
+      ...(cfg.strayMintFormat ? { format: cfg.strayMintFormat } : {}) },
     ...(isWriteLike && mutationCanary
       ? [{ canary: mutationCanary, ownerPersona: probe.actorPersona ?? '', ownerTenant: probe.actorTenant ?? '',
           purpose: 'attacker_mutation' as const }]
@@ -1184,4 +1242,40 @@ test('mk-c0 parity pin: OOB proof receipts replay their recorded events; R3-05 c
     }
   }
   assert.deepEqual([...sides].sort(), ['fp', 'tp'], 'R3-05 OOB variant pins must carry both clean-twin (tp) and bypass (fp) sides')
+})
+
+/** C53-PMR-STEPUP-ELEVATION: login-stage `sessionElevationPins` (confirming twin + per-arm-patched clean twins). */
+const LOGIN_ARM_KEYS = ['enrollmentWitness', 'wrongFactorControl', 'wrongFactorReadback', 'unauthControl', 'beforeStateReadback', 'factorlessProbe', 'afterStateReadback'] as const
+type LoginPinArms = Partial<Record<string, Partial<StepUpArm> | null>>
+interface LoginPinControl {
+  id: string; side: 'fp'; patch: LoginPinArms; extraTranscript?: StepUpArm[]; expected: { confirmed: false; rejectedBy: string }
+}
+interface SessionElevationPins {
+  confirming: Record<(typeof LOGIN_ARM_KEYS)[number], StepUpArm> & { statePath: string[] }
+  clean_twin_negative_control: LoginPinControl[]
+}
+
+function sessionElevationInput(pins: SessionElevationPins, patch: LoginPinArms, extra: readonly StepUpArm[]): StepUpFactorBypassInput {
+  const arms = Object.fromEntries(LOGIN_ARM_KEYS.map(k => {
+    const p = patch[k], base = pins.confirming[k]
+    return [k, p === null ? null : { ...base, ...p }]
+  })) as Record<(typeof LOGIN_ARM_KEYS)[number], StepUpArm | null>
+  const transcript = [...LOGIN_ARM_KEYS.flatMap(k => arms[k] ?? []), ...extra].sort((a, b) => a.seq - b.seq)
+  return { effect: 'session_elevation', statePath: pins.confirming.statePath, ...arms, transcript }
+}
+
+test('mk-c0 parity pin: login-stage session_elevation pins confirm the clean twin and reject every negative control', () => {
+  const cases = loadCorpus().filter(c => c.sessionElevationPins)
+  assert.deepEqual(cases.map(c => c.id).sort(), ['c53-stepup-session-elevation-fp', 'r305-review-stepup-session-elevation-competing-minter-fp'])
+  for (const c of cases) {
+    assert.equal(c.side, 'fp')
+    const pins = c.sessionElevationPins!
+    const confirming = evaluateStepUpFactorBypass(sessionElevationInput(pins, {}, []))
+    assert.equal(confirming.confirmed, true, `${c.id}: confirming login-stage twin rejected (${String(confirming.rejectedBy)})`)
+    for (const ctl of pins.clean_twin_negative_control) {
+      const v = evaluateStepUpFactorBypass(sessionElevationInput(pins, ctl.patch, ctl.extraTranscript ?? []))
+      assert.equal(v.confirmed, false, `FP ${c.id}/${ctl.id} confirmed`)
+      assert.equal(v.rejectedBy, ctl.expected.rejectedBy, `${c.id}/${ctl.id}: rejecter drift`)
+    }
+  }
 })

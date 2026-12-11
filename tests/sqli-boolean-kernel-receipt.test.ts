@@ -35,11 +35,6 @@ import {
   type HostStampedBooleanPair,
 } from '../src/server/proof-receipt.ts'
 import { evaluateSingleHopProductionEnvelope } from '../src/server/terminal-oracle-registry.ts'
-import type { TerminalOracleResult } from '../src/server/terminal-oracle-registry.ts'
-import { buildAgentScriptProofOutcome } from '../src/server/verify/script/agent-script-proof-outcome.ts'
-import type { AgentScriptProofOutcomeInput } from '../src/server/verify/script/agent-script-proof-outcome.ts'
-import type { AgentScriptAttemptCapture } from '../src/server/verify/script/agent-script-proof-types.ts'
-import type { VerifyVerdict } from '../src/server/verify/rpc/verify-rpc.ts'
 import {
   verifyBooleanTriangleBinding,
   type BooleanDifferentialArm,
@@ -185,78 +180,6 @@ function buildReceipt(twin: Twin) {
   return built
 }
 
-const workerSanitizer = {
-  redactText: (text: string) => text,
-  sanitizeHttpHeaders: (headers: Record<string, string>) => headers,
-} as unknown as AgentScriptProofOutcomeInput['workerSanitizer']
-
-function confirmedVerdict(): VerifyVerdict {
-  return {
-    confirmed: true,
-    reason: 'confirmed',
-    detail: 'script claims confirmed',
-    attempts: [],
-    disagreements: [],
-    claimTitle: null,
-    rejectedBy: null,
-    missingEvidence: [],
-    transcriptSummary: [],
-  } as unknown as VerifyVerdict
-}
-
-function outcomeForTwin(
-  twin: Twin,
-  evaluateSingleHop: AgentScriptAttemptCapture['evaluateSingleHop'],
-) {
-  const capture: AgentScriptAttemptCapture = {
-    claims: [twin.claim],
-    transcript: {
-      size: ROUNDS * 3,
-      list: () => [],
-    } as unknown as AgentScriptAttemptCapture['transcript'],
-    factLog: twin.log,
-    hostTranscript: null,
-    composites: [],
-    evaluateSingleHop,
-    title: 'Boolean SQLi login differential',
-    severity: null,
-    description: null,
-  }
-  return buildAgentScriptProofOutcome({
-    params: {
-      targetOrigins: [ORIGIN],
-      runId: RUN_ID,
-    } as unknown as AgentScriptProofOutcomeInput['params'],
-    verdict: confirmedVerdict(),
-    attempts: new Map([[1, capture]]),
-    a1: capture,
-    a2: undefined,
-    latestCapture: capture,
-    workerSanitizer,
-    transcriptDigests: [],
-    sealedCapabilities: [],
-    transcriptRecords: [],
-    hostTranscript: null,
-  })
-}
-
-const compositeEnvelopeFailure = (input: {
-  failedStage: string
-  rejectedBy?: string
-  reason: string
-}): TerminalOracleResult => ({
-  confirmed: false,
-  kind: 'single_hop',
-  familyOrRule: 'boolean',
-  reason: input.reason,
-  composite: {
-    confirmed: false,
-    failedStage: input.failedStage,
-    ...(input.rejectedBy ? { rejectedBy: input.rejectedBy } : {}),
-    reason: input.reason,
-  } as unknown as NonNullable<TerminalOracleResult['composite']>,
-})
-
 describe('Mode-D booleanDiff body-parameter receipts', () => {
   test('vulnerable twin: receipt cites baselines, names the body parameter and confirms', () => {
     const built = buildReceipt(booleanTwin())
@@ -328,106 +251,6 @@ describe('Mode-D booleanDiff body-parameter receipts', () => {
   })
 })
 
-describe('Mode-D other non-AuthZ families confirm only through the authoritative envelope', () => {
-  const EXPR_ROUTE = '/api/v1/templates/render'
-  const expressionTwin = (evaluated: boolean, tokenSizedBody = false) => {
-    const log = new HostFactLog({ runId: RUN_ID })
-    const mint = (id: string) =>
-      defaultHostMintedOracle.mintExpressionChallenge('ssti', '*', {
-        runId: RUN_ID,
-        origin: ORIGIN,
-        method: 'GET',
-        route: EXPR_ROUTE,
-        param: 'tpl',
-        armRole: 'probe',
-        exchangeId: id,
-      })
-    const a = mint('expr-p1')
-    const b = mint('expr-p2')
-    log.recordExchange({
-      seq: 1,
-      exchangeId: 'expr-c1',
-      method: 'GET',
-      origin: ORIGIN,
-      pathAndQuery: `${EXPR_ROUTE}?tpl=hello`,
-      status: 200,
-      actor: 'attacker',
-      cleanSession: true,
-      rawResponseBody: '<p>hello</p>',
-      arm: 'control',
-    })
-    for (const [index, [id, challenge]] of (
-      [
-        ['expr-p1', a],
-        ['expr-p2', b],
-      ] as const
-    ).entries()) {
-      log.recordExchange({
-        seq: index + 2,
-        exchangeId: id,
-        method: 'GET',
-        origin: ORIGIN,
-        pathAndQuery: `${EXPR_ROUTE}?tpl=${encodeURIComponent(`{{${challenge.expressionSyntax}}}`)}`,
-        status: 200,
-        actor: 'attacker',
-        cleanSession: true,
-        rawResponseBody: tokenSizedBody
-          ? `<p>${evaluated ? challenge.expectedOutput : 'literal'}</p>`
-          : `<p>Rendered preview: ${evaluated ? challenge.expectedOutput : 'literal'}</p>`,
-        hostExpressionChallenge: challenge,
-        arm: 'probe',
-      })
-    }
-    return {
-      log,
-      claim: {
-        kind: 'host_evaluated_expression',
-        controlIds: ['expr-c1'],
-        probeIds: ['expr-p1', 'expr-p2'],
-        hostMintedChallengeIds: [a.challengeId, b.challengeId],
-      },
-    }
-  }
-
-  test('ctx.prove.injection: evaluated expression confirms, literal-rendering twin rejects', () => {
-    const vuln = expressionTwin(true)
-    const built = buildReceipt(vuln)
-    const ok = verifyReceipt(built.receipt, built.transcript, { runId: RUN_ID })
-    assert.equal(ok.confirmed, true, ok.reason)
-    assert.equal(ok.rule, 'impact')
-
-    const res = outcomeForTwin(vuln, receipt =>
-      evaluateSingleHopProductionEnvelope(vuln.log, receipt, {}),
-    )
-    assert.equal(res.verdict.confirmed, true, res.verdict.detail ?? res.verdict.reason)
-
-    const clean = expressionTwin(false)
-    const cleanBuilt = buildReceipt(clean)
-    assert.equal(
-      verifyReceipt(cleanBuilt.receipt, cleanBuilt.transcript, { runId: RUN_ID }).confirmed,
-      false,
-    )
-    const cleanRes = outcomeForTwin(clean, receipt =>
-      evaluateSingleHopProductionEnvelope(clean.log, receipt, {}),
-    )
-    assert.equal(cleanRes.verdict.confirmed, false)
-  })
-
-  test('terminal contract veto: a token-sized evaluated body passes the rule handler but the envelope rejects', () => {
-    const stub = expressionTwin(true, true)
-    const built = buildReceipt(stub)
-    assert.equal(verifyReceipt(built.receipt, built.transcript, { runId: RUN_ID }).confirmed, true)
-    const envelope = evaluateSingleHopProductionEnvelope(stub.log, built, {})
-    assert.equal(envelope.confirmed, false)
-    assert.equal(envelope.composite?.failedStage, 'terminal_impact')
-    const res = outcomeForTwin(stub, receipt =>
-      evaluateSingleHopProductionEnvelope(stub.log, receipt, {}),
-    )
-    assert.equal(res.verdict.confirmed, false)
-    assert.equal(res.receipt, null)
-  })
-})
-
 describe('Mode-D single-hop outcome: one authoritative envelope, every stage fail-closed', () => {
   test('the 1-node production envelope binds the host fact-log runId and confirms the vulnerable twin', () => {
     const twin = booleanTwin()
@@ -435,109 +258,6 @@ describe('Mode-D single-hop outcome: one authoritative envelope, every stage fai
     const envelope = evaluateSingleHopProductionEnvelope(twin.log, built, {})
     assert.equal(envelope.confirmed, true, envelope.reason)
     assert.equal(envelope.singleHop?.rule, 'boolean')
-  })
-
-  test('nonce-bound proofs fail closed when the host fact log carries no runId', () => {
-    const twin = booleanTwin({ logRunId: null })
-    const built = buildAgentScriptReceipt({
-      origin: ORIGIN,
-      runId: RUN_ID,
-      title: 'Boolean SQLi login differential',
-      factLog: twin.log,
-      exchanges: [],
-      claims: [twin.claim],
-    })
-    if (built) {
-      assert.equal(evaluateSingleHopProductionEnvelope(twin.log, built, {}).confirmed, false)
-    }
-    const res = outcomeForTwin(twin, receipt =>
-      evaluateSingleHopProductionEnvelope(twin.log, receipt, {}),
-    )
-    assert.equal(res.verdict.confirmed, false)
-  })
-
-  test('vulnerable twin: outcome confirms through the envelope and returns a verifiable receipt', () => {
-    const twin = booleanTwin()
-    const res = outcomeForTwin(twin, built =>
-      evaluateSingleHopProductionEnvelope(twin.log, built, {}),
-    )
-    assert.equal(res.verdict.confirmed, true, res.verdict.detail ?? res.verdict.reason)
-    assert.ok(res.receipt, 'confirmed outcome must carry the receipt')
-    assert.equal(res.receipt.receipt.target.param, BODY_PARAM)
-    const reverified = verifyReceipt(res.receipt.receipt, buildReceipt(twin).transcript, {
-      runId: RUN_ID,
-    })
-    assert.equal(reverified.confirmed, true, reverified.reason)
-  })
-
-  test('clean twin: outcome rejects through the envelope (0 FP)', () => {
-    const twin = booleanTwin({ hardened: true })
-    const res = outcomeForTwin(twin, built =>
-      evaluateSingleHopProductionEnvelope(twin.log, built, {}),
-    )
-    assert.equal(res.verdict.confirmed, false)
-    assert.equal(res.receipt, null)
-  })
-
-  test('terminal contract veto: a stub-only false arm passes the boolean rule but the outcome rejects', () => {
-    const twin = booleanTwin({ tokenStubFalseArm: true })
-    const built = buildReceipt(twin)
-    assert.equal(verifyReceipt(built.receipt, built.transcript, { runId: RUN_ID }).confirmed, true)
-    const envelope = evaluateSingleHopProductionEnvelope(twin.log, built, {})
-    assert.equal(envelope.confirmed, false)
-    assert.equal(envelope.composite?.failedStage, 'terminal_impact')
-    const res = outcomeForTwin(twin, receipt =>
-      evaluateSingleHopProductionEnvelope(twin.log, receipt, {}),
-    )
-    assert.equal(res.verdict.confirmed, false)
-    assert.equal(res.receipt, null)
-  })
-
-  test('no outcome-layer fallback: any envelope rejection of a passing proof stays rejected', () => {
-    for (const failure of [
-      { failedStage: 'dag_topology', reason: 'receipt DAG rejected' },
-      {
-        failedStage: 'replay_mode',
-        reason: 'Clean host replay rejected a dirty-session exchange.',
-      },
-      { failedStage: 'terminal_impact', reason: 'terminal hop is a host capability operation' },
-      {
-        failedStage: 'attacker_provenance',
-        reason:
-          'Attacker-origin violation on "hop-1" ("true-1"): pre-seeded persona "owner" is forbidden.',
-      },
-    ]) {
-      const res = outcomeForTwin(booleanTwin({ cleanSession: true }), () =>
-        compositeEnvelopeFailure(failure),
-      )
-      assert.equal(res.verdict.confirmed, false, failure.failedStage)
-      assert.equal(res.receipt, null, failure.failedStage)
-    }
-  })
-
-  test('forbidden shortcut persona: the envelope rejects at attacker_provenance even for a clean session', () => {
-    const policy = {
-      compositeOptions: { attackerPersonas: ['attacker'], forbiddenShortcutPersonas: ['owner'] },
-    }
-    const allowed = booleanTwin({ cleanSession: true })
-    const allowedRes = outcomeForTwin(allowed, built =>
-      evaluateSingleHopProductionEnvelope(allowed.log, built, policy),
-    )
-    assert.equal(
-      allowedRes.verdict.confirmed,
-      true,
-      allowedRes.verdict.detail ?? allowedRes.verdict.reason,
-    )
-
-    const owner = booleanTwin({ cleanSession: true, actor: 'owner' })
-    const envelope = evaluateSingleHopProductionEnvelope(owner.log, buildReceipt(owner), policy)
-    assert.equal(envelope.confirmed, false)
-    assert.equal(envelope.composite?.failedStage, 'attacker_provenance')
-    const ownerRes = outcomeForTwin(owner, built =>
-      evaluateSingleHopProductionEnvelope(owner.log, built, policy),
-    )
-    assert.equal(ownerRes.verdict.confirmed, false)
-    assert.equal(ownerRes.receipt, null)
   })
 })
 
@@ -555,41 +275,6 @@ describe('C-7: a boolean differential reproduces across ALL host-recorded rounds
     const verification = verify(built)
     assert.equal(verification.confirmed, true, verification.reason)
     assert.equal(verification.rule, 'boolean')
-  })
-
-  test('bypass shape: cherry-picking the 2 differing rounds and omitting a non-differing round rejects', () => {
-    const twin = booleanTwin({
-      sharedPair: true,
-      rounds: 3,
-      hardenedRounds: [3],
-      citedRounds: [1, 2],
-    })
-    const built = buildReceipt(twin)
-    assert.ok(
-      built.receipt.exchangeIds.includes('false-3'),
-      'the omitted round is host-cited, not worker-dropped',
-    )
-    const verification = verify(built)
-    assert.equal(verification.confirmed, false)
-    assert.equal(verification.rule, 'boolean')
-    const outcome = outcomeForTwin(twin, receipt =>
-      evaluateSingleHopProductionEnvelope(twin.log, receipt, {}),
-    )
-    assert.equal(
-      outcome.verdict.confirmed,
-      false,
-      'the production single-hop outcome never confirms a cherry-picked subset',
-    )
-    // Control: the same worker citation on a fully differing challenge confirms through the production outcome.
-    const vuln = booleanTwin({ sharedPair: true, rounds: 3, citedRounds: [1, 2] })
-    const vulnOutcome = outcomeForTwin(vuln, receipt =>
-      evaluateSingleHopProductionEnvelope(vuln.log, receipt, {}),
-    )
-    assert.equal(
-      vulnOutcome.verdict.confirmed,
-      true,
-      vulnOutcome.verdict.detail ?? vulnOutcome.verdict.reason,
-    )
   })
 
   test('kernel primitive: a receipt citing a subset of a cited challenge rounds rejects at verifyReceipt', () => {
@@ -714,21 +399,6 @@ describe('fresh_clean_replay: host-stamped single-hop differential POST arms', (
     })
     return { log, receipt }
   }
-
-  test('positive: dirty-session POST boolean arms with host pair stamps confirm through the envelope', () => {
-    const twin = booleanTwin({ cleanSession: false })
-    const envelope = evaluateSingleHopProductionEnvelope(
-      twin.log,
-      buildReceipt(twin),
-      SHORTCUT_POLICY,
-    )
-    assert.equal(envelope.confirmed, true, envelope.reason)
-    assert.equal(envelope.singleHop?.rule, 'boolean')
-    const res = outcomeForTwin(twin, built =>
-      evaluateSingleHopProductionEnvelope(twin.log, built, SHORTCUT_POLICY),
-    )
-    assert.equal(res.verdict.confirmed, true, res.verdict.detail ?? res.verdict.reason)
-  })
 
   test('clean twin: dirty-session POST boolean arms with identical responses still reject (0 FP)', () => {
     const twin = booleanTwin({ cleanSession: false, hardened: true })

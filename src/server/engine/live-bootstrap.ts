@@ -18,13 +18,12 @@ import { latestRunCoverageSummary } from '../storage/repos/run-coverage-reads.ts
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { Assignment, Run, Store } from '../store.ts'
-import type { RecordedRequestExchange } from '../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import type { recordWireExchange } from '../verify/exchange-recorder.ts'
 import type { createFindingSink, FindingSink } from '../verify/finding-sink.ts'
 import type { OobCustodyAttestation } from '../verify/inline/exec-verify-oob.ts'
-import type { IntraTenantRolePremise } from '../verify/inline/live-tenancy-verifier.ts'
+import type { IntraTenantRolePremise } from '../kernel/oracles/intra-tenant-rbac.ts'
 import type { ReviewLeadEscrow } from '../verify/leads/lead-escrow.ts'
-import type { AutorizeAnomalyDossier } from './autorize-dossier.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { AssetFrontierStoreOptions, CrownJewelAsset } from './engine-types.ts'
 import type { RunCanaryRegistry, RunEntityFactory } from './entity-factory.ts'
@@ -133,7 +132,6 @@ export interface LiveRunSession {
   readonly policyLeads: readonly MissingRoleGuardLead[]
   readonly hostRolePremises: readonly IntraTenantRolePremise[]
   readonly reviewLeadEscrow: ReviewLeadEscrow // C19 W1: silent lead escrow
-  readonly autorizeDossiers: AutorizeAnomalyDossier[] // C24 Pass 1: shared $0 Autorize replay/confirm dossiers
   /** C32 W1: same-tenant live role-denial evidence (Plane-1 replay + swarm egress taps; both modes share it). */
   readonly liveRoleDenialLedger: LiveRoleDenialLedger
   close(input: LiveRunSessionClose): void

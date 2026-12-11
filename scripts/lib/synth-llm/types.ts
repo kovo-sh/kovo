@@ -172,6 +172,11 @@ export interface SynthTelemetry {
   schemaPropertiesDeclared: number
   schemaPropertiesExercised: number
   verdictCalls: number
+  /**
+   * Hard non-retryable L1 faults (`isHardNonRetryableHttpFault`, e.g. the quota body) injected while this session had
+   * delivered zero verdict calls: a sole-profile run they end must settle `failed`, not `complete` (I3).
+   */
+  hardFaultsBeforeFirstVerdict: number
   verdictRejections: number
   verdictConfirmations: number
   /** Mode-D adversarial-liar forgery-trap verdict calls emitted / refused / (FP) confirmed. */

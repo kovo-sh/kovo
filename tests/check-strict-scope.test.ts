@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -8,34 +8,52 @@ import {
   evaluateStrictScope,
   isWorkerAnalyzersPath,
   runStrictScope,
+  type StrictScopeLibCache,
 } from '../scripts/check-strict-scope.ts'
+import { hostTscSeedFiles, install } from '../scripts/lib/tsc-seed.mts'
+import { spawnDisposable } from './helpers/disposable.ts'
 
-function withFixtureRepo(fn: (dir: string) => void): void {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-strict-scope-'))
+const REPO_ROOT = join(import.meta.dirname, '..')
+const STRICT_SCOPE = join(REPO_ROOT, 'scripts', 'check-strict-scope.ts')
+/** One parsed ES2022 lib set shared by every fixture program in this file (identical options). */
+const FIXTURE_LIB_CACHE: StrictScopeLibCache = new Map()
+
+function withTempDir(prefix: string, fn: (dir: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
   try {
-    writeFileSync(
-      join(dir, 'tsconfig.strict.json'),
-      JSON.stringify({
-        compilerOptions: {
-          target: 'ES2022',
-          module: 'ESNext',
-          moduleResolution: 'bundler',
-          lib: ['ES2022'],
-          types: [],
-          strict: true,
-          noUncheckedIndexedAccess: true,
-          exactOptionalPropertyTypes: true,
-          incremental: true,
-          tsBuildInfoFile: '.kovo/tsc-strict.tsbuildinfo',
-          noEmit: true,
-        },
-        include: ['src/**/*.ts'],
-      }),
-    )
     fn(dir)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+function writeFixtureConfig(dir: string): void {
+  writeFileSync(
+    join(dir, 'tsconfig.strict.json'),
+    JSON.stringify({
+      compilerOptions: {
+        target: 'ES2022',
+        module: 'ESNext',
+        moduleResolution: 'bundler',
+        lib: ['ES2022'],
+        types: [],
+        strict: true,
+        noUncheckedIndexedAccess: true,
+        exactOptionalPropertyTypes: true,
+        incremental: true,
+        tsBuildInfoFile: '.kovo/tsc-strict.tsbuildinfo',
+        noEmit: true,
+      },
+      include: ['src/**/*.ts'],
+    }),
+  )
+}
+
+function withFixtureRepo(fn: (dir: string) => void): void {
+  withTempDir('kovo-strict-scope-', dir => {
+    writeFixtureConfig(dir)
+    fn(dir)
+  })
 }
 
 function writeSource(dir: string, indexedReads: number): void {
@@ -47,8 +65,17 @@ function writeSource(dir: string, indexedReads: number): void {
 }
 
 describe('strict scope leak guard', () => {
-  test('repo strict scope loads zero worker/analyzers/** files and stays within baseline', () => {
-    const report = runStrictScope()
+  test('repo strict scope loads zero worker/analyzers/** files and stays within baseline', t => {
+    // Private buildinfo seeded from the host strict cache: warm start without racing the gate's
+    // `.kovo/tsc-strict.tsbuildinfo`. A missing/rejected seed only means a cold (never wrong) run.
+    let report: ReturnType<typeof runStrictScope> | undefined
+    withTempDir('kovo-strict-scope-repo-', dir => {
+      const tsBuildInfoFile = join(dir, 'tsc-strict.tsbuildinfo')
+      const seeded = install(hostTscSeedFiles().strict, tsBuildInfoFile, REPO_ROOT)
+      t.diagnostic(seeded.installed ? `seeded from ${seeded.seed}` : `cold: ${seeded.reason}`)
+      report = runStrictScope({ tsBuildInfoFile })
+    })
+    assert.ok(report)
     assert.deepEqual(report.leakedFiles, [])
     assert.equal(report.regressions.length, 0, JSON.stringify(report.regressions.slice(0, 5)))
     assert.ok(report.roots > 0)
@@ -103,21 +130,67 @@ describe('strict scope down-only ratchet', () => {
     withFixtureRepo(dir => {
       const baselinePath = join(dir, 'baseline.json')
       writeSource(dir, 2)
-      const bootstrap = runStrictScope({ rootDir: dir, baselinePath, updateBaseline: true })
+      const bootstrap = runStrictScope({
+        rootDir: dir,
+        baselinePath,
+        updateBaseline: true,
+        libCache: FIXTURE_LIB_CACHE,
+      })
       assert.equal(bootstrap.ok, true)
       assert.deepEqual(JSON.parse(readFileSync(baselinePath, 'utf8')).files, { 'src/a.ts': 2 })
 
       writeSource(dir, 3)
-      const regressed = runStrictScope({ rootDir: dir, baselinePath, updateBaseline: true })
+      const regressed = runStrictScope({
+        rootDir: dir,
+        baselinePath,
+        updateBaseline: true,
+        libCache: FIXTURE_LIB_CACHE,
+      })
       assert.equal(regressed.ok, false)
       assert.deepEqual(regressed.regressions, [{ file: 'src/a.ts', baseline: 2, current: 3 }])
       assert.equal(regressed.wroteBaseline, undefined)
       assert.deepEqual(JSON.parse(readFileSync(baselinePath, 'utf8')).files, { 'src/a.ts': 2 })
 
       writeSource(dir, 1)
-      const lowered = runStrictScope({ rootDir: dir, baselinePath, updateBaseline: true })
+      const lowered = runStrictScope({
+        rootDir: dir,
+        baselinePath,
+        updateBaseline: true,
+        libCache: FIXTURE_LIB_CACHE,
+      })
       assert.equal(lowered.ok, true)
       assert.deepEqual(JSON.parse(readFileSync(baselinePath, 'utf8')).files, { 'src/a.ts': 1 })
     })
+  })
+
+  test('--tsbuildinfo redirects the incremental build info (real process)', async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-strict-scope-cli-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    writeFixtureConfig(dir)
+    writeSource(dir, 1)
+    const baselinePath = join(dir, 'baseline.json')
+    writeFileSync(baselinePath, `${JSON.stringify(buildStrictScopeBaseline({ 'src/a.ts': 1 }))}\n`)
+    const privateInfo = join(dir, 'private', 'strict.tsbuildinfo')
+    const args = [STRICT_SCOPE, '--json', '--root', dir, '--baseline', baselinePath]
+    const { child } = spawnDisposable(
+      t,
+      process.execPath,
+      [...args, '--tsbuildinfo', privateInfo],
+      {
+        cwd: REPO_ROOT,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
+    let stdout = ''
+    let stderr = ''
+    child.stdout?.on('data', chunk => (stdout += String(chunk)))
+    child.stderr?.on('data', chunk => (stderr += String(chunk)))
+    const code = await new Promise<number | null>(done => child.on('close', done))
+    assert.equal(code, 0, stderr)
+    const report = JSON.parse(stdout)
+    assert.equal(report.ok, true)
+    assert.deepEqual(report.counts, { 'src/a.ts': 1 })
+    assert.equal(existsSync(privateInfo), true)
+    assert.equal(existsSync(join(dir, '.kovo', 'tsc-strict.tsbuildinfo')), false)
   })
 })

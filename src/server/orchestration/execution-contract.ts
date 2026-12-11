@@ -30,8 +30,6 @@ export abstract class ExecutionContract {
   protected abstract readonly circuitNotified: Execution['circuitNotified']
   protected abstract readonly runAuthStarted: Execution['runAuthStarted']
   protected abstract readonly runAuthInFlight: Execution['runAuthInFlight']
-  protected abstract readonly startedLabRuns: Execution['startedLabRuns']
-  protected abstract readonly startedLabHandles: Execution['startedLabHandles']
   protected abstract readonly stateChangeApprovals: Execution['stateChangeApprovals']
   protected abstract readonly burstApprovalInstances: Execution['burstApprovalInstances']
   protected abstract readonly deterministicOnly: Execution['deterministicOnly']

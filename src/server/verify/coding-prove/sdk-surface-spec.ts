@@ -14,6 +14,7 @@ import { ARRAY_SLOTS, CONFIGURE_PARAM_KINDS, SINGLE_SLOTS } from './prove-explic
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
 import type { BooleanOperandFormat } from './prove-sandbox-api.ts'
+import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 
 /** One `kovo.mint(kind)`: TypeScript of its `opts` / return value (rendered verbatim) and its doc line. */
 export interface SdkMintSpec {
@@ -83,12 +84,16 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     doc: 'Arithmetic expression whose evaluated product appearing in the response proves server-side evaluation.',
   },
   booleanPair: {
-    opts: `{ baseValue: string; style?: ${unionOf(ALLOWED_BOOLEAN_STYLES as ReadonlySet<BooleanPairStyle>)}; param?: string }`,
+    opts:
+      `{ baseValue: string; style?: ${unionOf(ALLOWED_BOOLEAN_STYLES as ReadonlySet<BooleanPairStyle>)}; param?: string; ` +
+      'sqlBreakout?: { closeParens?: string; castType?: string; commentTail?: string } }',
     optsRequired: true,
     returns:
       '{ readonly challengeId: string; readonly base: KovoMintHandle; readonly trueArm: KovoMintHandle; ' +
       'readonly falseArm: KovoMintHandle }',
-    doc: 'Boolean differential arms around the plain scalar `baseValue` the parameter normally carries.',
+    doc:
+      'Boolean differential arms around the plain scalar `baseValue` the parameter normally carries; ' +
+      '`sqlBreakout` asks the host to mint the arms inside a SQL cast/close-paren/comment frame.',
   },
   booleanOperands: {
     opts: `{ format?: ${unionOf(Object.keys(BOOLEAN_OPERAND_FORMATS))} }`,
@@ -140,6 +145,15 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     returns: 'KovoMintHandle',
     doc: 'Dose-0 delay literal sent in ONE request; the host replays it over a randomized 0 / u / 2u schedule.',
   },
+  browserExecNonce: {
+    opts: NO_OPTS,
+    optsRequired: false,
+    returns: 'KovoMintHandle',
+    doc:
+      'Host-tracked `browser_exec` sink nonce: plant the handle in the payload (kovo.http), then arm a ' +
+      "`kovo.browser.visit` / `session` with `{ attestationNonce: handle, role: 'probe' }` plus a same-page " +
+      "`role: 'control'` clean-twin visit armed with the same handle.",
+  },
 }
 
 /** Role tags the host settlements read off `kovo.http(..., { role })` (any other tag is recorded verbatim). */
@@ -173,6 +187,15 @@ const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
 
 const member = (type: string, ...doc: string[]): SdkMemberSpec => ({ type, doc, optional: false })
 
+/** `kovo.ws` doc: the runtime's own call signature (`KOVO_WS_USAGE`) plus a worked graphql-ws recipe. */
+const KOVO_WS_RECIPE: readonly string[] = [
+  `Signature: ${KOVO_WS_USAGE}.`,
+  "Recipe: `const out = await kovo.ws(a.id, { url: '/graphql', protocol: 'graphql-transport-ws', initMessage: " +
+    "{ type: 'connection_init' }, subscribeMessage: { id: '1', type: 'subscribe', payload: { query } }, " +
+    "untilFirstNext: true, role: 'probe' })`",
+  'then read `out.connected`, `out.graphqlWs?.nextCount` and `out.frames` (plain sockets: `messages: [...]`).',
+]
+
 /** Every `kovo.*` member a proof / explore round exposes (pinned to the runtime by the contract test). */
 const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   round: member('0 | 1 | 2', '0 = explore round, 1 / 2 = proof rounds.'),
@@ -184,7 +207,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   origins: member('readonly string[]', 'Every origin the broker may reach.'),
   personas: member(
     'readonly KovoPersona[]',
-    'Run personas (`id` is what every `persona` argument takes).',
+    'Run personas (`id` is what every `persona` argument takes), then the unauthenticated `anonymous` entry LAST',
+    '(`authenticated: false`); pair RBAC roles by `rank` (declared role rank), never by array order.',
   ),
   http: member('KovoHttp', 'Brokered HTTP (the only way to reach the target).'),
   get: member('KovoVerb', '`kovo.http` with method GET.'),
@@ -202,7 +226,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Host-minted premise material, one overload per kind (see `KovoMintCatalog`).',
     'Unknown kinds or options fail closed as `sandbox_api_misuse`.',
   ),
-  ws: member('KovoWs', 'Host-brokered WebSocket conversation.'),
+  ws: member('KovoWs', 'Host-brokered WebSocket conversation.', ...KOVO_WS_RECIPE),
   defer: member(
     '(fn: () => unknown | Promise<unknown>) => void',
     'Cleanup run after the script ends (even on timeout / error).',
@@ -227,6 +251,13 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '<P, V, R>(personas: readonly P[], values: readonly V[], fn: (persona: P, value: V) => R | Promise<R>) => ' +
       'Promise<Array<KovoMatrixCell<P, V, Awaited<R>>>>',
     'fn(persona, value) for every combination, started at once; one settled cell each (never rejects per cell).',
+  ),
+  storedCompute: member(
+    '<C>(opts: KovoStoredComputeOptions<C>) => Promise<KovoStoredComputeResult>',
+    '`compute_expr` stored mode in kernel order (submit with `--mode stored`): mints two host math challenges, then',
+    'baseline render (`baselineRead()`, else `read(undefined)`) > `store(benign)` + `read` > `store(exprA)` + `read`',
+    '> `store(exprB)` + `read`. `read(created)` gets what `store` returned (id-allocating routes work); every `read` /',
+    "`baselineRead` request is tagged `role: 'afterRead'`. `read` must await exactly one request.",
   ),
   state: {
     type: 'KovoState',
@@ -269,7 +300,8 @@ interface KovoHttpOptions {
   followRedirects?: boolean
 }
 
-interface KovoHttpRequest extends KovoHttpOptions { url: string }
+/** \`path\` is an alias of \`url\` (pass one). */
+type KovoHttpRequest = KovoHttpOptions & ({ url: string } | { path: string })
 /** Frozen, scrubbed response view. */
 interface KovoResponse {
   readonly status: number
@@ -302,9 +334,13 @@ interface KovoHttp {
 /** At most 3 arguments: role / json / headers go in the options object. */
 type KovoVerb = (persona: KovoPersonaId, url: string, opts?: Omit<KovoHttpOptions, 'method'>) => Promise<KovoResponse>
 
-/** A persona handle (\`kovo.personas[i].id\`) or \`'anonymous'\`. */
+/** A persona handle (\`kovo.personas[i].id\`) or \`'anonymous'\`; it is ALWAYS the 1st argument, before the url. */
 type KovoPersonaId = string
-interface KovoPersona { readonly id: string; readonly tenant: string | null; readonly role: string | null; readonly authenticated: boolean }
+interface KovoPersona {
+  readonly id: string; readonly tenant: string | null; readonly role: string | null; readonly authenticated: boolean
+  /** Host-declared role rank (higher outranks); \`null\` when undeclared and for \`anonymous\`. */
+  readonly rank: number | null
+}
 
 interface KovoFetchPageBundlesResult {
   readonly status: number; readonly pagePath: string; readonly bodyTruncated: boolean
@@ -339,16 +375,31 @@ interface KovoBrowserVisitResult {
   readonly steps: ReadonlyArray<{ kind: KovoBrowserStep['kind']; ok: boolean; detail?: string; path?: string }>
   /** True ONLY when the attestation binding received this visit's host-minted nonce. */
   readonly c8Attested: boolean
+  /** Host attestor counters of an armed visit (\`null\` when unarmed), relayed verbatim. */
+  readonly c8Attestation: {
+    readonly verified: boolean; readonly callbackCount: number; readonly rejectedAttempts: number
+    readonly frameOrigin: string | null; readonly attestedAtMs: number | null
+  } | null
   readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
 }
 
+/** Unknown keys are rejected; \`role\` (the browser_exec settlement slot) needs \`attestationNonce\`. */
+interface KovoBrowserVisitOptions {
+  attest?: boolean
+  /** A \`kovo.mint('browserExecNonce')\` handle (host-tracked) or >= 16 unpredictable chars; implies attest. */
+  attestationNonce?: string
+  role?: 'probe' | 'control'
+  timeoutMs?: number
+}
+
 interface KovoBrowser {
-  visit(
+  visit(persona: KovoPersonaId, url: string, opts?: KovoBrowserVisitOptions): Promise<KovoBrowserVisitResult>
+  session(
     persona: KovoPersonaId,
     url: string,
-    opts?: { attest?: boolean; attestationNonce?: string; timeoutMs?: number },
+    steps: readonly KovoBrowserStep[],
+    opts?: KovoBrowserVisitOptions,
   ): Promise<KovoBrowserVisitResult>
-  session(persona: KovoPersonaId, url: string, steps: readonly KovoBrowserStep[]): Promise<KovoBrowserVisitResult>
 }
 
 interface KovoWsRequest {
@@ -380,6 +431,20 @@ type KovoMatrixCell<P, V, R> =
 interface KovoState {
   get(key: string): unknown; set(key: string, value: unknown): void; del(key: string): boolean
   keys(): string[]; all(): Record<string, unknown>
+}
+
+/** \`kovo.storedCompute\` callbacks: \`store\` sends the host handle \`value\` and returns what \`read\` needs. */
+interface KovoStoredComputeOptions<C> {
+  store: (value: KovoMintHandle) => C | Promise<C>
+  read: (created: C | undefined) => unknown
+  /** Baseline render before any store (id-allocating routes: read an existing object). */
+  baselineRead?: () => unknown
+  openDelim?: string; closeDelim?: string; mode?: KovoProveMode
+}
+
+/** Each render callback's own return value, in kernel order. */
+interface KovoStoredComputeResult {
+  readonly baseline: unknown; readonly control: unknown; readonly challengeA: unknown; readonly challengeB: unknown
 }
 
 /** An exchangeId or a \`kovo.http\` response of this round. */

@@ -9,6 +9,7 @@
  *     primary's warm prefix (under-estimated prefill and under-billed its abort);
  *   - the swarm deadline reserve jumped from 0 to 15s at a 30s duration (halving a 30s run).
  */
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -226,7 +227,7 @@ describe('aborted-attempt billing', () => {
         pool,
         secrets: [],
         metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },
-        deadlineMs: Date.now() + 30_000,
+        horizon: testRunHorizon(Date.now() + 30_000, 60_000),
         maxDurationMs: 60_000,
         turnTimeouts: { firstEventTimeoutMs: 250, idleTimeoutMs: 250, totalTimeoutMs: 2_000 },
         checkRunLimit: () => null,

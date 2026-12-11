@@ -3,20 +3,18 @@ import { and, eq } from 'drizzle-orm'
 import type { z } from 'zod'
 import {
   CODE_AUDITOR_CLI_PROVIDERS,
-  codeAuditorBackendSettings,
   DEFAULT_CODE_AUDITOR_BACKEND_SETTINGS,
   type CodeAuditorBackendSettings,
   type CodeAuditorBackendState,
   type CodeAuditorBridgeHealth,
   type CodeAuditorCliProvider,
 } from '../../../shared/code-auditor-settings.ts'
-import type { providerSettings } from '../../../domain.ts'
+import type { providerSettingsInput } from '../../../domain.ts'
 import { failoverPriorities } from '../../../model-pool-presets.ts'
 import {
   checkModelConnection,
   deleteModelProfile,
   listModelProfiles,
-  publicModelSettings,
   saveModelProfile,
   setModelProfileEnabled,
 } from '../../runtime/llm/model-settings.ts'
@@ -27,17 +25,18 @@ import {
   type CliBridgeProviderName,
 } from '../../runtime/llm/cli-bridge-client.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
-import { readStoreSetting, writeStoreSetting } from '../../storage/repos/telemetry-settings.ts'
+import { writeStoreSetting } from '../../storage/repos/telemetry-settings.ts'
+import {
+  CODE_AUDITOR_BACKEND_SETTING,
+  readCodeAuditorBackendSetting,
+} from '../../engine/code-auditor-backend.ts'
 import * as tables from '../../storage/schema.ts'
 import { recordModelConfiguredTelemetry } from '../../orchestration/telemetry/telemetry-hooks.ts'
 import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
 
-type ProviderSettingsInput = z.output<typeof providerSettings>
-
-function modelData() {
-  return publicModelSettings()
-}
+/** Validated wire payload: auto-limit fields stay absent so the runtime derives them per model. */
+type ProviderSettingsInput = z.output<typeof providerSettingsInput>
 
 function listModels() {
   return listModelProfiles()
@@ -108,20 +107,12 @@ function setModelProfilePriorities({ store, execution }: ActionContext, data: { 
 
 // --- Dual-Role Code Auditor backend (Settings → Code Auditor backend) ---
 
-const CODE_AUDITOR_BACKEND_SETTING = 'code_auditor_backend'
-
 /** The stored backend; an unreadable / stale value surfaces as an error instead of silently becoming the default. */
 function readCodeAuditorBackend(storage: Store): CodeAuditorBackendSettings {
-  const raw = readStoreSetting(storage, CODE_AUDITOR_BACKEND_SETTING)
-  if (raw === null) return DEFAULT_CODE_AUDITOR_BACKEND_SETTINGS
-  let parsed: ReturnType<typeof codeAuditorBackendSettings.safeParse> | null = null
-  try {
-    parsed = codeAuditorBackendSettings.safeParse(JSON.parse(raw))
-  } catch {
-    parsed = null // corrupt JSON: reported below with the same actionable message as a schema mismatch.
-  }
-  if (!parsed?.success) throw new Error('The saved Code Auditor backend is invalid. Choose a backend and save again.')
-  return parsed.data
+  const read = readCodeAuditorBackendSetting(storage)
+  if (read.status === 'absent') return DEFAULT_CODE_AUDITOR_BACKEND_SETTINGS
+  if (read.status === 'invalid') throw new Error('The saved Code Auditor backend is invalid. Choose a backend and save again.')
+  return read.settings
 }
 
 /** Whether the server env holds a usable bridge token (the token itself never leaves the server). */
@@ -170,7 +161,6 @@ async function testCliBridgeHealth(data: { bridgeAddr: string; provider: CodeAud
 
 /** Handler table backing the server functions; each entry is `(ctx: ActionContext, data)` (or a subset). */
 export const modelsRpc = Object.freeze({
-  modelData,
   listModels,
   testModel,
   saveModel,

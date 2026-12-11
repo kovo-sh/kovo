@@ -10,7 +10,7 @@ import {
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import type { RecordedRequestExchange } from '../../src/server/verify/compiler/trace-proof-compiler-types.ts'
+import type { RecordedRequestExchange } from '../../src/server/core/ports/recorded-exchange.ts'
 import { captureIntraTenantRbacSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 
 export const ORIGIN = 'http://127.0.0.1:4410'

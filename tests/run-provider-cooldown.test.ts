@@ -10,6 +10,7 @@
  *     cooled, and an all-cooling pool still routes (fail-available) to the earliest-expiring profile;
  *   - lifecycle: the per-run circuit is dropped by the run disposer.
  */
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -257,7 +258,7 @@ function makeDriver(runId: string, pool: readonly ResolvedModelProfile[], events
     signal: new AbortController().signal,
     run: { id: runId, projectId: 'project-cooldown', budgetUsd: 5, candidates: [], approved: [] } as never,
     pool, secrets: [], metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },
-    deadlineMs: Date.now() + 30_000,
+    horizon: testRunHorizon(Date.now() + 30_000),
     turnTimeouts: { firstEventTimeoutMs: 400, idleTimeoutMs: 400, totalTimeoutMs: 2_000 },
     checkRunLimit: () => null,
     assertRunLimit: () => undefined,

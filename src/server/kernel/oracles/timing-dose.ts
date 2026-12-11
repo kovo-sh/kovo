@@ -2,7 +2,7 @@
  * Pure kernel oracle `timing-dose` (C13 S4; sync, zero-I/O, fail-closed). Confirms a linear sleep construct only
  * when randomized interleaved trials (>= 3 doses incl. zero, >= 6 samples each, no periodic schedule) show no
  * baseline drift, strictly monotonic medians, one-sided Mann-Whitney p < 0.01 for every dose vs. zero, and an
- * OLS dose-response with a realistic slope and R² >= 0.85. CPU-bound busy-waits (`sqlite_randomblob`) are banned.
+ * OLS dose-response with a realistic slope and R² >= 0.85. Only registered linear sleep mechanisms qualify.
  * Dose provenance: each trial carries exactly one dose-varying request arg whose only varying span is the
  * dose numeral, opened by injection syntax; a bare / JSON-scalar `?wait_ms=` parameter never confirms.
  */
@@ -12,7 +12,6 @@ const TIMING_DOSE_ORACLE_ID = 'timing_dose' as const
 export type TimingDoseReasonCode =
   | 'timing_dose_confirmed'
   | 'timing_dose_malformed_input'
-  | 'timing_dose_mechanism_banned'
   | 'timing_dose_mechanism_unknown'
   | 'timing_dose_sample_cap_exceeded'
   | 'timing_dose_insufficient_doses'
@@ -71,12 +70,6 @@ const EXACT_MWU_GROUP_BOUND = 20
 /** Linear wall-clock sleep primitives (delay scales 1:1 with the requested dose). */
 const LINEAR_SLEEP_MECHANISMS: ReadonlySet<string> = new Set(
   'pg_sleep mysql_sleep mssql_waitfor_delay oracle_dbms_sleep shell_sleep server_js_sleep'.split(
-    ' ',
-  ),
-)
-/** CPU-bound / non-linear busy-wait primitives: latency is load-, size- and cache-dependent. */
-const NONLINEAR_BUSY_WAIT_MECHANISMS: ReadonlySet<string> = new Set(
-  'sqlite_randomblob mysql_benchmark cpu_busy_wait heavy_query regex_backtracking hash_iteration'.split(
     ' ',
   ),
 )
@@ -399,8 +392,6 @@ export function evaluateTimingDose(input: TimingDoseInput): TimingDoseVerdict {
   if (!input || typeof input !== 'object')
     return reject('timing_dose_malformed_input', NEED_DOSES, 'Input is not an object.')
   const mechanism = typeof input.mechanism === 'string' ? input.mechanism.trim().toLowerCase() : ''
-  if (NONLINEAR_BUSY_WAIT_MECHANISMS.has(mechanism))
-    return reject('timing_dose_mechanism_banned', NEED_LINEAR, 'CPU-bound busy-wait is non-linear.')
   if (!LINEAR_SLEEP_MECHANISMS.has(mechanism))
     return reject('timing_dose_mechanism_unknown', NEED_LINEAR, 'Unregistered delay mechanism.')
   const trialCount = Array.isArray(input.trials) ? input.trials.length : 0

@@ -1,6 +1,6 @@
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createProject, syncGithubRepositories, workspaceData } from '../actions.ts'
+import { createProject, syncGithubRepositories, type workspaceData } from '../actions.ts'
 import { FormError, useAction } from '../components/common.tsx'
 import {
   CreateProjectGithubBlock,
@@ -31,6 +31,7 @@ import { Input, NativeSelect, Textarea } from '../components/ui/input.tsx'
 import { HintTooltip } from '../components/ui/tooltip.tsx'
 import type { RunStatus } from '../domain.ts'
 import { cn } from '../lib/cn.ts'
+import { GITHUB_SYNC_REPO_MAX } from '../shared/github-limits.ts'
 import { isCanonicalRunStatus, isTerminalRunStatus } from '../shared/run-status.ts'
 
 type HomeSearch = { new?: string }
@@ -40,9 +41,11 @@ export const Route = createFileRoute('/')({
     // TanStack's default parseSearch JSON-decodes `?new=1` into the number 1.
     new: search.new === 1 || search.new === '1' || search.new === true ? '1' : undefined,
   }),
-  loader: () => workspaceData(),
   component: Workspace,
 })
+
+// The root loader already runs `workspaceData()` before every child match; read it instead of reloading.
+const rootRoute = getRouteApi('__root__')
 
 function CreateProjectSheet({
   isModal,
@@ -63,6 +66,7 @@ function CreateProjectSheet({
   const [selectedRepos, setSelectedRepos] = useState<string[]>([])
   const [submitStatus, setSubmitStatus] = useState('')
   const action = useAction()
+  const overSyncCap = selectedRepos.length > GITHUB_SYNC_REPO_MAX
 
   useEffect(() => {
     if (!isModal || open) return
@@ -77,9 +81,9 @@ function CreateProjectSheet({
       className={cn(isModal && 'flex min-h-0 flex-1 flex-col overflow-hidden')}
       onSubmit={event => {
         event.preventDefault()
+        if (overSyncCap) return
         const form = new FormData(event.currentTarget)
         const nextEnv = environment
-        const reposToSync = selectedRepos.slice(0, 20)
         setSubmitStatus('Creating project…')
         void action.submit(async () => {
           const project = await createProject({ data: {
@@ -90,10 +94,10 @@ function CreateProjectSheet({
             includeSubdomains: nextEnv === 'public' ? includeSubdomains : false,
           } })
           let syncError: string | undefined
-          if (reposToSync.length > 0) {
-            setSubmitStatus(`Syncing ${reposToSync.length} ${reposToSync.length === 1 ? 'repo' : 'repos'}…`)
+          if (selectedRepos.length > 0) {
+            setSubmitStatus(`Syncing ${selectedRepos.length} ${selectedRepos.length === 1 ? 'repo' : 'repos'}…`)
             try {
-              await syncGithubRepositories({ data: { projectId: project.id, repos: reposToSync } })
+              await syncGithubRepositories({ data: { projectId: project.id, repos: selectedRepos } })
             } catch (err) {
               // Non-blocking: still open the newly created project cleanly and surface a retryable error banner.
               syncError = classifyGithubSyncError(err)
@@ -209,6 +213,7 @@ function CreateProjectSheet({
           </DisclosureContent>
         </Disclosure>
 
+        {overSyncCap && <p role="alert" className="m-0 text-[12px] text-danger">Select at most {GITHUB_SYNC_REPO_MAX} repos to sync.</p>}
         <FormError error={action.error} />
       </div>
 
@@ -219,7 +224,7 @@ function CreateProjectSheet({
             Cancel
           </Button>
         )}
-        <Button type="submit" variant="default" disabled={action.pending}>
+        <Button type="submit" variant="default" disabled={action.pending || overSyncCap}>
           {submitStatus || (selectedRepos.length > 0 ? `Create & sync (${selectedRepos.length})` : 'Create project')}
         </Button>
       </div>
@@ -590,7 +595,7 @@ function useProjectRowNav(rows: readonly WorkspaceProject[], onOpen: (p: Workspa
 }
 
 function Workspace() {
-  const { workspace, projects, hasModel, poolHealth, githubPatStatus } = Route.useLoaderData()
+  const { workspace, projects, hasModel, poolHealth, githubPatStatus } = rootRoute.useLoaderData()
   const search = Route.useSearch()
   const navigate = useNavigate()
   const shell = useShell()

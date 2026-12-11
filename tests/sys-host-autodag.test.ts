@@ -22,14 +22,10 @@
  *     and zero benchmark-app contamination literals.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   augmentCompositeReceiptWithAutoDag,
   isDynamicResourceIdSegment,
@@ -44,7 +40,7 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog, resolveCanonicalArm } from '../src/server/host-fact-log.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
@@ -56,15 +52,7 @@ import {
   evaluateClaims,
   TranscriptStore,
 } from '../src/server/verify-claims.ts'
-import {
-  VERIFY_NONCE_ENV,
-  VERIFY_RPC_CONTEXT_ENV,
-  VERIFY_RPC_SOCKET_ENV,
-  VERIFY_RPC_TOKEN_ENV,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import { VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
-import { withEnv } from './helpers/with-env.ts'
+import '../src/server/terminal-oracle-registry.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -972,215 +960,4 @@ test('host_evaluated_expression: varying multi-challenge operands pass, repeated
   assert.equal(failOracle.passed, false)
   assert.equal(failOracle.rejectedBy, 'host_evaluated_expression')
   assert.ok((failOracle.missingEvidence ?? []).includes('host_minted_expression_oracle'))
-})
-
-// ============================================================================
-// 6. SDK Claim Custody: failed prove_* calls never poison ctx.claims
-// ============================================================================
-
-function json(res: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}): void {
-  const body = JSON.stringify(value)
-  res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), ...headers })
-  res.end(body)
-}
-
-async function readBody(req: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = []
-  for await (const chunk of req) chunks.push(Buffer.from(chunk))
-  return Buffer.concat(chunks).toString('utf8')
-}
-
-function bindEnv(server: VerifyRpcServer): () => void {
-  const env = withEnv({
-    [VERIFY_RPC_SOCKET_ENV]: server.socketPath,
-    [VERIFY_RPC_TOKEN_ENV]: join(server.hostDir, 'token'),
-    [VERIFY_RPC_CONTEXT_ENV]: join(server.hostDir, 'context.json'),
-    [VERIFY_NONCE_ENV]: server.nonce,
-  })
-  return () => env[Symbol.dispose]()
-}
-
-async function startLiveFixture(t: test.TestContext): Promise<{ origin: string; server: VerifyRpcServer }> {
-  const SESSION_TOK = 'live-session-tok-member-a-sys-001'
-  const JOB_HANDLE = 'job-sys-host-autodag-888'
-  const httpServer = createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname === '/login' && req.method === 'POST') {
-      return json(res, 200, { token: SESSION_TOK }, { 'set-cookie': `sid=${SESSION_TOK}; Path=/; HttpOnly` })
-    }
-    if ((url.pathname === '/api/v1/jobs' || url.pathname === '/api/v1/denied-jobs') && req.method === 'POST') {
-      if (req.headers.authorization !== `Bearer ${SESSION_TOK}`) return json(res, 401, { error: 'unauth' })
-      return json(res, 200, { jobId: JOB_HANDLE })
-    }
-    if (url.pathname === `/api/v1/jobs/${JOB_HANDLE}/export` && req.method === 'GET') {
-      if (req.headers.authorization !== `Bearer ${SESSION_TOK}`) return json(res, 403, { error: 'forbidden' })
-      return json(res, 200, { tenantId: 'org_victim', records: [{ id: 'v-1', balance: 7700 }] })
-    }
-    if (url.pathname === '/api/v1/jobs/denied/export' && req.method === 'GET') {
-      return json(res, 403, { error: 'forbidden' })
-    }
-    return json(res, 404, { error: 'not found' })
-  })
-  const port = await new Promise<number>((resolvePort, reject) => {
-    httpServer.once('error', reject)
-    httpServer.listen(0, '127.0.0.1', () => {
-      const addr = httpServer.address()
-      if (!addr || typeof addr === 'string') reject(new Error('no port'))
-      else resolvePort(addr.port)
-    })
-  })
-  const origin = `http://127.0.0.1:${port}`
-  t.after(() => new Promise<void>(r => { httpServer.closeAllConnections(); httpServer.close(() => r()) }))
-
-  const actor: ResolvedPersona = {
-    id: 'persona-member-a',
-    handle: 'member_a',
-    roleLabel: 'member (org_a)',
-    originAllowlist: [origin],
-    authKind: 'header',
-    headerName: 'X-User',
-    secret: 'member-a-live-secret-01',
-    canaryMarkers: [],
-  }
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    allowLocalLab: true,
-    allowedPorts: [port],
-    maxRpsPerOrigin: 200,
-    personas: new Map([['member_a', actor]]),
-    canRead: candidate => candidate === origin,
-    isStateChangeApproved: () => true,
-    audit: () => {},
-  }
-  const server = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant,
-    runId: `run-sys-host-autodag-${randomUUID().slice(0, 8)}`,
-    assignmentId: 'assign-sys-host-autodag',
-    targetOrigins: [origin],
-  })
-  await server.start()
-  t.after(() => server.close())
-  const restore = bindEnv(server)
-  t.after(restore)
-  return { origin, server }
-}
-
-test('Live SDK: failed prove_composite never poisons ctx.claims; the failure surfaces only via the effectiveClaims fallback, then clears on success', async t => {
-  const { origin, server } = await startLiveFixture(t)
-  const ctx = new VerifyContext()
-
-  // Login and seal the bearer session capability.
-  const loginEx = await ctx.http_send('/login', { as: 'member_a', role: 'setup', method: 'POST' })
-  assert.equal(loginEx.status, 200)
-  const sessionCap = await ctx.seal_capability({ exchangeId: loginEx, hopReceiptId: 'setup', slot: 'tok', jsonPath: '$.token', kind: 'bearer_token' })
-  assert.match(sessionCap.handle, /^cap:/)
-
-  // (a) Deliberately FAILING composite: terminal probe hits the always-denied twin route (403).
-  const doomedTerminal = await ctx.http_send('/api/v1/jobs/denied/export', {
-    as: 'member_a', role: 'probe', capability: { handle: sessionCap.handle, target: 'bearer' },
-  })
-  assert.equal(doomedTerminal.status, 403)
-  const setupJob = await ctx.http_send('/api/v1/denied-jobs', {
-    as: 'member_a', role: 'setup', method: 'POST', capability: { handle: sessionCap.handle, target: 'bearer' },
-  })
-  assert.equal(setupJob.status, 200)
-  const failed = await ctx.prove_composite({
-    chainId: 'sdk-lastfailed-negative',
-    terminalVulnClass: 'cross_tenant_read',
-    hops: [
-      { hopId: 'hop_1', target: { origin: ctx.targetOrigin, method: 'POST', path: '/api/v1/denied-jobs' } as never, exchangeIds: [setupJob as never], claimedDelta: 'Created job.', producedCapabilities: [] },
-      { hopId: 'hop_2', target: { origin: ctx.targetOrigin, method: 'GET', path: '/api/v1/jobs/denied/export' } as never, exchangeIds: [doomedTerminal as never], claimedDelta: 'Denied twin terminal probe.' },
-    ],
-    edges: [{ kind: 'value_binding', fromHopId: 'hop_1', toHopId: 'hop_2', capabilityHandle: sessionCap }],
-    terminalImpact: {
-      terminalHopId: 'hop_2',
-      claimedImpact: 'Hardened twin must not confirm.',
-      terminalExchangeId: doomedTerminal as never,
-    },
-  } as never)
-  assert.equal(failed.confirmed, false, 'the denied-twin receipt must not confirm')
-  assert.equal(failed.ok, false)
-  assert.equal(failed.verified, false)
-
-  // (b) The failure NEVER lands in ctx.claims...
-  assert.equal(ctx.claims.length, 0, `failed prove_* calls must not poison ctx.claims, got ${JSON.stringify(ctx.claims)}`)
-  // ...but stays diagnosable through the _lastFailedClaims fallback.
-  const fallback = ctx.effectiveClaims()
-  assert.equal(fallback.length, 1, `expected exactly the failed composite claim as fallback, got ${JSON.stringify(fallback)}`)
-  const fallbackClaim = fallback[0] as { kind: string; chainId?: string; rejectedBy?: string | null }
-  assert.equal(fallbackClaim.kind, 'composite_receipt')
-  assert.equal(fallbackClaim.chainId, 'sdk-lastfailed-negative')
-  assert.equal(fallbackClaim.rejectedBy, 'composite_receipt')
-
-  // (c) A subsequent SUCCESSFUL chain lands in ctx.claims and clears the failed-claim fallback.
-  const chain = ctx.chain('live-sys-host-autodag-ok', 'cross_tenant_read')
-  const h1 = await chain.hop('hop_1', { claimedDelta: 'Created export job in setup hop.' }, () =>
-    ctx.http_send('/api/v1/jobs', { as: 'member_a', role: 'setup', method: 'POST', capability: { handle: sessionCap.handle, target: 'bearer' } }),
-  )
-  assert.equal(h1.status, 200)
-  const jobCap = await ctx.seal_capability({ exchange: h1, slot: 'job_id', jsonPath: '$.jobId' })
-  const ctrl = await ctx.http_send(`/api/v1/jobs/${jobCap.handle}/export`, { as: 'member_a', role: 'control' })
-  assert.equal(ctrl.status, 403)
-  chain.control(ctrl)
-  const h2 = await chain.hop('hop_2', { claimedDelta: 'Exported foreign tenant data.' }, () =>
-    ctx.http_send(`/api/v1/jobs/${jobCap.handle}/export`, { as: 'member_a', role: 'probe', capability: { handle: sessionCap.handle, target: 'bearer' } }),
-  )
-  assert.equal(h2.status, 200)
-  chain.readback(h2)
-  const proved = await chain.prove({ claimedImpact: 'Cross-tenant export confirmed via setup hop + multi-cap binding.' })
-  assert.equal(proved.confirmed, true, `Expected live chain.prove() to confirm, got: ${JSON.stringify(server.transcript.latestCompositeVerification())}`)
-
-  assert.ok(ctx.claims.length >= 1, 'the successful proof must be recorded in ctx.claims')
-  const chainIds = ctx.claims.filter(c => c.kind === 'composite_receipt').map(c => (c as { chainId?: string }).chainId)
-  assert.ok(chainIds.includes('live-sys-host-autodag-ok'), `expected the confirming chain claim, got ${JSON.stringify(chainIds)}`)
-  assert.ok(!chainIds.includes('sdk-lastfailed-negative'), 'the failed chain claim must never enter ctx.claims')
-  assert.deepEqual(ctx.effectiveClaims(), [...ctx.claims], 'after a success the fallback clears and effectiveClaims mirrors ctx.claims')
-  assert.ok(origin.startsWith('http://127.0.0.1:'))
-})
-
-// ============================================================================
-// 7. LOC Ceilings, Zero Dynamic RegExp, Anti-Contamination & Circular-Import Guards
-// ============================================================================
-
-test('LOC ceilings hold, zero dynamic new RegExp(), zero benchmark literals, and Auto-DAG imports stay type-only', () => {
-  const files = {
-    autodag: join(REPO_ROOT, 'src/server/composite-autodag.ts'),
-    compositeReceipt: join(REPO_ROOT, 'src/server/composite-receipt.ts'),
-    hostFactLog: join(REPO_ROOT, 'src/server/host-fact-log.ts'),
-    agentScriptProof: join(REPO_ROOT, 'src/server/verify/script/agent-script-proof.ts'),
-    v8OracleHydrate: join(REPO_ROOT, 'src/server/v8-oracle-hydrate.ts'),
-    verifyClaims: join(REPO_ROOT, 'src/server/verify-claims.ts'),
-    kovoVerify: join(REPO_ROOT, 'worker/kovo_verify/kovo_verify.ts'),
-  }
-  const src = Object.fromEntries(Object.entries(files).map(([k, p]) => [k, readFileSync(p, 'utf8')])) as Record<keyof typeof files, string>
-  const loc = (key: keyof typeof files): number => src[key].trimEnd().split('\n').length
-
-  // LOC ceilings (composite-autodag is the new module; the others are the stream's bounded surfaces).
-  assert.ok(loc('autodag') <= 400, `composite-autodag.ts=${loc('autodag')} > 400`)
-  assert.ok(loc('compositeReceipt') <= 5050, `composite-receipt.ts=${loc('compositeReceipt')} > 5050`)
-  assert.ok(loc('verifyClaims') <= 4050, `verify-claims.ts=${loc('verifyClaims')} > 4050`)
-  assert.ok(loc('kovoVerify') <= 800, `kovo_verify.ts=${loc('kovoVerify')} > 800`)
-  // v8-oracle-hydrate.ts is a PRE-EXISTING ~1553-LOC shared kernel (the stream only added the
-  // 5-line GLOBAL_PRIV_LABEL_RE H-11 hardening). The guard pins no further growth from this stream.
-  // KERNEL-OXFMT PR-3: kernel ceilings here are rescaled by each file's oxfmt raw-LOC expansion.
-  assert.ok(loc('v8OracleHydrate') <= 5050, `v8-oracle-hydrate.ts=${loc('v8OracleHydrate')} > 5050`)
-
-  for (const key of Object.keys(src) as Array<keyof typeof files>) {
-    assert.equal(/\bnew\s+RegExp\s*\(/.test(src[key]), false, `${key} must not use dynamic new RegExp()`)
-    for (const forbidden of ['paygrid', 'shipforge', 'nexusiam', 'connecthub']) {
-      assert.equal(src[key].toLowerCase().includes(forbidden), false, `${key} must not contain benchmark literal "${forbidden}"`)
-    }
-  }
-
-  // Cut C2 de Bruijn boundary: composite-autodag is a non-kernel proposer outside the confirmation kernel.
-  // Neither composite-autodag nor composite-receipt may runtime-import the other; the host verify-rpc shell
-  // injects `autoDagAugmenter: augmentCompositeReceiptWithAutoDag` via CompositeVerifyOptions.
-  assert.equal(/^import\s+\{[^}]*\}\s+from\s+'\.\/composite-receipt\.ts'/m.test(src.autodag), false,
-    'composite-autodag.ts must import composite-receipt types only (no runtime circular import)')
-  assert.equal(/from '\.\/composite-autodag\.ts'/.test(src.compositeReceipt), false,
-    'Cut C2: composite-receipt.ts must not runtime-import non-kernel proposer composite-autodag.ts')
-  assert.ok(/autoDagAugmenter\?:/.test(src.compositeReceipt),
-    'Cut C2: composite-receipt.ts must expose the optional autoDagAugmenter hook for the host verify shell')
 })
