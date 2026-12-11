@@ -10,14 +10,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  assessImpactEvidence,
   assessReadDisclosure,
-  clearRegisteredCanaryMarkers,
   type ImpactStep,
   matchRegisteredCanary,
-  registerCanaryMarker,
   type RoleName,
 } from '../src/server/oracle-invariants.ts'
 import { crossTenantReadBindsVictimRecord } from '../src/server/proof-kernel/publicness.ts'
@@ -139,8 +138,6 @@ const inviteCarol = (requestJson: unknown): ImpactStep =>
     },
   )
 
-afterEach(() => clearRegisteredCanaryMarkers())
-
 describe('R3-05 self-scoped org lookup: shared member values are never cross-tenant ownership evidence', () => {
   for (const id of [
     'r3-05-self-scoped-org-lookup-shared-member-fp',
@@ -167,8 +164,8 @@ describe('R3-05 self-scoped org lookup: shared member values are never cross-ten
     })
   }
 
-  it('vulnerable twin: a victim-tenant canary in the self-scoped read still confirms', () => {
-    registerCanaryMarker({ value: 'kovo-cnry-7f3a9c1e', tenant: 'tenant-a' })
+  it('vulnerable twin: a per-call victim-tenant canary in the self-scoped read still confirms', () => {
+    const canaryMarkers = [{ value: 'kovo-cnry-7f3a9c1e', tenant: 'tenant-a' }]
     const steps = [
       ownLookupA(),
       step('prb', 'probe', 'owner_b', 200, [
@@ -177,8 +174,28 @@ describe('R3-05 self-scoped org lookup: shared member values are never cross-ten
         { userId: 9, login: 'kovo-cnry-7f3a9c1e' },
       ]),
     ]
-    const verdict = receiptVerdict(steps)
-    assert.equal(verdict.confirmed, true, verdict.reason)
+    const probe = steps[1]!
+    const bind = (markers: typeof canaryMarkers | null) =>
+      crossTenantReadBindsVictimRecord(probe, {
+        steps,
+        objectScoped: false,
+        canaryMarkers: markers,
+        matchCanary: matchRegisteredCanary,
+      }).bound
+    assert.equal(bind(canaryMarkers), true)
+    assert.equal(bind(null), false)
+    const assess = (markers: typeof canaryMarkers | null) =>
+      assessImpactEvidence({
+        impactClass: 'authorization',
+        steps,
+        allTranscriptSteps: steps,
+        targetOrigin: ORIGIN,
+        canaryMarkers: markers,
+      })
+    const impact = assess(canaryMarkers)
+    assert.equal(impact.satisfied, true, impact.reason)
+    const clean = assess(null)
+    assert.equal(clean.satisfied, false, clean.reason)
   })
 
   it('vulnerable twin: a record carrying fresh victim-written values (write provenance) still confirms', () => {

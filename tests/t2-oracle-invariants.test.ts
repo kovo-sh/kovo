@@ -9,15 +9,17 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import {
-  assessBooleanDifferential,
   assessBoundary,
   assessBusinessLogicImpact,
   assessInjectionImpact,
   assessStatusOnlyDivergence,
   type ActorIdentity,
-  type BooleanDifferentialRound,
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
+import {
+  assessBooleanDifferential,
+  type BooleanDifferentialRound,
+} from '../src/server/proof-kernel/boolean-differential.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 

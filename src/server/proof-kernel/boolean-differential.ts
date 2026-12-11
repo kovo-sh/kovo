@@ -597,9 +597,6 @@ export function decodedText(value: string): string {
     return value
   }
 }
-export function parseStandaloneBooleanPredicate(raw: string): ParsedBooleanPredicate | null {
-  return parseBooleanPredicateCore(raw, true, true, raw)
-}
 export function stripBooleanPredicateSuffix(raw: string) {
   const p = canonicalPredicateSkeleton(raw)
   return p

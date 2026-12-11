@@ -24,7 +24,6 @@ import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fing
 import {
   alignClaimClass,
   assessAuthorizationImpact,
-  assessBooleanDifferential,
   assessBusinessLogicImpact,
   assessImpactEvidence,
   assessInjectionImpact,
@@ -33,6 +32,9 @@ import {
   evidenceClassLabel,
   isObjectScopedRequest,
 } from '../src/server/oracle-invariants.ts'
+import {
+  assessBooleanDifferential,
+} from '../src/server/proof-kernel/boolean-differential.ts'
 import type { ImpactInput, ImpactStep } from '../src/server/oracle-invariants.ts'
 import { HostMintedOracle, receiptRuleFor, verifyReceipt } from '../src/server/proof-receipt.ts'
 import type { ReceiptTranscript, ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
@@ -271,19 +273,15 @@ describe('boolean-branch false-positive triage', () => {
   test('SQL injection is classified as injection, not disclosure', () => {
     assert.equal(classifyImpactDescriptor(SQLI_DESCRIPTOR), 'injection')
     // A CWE-89 claim with no narrative still classifies by CWE.
-    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-89', title: 'Search filter' }), 'injection')
+    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-89' }), 'injection')
     // A SQL-specific category works without a CWE.
-    assert.equal(classifyImpactDescriptor({ category: 'sql-injection', title: 'Search filter' }), 'injection')
-    // Free-text alone stays unmodelled, as before: a narrative word cannot create an ungated class.
-    assert.equal(classifyImpactDescriptor({ title: 'Boolean-based SQL injection in the search filter' }), 'other')
+    assert.equal(classifyImpactDescriptor({ category: 'sql-injection' }), 'injection')
+    // An unlabelled claim stays unmodelled: no narrative input exists that could create a class.
+    assert.equal(classifyImpactDescriptor({}), 'other')
     // Pure disclosure claims keep the disclosure class.
-    assert.equal(classifyImpactDescriptor({
-      cwe: 'CWE-200', category: 'information-disclosure', title: 'Tenant secret disclosed', impact: 'A secret canary is exported.',
-    }), 'disclosure')
+    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-200', category: 'information-disclosure' }), 'disclosure')
     // Workflow claims are not swallowed by the injection rule.
-    assert.equal(classifyImpactDescriptor({
-      cwe: 'CWE-840', category: 'business-logic', title: 'Workflow step skip', impact: 'A terminal transition was accepted twice.',
-    }), 'business_logic')
+    assert.equal(classifyImpactDescriptor({ cwe: 'CWE-840', category: 'business-logic' }), 'business_logic')
   })
 
   test('evidence alignment keeps a SQLi claim (and repairs a disclosure-labelled one)', () => {
@@ -434,8 +432,8 @@ describe('status-diff confirmation guard', () => {
 
   test('status-diff guard: the injection-input category is a machine-readable injection label', () => {
     assert.equal(classifyImpactDescriptor({ category: 'injection-input', cwe: 'CWE-20' }), 'injection')
-    // Free-text remains unmodelled: only a CWE/category label may gate a class.
-    assert.equal(classifyImpactDescriptor({ title: 'unhandled query construction error' }), 'other')
+    // A non-injection category without a typed label stays unmodelled.
+    assert.equal(classifyImpactDescriptor({ category: 'input-validation' }), 'other')
   })
 
   test('status-diff guard: the exact opsportal 200 -> 500 artifact is status-only and rejected', () => {

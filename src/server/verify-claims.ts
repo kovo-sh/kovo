@@ -2619,19 +2619,20 @@ const PROSE_FAMILY_RE: ReadonlyArray<readonly [InjectionFamily, RegExp]> = [
   ['traversal', /\b(?:traversal|path[-_ ]?traversal|lfi)\b/i],
 ]
 
+function claimVulnClass(claims: readonly VerifyClaim[]): string | null {
+  const isTyped = (c: VerifyClaim): c is Extract<VerifyClaim, { vulnClass?: string }> =>
+    'vulnClass' in c && isStr(c.vulnClass)
+  return claims.find(isTyped)?.vulnClass || null
+}
+
 export function inferInjectionFamily(
   ctx: VerifyClaimContext,
   claims: readonly VerifyClaim[],
 ): InjectionFamilyScope | null {
   if (ctx.injectionFamily) return ctx.injectionFamily
-  const vc =
-    claims.find(
-      (c): c is Extract<VerifyClaim, { vulnClass?: string }> =>
-        'vulnClass' in c && isStr(c.vulnClass),
-    )?.vulnClass ?? ''
   const typed = injectionFamilyFromTyped({
     cwe: ctx.cwe,
-    vulnClass: vc || null,
+    vulnClass: claimVulnClass(claims),
     category: ctx.category,
   })
   if (typed) return typed
@@ -2829,12 +2830,11 @@ export function evaluateClaims(
   const hasTerminal = okChecks.some(isTerminalCheck)
   let effClaimed: Exclude<ImpactClass, 'other'> | undefined =
     ctx.claimedImpact && ctx.claimedImpact !== 'other' ? ctx.claimedImpact : undefined
-  if (!effClaimed && (ctx.cwe || ctx.category || ctx.title || ctx.description)) {
+  if (!effClaimed) {
     const d = classifyImpactDescriptor({
       cwe: ctx.cwe,
       category: ctx.category,
-      title: ctx.title,
-      description: ctx.description,
+      vulnClass: claimVulnClass(claims),
     })
     if (d !== 'other') effClaimed = d
   }
