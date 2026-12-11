@@ -34,6 +34,9 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
       [req({ 'X-Step-Up-Code': '12' }, null, '/a?r=x'), req({}, null, '/a?r=x')],
       [req({ 'X-OTP': '000000' }), req({ 'X-OTP': '' })],
       [req({ 'x-otp': '000000', cookie: 'sid=rotated' }), req({ 'X-OTP': ' ' })],
+      [req({ 'x-mfa-token': '000000' }), req({})],
+      [req({ 'X-2FA-Auth-Code': '000000' }), req({})],
+      [req({ 'x-step-up-session-otp': '000000' }), req({})],
     ] as const
     for (const [wrong, probe] of pairs)
       assert.equal(stepUpFactorTwinAttested(wrong, probe), true, JSON.stringify(wrong))
@@ -47,8 +50,11 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
       { 'x-csrf-token': '000000' },
       { 'x-xsrf-token': '000000' },
       { 'x-api-key': '000000' },
-      { 'x-session-id': '000000' },
-      { 'x-mfa-token': '000000' },
+      { 'x-auth-token': '000000' },
+      { 'x-session-token': '000000' },
+      { 'api-key': '000000' },
+      { 'private-token': '000000' },
+      { 'x-token': '000000' },
       { origin: 'http://elsewhere' },
       { referer: 'http://elsewhere/' },
       { host: 'elsewhere' },
@@ -68,6 +74,18 @@ describe('stepUpFactorTwinAttested: a header-carried factor', () => {
     assert.equal(stepUpFactorTwinAttested(req({ authorization: 'Bearer x' }), emptyAuth), false)
     const typed = req({ 'content-type': 'text/plain' })
     assert.equal(stepUpFactorTwinAttested(typed, probe), false, 'content-type is not a factor')
+  })
+
+  it('never attests a header the broker attested as a credential on either arm (no name stems)', () => {
+    const attested = { wireCredentialProvenance: { headerNames: ['x-portal-key'] } }
+    const [wrong, probe] = [req({ 'x-portal-key': 'k2' }), req({ 'x-portal-key': '' })]
+    assert.equal(
+      stepUpFactorTwinAttested(wrong, probe),
+      true,
+      'unattested name is a factor carrier',
+    )
+    assert.equal(stepUpFactorTwinAttested({ ...wrong, ...attested }, probe), false, 'wrong attests')
+    assert.equal(stepUpFactorTwinAttested(wrong, { ...probe, ...attested }), false, 'probe attests')
   })
 
   it('never attests two presented headers, or a header plus a body / query leaf', () => {

@@ -4,22 +4,24 @@
  * hold only when the recorded wire shows the control IS the probe's own request plus extra factor field(s). Same
  * method, path and non-framing header names; every probe query / decoded body leaf present unchanged; and the presented
  * factor is EITHER extra non-empty scalar leaf(s) the probe omits OR exactly one factor header (absent or empty on the
- * probe, non-empty on the control) with query / body unchanged. A factor header is never a credential, session,
- * anti-forgery or request-shaping header (the shared `core/http/credential-headers.ts` vocabulary). A refusal of any
- * other request (malformed body, a dropped probe field, an added conditional header) is not a factor refusal, so
- * attestation fails closed.
+ * probe, non-empty on the control) with query / body unchanged. A factor header is never a principal credential (the
+ * kernel's exact forwarding vocabulary plus the names the broker attested on either arm's wire, no name stems) nor an
+ * anti-forgery / request-shaping header (`core/http/credential-headers.ts`). A refusal of any other request (malformed
+ * body, a dropped probe field, an added conditional header) is not a factor refusal, so attestation fails closed.
  */
-import {
-  isNonCredentialShapingHeader,
-  isRedactionCandidateHeader,
-} from '../../core/http/credential-headers.ts'
+import { isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
+import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
+import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import { decodeFormBody, requestMediaTypeOf } from './race-twin-request-identity.ts'
 
 /** The recorded request wire the attestation reads (nothing script-declared). */
 type Fact = Readonly<
-  Pick<HostExchangeFact, 'method' | 'pathAndQuery' | 'requestHeaders' | 'rawRequestBody'>
+  Pick<HostExchangeFact, 'method' | 'pathAndQuery' | 'requestHeaders' | 'rawRequestBody'> & {
+    /** Broker-attested auth header names on this wire (absent = none attested). */
+    wireCredentialProvenance?: Readonly<Pick<WireCredentialProvenance, 'headerNames'>>
+  }
 >
 
 export const STEP_UP_FACTOR_TWIN_GAP =
@@ -92,9 +94,18 @@ const headerValue = (f: Fact, lower: string): string =>
 const isFactorValue = (v: unknown): boolean =>
   (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v))
 
-/** A header that may carry a step-up factor: never a credential / session / anti-forgery / request-shaping name. */
-const isFactorCarrierHeader = (lower: string): boolean =>
-  !isRedactionCandidateHeader(lower) && !isNonCredentialShapingHeader(lower)
+/**
+ * A header that may carry a step-up factor: never anti-forgery / request-shaping, and never a principal credential on
+ * either arm (`exchangeAuthHeaderPredicate` over that arm's broker-attested header names; exact names, no stems).
+ */
+const isFactorCarrierHeader = (lower: string, wrong: Fact, probe: Fact): boolean =>
+  !isNonCredentialShapingHeader(lower) &&
+  [wrong, probe].every(
+    f =>
+      !exchangeAuthHeaderPredicate({
+        attestedAuthHeaders: f.wireCredentialProvenance?.headerNames ?? [],
+      })(lower),
+  )
 
 /**
  * Non-framing headers `wrong` presents with a non-empty value that `probe` omits or sends empty; `null` when `probe`
@@ -129,6 +140,7 @@ export function stepUpFactorTwinAttested(wrong: Fact, probe: Fact): boolean {
     if (!w.has(k) || JSON.stringify(w.get(k)) !== JSON.stringify(v)) return false
   const factor = [...w].filter(([k]) => !p.has(k))
   const [header] = presented
-  if (header !== undefined) return factor.length === 0 && isFactorCarrierHeader(header)
+  if (header !== undefined)
+    return factor.length === 0 && isFactorCarrierHeader(header, wrong, probe)
   return factor.length > 0 && factor.every(([, v]) => isFactorValue(v))
 }
