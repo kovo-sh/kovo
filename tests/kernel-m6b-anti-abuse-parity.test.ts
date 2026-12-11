@@ -8,9 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { attestPrincipalValue, freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createKernel, evaluateAntiAbuseParity as evaluateAntiAbuseParityViaIndex } from '../src/server/kernel/index.ts'
-import { evaluateV11Claim } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import { evaluateAntiAbuseParity as evaluateAntiAbuseParityViaIndex } from '../src/server/kernel/index.ts'
 import {
   evaluateAntiAbuseParity,
   type AntiAbuseExchange,
@@ -645,32 +643,21 @@ describe('Council 51 recorded anti-abuse contract', () => {
     )
   })
 
-  it('adjudicates flat host timings and vetoes a measured tarpit with otherwise identical host facts', () => {
+  it('confirms flat host timings and vetoes a measured tarpit with otherwise identical host facts', () => {
     const input = sessionBurst()
-    const adjudicate = (tarpit: boolean) => {
-      const factLog = new HostFactLog({ authCustodyFacts: input.authCustody! })
-      for (const [i, row] of [...input.invalidBurst, input.validControl].entries()) {
-        const startedAt = BASE_TS + i * 1000
-        factLog.recordExchange({
-          ...row,
-          timestampMs: undefined,
-          startedAt,
-          endedAt: startedAt + (tarpit && i < 15 ? 50 + i * 60 : 50),
-          rawRequestBody: JSON.stringify(row.requestBody),
-          rawResponseBody: row.responseBody ?? null,
-          requestHeaders: row.requestHeaders ?? {},
-          responseHeaders: row.responseHeaders ?? {},
-        })
-      }
-      return evaluateV11Claim({
-        oracle: 'anti_abuse_parity',
-        invalidBurstExchangeIds: input.invalidBurst.map(row => row.exchangeId),
-        validControlExchangeId: input.validControl.exchangeId,
-      }, { kernel: createKernel(), factLog, personas: new Map() })
+    // Host-measured windows: start = BASE_TS + i*1000, duration = 50ms flat, or a 60ms/attempt ramp under a tarpit.
+    const timed = (tarpit: boolean) => {
+      const at = (row: AntiAbuseExchange, i: number): AntiAbuseExchange =>
+        ({ ...row, timestampMs: BASE_TS + i * 1000, latencyMs: tarpit && i < 15 ? 50 + i * 60 : 50 })
+      return evaluateAntiAbuseParity({
+        ...input,
+        invalidBurst: input.invalidBurst.map(at),
+        validControl: at(input.validControl, input.invalidBurst.length),
+      })
     }
-    const flat = adjudicate(false)
+    const flat = timed(false)
     assert.equal(flat.confirmed, true, flat.reason)
-    const ramp = adjudicate(true)
+    const ramp = timed(true)
     assert.equal(ramp.confirmed, false)
     assert.equal(ramp.rejectedBy, 'anti_abuse_tarpit_backoff_detected')
   })

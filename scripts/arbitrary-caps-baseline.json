@@ -176,7 +176,6 @@
     "src/server/v8-oracle-families.ts": { "ARBITRARY-SLICE": 3, "COUNT-CAP-CONST": 1 },
     "src/server/v8-oracle-hydrate.ts": { "ARBITRARY-SLICE": 6, "ALIASED-CAP-CONST": 1 },
     "src/server/verify-claims.ts": { "ARBITRARY-SLICE": 2, "COUNT-CAP-CONST": 1 },
-    "src/server/verify/adjudicator/v11-claim-adjudicator.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/verify/inline/exec-verify.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/verify/inline/live-tenancy-baseline-helpers.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/worker-session-reader.ts": { "ARBITRARY-SLICE": 1 }

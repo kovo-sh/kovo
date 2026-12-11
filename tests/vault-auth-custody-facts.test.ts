@@ -4,9 +4,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import {
-  buildAdjudicatorFixtureInput,
-  buildFixtureFactLog,
   FIXTURES_DIR,
+  replayFixture,
   type GoldenFixture,
 } from '../scripts/lib/golden-kernel-corpus.ts'
 import { deriveVaultAuthCustodyFacts } from '../src/server/boundary/auth/vault-auth-custody-facts.ts'
@@ -17,10 +16,6 @@ import {
 } from '../src/server/core/http/auth-custody-facts.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
-import {
-  evaluateV11Claim,
-  hostTenantMembershipsFromFactLog,
-} from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 
 const fixture = (name: string): GoldenFixture =>
   JSON.parse(readFileSync(join(FIXTURES_DIR, `${name}.json`), 'utf8')) as GoldenFixture
@@ -50,25 +45,16 @@ const loginPersona = (loginUrl: string | undefined): ResolvedPersona =>
     },
   })
 
-function adjudicate(name: string, custody: ObservedAuthCustodyFacts | undefined) {
-  const inp = buildAdjudicatorFixtureInput(fixture(name))
-  const factLog = buildFixtureFactLog(inp.recordedExchanges, inp.personas, custody)
-  return evaluateV11Claim(inp.v11Claim, {
-    kernel: createKernel(),
-    factLog,
-    personas: inp.personas,
-    hostTenantMemberships: hostTenantMembershipsFromFactLog(factLog),
-    hostMintLedger: inp.hostMintLedger,
-    hostRolePremises: inp.hostRolePremises,
-  })
-}
+/** Replay a golden login burst with the vault-derived custody (`undefined` = the host bound no custody facts). */
+const adjudicate = (name: string, custody: ObservedAuthCustodyFacts | undefined) =>
+  replayFixture(fixture(name), createKernel(), { authCustody: custody ?? null })
 
 test('vault login custody confirms the unthrottled login burst and rejects its throttled clean twin', () => {
   const custody = deriveVaultAuthCustodyFacts(
     new Map([['owner', loginPersona('http://127.0.0.1/api/v1/auth/login')]]),
   )
   const tp = adjudicate('rate-limit-missing-login-attempts-tp', custody)
-  assert.equal(tp.confirmed, true, `${tp.rejectedBy}: ${tp.reason}`)
+  assert.equal(tp.confirmed, true, `${tp.rejectedBy}`)
   const fp = adjudicate('rate-limit-missing-login-attempts-fp', custody)
   assert.equal(fp.confirmed, false)
 })

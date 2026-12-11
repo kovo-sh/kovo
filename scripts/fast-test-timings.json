@@ -957,7 +957,6 @@
   "tests/review-lead-cutover-e2e.test.ts": 2600,
   "tests/review-lead-rejection-tap.test.ts": 400,
   "tests/review-lead-settlement-durable-store.test.ts": 600,
-  "tests/role-premise-coverage.test.ts": 400,
   "tests/role-premise-projection-parity.test.ts": 400,
   "tests/rolling-app-probe.test.ts": 400,
   "tests/root-orchestration-and-scoped-board.test.ts": 100,
