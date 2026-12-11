@@ -96,3 +96,52 @@ test('@kernel BH50 clean twin: a same-credential denied GET of the toHop verifie
   const r = verifyStateTransitionWitness(params([abl, mut, use]))
   assert.equal(r.ok, true, r.ok ? '' : r.reason)
 })
+
+// BH70: the 2xx-ablation rescue (a host-selected pre-mutation denial) runs the same operation + principal binding.
+const gql = (
+  id: string,
+  status: number,
+  op: string,
+  ts: number,
+  arm: 'probe' | 'control' = 'control',
+): E => {
+  const e = ex(id, arm, 'POST', status, '/graphql', ts)
+  return {
+    ...e,
+    step: {
+      ...e.step,
+      requestHeaders: { ...e.step.requestHeaders, 'content-type': 'application/json' },
+      requestJson: { query: `query ${op} { ${op}(id: "doc_1") { id } }`, operationName: op },
+    },
+  } as E
+}
+const gqlUse = gql('use', 200, 'getDoc', 2_000, 'probe')
+const cited2xx = (e: E): E => ({ ...e, exchangeId: 'abl', seq: 3_000, timestampMs: 3_000 }) as E
+
+test('@kernel BH70 a pre-mutation denial of another decoded operation never rescues a 2xx ablation', () => {
+  const pre = gql('pre', 403, 'adminAuditLog', 500)
+  assert.equal(verifyStateTransitionWitness(params([pre, mut, gqlUse, cited2xx(gqlUse)])).ok, false)
+})
+
+test('@kernel BH70 clean twin: a pre-mutation denial of the toHop operation rescues a 2xx ablation', () => {
+  const other = gql('pre0', 403, 'adminAuditLog', 400)
+  const pre = gql('pre', 403, 'getDoc', 500)
+  const r = verifyStateTransitionWitness(params([other, pre, mut, gqlUse, cited2xx(gqlUse)]))
+  assert.equal(r.ok, true, r.ok ? '' : r.reason)
+})
+
+const anonUse = ex('use', 'probe', 'GET', 200, '/api/v1/projects/prj_1', 2_000, null)
+
+test('@kernel BH70 a credentialed pre-mutation denial never rescues an anonymous toHop 2xx ablation', () => {
+  const pre = ex('pre', 'control', 'GET', 403, '/api/v1/projects/prj_1', 500, 'member_b')
+  assert.equal(
+    verifyStateTransitionWitness(params([pre, mut, anonUse, cited2xx(anonUse)])).ok,
+    false,
+  )
+})
+
+test('@kernel BH70 clean twin: an anonymous pre-mutation denial rescues an anonymous toHop 2xx ablation', () => {
+  const pre = ex('pre', 'control', 'GET', 401, '/api/v1/projects/prj_1', 500, null)
+  const r = verifyStateTransitionWitness(params([pre, mut, anonUse, cited2xx(anonUse)]))
+  assert.equal(r.ok, true, r.ok ? '' : r.reason)
+})

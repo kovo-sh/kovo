@@ -29,6 +29,7 @@ import {
   isPreCreationNonexistenceControl,
   normalizeGuardPath,
   originsAgree,
+  readbackStateFingerprint,
 } from '../../v8-oracle-families.ts'
 import {
   hasBracketingBaselineDelta,
@@ -172,6 +173,25 @@ export function verifyStateTransitionWitness(
           e.timestampMs <= ab.timestampMs) &&
         entryMatchesEntity(e, eid),
     )
+  // BH50: the ablation is the toHop's own operation (method, non-auth query, decoded op), as in selectAblationControls.
+  const opMismatch = (ab: HostTranscriptEntry): boolean =>
+    ab.step.method.toUpperCase() !== pair.to.step.method.toUpperCase() ||
+    canonicalNonAuthQuery(ab.step.pathAndQuery ?? ab.step.route) !==
+      canonicalNonAuthQuery(pair.to.step.pathAndQuery ?? pair.to.step.route) ||
+    !protocolOperationsAgree(decodeEntryRequest(ab), decodeEntryRequest(pair.to), ab, pair.to)
+  const principalErr = (ab: HostTranscriptEntry): string | null => {
+    const abId = ab.exchangeId,
+      abRaw = actorOf(ab)
+    if (abRaw?.startsWith('cap:') && abRaw !== toRawActor && !isLoginCap(abRaw))
+      return `Ablation "${abId}" uses unbound capability credential "${abRaw}" [actor_mismatch].`
+    // BH50: no unlabeled exemption; an anon 401 is no principal denial
+    if (!toUsesNewCap && toAuth && !sameCredIdentity(ab, pair.to))
+      return `Ablation "${abId}" actor "${abRaw ?? 'anon'}" mismatches toHop actor "${toRawActor}" [actor_mismatch].`
+    // An anonymous toHop's ablation must also be anonymous: a credentialed denial never proves the anon read depends on fromHop.
+    if (!toUsesNewCap && !toAuth && abRaw && !ANON_ACTOR_RE.test(abRaw))
+      return `Ablation "${abId}" actor "${abRaw}" mismatches anonymous toHop actor "${toRawActor ?? 'anon'}" [actor_mismatch].`
+    return null
+  }
   let validAblation: HostTranscriptEntry | null = null
   const diags: string[] = []
   for (const abId of edge.ablationExchangeIds) {
@@ -194,20 +214,27 @@ export function verifyStateTransitionWitness(
     if (typeof st === 'number' && st >= 500)
       return witnessFail(`Ablation exchange "${abId}" returned server error ${st} [status=5xx].`)
     if (is2xx(st)) {
-      // 2xx passes only via a host-proven pre-mutation denial (evidenceRole is worker-supplied)
-      const pre = findPreMutationDeniedControl({
-        citedTwoXx: ab,
-        mutationEx: pair.from,
-        toEx: pair.to,
-        entityId: edge.entityId,
-        entriesById: entriesById,
-        excludedIds: hopExSet,
-        toUsesNewCap,
-        normRouteFam,
-        sameCredIdentity,
-        isLoginCap,
-        canonicalNonAuthQuery,
-      })
+      // 2xx passes only via a host-proven pre-mutation denial (evidenceRole is worker-supplied), bound like a cited
+      // denial (BH70: decoded operation and principal); an unbound candidate is excluded and selection retried.
+      const excludedIds = new Set(hopExSet)
+      let pre: HostTranscriptEntry | null = null
+      while (
+        (pre = findPreMutationDeniedControl({
+          citedTwoXx: ab,
+          mutationEx: pair.from,
+          toEx: pair.to,
+          entityId: edge.entityId,
+          entriesById: entriesById,
+          excludedIds,
+          toUsesNewCap,
+          normRouteFam,
+          sameCredIdentity,
+          isLoginCap,
+          canonicalNonAuthQuery,
+        })) &&
+        (opMismatch(pre) || principalErr(pre))
+      )
+        excludedIds.add(pre.exchangeId)
       if (pre) {
         validAblation = pre
         continue
@@ -228,13 +255,7 @@ export function verifyStateTransitionWitness(
       )
       continue
     }
-    // BH50: the ablation is the toHop's own operation (method, non-auth query, decoded op), as in selectAblationControls.
-    if (
-      ab.step.method.toUpperCase() !== pair.to.step.method.toUpperCase() ||
-      canonicalNonAuthQuery(ab.step.pathAndQuery ?? ab.step.route) !==
-        canonicalNonAuthQuery(pair.to.step.pathAndQuery ?? pair.to.step.route) ||
-      !protocolOperationsAgree(decodeEntryRequest(ab), decodeEntryRequest(pair.to), ab, pair.to)
-    ) {
+    if (opMismatch(ab)) {
       diags.push(`${abId}: operation_mismatch (method/query/decoded operation differ from toHop)`)
       continue
     }
@@ -270,24 +291,8 @@ export function verifyStateTransitionWitness(
       )
       continue
     }
-    const abRaw = actorOf(ab)
-    if (abRaw?.startsWith('cap:') && abRaw !== toRawActor && !isLoginCap(abRaw))
-      return witnessFail(
-        `Ablation "${abId}" uses unbound capability credential "${abRaw}" [actor_mismatch].`,
-      )
-    if (
-      !toUsesNewCap &&
-      toAuth &&
-      !sameCredIdentity(ab, pair.to) // BH50: no unlabeled exemption; an anon 401 is no principal denial
-    )
-      return witnessFail(
-        `Ablation "${abId}" actor "${abRaw ?? 'anon'}" mismatches toHop actor "${toRawActor}" [actor_mismatch].`,
-      )
-    // An anonymous toHop's ablation must also be anonymous: a credentialed denial never proves the anon read depends on fromHop.
-    if (!toUsesNewCap && !toAuth && abRaw && !ANON_ACTOR_RE.test(abRaw))
-      return witnessFail(
-        `Ablation "${abId}" actor "${abRaw}" mismatches anonymous toHop actor "${toRawActor ?? 'anon'}" [actor_mismatch].`,
-      )
+    const actorErr = principalErr(ab)
+    if (actorErr) return witnessFail(actorErr)
     if (denied) validAblation = ab
     else diags.push(`${abId}: status=${st ?? 'null'} not a denial (401/403/404/409/412/422)`)
   }
@@ -789,11 +794,31 @@ function isReadbackOnTerminalObject(
   return refs.args.length === 0 || isConsistentWithArguments(rb, refs.args, true)
 }
 
+/** Decoded JSON state with every number masked: equal masks mean the readback changed only quantities. */
+const quantityMaskFp = (e: HydratableEntry): string | null => {
+  const fp = readbackStateFingerprint(e.step.json, e.step.body)
+  return fp?.startsWith('json:')
+    ? JSON.stringify(JSON.parse(fp.slice(5)), (_k, v: unknown) => (typeof v === 'number' ? 0 : v))
+    : null
+}
+/**
+ * BH70: an aggregate quantity read (a balance) changed only numbers against every same-request baseline, so a nonce,
+ * a text page or a profile field another hop rewrote never counts. Same single baseline selector, masked state slice.
+ */
+function isAggregateQuantityDelta(
+  rb: HydratableEntry,
+  termEx: HydratableEntry,
+  entriesById: ReadonlyMap<string, HydratableEntry>,
+): boolean {
+  const b = preProbeBaselineFingerprints(rb, termEx, entriesById, quantityMaskFp)
+  return Boolean(b && b.baselines.length > 0 && b.baselines.every(fp => fp === b.rbFp))
+}
 /**
  * C-BIND-2C: a post-mutation readback witnesses the terminal only through a host-observed relation to it: object binding
  * on the terminal's addressed object (`isReadbackOnTerminalObject`, the readback half of the `bindEvidence` `delta`
- * dimension), a same-route pre-terminal baseline delta (looser than `bindEvidence` `delta`, which also needs object
- * binding: the economic families witness a balance read this way and verify it in their own oracle), the same
+ * dimension), outside cross-tenant classes a same-route pre-terminal baseline delta of an aggregate quantity read
+ * (BH70 `isAggregateQuantityDelta`: the economic families witness a balance read this way and verify it in their own
+ * oracle; any other moved read, an ancestor route's included, binds only through object binding), the same
  * principal's denied -> granted flip on the readback's exact request, or the terminal's own protocol-decoded response
  * returning the readback's identified flat record (every scalar entry of it is an entry of one identified flat terminal
  * record) carrying a `[key, value]` entry the terminal's request wrote, so shared response metadata never binds. A
@@ -809,7 +834,9 @@ function isReadbackBoundToTerminal(
 ): boolean {
   if (
     isReadbackOnTerminalObject(rb, termEx, entriesById) ||
-    hasBracketingBaselineDelta(rb, termEx, entriesById) ||
+    (!isCrossTenantCls &&
+      hasBracketingBaselineDelta(rb, termEx, entriesById) &&
+      isAggregateQuantityDelta(rb, termEx, entriesById)) ||
     deniedBeforeTerminal(rb, termEx, entriesById, isCrossTenantCls)
   )
     return true
