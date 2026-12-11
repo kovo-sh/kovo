@@ -123,27 +123,29 @@ test('intra_tenant_rbac marker readback: clean twin with marker in changedField 
   }
 })
 
-test('intra_tenant_rbac marker readback: parity corpus bh42Pins replay (@kernel)', () => {
-  const url = new URL(
-    './parity/corpus/r305-bh42-rbac-marker-unrelated-field-fp.json',
-    import.meta.url,
-  )
-  const c = JSON.parse(readFileSync(url, 'utf8')) as {
-    side: string
-    expected: { confirmed: boolean }
-    bh42Pins: {
-      id: string
-      side: 'fp' | 'tp'
-      expectedRejectedBy?: string
-      input: IntraTenantRbacInput
-    }[]
-  }
-  assert.equal(c.side, 'fp')
-  assert.equal(c.expected.confirmed, false)
-  assert.ok(c.bh42Pins.some(p => p.side === 'fp') && c.bh42Pins.some(p => p.side === 'tp'))
-  for (const p of c.bh42Pins) {
-    const v = evaluateIntraTenantRbac(p.input)
-    assert.equal(v.confirmed, p.side === 'tp', `${p.id}: ${v.reason}`)
-    if (p.expectedRejectedBy) assert.equal(v.rejectedBy, p.expectedRejectedBy, p.id)
-  }
-})
+for (const caseId of [
+  'r305-bh42-rbac-marker-unrelated-field-fp',
+  'r305-bh42-rbac-marker-substring-sibling-fp',
+]) {
+  test(`intra_tenant_rbac marker readback: parity corpus ${caseId} bh42Pins replay (@kernel)`, () => {
+    const url = new URL(`./parity/corpus/${caseId}.json`, import.meta.url)
+    const c = JSON.parse(readFileSync(url, 'utf8')) as {
+      side: string
+      expected: { confirmed: boolean }
+      bh42Pins: {
+        id: string
+        side: 'fp' | 'tp'
+        expectedRejectedBy?: string
+        input: IntraTenantRbacInput
+      }[]
+    }
+    assert.equal(c.side, 'fp')
+    assert.equal(c.expected.confirmed, false)
+    assert.ok(c.bh42Pins.some(p => p.side === 'fp') && c.bh42Pins.some(p => p.side === 'tp'))
+    for (const p of c.bh42Pins) {
+      const v = evaluateIntraTenantRbac(p.input)
+      assert.equal(v.confirmed, p.side === 'tp', `${p.id}: ${v.reason}`)
+      if (p.expectedRejectedBy) assert.equal(v.rejectedBy, p.expectedRejectedBy, p.id)
+    }
+  })
+}
