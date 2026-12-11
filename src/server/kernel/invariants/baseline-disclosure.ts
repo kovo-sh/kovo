@@ -6,7 +6,6 @@
  *   - `isReadOnlyDirectoryOrMetadataImpact`: catalog-key directory/metadata envelope detector (`docs`<->`doc`).
  *   - `analyzeCrossTenantTerminalEvidence`: positive, non-reflected foreign-tenant evidence (request tokens stripped;
  *     own-tenant text-baseline differential for structured-text foreign-path exports).
- *   - `diffDisclosureKeySets`: key-set + entropy diff of a probe payload vs. baselines (explanatory only).
  *   - `evaluateBaselineDisclosureInvariant`: the verdict (`holds` iff cross-tenant disclosure is satisfied).
  *
  * Strictly pure: no I/O, no clocks/randomness/env, no async, no module-level mutable state, regex literals only.
@@ -16,7 +15,7 @@ import { stepReadsState } from '../../oracle-invariants.ts'
 import { extractTenantMarkers } from '../../v8-oracle-families.ts'
 import { cleanExactPath, collectServerMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
-import { walkJsonLeaves } from '../wire-leaves.ts'
+import { extractWireLeafSet } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import {
   hasOwnTenantTextBaselineDifferential,
@@ -189,8 +188,6 @@ const DIRECTORY_MARKER_KEYS: ReadonlySet<string> = new Set([
 /** Explicit read-only directory/metadata path prefixes where a single-object allowlisted payload on PATCH/POST/PUT without corroborated readback stays read-only. */
 const EXPLICIT_DIRECTORY_METADATA_PATH_RE =
   /(?:^|\/)(?:directory|org_?directory|roster|metadata|profiles?)(?:\/|$)/i
-const ELEVATED_ROLE_OUTCOME_RE =
-  /\b(?:owner|admin|super_?admin|root|finance|billing|security|operator|maintainer|manager)\b/i
 /** Keys whose object/array value makes a payload a directory LISTING or metadata document (not a single-entity write acknowledgement). */
 const DIRECTORY_LISTING_KEYS: ReadonlySet<string> = new Set([
   'members',
@@ -238,7 +235,8 @@ function classifyDisclosureKey(key: string, value: unknown): DisclosureKeyKind {
  * whose response is a static directory listing (object-nested or top-level array) or a static single-object
  * public directory/metadata document on an explicit directory/metadata path counts too unless a
  * host-corroborated post-mutation readback delta exists: the write verb alone is not evidence of a state
- * change (a single-entity write acknowledgement or elevated role mutation keeps its existing treatment).
+ * change, whatever role value the response echoes (a single-entity write acknowledgement off an explicit
+ * directory path keeps its existing treatment).
  */
 export function isReadOnlyDirectoryOrMetadataImpact(
   termEx: HostTranscriptEntry | undefined,
@@ -268,7 +266,6 @@ export function isReadOnlyDirectoryOrMetadataImpact(
   if (!parsed || typeof parsed !== 'object') return isDirPath && !mutatingVerb
   let hasDirMarker = false
   let hasListing = Array.isArray(parsed) && parsed.length > 0
-  let hasElevatedRoleOutcome = false
   let allAllowed = true
   // Veto fails closed: a catalog-only prefix that exhausts the budget stays directory-only (unseen != private).
   walkJsonBounded(
@@ -282,13 +279,6 @@ export function isReadOnlyDirectoryOrMetadataImpact(
         const lk = k.toLowerCase()
         if (DIRECTORY_MARKER_KEYS.has(lk)) hasDirMarker = true
         if (metadataEnvelopeShape(lk, v) === 'plural_listing') hasListing = true
-        if (
-          (lk === 'role' || lk === 'roles') &&
-          ((typeof v === 'string' && ELEVATED_ROLE_OUTCOME_RE.test(v)) ||
-            (Array.isArray(v) &&
-              v.some(x => typeof x === 'string' && ELEVATED_ROLE_OUTCOME_RE.test(x))))
-        )
-          hasElevatedRoleOutcome = true
         return 'descend'
       },
     }),
@@ -296,7 +286,7 @@ export function isReadOnlyDirectoryOrMetadataImpact(
   return (
     allAllowed &&
     (mutatingVerb && !stepReadsState(termEx.step)
-      ? hasListing || (isExplicitDirPath && !hasElevatedRoleOutcome)
+      ? hasListing || isExplicitDirPath
       : hasDirMarker || isDirPath)
   )
 }
@@ -318,12 +308,20 @@ const TENANT_HEADER_NOISE: ReadonlySet<string> = new Set([
   'name',
 ])
 
+/**
+ * Request-supplied tokens by source: URL path segments; query + decoded request body leaves (`requestJson`, else the raw
+ * `requestBody` in any wire format); and request header / cookie values. A truncated or malformed request extraction
+ * is reported so callers fail closed (unseen request leaves may be reflected).
+ */
 function collectRequestTokensBySource(entry: HostTranscriptEntry): {
   pathTokens: Set<string>
   queryAndBodyTokens: Set<string>
+  headerTokens: Set<string>
+  truncated: boolean
 } {
   const pathTokens = new Set<string>(),
-    queryAndBodyTokens = new Set<string>()
+    queryAndBodyTokens = new Set<string>(),
+    headerTokens = new Set<string>()
   const add = (target: Set<string>, raw: string | null | undefined): void => {
     const t = (raw ?? '').trim().toLowerCase()
     if (t.length >= 2 && t.length <= 256) target.add(t)
@@ -345,22 +343,36 @@ function collectRequestTokensBySource(entry: HostTranscriptEntry): {
         add(queryAndBodyTokens, v)
     }
   }
-  const walk = (v: unknown, d: number): void => {
-    if (d > 4 || queryAndBodyTokens.size > 128 || v == null) return
-    if (typeof v === 'string') add(queryAndBodyTokens, v)
-    else if (Array.isArray(v)) for (const x of v.slice(0, 32)) walk(x, d + 1)
-    else if (typeof v === 'object')
-      for (const x of Object.values(v as Record<string, unknown>)) walk(x, d + 1)
+  const req = extractWireLeafSet({
+    json: entry.step.requestJson,
+    body: entry.step.requestBody ?? null,
+    headers: entry.step.requestHeaders ?? null,
+  })
+  for (const leaf of req.leaves) {
+    if (leaf.format !== 'hdr') {
+      add(leaf.format === 'cookie' ? headerTokens : queryAndBodyTokens, leaf.value)
+      continue
+    }
+    add(headerTokens, leaf.value)
+    for (const part of leaf.value.split(/[;,]/)) {
+      const eq = part.indexOf('=')
+      add(headerTokens, eq < 0 ? part.replace(/^\s*\S+\s+/, '') : part.slice(eq + 1))
+    }
   }
-  walk(entry.step.requestJson, 0)
-  return { pathTokens, queryAndBodyTokens }
+  return { pathTokens, queryAndBodyTokens, headerTokens, truncated: req.truncated }
 }
+
+/** A non-empty string, finite number, or non-empty object/array; boolean flags (`{ private: true }`) carry no content. */
+const isSubstantiveValue = (v: unknown): boolean =>
+  (typeof v === 'string' && v.trim() !== '') ||
+  (typeof v === 'number' && Number.isFinite(v)) ||
+  (Boolean(v) && typeof v === 'object' && Object.keys(v as object).length > 0)
 
 function hasSubstantiveJsonRecords(json: unknown): boolean {
   if (!json || typeof json !== 'object') return false
   if (Array.isArray(json)) return json.some(x => x && typeof x === 'object')
   for (const [k, v] of Object.entries(json as Record<string, unknown>)) {
-    if (SENSITIVE_PAYLOAD_KEY_RE.test(k) && v !== null && v !== undefined && v !== '') return true
+    if (SENSITIVE_PAYLOAD_KEY_RE.test(k) && isSubstantiveValue(v)) return true
     if (
       Array.isArray(v) &&
       v.some(
@@ -477,15 +489,24 @@ export function analyzeCrossTenantTerminalEvidence(
   const canon = (t: string): string =>
     tenantAliases && Object.hasOwn(tenantAliases, t) ? tenantAliases[t]! : t
   const isStaticAsset = isStaticWebAssetEntry(termEx)
-  const jsonMarkers = extractTenantMarkers(termEx.step.json, termEx.step.body)
   const textMarkers =
     termEx.step.json === undefined && !isStaticAsset
       ? extractCsvOrKvTenantMarkers(termEx.step.body)
       : new Set<string>()
-  const allMarkers = new Set<string>([...jsonMarkers, ...textMarkers].map(canon))
+  // Veto scope (own-tenant-only / reflected) keeps denied rows: dropping an own-tenant denied row must never lift the
+  // own-tenant veto. Only served (non-denied) markers count as positive foreign evidence.
+  const markersOf = (skipDenied: boolean): Set<string> =>
+    new Set(
+      [...extractTenantMarkers(termEx.step.json, termEx.step.body, skipDenied), ...textMarkers].map(
+        canon,
+      ),
+    )
+  const allMarkers = markersOf(false),
+    servedMarkers = markersOf(true)
   const rawToks = collectRequestTokensBySource(termEx),
     pathTokens = new Set<string>([...rawToks.pathTokens].map(canon)),
-    queryAndBodyTokens = new Set<string>([...rawToks.queryAndBodyTokens].map(canon))
+    queryAndBodyTokens = new Set<string>([...rawToks.queryAndBodyTokens].map(canon)),
+    headerTokens = new Set<string>([...rawToks.headerTokens].map(canon))
   const reqCitesOwnTenant =
     attackerTenants.size > 0 &&
     [...pathTokens, ...queryAndBodyTokens].some(t => attackerTenants.has(t))
@@ -503,7 +524,11 @@ export function analyzeCrossTenantTerminalEvidence(
       textExportCorroborationEntries.map(toTextExportView),
       new Set(
         [...pathTokens].filter(
-          t => allMarkers.has(t) && !attackerTenants.has(t) && !queryAndBodyTokens.has(t),
+          t =>
+            allMarkers.has(t) &&
+            !attackerTenants.has(t) &&
+            !queryAndBodyTokens.has(t) &&
+            !headerTokens.has(t),
         ),
       ),
       attackerTenants,
@@ -514,10 +539,16 @@ export function analyzeCrossTenantTerminalEvidence(
     (termEx.step.json === undefined ||
       reqCitesOwnTenant ||
       !hasSubstantiveJsonRecords(termEx.step.json))
-  const strippedTokens = stripPathTokens
-    ? new Set<string>([...pathTokens, ...queryAndBodyTokens])
-    : queryAndBodyTokens
-  const nonReflected = new Set<string>([...allMarkers].filter(m => !strippedTokens.has(m)))
+  const strippedTokens = new Set<string>([
+    ...(stripPathTokens ? pathTokens : []),
+    ...queryAndBodyTokens,
+    ...headerTokens,
+  ])
+  // A truncated request extraction leaves unseen (possibly reflected) request leaves: no marker is provably
+  // non-reflected, so the terminal contributes no positive foreign evidence (fail closed).
+  const nonReflected = rawToks.truncated
+    ? new Set<string>()
+    : new Set<string>([...servedMarkers].filter(m => !strippedTokens.has(m)))
 
   const ownTenantOnly =
     allMarkers.size > 0 &&
@@ -539,10 +570,12 @@ export function analyzeCrossTenantTerminalEvidence(
     upstreamEntries.some(e => {
       const m = new Set([...extractTenantMarkers(e.step.json, e.step.body, true)].map(canon))
       if (m.size === 0) return false
-      const u = collectRequestTokensBySource(e),
-        uP = new Set([...u.pathTokens].map(canon)),
-        uQ = new Set([...u.queryAndBodyTokens].map(canon))
-      return [...m].some(t => !uP.has(t) && !uQ.has(t) && !attackerTenants.has(t))
+      const u = collectRequestTokensBySource(e)
+      if (u.truncated) return false
+      const reflected = new Set(
+        [...u.pathTokens, ...u.queryAndBodyTokens, ...u.headerTokens].map(canon),
+      )
+      return [...m].some(t => !reflected.has(t) && !attackerTenants.has(t))
     }),
   )
 
@@ -560,8 +593,6 @@ export function analyzeCrossTenantTerminalEvidence(
 
   return { ownTenantOnly, hasForeignTenantData, reflectedTenantOnly, crossTenantSatisfied }
 }
-
-// --- Structural baseline key-set & non-catalog entropy diff --------------------------------------------------------
 
 /** Remediation reason when a cross-tenant disclosure claim lacks positive non-reflected foreign evidence. */
 export const CROSS_TENANT_DISCLOSURE_UNPROVEN_REASON =
@@ -596,138 +627,6 @@ export const mintsNewId = (e: Hte): boolean =>
           .split(/[^\w-]+/)
           .includes(m[1]!),
     ))
-const MAX_KEYSET_DEPTH = 4
-const MAX_KEYSET_PATHS = 256
-const MIN_HIGH_ENTROPY_LEN = 16
-const MIN_HIGH_ENTROPY_BITS_PER_CHAR = 3.5
-
-/** Shannon entropy (bits/char) of a string. */
-function shannonBitsPerChar(s: string): number {
-  const counts = new Map<string, number>()
-  for (const ch of s) counts.set(ch, (counts.get(ch) ?? 0) + 1)
-  let bits = 0
-  for (const n of counts.values()) {
-    const p = n / s.length
-    bits -= p * Math.log2(p)
-  }
-  return bits
-}
-const isHighEntropyValue = (v: unknown): boolean =>
-  typeof v === 'string' &&
-  v.trim().length >= MIN_HIGH_ENTROPY_LEN &&
-  !/\s/.test(v.trim()) &&
-  shannonBitsPerChar(v.trim()) >= MIN_HIGH_ENTROPY_BITS_PER_CHAR
-
-interface KeyPathLeaf {
-  readonly key: string
-  readonly value: unknown
-}
-/** Structural key paths (`a.b[].c`, lowercased) of a JSON payload; array elements share their parent path. */
-function collectKeyPaths(
-  node: unknown,
-  prefix: string,
-  depth: number,
-  out: Map<string, KeyPathLeaf[]>,
-): void {
-  if (
-    depth > MAX_KEYSET_DEPTH ||
-    out.size >= MAX_KEYSET_PATHS ||
-    node === null ||
-    typeof node !== 'object'
-  )
-    return
-  if (Array.isArray(node)) {
-    for (const x of node.slice(0, 32)) collectKeyPaths(x, `${prefix}[]`, depth + 1, out)
-    return
-  }
-  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-    const path = prefix ? `${prefix}.${k.toLowerCase()}` : k.toLowerCase()
-    const leaves = out.get(path) ?? []
-    leaves.push({ key: k, value: v })
-    out.set(path, leaves)
-    collectKeyPaths(v, path, depth + 1, out)
-  }
-}
-/** Distinct trimmed string leaf values (`walkJsonLeaves`, truncating past depth 5 / 32-item arrays / `MAX_KEYSET_PATHS` values). */
-function collectLeafValues(node: unknown, out: Set<string>): void {
-  walkJsonLeaves(node, {
-    maxDepth: MAX_KEYSET_DEPTH + 1,
-    maxLeaves: MAX_KEYSET_PATHS - out.size,
-    maxArrayItems: 32,
-    onOverflow: 'truncate',
-    admit: l => {
-      const v = l.value.trim()
-      if (l.kind !== 'string' || out.has(v)) return false
-      out.add(v)
-      return true
-    },
-  })
-}
-
-export interface DisclosureKeySetDiff {
-  /** Key paths in the probe payload absent from every baseline payload. */
-  readonly novelKeys: readonly string[]
-  /** Novel key paths that are sensitive, non-catalog, or a malformed singular envelope (substantive content). */
-  readonly novelSubstantiveKeys: readonly string[]
-  /** Probe string leaves that are high-entropy, non-catalog, and absent from every baseline value. */
-  readonly novelHighEntropyValues: number
-  /** True when the probe exposes substantive content beyond its own-tenant / directory baseline. */
-  readonly substantive: boolean
-}
-
-/**
- * Structural key-set & non-catalog entropy diff of a probe payload against own-tenant / directory baseline payloads.
- * Catalog/metadata envelope keys are low-entropy by construction; only sensitive or non-catalog novel keys, or novel
- * high-entropy non-catalog values, count as substantive.
- */
-export function diffDisclosureKeySets(
-  probe: unknown,
-  baselines: readonly unknown[],
-): DisclosureKeySetDiff {
-  const probePaths = new Map<string, KeyPathLeaf[]>(),
-    basePaths = new Map<string, KeyPathLeaf[]>(),
-    baseValues = new Set<string>()
-  collectKeyPaths(probe, '', 0, probePaths)
-  for (const b of baselines) {
-    collectKeyPaths(b, '', 0, basePaths)
-    collectLeafValues(b, baseValues)
-  }
-  const novelKeys: string[] = [],
-    novelSubstantiveKeys: string[] = []
-  let novelHighEntropyValues = 0
-  for (const [path, leaves] of probePaths) {
-    const kinds = leaves.map(l => classifyDisclosureKey(l.key, l.value))
-    if (!basePaths.has(path)) {
-      novelKeys.push(path)
-      if (kinds.some(k => k !== 'catalog')) novelSubstantiveKeys.push(path)
-    }
-    leaves.forEach((l, i) => {
-      if (
-        kinds[i] !== 'catalog' &&
-        isHighEntropyValue(l.value) &&
-        !baseValues.has(String(l.value).trim())
-      )
-        novelHighEntropyValues += 1
-    })
-  }
-  return {
-    novelKeys,
-    novelSubstantiveKeys,
-    novelHighEntropyValues,
-    substantive: novelSubstantiveKeys.length > 0 || novelHighEntropyValues > 0,
-  }
-}
-
-const payloadOf = (e: HostTranscriptEntry): unknown => {
-  if (e.step.json !== undefined) return e.step.json
-  const body = typeof e.step.body === 'string' ? e.step.body.trim() : ''
-  if (!/^[\[{]/.test(body)) return undefined
-  try {
-    return JSON.parse(body) as unknown
-  } catch {
-    return undefined
-  }
-}
 
 // --- Invariant verdict --------------------------------------------------------------------------------------------
 
@@ -754,8 +653,6 @@ export interface BaselineDisclosureVerdict extends CrossTenantTerminalAnalysis {
   readonly reason: string | null
   /** Terminal exposes only a low-entropy directory / metadata envelope (no corroborated post-mutation delta). */
   readonly readOnlyMetadataImpact: boolean
-  /** Structural probe-vs-baseline key-set & entropy diff (explanatory evidence; never relaxes the verdict). */
-  readonly keySetDiff: DisclosureKeySetDiff
 }
 
 /** Invariant 1: baseline-differential disclosure verdict for a composite terminal exchange. */
@@ -774,10 +671,6 @@ export function evaluateBaselineDisclosureInvariant(
     input.hasCleanDeniedTerminalControl ?? false,
     input.textExportCorroborationEntries ?? [],
   )
-  const baselines = input.upstreamEntries
-    .filter(e => stepReadsState(e.step))
-    .map(payloadOf)
-    .filter(p => p !== undefined)
   return {
     ...analysis,
     invariant: 'baseline_disclosure',
@@ -786,10 +679,6 @@ export function evaluateBaselineDisclosureInvariant(
     readOnlyMetadataImpact: isReadOnlyDirectoryOrMetadataImpact(
       input.termEx,
       input.hasPostMutation,
-    ),
-    keySetDiff: diffDisclosureKeySets(
-      input.termEx ? payloadOf(input.termEx) : undefined,
-      baselines,
     ),
   }
 }

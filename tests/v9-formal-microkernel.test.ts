@@ -4,8 +4,8 @@
  *
  * Pure behavioral assertions (zero source-text assertions) for the four orthogonal invariant primitives and the unified
  * `evaluateKernelInvariants` entry point:
- *   1. Baseline-differential disclosure: structural singular/plural metadata envelopes, key-set & entropy diff, and the
- *      positive non-reflected foreign-tenant verdict.
+ *   1. Baseline-differential disclosure: structural singular/plural metadata envelopes and the positive non-reflected
+ *      foreign-tenant verdict (request path/query/body/header tokens stripped).
  *   2. Before/after state-transition witness: independent post-mutation readback with a verified delta, zero-delta and
  *      self-referential rejection, and the `state_transition_binding` ablation witness.
  *   3. Credential provenance: control legitimacy (mutated/synthetic/unauthenticated rejected), pre- vs. post-revocation
@@ -26,7 +26,6 @@ import {
   ZERO_DELTA_READBACK_REASON,
   classifyControlCredentialLegitimacy,
   collectMintedCapabilities,
-  diffDisclosureKeySets,
   evaluateBaselineDisclosureInvariant,
   evaluateCredentialProvenanceInvariant,
   evaluateCryptoForgeryInvariant,
@@ -114,27 +113,6 @@ test('@kernel V9-C1 baseline disclosure: singular wrappers are derived from plur
   }
 })
 
-test('@kernel V9-C1 baseline disclosure: structural key-set & non-catalog entropy diff separates catalog envelopes from substantive fields', () => {
-  const baseline = { doc: { id: 'doc_1', title: 'Own roadmap', folder: 'planning' } }
-  const catalogOnly = diffDisclosureKeySets({ doc: { id: 'doc_2', title: 'Other', folder: 'x', tags: ['a'], owner_id: 'u_9' } }, [baseline])
-  assert.deepEqual([...catalogOnly.novelKeys].sort(), ['doc.owner_id', 'doc.tags'])
-  assert.deepEqual(catalogOnly.novelSubstantiveKeys, [])
-  assert.equal(catalogOnly.novelHighEntropyValues, 0)
-  assert.equal(catalogOnly.substantive, false, 'novel catalog/metadata keys are low-entropy envelope keys')
-
-  const secretField = diffDisclosureKeySets({ doc: { id: 'doc_2', title: 'Other', apiKey: 'k' } }, [baseline])
-  assert.deepEqual(secretField.novelSubstantiveKeys, ['doc.apikey'])
-  assert.equal(secretField.substantive, true)
-
-  const opaque = 'Zq8Lr2Xv9Tn4Wm7Kc1Pb6Hd3Jf5Gs0Ya'
-  const novelEntropy = diffDisclosureKeySets({ doc: { id: 'doc_2', blob: opaque } }, [{ doc: { id: 'doc_1', blob: 'own' } }])
-  assert.deepEqual(novelEntropy.novelSubstantiveKeys, [], 'doc.blob exists in the baseline key set')
-  assert.equal(novelEntropy.novelHighEntropyValues, 1, 'a novel high-entropy non-catalog value is substantive')
-  assert.equal(novelEntropy.substantive, true)
-  assert.equal(diffDisclosureKeySets({ doc: { id: 'doc_2', blob: opaque } }, [{ doc: { id: 'doc_1', blob: opaque } }]).substantive, false, 'a value already in the own baseline is not novel')
-  assert.equal(diffDisclosureKeySets({ doc: { id: 'doc_2', title: opaque } }, [baseline]).novelHighEntropyValues, 0, 'catalog keys never count as entropy disclosure')
-})
-
 function disclosureInput(termEx: E | undefined, o: Partial<BaselineDisclosureInput> = {}): BaselineDisclosureInput {
   return { termEx, attackerTenants: new Set(['org_a']), isStub: false, hasBody: true, upstreamEntries: [], hasPostMutation: false, hasVerifiedMultiHopTermEdge: true, ...o }
 }
@@ -149,7 +127,6 @@ test('@kernel V9-C1 baseline disclosure TP: non-reflected foreign-tenant substan
   assert.equal(v.hasForeignTenantData, true)
   assert.equal(v.ownTenantOnly, false)
   assert.equal(v.readOnlyMetadataImpact, false)
-  assert.equal(v.keySetDiff.substantive, true, 'novel high-entropy secret value beyond the own-tenant baseline')
 })
 
 test('@kernel V9-C1 baseline disclosure FP: own-tenant-only, reflected-tenant, and metadata-envelope terminals never hold', () => {
@@ -168,12 +145,85 @@ test('@kernel V9-C1 baseline disclosure FP: own-tenant-only, reflected-tenant, a
   const c = evaluateBaselineDisclosureInvariant(disclosureInput(envelope))
   assert.equal(c.holds, false)
   assert.equal(c.readOnlyMetadataImpact, true, 'singular metadata envelope is metadata exposure only')
-  assert.equal(c.keySetDiff.substantive, false)
 
   const stub = evaluateBaselineDisclosureInvariant(disclosureInput(ex('t4', 'probe', 'GET', 200, '/api/v1/invoices/inv_9', { json: { id: 'inv_9', tenantId: 'org_b', amountCents: 1 } }), { isStub: true }))
   assert.equal(stub.holds, false, 'a job/handle stub never proves disclosure')
   assert.equal(evaluateBaselineDisclosureInvariant(disclosureInput(undefined)).holds, false, 'no terminal exchange and no persisted mutation fails closed')
   assert.equal(evaluateBaselineDisclosureInvariant(disclosureInput(undefined, { hasPostMutation: true })).holds, true, 'a verified persisted mutation readback satisfies the invariant')
+})
+
+test('@kernel V9-C1 baseline disclosure FP: tenant markers echoed from a raw request body or request headers are reflection', () => {
+  const echoed = { tenantId: 'org_b', theme: 'dark' }
+  const formBody = ex('t-form', 'probe', 'POST', 200, '/api/v1/settings/lookup', { json: echoed })
+  formBody.step.requestBody = 'tenant=org_b&view=full'
+  formBody.step.requestHeaders = { ...formBody.step.requestHeaders, 'content-type': 'application/x-www-form-urlencoded' }
+  const a = evaluateBaselineDisclosureInvariant(disclosureInput(formBody))
+  assert.equal(a.holds, false, 'a tenant echoed from a form-encoded request body is not foreign disclosure')
+  assert.equal(a.reflectedTenantOnly, true)
+
+  const rawJsonBody = ex('t-raw', 'probe', 'POST', 200, '/api/v1/settings/lookup', { json: echoed })
+  rawJsonBody.step.requestBody = JSON.stringify({ filter: { tenant: 'org_b' } })
+  assert.equal(evaluateBaselineDisclosureInvariant(disclosureInput(rawJsonBody)).holds, false, 'raw JSON request body without requestJson is still scanned')
+
+  const header = ex('t-hdr', 'probe', 'GET', 200, '/api/v1/settings', { json: echoed, headers: { 'X-Tenant-Id': 'org_b' } })
+  assert.equal(evaluateBaselineDisclosureInvariant(disclosureInput(header)).holds, false, 'a tenant echoed from a request header is reflection')
+  const cookie = ex('t-ck', 'probe', 'GET', 200, '/api/v1/settings', { json: echoed, headers: { cookie: 'sid=abc; active_org=org_b' } })
+  assert.equal(evaluateBaselineDisclosureInvariant(disclosureInput(cookie)).holds, false, 'a tenant echoed from a request cookie is reflection')
+
+  // Clean twin: own-tenant persona header + a non-reflected foreign record still confirms.
+  const twin = ex('t-twin', 'probe', 'GET', 200, '/api/v1/invoices/inv_9', {
+    json: { id: 'inv_9', tenantId: 'org_b', amountCents: 9900 },
+    headers: { 'X-Tenant-Id': 'org_a' },
+  })
+  assert.equal(evaluateBaselineDisclosureInvariant(disclosureInput(twin)).holds, true, 'own-tenant request headers never mask a non-reflected foreign record')
+})
+
+test('@kernel V9-C1 baseline disclosure FP: boolean sensitive-key flags never disable request-path reflection stripping', () => {
+  const flagOnly = ex('t-flag', 'probe', 'GET', 200, '/api/v1/orgs/org_b/settings', { json: { tenantId: 'org_b', private: true } })
+  const a = evaluateBaselineDisclosureInvariant(disclosureInput(flagOnly))
+  assert.equal(a.holds, false, '{ private: true } is a flag, not a substantive record: the path tenant stays reflected')
+  assert.equal(a.reflectedTenantOnly, true)
+  const emptyToken = ex('t-empty', 'probe', 'GET', 200, '/api/v1/orgs/org_b/settings', { json: { tenantId: 'org_b', token: {} } })
+  assert.equal(evaluateBaselineDisclosureInvariant(disclosureInput(emptyToken)).holds, false, 'an empty sensitive-key object carries no content')
+
+  // Clean twin: a substantive sensitive value on the same foreign path still confirms.
+  const twin = ex('t-sub', 'probe', 'GET', 200, '/api/v1/orgs/org_b/settings', { json: { tenantId: 'org_b', apiKey: 'Zq8Lr2Xv9Tn4Wm7Kc1Pb6Hd3Jf5Gs0Ya' } })
+  assert.equal(evaluateBaselineDisclosureInvariant(disclosureInput(twin)).holds, true)
+})
+
+test('@kernel V9-C1 baseline disclosure FP: foreign tenant markers inside denied / error batch entries are not disclosure', () => {
+  const batch = (id: string, row: Record<string, unknown>): E =>
+    ex(id, 'probe', 'POST', 200, '/api/v1/invoices/batch', { json: { results: [{ id: 'inv_9', tenantId: 'org_b', ...row }] } })
+  const denied = batch('t-den', { errors: ['forbidden'] })
+  assert.equal(evaluateBaselineDisclosureInvariant(disclosureInput(denied)).holds, false, 'a denied batch entry naming a foreign tenant leaks nothing')
+  // Clean twin: the same batch with a served (non-denied) foreign record confirms.
+  const served = batch('t-srv', { amountCents: 9900 })
+  assert.equal(evaluateBaselineDisclosureInvariant(disclosureInput(served)).holds, true)
+})
+
+test('@kernel V9-C1 baseline disclosure FP (R3-05): a denied own-tenant row never lifts the own-tenant-only veto', () => {
+  const rows = (id: string, served: Record<string, unknown>): E =>
+    ex(id, 'probe', 'POST', 200, '/api/v1/invoices/batch', {
+      json: { results: [served, { id: 'inv_2', tenantId: 'org_a', error: 'archived' }] },
+    })
+  const upstream = ex('u-dir', 'probe', 'GET', 200, '/api/v1/orgs/directory', { json: { orgs: [{ id: 'o_7', tenantId: 'org_b' }] } })
+  const own = evaluateBaselineDisclosureInvariant(
+    disclosureInput(rows('t-own', { id: 'inv_1', amountCents: 5000 }), { upstreamEntries: [upstream] }),
+  )
+  assert.equal(own.ownTenantOnly, true, 'the denied own-tenant row keeps the terminal scoped to the attacker tenant')
+  assert.equal(own.holds, false, 'an upstream directory marker is not admitted as disclosure past the own-tenant veto')
+  // Clean twin: a served foreign row next to the denied own-tenant row still confirms.
+  const foreign = evaluateBaselineDisclosureInvariant(disclosureInput(rows('t-for', { id: 'inv_9', tenantId: 'org_b', amountCents: 9900 })))
+  assert.equal(foreign.holds, true)
+})
+
+test('@kernel V9-C1 baseline disclosure FP: an echoed role value never exempts an explicit directory write from the read-only veto', () => {
+  const path = '/v1/directory/orgs/quanta'
+  for (const role of ['owner', 'admin', 'billing_admin', 'editor']) {
+    const term = ex('t-role', 'probe', 'PATCH', 200, path, { requestJson: { role }, json: { slug: 'quanta', name: 'Quanta Labs', role } })
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(term), true, `role '${role}' echoed without a corroborated readback delta stays read-only`)
+    assert.equal(isReadOnlyDirectoryOrMetadataImpact(term, true), false, `role '${role}' with a corroborated readback delta is a genuine mutation`)
+  }
 })
 
 // ============================================================================
