@@ -113,6 +113,7 @@
     "missing-auth-dot-segment-guard-fp",
     "missing-auth-oob-header-credential-fp",
     "missing-auth-public-form-minted-id-fp",
+    "missing-auth-sibling-401-caller-supplied-witness-fp",
     "missing-auth-version-root-namespace-fp",
     "mk-c5e-case-variant-empty-auth-header-fp",
     "mk-c5g-registry-derived-cap-single-hop-disclosure-fp",
