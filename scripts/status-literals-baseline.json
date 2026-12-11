@@ -22,7 +22,6 @@
     "src/server/kernel/oracles/temporal-revocation.ts": 3,
     "src/server/kernel/oracles/tenancy-visibility.ts": 1,
     "src/server/kernel/oracles/xff-ratelimit-bypass.ts": 2,
-    "src/server/kernel/receipts/script-replay.ts": 2,
     "src/server/kernel/support/capability-lattice.ts": 2,
     "src/server/kernel/support/conversion-guards.ts": 2,
     "src/server/kernel/support/missing-authentication.ts": 1,

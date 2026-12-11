@@ -8,7 +8,7 @@
  *     attacker-arm hop can never make T's own resource confirm as a cross-tenant leak
  *     (`privileged_victim_tenant_actor`), while dual-tenant ABAC chains whose upstream actor holds
  *     only viewer/member (or no) standing in the leaked tenant still confirm.
- *  2. Deepest confirmed composite selection per script attempt.
+ *  2. (retired: deepest-composite selection lived in the deleted prod-dead composite-script.ts.)
  *  3. Credential-less public root hops under `attackerPersonas` (tenants derived from downstream
  *     authenticated attacker-arm hops; forbidden personas / credentialed-unattributed roots still reject).
  *  4. Terminal-control identity parity for DAG-minted credentials (mirrors edge ablation).
@@ -26,7 +26,6 @@ import {
   type CompositeVerifyOptions,
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
-import { selectDeepestConfirmedComposite, type V8CompositeProofBundle } from '../src/server/kernel/receipts/composite-script.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import '../src/server/terminal-oracle-registry.ts'
 
@@ -143,33 +142,6 @@ test('K1-1c: legitimate dual-tenant ABAC (admin in tenant-a primes, viewer-tenan
   const res = verify(receipt, [ctl, prime, bled], { dualTenantAbacPersonas: ['dual_member'], forbiddenShortcutPersonas: ['dual_member'], attackerPersonas: ['member_a'], personaRoleLabels: { dual_member: label } })
   assert.equal(res.confirmed, true, `legitimate dual-tenant ABAC must keep confirming (${res.reason})`)
   assert.equal(res.terminalOracleFamily, 'dual_tenant_abac')
-})
-
-// ---------------------------------------------------------------------------------------------
-// 2. Deepest confirmed composite selection
-// ---------------------------------------------------------------------------------------------
-
-function bundle(chainId: string, hopCount: number, confirmed: boolean): V8CompositeProofBundle {
-  const hops = Array.from({ length: hopCount }, (_, i) => ({
-    hopId: `hop_${i + 1}`, surface: 'http' as const, target: { origin: ORIGIN, method: 'GET', pathAndQuery: `/api/v1/step/${i + 1}` },
-    exchangeIds: [`${chainId}-ex${i + 1}`], oobEventIds: [], browserTraceIds: [], claimedDelta: 'step', producedCapabilities: [], consumedCapabilities: [],
-  }))
-  const receipt: CompositeProofReceipt = {
-    chainId, terminalVulnClass: 'bola', replayMode: 'fresh_clean_replay', hops, causalEdges: [],
-    terminalImpact: { terminalHopId: `hop_${hopCount}`, claimedImpact: 'impact', summary: 'impact', preChainControlExchangeIds: [], postChainReadbackExchangeIds: [] },
-  }
-  const verification = { confirmed, chainId, terminalVulnClass: 'bola', replayMode: 'fresh_clean_replay', modeBVerified: false, hopCount, verifiedEdges: [], reason: confirmed ? 'confirmed' : 'rejected' } as CompositeReceiptVerification
-  return { receipt, verification, hopActors: {} }
-}
-
-test('K1-2: deepest confirmed composite wins over an earlier shorter prefix; later equal-depth composite wins ties; rejected ones never win', () => {
-  assert.equal(selectDeepestConfirmedComposite(undefined), null)
-  assert.equal(selectDeepestConfirmedComposite([]), null)
-  assert.equal(selectDeepestConfirmedComposite([bundle('only-rejected', 4, false)]), null)
-  assert.equal(selectDeepestConfirmedComposite([bundle('prefix', 2, true), bundle('full', 4, true)])?.receipt.chainId, 'full')
-  assert.equal(selectDeepestConfirmedComposite([bundle('full', 4, true), bundle('later-prefix', 2, true)])?.receipt.chainId, 'full')
-  assert.equal(selectDeepestConfirmedComposite([bundle('first-3', 3, true), bundle('second-3', 3, true)])?.receipt.chainId, 'second-3')
-  assert.equal(selectDeepestConfirmedComposite([bundle('prefix', 2, true), bundle('deeper-rejected', 5, false)])?.receipt.chainId, 'prefix')
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -384,14 +356,9 @@ test('K1-R3-05-2: privileged_victim_tenant_actor catches CSV bodies, route-attri
   assert.equal(extRes.failedStage, 'attacker_provenance')
 })
 
-test('K1-R3-05-3: public-root guard rejects custom session headers & wire-credential auth, and deepest composite uses verified hopCount', () => {
+test('K1-R3-05-3: public-root guard rejects custom session headers & wire-credential auth', () => {
   const customHdr = publicRootChain({ rootHeaders: { 'x-session-token': 'opaque-session-secret' } })
   const hdrRes = verify(customHdr.receipt, customHdr.entries, { attackerPersonas: ['member_a'] })
   assert.equal(hdrRes.confirmed, false, 'custom x-session-token header is not credential-less')
   assert.equal(hdrRes.failedStage, 'attacker_provenance')
-
-  const genuine3 = bundle('genuine-3', 3, true)
-  const padded2 = bundle('padded-4-raw-2-verified', 4, true)
-  padded2.verification.hopCount = 2
-  assert.equal(selectDeepestConfirmedComposite([genuine3, padded2])?.receipt.chainId, 'genuine-3', 'verified hopCount must beat raw padded receipt.hops.length')
 })

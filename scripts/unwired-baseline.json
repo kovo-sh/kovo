@@ -68,12 +68,6 @@
     "src/server/kernel/oracles/sca-corroborated-cve.ts::getHeaderCI",
     "src/server/kernel/receipts/composite-host.ts::inspectCompositeHostOrigin",
     "src/server/kernel/receipts/composite-host.ts::resolveAgentProofPersistenceGate",
-    "src/server/kernel/receipts/composite-script.ts::compositeProofsAgreeAcrossAttempts",
-    "src/server/kernel/receipts/composite-script.ts::evaluateCompositeScriptVerdict",
-    "src/server/kernel/receipts/composite-script.ts::selectDeepestConfirmedComposite",
-    "src/server/kernel/receipts/script-replay.ts::describeFingerprint",
-    "src/server/kernel/receipts/script-replay.ts::evaluateScriptReplayVerdict",
-    "src/server/kernel/receipts/script-replay.ts::findUnhandledServerError5xx",
     "src/server/kernel/support/structural-diff.ts::assessStructuralEquivalence",
     "src/server/kernel/support/structural-diff.ts::computeWorkerVisibleBodyDigest",
     "src/server/kernel/support/structural-diff.ts::evaluateWorkerStructuralDiff",
@@ -392,42 +386,6 @@
       "key": "src/server/host-fact-log.ts::isReservedEvidenceRole",
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/receipts/composite-script.ts::compositeProofsAgreeAcrossAttempts",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/receipts/composite-script.ts::evaluateCompositeScriptVerdict",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/receipts/composite-script.ts::selectDeepestConfirmedComposite",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/receipts/script-replay.ts::describeFingerprint",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/receipts/script-replay.ts::evaluateScriptReplayVerdict",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/receipts/script-replay.ts::findUnhandledServerError5xx",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
     },
     {
