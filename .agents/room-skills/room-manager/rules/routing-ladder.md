@@ -22,10 +22,11 @@ Every non-trivial task — implementation, tests, refactors, user docs, codebase
 Claude-hosted rooms and scripts can call Gemini directly through the same dispatcher without `swarm`:
 
 ```bash
-node scripts/kovo-dispatch.mjs --stream <slug> --model neon|neon-xhigh|carbon --mode research|ops|implement --prompt-file <f>
+node scripts/kovo-dispatch.mjs --stream <slug> --model neon-low|neon-medium|neon|neon-xhigh|carbon --mode research|ops|implement --prompt-file <f>
 ```
 
-- **Supported `--model` values:** `neon` (`gemini-4-neon`, effort `high`), `neon-xhigh` (`gemini-4-neon`, effort `xhigh`), `carbon` (`gemini-4-carbon`, effort `high`), exact IDs `gemini-4-neon` / `gemini-4-carbon` (`high`), or any `gemini-<ver>-<name>` ID (passthrough at effort `high`).
+- **Supported `--model` values:** `neon-low` (`gemini-4-neon`, effort `low`), `neon-medium` (`gemini-4-neon`, effort `medium`), `neon` (`gemini-4-neon`, effort `high`), `neon-xhigh` (`gemini-4-neon`, effort `xhigh`), `carbon` (`gemini-4-carbon`, effort `high`), exact IDs `gemini-4-neon` / `gemini-4-carbon` (`high`), or any `gemini-<ver>-<name>` ID (passthrough at effort `high`).
+- **Claude-hosted agent-docs delegation:** a Claude-hosted `@meta-agent-docs-skills` room delegates agent-docs edits through `--dag` with `"model": "neon-low"` (or `"neon"`), `"mode": "implement"`, `"allowGeminiImplement": true`, and an agent-docs-only `"lease"` ([`agent-docs-authorship.md`](agent-docs-authorship.md)).
 - **Local-pinned `agy -p` execution:** runs local-pinned `agy -p` (`--mode plan` for `research`; `--mode auto --dangerously-skip-permissions` for `ops`/`implement`), mirroring `scripts/lib/dispatch-codex.mjs` — always local regardless of `--pool`, including automatic splitting of mixed `--dag --pool remote` plans into a sibling local batch for Codex/AgY jobs while Claude jobs stay remote (no Claude quota lane; Claude-only `--effort` is rejected).
 - **Mode rules & implement guardrail:**
   - `--mode research` requires `--allow-gemini-research` (or `"allowGeminiResearch": true` in DAG JSON); otherwise rejected with `GEMINI_RESEARCH_OPT_IN_REQUIRED`.
