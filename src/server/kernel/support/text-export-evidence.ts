@@ -343,15 +343,14 @@ function parseStructuredTextExport(body: string | undefined): StructuredTextExpo
 /** Case-folded, edge-trimmed probe used ONLY by fail-closed exclusion checks (reflection, volatility, baseline). */
 const exclusionProbe = (v: string): string => v.trim().toLowerCase()
 
-/** Whole decoded non-path request values: query values, non-auth header values, form / JSON body leaves. */
+/** Whole decoded non-path request values: query values, all header values (credentials too), form / JSON body leaves. */
 function nonPathRequestValues(x: TextExportExchangeView): Set<string> {
   const vals: string[] = []
   const raw = x.pathAndQuery ?? ''
   const qIdx = raw.indexOf('?')
   if (qIdx >= 0)
     for (const [, v] of new URLSearchParams(raw.slice(qIdx + 1).split('#', 1)[0]!)) vals.push(v)
-  for (const [k, v] of Object.entries(x.requestHeaders ?? {}))
-    if (!AUTH_HEADER_RE.test(k.trim())) vals.push(v)
+  for (const v of Object.values(x.requestHeaders ?? {})) vals.push(v)
   if (x.requestJson === undefined && x.requestBody)
     for (const [, v] of new URLSearchParams(x.requestBody)) vals.push(v)
   for (const stack: unknown[] = [x.requestJson]; stack.length > 0;) {
