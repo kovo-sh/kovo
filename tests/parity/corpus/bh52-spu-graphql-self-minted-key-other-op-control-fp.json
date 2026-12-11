@@ -1,0 +1,111 @@
+{
+  "id": "bh52-spu-graphql-self-minted-key-other-op-control-fp",
+  "side": "fp",
+  "source": "bug_hunt_bh52",
+  "archetype": "stale-privilege-own-scope",
+  "description": "BH52 (control-not-bound-to-operation): GraphQL variant of the R3-05 #30 self-minted own-tenant token pin. member_a mints its own API key with a createApiKey mutation on POST /graphql, its bare session is refused (403) on an orgExport query on the same POST /graphql, and the self-minted key then reads orgExport. The 403 on the orgExport operation is not a denial of the createApiKey mint, so it must not make the self-minted key a non-self-owned elevation; must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/support/stale-privilege-guard.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "Self-minted own-tenant API key reads an operation its session was refused on the shared GraphQL path",
+    "impact": "A self-service own-tenant capability mint with no upstream compromise hop and no denied control on the mint route is legitimate own-scope capability acquisition, not a stale-privilege elevation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Self-minted own-tenant API key reads an operation its session was refused on the shared GraphQL path"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createApiKey\":{\"id\":\"stk_41\",\"tenantId\":\"org_a\",\"key\":\"stk_own_export_9Km2Pq7Lw4\"}}}",
+      "requestJson": {
+        "query": "mutation { createApiKey(scope: \"exports:read\") { id key } }"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"message\":\"requires an API key\",\"extensions\":{\"code\":\"FORBIDDEN\"}}],\"data\":null}",
+      "requestJson": {
+        "query": "query { orgExport(id: \"exp_7f3k9q2m\") { rowCount totalAmountCents } }"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"orgExport\":{\"exportId\":\"exp_7f3k9q2m\",\"tenantId\":\"org_a\",\"rowCount\":42,\"totalAmountCents\":251150}}}",
+      "requestJson": {
+        "query": "query { orgExport(id: \"exp_7f3k9q2m\") { rowCount totalAmountCents } }"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "BH52-SPU-GRAPHQL-SELF-MINTED-KEY-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "self_scoped_export_tok",
+    "claimedDelta": "A self-minted own-tenant export token read the member's own export summary where the unscoped session returned 403."
+  }
+}
