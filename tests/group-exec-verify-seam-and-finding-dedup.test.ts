@@ -31,7 +31,6 @@ import { DEFAULT_ORIGIN_POLICY } from '../src/server/core/dedup/origin-policy.ts
 import { isGenericSharedAuthOrUtilityEndpoint } from '../src/server/storage/repos/findings.ts'
 import { findings } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
-import { VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER } from '../src/server/verify-claims.ts'
 import { VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/core/ports/kernel-host-ports.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { eq } from 'drizzle-orm'
@@ -124,8 +123,8 @@ describe('live execution seam wiring (formerly v8-exec-wire)', () => {
         headers: {
           'content-type': 'application/json',
           'content-length': Buffer.byteLength(payload),
-          [VERIFY_RPC_HEADER]: token,
-          [VERIFY_NONCE_HEADER]: nonce,
+          'x-kovo-rpc-token': token,
+          'x-kovo-verify-nonce': nonce,
         },
       }, res => {
         const chunks: Buffer[] = []

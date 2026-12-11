@@ -1,9 +1,6 @@
 /**
  * Queue #34 Stream 3 regression suite:
- *  1. Cross-attempt `causalFingerprints` / `verifyScript` agreement for multi-hop
- *     composite proofs with fresh per-run compound IDs, redacted capability tokens,
- *     and multi-exchange race-burst terminal hops — while preserving strict
- *     `transcript_mismatch` rejection for route/method/claim-type/oracle-family/edge diffs.
+ *  1. (retired with the dead verify-RPC `causalFingerprints` surface; BL-VERIFY-CLAIMS-ORPHANS-AND-PROSE)
  *  2. `value_binding` verification across multi-exchange `toHop.exchangeIds` (6-request
  *     race burst), host-attested `hmac_sign`/`jwt_sign` derivations, derived `actorPersona`,
  *     path-interpolated `valueDigest`, and late `capability.seal` backfill via
@@ -23,51 +20,12 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import { TranscriptStore, causalFingerprints, normalizeDynamic } from '../src/server/verify-claims.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ORIGIN_API = 'http://127.0.0.1:48100'
 const SIGNING_KEY = 'q34-verify-binding-signing-key-0011223344'
-
-function recordHttp(
-  store: TranscriptStore,
-  input: {
-    method: string
-    pathAndQuery: string
-    status: number
-    body: string
-    nonce: string
-    personaHandle?: string
-    sessionRole?: 'control' | 'probe' | 'setup'
-  },
-) {
-  return store.record({
-    op: 'http',
-    startedAt: Date.now(),
-    durationMs: 5,
-    request: {
-      origin: ORIGIN_API,
-      method: input.method,
-      pathAndQuery: input.pathAndQuery,
-      headers: {},
-      bodyBytes: 0,
-      bodySha256: 'req000',
-      nonce: input.nonce,
-      ...(input.personaHandle ? { personaHandle: input.personaHandle } : {}),
-      ...(input.sessionRole ? { sessionRole: input.sessionRole } : {}),
-    },
-    response: {
-      status: input.status,
-      mediaType: 'application/json',
-      headers: { 'content-type': 'application/json' },
-      bodyBytes: Buffer.byteLength(input.body),
-      bodySha256: sha256Hex(`${input.status}:${input.pathAndQuery}:${input.body}`),
-    },
-    body: input.body,
-  })
-}
 
 function makeStep(overrides: Partial<ImpactStep> & { id: string }): ImpactStep {
   return {
@@ -108,42 +66,6 @@ function signTranscript(transcript: HostSignedTranscript): HostSignedTranscript 
     ...(transcript.asyncPollRecords ? { asyncPollRecords: transcript.asyncPollRecords.map(p => ({ ...p, hostSignature: signHostRecord(p, SIGNING_KEY) })) } : {}),
   }
 }
-
-test('pathFingerprint and normalizeDynamic handle compound runtime IDs + bare [redacted] while keeping static route/tenant segments distinct', () => {
-  const s1 = new TranscriptStore()
-  const s2 = new TranscriptStore()
-  const e1 = recordHttp(s1, {
-    method: 'GET',
-    pathAndQuery: '/api/v1/exports/mh_job_export_38_c4f8e5.json/[redacted]/inv-2026-0042',
-    status: 200,
-    body: '{"ok":true}',
-    nonce: 'n1',
-  })
-  const e2 = recordHttp(s2, {
-    method: 'GET',
-    pathAndQuery: '/api/v1/exports/mh_job_export_39_a1b2c3.json/[redacted:cap:hop_2:tok]/inv-2026-0043',
-    status: 200,
-    body: '{"ok":true}',
-    nonce: 'n2',
-  })
-  const fp1 = causalFingerprints(s1, [{ claim: { kind: 'status', exchangeId: e1.exchangeId, expected: 200 }, passed: true, detail: 'ok', observed: { status: 200 } }], 'n1')
-  const fp2 = causalFingerprints(s2, [{ claim: { kind: 'status', exchangeId: e2.exchangeId, expected: 200 }, passed: true, detail: 'ok', observed: { status: 200 } }], 'n2')
-  assert.equal(fp1[0]!.path, '/api/v1/exports/*.json/*/*')
-  assert.equal(fp2[0]!.path, '/api/v1/exports/*.json/*/*')
-
-  assert.equal(
-    normalizeDynamic('order mh_ord_9_5ed534 job mh_job_export_38_c4f8e5 [redacted:cap:hop_1:id]'),
-    normalizeDynamic('order mh_ord_10_7ab912 job mh_job_export_39_a1b2c3 [redacted]'),
-  )
-
-  // Static kebab/snake/version/tenant segments MUST NOT collapse.
-  const t1 = recordHttp(s1, { method: 'GET', pathAndQuery: '/api/v1/orgs/tenant_1/settle-race/report.json', status: 200, body: '{}', nonce: 'n1' })
-  const t2 = recordHttp(s2, { method: 'GET', pathAndQuery: '/api/v1/orgs/tenant_2/settle-race/report.json', status: 200, body: '{}', nonce: 'n2' })
-  const fpT1 = causalFingerprints(s1, [{ claim: { kind: 'status', exchangeId: t1.exchangeId, expected: 200 }, passed: true, detail: 'ok', observed: { status: 200 } }], 'n1')
-  const fpT2 = causalFingerprints(s2, [{ claim: { kind: 'status', exchangeId: t2.exchangeId, expected: 200 }, passed: true, detail: 'ok', observed: { status: 200 } }], 'n2')
-  assert.equal(fpT1[0]!.path, '/api/v1/orgs/tenant_1/settle-race/report.json')
-  assert.notEqual(fpT1[0]!.path, fpT2[0]!.path)
-})
 
 // ============================================================================
 // 2. `value_binding` Unit & Loopback Verification Tests

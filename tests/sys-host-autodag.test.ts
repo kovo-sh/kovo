@@ -46,7 +46,6 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import { isPrivilegedActorOrRole } from '../src/server/v8-oracle-hydrate.ts'
 import {
-  causalFingerprints,
   describeMissingEvidence,
   evaluateClaim,
   evaluateClaims,
@@ -943,17 +942,8 @@ test('host_evaluated_expression: varying multi-challenge operands pass, repeated
   assert.equal(oracle.rejectedBy, null)
   assert.equal(oracle.checks.length, 1)
 
-  // (d) causalFingerprints exposes the host_evaluated_expression fingerprint for cross-attempt diffing.
-  const prints = causalFingerprints(fx.store, oracle.checks, 'nonce-sys-host-autodag')
-  assert.equal(prints.length, 1)
-  const heePrint = prints[0]! as unknown as {
-    kind: string
-    expectation: { vulnClass: unknown; challenges: number }
-    observed: { passed: boolean; family: string }
-  }
-  assert.equal(heePrint.kind, 'host_evaluated_expression')
-  assert.equal(heePrint.expectation.vulnClass, null)
-  assert.deepEqual(heePrint.observed, { passed: true, family: 'ssti' })
+  // (d) The passing check exposes the host-evaluated family on its observed record.
+  assert.equal((oracle.checks[0]!.observed as { family?: unknown } | undefined)?.family, 'ssti')
 
   // (e) A failing host_evaluated_expression claim fails the whole oracle and names the rejector.
   const failOracle = evaluateClaims(fx.store, [{ ...claim, hostMintedChallengeIds: ['expr_missing_forever'] }])

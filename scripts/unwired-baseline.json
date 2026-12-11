@@ -109,14 +109,6 @@
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
     "src/server/unified-diff.ts::validateUnifiedDiff",
     "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-    "src/server/verify-claims.ts::VERIFY_NONCE_ENV",
-    "src/server/verify-claims.ts::VERIFY_NONCE_HEADER",
-    "src/server/verify-claims.ts::VERIFY_RESULT_ENV",
-    "src/server/verify-claims.ts::VERIFY_RESULT_MARKER",
-    "src/server/verify-claims.ts::VERIFY_RPC_HEADER",
-    "src/server/verify-claims.ts::causalFingerprints",
-    "src/server/verify-claims.ts::parseVerifyScriptResult",
-    "src/server/verify-claims.ts::sameSiteFromRecord",
     "src/server/verify-fix-predicate.ts::compileVerifyFixPredicate",
     "src/server/verify/confirmed-finding-copy.ts::restrictedFieldSinkSites",
     "src/server/verify/confirmed-finding-copy.ts::witnessConfirmedCopy",
@@ -449,48 +441,6 @@
     },
     {
       "key": "src/server/v8-oracle-families.ts::serverBoundGrantTenant",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::causalFingerprints",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::parseVerifyScriptResult",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::sameSiteFromRecord",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::VERIFY_NONCE_ENV",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::VERIFY_NONCE_HEADER",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::VERIFY_RESULT_ENV",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify-claims.ts::VERIFY_RPC_HEADER",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"

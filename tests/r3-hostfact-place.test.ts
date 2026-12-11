@@ -8,7 +8,7 @@
  *            `wireCredentialProvenance` even when a `Cookie` header exists; marks mixed auth when
  *            any auth header accompanies a cookie; binds `authenticatingCookieName` strictly to
  *            vault/jar cookies; drops unbound SameSite fallback in `resolveSameSite` /
- *            `sameSiteFromRecord` / `extractSameSiteFromHeaders`).
+ *            `deriveRecordAuthMeta` / `extractSameSiteFromHeaders`).
  *            End-to-end `VerifyRpcServer` + `HostFactLog` + `proof-receipt`: bearer persona +
  *            worker-chosen cookie capability named after a same-origin `SameSite=None` cookie ->
  *            NOT pure cookie, `isCrossSiteSendableCsrfRequest` is false, CSRF NOT confirmed.
@@ -40,11 +40,7 @@ import {
 import { sha256Hex, verifyHostRecordSignature } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { HostMintedOracle, buildProofReceipt, verifyReceipt } from '../src/server/proof-receipt.ts'
-import {
-  TranscriptStore,
-  evaluateClaims,
-  sameSiteFromRecord,
-} from '../src/server/verify-claims.ts'
+import { TranscriptStore, evaluateClaims } from '../src/server/verify-claims.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -61,7 +57,7 @@ function mkStep(overrides: Partial<ImpactStep> & Pick<ImpactStep, 'id' | 'arm' |
 // 2. R3-H-5: Unbound SameSite=None on unrelated CDN / anonymous cookie rejected
 // ============================================================================
 
-test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER satisfies resolveSameSite or sameSiteFromRecord', () => {
+test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER satisfies resolveSameSite or deriveRecordAuthMeta', () => {
   // 1) extractSameSiteFromHeaders drops unbound fallback when authenticatingCookieName is null/omitted
   const joinedSetCookie = 'cdn_lb=node1; Path=/; SameSite=None; Secure, sid=real_sess_1; Path=/; HttpOnly'
   assert.equal(extractSameSiteFromHeaders({ 'set-cookie': joinedSetCookie }, null), null)
@@ -127,7 +123,7 @@ test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER s
   })
   assert.equal(log2.resolveSameSite('cap-probe'), 'Lax', 'unbound authenticatingCookieName must default to Lax without scanning other exchanges')
 
-  // 4) sameSiteFromRecord in verify-claims.ts enforces strict binding (never grabs first SameSite= token)
+  // 4) deriveRecordAuthMeta(record).sameSite (the verify-claims record path) enforces strict binding (never grabs first SameSite= token)
   const store = new TranscriptStore()
   const anonRec = store.record({
     op: 'http',
@@ -137,7 +133,7 @@ test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER s
     response: { status: 200, headers: { 'set-cookie': joinedSetCookie }, bodyBytes: 2, bodySha256: 'b', mediaType: 'application/json' },
     body: '{}',
   })
-  assert.equal(sameSiteFromRecord(anonRec), null, 'anonymous record must NOT yield SameSite=None from joined Set-Cookie')
+  assert.equal(deriveRecordAuthMeta(anonRec).sameSite, null, 'anonymous record must NOT yield SameSite=None from joined Set-Cookie')
 
   const cookieRec = store.record({
     op: 'http',
@@ -157,7 +153,7 @@ test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER s
     body: '{}',
   })
   // R3-05 custody binding: two wire cookies with no vault/jar custody are ambiguous -> no SameSite (never cdn_lb's None).
-  assert.equal(sameSiteFromRecord(cookieRec), null, 'custody-ambiguous cookie pair must never bind a SameSite by cookie name')
+  assert.equal(deriveRecordAuthMeta(cookieRec).sameSite, null, 'custody-ambiguous cookie pair must never bind a SameSite by cookie name')
   const loneRec = store.record({
     op: 'http',
     startedAt: 1020,
@@ -175,7 +171,7 @@ test('R3-H-5: unbound SameSite=None on unrelated CDN or anonymous cookie NEVER s
     response: { status: 200, headers: { 'set-cookie': joinedSetCookie }, bodyBytes: 2, bodySha256: 'b', mediaType: 'application/json' },
     body: '{}',
   })
-  assert.equal(sameSiteFromRecord(loneRec), 'Lax', 'must bind to the lone sid (Lax) and ignore leading cdn_lb SameSite=None')
+  assert.equal(deriveRecordAuthMeta(loneRec).sameSite, 'Lax', 'must bind to the lone sid (Lax) and ignore leading cdn_lb SameSite=None')
 })
 
 // ============================================================================

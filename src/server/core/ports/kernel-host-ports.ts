@@ -4,7 +4,7 @@
  *
  * Single authoritative definitions (kernel-manifest member, so kernel files may value-import it):
  * `KernelEgressChannel` (re-exported as `EgressChannel` by the sanitizer), `WireCredentialProvenance` (re-exported by
- * the broker), and the `VERIFY_RPC_*` container wire names (re-exported by `verify-claims.ts` and
+ * the broker), and the `VERIFY_RPC_*` container wire names (re-exported by
  * `core/ports/runtime-and-boundary.ts`). The request/exchange ports stay structural subsets of the broker shapes;
  * `tests/kernel-confirmed-verdict-and-factlog-custody.test.ts` pins that fit.
  */

@@ -1,7 +1,7 @@
 /**
  * Move A Part 3b (WS-12 + WS-13) regression suite:
  *   - H-5: default-deny `envelopeTrust` on `recipe` and `agentScript` envelopes
- *   - R2-H-29: linear verify-plane normalizers (< 20 ms on adversarial 100 KB inputs) + oversized value hashing
+ *   - R2-H-29: linear verify-plane normalizers (< 20 ms on adversarial 100 KB inputs)
  *   - H-13: drop declared-auth fallbacks in `verify-claims.ts`
  */
 import assert from 'node:assert/strict'
@@ -10,7 +10,7 @@ import { performance } from 'node:perf_hooks'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
-import { TranscriptStore, causalFingerprints, evaluateClaims, normalizeDynamic } from '../src/server/verify-claims.ts'
+import { TranscriptStore, evaluateClaims } from '../src/server/verify-claims.ts'
 import { assessStructuralDifferential, normalizeStructuralTokens } from '../src/server/kernel/support/structural-diff.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
@@ -180,11 +180,9 @@ function bestOfMs(fn: () => void): number {
   return best
 }
 
-test('R2-H-29: adversarial 100 KB inputs normalize linearly (best-of-N backstop) and oversized observed values are hashed', () => {
+test('R2-H-29: adversarial 100 KB inputs normalize linearly (best-of-N backstop)', () => {
   const advHtml1 = '<meta name="' + 'csrf'.repeat(25_000) + '" content="tok123">'
   const advHtml2 = '<input name="' + 'a'.repeat(100_000)
-  const advIds1 = 'ab_' + 'a1'.repeat(50_000)
-  const advIds2 = 'ord_' + '9a'.repeat(50_000) + '_xy'
 
   const dtStruct = bestOfMs(() => {
     normalizeStructuralTokens(advHtml1)
@@ -198,19 +196,6 @@ test('R2-H-29: adversarial 100 KB inputs normalize linearly (best-of-N backstop)
     `normalizeStructuralTokens + assessStructuralDifferential took ${dtStruct.toFixed(2)} ms best-of-${NORM_TIMING_SAMPLES} (backstop ${NORM_LINEAR_BACKSTOP_MS} ms)`,
   )
 
-  let normAdv1 = ''
-  let normAdv2 = ''
-  const dtDyn = bestOfMs(() => {
-    normAdv1 = normalizeDynamic(advIds1, 'nonce-abc')
-    normAdv2 = normalizeDynamic(advIds2, 'nonce-abc')
-  })
-  assert.ok(
-    dtDyn < NORM_LINEAR_BACKSTOP_MS,
-    `normalizeDynamic took ${dtDyn.toFixed(2)} ms best-of-${NORM_TIMING_SAMPLES} (backstop ${NORM_LINEAR_BACKSTOP_MS} ms)`,
-  )
-  assert.match(normAdv1, /<sha256:[0-9a-f]{16}:\d+>$/)
-  assert.match(normAdv2, /<sha256:[0-9a-f]{16}:\d+>$/)
-
   // Functional correctness preserved for normal tokens and tags
   const htmlA = '<form><input type="hidden" name="csrf_token" value="rot-alpha-111"><span>Hello</span></form>'
   const htmlB = '<form><input type="hidden" name="csrf_token" value="rot-beta-222"><span>Hello</span></form>'
@@ -223,40 +208,6 @@ test('R2-H-29: adversarial 100 KB inputs normalize linearly (best-of-N backstop)
   }))
   const drift = assessStructuralDifferential(driftReads)
   assert.equal(drift.kind === 'compared' && drift.normalizedEqual, true)
-  assert.equal(
-    normalizeDynamic('order mh_ord_9_5ed534 job mh_job_export_38_c4f8e5 [redacted:cap:hop_1:id]'),
-    normalizeDynamic('order mh_ord_10_7ab912 job mh_job_export_39_a1b2c3 [redacted]'),
-  )
-  assert.equal(
-    normalizeDynamic('CWE-639 vs CWE-1321 with SHA-256 and AES-256 hop_1 tenant_1'),
-    'CWE-639 vs CWE-1321 with SHA-256 and AES-256 hop_1 tenant_1',
-  )
-
-  // Oversized observed string (> 2 KB) is hashed in causalFingerprints (best-of-N linear backstop)
-  const store = new TranscriptStore()
-  const rec = store.record({
-    op: 'http',
-    startedAt: 1,
-    durationMs: 5,
-    request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/big', headers: {}, bodyBytes: 0, bodySha256: '', nonce: 'n-obs-1' },
-    response: { status: 200, mediaType: 'application/json', headers: {}, bodyBytes: 100_000, bodySha256: 'abc' },
-    body: 'x',
-  })
-  let fps: ReturnType<typeof causalFingerprints> = []
-  const dtFp = bestOfMs(() => {
-    fps = causalFingerprints(store, [{
-      claim: { kind: 'jsonpath', exchangeId: rec.exchangeId, path: '$.blob', equals: 'x' },
-      passed: true,
-      detail: 'ok',
-      observed: { value: 'payload_' + 'a1'.repeat(50_000) },
-    }], 'n-obs-1')
-  })
-  assert.ok(
-    dtFp < NORM_LINEAR_BACKSTOP_MS,
-    `causalFingerprints oversized observed took ${dtFp.toFixed(2)} ms best-of-${NORM_TIMING_SAMPLES} (backstop ${NORM_LINEAR_BACKSTOP_MS} ms)`,
-  )
-  const obsVal = (fps[0]?.observed as { value?: string })?.value ?? ''
-  assert.match(obsVal, /^<hash:[0-9a-f]{16}:\d+>$/)
 })
 
 // ============================================================================
