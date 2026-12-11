@@ -56,6 +56,7 @@ export type {
 } from './intra-tenant-rbac-premises.ts'
 import {
   disposableTwinProbe,
+  deleteReadbackBound,
   evaluateDisposableTwin,
   twinReadbackBound,
 } from './intra-tenant-rbac-twin.ts'
@@ -779,7 +780,15 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
       } else {
         const delEffect =
           delProbe &&
-          (!dTwin || twinReadbackBound(bFact, aFact, probeFact, dTwin)) &&
+          (dTwin
+            ? twinReadbackBound(bFact, aFact, probeFact, dTwin)
+            : deleteReadbackBound(
+                bFact,
+                aFact,
+                probeFact,
+                extractTargetHint(probe, probeFact),
+                isOrgDelete,
+              )) &&
           isOk(bFact) &&
           sameConcreteTarget(bFact, aFact) &&
           (isNotFoundOutcome(aFact) ||
