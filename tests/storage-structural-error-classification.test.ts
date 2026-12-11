@@ -33,7 +33,9 @@ function withCommand(storage: Store, command: Store['command']): Store {
     get(target, prop) {
       if (prop === 'command') return command
       const value = Reflect.get(target, prop, target) as unknown
-      return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value
+      return typeof value === 'function'
+        ? (value as (...a: unknown[]) => unknown).bind(target)
+        : value
     },
   })
 }
@@ -41,10 +43,23 @@ function withCommand(storage: Store, command: Store['command']): Store {
 describe('storage structural error classification', () => {
   test('board bodies reject any element-shaped tag and keep prose comparisons', async t => {
     const { storage } = makeStore(t, 'kovo-structural-board-')
-    const { run } = await setupApprovedRun(storage, { environment: 'public', seeds: [ORIGIN], tier: 2 })
+    const { run } = await setupApprovedRun(storage, {
+      environment: 'public',
+      seeds: [ORIGIN],
+      tier: 2,
+    })
     const post = (body: string) =>
-      storage.postBoardMessage(storage.run(run.id), { authorHandle: 'system', authorRole: 'system', kind: 'lead', mentions: [], body }, [])
-    for (const markup of ['see <details open>x</details>', 'clip <video src=x>', '</custom-el>', '< marquee >hi']) {
+      storage.postBoardMessage(
+        storage.run(run.id),
+        { authorHandle: 'system', authorRole: 'system', kind: 'lead', mentions: [], body },
+        [],
+      )
+    for (const markup of [
+      'see <details open>x</details>',
+      'clip <video src=x>',
+      '</custom-el>',
+      '< marquee >hi',
+    ]) {
       assert.throws(() => post(markup), /Board messages cannot contain raw HTML or markup/, markup)
     }
     for (const prose of ['latency a < b holds', 'retry when count <3 and n> 2', 'x << y shift']) {
@@ -54,34 +69,60 @@ describe('storage structural error classification', () => {
 
   test('Stop & Delete tolerates a failed stop only when the re-read run status is terminal', async t => {
     const { storage } = makeStore(t, 'kovo-structural-delete-')
-    const { run: ended } = await setupApprovedRun(storage, { environment: 'public', seeds: [ORIGIN], tier: 2 })
+    const { run: ended } = await setupApprovedRun(storage, {
+      environment: 'public',
+      seeds: [ORIGIN],
+      tier: 2,
+    })
     storage.updateRun(ended.id, { status: 'running' })
     // A concurrent finalizer ends the run, then the stop command fails with text that matches no known phrase.
     const endsThenFails = withCommand(storage, () => {
       storage.updateRun(ended.id, { status: 'stopped' })
       throw new Error('stop rejected')
     })
-    const result = await deleteRunWithActiveGuard(endsThenFails, exec, lab, { runId: ended.id, stopActive: true, waitTimeoutMs: 0 })
+    const result = await deleteRunWithActiveGuard(endsThenFails, exec, lab, {
+      runId: ended.id,
+      stopActive: true,
+      waitTimeoutMs: 0,
+    })
     assert.equal(result.deleted, true)
 
-    const { run: live } = await setupApprovedRun(storage, { environment: 'public', seeds: [ORIGIN], tier: 2 })
+    const { run: live } = await setupApprovedRun(storage, {
+      environment: 'public',
+      seeds: [ORIGIN],
+      tier: 2,
+    })
     storage.updateRun(live.id, { status: 'running' })
     // Message text claiming the run ended is ignored: the stored status is still running, so the error surfaces.
     const liesAboutEnded = withCommand(storage, () => {
       throw new Error('This run has already ended.')
     })
     await assert.rejects(
-      deleteRunWithActiveGuard(liesAboutEnded, exec, lab, { runId: live.id, stopActive: true, waitTimeoutMs: 0 }),
+      deleteRunWithActiveGuard(liesAboutEnded, exec, lab, {
+        runId: live.id,
+        stopActive: true,
+        waitTimeoutMs: 0,
+      }),
       /already ended/,
     )
-    assert.equal(storage.run(live.id).status, 'running', 'the run row survives an unexplained stop failure')
+    assert.equal(
+      storage.run(live.id).status,
+      'running',
+      'the run row survives an unexplained stop failure',
+    )
   })
 
   test('tenant audit appends retry on the typed UNIQUE errcode and never on message text', t => {
     const { storage } = makeStore(t, 'kovo-structural-audit-')
     const append = (action: string) =>
       storage.appendTenantAuditLog({
-        tenantId: 'tenant-structural', actor: 'worker-1', action, resourceKind: 'run', resourceId: 'run-1', outcome: 'allowed', detail: {},
+        tenantId: 'tenant-structural',
+        actor: 'worker-1',
+        action,
+        resourceKind: 'run',
+        resourceId: 'run-1',
+        outcome: 'allowed',
+        detail: {},
       })
     append('seed')
     const client = storage.client
@@ -104,17 +145,24 @@ describe('storage structural error classification', () => {
         },
       } as unknown as StatementSync
     }) as typeof client.prepare
-    t.after(() => { client.prepare = realPrepare })
+    t.after(() => {
+      client.prepare = realPrepare
+    })
     append('raced')
     assert.equal(raced, 1)
-    assert.deepEqual(storage.verifyTenantAuditLogChain('tenant-structural'), { valid: true, count: 2 })
+    assert.deepEqual(storage.verifyTenantAuditLogChain('tenant-structural'), {
+      valid: true,
+      count: 2,
+    })
 
     // English constraint text without the typed errcode is not a chain race: no retry, the error surfaces.
     let inserts = 0
     client.prepare = ((sql: string) => {
       if (!isAuditInsert(sql)) return realPrepare(sql)
       inserts += 1
-      throw new Error('UNIQUE constraint failed: tenant_audit_log.tenant_id, tenant_audit_log.prev_hash')
+      throw new Error(
+        'UNIQUE constraint failed: tenant_audit_log.tenant_id, tenant_audit_log.prev_hash',
+      )
     }) as typeof client.prepare
     assert.throws(() => append('text-only'), /UNIQUE constraint failed/)
     assert.equal(inserts, 1, 'message text alone must not trigger a retry')

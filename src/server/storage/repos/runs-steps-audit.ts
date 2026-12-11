@@ -55,11 +55,10 @@ function isOriginQuarantinedBlockedParent(
   )
 }
 
-
 /** True when `error` (or any error in its `.cause` chain) carries SQLite's typed `SQLITE_CONSTRAINT_UNIQUE` code. */
 function isSqliteUniqueViolation(error: unknown): boolean {
   const seen = new Set<unknown>()
-  for (let cur: unknown = error; cur && typeof cur === 'object' && !seen.has(cur); ) {
+  for (let cur: unknown = error; cur && typeof cur === 'object' && !seen.has(cur);) {
     seen.add(cur)
     const rec = cur as { errcode?: unknown; cause?: unknown }
     if (rec.errcode === SQLITE_CONSTRAINT_UNIQUE) return true
