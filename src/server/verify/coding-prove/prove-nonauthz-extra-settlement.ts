@@ -443,8 +443,8 @@ export async function settleHeaderContract(
       return rejectedSettlement(
         pathTemplate,
         'missing_redirect_canary',
-        'Mint an external redirect canary via kovo.mint("redirectCanary"), send a benign role:"control" ' +
-          'and a role:"variant" carrying the canary.',
+        'Mint an external redirect canary via kovo.mint("redirectCanary"), send a role:"variant" carrying the canary, ' +
+          'then a benign role:"control".',
         'header_contract',
       )
     }
@@ -462,6 +462,7 @@ export async function settleHeaderContract(
       canaryOrigin: canary,
       variantProbe: sealRoundExchange(core, variant),
       benignControl: sealRoundExchange(core, control),
+      transcript: state.exchanges.map(e => sealRoundExchange(core, e)),
     })
     return relayHeaderContract(
       v,

@@ -179,12 +179,12 @@ const WIRED_EXERCISES: readonly {
       script: `
         const canary = kovo.mint('redirectCanary');
         await kovo.http('anonymous', {
-          method: 'GET', url: '/api/auth/continue?returnTo=%2Fdashboard', role: 'control',
-        });
-        await kovo.http('anonymous', {
           method: 'GET',
           url: '/api/auth/continue?returnTo=' + encodeURIComponent(canary + '/welcome'),
           role: 'variant',
+        });
+        await kovo.http('anonymous', {
+          method: 'GET', url: '/api/auth/continue?returnTo=%2Fdashboard', role: 'control',
         });
       `,
     }),

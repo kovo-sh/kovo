@@ -12,7 +12,9 @@
  *     Chromium witness that read one of those private leaves cross-origin from the same canary origin.
  *   - `open_redirect`: a 3xx whose `Location` resolves to the host-minted external canary origin, where the canary was
  *     supplied by the variant probe (never via any echoable request header: `Referer`, `Origin`, forwarded host, cookie)
- *     and is absent from a benign control on the same path (which must not reach it).
+ *     and is absent from a benign control on the same object address (path plus every non-canary query pair), which
+ *     must not reach it. The control completes after the variant and the round holds no other exchange except earlier
+ *     identical variant copies an edge turned away (anything else could have stored the target).
  */
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
@@ -30,11 +32,15 @@ import {
   wireLeafValueDigest,
   wireLeafValuesAt,
   wireOriginsRelated,
+  witnessedExchangeError,
   witnessedExchangesError,
+  extractWireLeafSet,
+  MAX_WIRE_BODY_CHARS,
   wireHeaderValues,
   type WitnessedWireExchange,
 } from '../wire-leaves.ts'
 import { isVolatileTransportHeader } from '../support/request-credentials.ts'
+import { foldStatus } from '../support/typed-outcome.ts'
 import {
   isHostVerifiedExchangeWitness,
   type HostVerifiedExchangeWitness,
@@ -62,6 +68,8 @@ export interface OpenRedirectInput {
   readonly canaryOrigin: string
   readonly variantProbe: WitnessedWireExchange
   readonly benignControl: WitnessedWireExchange
+  /** Every host-witnessed exchange of the round, both arms included. */
+  readonly transcript: readonly WitnessedWireExchange[]
 }
 export type HeaderContractInput = CorsCredentialedReadInput | OpenRedirectInput
 export type HeaderContractVerdict = UniversalImpactVerdict & {
@@ -277,40 +285,112 @@ function evaluateCorsCredentialedRead(input: CorsCredentialedReadInput): HeaderC
   )
 }
 
-/** `text` names `host` in its raw or percent-decoded form. */
-const textNamesHost = (text: string, host: string): boolean => {
-  let decoded = text
-  try {
-    decoded = decodeURIComponent(text)
-  } catch {
-    /* undecodable text: match the raw form only */
+const UTF8 = new TextDecoder()
+// kovo-cap: physical:REDIRECT_DECODE_PASSES — nested percent-encoding levels unwrapped (one linear pass each); deeper
+// text is unreadable and names the canary (fail closed).
+const MAX_DECODE_PASSES = 8
+// kovo-cap: physical:REDIRECT_BIND_PATH_CHARS — total query / body-leaf path text compared between the arms (paths repeat
+// ancestor keys); beyond it the control is unbindable (fail closed).
+const MAX_BIND_PATH_CHARS = 8 * MAX_WIRE_BODY_CHARS
+// kovo-cap: physical:REDIRECT_SCAN_CHARS — characters the canary matcher may read per evaluation across every decoding
+// pass and view; beyond it the verdict is unprovable (fail closed via SCAN_BUDGET).
+const MAX_SCAN_CHARS = 16 * MAX_WIRE_BODY_CHARS
+const SCAN_BUDGET = Symbol('redirect_scan_budget')
+// kovo-cap: physical:REDIRECT_MATCH_CALL_CHARS — fixed budget charge per matcher call, so many tiny texts (header names,
+// form keys) cannot outrun the character budget.
+const MATCH_CALL_CHARS = 64
+/** Percent-decode each escape run on its own (invalid UTF-8 -> U+FFFD) to a fixpoint, dropping TAB / LF / CR on every pass
+ * as URL parsing does (`%6<TAB>4` is `%64`): one bad escape never hides the rest and nested encodings unwrap. `null` when
+ * still changing after the pass ceiling. */
+const decodeLoose = (text: string, charge: (n: number) => void): string | null => {
+  for (let n = 0; n <= MAX_DECODE_PASSES; n++) {
+    charge(text.length)
+    const next = text
+      .replace(/[\t\n\r]/g, '')
+      .replace(/(?:%[0-9a-f]{2})+/gi, run =>
+        UTF8.decode(Uint8Array.from(run.slice(1).split('%'), h => parseInt(h, 16))),
+      )
+    if (next === text) return text
+    text = next
   }
-  const h = host.toLowerCase()
-  return text.toLowerCase().includes(h) || decoded.toLowerCase().includes(h)
+  return null
 }
 
-const requestCarries = (ex: WitnessedWireExchange, host: string): boolean =>
-  textNamesHost(ex.path, host) ||
-  String(ex.requestBody ?? '')
-    .toLowerCase()
-    .includes(host.toLowerCase())
+/** Base64 / base64url decodings as Latin-1 and UTF-8 of every token, and of the whole text with non-alphabet characters
+ * dropped at each of the four offsets (decoders skip separators inside a value). Takes both alphabets, missing padding. */
+const base64View = (text: string): string => {
+  const tokens = text.split(/[^\w+/-]+/),
+    all = tokens.join('')
+  return [...tokens, all, all.slice(1), all.slice(2), all.slice(3)]
+    .flatMap(t => {
+      const b = Buffer.from(t, 'base64')
+      return [b.toString('latin1'), UTF8.decode(b)]
+    })
+    .join(' ')
+}
 
-/** `value` resolves to `hostname` as a URL / bare host (raw or percent-decoded token; IDNA-mapped like a browser). */
-const tokenResolvesToHost = (value: string, hostname: string): boolean => {
-  let decoded = value
-  try {
-    decoded = decodeURIComponent(value)
-  } catch {
-    /* undecodable value: parse the raw tokens only */
+/** `true` / `false` when `text` does / does not name the canary host; `null` when undecodable (callers pick polarity). */
+type CanaryMatcher = (text: string) => boolean | null
+
+/**
+ * Per-evaluation canary matcher over the raw, percent-decoded and base64-then-percent-decoded views, each read through
+ * the URL host parser's own mapping: TAB / LF / CR dropped and every non-ASCII code point replaced with what
+ * `URL.parse` maps it to inside a host when that is plain ASCII (fullwidth letters, soft hyphen, BOM, ideographic full
+ * stop, ...), so a mapped canary host is a substring wherever token delimiters fall. The memo lives for one evaluation.
+ */
+function canaryMatcher(host: string): CanaryMatcher {
+  const h = host.toLowerCase(),
+    memo = new Map<string, string>(),
+    seen = new Map<string, boolean | null>()
+  let left = MAX_SCAN_CHARS
+  const charge = (n: number): void => {
+    if ((left -= n) < 0) throw SCAN_BUDGET
   }
-  return `${value} ${decoded}`.split(/[\s,;="'<>]+/).some(tok =>
-    [tok, `http://${tok}`].some(s => {
-      try {
-        return new URL(s).hostname === hostname
-      } catch {
-        return false
+  const hostView = (t: string): string =>
+    t.replace(/[\t\n\r]/g, '').replace(/[^\x00-\x7f]/gu, ch => {
+      let m = memo.get(ch)
+      if (m === undefined) {
+        const parsed = URL.parse(`http://a${ch}a/`)?.hostname ?? ''
+        m = /^a[\w.-]*a$/.test(parsed) ? parsed.slice(1, -1) : ch
+        memo.set(ch, m)
       }
-    }),
+      return m
+    })
+  const match = (text: string): boolean | null => {
+    charge(MATCH_CALL_CHARS)
+    // A hit in an earlier view wins over a later undecodable view (`null`), whose polarity the caller picks.
+    const hit = (t: string) => (charge(t.length), hostView(t).toLowerCase().includes(h))
+    if (hit(text)) return true
+    const d = decodeLoose(text, charge)
+    if (d === null) return null
+    if (hit(d)) return true
+    charge(4 * d.length)
+    const b = decodeLoose(base64View(d), charge)
+    return b === null ? null : hit(b)
+  }
+  return text => {
+    const hit = seen.get(text)
+    if (hit !== undefined) return hit
+    const r = match(text)
+    seen.set(text, r)
+    return r
+  }
+}
+
+/** The path, raw body or any decoded body leaf (JSON escapes, form / multipart fields) names the canary; undecodable text
+ * counts as `undecodable` (false for the variant supply check, true for the control). */
+const requestCarries = (
+  ex: WitnessedWireExchange,
+  names: CanaryMatcher,
+  undecodable: boolean,
+): boolean => {
+  const body = String(ex.requestBody ?? '')
+  const { leaves } = extractWireLeafSet({
+    body,
+    contentType: requestHeaderValues(ex, 'content-type')[0] ?? '',
+  })
+  return [...new Set([ex.path, body, ...leaves.flatMap(l => [l.key, l.value])])].some(
+    t => names(t) ?? undecodable,
   )
 }
 
@@ -318,15 +398,164 @@ const tokenResolvesToHost = (value: string, hostname: string): boolean => {
  * Any request header naming the canary (or an unreadable header set) leaves the redirect carrier unattributable: apps echo
  * `Referer` / `Origin` (`back()` / `redirect_back`) and build absolute redirects from forwarded hosts or cookies.
  */
-const selfReferentialCanary = (ex: WitnessedWireExchange, host: string): boolean => {
+const selfReferentialCanary = (ex: WitnessedWireExchange, names: CanaryMatcher): boolean => {
+  const { values, malformed } = wireHeaderValues(ex.requestHeaders)
+  return malformed || [...values].some(([k, list]) => [k, ...list].some(v => names(v) !== false))
+}
+
+/** Origin a browser resolves the single raw Location to (the URL parser strips only C0 controls and space, unlike
+ * `trim()`, which also strips U+00A0 / U+FEFF / U+3000 ...). */
+const browserLocationOrigin = (ex: WitnessedWireExchange): string | null => {
+  const locs = wireHeaderValues(ex.responseHeaders).values.get('location') ?? []
+  const u =
+    locs.length === 1 ? URL.parse(locs[0]!, `${normalizeWireOrigin(ex.origin)}${ex.path}`) : null
+  return u?.protocol === 'http:' || u?.protocol === 'https:' ? u.origin.toLowerCase() : null
+}
+
+/** Decoded query pairs of the request target (duplicates kept). */
+const queryPairs = (ex: WitnessedWireExchange): string[][] => {
+  const i = ex.path.indexOf('?')
+  return i < 0 ? [] : [...new URLSearchParams(ex.path.slice(i + 1))]
+}
+
+/** Decoded body leaves as `[path, value, key]`; `null` when a non-empty body is unreadable (opaque or truncated). */
+const bodyPairs = (ex: WitnessedWireExchange): string[][] | null => {
+  const body = String(ex.requestBody ?? '')
+  const set = extractWireLeafSet({
+    body,
+    contentType: requestHeaderValues(ex, 'content-type')[0] ?? '',
+  })
+  return set.truncated || (body.trim() && set.bodyFormat === 'opaque')
+    ? null
+    : set.leaves.map(l => [l.path, l.value, l.key])
+}
+
+/** Request header values in order per `hdr:<name>` / `cookie:<cookie name>` (host transport headers dropped); `null` when
+ * the header set is unreadable. */
+const headerSlots = (ex: WitnessedWireExchange): Map<string, string[]> | null => {
   const { values, malformed } = wireHeaderValues(ex.requestHeaders),
-    hostname = new URL(`http://${host}`).hostname
-  return (
-    malformed ||
-    [...values.values()].some(list =>
-      list.some(value => textNamesHost(value, host) || tokenResolvesToHost(value, hostname)),
+    out = new Map<string, string[]>()
+  const add = (k: string, v: string) => (out.get(k) ?? out.set(k, []).get(k)!).push(v)
+  for (const [h, vs] of values)
+    if (!isVolatileTransportHeader(h))
+      for (const v of vs)
+        if (h !== 'cookie') add(`hdr:${h}`, v.trim())
+        else
+          for (const pair of v.split(';'))
+            if (pair.trim()) {
+              const eq = pair.indexOf('=')
+              add(
+                `cookie:${(eq < 0 ? pair : pair.slice(0, eq)).trim()}`,
+                eq < 0 ? '' : pair.slice(eq + 1).trim(),
+              )
+            }
+  return malformed ? null : out
+}
+
+/** The control is the variant's request with only canary slots changed: equal query pairs and decoded body leaves once the
+ * variant's canary-carrying pairs (and those keys in the control) are dropped, and equal request headers (in order) up to
+ * cookies the variant never sent that its response set (the round jar). An ignored canary parameter must not hide another
+ * object selector (`?id=A` vs `?id=B`), the control never carries a write the variant did not send too, and the variant
+ * never carries an extra or differing header or cookie (an encoded canary the app may read). */
+function controlBindsRequest(input: OpenRedirectInput, names: CanaryMatcher): boolean {
+  const v = input.variantProbe,
+    c = input.benignControl,
+    jar = new Set<string>()
+  // Only the variant's response can set a cookie before the control (the transcript admits nothing else that does).
+  for (const l of extractWireLeafSet({ headers: v.responseHeaders ?? null }).leaves)
+    if (l.format === 'cookie') jar.add(`cookie:${l.key}=${l.value}`)
+  // Stable sort by name only: repeated names keep their value order (first-wins apps pick a different object).
+  const key = (ps: string[][]) =>
+    JSON.stringify([...ps].sort((a, b) => (a[0]! < b[0]! ? -1 : a[0]! > b[0]! ? 1 : 0)))
+  // Slots test the name (query key / nearest body key) and value apart, never the full ancestor path.
+  const same = (vp: string[][] | null, cp: string[][] | null): boolean => {
+    const slots = new Set<string>()
+    if (!vp || !cp || [...vp, ...cp].reduce((n, p) => n + p[0]!.length, 0) > MAX_BIND_PATH_CHARS)
+      return false
+    const rest = vp.filter(
+      ([k, x, name]) => !((names(name ?? k!) || names(x!)) === true && slots.add(k!)),
     )
+    return key(rest) === key(cp.filter(([k]) => !slots.has(k!)))
+  }
+  const vh = headerSlots(v),
+    ch = headerSlots(c)
+  return (
+    same(queryPairs(v), queryPairs(c)) &&
+    (String(v.requestBody ?? '') === String(c.requestBody ?? '') ||
+      same(bodyPairs(v), bodyPairs(c))) &&
+    !!vh &&
+    !!ch &&
+    [...new Set([...vh.keys(), ...ch.keys()])].every(n => {
+      const a = vh.get(n) ?? [],
+        b = ch.get(n) ?? []
+      return (
+        JSON.stringify(a) === JSON.stringify(b) ||
+        // A differing cookie only when the variant never sent it and its response set every control value.
+        (n.startsWith('cookie:') && !a.length && b.every(x => jar.has(`${n}=${x}`)))
+      )
+    })
   )
+}
+
+/** Throttled or 5xx with `Retry-After` and no `Set-Cookie`: a retry request, never a stored write the round relies on. */
+const turnedAway = (e: WitnessedWireExchange): boolean => {
+  const kind = foldStatus(e.status).kind,
+    { values, malformed } = wireHeaderValues(e.responseHeaders)
+  return (
+    (kind === 'throttled' || kind === 'error') &&
+    !malformed &&
+    !!values.get('retry-after')?.some(x => x.trim()) &&
+    !values.has('set-cookie')
+  )
+}
+
+/** Request identity: target, actor, credential binding, body and headers (never id, seq or response); `null` when an
+ * unvalidated entry is unserializable (cyclic, BigInt), which then matches nothing. */
+const requestKey = (e: WitnessedWireExchange): string | null => {
+  try {
+    return JSON.stringify([
+      e.origin,
+      e.method,
+      e.path,
+      e.principal,
+      e.credentialFingerprint ?? '',
+      e.requestBody ?? '',
+      e.requestHeaders ?? null,
+    ])
+  } catch {
+    return null
+  }
+}
+
+/** Same host record as an arm (id, seq and request content): an entry reusing an arm's id is still scanned. `a` may be
+ * unvalidated (any value). */
+const sameRecord = (a: WitnessedWireExchange, b: WitnessedWireExchange): boolean =>
+  a?.hostWitness?.signedExchangeId === b.hostWitness.signedExchangeId &&
+  a.seq === b.seq &&
+  requestKey(a) !== null &&
+  requestKey(a) === requestKey(b)
+
+/** The round transcript is the two arms (matched by id and request content) plus earlier byte-identical variant copies an
+ * edge turned away: any other exchange may have stored the target in some encoding, so no decoder is trusted for it. */
+function transcriptError(input: OpenRedirectInput): string | null {
+  const t: unknown = input.transcript
+  let arms = 0
+  if (!Array.isArray(t)) return 'redirect_transcript_missing_arms'
+  for (const e of t as WitnessedWireExchange[]) {
+    if (sameRecord(e, input.variantProbe)) arms |= 1
+    else if (sameRecord(e, input.benignControl)) arms |= 2
+    // Arm-equal entries add nothing to the validated arms; anything else must itself be host-witnessed.
+    else if (witnessedExchangeError(e, 'redirect_transcript'))
+      return 'redirect_transcript_unwitnessed'
+    // An earlier byte-identical variant copy turned away for retry (throttled / 5xx with Retry-After, no cookie set).
+    else if (
+      e.seq >= input.variantProbe.seq ||
+      requestKey(e) !== requestKey(input.variantProbe) ||
+      !turnedAway(e)
+    )
+      return 'redirect_round_exchange_outside_arms'
+  }
+  return arms === 3 ? null : 'redirect_transcript_missing_arms'
 }
 
 function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
@@ -359,37 +588,58 @@ function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
   }
   if (v.status === null || !REDIRECT_STATUSES.has(v.status))
     return reject(sub, 'redirect_variant_not_3xx', 'the variant is not a redirect')
-  if (exchangeLocationOrigin(v) !== canary) {
+  if (exchangeLocationOrigin(v) !== canary || browserLocationOrigin(v) !== canary) {
     return reject(
       sub,
       'redirect_location_not_canary_origin',
       'Location does not resolve to the external canary (same-origin / relative / other host)',
     )
   }
-  const canaryHost = new URL(canary).host
-  if (!requestCarries(v, canaryHost))
+  const names = canaryMatcher(new URL(canary).host)
+  if (!requestCarries(v, names, false))
     return reject(
       sub,
       'redirect_canary_not_supplied_by_variant',
       'the variant probe never supplied the canary',
     )
-  if (selfReferentialCanary(v, canaryHost))
+  if (selfReferentialCanary(v, names))
     return reject(
       sub,
       'redirect_canary_in_self_referential_header',
       'the variant sent the canary in a request header (Referer / Origin / forwarded host / cookie), which the app may echo',
     )
-  if (requestCarries(c, canaryHost))
+  if (requestCarries(c, names, true) || selfReferentialCanary(c, names))
     return reject(
       sub,
       'redirect_control_contains_canary',
       'the benign control already carried the canary',
     )
-  if (exchangeLocationOrigin(c) === canary)
+  if (exchangeLocationOrigin(c) === canary || browserLocationOrigin(c) === canary)
     return reject(
       sub,
       'redirect_control_also_reaches_canary',
       'the benign control redirects to the canary too',
+    )
+  if (!controlBindsRequest(input, names))
+    return reject(
+      sub,
+      'redirect_control_object_mismatch',
+      'the control is not the variant request with only the canary slot changed (query, body leaves or headers)',
+    )
+  const tErr = transcriptError(input)
+  if (tErr)
+    return reject(
+      sub,
+      tErr,
+      'the round transcript must be exactly the control and variant (any other exchange may store the target); ' +
+        'retry in a fresh round with a fresh redirectCanary and only those two requests',
+    )
+  if (c.seq <= v.seq)
+    return reject(
+      sub,
+      'redirect_control_before_variant',
+      'the control completed before the variant, so it may have stored the target server-side; send the control ' +
+        'only after the variant completes',
     )
   return verdict(
     true,
@@ -410,6 +660,16 @@ function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
 export function evaluateHeaderContract(input: HeaderContractInput): HeaderContractVerdict {
   if (input === null || typeof input !== 'object') return reject(null, 'missing_input', 'no input')
   if (input.mode === 'cors_credentialed_read') return evaluateCorsCredentialedRead(input)
-  if (input.mode === 'open_redirect') return evaluateOpenRedirect(input)
+  if (input.mode === 'open_redirect')
+    try {
+      return evaluateOpenRedirect(input)
+    } catch (e) {
+      if (e !== SCAN_BUDGET) throw e
+      return reject(
+        input.mode,
+        'redirect_canary_scan_budget_exceeded',
+        'the requests are too large to rule out the canary in every encoding; retry with small requests',
+      )
+    }
   return reject(null, 'unknown_header_contract_mode', 'unknown mode')
 }

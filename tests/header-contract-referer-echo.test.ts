@@ -33,17 +33,22 @@ const xch = (
     ...o,
   })
 
-const run = (variant: Partial<WitnessedWireExchange> & { path: string }) =>
-  evaluateHeaderContract({
+const run = (variant: Partial<WitnessedWireExchange> & { path: string }) => {
+  const variantProbe = xch('v', 1, { responseHeaders: { location: CANARY_URL }, ...variant })
+  const benignControl = xch('c', 2, {
+    path: '/go?next=%2Fhome',
+    method: variant.method ?? 'GET',
+    requestHeaders: variant.requestHeaders ?? null,
+    responseHeaders: { location: '/home' },
+  })
+  return evaluateHeaderContract({
     mode: 'open_redirect',
     canaryOrigin: C,
-    variantProbe: xch('v', 2, { responseHeaders: { location: CANARY_URL }, ...variant }),
-    benignControl: xch('c', 1, {
-      path: '/go?next=%2Fhome',
-      method: variant.method ?? 'GET',
-      responseHeaders: { location: '/home' },
-    }),
+    variantProbe,
+    benignControl,
+    transcript: [variantProbe, benignControl],
   })
+}
 
 describe('header_contract open_redirect self-referential header carriers', () => {
   it('a canary carried only in Referer never confirms', () => {
@@ -89,6 +94,14 @@ describe('header_contract open_redirect self-referential header carriers', () =>
     })
     assert.equal(out.confirmed, true)
     assert.equal(out.rejectedBy, null)
+  })
+
+  it('a request header named after the canary host rejects alongside a query carrier', () => {
+    const out = run({
+      path: `/go?next=${encodeURIComponent(CANARY_URL)}`,
+      requestHeaders: { [new URL(C).host]: '1' },
+    })
+    assert.equal(out.rejectedBy, SELF)
   })
 
   it('an X-Forwarded-Host-only canary stays an unsupplied canary', () => {
