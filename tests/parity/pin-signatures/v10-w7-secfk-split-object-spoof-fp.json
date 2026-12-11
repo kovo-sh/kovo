@@ -1,0 +1,4 @@
+{
+  "id": "v10-w7-secfk-split-object-spoof-fp",
+  "signature": "tenancy_canary/secondary_fk_not_persisted_in_object"
+}

@@ -1,0 +1,4 @@
+{
+  "id": "authz-cross-tenant-2xx-denial-envelope-fp",
+  "signature": "proof_receipt/impact:oracle_disagreement"
+}

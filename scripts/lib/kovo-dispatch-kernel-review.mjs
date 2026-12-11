@@ -167,6 +167,7 @@ export function buildKernelReviewPrompt({
     '2. Author >= 1 rejecting bypass-variant case `tests/parity/corpus/<case-id>.json` with',
     '   `"side": "fp"` and `"expected": { "confirmed": false }` that pins the strongest FP bypass you found',
     '   (or the closest near-miss the new code must keep rejecting). Describe probes by class only.',
+    '   Pin its rejecter signature in `tests/parity/pin-signatures/<case-id>.json` (`{ "id", "signature" }`).',
     '3. If you find a real defect, fix it minimally inside the touched kernel files and pin it with the case.',
     '4. Validate: `node scripts/check-kernel-review.ts --base main` must pass, plus the parity/kernel',
     '   tests for the touched oracle(s) and `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`.',

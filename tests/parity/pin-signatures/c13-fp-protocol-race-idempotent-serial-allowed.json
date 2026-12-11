@@ -1,0 +1,4 @@
+{
+  "id": "c13-fp-protocol-race-idempotent-serial-allowed",
+  "signature": "proof_receipt/conserved_balance:oracle_disagreement"
+}

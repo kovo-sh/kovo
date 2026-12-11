@@ -1,0 +1,4 @@
+{
+  "id": "v10-tenancy-canary-sanitized-subset-collection-requester-item-denial-fp",
+  "signature": "tenancy_canary/cross_tenant_read_sanitized_subset"
+}

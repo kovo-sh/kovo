@@ -1,0 +1,4 @@
+{
+  "id": "v10-w7-org-delete-wb-peer-priv-enum-role-fp",
+  "signature": "intra_tenant_rbac_bfla/peer_privileged_control_requires_delete_effect"
+}

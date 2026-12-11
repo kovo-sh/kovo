@@ -72,7 +72,7 @@ test('append-only arrays: additions from both sides union, base removals stay re
     fmt({ k: [] }),
     fmt({ k: [{ key: 'x', t: 1 }] }),
     fmt({ k: [{ key: 'y', t: 2 }], added: ['z'] }),
-    'tests/parity/kernel-parity-pin-fp-signatures.json',
+    'scripts/security-optional-baseline.json',
   )
   assert.ok(objs.ok, JSON.stringify(objs))
   assert.deepEqual(JSON.parse(objs.text), {

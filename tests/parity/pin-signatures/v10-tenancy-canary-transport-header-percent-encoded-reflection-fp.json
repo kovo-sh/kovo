@@ -1,0 +1,4 @@
+{
+  "id": "v10-tenancy-canary-transport-header-percent-encoded-reflection-fp",
+  "signature": "tenancy_canary/canary_reflected_from_request"
+}
