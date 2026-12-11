@@ -32,6 +32,7 @@ const FACADE_VALUE_EXPORTS = [
   'isScrubbableDerivedValue',
   'isSessionExpired',
   'listProjectPersonas',
+  'loadRunPersonaKeyring',
   'normalizeBrowserStorageBundle',
   'normalizeImportedSecret',
   'normalizePersonaBundle',

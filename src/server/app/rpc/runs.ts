@@ -1,7 +1,8 @@
 /** RPC handlers for run lifecycle, commands, and run-scoped readers (`src/actions.ts` run server functions). */
 import type { z } from 'zod'
 import type { newRun, runCommand } from '../../../domain.ts'
-import { personaSecrets, resolveRunPersonas } from '../../boundary/custody/vault.ts'
+import { loadRunPersonaKeyring } from '../../boundary/custody/vault.ts'
+import { requireRedactionKeyring } from '../../core/result/stage-result.ts'
 import { runDiscoverySubdomainsForRun } from '../../discovery/surface/subdomain-discovery.ts'
 import type { RunDiscoverySubdomainsResult } from '../../discovery/surface/subdomain-discovery.ts'
 import { modelReady } from '../../runtime/llm/model-settings.ts'
@@ -253,7 +254,7 @@ function runFsScope(db: Store, data: RunFsRequest) {
   if (run.projectId !== data.projectId) throw new Error('RUN_FS_FORBIDDEN: run does not belong to this project.')
   return {
     dir: resolveRunFsDir(db.directory, data.root, run.id),
-    secrets: personaSecrets(resolveRunPersonas(db, run.projectId, run.approvedPersonaIds)),
+    secrets: requireRedactionKeyring([loadRunPersonaKeyring(db, run)], 'run files'),
     zdr: isZdrModeEnabled(),
   }
 }
