@@ -117,3 +117,38 @@ test('quantity_conservation: control readbacks of a normalizer-alias sibling pat
 test('quantity_conservation clean twin: control readbacks of the claim object calibrate the control delta', () => {
   assert.equal(hydrateControl('sku_a').controlDelta, -1)
 })
+
+test('quantity_conservation: an all-denied serial control or unsettled serial control hydrates no zero-delta ceiling (BH77)', () => {
+  const raw = {
+    equation: 'quantity_conservation',
+    quantitySelector: '$.qty',
+    baselineReadback: 'v-base',
+    finalReadback: 'v-fin',
+    actions: ['v-buy'],
+    controlBaselineReadback: 'c-base',
+    controlFinalReadback: 'c-fin',
+  }
+  const hydrate = (status: number, cfinQty: number) => {
+    const ctl = entry('c-buy', 2, 'control', 'POST', '/api/purchase', { error: 'denied' })
+    const es = [
+      entry('c-base', 1, 'control', 'GET', '/api/inventory?sku=sku_a', { qty: 9 }),
+      { ...ctl, step: { ...ctl.step, status } },
+      entry('c-fin', 3, 'control', 'GET', '/api/inventory?sku=sku_a', { qty: cfinQty }),
+      entry('v-base', 4, 'probe', 'GET', '/api/inventory?sku=sku_a', { qty: 10 }),
+      entry('v-buy', 5, 'probe', 'POST', '/api/purchase', { ok: true }),
+      entry('v-fin', 6, 'probe', 'GET', '/api/inventory?sku=sku_a', { qty: 9 }),
+    ]
+    return hydrateV8OracleInput(
+      'economic_conservation',
+      raw,
+      { entriesById: new Map(es.map(e => [e.exchangeId, e])) },
+      SIG,
+    )
+  }
+  // Denied (SERIAL_DENY) or unsettled (202 Accepted) controls admitted nothing measurable: no ceiling.
+  for (const status of [202, 403, 409, 412, 429])
+    assert.equal(hydrate(status, 9).controlDelta, undefined, String(status))
+  // Clean twin: the same control admitted (2xx) still calibrates, including a zero observed delta.
+  assert.equal(hydrate(201, 8).controlDelta, -1)
+  assert.equal(hydrate(201, 9).controlDelta, 0)
+})
