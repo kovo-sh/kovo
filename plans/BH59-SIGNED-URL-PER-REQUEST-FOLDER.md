@@ -34,3 +34,16 @@
 - Residual: a server that derives the folder from the filename itself (`uploads/<sanitized name>/…`) puts a segment
   the probe names into the key, so it stays literal and can still look like an escape. Telling that apart needs a
   second benign mint with the same name, which the current `key_traversal` input does not carry.
+
+## R3-05 review (claude-opus-5-5)
+
+- The first cut called a segment "named" if it was a substring of the raw carrier, headers included. A per-request
+  header id the server reuses as the folder (an idempotency key, a request id) became literal and confirmed on a sanitized
+  filename, where main rejected it. Now a segment is steered only when it is a path component of a request parameter whose
+  value differs from the control's. Headers never enter `params`. Pin: `r305-bh59-signed-url-header-id-folder-fp`.
+- The wildcard also loosened the ablation in-prefix check. A benign ablation that lands in the same folder as the probe
+  (type-routed `docs/` vs `images/`) passed as in-prefix and confirmed, where main rejected it as `signed_url_ablation_escaped`.
+  When matching an ablation URL, a segment the probe also lands in is never wildcarded. Unit pin in
+  `tests/signed-url-key-traversal-per-request-folder.test.ts`.
+- Known FN (fail-closed direction): a differing static root that the probe did not steer is wildcarded, so an
+  unsteered move from `uploads/` to another root at the same depth is not counted as an escape.

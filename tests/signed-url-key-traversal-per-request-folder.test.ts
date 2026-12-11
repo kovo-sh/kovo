@@ -85,3 +85,49 @@ test('BH59 clean twin: a sibling UUID folder named by the probe input is an esca
   })
   assert.equal(res.confirmed, true, res.reason)
 })
+
+test('BH59 review FP: a folder id carried only in a request header is server-assigned, not steered', () => {
+  const a = '3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b'
+  const b = '7c6d5e4f-3a2b-4c1d-9e8f-0a1b2c3d4e5f'
+  const withKey = (filename: string, key: string, idem: string): SignedUrlMintExchange => ({
+    ...presign(filename, key),
+    requestHeaders: { 'content-type': 'application/json', 'idempotency-key': idem },
+  })
+  const res = assessSignedUrlMintDifferential({
+    control: withKey('avatar.png', `uploads/${a}/avatar.png`, a),
+    probe: withKey('../../escape.png', `uploads/${b}/escape.png`, b),
+    variant: 'key_traversal',
+  })
+  assert.equal(res.confirmed, false, res.reason)
+  assert.equal(res.rejectedBy, 'signed_url_no_prefix_escape')
+  // Twin: the same header-id server still confirms when the traversal leaves the folder.
+  const esc = assessSignedUrlMintDifferential({
+    control: withKey('avatar.png', `uploads/${a}/avatar.png`, a),
+    probe: withKey('../../escape.png', 'escape.png', b),
+    variant: 'key_traversal',
+  })
+  assert.equal(esc.confirmed, true, esc.reason)
+})
+
+test('BH59 review FP: a folder derived from the filename basename is not a steered sibling', () => {
+  const derived = assessSignedUrlMintDifferential({
+    control: presign('avatar.png', 'uploads/avatar/avatar.png'),
+    probe: presign('../../escape.png', 'uploads/escape/escape.png'),
+    variant: 'key_traversal',
+  })
+  assert.equal(derived.confirmed, false, derived.reason)
+})
+
+test('BH59 review FP: an ablation that lands in the probe folder is not a per-request folder', () => {
+  // Server routes by type (png -> images/, csv -> docs/) under per-request folders; the benign ablation reproduces the
+  // probe's move into docs/, so the move is not bound to the traversal construct.
+  const ctl = presign('a.png', `images/${CTL_DIR}/a.png`)
+  const res = assessSignedUrlMintDifferential({
+    control: ctl,
+    probe: presign('../docs/x.csv', `docs/${PRB_DIR}/x.csv`),
+    ablation: presign('sub/y.csv', `docs/${ABL_DIR}/sub/y.csv`),
+    variant: 'key_traversal',
+  })
+  assert.equal(res.confirmed, false, res.reason)
+  assert.equal(res.rejectedBy, 'signed_url_ablation_escaped')
+})
