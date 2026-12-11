@@ -83,6 +83,8 @@ import { formatSoloFanoutLine, partitionSolo, runRollingFanout, soloFanoutSlots 
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
   from './lib/merge-batch-publish.mts'
 import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
+import { isManifestOnlyConflict, mergeTreeConflictPaths, resolveManifestConflict, resolveManifestConflictDetached }
+  from './lib/merge-train-manifest-conflict.mts'
 export { DEFAULT_GATE_CMD, buildReusable, fastForward, runPostLandingHooks }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -135,7 +137,12 @@ export function buildTip(repo, baseSha, branches, idEnv = identityEnv(repo)) {
     if (isAncestor(repo, b.sha, head)) { included.push(b); continue }
     if (isAncestor(repo, head, b.sha)) { head = b.sha; included.push(b); continue }
     const mt = git(repo, ['merge-tree', '--write-tree', '--no-messages', head, b.sha], { allowFail: true })
-    if (!mt.ok) { conflicts.push(b); continue }
+    if (!mt.ok) { // manifest-only conflicts regenerate (lib/merge-train-manifest-conflict.mts); all else fails closed
+      const rr = isManifestOnlyConflict(mergeTreeConflictPaths(repo, head, b.sha) ?? []) && resolveManifestConflictDetached({
+        repo, head, branch: b, message: `Merge ${b.name} (merge batch)`, env: { ...process.env, ...idEnv } })
+      if (rr && rr.ok) { head = rr.sha; included.push(b) } else conflicts.push(b)
+      continue
+    }
     const tree = mt.out.split('\n')[0]
     head = git(repo, ['commit-tree', tree, '-p', head, '-p', b.sha, '-m', `Merge ${b.name} (merge batch)`], { env: idEnv }).out
     included.push(b)
@@ -553,7 +560,8 @@ async function runBatch(rawOpts, deps, buildCache) {
       git(repo, ['worktree', 'add', '--quiet', '--detach', wt, startBase])
       for (const b of pending) {
         const pre = git(wt, ['rev-parse', 'HEAD']).out
-        if (!git(wt, ['merge', '--no-edit', '-q', '-m', `Merge ${b.name} (merge batch preflight)`, b.sha], { env: idEnv, allowFail: true }).ok) {
+        if (!git(wt, ['merge', '--no-edit', '-q', '-m', `Merge ${b.name} (merge batch preflight)`, b.sha], { env: idEnv, allowFail: true }).ok
+          && !resolveManifestConflict({ worktree: wt, base: pre, branch: b.name, depsSource: repo, env: { ...process.env, ...idEnv } }).ok) {
           git(wt, ['merge', '--abort'], { allowFail: true }); git(wt, ['reset', '--hard', '-q', pre], { allowFail: true })
           set(b.name, 'CONFLICT_DEFERRED', b.sha, 'conflicts with an earlier batch branch; re-queue after this batch')
           continue
