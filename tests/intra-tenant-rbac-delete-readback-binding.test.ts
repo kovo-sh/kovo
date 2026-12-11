@@ -253,3 +253,72 @@ test('REST readback paths are literal and member routes never take the parent fa
     'a member-route collection readback is a route-family match',
   )
 })
+
+test('RPC delete readback never binds a bare integer id across entity types (R3-05 round 3)', () => {
+  const runGql = (id: string, readField: string) => {
+    const del = {
+      query: 'mutation RemoveMember($id: ID!) { removeMember(id: $id) { removed } }',
+      variables: { id },
+    }
+    const rd = {
+      query: `query Read($id: ID!) { ${readField}(id: $id) { id name } }`,
+      variables: { id },
+    }
+    const gql = (
+      exchangeId: string,
+      seq: number,
+      body: object,
+      who: typeof ownerA | typeof memberA | null,
+      responseJson: unknown,
+      status = 200,
+    ) =>
+      ex({
+        exchangeId,
+        seq,
+        method: 'POST',
+        path: '/graphql',
+        ...(who ?? {}),
+        status,
+        requestBody: body,
+        responseJson,
+      })
+    const done = { data: { removeMember: { removed: true } } }
+    const p = gql('g_priv', 1, del, ownerA, done)
+    return evaluateIntraTenantRbac({
+      probeExchange: gql('g_probe', 4, del, memberA, done),
+      privilegedControlExchange: p,
+      beforeReadExchange: gql('g_before', 2, rd, ownerA, {
+        data: { [readField]: { id, name: 'x' } },
+      }),
+      afterReadExchange: gql('g_after', 5, rd, ownerA, { data: { [readField]: null } }),
+      anonExchanges: [
+        gql(
+          'g_anon',
+          3,
+          del,
+          null,
+          { data: { removeMember: null }, errors: [{ message: 'UNAUTHENTICATED' }] },
+          401,
+        ),
+      ],
+      transcript: [p],
+      targetTenant: 'org-a',
+      premise: {
+        ...premise,
+        operationKey: decodeProtocolRequest({
+          origin: ORIGIN,
+          method: 'POST',
+          path: '/graphql',
+          body: del,
+        }).operationKey,
+      },
+    })
+  }
+  const typed = runGql('mem_42', 'member')
+  assert.equal(typed.confirmed, true, typed.reason)
+  assert.notEqual(
+    runGql('1042', 'project').rejectedBy,
+    null,
+    'a project sharing the member autoincrement id never proves the member delete',
+  )
+})

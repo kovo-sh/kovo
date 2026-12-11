@@ -814,6 +814,15 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
     },
     seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
   },
+  // BH53 R3-05 round 3: GraphQL readback of another entity type that shares the target's numeric id.
+  'bh53-r3-gql-cross-type-id-readback-fp': {
+    targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
+    premise: {
+      kind: 'role_defining_mutation', hostVerified: true, operationKey: 'POST /graphql#gql:mutation:removeMember',
+      effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
+    },
+    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+  },
   'v10-kern-enum-role-no-escalation-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
     premise: {

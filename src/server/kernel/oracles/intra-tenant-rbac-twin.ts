@@ -303,6 +303,8 @@ const litPath = (pq: string): string[] | null =>
  * BH53: a static delete-effect readback is one custody session on the probe's exact object. REST: the literal path and
  * canonical query equal the probe's; only an org-delete action sub-path may read its parent, which must be the target
  * (never a token mention or a route family). RPC: the read names the target id and returns it as the root subject.
+ * R3-05 round 3: an RPC read is a different operation, so a bare integer id (no type namespace, collides across tables
+ * such as member 1042 / project 1042) never binds it to the probe's object.
  */
 export const deleteReadbackBound = (
   bFact: FactExchange,
@@ -315,6 +317,7 @@ export const deleteReadbackBound = (
   if (pf.transport !== 'rest')
     return (
       targetId !== null &&
+      !/^\d+$/.test(targetId) &&
       reqMentions(bFact, targetId) &&
       primaryId(bFact.responseJson, targetId, 4)
     )

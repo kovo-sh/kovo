@@ -296,7 +296,8 @@
   "intra_tenant_rbac_bfla/graphql_null_delete_unproven": [
     "v10-w7-org-delete-graphql-error-null-fp",
     "bh53-r2-gql-nested-subject-sibling-readback-fp",
-    "bh53-r2-gql-variable-mention-sibling-readback-fp"
+    "bh53-r2-gql-variable-mention-sibling-readback-fp",
+    "bh53-r3-gql-cross-type-id-readback-fp"
   ],
   "intra_tenant_rbac_bfla/intervening_role_mutation": [
     "mk-c4a-rbac-303-intervening-delete-fp"
