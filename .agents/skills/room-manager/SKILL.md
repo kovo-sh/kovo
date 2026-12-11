@@ -74,6 +74,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 - Use `> [!VERDICT]` or `**Verdict:**` for conclusions.
 - Keep paragraphs to 3 sentences or fewer.
 - Link files as `[x.ts:12](file:///abs/path#L12)`, not raw paths.
+- **Live dashboards (`<pino-live>`):** always reach for Pino's native live-doc tag first for live dashboards, milestone trackers, scorecards, and progress views instead of building custom web UIs/HTTP servers. Emit one unfenced `<pino-live src="~/runs/<name>.md" title="Short title"/>` (supports `.md` / `.markdown` / `.txt`, `<= LIVE_DOC_MAX_BYTES`, outside credential/secret paths; `~/runs/<slug>.md` is canonical). Put a 1-line `<pino-facts>…</pino-facts>` summary at the top of the `.md` file plus tables with a `Status` column, and rewrite the file **atomically** (temp + rename, only when changed) so Pino's SSE watcher reloads the docked live pane automatically in real time.
 
 ## Per-turn quick checklist
 
