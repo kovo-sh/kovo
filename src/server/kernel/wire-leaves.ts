@@ -644,6 +644,10 @@ export interface WitnessedWireExchange {
   readonly requestBody?: string | null
   readonly responseHeaders?: WireHeadersLike | null | undefined
   readonly responseBody?: string | null
+  /** Host binary custody: canonical base64 of the raw response bytes (primitive; never a `Uint8Array`). */
+  readonly responseBodyBase64?: string
+  /** Required with `responseBodyBase64` (absent flag fails closed): `true` when the bytes are only a prefix. */
+  readonly responseBodyTruncated?: boolean
 }
 
 const CTL_OR_SPACE_RE = /[\s\u0000-\u001f\u007f]/
@@ -720,9 +724,20 @@ const sealDigest = (e: WitnessedWireExchange): string =>
         e.requestBody ?? null,
         e.responseHeaders ?? null,
         e.responseBody ?? null,
+        // Positional tail exists only with binary custody: custody-free digests stay byte-identical.
+        ...(e.responseBodyBase64 === undefined && e.responseBodyTruncated === undefined
+          ? []
+          : [['binary_custody', e.responseBodyBase64 ?? null, e.responseBodyTruncated ?? null]]),
       ]),
     )
     .digest('hex')
+/** Binary custody, when present, is canonical base64 (lenient decoders skip junk) + a mandatory boolean truncation flag. */
+const binaryCustodyMalformed = (e: WitnessedWireExchange): boolean =>
+  (e.responseBodyBase64 !== undefined &&
+    (typeof e.responseBodyBase64 !== 'string' ||
+      Buffer.from(e.responseBodyBase64, 'base64').toString('base64') !== e.responseBodyBase64)) ||
+  (e.responseBodyTruncated !== undefined && typeof e.responseBodyTruncated !== 'boolean') ||
+  (e.responseBodyTruncated === undefined) !== (e.responseBodyBase64 === undefined)
 /** Frozen plain data (no accessors / functions / exotic prototypes) down to `depth`: every later read is stable. */
 const frozenData = (v: unknown, depth: number): boolean =>
   v === null || typeof v !== 'object'
@@ -768,6 +783,7 @@ export function witnessedExchangeError(ex: unknown, label: string): string | nul
   if (e.status !== null && (!Number.isInteger(e.status) || e.status < 100 || e.status > 599))
     return `${label}_invalid_status`
   if (typeof e.principal !== 'string') return `${label}_invalid_principal`
+  if (binaryCustodyMalformed(e)) return `${label}_invalid_binary_custody`
   return null
 }
 
