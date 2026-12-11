@@ -119,6 +119,9 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   foreign_mutations_in_window: F,
   stale_generation_evidence: F,
   after_readback_session_unverified: F,
+  // A share/grant / victim-issued handle reached the attacker in the proof window: the proof SETUP was contaminated
+  // (re-anchor on a never-shared resource), never a refutation of the target, so it must not poison the lead escrow.
+  intervening_share_or_grant: F,
   origin_quiesce_proof_invalid: I,
   origin_quiesce_epoch_mismatch: I,
   graph_integrity: I,
@@ -304,10 +307,21 @@ export interface RejectCodeWitnessContext {
 const own = (table: object, key: string): boolean =>
   Object.prototype.hasOwnProperty.call(table, key)
 
+/**
+ * Host guard-anchor binding stages (`guard_anchor_<verifier reason>`, an open-ended suffix): the named white-box role
+ * premise did not verify, the same premise gap as `invalid_whitebox_guard_premise`, never an unknown-code refutation.
+ */
+export const GUARD_ANCHOR_STAGE_PREFIX = 'guard_anchor_'
+
 /** True when the code is explicitly classified (kernel table, refuted table, or host table); used by totality checks. */
 export function isClassifiedRejectCode(code: string): boolean {
   const c = code.trim().toLowerCase()
-  return own(KERNEL_CODE_CLASS, c) || own(REFUTED_KERNEL_REJECT_CODES, c) || own(HOST_CODE_CLASS, c)
+  return (
+    own(KERNEL_CODE_CLASS, c) ||
+    own(REFUTED_KERNEL_REJECT_CODES, c) ||
+    own(HOST_CODE_CLASS, c) ||
+    c.startsWith(GUARD_ANCHOR_STAGE_PREFIX)
+  )
 }
 
 /** Total, closed, fail-closed classification. Unknown / empty codes ALWAYS return `'refuted'`. */
@@ -324,6 +338,7 @@ export function classifyKernelRejectCode(
   if (own(KERNEL_CODE_CLASS, c)) return KERNEL_CODE_CLASS[c]!
   if (own(HOST_CODE_CLASS, c)) return HOST_CODE_CLASS[c]!
   if (c.startsWith('preflight_')) return 'glue'
+  if (c.startsWith(GUARD_ANCHOR_STAGE_PREFIX)) return 'premise_gap'
   return 'refuted'
 }
 

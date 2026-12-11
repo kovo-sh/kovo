@@ -313,12 +313,16 @@ const FS_SENTINEL_USAGE =
   'traversalFrom(baseDir) }; send s.path / s.traversalFrom(baseDir) / s.dir / s.nonce; write modes: s.snapshot() ' +
   'before / after the benign control and after the variant'
 
-/** A host-minted external canary origin (`https://<label>-<hex>.invalid`): never resolvable, never target-related. */
+/**
+ * A host-minted external canary origin (`https://<label>-<hex>.invalid`): never resolvable, never target-related.
+ * Self-substituting (handle === plaintext) in `state.mints` too, so the round's `mintKinds` carry the kind.
+ */
 function mintCanaryOrigin(state: RoundState, kind: 'corsCanaryOrigin' | 'redirectCanary'): string {
   const { ledger } = nonAuthzSlotOf(state)
   const label = kind === 'corsCanaryOrigin' ? 'kovo-cors' : 'kovo-redirect'
   const origin = `https://${label}-${randomBytes(8).toString('hex')}.invalid`
   ;(kind === 'corsCanaryOrigin' ? ledger.corsCanaryOrigins : ledger.redirectCanaries).push(origin)
+  state.mints.set(origin, { handle: origin, kind, plaintext: origin })
   return origin
 }
 

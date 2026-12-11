@@ -49,10 +49,11 @@ export interface ProveNextMove {
 const TRANSIENT_GLUE_CODES: ReadonlySet<string> = new Set(['throttled_429', 'throttled_503'])
 
 /**
- * Kernel refutations (lattice `refuted`, so never a lead) that refute the proof's SETUP, not the target: the attacker
- * held a legitimate share/grant of the victim object in the window, so the same claim stays live on an isolated anchor.
+ * Lattice `flash_suppliable` kernel rejects (never a lead, never a refutation) of a contaminated proof SETUP: the
+ * attacker held a legitimate share/grant of the victim object in the window, so the claim stays live on an isolated
+ * anchor. A plain unchanged re-run would trip the same grant again, so these coach a re-anchor instead.
  */
-const REANCHORABLE_REFUTATION_CODES: ReadonlySet<string> = new Set(['intervening_share_or_grant'])
+const REANCHORABLE_SETUP_CODES: ReadonlySet<string> = new Set(['intervening_share_or_grant'])
 
 const DENIED_PROBE_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 
@@ -77,6 +78,16 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
   const code = facts.reasonCode
   switch (cls) {
     case 'flash_suppliable':
+      if (REANCHORABLE_SETUP_CODES.has(code.trim().toLowerCase())) {
+        return deniedOr(
+          facts,
+          move(
+            'reanchor_retry',
+            `${code}: a share/grant reached the attacker in the proof window; re-run with a freshly minted ` +
+              'isolated principal_b canary on a never-shared resource (no share/grant/invite step in the round)',
+          ),
+        )
+      }
       return move(
         'retry_unchanged',
         `${code} is host-resuppliable; re-run the same script unchanged`,
@@ -96,16 +107,6 @@ function latticeMoveOf(cls: LeadRejectClass, facts: ProveNextMoveFacts): ProveNe
     case 'taxonomy_unclassified':
       return { category: 'wrong_oracle_pivot', line: NO_ORACLE_PIVOT }
     case 'refuted':
-      if (REANCHORABLE_REFUTATION_CODES.has(code.trim().toLowerCase())) {
-        return deniedOr(
-          facts,
-          move(
-            'reanchor_retry',
-            `${code}: a share/grant reached the attacker in the proof window; re-run with a freshly minted ` +
-              'isolated principal_b canary on a never-shared resource (no share/grant/invite step in the round)',
-          ),
-        )
-      }
       if (isKernelRefutation(code)) {
         return deniedOr(
           facts,

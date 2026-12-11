@@ -95,6 +95,7 @@ function reject(
     result,
     notes: new Map(),
     onCounter: (n: string) => counters.push(n),
+    detail: [],
   }
   const out = r2
     ? rejectedProofOutcome({ ...base, round: 2, round1: r1, round2: r2 })

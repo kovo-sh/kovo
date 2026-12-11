@@ -5,7 +5,8 @@
  *     (`premise_gap`), never the unknown-code `refuted` fallback; the dynamic reason rides `failedStage` + the hint;
  *   - `intervening_share_or_grant` (a share/grant reached the attacker in the window) yields `reanchor_retry`
  *     coaching (fresh isolated principal_b canary, never-shared resource), not a dead-end `target_refuted`; a denied
- *     probe still pivots, and the code stays a lattice refutation (never a lead).
+ *     probe still pivots, and the code is a hard-drop setup contamination (`flash_suppliable`: never a lead, never
+ *     a refutation that poisons the escrow or reads a retest as `fixed`).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -13,6 +14,8 @@ import type { BoundKernel } from '../src/server/kernel/index.ts'
 import {
   classifyKernelRejectCode,
   isClassifiedRejectCode,
+  isHardDropRejectClass,
+  isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { proveNextMoveOf } from '../src/server/verify/coding-prove/prove-next-move.ts'
@@ -157,8 +160,13 @@ describe('intervening_share_or_grant next-move coaching', () => {
     assert.equal(nextMove(403).category, 'target_enforced_pivot')
   })
 
-  it('stays a lattice refutation (never a lead); other refutations still read target_refuted', () => {
-    assert.equal(classifyKernelRejectCode('intervening_share_or_grant'), 'refuted')
+  it('is a hard-drop setup contamination, not a refutation; other refutations still read target_refuted', () => {
+    assert.equal(classifyKernelRejectCode('intervening_share_or_grant'), 'flash_suppliable')
+    assert.equal(
+      isHardDropRejectClass(classifyKernelRejectCode('intervening_share_or_grant')),
+      true,
+    )
+    assert.equal(isKernelRefutation('intervening_share_or_grant'), false)
     assert.equal(
       proveNextMoveOf({
         reasonCode: 'same_tenant',
