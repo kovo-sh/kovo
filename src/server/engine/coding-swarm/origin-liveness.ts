@@ -13,7 +13,7 @@
  * (`origin_liveness_lost`) and every later non-confirmed prove verdict is re-labelled `reasonCode: infra_unavailable`
  * (the kernel verdict itself is untouched: it never confirms on an infra failure).
  */
-import { brokerLoadEventFeed } from '../../boundary/transport/broker-load-feed.ts'
+import { brokerLoadEventFeed } from '../../boundary/transport/run-keyed-feed.ts'
 import type { BrokerLoadEvent } from '../../boundary/transport/broker-types.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import type { SwarmBoard } from './swarm-board.ts'

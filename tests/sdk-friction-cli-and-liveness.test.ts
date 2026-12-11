@@ -15,7 +15,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { brokerLoadEventFeed } from '../src/server/boundary/transport/broker-load-feed.ts'
+import { brokerLoadEventFeed } from '../src/server/boundary/transport/run-keyed-feed.ts'
 import type { BrokerLoadEvent, Grant } from '../src/server/boundary/transport/broker.ts'
 import { BrokerCircuitOpen, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
@@ -266,7 +266,11 @@ async function flippableOrigin() {
   return {
     origin,
     set: (s: number) => void (status = s),
-    close: () => new Promise<void>(r => server.close(() => r())),
+    close: () =>
+      new Promise<void>(r => {
+        server.close(() => r())
+        server.closeAllConnections()
+      }),
   }
 }
 
@@ -376,10 +380,10 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
     // The feed is run-keyed: another run's breaker never reaches this run's listener.
     const seen: string[] = []
     const unbind = brokerLoadEventFeed.subscribe('run-a', e => seen.push(e.runId ?? ''))
-    brokerLoadEventFeed.publish(ev({ runId: 'run-b' }))
-    brokerLoadEventFeed.publish(ev({ runId: 'run-a' }))
+    brokerLoadEventFeed.publish('run-b', ev({ runId: 'run-b' }))
+    brokerLoadEventFeed.publish('run-a', ev({ runId: 'run-a' }))
     unbind()
-    brokerLoadEventFeed.publish(ev({ runId: 'run-a' }))
+    brokerLoadEventFeed.publish('run-a', ev({ runId: 'run-a' }))
     assert.deepEqual(seen, ['run-a'])
   })
 
@@ -437,7 +441,7 @@ describe('coding-swarm engine fails fast when the target origin dies', () => {
     // The prove's sends meet a dead origin: the broker opens, half-opens, and re-opens its breaker.
     const f = fakeRuntime(
       llm.port,
-      () => [1, 2].forEach(n => brokerLoadEventFeed.publish(dead(n))),
+      () => [1, 2].forEach(n => brokerLoadEventFeed.publish(runId, dead(n))),
       runId,
     )
     const err = await withEnv({ KOVO_WORKER_CONCURRENCY: '1' }, () =>
@@ -457,7 +461,7 @@ describe('coding-swarm engine fails fast when the target origin dies', () => {
     assert.equal(llm.snapshots.length, 1, 'no LLM turn after the loss')
     assert.equal(f.proofScripts.length, 1)
     // A late event after the run ended reaches no listener (the feed subscription was released).
-    brokerLoadEventFeed.publish(dead(3))
+    brokerLoadEventFeed.publish(runId, dead(3))
     assert.equal(f.counters.get('coding_swarm.origin.liveness_lost'), 1)
   })
 })

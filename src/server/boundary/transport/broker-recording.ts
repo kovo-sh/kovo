@@ -30,7 +30,7 @@ import { createWsTransport } from './transports/ws.ts'
 import { notePersonaCookieJar, type PersonaCookieLedger } from '../identity/cookie-ablation.ts'
 import type { SessionJar } from './broker-jar.ts'
 import { PersonaAuthCustody, type RunPersonaCustodyBinding } from './persona-auth-custody.ts'
-import { brokerLoadEventFeed } from './broker-load-feed.ts'
+import { brokerLoadEventFeed } from './run-keyed-feed.ts'
 import {
   type AggregateRateBucket,
   type BrokerAuditMeta,
@@ -702,7 +702,8 @@ export abstract class BrokerRecordingBase {
       ...event,
       timestamp: this.now(),
     }
-    brokerLoadEventFeed.publish(fullEvent)
+    if (fullEvent.runId !== null)
+      brokerLoadEventFeed.publish(normalizeRunKey(fullEvent.runId), fullEvent)
     try {
       this.options.onLoadEvent?.(fullEvent)
     } catch {

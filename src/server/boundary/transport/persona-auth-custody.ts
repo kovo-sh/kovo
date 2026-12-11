@@ -39,7 +39,7 @@ import {
   remintDegradedReason,
   withCarrierCredential,
 } from './persona-credential-carrier.ts'
-import { normalizeRunKey } from './broker-types.ts'
+import { RunKeyedFeed } from './run-keyed-feed.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
   classifySessionConcurrency,
@@ -96,24 +96,7 @@ export type PersonaAuthHealthEvent =
     }
 
 /** Run-keyed persona auth health feed (`broker.persona_auth.degraded` / `.healed`) engines subscribe to by run id. */
-class PersonaAuthHealthFeed {
-  private readonly listeners = new Map<string, Set<(event: PersonaAuthHealthEvent) => void>>()
-
-  subscribe(runId: string, listener: (event: PersonaAuthHealthEvent) => void): () => void {
-    const key = normalizeRunKey(runId)
-    const set = this.listeners.get(key) ?? new Set()
-    this.listeners.set(key, set.add(listener))
-    return () => {
-      set.delete(listener)
-      if (set.size === 0 && this.listeners.get(key) === set) this.listeners.delete(key)
-    }
-  }
-
-  publish(runKey: string, event: PersonaAuthHealthEvent): void {
-    for (const listener of [...(this.listeners.get(runKey) ?? [])]) listener(event)
-  }
-}
-export const personaAuthHealthFeed = new PersonaAuthHealthFeed()
+export const personaAuthHealthFeed = new RunKeyedFeed<PersonaAuthHealthEvent>()
 
 /** One persona-bound exchange as the custody sees it (shared session only; isolated sessions are re-minted). */
 export interface CustodyExchange {
