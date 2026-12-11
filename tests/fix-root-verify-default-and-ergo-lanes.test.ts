@@ -132,8 +132,9 @@ describe('reflection surfaces unclaimed board leads', () => {
     board.postLead('w9', 'src/claimed', 'already picked up')
     board.recordWorkerLifecycle('w8', { phase: 'spawned', area: 'src/claimed/sub' })
     board.postLead('w9', 'src/open', 'unprobed write path on items')
+    // `inconclusive`: a `verified` label at confirmed=0 with these pending facts is refused (root-finish-honesty.ts).
     const out = text(
-      await root.dispatch(call('finish_scan', { disposition: 'verified', summary: 's' })),
+      await root.dispatch(call('finish_scan', { disposition: 'inconclusive', summary: 's' })),
     )
     const lines = out.split('\n')
     assert.equal(
