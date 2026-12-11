@@ -29,6 +29,7 @@ legitimate registered session.
 ## Pins
 
 `tests/kernel-c13-protocol-state.test.ts`:
+
 - exact FP_P0 shape (admin `PATCH` baseline 200, anon control 401, admin probe 200) rejects;
 - a registered control rejects;
 - the principal check runs before the status checks;
