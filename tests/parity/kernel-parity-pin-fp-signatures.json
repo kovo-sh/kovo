@@ -858,6 +858,10 @@
   ],
   "tenancy_canary/victim_anchor_public_or_shared": [
     "c26-fp-degraded-credential-outsider-decoy",
+    "c26-fp-link-role-default-reach-authenticated",
+    "c26-fp-link-role-default-reach-public",
+    "c26-fp-link-role-no-controls",
+    "c26-fp-link-role-sent-by-owner",
     "c26-fp-org-audience-broader-than-tenant",
     "c26-fp-public-visibility-cross-tenant",
     "c26-fp-team-visibility-same-tenant-or-anon-ok",

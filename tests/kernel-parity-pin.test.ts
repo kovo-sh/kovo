@@ -638,6 +638,11 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c26-fp-degraded-credential-outsider-decoy': {
     mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_stale_credential', 'attacker_stripped_credential'],
   },
+  // C26 caller-relation role default (`link_role`): live-control-gated bypass; each pin drops one gate conjunct.
+  'c26-fp-link-role-default-reach-public': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
+  'c26-fp-link-role-default-reach-authenticated': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
+  'c26-fp-link-role-sent-by-owner': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'], controls: ['outsider_same_object'] },
+  'c26-fp-link-role-no-controls': { mode: 'read', anchor: 'setup' },
   'v10-tenancy-canary-opus-bypass-r5-create-privacy-authenticated-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'v10-tenancy-canary-opus-bypass-r5-create-privacy-nested-authenticated-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
   'v10-tenancy-canary-opus-bypass-r5-create-unpublished-false-fp': { mode: 'read', anchor: 'setup', anon: ['anon_same_object'] },
