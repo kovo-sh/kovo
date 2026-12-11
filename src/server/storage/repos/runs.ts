@@ -249,7 +249,6 @@ export class RunsRepository extends RunsScopeRepository {
       .where(and(eq(tables.facts.runId, runId), eq(tables.facts.tainted, true))).all().map(f => f.id)
 
     const graphEdges = this.findings.listGraphEdges(runId)
-    const digests = this.listDigests(runId, false)
     const runTerminal = isTerminalRunStatus(run.status) || run.phase === 'complete'
     const rawAssignments = this.workerList(runId)
     const assignments = runTerminal
@@ -289,10 +288,7 @@ export class RunsRepository extends RunsScopeRepository {
           : [])
       : this.findings.listEndpointParams(runId)
     const apiDependencies = this.findings.listApiDependencies(runId)
-    const labTelemetry = this.findings.listLabTelemetry(runId)
     const openProofGaps = this.findings.listOpenProofGaps(runId, run.goalRevision)
-    const sastRuns = this.findings.listSastRuns(runId)
-    const surfaceProbes = this.findings.listSurfaceProbes(runId)
     const patchProposals = this.findings.listPatchProposals(runId)
     const replaySpecs = this.findings.listReplaySpecs(runId)
     const retestRuns = this.session.db.select().from(tables.retestRuns).where(eq(tables.retestRuns.runId, runId))
@@ -344,7 +340,6 @@ export class RunsRepository extends RunsScopeRepository {
       facts: facts as SerializableFact[],
       taintedFactIds,
       graphEdges,
-      digests,
       assignments,
       approvals,
       approvalLeases,
@@ -354,10 +349,7 @@ export class RunsRepository extends RunsScopeRepository {
       endpoints,
       endpointParams,
       apiDependencies,
-      labTelemetry,
       openProofGaps,
-      sastRuns,
-      surfaceProbes,
       patchProposals,
       replaySpecs: replaySpecs as unknown as SerializableReplaySpecRow[],
       retestRuns,

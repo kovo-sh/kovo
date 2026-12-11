@@ -32,12 +32,12 @@ function withTempStore(
 }
 
 const RUN_SCOPED_TABLES = [
-  'runs', 'assignments', 'facts', 'graph_edges', 'graph_digests', 'threat_models',
+  'runs', 'assignments', 'facts', 'graph_edges', 'threat_models',
   'chain_steps', 'broker_exchanges', 'broker_exchanges_fts', 'approval_requests',
   'approval_leases', 'replay_specs', 'retest_runs', 'coverage_entries', 'canaries',
-  'evidence', 'findings', 'sast_runs', 'surface_probes', 'patch_proposals', 'reports',
+  'evidence', 'findings', 'patch_proposals', 'reports',
   'messages', 'events', 'endpoints', 'endpoint_params', 'api_dependencies',
-  'second_order_canaries', 'lab_telemetry', 'board_members', 'board_messages',
+  'second_order_canaries', 'board_members', 'board_messages',
   'resource_samples', 'lab_containers', 'capability_causal_edges',
   'capability_negative_edges', 'capability_nodes',
 ] as const
@@ -99,18 +99,6 @@ function seedFullRunGraph(
     toKind: 'fact',
     toId: factId,
     edgeKind: 'yields',
-    createdAt: now,
-  }).run()
-
-  store.db.insert(schema.graphDigests).values({
-    id: randomUUID(),
-    runId: run.id,
-    roundNo: 1,
-    level: 'minor',
-    signatureHash: `sig-${randomUUID()}`,
-    summary: 'Round 1 digest',
-    coveredFactIds: [factId],
-    coveredAssignmentIds: [assignmentId],
     createdAt: now,
   }).run()
 
@@ -291,25 +279,6 @@ function seedFullRunGraph(
     createdAt: now,
   }).run()
 
-  store.db.insert(schema.sastRuns).values({
-    id: randomUUID(),
-    runId: run.id,
-    assignmentId,
-    repo: 'acme/web',
-    engine: 'semgrep',
-    createdAt: now,
-  }).run()
-
-  store.db.insert(schema.surfaceProbes).values({
-    id: randomUUID(),
-    runId: run.id,
-    assignmentId,
-    scopeRevision: 1,
-    origin,
-    probeKind: 'cors',
-    createdAt: now,
-  }).run()
-
   store.db.insert(schema.patchProposals).values({
     id: randomUUID(),
     runId: run.id,
@@ -375,15 +344,6 @@ function seedFullRunGraph(
     injectedOrigin: origin,
     injectedEndpoint: '/api/items',
     injectedParam: 'name',
-    createdAt: now,
-  }).run()
-
-  store.db.insert(schema.labTelemetry).values({
-    id: randomUUID(),
-    runId: run.id,
-    exchangeId,
-    traceId: `tr-${randomUUID()}`,
-    artifactId: `tel-${randomUUID()}`,
     createdAt: now,
   }).run()
 
@@ -861,9 +821,9 @@ test('raw SQL intermediate cascades on assignments, endpoints, and replay_specs'
     0,
   )
 
-  // 3. Deleting an assignment cascades facts, broker_exchanges, approval_requests, evidence, sast_runs, surface_probes
+  // 3. Deleting an assignment cascades facts, broker_exchanges, approval_requests, evidence
   store.client.prepare('DELETE FROM assignments WHERE id = ?').run(seeded.assignmentId)
-  for (const table of ['facts', 'broker_exchanges', 'approval_requests', 'evidence', 'sast_runs', 'surface_probes'] as const) {
+  for (const table of ['facts', 'broker_exchanges', 'approval_requests', 'evidence'] as const) {
     const count = Number(
       (store.client.prepare(`SELECT count(*) AS c FROM ${table} WHERE assignment_id = ?`).get(seeded.assignmentId) as { c: number }).c,
     )
@@ -1153,12 +1113,10 @@ test('R2-12 Store.verifySchema fails closed on injected drift and self-repairs k
     syntheticDrift.some(v => v.includes('synthetic_table.new_artifact_id')),
     `Expected unregistered citing column to be flagged, got: ${syntheticDrift.join('; ')}`,
   )
-  assert.ok(CITING_COLUMNS.some(c => c.table === 'sast_runs' && c.column === 'raw_artifact_id'))
   assert.ok(CITING_COLUMNS.some(c => c.table === 'messages' && c.column === 'evidence_ids'))
-  assert.ok(CITING_COLUMNS.some(c => c.table === 'lab_telemetry' && c.column === 'artifact_id'))
 })
 
-test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admission, and artifact-ttl aborts on protection error while protecting sast_runs/messages/lab_telemetry', withTempStore(({ dir, store }) => {
+test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admission, and artifact-ttl aborts on protection error while protecting messages', withTempStore(({ dir, store }) => {
   const project = store.createProject({
     requestId: randomUUID(),
     name: 'Fail-Closed Safety Target',
@@ -1204,7 +1162,7 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
   // Restore valid declined_origins JSON before continuing
   store.client.prepare('UPDATE runs SET declined_origins = ? WHERE id = ?').run('[]', run.id)
 
-  // 3. artifact-ttl protects sast_runs.raw_artifact_id, messages.evidence_ids, lab_telemetry.artifact_id
+  // 3. artifact-ttl protects messages.evidence_ids
   const oldTs = Date.now() - 10 * 24 * 60 * 60_000
   const assignmentId = randomUUID()
   store.db.insert(schema.assignments).values({
@@ -1222,11 +1180,9 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
     createdAt: oldTs,
   }).run()
 
-  const sastEvId = `ev-sast-${randomUUID()}`
   const msgEvId = `ev-msg-${randomUUID()}`
-  const telEvId = `ev-tel-${randomUUID()}`
   const orphanEvId = `ev-orphan-${randomUUID()}`
-  for (const id of [sastEvId, msgEvId, telEvId, orphanEvId]) {
+  for (const id of [msgEvId, orphanEvId]) {
     store.db.insert(schema.evidence).values({
       id,
       runId: run.id,
@@ -1238,15 +1194,6 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
       createdAt: oldTs,
     }).run()
   }
-  store.db.insert(schema.sastRuns).values({
-    id: randomUUID(),
-    runId: run.id,
-    assignmentId,
-    repo: 'acme/app',
-    engine: 'semgrep',
-    rawArtifactId: sastEvId,
-    createdAt: oldTs,
-  }).run()
   const msgId = randomUUID()
   store.db.insert(schema.messages).values({
     id: msgId,
@@ -1255,14 +1202,6 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
     role: 'coordinator',
     content: 'Cited evidence',
     evidenceIds: [msgEvId],
-    createdAt: oldTs,
-  }).run()
-  store.db.insert(schema.labTelemetry).values({
-    id: randomUUID(),
-    runId: run.id,
-    exchangeId: randomUUID(),
-    traceId: `tr-${randomUUID()}`,
-    artifactId: telEvId,
     createdAt: oldTs,
   }).run()
   store.client.prepare("UPDATE runs SET status = 'complete' WHERE id = ?").run(run.id)
@@ -1284,11 +1223,11 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
     .sort()
   assert.deepEqual(
     remainingAfterAbort,
-    [msgEvId, orphanEvId, sastEvId, telEvId].sort(),
+    [msgEvId, orphanEvId].sort(),
     'Aborted TTL prune must delete ZERO evidence rows',
   )
 
-  // Fix messages.evidence_ids -> prune deletes ONLY the unreferenced orphan while protecting all 3 cited rows
+  // Fix messages.evidence_ids -> prune deletes ONLY the unreferenced orphan while protecting the cited row
   store.client.prepare('UPDATE messages SET evidence_ids = ? WHERE id = ?').run(JSON.stringify([msgEvId]), msgId)
   const purged = purgeExpiredArtifacts(store, {
     runId: run.id,
@@ -1303,8 +1242,8 @@ test('R2-12 fail-closed decoders: corrupt declined_origins throws & blocks admis
     .sort()
   assert.deepEqual(
     remainingAfterPurge,
-    [msgEvId, sastEvId, telEvId].sort(),
-    'TTL prune must preserve evidence cited by sast_runs.raw_artifact_id, messages.evidence_ids, and lab_telemetry.artifact_id',
+    [msgEvId],
+    'TTL prune must preserve evidence cited by messages.evidence_ids',
   )
 
   // 5. Store.upsertFindingRecord enforces explicit run_id predicate (cross-run UPDATE cannot clobber sibling run)

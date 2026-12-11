@@ -143,7 +143,7 @@ test('existing SQLite DB without allow_web_search column migrates cleanly with d
   t.after(() => { try { migrated.close() } catch { /* already closed */ } })
   assert.equal(migrated.migrationReport.fromVersion, 12)
   assert.equal(migrated.migrationReport.toVersion, STORE_SCHEMA_VERSION)
-  assert.equal(STORE_SCHEMA_VERSION, 13)
+  assert.equal(STORE_SCHEMA_VERSION, 14)
   Store.verifySchema(migrated.client)
 
   const cols = new Set(

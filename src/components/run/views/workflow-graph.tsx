@@ -129,8 +129,6 @@ export interface GraphProps {
   L: WfLayout
   /** Selected node id (a worker, stack or the queued-steps card), already resolved to the layout. */
   selId: string | null
-  /** Explicit highlight set (a graph digest's covered workers); overrides lineage. */
-  focusSet: Set<string> | null
   nomatch: Set<string>
   onSelect: (id: string | null) => void
   onExpand: (gid: string, on: boolean) => void
@@ -486,7 +484,7 @@ function markGraphSeen() {
 
 const NO_OVERRIDES: ReadonlyMap<string, boolean> = new Map()
 
-export function WorkflowGraph({ L: fullL, selId, focusSet, nomatch, onSelect, onExpand, onReport, replay, onReplayClose, skipEntrance }: GraphProps) {
+export function WorkflowGraph({ L: fullL, selId, nomatch, onSelect, onExpand, onReport, replay, onReplayClose, skipEntrance }: GraphProps) {
   const { model, events, detail } = useRun()
   const runId = detail.run.id
   const runPhase = detail.run.phase
@@ -574,21 +572,16 @@ export function WorkflowGraph({ L: fullL, selId, focusSet, nomatch, onSelect, on
 
   const info = useMemo(() => nodeInfo(model, L, events), [model, L, events])
 
-  // ---- focus: hover is transient, selection persists; digests pass an explicit set
+  // ---- focus: hover is transient, selection persists
   const focusId = hover ?? selId
   const focus = useMemo(() => {
-    if (focusSet) {
-      const hot = new Set<string>()
-      for (const e of L.edges) if (focusSet.has(e.from) && focusSet.has(e.to)) hot.add(e.key)
-      return { nodes: focusSet, edges: hot }
-    }
     if (!focusId || !L.byId.has(focusId)) return null
     const { up, down } = nodeLineage(L, focusId)
     const nodes = new Set([focusId, ...up, ...down])
     // An isolated node has no lineage to highlight: dimming everything else would only hide context (A-139).
     if (nodes.size <= 1) return null
     return { nodes, edges: hotEdges(L, focusId, up, down) }
-  }, [L, focusId, focusSet])
+  }, [L, focusId])
   const hotRef = useRef(focus)
   hotRef.current = focus
 

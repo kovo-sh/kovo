@@ -369,7 +369,6 @@ function ExchangeInspectorBody({ sel, onRetry }: InspectorProps & { onRetry: () 
   const fs = model.exchangeFindings.get(id) ?? []
   const evIds = [...new Set(fs.flatMap(f => f.evidenceIds))].filter(e => model.evidenceById.has(e))
   const bodyArt = full?.bodyArtifactId ?? sum?.bodyArtifactId
-  const iast = (detail.labTelemetry ?? []).filter(x => x.exchangeId === id)
   // headers a citing finding's check inspects
   const flagged = new Set(fs.flatMap(f => CHECK_HEADERS[f.check?.id ?? ''] ?? []))
   const x = full ?? sum
@@ -430,13 +429,6 @@ function ExchangeInspectorBody({ sel, onRetry }: InspectorProps & { onRetry: () 
           : <Suspense fallback={<Section title="Headers"><Skeleton rows={5} /></Section>}>
             <ExchangeDetailTabs x={x} full={full} flagged={flagged} candidates={candidates} />
           </Suspense>}
-      {iast.length > 0 && <Section title="Runtime traces" right={iast.length}>
-        {iast.map(x => <LinkRow key={x.id} icon="node" title={`Trace ${x.traceId}`} trailing={model.evidenceById.has(x.artifactId) ? 'chevR' : null}
-          sub={x.routesHit.join(', ') || undefined} right={`${x.newLinesCovered} lines · ${x.sinkEventsCount} sinks`}
-          onClick={() => model.evidenceById.has(x.artifactId) && links.evidence(x.artifactId)}>
-          {x.hasUnhandledException ? 'Unhandled exception' : 'Runtime trace'}
-        </LinkRow>)}
-      </Section>}
       {w && <Section title="Related">
         <LinkRow glyph={<StatusGlyph status={w.status} />} right={PHASE_LABEL[w.phase] ?? w.phase} trailing="workflow" onClick={() => links.worker(w.id)}>{w.title}</LinkRow>
         <LinkRow icon="surface" onClick={() => links.host(origin)}>{host(origin)} on the surface map</LinkRow>

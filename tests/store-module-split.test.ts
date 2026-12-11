@@ -1,7 +1,7 @@
 /**
  * Store facade split: `src/server/store.ts` re-exports the delete guards, migrations and schema
  * helpers that now live in `src/server/storage/store-facade-*.ts`. Pins binding identity, the
- * ordered v1..v13 migration chain, the injected confirmation-guard hook, and a fresh-open schema.
+ * ordered v1..v14 migration chain, the injected confirmation-guard hook, and a fresh-open schema.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -29,6 +29,7 @@ const EXPECTED_MIGRATIONS: ReadonlyArray<readonly [number, string]> = [
   [11, 'v11_bounded_approval_leases'],
   [12, 'v12_typed_persona_identity'],
   [13, 'v13_run_allow_web_search'],
+  [14, 'v14_drop_dead_artifact_tables'],
 ]
 
 function tempStore(t: { after: (fn: () => void) => void }) {
@@ -62,7 +63,7 @@ test('store facade re-exports the delete guards as the same bindings', () => {
   assert.match(busy.message, /run-a, run-b/)
 })
 
-test('Store.migrations is the ordered contiguous v1..v13 chain assembled by the facade sub-modules', () => {
+test('Store.migrations is the ordered contiguous v1..v14 chain assembled by the facade sub-modules', () => {
   const steps = facade.Store.migrations.map(step => [step.version, step.name] as const)
   assert.deepEqual(steps, EXPECTED_MIGRATIONS)
   const rebuilt = buildStoreMigrations({ installConfirmationGuards: () => undefined })
@@ -84,11 +85,11 @@ test('confirmation-guard hook is injected into exactly the v6 and v10 migrations
   assert.deepEqual(calls, [6, 10])
 })
 
-test('fresh Store open stamps v13 and passes fail-closed schema verification', t => {
+test('fresh Store open stamps v14 and passes fail-closed schema verification', t => {
   const store = tempStore(t)
-  assert.equal(store.migrationReport.toVersion, 13)
+  assert.equal(store.migrationReport.toVersion, 14)
   const version = store.client.prepare('PRAGMA user_version').get() as { user_version: number }
-  assert.equal(version.user_version, 13)
+  assert.equal(version.user_version, 14)
   assert.doesNotThrow(() => store.verifySchema())
   const triggers = store.client
     .prepare(
