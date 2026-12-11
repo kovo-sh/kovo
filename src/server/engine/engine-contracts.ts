@@ -4,6 +4,7 @@
  * (`live-adapters.ts`, `coding-swarm/`) and its turn sources share.
  */
 import { createHash } from 'node:crypto'
+import type { RuntimeResponseHeaderCustody } from '../core/ports/kovo-scan-runtime.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { CrownJewelAsset, SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
@@ -70,6 +71,13 @@ export interface EngineHttpResponse {
   readonly bodyText?: string
   /** True when the broker cut the body at its response-size cap (live broker transport). */
   readonly bodyTruncated?: boolean
+  /** Reader-attested raw header custody (`responseHeaderCustodyOf`); absent = unattested. */
+  readonly headerCustody?: RuntimeResponseHeaderCustody
+  /**
+   * Broker-attested wire credential fingerprint of an authenticated persona hop (`BrokerExchangeResult`
+   * `credentialFingerprint`); absent = no attested persona credential rode the wire (anonymous / unattested hop).
+   */
+  readonly credentialFingerprint?: string
   readonly stateMutated?: boolean
   readonly crossTenantData?: boolean
   readonly durationMs?: number

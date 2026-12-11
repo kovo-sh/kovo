@@ -165,6 +165,7 @@ function attestedNavigationOf(
       callbackCount: rec.callbackCount,
       rejectedAttempts: rec.rejectedAttempts,
       attestedSinks: [],
+      sinkTagsOmitted: 0,
       frameOrigin: cb?.frameOrigin ?? null,
       attestedAt: cb?.attestedAtMs ?? null,
     },

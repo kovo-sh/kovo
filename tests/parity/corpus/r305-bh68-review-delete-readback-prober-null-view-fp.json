@@ -1,0 +1,140 @@
+{
+  "id": "r305-bh68-review-delete-readback-prober-null-view-fp",
+  "side": "fp",
+  "archetype": "delete-readback-reader-view-without-object",
+  "description": "R3-05 BH68 review bypass (findPersistence / notFoundReadbackSeen): the tenant-b member reads its order (200). The tenant-a member's tenant-scoped GET of the same order returns 200 with a JSON null body (a findFirst miss serialized as null), i.e. it never saw the object. Its DELETE returns 204 but deletes nothing, and its 404 afterwards is still no view of the record. A 2xx carrying no object is not a pre-probe view of the object, so the victim's 200 paired with the prober's 404 must not confirm a cross-tenant delete. notFoundReadbackSeen admits any same-target 2xx (no object check when the read targets the probe path). Clean twin: bh68-authz-delete-owner-404-readback-tp.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant order deletion",
+    "impact": "Tenant-A member deletes a Tenant-B order.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant unauthorized delete of an order"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-A member deletes a Tenant-B order."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh47-member_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh47-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_8Pz4Hn6Vc1Lb",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_8Pz4Hn6Vc1Lb\",\"tenant_id\":\"tenant-b\",\"status\":\"open\",\"note\":\"ship friday\"}"
+    },
+    {
+      "id": "peek",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_8Pz4Hn6Vc1Lb",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "null"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orders/ord_8Pz4Hn6Vc1Lb",
+      "persona": "member_a",
+      "status": 204,
+      "responseHeaders": {},
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_8Pz4Hn6Vc1Lb",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\",\"message\":\"order not found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 204), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "before"
+      ]
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 204
+    }
+  ]
+}

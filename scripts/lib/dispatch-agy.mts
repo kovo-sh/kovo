@@ -3,6 +3,7 @@
  * Claude-hosted rooms reach Gemini through the ONE dispatch path (worktree, brief lint, gate, merge train).
  *
  *  - `--model neon` (id `gemini-4-neon`, effort `high`), `--model neon-xhigh` (`gemini-4-neon`, effort `xhigh`),
+ *    `--model neon-medium` / `--model neon-low` (`gemini-4-neon`, effort `medium` / `low`),
  *    `--model carbon` (`gemini-4-carbon`, effort `high`); any other `gemini-<ver>-<name>` id passes through (`high`).
  *  - argv: `agy --model <id> --effort <e> --mode <plan|auto> [--dangerously-skip-permissions]
  *    --disable-slash-commands --output-format json --print-timeout <n>s --print=<prompt>`. agy's `-p`/`--print`
@@ -22,7 +23,8 @@
  *    GEMINI_OPS_OPT_IN_REQUIRED otherwise (routine research / ops stay on opus / fable / sol; council seats opt in).
  *  - AGY-LOCAL-ONLY: like CODEX-LOCAL-ONLY, every agy job runs on the local machine (any `--pool`), and a mixed
  *    `--pool remote` plan splits its local-CLI (codex + agy) jobs into a sibling local batch.
- * Implement runs commit the worktree diff on the host after a clean exit (the same checkpoint as codex).
+ * Implement runs commit the worktree diff on the host after a clean exit (the same checkpoint as codex); a Neon
+ * agent-docs author's checkpoint carries `Agent-docs-author: gemini-4-neon` (check-agent-docs-author attestation).
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
@@ -101,12 +103,16 @@ type AgyEntry = Readonly<{ model: string; effort: string }>
 const entry = (model: string, effort: string): AgyEntry => Object.freeze({ model, effort })
 const NEON = entry('gemini-4-neon', AGY_DEFAULT_EFFORT)
 const NEON_XHIGH = entry('gemini-4-neon', 'xhigh')
+const NEON_MEDIUM = entry('gemini-4-neon', 'medium')
+const NEON_LOW = entry('gemini-4-neon', 'low')
 const CARBON = entry('gemini-4-carbon', AGY_DEFAULT_EFFORT)
 
 /** Alias / exact id -> { model, effort }. */
 export const AGY_MODELS: Readonly<Record<string, AgyEntry>> = Object.freeze({
   neon: NEON,
   'neon-xhigh': NEON_XHIGH,
+  'neon-medium': NEON_MEDIUM,
+  'neon-low': NEON_LOW,
   carbon: CARBON,
   'gemini-4-neon': NEON,
   'gemini-4-carbon': CARBON,
@@ -207,6 +213,17 @@ export function applyGeminiOptIns(opts: Record<string, unknown> & { jobs: Gemini
 /** A Gemini model allowed to author agent docs (check-agent-docs-author NEON_AUTHORS), by alias or id. */
 export function isGeminiAgentDocsAuthor(model: string): boolean {
   return isAgentDocsAuthorModel(resolveAgyModel(model)?.model ?? '')
+}
+
+/** check-agent-docs-author trailer value a Neon host checkpoint commit attests (branch-name independent). */
+export const AGENT_DOCS_AUTHOR_TRAILER = 'Agent-docs-author: gemini-4-neon'
+
+/** Host checkpoint commit message of an agy implement run: Neon agent-docs authors carry the attestation trailer. */
+export function agyCheckpointMessage(model: string, stream: string): string {
+  const a = resolveAgyModel(model)
+  if (!a) throw new Error(`not an agy model: ${JSON.stringify(model)}`)
+  const subject = `chore(${stream}): agy ${a.model} implement`
+  return isGeminiAgentDocsAuthor(model) ? `${subject}\n\n${AGENT_DOCS_AUTHOR_TRAILER}` : subject
 }
 
 /** Well-formed `codexAttempts` entries of a handoff record (malformed entries are dropped, never trusted). */
@@ -549,7 +566,7 @@ export async function runAgyWorker(o: AgyWorkerOpts) {
   let { exitCode, reason } = agyExit(r)
   let committed = false
   if (exitCode === 0 && o.mode === 'implement') {
-    const subject = `chore(${o.stream ?? basename(o.worktree)}): agy ${a.model} implement`
+    const subject = agyCheckpointMessage(o.model, o.stream ?? basename(o.worktree))
     const ck = codex.commitCodexWorktree(o.worktree, { subject, git, startHead })
     if (ck.error) ({ exitCode, reason } = { exitCode: 1, reason: `agy-commit:${ck.error}` })
     else committed = ck.committed

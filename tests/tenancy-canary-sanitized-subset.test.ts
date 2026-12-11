@@ -148,3 +148,119 @@ test('a bare reference projection (one key besides the canary carrier) still con
   const v = evaluateTenancyCanary(readInput({ ...bare, contact: 'parity-owner-contact' }, bare))
   assert.equal(v.confirmed, true, v.reason)
 })
+
+// Collection reads: the probe lists the matched object inside an array; the victim's item readback is `<path>/<id>`.
+const LIST = '/api/items'
+const at = (e: TenancyCanaryExchange, path: string, method = 'GET'): TenancyCanaryExchange => ({
+  ...e,
+  path,
+  method,
+})
+const peer = { id: 'item_b9', tenant_id: 'tenant-b', display: 'peer-display' }
+function collectionInput(
+  views: readonly TenancyCanaryExchange[],
+  probeBody: unknown = [peer, shared],
+  opts: {
+    anchor?: TenancyCanaryExchange
+    probePath?: string
+    probeHeaders?: Record<string, string>
+  } = {},
+): TenancyCanaryInput {
+  const base = readInput(ownerFull, shared)
+  const anchor = opts.anchor ?? views[0]!
+  return {
+    ...base,
+    victimSetupExchange: anchor,
+    probeExchange: at(
+      ex('prb', 2, MEMBER, 200, probeBody, opts.probeHeaders),
+      opts.probePath ?? LIST,
+    ),
+    anonExchanges: [
+      at(ex('denied', 3, null, 401, { error: 'authentication_required' }), opts.probePath ?? LIST),
+    ],
+    transcript: views.filter(v => v !== anchor),
+  }
+}
+const ownerItem = (
+  body: unknown,
+  path = `${LIST}/item_a1`,
+  seq = 1,
+  id = 'entitled',
+): TenancyCanaryExchange => at(ex(id, seq, OWNER, 200, body), path)
+
+test('collection read of a sanitized subset vetoed by the victim item readback', () => {
+  const v = evaluateTenancyCanary(collectionInput([ownerItem(ownerFull)]))
+  assert.equal(v.confirmed, false)
+  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+})
+
+test('collection read inside a wrapper array property, trailing-slash path, still vetoes', () => {
+  const v = evaluateTenancyCanary(
+    collectionInput(
+      [ownerItem(ownerFull)],
+      { data: [peer, shared], total: 2 },
+      { probePath: `${LIST}/` },
+    ),
+  )
+  assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+})
+
+test('collection read with a same-keyset victim item readback still confirms', () => {
+  const v = evaluateTenancyCanary(collectionInput([ownerItem({ ...shared, isOwner: true })]))
+  assert.equal(v.confirmed, true, v.reason)
+})
+
+test('collection read with no victim item readback still confirms', () => {
+  const create = at(ex('entitled', 1, OWNER, 201, ownerFull), LIST, 'POST')
+  const v = evaluateTenancyCanary(collectionInput([create]))
+  assert.equal(v.confirmed, true, v.reason)
+})
+
+test('victim item readback with a query, another prefix, or another id is not a view', () => {
+  for (const path of [
+    `${LIST}/item_a1?expand=1`,
+    `/api/admin/items/item_a1`,
+    `${LIST}/item_a1/detail`,
+  ]) {
+    const v = evaluateTenancyCanary(collectionInput([ownerItem(ownerFull, path)]))
+    assert.equal(v.confirmed, true, `${path}: ${v.reason}`)
+  }
+})
+
+test('probe request-plane difference keeps the collection verdict', () => {
+  const opts = { probeHeaders: { 'x-fields': 'display' } }
+  const v = evaluateTenancyCanary(collectionInput([ownerItem(ownerFull)], [peer, shared], opts))
+  assert.equal(v.confirmed, true, v.reason)
+})
+
+test('a queried collection probe never borrows the item readback', () => {
+  const opts = { probePath: `${LIST}?fields=display` }
+  const v = evaluateTenancyCanary(collectionInput([ownerItem(ownerFull)], [peer, shared], opts))
+  assert.notEqual(v.rejectedBy, 'cross_tenant_read_sanitized_subset')
+})
+
+test('matched object outside any array (non-collection shape) keeps the verdict', () => {
+  const v = evaluateTenancyCanary(
+    collectionInput([ownerItem(ownerFull)], { item: shared, peers: [peer] }),
+  )
+  assert.equal(v.confirmed, true, v.reason)
+})
+
+test('a disagreeing victim collection view beside the item readback still confirms', () => {
+  const ownerList = at(ex('owner_list', 4, OWNER, 200, [peer, shared]), LIST)
+  const v = evaluateTenancyCanary(collectionInput([ownerItem(ownerFull), ownerList]))
+  assert.equal(v.confirmed, true, v.reason)
+})
+
+test('a missing / same-keyset / non-JSON item readback never overrides an agreeing same-request view', () => {
+  const ownerList = at(ex('entitled', 1, OWNER, 200, [peer, ownerFull]), LIST)
+  for (const [status, body] of [
+    [404, { error: 'not_found' }],
+    [200, shared],
+    [200, '<!doctype html><div id="root"></div>'],
+  ] as const) {
+    const item = at(ex('owner_item', 4, OWNER, status, body), `${LIST}/item_a1`)
+    const v = evaluateTenancyCanary(collectionInput([ownerList, item]))
+    assert.equal(v.rejectedBy, 'cross_tenant_read_sanitized_subset', `${status}: ${v.reason}`)
+  }
+})

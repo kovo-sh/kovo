@@ -4,7 +4,7 @@
  * A `failed` queue entry whose status is GATE_FAILED / CONFLICT_DEFERRED, idle for at least one train sweep
  * interval, with NO live owner (no process holding its per-stream repair claim and no live `kovo-dispatch`
  * whose `--stream` or `--dag`/`--batch` job list names the stream) gets exactly one detached repair dispatch
- * per (branch, sha): `kovo-dispatch.mjs --dag <one-node manifest> --auto-merge --auto-repair 1`. The node keeps
+ * per branch: `kovo-dispatch.mjs --dag <one-node manifest> --auto-merge --auto-repair 1`. The node keeps
  * the ticket's recorded landing `lease` (globs + allowLedgers), so the repair lands through the same pre-landing
  * lease gate and post-run lease audit as the original DAG node; a ticket enqueued before leases were recorded
  * (no `lease` field) is never repaired unattended (ORPHAN_REPAIR_DEFERRED). The node runs `model: opus,
@@ -15,7 +15,11 @@
  * sweepers), records a `orphanRepairPendingSha` / `orphanRepairPendingAt` marker under the queue lock, then
  * releases the claim BEFORE spawning so the dispatch's own resume claim succeeds. Only a confirmed spawn (a
  * child pid) promotes the marker to `orphanRepairAt` / `orphanRepairSha` — the record that bounds attempts to
- * one per (branch, sha); a live dispatch is visible in the process table thereafter. Any failure between the
+ * one per branch across shas (a repair always pushes new shas, so a per-sha bound re-dispatched an unfixable
+ * branch forever); a live dispatch is visible in the process table thereafter. The budget resets when the
+ * ticket lands (the sweep clears a landed entry's markers) or is removed from the queue. A spent branch that
+ * fails again at a new sha is surfaced once per sha: `ORPHAN_REPAIR_EXHAUSTED branch=… sha=…` plus a ledger
+ * record (`orphanRepairExhaustedSha` dedupes it), and is never re-dispatched unattended. Any failure between the
  * marker and the spawn (kernel diff, manifest read, brief write, spawn) clears the pending marker, prints
  * `ORPHAN_REPAIR_FAILED branch=… reason=…` and appends that record to `<state>/dispatch-rejections.jsonl`
  * (the `merge-queue-daemon.mjs --status` silent-failure ledger), so the next sweep retries. A pending marker
@@ -59,6 +63,8 @@ export interface QueueEntry {
   orphanRepairSha?: string
   orphanRepairPendingAt?: string
   orphanRepairPendingSha?: string
+  /** Newest failing sha already surfaced as ORPHAN_REPAIR_EXHAUSTED (the branch's repair budget was spent). */
+  orphanRepairExhaustedSha?: string
 }
 /** merge-train-queue `ticketLease`: a leased DAG node's globs + effective ledger exemption. */
 export interface TicketLease {
@@ -293,8 +299,7 @@ function markOrphanRepairPending(
 ): boolean {
   return withQueue(file, q => {
     const e = q.entries.find(x => x.branch === entry.branch)
-    if (!e || e.sha !== entry.sha || e.state !== 'failed' || e.orphanRepairSha === e.sha)
-      return false
+    if (!e || e.sha !== entry.sha || e.state !== 'failed' || repairBudgetSpent(e)) return false
     if (pendingFresh(e, nowMs, intervalMs)) return false
     Object.assign(e, {
       orphanRepairPendingAt: new Date(nowMs).toISOString(),
@@ -329,19 +334,89 @@ function recordOrphanRepairFailure(env: Env, rec: Record<string, unknown>, say: 
   }
 }
 
-/** Failed entries eligible by status, age and attempt marker (ownership is checked separately). */
+/** The branch's one unattended repair was dispatched (at any sha) and the ticket has not landed since. */
+const repairBudgetSpent = (e: QueueEntry) => e.orphanRepairSha !== undefined
+const REPAIR_MARKERS = [
+  'orphanRepairAt',
+  'orphanRepairSha',
+  'orphanRepairPendingAt',
+  'orphanRepairPendingSha',
+  'orphanRepairExhaustedSha',
+] as const
+const hasRepairMarker = (e: QueueEntry) => REPAIR_MARKERS.some(k => e[k] !== undefined)
+/** An idle failed orphan in a repairable status (the budget is checked by the callers). */
+const idleRepairableFailure = (e: QueueEntry, nowMs: number, intervalMs: number) =>
+  e.state === 'failed' &&
+  ORPHAN_REPAIR_STATUSES.includes(String(e.status)) &&
+  nowMs - Date.parse(e.updatedAt) >= intervalMs
+
+/** Failed entries eligible by status, age and per-branch repair budget (ownership is checked separately). */
 export function orphanCandidates(
   queue: Queue,
   { intervalMs, nowMs }: { intervalMs: number; nowMs: number },
 ): QueueEntry[] {
   return queue.entries.filter(
     e =>
-      e.state === 'failed' &&
-      ORPHAN_REPAIR_STATUSES.includes(String(e.status)) &&
-      e.orphanRepairSha !== e.sha &&
-      !pendingFresh(e, nowMs, intervalMs) &&
-      nowMs - Date.parse(e.updatedAt) >= intervalMs,
+      idleRepairableFailure(e, nowMs, intervalMs) &&
+      !repairBudgetSpent(e) &&
+      !pendingFresh(e, nowMs, intervalMs),
   )
+}
+
+/** Spent-budget orphans failing at a sha not yet surfaced as ORPHAN_REPAIR_EXHAUSTED. */
+function exhaustedOrphans(queue: Queue, nowMs: number, intervalMs: number): QueueEntry[] {
+  return queue.entries.filter(
+    e =>
+      idleRepairableFailure(e, nowMs, intervalMs) &&
+      repairBudgetSpent(e) &&
+      e.orphanRepairSha !== e.sha &&
+      e.orphanRepairExhaustedSha !== e.sha,
+  )
+}
+
+/** A landed ticket earns a fresh repair budget: clear its markers (no write when none are set). */
+function resetLandedRepairBudgets(file: string, queue: Queue): void {
+  if (!queue.entries.some(e => e.state === 'landed' && hasRepairMarker(e))) return
+  withQueue(file, q => {
+    for (const e of q.entries) if (e.state === 'landed') for (const k of REPAIR_MARKERS) delete e[k]
+  })
+}
+
+/** Surface each spent-budget orphan once per failing sha (print + --status ledger) instead of re-dispatching. */
+function surfaceExhaustedOrphans(
+  file: string,
+  env: Env,
+  { nowMs, intervalMs, say }: { nowMs: number; intervalMs: number; say: Say },
+): void {
+  const fresh = withQueue(file, q =>
+    exhaustedOrphans(q, nowMs, intervalMs).map(e => {
+      e.orphanRepairExhaustedSha = e.sha
+      return { ...e }
+    }),
+  )
+  for (const e of fresh) {
+    const stream = streamKeyOf(e.stream || e.branch)
+    const message =
+      `orphan auto-repair budget spent (repair dispatched at ${String(e.orphanRepairSha).slice(0, 12)}); ` +
+      `${e.status} again at ${e.sha.slice(0, 12)} — needs an owner`
+    say(
+      `merge-train: ORPHAN_REPAIR_EXHAUSTED branch=${e.branch} sha=${e.sha.slice(0, 12)} status=${e.status}`,
+    )
+    recordOrphanRepairFailure(
+      env,
+      {
+        ts: new Date(nowMs).toISOString(),
+        stream,
+        streams: [stream],
+        reason: 'ORPHAN_REPAIR_EXHAUSTED',
+        message,
+        branch: e.branch,
+        sha: e.sha,
+        pid: process.pid,
+      },
+      say,
+    )
+  }
 }
 
 export interface OrphanSweepDeps {
@@ -375,7 +450,11 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
     )
   const say = deps.say ?? ((line: string) => process.stderr.write(`${line}\n`))
   const nowMs = (deps.now ?? Date.now)()
-  const candidates = orphanCandidates(readQueue(file), { intervalMs, nowMs })
+  const queue = readQueue(file)
+  resetLandedRepairBudgets(file, queue)
+  if (exhaustedOrphans(queue, nowMs, intervalMs).length)
+    surfaceExhaustedOrphans(file, env, { nowMs, intervalMs, say })
+  const candidates = orphanCandidates(queue, { intervalMs, nowMs })
   if (candidates.length === 0) return []
   const live = liveDispatchStreams((deps.processTable ?? readProcessTable)())
   if (live.unknown.length) {

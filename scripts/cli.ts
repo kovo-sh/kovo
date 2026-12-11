@@ -26,7 +26,7 @@ import {
   CLI_DEFAULT_BUDGET_REQUESTS, CLI_DEFAULT_LAB_HEALTH_PATH, CLI_DEFAULT_LAB_PORT, CLI_DEFAULT_LOCAL_LAB_BUDGET_REQUESTS,
   formatCliHelp, parseCliArgs, validateOriginForCli, type CliOptions,
 } from './lib/cli-args.ts'
-import { loadPersonaFile, type ParsedPersonaConfig } from './lib/cli-persona-file.ts'
+import { cliPersonaCreateInput, loadPersonaFile, type ParsedPersonaConfig } from './lib/cli-persona-file.ts'
 import { determineExitCodeFromSarif, projectCliFindings, sarifReportableFindings } from './lib/cli-exit-code.ts'
 import { computeGitDiffScope, mountLocalReposReadOnlyCopy } from './lib/cli-repo-mount.ts'
 import { assertCliObjectPrototypeIntegrity, hardenCliProcess } from './lib/cli-process-hardening.ts'
@@ -308,19 +308,7 @@ export async function runCli(argv: readonly string[]): Promise<0 | 1 | 2> {
 
     const approvedPersonaIds: string[] = []
     for (const p of parsedPersonas) {
-      const created = createProjectPersona(storage, {
-        requestId: randomUUID(),
-        projectId,
-        handle: p.handle,
-        roleLabel: p.roleLabel,
-        ...(p.tenantRef !== undefined ? { tenantRef: p.tenantRef } : {}),
-        ...(p.privilege !== undefined ? { privilege: p.privilege } : {}),
-        originAllowlist: p.originAllowlist,
-        authKind: p.authKind,
-        headerName: p.headerName,
-        secret: p.secret,
-        canaryMarkers: p.canaryMarkers,
-      }, p.headers)
+      const created = createProjectPersona(storage, cliPersonaCreateInput(p, projectId), p.headers)
       approvedPersonaIds.push(created.id)
     }
 

@@ -68,6 +68,7 @@ import {
   type RunwayMark,
 } from './root-finish-runway.ts'
 import { renderPersonaAuth401Rate, type PersonaSendTally } from './persona-auth-401-rate.ts'
+import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
   COORDINATOR_SWARM_TOOLS,
   DEFAULT_ROOT_WORKER_MODE,
@@ -81,6 +82,7 @@ import {
 } from './coordinator-tool-surface.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
+import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 
 // ---- Canonical path-prefix leases ----
 
@@ -144,6 +146,8 @@ export interface RootOrchestrationHost {
   forbiddenShare(): ForbiddenShare
   /** Host-attested authenticated personas' brokered sends and HTTP 401 answers (`persona_auth_401_rate`). */
   authenticatedPersonaSends(): readonly PersonaSendTally[]
+  /** Every configured persona's brokered sends in roster order, `0`s included (`persona_exchanges`). */
+  personaExchanges(): readonly PersonaExchangeCount[]
   /** Coverage obligations still owed an attempt (`open` / `transient_error`), in the ledger's frontier order. */
   openFrontier(): RootOpenFrontier
   /** White-box source modules the run has inspected out of the seeded total (`0/0` when none are seeded). */
@@ -397,7 +401,9 @@ export class RootOrchestrator {
       `active_children=${active} idle_worker_slots=${Math.max(0, maxChildren - active)} max_children=${maxChildren}`,
       `proves_run=${renderSplit(host.provesRun())} confirmed=${renderSplit(host.confirmed())}` +
         this.transportFact() +
-        renderForbiddenShare(host.forbiddenShare()),
+        renderForbiddenShare(host.forbiddenShare()) +
+        renderPersonaExchanges(host.personaExchanges()) +
+        targetSurfaceCollapseFact(this.o.board, n => host.counter(n)),
       `tier0_open=${host.openFrontier().tier0Open.length}`,
       `source_modules=${modules.inspected}/${modules.total}`,
     ].join(' ')

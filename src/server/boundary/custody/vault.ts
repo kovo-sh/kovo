@@ -21,6 +21,7 @@ import {
   readPersonaExtraHeadersFile, writePersonaExtraHeadersFile,
 } from './persona-extra-headers.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
+import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import type { PersonaRow, PersonaRowInsert } from '../../core/ports/storage-boundary-ports.ts'
@@ -83,9 +84,50 @@ export function listProjectPersonas(storage: Store, projectId: string): PublicPe
   return storage.session.listProjectPersonas(projectId)
 }
 
+/**
+ * Who vouches for a new persona's `originAllowlist`: operator-supplied origins are admitted against the project scope;
+ * a lab-seeded persona's only origin is the host-minted loopback forwarder of that lab boot (OS-chosen ephemeral port
+ * the operator cannot pre-declare), so the host attests it instead.
+ */
+type PersonaOriginAdmission = { kind: 'project_scope' } | { kind: 'host_lab_forwarder' }
+
 export function createProjectPersona(storage: Store, input: z.output<typeof createPersona>, extraHeaders?: Record<string, string>): { id: string; handle: string } {
+  return writeProjectPersona(storage, input, extraHeaders, { kind: 'project_scope' })
+}
+
+/** Lab seed-command persona bound to this boot's host-minted loopback forwarder origin (see `PersonaOriginAdmission`). */
+export function createLabForwarderPersona(
+  storage: Store,
+  input: Omit<z.output<typeof createPersona>, 'originAllowlist'>,
+  forwarderOrigin: string,
+): { id: string; handle: string } {
+  const origin = normalizeScopeOrigin(forwarderOrigin)
+  if (!origin || !isLoopbackLiteral(new URL(origin).hostname)) {
+    throw new Error(`Lab forwarder origin "${forwarderOrigin}" is not a loopback HTTP(S) origin.`)
+  }
+  return writeProjectPersona(storage, { ...input, originAllowlist: [origin] }, undefined, { kind: 'host_lab_forwarder' })
+}
+
+function writeProjectPersona(
+  storage: Store,
+  input: z.output<typeof createPersona>,
+  extraHeaders: Record<string, string> | undefined,
+  admission: PersonaOriginAdmission,
+): { id: string; handle: string } {
   return storage.operate(input, () => {
     const project = storage.project(input.projectId)
+    switch (admission.kind) {
+      case 'project_scope':
+        // Fail fast before any credential write: an out-of-scope origin would otherwise fail every run as opaque auth.
+        assertOriginsWithinProjectScope(storage, project.id, input.originAllowlist)
+        break
+      case 'host_lab_forwarder':
+        break
+      default: {
+        const unknownAdmission: never = admission
+        throw new Error(`Unknown persona origin admission: ${JSON.stringify(unknownAdmission)}`)
+      }
+    }
     const dir = kovoCredentialsDir(storage.directory)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     chmodSync(dir, 0o700)
@@ -217,6 +259,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
     storage.project(input.projectId)
     const existing = findProjectPersonaRow(storage, input.projectId, input.personaId)
     if (!existing) throw new Error('Persona not found.')
+    assertOriginsWithinProjectScope(storage, input.projectId, input.originAllowlist)
 
     const dir = kovoCredentialsDir(storage.directory)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -431,9 +474,9 @@ function originMatchesScopeAnchors(candidateOrigin: string, anchors: ReadonlySet
 }
 
 /**
- * R4-H-3: Validates that every `browser_session` persona `originAllowlist` entry falls within
- * the project's configured scope (seeds, defaultScope, non-third-party project assets, or
- * first-party same-apex sibling on non-multi-tenant hosts).
+ * R4-H-3: Validates that every persona `originAllowlist` entry (every auth kind, on create and update) falls within
+ * the project's configured scope (seeds, defaultScope, non-third-party project assets, or first-party same-apex
+ * sibling on non-multi-tenant hosts). A project with no scope anchors admits every valid origin.
  */
 export function assertOriginsWithinProjectScope(
   storage: Store,
@@ -448,7 +491,10 @@ export function assertOriginsWithinProjectScope(
       throw new Error(`Origin "${raw}" is not a valid HTTP(S) origin.`)
     }
     if (!originMatchesScopeAnchors(normalized, anchors)) {
-      throw new Error(`Origin "${normalized}" is outside the project scope.`)
+      throw new Error(
+        `Origin "${normalized}" is outside the project scope (seeds, default scope and first-party assets); ` +
+          'add it to the project scope or remove it from the persona origin allowlist.',
+      )
     }
     validated.push(normalized)
   }

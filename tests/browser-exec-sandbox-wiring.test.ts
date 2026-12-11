@@ -23,7 +23,7 @@ import type {
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const BINDING = '__kovoAttestExecution'
 
@@ -111,8 +111,15 @@ function driver(): BrowserHandle {
               callbackCount: ok,
               rejectedAttempts: calls.length - ok,
               attestedSinks: [],
+              sinkTagsOmitted: 0,
               frameOrigin: ok > 0 ? req.origin : null,
               attestedAt: ok > 0 ? Date.now() : null,
+              // The host attestor's executing-context tuple per verified callback (Seam Edge E7).
+              callbacks: Array.from({ length: ok }, () => ({
+                frameUrl: page.url,
+                runtimeOrigin: req.origin,
+                attestedAt: Date.now(),
+              })),
             },
           }
         : {}),
@@ -137,10 +144,10 @@ function host() {
     ...proveHostTestPorts(),
     runId: 'da2-browser-exec-wiring',
     targetOrigin: origin,
-    personas: [
+    personas: attestedPersonas([
       { id: 'alice', tenant: 't-a', role: 'member', authenticated: true },
       { id: 'bob', tenant: 't-a', role: 'member', authenticated: true },
-    ],
+    ]),
     send: async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
       const res = await fetch(new URL(req.url, origin), {
         method: req.method,

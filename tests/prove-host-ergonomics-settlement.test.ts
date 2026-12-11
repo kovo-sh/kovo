@@ -41,7 +41,7 @@ import {
   tenancyAnchorFactsNote,
 } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const CANARY = 'kovo_tc_c46canaryAAAAAAAAAAAAAAAAAAAAA'
@@ -156,10 +156,10 @@ function stubHost(counters: Map<string, number>, guardAnchors?: ProveGuardAnchor
     ...(guardAnchors ? { guardAnchors } : {}),
     runId: 'c46-ergonomics',
     targetOrigin: ORIGIN,
-    personas: [
+    personas: attestedPersonas([
       { id: 'owner', tenant: 't-a', role: 'owner', authenticated: true },
       { id: 'member', tenant: 't-a', role: 'member', authenticated: true },
-    ],
+    ]),
     onCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
     send: async (persona: string, req: RuntimeHttpRequest) => ({
       status: 200,
@@ -367,7 +367,11 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
       () => applyProveBindCall(bindings, rows, { guardAnchor: 'x.ts:1', guardScope: 'both' }),
       /expected 'target' or 'sibling'/,
     )
-    const adopt = (pointer: string) => adoptRecordedValue(bindings, rows, 'a', pointer, () => false)
+    const adopt = (pointer: string) =>
+      adoptRecordedValue(bindings, rows, 'a', pointer, undefined, {
+        carriesMintedSecret: () => false,
+        onCounter: () => {},
+      })
     assert.equal(adopt('data.0.id'), 'obj-9')
     assert.equal(adopt('/data/0/id'), 'obj-9')
   })

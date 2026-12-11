@@ -32,7 +32,7 @@ import {
   type ProveScriptNote,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { normalizeProveWsCall } from '../src/server/verify/coding-prove/prove-ws-external.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 interface SentRequest {
   readonly persona: string | null
@@ -49,7 +49,9 @@ async function runRound(script: string, body = '{}') {
     ...proveHostTestPorts(),
     runId: 'prove-sdk-ergonomics-v2',
     targetOrigin: 'http://127.0.0.1:9',
-    personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
+    personas: attestedPersonas([
+      { id: 'alice', tenant: 't-a', role: 'member', authenticated: true },
+    ]),
     send: async (persona, req) => {
       sent.push({
         persona,

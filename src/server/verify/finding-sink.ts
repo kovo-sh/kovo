@@ -17,15 +17,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { CodeLocation, Finding, HttpMethod } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
-import {
-  computeFindingFingerprint,
-  normalizeEndpointTemplate,
-  normalizeOrigin,
-} from '../core/dedup/finding-fingerprint.ts'
+import { normalizeEndpointTemplate, normalizeOrigin } from '../core/dedup/finding-fingerprint.ts'
 import {
   mintOperationKey,
-  protocolOpIdOf,
-  splitOperationSuffix,
   withOperationSuffix,
   type CanonicalOperationKey,
 } from '../protocol/operation-key.ts'
@@ -41,6 +35,7 @@ import {
 import type { SeamTrace } from '../core/ports/run-graph.ts'
 import { assertNever } from '../run-status.ts'
 import { confirmedCvssOf } from './confirmed-finding-copy.ts'
+import { confirmedFindingFingerprint, resolveConfirmedOpId } from './confirmed-finding-identity.ts'
 
 export type ConfirmedOutcomeKind = 'kernel' | 'script_proof' | 'matrix_tenancy' | 'corroborated'
 
@@ -294,11 +289,6 @@ function resolveFindingEndpoint(
   }
 }
 
-/** Protocol opId of a confirmed outcome: explicit `opId` first, else a protocol `#<opId>` suffix on `path`, else `''`. */
-function confirmedOpIdOf(outcome: Pick<ConfirmedOutcomeBase, 'opId' | 'path'>): string {
-  return protocolOpIdOf(outcome.opId) || protocolOpIdOf(splitOperationSuffix(outcome.path).opId)
-}
-
 /** Canonical attribution fields persisted on the finding row JSON next to the `Finding` contract fields. */
 interface FindingAttribution extends Pick<Finding, 'fingerprintHash' | 'codeLocations'> {
   readonly endpointId: string
@@ -321,7 +311,7 @@ function resolveFindingAttribution(
   readonly opId: string
 } {
   const resolved = resolveFindingEndpoint(deps.storage, deps.run, outcome)
-  const opId = confirmedOpIdOf(outcome)
+  const opId = resolveConfirmedOpId({ opId: outcome.opId, endpoint: outcome.path })
   // Multiplexed transports (one `/graphql`, one page receiving several Server Actions) key on the opId so distinct
   // confirmed operations never collapse or supersede each other's leads; REST keeps the legacy `METHOD path` key.
   const operationKey = mintOperationKey({
@@ -330,14 +320,14 @@ function resolveFindingAttribution(
   })
   const endpoint = redact(resolved.pathTemplate, deps.secrets)
   const { cwe, category } = outcome.finding
-  const fingerprintHash = computeFindingFingerprint({
+  const fingerprintHash = confirmedFindingFingerprint({
     origin: outcome.origin,
-    ...(cwe !== undefined ? { cwe } : {}),
-    ...(category !== undefined ? { category } : {}),
+    cwe,
+    category,
     endpoint,
     method: resolved.method,
-    ...(opId ? { opId } : {}),
-  }).hash
+    opId,
+  })
   const raw = outcome.finding.codeLocations?.length
     ? outcome.finding.codeLocations
     : resolved.codeLocation

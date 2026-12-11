@@ -55,13 +55,13 @@ describe('host-declared persona privilege', () => {
     assert.equal(writerAuthorityPrivilege(persona(null)), 'elevated')
   })
 
-  it('lookup: configured ids resolve, unknown ids are anon (never a control or a probe)', () => {
+  it('lookup: configured ids resolve, unknown ids are undeclared (never anon, a control or a probe)', () => {
     const of = personaPrivilegeLookup([
       persona('owner@acme', 'boss'),
       persona('member@acme', 'bob'),
     ])
     assert.equal(of('boss'), 'privileged')
     assert.equal(of('bob'), 'low')
-    assert.equal(of('stranger'), 'anon')
+    assert.equal(of('stranger'), 'undeclared')
   })
 })

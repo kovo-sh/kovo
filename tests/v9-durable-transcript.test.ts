@@ -44,6 +44,7 @@ import { summarizeExploreExchange } from '../src/server/verify/coding-prove/prov
 import { redactExactValues } from '../src/server/redact.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { attestedPersonas, testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:49997'
 const BEARER = 'Bearer secret-123'
@@ -138,6 +139,8 @@ test('1+2: coding swarm turns persist to the worker session sqlite and round-tri
         v9Transport: async (req: EngineHttpRequest): Promise<EngineHttpResponse> => ({
           status: 200, exchangeId: `ex_${++seq}`, headers: { 'content-type': 'application/json' },
           bodyText: `{"orders":[],"path":"${req.path}","session":"${NAMED_SECRET}"}`,
+          // A persona hop carries the broker's credential attestation (live egress forwards it).
+          ...(req.principalId ? { credentialFingerprint: testCredentialFingerprint(req.principalId) } : {}),
         }),
         routes: [{ routeKey: `${ORIGIN} GET /api/orders`, origin: ORIGIN, method: 'GET', pathTemplate: '/api/orders', authSchemes: [], isMutation: false, isAuthInfra: false, authoritative: true }],
         principals: [{ id: 'alice', tenantId: 't1', role: 'member', privilegeTier: 'low', authState: 'active', multiTenant: false }],

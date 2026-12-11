@@ -150,6 +150,9 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   oob_malformed_input: I,
   oob_readback_unattested: I,
   oob_imds_unattested: I,
+  oob_internal_unattested: I,
+  // Host could not attest public-external / private-internal disjointness: the blind internal hit stays unproven.
+  oob_internal_address_class_unattested: I,
   // A kernel-verified callback reached the broker but no K4 boundary tier (readback / IMDS) bound it: outbound
   // reachability is OBSERVED, only the boundary evidence is missing. Never a refutation (the lead stays unpoisoned).
   oob_external_blind_webhook_only: I,

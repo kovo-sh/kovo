@@ -1,0 +1,152 @@
+{
+  "id": "r305-bh68-review9-business-logic-delete-peer-404-predates-probe-fp",
+  "side": "fp",
+  "archetype": "business-logic-delete-removal-readback-reader-already-not-found",
+  "description": "R3-05 BH68 review round 9 (assessBusinessLogicImpact readback veto, full-transcript prior view): a same-tenant, same-role peer reads order ord_8Kd3Vm6Tq1Zp (200 record), then reads it again and gets 404 (the order was already gone for that reader before the probe; this read is recorded but left out of the claim), and its DELETE is refused 403. Member A's identical DELETE returns 204 and the peer's post-probe GET returns 404. The business-logic pair joined the peer's earlier 200 with its post-probe 404 and counted a deletion. The reader's LAST pre-probe exchange on the target, resolved from the full host transcript (cited or not), was already a 404, so the post-probe 404 witnesses no removal and the case must not confirm. Clean twin shape: the peer's last pre-probe read serves the order and its post-probe read returns 404.",
+  "covers": {
+    "files": [
+      "src/server/oracle-invariants.ts",
+      "src/server/kernel/invariants/readback-record-binding.ts"
+    ],
+    "classes": [
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Order deletion past a peer refusal",
+    "impact": "A member deletes an order a same-role peer was refused deleting.",
+    "claimedImpact": "business_logic",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Order deletion past a peer refusal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "business_logic",
+    "claimedDelta": "A member deletes an order a same-role peer was refused deleting."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh68r9-member_a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh68r9-member_c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_8Kd3Vm6Tq1Zp",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_8Kd3Vm6Tq1Zp\",\"tenant_id\":\"tenant-a\",\"status\":\"open\",\"note\":\"ship friday\"}"
+    },
+    {
+      "id": "gone",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_8Kd3Vm6Tq1Zp",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"order not found\",\"order_id\":\"ord_8Kd3Vm6Tq1Zp\"}"
+    },
+    {
+      "id": "peer",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orders/ord_8Kd3Vm6Tq1Zp",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "order_id": "ord_8Kd3Vm6Tq1Zp"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orders/ord_8Kd3Vm6Tq1Zp",
+      "persona": "member_a",
+      "status": 204,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "",
+      "requestJson": {
+        "order_id": "ord_8Kd3Vm6Tq1Zp"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord_8Kd3Vm6Tq1Zp",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"order not found\",\"order_id\":\"ord_8Kd3Vm6Tq1Zp\"}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "business_logic",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "controlExchangeIds": [
+        "peer"
+      ]
+    }
+  ]
+}

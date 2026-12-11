@@ -30,7 +30,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { testBrowserCustody } from './helpers/prove-browser-custody.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
   bindRecordedEvidence,
   createProveHostFactLog,
@@ -214,7 +214,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
       const host = createCodingProveHost({
         runId,
         targetOrigin,
-        personas: [...PERSONAS],
+        personas: attestedPersonas([...PERSONAS]),
         send: recording.send,
         evidence: recording.evidence,
         kernel: createProveHostKernel(),

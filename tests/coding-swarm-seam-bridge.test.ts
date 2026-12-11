@@ -23,6 +23,7 @@ import {
 } from '../src/server/engine/coding-swarm/index.ts'
 import {
   attachRawCapture,
+  readRawCapture,
   type EngineHttpRequest,
   type EngineHttpResponse,
 } from '../src/server/engine/engine-contracts.ts'
@@ -49,6 +50,19 @@ import { hydrateResumeRunFrontier } from '../src/server/engine/live-bootstrap.ts
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
+
+/** A persona hop carries the broker's credential attestation, exactly as live egress forwards it. */
+const withBrokerAttestation = (
+  req: V9EngineHttpRequest,
+  res: EngineHttpResponse,
+): EngineHttpResponse =>
+  req.principalId && res.credentialFingerprint === undefined
+    ? attachRawCapture(
+        { ...res, credentialFingerprint: testCredentialFingerprint(req.principalId) },
+        readRawCapture(res),
+      )
+    : res
 
 const ORIGIN = 'http://app.test:8080'
 const SECOND_ORIGIN = 'http://api.test:8081'
@@ -172,7 +186,7 @@ function harness(opts: HarnessOptions = {}): Harness {
       h.sent.push(req)
       const res = await transport(req, ++n)
       recordSeamExchange(h.log, req, res)
-      return res
+      return withBrokerAttestation(req, res)
     },
     ...(opts.ws ? { v9WebSocketTransport: opts.ws } : {}),
     allowedOrigins: [ORIGIN, SECOND_ORIGIN],
@@ -1006,7 +1020,12 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
       responseHeaders: headers,
       responseBody: res.body,
     })
-    return { status: res.status, exchangeId, headers, bodyText: res.body }
+    return withBrokerAttestation(req, {
+      status: res.status,
+      exchangeId,
+      headers,
+      bodyText: res.body,
+    })
   }
   const sink = {
     confirmedPersisted: 0,
@@ -1310,6 +1329,7 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
     })
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-ws' })
     const script = `
+      await kovo.get('victim', '/api/me') // the broker attests victim's credential; a WS upgrade attests none
       const r = await kovo.ws({ persona: 'victim', url: '/ws/events', subscribeMessage: 'ping' })
       return { connected: r.connected, frames: r.frames.map(f => f.data) }
     `

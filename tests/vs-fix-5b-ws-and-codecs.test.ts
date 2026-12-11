@@ -29,7 +29,7 @@ import {
 import { planProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveRejection } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const LOOPBACK = { address: '127.0.0.1', family: 4 }
@@ -291,7 +291,7 @@ test('kovo.ws record: host-minted exchange id (target header ignored) and per-fr
     ...proveHostTestPorts(),
     runId: 'vs5b',
     targetOrigin: 'http://app.test',
-    personas: [{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }],
+    personas: attestedPersonas([{ id: 'alice', tenant: 't1', role: 'user', authenticated: true }]),
     send: async () => ({
       status: 200,
       headers: { 'content-type': 'application/json' },

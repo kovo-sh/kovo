@@ -43,6 +43,7 @@ interface Exchange {
 interface Comp {
   /** Worker-authored causal edges (the host never infers a DAG for the receipt). */
   causalEdges?: CompositeProofReceipt['causalEdges']
+  v8OracleInput?: { family: string; rawInput: Record<string, unknown> }
   chainId: string; terminalVulnClass: string; capabilityToken?: string; claimedDelta: string; singleHop?: boolean
   omitTerminalExchangeId?: boolean; attackerPersonas?: string[]; forbiddenShortcutPersonas?: string[]
   preChainControlIds?: string[]; postChainReadbackIds?: string[]; terminalExchangeId?: string
@@ -102,6 +103,10 @@ function compositeConfirmed(c: Case, tamper?: Tamper): boolean {
     terminalHopId, ...(comp.omitTerminalExchangeId ? {} : { terminalExchangeId: termId }), claimedImpact: comp.claimedDelta,
     summary: comp.claimedDelta, preChainControlExchangeIds: pre, postChainReadbackExchangeIds: post,
     ...(corrob.length > 0 ? { textExportCorroborationExchangeIds: corrob } : {}),
+    ...(comp.v8OracleInput ? {
+      oracleFamily: comp.v8OracleInput.family as CompositeProofReceipt['terminalImpact']['oracleFamily'],
+      oracleInput: comp.v8OracleInput.rawInput,
+    } : {}),
   })
   let receipt: CompositeProofReceipt
   if (comp.singleHop) {

@@ -14,6 +14,10 @@
 import { createHash } from 'node:crypto'
 import type { HttpMethod } from '../../domain.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
+import {
+  responseCredentialAttestationOf,
+  responseHeaderCustodyOf,
+} from '../boundary/transport/broker-response-custody.ts'
 import type { BrokerHttpRequest } from '../boundary/transport/broker-types.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
@@ -104,6 +108,7 @@ function brokerProveSend(
       ...(req.bodyBase64 !== undefined ? { bodyBase64: req.bodyBase64 } : {}),
       ...(anonymous ? {} : { persona }),
       ...(req.session ? { session: brokerSessionHandle(req.session) } : {}),
+      ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       runId: scope.runId,
       ...(scope.assignmentId ? { assignmentId: scope.assignmentId } : {}),
       followRedirects: false,
@@ -116,7 +121,8 @@ function brokerProveSend(
       startedAt,
     })
     const headers = { ...res.respHeaders, 'x-kovo-exchange-id': exchangeId }
-    return { status: res.status, headers, body: res.body }
+    const custody = { ...responseHeaderCustodyOf(res), ...responseCredentialAttestationOf(res) }
+    return { status: res.status, headers, body: res.body, ...custody }
   }
 }
 

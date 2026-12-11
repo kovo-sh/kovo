@@ -49,11 +49,23 @@ const SAFE_REQ_HDRS: ReadonlySet<string> = new Set(
 )
 const SUBJECT_ID_KEY_RE = /^(?:id|user_?id|member_?id|membership_?id)$/i
 
-/** C20-M1 R3-05: whole path segments, query values and JSON leaves (case-folded); never a header or a raw substring. */
-export function requestTokens(pf: FactExchange): Set<string> {
+/**
+ * C20-M1 R3-05: whole path segments, query values, JSON leaves and decoded args (form body via the shared codec),
+ * case-folded; never a header or a raw substring. BH78: `null` (unknown) when a body decodes through neither carrier.
+ * BH78 R3-05 review: each token is also kept trimmed (callers compare `normStr` ids, so a padded own id is still self),
+ * and a walk exhausted by depth is `null` (a hidden deep leaf could name self).
+ */
+export function requestTokens(pf: FactExchange): Set<string> | null {
+  if (pf.requestJson === undefined && (pf.requestBody ?? '').trim() && !pf.decodeSucceeded)
+    return null
   const out = new Set<string>(),
     raw = pf.pathAndQuery.split('#')[0] ?? '',
     qi = raw.indexOf('?')
+  const add = (v: string): void => {
+    const l = v.toLowerCase()
+    out.add(l)
+    out.add(l.trim())
+  }
   for (const seg of (qi >= 0 ? raw.slice(0, qi) : raw).split('/')) {
     let d = seg
     try {
@@ -61,17 +73,20 @@ export function requestTokens(pf: FactExchange): Set<string> {
     } catch {
       d = seg
     }
-    out.add(d.toLowerCase())
+    add(d)
   }
-  if (qi >= 0) for (const [, v] of new URLSearchParams(raw.slice(qi + 1))) out.add(v.toLowerCase())
+  if (qi >= 0) for (const [, v] of new URLSearchParams(raw.slice(qi + 1))) add(v)
+  let exhausted = false
   const walk = (n: unknown, depth: number): void => {
-    if (depth > 8 || n === null || n === undefined) return
-    if (typeof n === 'string' || typeof n === 'number') out.add(String(n).toLowerCase())
+    if (n === null || n === undefined) return
+    if (depth > 8) exhausted = true
+    else if (typeof n === 'string' || typeof n === 'number') add(String(n))
     else if (typeof n === 'object')
       for (const v of Object.values(n as Record<string, unknown>)) walk(v, depth + 1)
   }
   walk(pf.requestJson, 0)
-  return out
+  walk(pf.args, 0)
+  return exhausted ? null : out
 }
 /**
  * C20-M1 R3-05: a sibling lattice subject is id-shaped, token-bound in the probe request, and provably not the actor: a
@@ -93,7 +108,7 @@ export function isNonSelfLatticeSubject(
   )
     return false
   const toks = requestTokens(pf)
-  return toks.has(t) && !toks.has(a)
+  return !!toks && toks.has(t) && !toks.has(a)
 }
 
 /** Known intra-tenant role rank, else `-1`. */
@@ -222,6 +237,7 @@ export function isBenignFieldOnlyPatch(
   if (!writes) return false
   const keys = jsonKeys(probe.requestJson, new Set([foldKey(readField)])),
     toks = requestTokens(probe)
+  if (!toks) return false
   const bad = (p: readonly string[], v: string) =>
     p.some(k => isPrivKey(k) || keys.has(foldKey(k))) || isPrivText(v) || toks.has(v.toLowerCase())
   if (writes.some(([p, v]) => bad(p, v))) return false

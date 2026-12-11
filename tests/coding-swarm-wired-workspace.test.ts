@@ -41,6 +41,7 @@ import {
   createWorkerShellPool,
   type WorkerShellSession,
 } from '../src/server/engine/worker-shell-pool.ts'
+import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://app.test:8080'
 const BIG_BODY = `HEAD-MARK\n${'y'.repeat(150_000)}\nTAIL-MARK`
@@ -97,6 +98,10 @@ function seamFixture(opts: { failMountedStarts?: number } = {}) {
     exchangeId: `ex-${++n}`,
     headers: { 'content-type': 'text/plain' },
     bodyText: req.path === '/big' ? BIG_BODY : 'ok',
+    // A persona hop carries the broker's credential attestation, exactly as live egress forwards it.
+    ...(req.principalId
+      ? { credentialFingerprint: testCredentialFingerprint(req.principalId) }
+      : {}),
   })
   const pool = createWorkerShellPool({
     assignmentId: 'a1',

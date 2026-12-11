@@ -23,8 +23,13 @@ import {
   parseRawHeadersNullProto,
   responseHeadersFromRawHeaders,
 } from './gateway-headers.ts'
-import { EgressDeniedError, socketEgressIp } from './gateway-types.ts'
-import type { EgressGatewayHost, EgressRawHttp1Response, PinnedAddress } from './gateway-types.ts'
+import { EgressDeniedError, HEADER_VALUE_CEILING_CHARS, socketEgressIp } from './gateway-types.ts'
+import type {
+  EgressGatewayHost,
+  EgressRawHttp1Response,
+  PinnedAddress,
+  ResponseHeaderCustody,
+} from './gateway-types.ts'
 import type { EgressPolicy, EgressRawHttp1Options } from './gateway.ts'
 
 const RAW_WIRE_PATH_BY_URL = new WeakMap<URL, string>()
@@ -57,9 +62,33 @@ export function rawWirePathOf(url: URL): string | undefined {
 // Shared Response Readers (every Layer-1 transport: H1, H2, proxied H1, fixture)
 // ---------------------------------------------------------------------------
 
+/**
+ * Header custody from a flat raw `[name, value, ...]` list (H1 `res.rawHeaders` / the H2 `response` raw pairs) plus
+ * the parsed header map the reader settles (joined values are what the broker ceiling slices).
+ */
+export function rawHeaderCustody(
+  rawPairs: readonly string[],
+  parsed: Readonly<Record<string, string | readonly string[] | undefined>>,
+): ResponseHeaderCustody {
+  let locationCount = 0
+  let headerTruncated = false
+  for (let i = 0; i + 1 < rawPairs.length; i += 2) {
+    if (rawPairs[i]!.toLowerCase() === 'location') locationCount += 1
+    if (rawPairs[i + 1]!.length > HEADER_VALUE_CEILING_CHARS) headerTruncated = true
+  }
+  for (const v of Object.values(parsed)) {
+    if (v === undefined) continue
+    const joined = typeof v === 'string' ? v : v.join(', ')
+    if (joined.length > HEADER_VALUE_CEILING_CHARS) headerTruncated = true
+  }
+  return { locationCount, headerTruncated }
+}
+
 /** Capped, decompressed body of one HTTP response (shared by every Layer-1 reader). */
 export interface CappedResponseBody {
   body: string
+  /** Exact capped post-decompression bytes; `body` is their UTF-8 decoding. */
+  rawBytes: Buffer
   bodyBytes: number
   bodyTruncated: boolean
   headers: IncomingHttpHeaders
@@ -86,7 +115,7 @@ export interface CappedBodyRead {
 
 /**
  * Single bounded body reader for every Layer-1 transport (`R2-H-19`): decodes content-encoding, keeps at most `cap`
- * bytes (a cap hit settles `bodyTruncated: true` instead of failing), and fails closed on abort /
+ * bytes losslessly (a cap hit settles `bodyTruncated: true` instead of failing), and fails closed on abort /
  * premature close.
  */
 export function readCappedResponseBody(read: CappedBodyRead): void {
@@ -110,8 +139,10 @@ export function readCappedResponseBody(read: CappedBodyRead): void {
         delete outHeaders['content-encoding']
         delete outHeaders['content-length']
       }
+      const rawBytes = Buffer.concat(chunks)
       read.settle({
-        body: Buffer.concat(chunks).toString('utf8'),
+        body: rawBytes.toString('utf8'),
+        rawBytes,
         bodyBytes: total,
         bodyTruncated: truncated,
         headers: outHeaders,
@@ -422,6 +453,7 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
               : undefined
           const egressIp = socketEgressIp(res.socket) ?? null
           const parsedHeaders = parseRawHeadersNullProto(res.rawHeaders)
+          const headerCustody = rawHeaderCustody(res.rawHeaders, parsedHeaders)
           if (!readBody || method === 'HEAD') {
             if (!finished) {
               finished = true
@@ -432,6 +464,8 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
                 body: '',
                 bodyBytes: 0,
                 bodyTruncated: false,
+                rawBytes: Buffer.alloc(0),
+                ...headerCustody,
                 ...(tls !== undefined ? { tls } : {}),
                 ...(egressIp ? { egressIp } : {}),
               })
@@ -457,6 +491,7 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
               resolve({
                 status: res.statusCode ?? 0,
                 ...read,
+                ...headerCustody,
                 ...(tls !== undefined ? { tls } : {}),
                 ...(egressIp ? { egressIp } : {}),
               })

@@ -61,12 +61,29 @@ export interface PinnedAddress {
 // Transport Result Types
 // ---------------------------------------------------------------------------
 
+/** Response-header value ceiling (chars): the broker's `normalizeHeaders` keeps at most this much of one joined value. */
+export const HEADER_VALUE_CEILING_CHARS = 2048
+
+/** Raw response-header custody, observed before any parser dedupe or downstream slicing. */
+export interface ResponseHeaderCustody {
+  /** Raw `Location` header lines on the wire (case-insensitive), counted before parser dedupe/overwrite. */
+  locationCount: number
+  /** True when any header value exceeds {@link HEADER_VALUE_CEILING_CHARS} (downstream sees it clipped). */
+  headerTruncated: boolean
+}
+
+/** Lossless wire custody every Layer-1 reader settles beside the decoded body (read by `RequestBroker`). */
+export interface ResponseWireCustody extends ResponseHeaderCustody {
+  /** Exact capped post-decompression body bytes (never round-tripped through UTF-8). */
+  rawBytes: Buffer
+}
+
 /** Broker-attested egress IP: the real local address of the target-facing socket (IPv4-mapped prefix stripped); never a fallback. */
 export const socketEgressIp = (sock: unknown): string | undefined => {
   const a = (sock as { localAddress?: unknown } | null | undefined)?.localAddress
   return typeof a === 'string' && a ? a.replace(/^::ffff:/i, '') : undefined
 }
-export interface EgressRawHttp1Response<TTls = unknown> {
+export interface EgressRawHttp1Response<TTls = unknown> extends ResponseWireCustody {
   status: number
   headers: IncomingHttpHeaders
   body: string
@@ -83,7 +100,7 @@ export interface EgressHttp2Init {
   signal?: AbortSignal | undefined
 }
 
-export interface EgressHttp2Response {
+export interface EgressHttp2Response extends ResponseWireCustody {
   status: number
   headers: Record<string, string>
   rawHeaders: Record<string, string>

@@ -20,7 +20,7 @@ import {
   describeOracles,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const lit = (xs: Iterable<string>) => [...new Set(xs)].map(x => JSON.stringify(x))
 const union = (xs: Iterable<string>) => lit(xs).join(' | ') || 'never'
@@ -35,7 +35,9 @@ function loopbackHost(sent: string[] = []) {
     ...proveHostTestPorts(),
     runId: 'kovo-sdk-dts-contract',
     targetOrigin: 'http://127.0.0.1:9',
-    personas: [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }],
+    personas: attestedPersonas([
+      { id: 'alice', tenant: 't-a', role: 'member', authenticated: true },
+    ]),
     send: async (_persona, req) => {
       sent.push(req.body ?? '')
       return { status: 200, headers: {}, body: '{}' }

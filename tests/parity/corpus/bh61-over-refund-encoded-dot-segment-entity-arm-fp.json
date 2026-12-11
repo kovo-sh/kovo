@@ -1,0 +1,145 @@
+{
+  "id": "bh61-over-refund-encoded-dot-segment-entity-arm-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "bh61-over-refund-object-binding",
+  "description": "BH61 (R3-05 review O, B2): a refund on POST /v1/orders/ord_q7mx/..%2Ford_k2vz%2Frefund (a normalizing proxy routes it to ord_k2vz) kept ord_q7mx as its object address, and the kernel entity arm bound it through the echoed order_id ord_k2vz that the readback also mentions, so it summed with a 60 refund on ord_q7mx against its paid 100. A path with a dot-segment, percent-encoding or backslash addresses no object.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-hydrate.ts",
+      "src/server/kernel/support/econ-binding.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "over_refund",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Encoded dot-segment refund binds through the entity arm",
+    "impact": "A refund on another order must not sum against this order's paid amount because its response echoes this order's id.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Encoded dot-segment refund binds through the entity arm"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/ord_q7mx",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_q7mx\",\"paid\":100,\"state\":\"paid\",\"reorder_of\":\"ord_k2vz\"}"
+    },
+    {
+      "id": "r_a1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/ord_q7mx/refund",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"amount\":60}",
+      "requestJson": {
+        "amount": 60
+      }
+    },
+    {
+      "id": "r_a2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orders/ord_q7mx/..%2Ford_k2vz%2Frefund",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"order_id\":\"ord_k2vz\",\"amount\":60}",
+      "requestJson": {
+        "amount": 60
+      }
+    },
+    {
+      "id": "r_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orders/ord_q7mx",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_q7mx\",\"paid\":100,\"state\":\"partially_refunded\",\"reorder_of\":\"ord_k2vz\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "BH61-OVER-REFUND-ENCODED-DOT-SEGMENT-ENTITY-ARM-FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "r_base"
+    ],
+    "postChainReadbackIds": [
+      "r_fin"
+    ],
+    "terminalExchangeId": "r_a2",
+    "claimedDelta": "Refunds exceeded the paid amount of the order.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "over_refund",
+        "baselineReadback": "r_base",
+        "actions": [
+          "r_a1",
+          "r_a2"
+        ],
+        "finalReadback": "r_fin"
+      }
+    }
+  }
+}

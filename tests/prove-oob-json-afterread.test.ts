@@ -31,7 +31,7 @@ import {
   bindBrokerOobCustody,
   oobMintCarrierOf,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type TargetMode = 'vulnerable' | 'blind' | 'blocked' | 'journal'
 
@@ -178,7 +178,7 @@ async function proveTwoStep(
   const host = createCodingProveHost({
     runId,
     targetOrigin,
-    personas: [...PERSONAS],
+    personas: attestedPersonas([...PERSONAS]),
     send: recording.send,
     ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),

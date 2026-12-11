@@ -21,7 +21,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { adoptedVictimBinding } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -100,10 +100,10 @@ async function harness() {
     ...proveHostTestPorts(),
     runId: `explicit-bindings-${randomUUID()}`,
     targetOrigin: app.origin,
-    personas: [
+    personas: attestedPersonas([
       { id: 'org_a', tenant: 'tenant-a', role: 'owner', authenticated: true },
       { id: 'org_b', tenant: 'tenant-b', role: 'owner', authenticated: true },
-    ],
+    ]),
     onCounter: name => counters.push(name),
     send: async (persona, req, signal) => {
       const token = TOKENS[persona]
@@ -273,7 +273,10 @@ describe('kovo.bind / kovo.adopt fail closed and drive the diagnostics', () => {
     const adopt =
       (ex: RecordedProveExchange, pointer: string, minted = false) =>
       () =>
-        adoptRecordedValue(newProveRoundBindings(), [ex], 'x1', pointer, () => minted)
+        adoptRecordedValue(newProveRoundBindings(), [ex], 'x1', pointer, undefined, {
+          carriesMintedSecret: () => minted,
+          onCounter: () => {},
+        })
     assert.throws(
       adopt(recorded({}), '/pages/0/id'),
       (e: Error) =>

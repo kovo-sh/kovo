@@ -53,7 +53,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { isTrainSpecialPath } from './lib/kovo-dispatch-kernel-review.mjs'
-import { trainKernelReview } from './lib/merge-train-kernel-review.mts'
+import { reviewCandidateRange } from './lib/merge-train-kernel-review.mts'
 import {
   existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, statSync, unlinkSync,
 } from 'node:fs'
@@ -152,12 +152,7 @@ export function buildTip(repo, baseSha, branches, idEnv = identityEnv(repo)) {
  * unlisted kernel file the train blocked; `tests/merge-batch-kernel-lane-unmanifested-file.test.ts` pins parity.
  */
 export function defaultKernelReview({ worktree, base }, script = join(SCRIPT_DIR, 'check-kernel-review.ts')) {
-  if (!existsSync(script)) return { ok: false, note: `kernel review script missing: ${script}` }
-  const diffArgs = ['-C', worktree, 'diff', '--name-only', '--no-renames', '-z', `${base}..HEAD`]
-  const diff = spawnSync('git', diffArgs, { encoding: 'utf8', maxBuffer: 16 << 20 })
-  if (diff.status !== 0) return { ok: false, note: 'could not read the candidate diff for R3-05' }
-  const special = (diff.stdout || '').split('\0').filter(Boolean).filter(isTrainSpecialPath)
-  return trainKernelReview({ worktree, baseRef: base, special, script })
+  return reviewCandidateRange({ worktree, base, isSpecial: isTrainSpecialPath, script })
 }
 
 function runLogged(cmd, args, { cwd, env, logPath }) {

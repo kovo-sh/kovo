@@ -68,6 +68,7 @@ import {
 } from './root-orchestration.ts'
 import { bindOriginLiveness, type OriginLivenessMonitor } from './origin-liveness.ts'
 import { authenticatedPersonaSends } from './persona-auth-401-rate.ts'
+import { personaExchangeCounts } from './persona-exchange-coverage.ts'
 import { sharedWireIndexFile, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { classifySwarmRunFailure, SwarmRunFailedError } from './run-failure-settlement.ts'
 import { assertNever, type RunTimeHorizon, type TargetMode } from './seam-contracts.ts'
@@ -85,6 +86,7 @@ import {
   runSwarmDeterministicFloor,
 } from './swarm-floor.ts'
 import { COORDINATOR_BOARD_ID, observeWorkerRuntime, SwarmWorkerPool } from './swarm-worker-loop.ts'
+import { bindTargetCollapseWatchdog } from './target-collapse-watchdog.ts'
 import {
   createSwarmRoleMeter,
   STOP_GATE_TRIPPED_COUNTER_PREFIX,
@@ -434,6 +436,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         forbiddenShare: () => ({ forbidden: ctx.ledger.sends403, sends: ctx.ledger.sends }),
         authenticatedPersonaSends: () =>
           authenticatedPersonaSends(ctx.ledger.sendsByPersona, srt.personas),
+        personaExchanges: () => personaExchangeCounts(ctx.ledger.sendsByPersona, srt.personas),
         ...(ctx.coverageFacts ?? untrackedCoverageFacts(counter)),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
@@ -623,11 +626,13 @@ async function runCodingSwarmCoordinator(
   const roleMeter = createSwarmRoleMeter()
   const observed = facts.observeRuntime(hostRt) as MinimalSwarmRuntime
   const llm = observed.llm ? roleMeter.wrap(observed.llm) : null
-  const srt: MinimalSwarmRuntime = { ...observed, llm }
   const counter: Counter = (name, delta = 1) =>
     hostRt.telemetry.recordCounter(`coding_swarm.${name}`, delta)
   const board = new SwarmBoard(bytes => counter('board.text_truncated_bytes', bytes))
   const factMirror = bindBoardFactPlane(board, counter)
+  // Every floor send and explore round feeds the `target_surface_collapsed` raw fact (Root footer + board fact).
+  const collapse = bindTargetCollapseWatchdog(cfg.target, board, HOST_ID, counter)
+  const srt: MinimalSwarmRuntime = collapse.observe({ ...observed, llm })
   facts.observeBoard(board)
   const authNotes = bindPersonaAuthNotes(srt, board, counter)
   const ledger = createSwarmRunLedger()
@@ -714,6 +719,7 @@ async function runCodingSwarmCoordinator(
     } finally {
       liveness.unbind()
       authNotes.unbind()
+      collapse.dispose()
       factMirror.dispose()
       board.dispose()
     }

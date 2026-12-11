@@ -11,6 +11,7 @@ import { after, describe, it } from 'node:test'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
+import { attestedPersonas, fakeBrokerPersonaAttestation } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
   createSignedUrlHandlerRepo,
@@ -162,6 +163,7 @@ describe('signed_url_upload_policy: Gate-6 zero-LLM retest attests over the lab 
         finalOrigin: req.origin,
         redirectOrigins: [],
         personaHandle: 'alice',
+        ...fakeBrokerPersonaAttestation('alice'),
         status: 200,
         mediaType: 'application/json',
         reqHeaders: { authorization: TOKEN },

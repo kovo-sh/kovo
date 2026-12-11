@@ -122,6 +122,10 @@ const FACADE_RUNTIME_EXPORTS = [
   // Target-origin restart grace (anonymous recovery probe + origin-liveness grace window)
   'ORIGIN_RECOVERY_PROBE_BUDGETS',
   'resolveOriginRestartGraceMs',
+  // C55 W0-POLL: OOB custody grace + `kovo.settle` host poll interval
+  'OOB_CUSTODY_GRACE_DEFAULT_MS',
+  'OOB_CUSTODY_GRACE_MAX_MS',
+  'PROVE_SETTLE_POLL_INTERVAL_MS',
 ]
 
 function withLiveEnv<T>(vars: Record<string, string>, fn: () => T): T {

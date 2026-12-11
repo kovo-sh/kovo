@@ -59,6 +59,7 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     repeatedRejectClasses: () => [],
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
+    personaExchanges: () => [],
     openFrontier: () => ({
       tier0Open: [
         {

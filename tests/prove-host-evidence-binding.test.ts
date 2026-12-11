@@ -24,7 +24,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-terminal-evidence.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
-import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
@@ -103,7 +103,7 @@ describe('unbound evidence settles fact_log_unbound (glue), never a refutation',
       ...proveHostTestPorts(),
       getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
       runId: 'gate6-unbound',
-      personas: [...PERSONAS],
+      personas: attestedPersonas(PERSONAS),
       // Patched target: every request is denied.
       send: async () => ({ status: 403, headers: {}, body: '{}' }),
     })
@@ -164,7 +164,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
     const host = createCodingProveHost({
       runId: 'evidence-binding',
       targetOrigin: ORIGIN,
-      personas: [...PERSONAS],
+      personas: attestedPersonas([...PERSONAS]),
       send: recording.send,
       evidence: recording.evidence,
       kernel,
