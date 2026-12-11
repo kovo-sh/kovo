@@ -17,6 +17,7 @@ import {
   resolveOracleRoute,
 } from './prove-oracle-routing.ts'
 import type { DeclaredPersonaPrivilege } from './prove-persona-privilege.ts'
+import { machineCode } from './prove-terminal-evidence.ts'
 
 export interface SingleHopProofInput {
   /** Kernel vulnClass (route-resolved) the receipt claims. */
@@ -202,14 +203,24 @@ export function settleSingleHopProve(
           { runId: ctx.runId, allowedExchangeIds: new Set(refs) },
         )
       : evaluateSingleHopProof(ctx, { oracle: vulnClass, hypothesis, opId, evidenceRefs: refs })
-  if (!res.confirmed) return reject(oracle, res.reason || 'kernel_rejected')
+  if (!res.confirmed) {
+    // `reasonCode` is the kernel's structured code only (the two-round settlement's candidates); its prose rides `hint`.
+    const code = machineCode(
+      'kernel_rejected',
+      res.evidence?.['rejectedBy'],
+      res.modernSaasVerdict?.rejectedBy,
+      res.reason,
+      res.singleHop?.failureCode,
+    )
+    return reject(oracle, code, res.reason || undefined)
+  }
   return {
     kind: 'confirmed',
     // Relay the kernel's own verdict; canonical receipt id: reordered evidence for the same verdict maps to one id.
     result: {
       confirmed: res.confirmed,
       oracle,
-      reasonCode: res.reason,
+      reasonCode: machineCode('kernel_confirmed', res.reason),
       receiptId: `${ctx.runId}:${[...refs].sort().join('+')}`,
     },
     vulnClass,

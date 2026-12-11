@@ -1,7 +1,8 @@
 /**
- * Prove-host extra non-AuthZ settlement (`layer: verify`): routes round-recorded exchanges to five
- * untouched confirmation-kernel evaluators (`file_boundary`, `auth_state_machine`, `header_contract`,
- * `missing_authentication`, `signed_url_upload_policy`). Never decides a verdict itself; relays only
+ * Prove-host extra non-AuthZ settlement (`layer: verify`): routes round-recorded exchanges to four
+ * untouched confirmation-kernel evaluators (`auth_state_machine`, `header_contract`, `missing_authentication`,
+ * `signed_url_upload_policy`) plus the shared `file_boundary` relay / hint helpers and the Plane-1 exchange seal
+ * (`prove-file-boundary-settlement.ts` owns the `file_boundary` mode gate). Never decides a verdict itself; relays only
  * the kernel's own verdict and host-witnessed evidence. Arms are read by role tag with the registry's role synonyms
  * (`ORACLE_SPEC_REGISTRY` `roleAliases`, canonical tag first); settlement params are the round's effective args
  * (`--args` overlaid with `kovo.bind({ params })`).
@@ -15,12 +16,9 @@ import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { createHostVerifiedExchangeWitness } from '../../kernel/index.ts'
 import { evaluateAuthStateMachineOracle } from '../../kernel/oracles/auth-state-machine.ts'
-import {
-  attestFileBoundaryDirSnapshot,
-  attestFileBoundarySentinel,
-  evaluateFileBoundaryOracle,
-  type FileBoundaryMode,
-  type FileBoundaryReasonCode,
+import type {
+  FileBoundaryReasonCode,
+  FileBoundaryVerdict,
 } from '../../kernel/oracles/file-boundary.ts'
 import { evaluateHeaderContract } from '../../kernel/oracles/header-contract.ts'
 import { settleCorsCredentialedRead } from './prove-cors-browser-witness.ts'
@@ -37,13 +35,7 @@ import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { signedUrlMintPrivilege } from './prove-persona-privilege.ts'
 import { nonAuthzMintLedgerOf, type FsSentinelRecord } from './prove-host-mints.ts'
-import {
-  evidenceFactLog,
-  FACT_LOG_UNBOUND,
-  FS_SENTINEL_READ_ONLY,
-  FS_SENTINEL_UNAVAILABLE,
-} from './prove-host-ports.ts'
-import { isFsSentinelWriteMode } from './prove-fs-sentinel-site.ts'
+import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -81,7 +73,8 @@ export function sealRoundExchange(
   })
 }
 
-const FS_SENTINEL_MINT =
+/** The `fsSentinel` mint line every `file_boundary` repair hint quotes. */
+export const FS_SENTINEL_MINT =
   "const s = kovo.mint('fsSentinel', { webRoot: '/abs/served/root' }) // { path, dir, nonce }"
 /** Script-side repair for a kernel `file_boundary` rejection rooted in sentinel setup / arm shape (keyed by kernel code). */
 const FILE_BOUNDARY_FIX: Readonly<Partial<Record<FileBoundaryReasonCode, string>>> = {
@@ -109,132 +102,12 @@ const roleArmOf = (
 /** The route's manifest choreography note (`describeOracles()`), appended to settlement hints as the single source. */
 const routeNote = (canonical: string): string => resolveOracleRoute(canonical)?.note ?? ''
 
-/** `file_boundary` (`out_of_root_read` | `out_of_root_write` | `archive_slip`) -> `evaluateFileBoundaryOracle`. */
-export function settleFileBoundary(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): RoundExecutionResult {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const mode: FileBoundaryMode =
-    input.mode === 'out_of_root_write' || input.mode === 'archive_slip'
-      ? input.mode
-      : 'out_of_root_read'
-  // No target-reachable sentinel mount: refused even when the script swallowed the mint's own refusal (fail closed).
-  if (core.fsSentinels.kind === 'unavailable') {
-    const why = `no target-reachable FS sentinel mount backs this prove host (${core.fsSentinels.reason})`
-    return rejectedSettlement(pathTemplate, FS_SENTINEL_UNAVAILABLE, why, 'file_boundary')
-  }
-  // A read-only lab mount carries only its pre-planted read sentinel: write modes fail closed (never a host temp dir).
-  if (core.fsSentinels.kind === 'mounted_lab_read_only' && isFsSentinelWriteMode(mode)) {
-    const why = `${mode} needs a host-writable sentinel dir; this run's lab sentinel mount is read-only (out_of_root_read only)`
-    return rejectedSettlement(pathTemplate, FS_SENTINEL_READ_ONLY, why, 'file_boundary')
-  }
-  const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
-  if (!rec) {
-    return rejectedSettlement(
-      pathTemplate,
-      'missing_fs_sentinel',
-      `Mint the host out-of-root sentinel BEFORE the arms: ${FS_SENTINEL_MINT}; role:'variant' then targets s.path ` +
-        "(read: enough '../' segments or absolute) or s.dir (write modes).",
-      'file_boundary',
-    )
-  }
-  const benignControl = roleArmOf(state, input, 'benignControl')
-  const variant = roleArmOf(state, input, 'variant')
-
-  if (mode === 'out_of_root_read') {
-    const baseline = roleArmOf(state, input, 'baseline')
-    if (
-      !baseline ||
-      !benignControl ||
-      !variant ||
-      new Set([baseline, benignControl, variant]).size !== 3
-    ) {
-      return rejectedSettlement(
-        pathTemplate,
-        'missing_file_boundary_arms',
-        'out_of_root_read needs distinct role:"baseline", role:"benignControl", and role:"variant" exchanges.',
-        'file_boundary',
-      )
-    }
-    const sentinel = attestFileBoundarySentinel({
-      kind: 'read_secret',
-      value: rec.secret,
-      runId: core.runId,
-      origin: variant.origin,
-      path: rec.path,
-      webRoot: rec.webRoot,
-      mintedSeq: rec.mintedSeq,
-    })
-    const v = evaluateFileBoundaryOracle({
-      mode: 'out_of_root_read',
-      sentinel,
-      baseline: sealRoundExchange(core, baseline),
-      benignControl: sealRoundExchange(core, benignControl),
-      variant: sealRoundExchange(core, variant),
-    })
-    return relayFileBoundary(
-      v,
-      variant,
-      [baseline.exchangeId, benignControl.exchangeId, variant.exchangeId],
-      () => fileBoundaryReadFacts(rec, variant, benignControl),
-    )
-  }
-
-  if (!benignControl || !variant || benignControl.exchangeId === variant.exchangeId) {
-    return rejectedSettlement(
-      pathTemplate,
-      'missing_file_boundary_arms',
-      `${mode} needs distinct role:"benignControl" and role:"variant" exchanges.`,
-      'file_boundary',
-    )
-  }
-  const snapBefore = rec.snapshots.filter(s => s.seq < benignControl.seq).at(-1)
-  const snapAfterCtl = rec.snapshots.find(s => s.seq > benignControl.seq && s.seq < variant.seq)
-  const snapAfterProbe = rec.snapshots.find(s => s.seq > variant.seq)
-  if (!snapBefore || !snapAfterCtl || !snapAfterProbe) {
-    return rejectedSettlement(
-      normalizePathTemplate(variant.path),
-      'missing_fs_snapshots',
-      'Call kovo.mint("fsSnapshot") before role:"benignControl", between benignControl and variant, and after variant.',
-      'file_boundary',
-    )
-  }
-  const attestSnap = (s: (typeof rec.snapshots)[number]) =>
-    attestFileBoundaryDirSnapshot({
-      runId: core.runId,
-      dir: rec.dir,
-      seq: s.seq,
-      entries: s.entries,
-    })
-  const sentinel = attestFileBoundarySentinel({
-    kind: 'write_nonce',
-    value: rec.nonce,
-    runId: core.runId,
-    origin: variant.origin,
-    path: rec.dir,
-    webRoot: rec.webRoot,
-    mintedSeq: rec.mintedSeq,
-  })
-  const v = evaluateFileBoundaryOracle({
-    mode,
-    sentinel,
-    snapshotBefore: attestSnap(snapBefore),
-    benignControl: sealRoundExchange(core, benignControl),
-    snapshotAfterControl: attestSnap(snapAfterCtl),
-    variant: sealRoundExchange(core, variant),
-    snapshotAfterProbe: attestSnap(snapAfterProbe),
-  })
-  return relayFileBoundary(v, variant, [benignControl.exchangeId, variant.exchangeId], null)
-}
-
 /**
  * Host facts behind an `out_of_root_read` variant that missed the sentinel (kernel `variant_not_2xx` /
  * `sentinel_absent_from_variant`): the variant's status + body size, whether it replayed the benign control's body or
  * reflected only the sentinel's file name, and whether the host still holds the sentinel file. Never body bytes.
  */
-function fileBoundaryReadFacts(
+export function fileBoundaryReadFacts(
   rec: FsSentinelRecord,
   variant: RecordedRoundExchange,
   benignControl: RecordedRoundExchange,
@@ -259,8 +132,9 @@ const READ_MISS_CODES: ReadonlySet<FileBoundaryReasonCode> = new Set([
   'sentinel_absent_from_variant',
 ])
 
-function relayFileBoundary(
-  v: ReturnType<typeof evaluateFileBoundaryOracle>,
+/** Relay a `file_boundary` kernel verdict: confirmed evidence, or the keyed repair hint / host read facts. */
+export function relayFileBoundary(
+  v: FileBoundaryVerdict,
   variant: RecordedRoundExchange,
   exchangeIds: readonly string[],
   readFacts: (() => string) | null,

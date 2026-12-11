@@ -271,6 +271,28 @@ function plainDocumentLoad(d: RuntimeBrowserDocumentLoad): RuntimeBrowserDocumen
   })
 }
 
+/**
+ * HTML raw-text elements: the spec serializer never escapes their text, so text there is still live markup. Matched
+ * against the opening tag that precedes a nonce occurrence in the serialized DOM.
+ */
+const RAW_TEXT_ELEMENT_RE =
+  /^<(?:script|style|xmp|iframe|noembed|noframes|plaintext|noscript)[\s>/]/i
+
+/**
+ * Host fact over the serialized rendered DOM: the armed nonce sits in LIVE markup (inside a tag, or in a raw-text
+ * element) rather than an escaped text node / comment. The serializer escapes `<` in text nodes, so an occurrence
+ * whose nearest preceding `<` still has no `>` is inside a tag.
+ */
+function nonceInLiveMarkup(domHtml: string, nonce: string): boolean {
+  for (let at = domHtml.indexOf(nonce); at !== -1; at = domHtml.indexOf(nonce, at + nonce.length)) {
+    const open = domHtml.lastIndexOf('<', at)
+    if (open === -1 || domHtml.startsWith('<!--', open)) continue
+    if (open > domHtml.lastIndexOf('>', at)) return true
+    if (RAW_TEXT_ELEMENT_RE.test(domHtml.slice(open, at))) return true
+  }
+  return false
+}
+
 type VisitField = keyof RuntimeBrowserVisitResult
 
 /**
@@ -376,10 +398,12 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
   /**
    * Drive one navigation; an armed one is recorded on the round with the host attestor's own counters and EVERY URL
    * it navigated to (the start URL, each `navigate` step, then the host-observed final URL a redirect or client-side
-   * navigation landed on), never only the start URL.
+   * navigation landed on), never only the start URL, plus its entry (`visit` / `session`), the attesting callback's
+   * host-read frame URL and whether the rendered markup carried the armed nonce.
    */
   const navigate = async (
     target: { persona: string; href: string },
+    entry: BrowserAttestationRecord['entry'],
     steps: readonly RuntimeBrowserStep[],
     valid: ValidVisitOptions,
     drive: (opts: ScopedBrowserVisitOptions) => Promise<RuntimeBrowserVisitResult>,
@@ -402,13 +426,20 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
       const runtimeOrigin = executing?.runtimeOrigin ?? null
       const callback =
         executing !== undefined && runtimeOrigin !== null
-          ? { frameOrigin: runtimeOrigin, attestedAtMs: executing.attestedAtMs }
+          ? {
+              frameOrigin: runtimeOrigin,
+              attestedAtMs: executing.attestedAtMs,
+              frameUrl: executing.frameUrl,
+            }
           : null
       if (verified && callback === null)
         emitCounter('coding_prove.browser.callback_runtime_origin_unattested')
       const stepUrls = steps.flatMap(s => (s.kind === 'navigate' ? [s.url] : []))
       custody.recordNavigation({
         navigatedUrls: [target.href, ...stepUrls, result.finalUrl],
+        entry,
+        // The armed nonce is plaintext here (handles resolved): the payload it rides reached live rendered markup.
+        renderedMarkupCarriesNonce: nonceInLiveMarkup(result.domHtml, nonce),
         persona: target.persona,
         roleTag: valid.role,
         attestationNonce: nonce,
@@ -441,7 +472,9 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     async visit(persona: string, url: string, opts?: ProveBrowserVisitOptions) {
       const target = resolve(persona, url, VISIT_USAGE)
       const valid = visitOptionsOf(opts, VISIT_USAGE, custody.resolveText)
-      return navigate(target, [], valid, o => browserPort.visitPage(target.persona, target.href, o))
+      return navigate(target, 'visit', [], valid, o =>
+        browserPort.visitPage(target.persona, target.href, o),
+      )
     },
     async session(
       persona: string,
@@ -457,7 +490,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         scratch !== undefined,
       )
       const armed = visitOptionsOf(opts, SESSION_USAGE, custody.resolveText)
-      return navigate(target, valid, armed, o =>
+      return navigate(target, 'session', valid, armed, o =>
         browserPort.runSession(target.persona, target.href, valid, o),
       )
     },

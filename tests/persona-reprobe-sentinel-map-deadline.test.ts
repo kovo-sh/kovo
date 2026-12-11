@@ -103,6 +103,7 @@ function exchange(
     mutating: false,
     status,
     startedAt,
+    wireCookies: { sent: new Map(), jarAdopts: false },
   }
 }
 
