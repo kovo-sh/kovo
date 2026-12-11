@@ -17,12 +17,13 @@ import {
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { buildProvenanceReport, reportHighlights } from '../src/report-summary.ts'
 import { FindingCodec, operatorSeverityOverrides } from '../src/server/core/dedup/finding-codec.ts'
-import { exportRunReceiptBundle, verifyProofReceiptBundle } from '../src/server/receipt-export.ts'
+import { exportRunReceiptBundle } from '../src/server/receipt-export.ts'
 import { exportReportMarkdown, snapshotReportCoverageGaps } from '../src/server/report-export.ts'
 import { buildSarifLog, exportReportSarif } from '../src/server/sarif-export.ts'
 import { coverageEntries, endpoints, events, facts, findings as findingsTable, replaySpecs } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 

@@ -83,17 +83,15 @@ const portableRecord = (): PortableCompositeReceiptRecord => ({
 })
 
 describe('report-export module split', () => {
-  test('facade keeps its public export surface and re-exports receipt-bundle helpers by identity', () => {
+  test('facade keeps its public export surface and re-exports the receipt-bundle exporter by identity', () => {
     assert.deepEqual(Object.keys(facade).sort(), [
       'exportReportMarkdown',
       'exportReportText',
       'exportRunReceiptBundle',
       'formatCompositeChainMarkdown',
       'snapshotReportCoverageGaps',
-      'verifyProofReceiptBundle',
     ])
     assert.equal(facade.exportRunReceiptBundle, receiptExport.exportRunReceiptBundle)
-    assert.equal(facade.verifyProofReceiptBundle, receiptExport.verifyProofReceiptBundle)
   })
 
   test('sub-modules expose the decomposed renderer steps', () => {

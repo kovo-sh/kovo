@@ -1726,12 +1726,12 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
     assert.equal(detail.runs[0]?.confirmedCount, 1, 'projectDetail must count ONLY runtime_confirmed non-superseded findings')
     assert.equal(detail.runs[0]?.findingCount, 3)
     // Demoting confirmed finding via contradicting replay diff updates BOTH JSON and promoted status column!
-    store.incrementReplaySpecAttempt(confirmedSpec.id, {
+    store.recordReplaySpecVerification(confirmedSpec.runId, confirmedSpec.id, {
       verdict: 'inconclusive',
       controlPassed: false,
       stepStatuses: [{ id: 'probe-1', role: 'probe', status: 403, bodyLen: 0 }],
       retriesRemaining: 0,
-    })
+    }, 'fixture retest')
     const afterDemote = store.client.prepare('SELECT status, verification_class FROM findings WHERE id = ?').get(confirmedId) as {
       status: string
       verification_class: string

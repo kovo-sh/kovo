@@ -11,7 +11,7 @@ import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import type { ApprovedEndpointPattern, CapabilityTier, LabConfig, PersonaPrivilege, VerificationTier } from '../src/domain.ts'
+import type { ApprovedEndpointPattern, CapabilityTier, LabConfig, PersonaPrivilege } from '../src/domain.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
@@ -64,21 +64,6 @@ export function requireMethod<T extends (...args: never[]) => unknown>(
 // ============================================================================
 
 export type RoleAffinity = 'reasoning' | 'tactical' | 'fast' | 'any'
-
-export interface InlineVerifyFeedback {
-  verdict: 'confirmed' | 'static_verified' | 'dismissed' | 'inconclusive'
-  verificationTier?: VerificationTier
-  failedStepId?: string
-  controlPassed: boolean
-  requireControlNonErrorTriggered?: boolean
-  spaCatchallMatched?: boolean
-  spaSimilarityScore?: number
-  canaryTriggered?: boolean
-  jqError?: string
-  assertionSummary?: { observed: string; expected: string; reason?: string }
-  stepStatuses: Array<{ id: string; role: string; status: number | null; mediaType?: string; bodyLen: number }>
-  retriesRemaining: number
-}
 
 export interface V4AuthMutation {
   kind:
@@ -172,7 +157,6 @@ export interface V4StoreContract {
     testedBola?: boolean
   }): { id: string }
   listApiDependencies(runId: string): Array<Record<string, unknown>>
-  markApiDependencyTestedBola(id: string): void
   insertSecondOrderCanary(input: {
     runId: string
     assignmentId: string
@@ -181,27 +165,6 @@ export interface V4StoreContract {
     injectedEndpoint: string
     injectedParam: string
     injectedPersona?: string | null
-  }): { id: string }
-  markSecondOrderCanarySurfaced(
-    id: string,
-    details: {
-      surfacedOrigin: string
-      surfacedEndpoint: string
-      surfacedPersona?: string | null
-      surfacedExchangeId?: string | null
-      status?: 'surfaced' | 'verified'
-    },
-  ): void
-  listSecondOrderCanaries(runId: string, status?: 'planted' | 'surfaced' | 'verified'): Array<Record<string, unknown>>
-  insertLabTelemetry(input: {
-    runId: string
-    exchangeId: string
-    traceId: string
-    routesHit: string[]
-    newLinesCovered: number
-    sinkEventsCount: number
-    hasUnhandledException: boolean
-    artifactId: string
   }): { id: string }
   listLabTelemetry(runId: string): Array<Record<string, unknown>>
   insertBenchmarkRun(input: {
@@ -220,7 +183,6 @@ export interface V4StoreContract {
   getLatestBenchmarkRun(suite: string): Record<string, unknown> | null
   updateRunPhase0Completed(runId: string, ts: number): void
   updateRunDynamicStepBudget(runId: string, budget: number): void
-  incrementReplaySpecAttempt(id: string, feedback: InlineVerifyFeedback): void
 }
 
 export interface V4LabConfig extends Partial<LabConfig> {
@@ -292,6 +254,18 @@ export function makeStore(
     try { storage.close() } catch { /* already closed */ }
   })
   return { dir, storage }
+}
+
+/** Read `second_order_canaries` rows straight from SQLite (newest first), optionally by status. */
+export function listSecondOrderCanaryRows(
+  storage: Store,
+  runId: string,
+  status?: 'planted' | 'surfaced' | 'verified',
+): Array<Record<string, unknown>> {
+  const where = status ? 'run_id = ? AND status = ?' : 'run_id = ?'
+  return storage.client
+    .prepare(`SELECT * FROM second_order_canaries WHERE ${where} ORDER BY created_at DESC`)
+    .all(...(status ? [runId, status] : [runId])) as Array<Record<string, unknown>>
 }
 
 export function hasTable(storage: Store, tableName: string): boolean {

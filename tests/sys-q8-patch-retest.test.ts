@@ -44,12 +44,12 @@ import {
   buildPortableCompositeReceiptRecord,
   exportRunReceiptBundle,
   extractStoreCompositeReceipts,
-  verifyProofReceiptBundle,
 } from '../src/server/receipt-export.ts'
 import { findings as findingsTable, replaySpecs, retestRuns } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 

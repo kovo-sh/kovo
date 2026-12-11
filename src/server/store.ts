@@ -444,7 +444,6 @@ export class Store {
   runShellSummary(...args: Parameters<RunsRepository['runShellSummary']>) { return this.runsRepo.runShellSummary(...args) }
   runActivity(...args: Parameters<RunsRepository['runActivity']>) { return this.runsRepo.runActivity(...args) }
   isRunActive(...args: Parameters<RunsRepository['isRunActive']>) { return this.runsRepo.isRunActive(...args) }
-  listActiveRunIdsForProject(...args: Parameters<RunsRepository['listActiveRunIdsForProject']>) { return this.runsRepo.listActiveRunIdsForProject(...args) }
   deleteRun(...args: Parameters<RunsRepository['deleteRun']>) {
     cancelOobDrainForRun(args[0])
     return this.runsRepo.deleteRun(...args)
@@ -462,7 +461,6 @@ export class Store {
   refreshReadyChainSteps(...args: Parameters<RunsRepository['refreshReadyChainSteps']>) { return this.runsRepo.refreshReadyChainSteps(...args) }
   listDigests(...args: Parameters<RunsRepository['listDigests']>) { return this.runsRepo.listDigests(...args) }
   getDigest(...args: Parameters<RunsRepository['getDigest']>) { return this.runsRepo.getDigest(...args) }
-  saveDigest(...args: Parameters<RunsRepository['saveDigest']>) { return this.runsRepo.saveDigest(...args) }
   createApprovalRequest(...args: Parameters<RunsRepository['createApprovalRequest']>) { return this.runsRepo.createApprovalRequest(...args) }
   recordAutoApprovalDecision(...args: Parameters<RunsRepository['recordAutoApprovalDecision']>) { return this.runsRepo.recordAutoApprovalDecision(...args) }
   getApprovalRequest(...args: Parameters<RunsRepository['getApprovalRequest']>) { return this.runsRepo.getApprovalRequest(...args) }
@@ -471,7 +469,6 @@ export class Store {
   listApprovalLeases(...args: Parameters<RunsRepository['listApprovalLeases']>) { return this.runsRepo.listApprovalLeases(...args) }
   revokeApprovalLease(...args: Parameters<RunsRepository['revokeApprovalLease']>) { return this.runsRepo.revokeApprovalLease(...args) }
   extendApprovalLease(...args: Parameters<RunsRepository['extendApprovalLease']>) { return this.runsRepo.extendApprovalLease(...args) }
-  revokeApprovalLeasesForOrigin(...args: Parameters<RunsRepository['revokeApprovalLeasesForOrigin']>) { return this.runsRepo.revokeApprovalLeasesForOrigin(...args) }
   leaseAuthorizes(...args: Parameters<RunsRepository['leaseAuthorizes']>) { return this.runsRepo.leaseAuthorizes(...args) }
   approvalLeaseAuthorizer(...args: Parameters<RunsRepository['approvalLeaseAuthorizer']>) { return this.runsRepo.approvalLeaseAuthorizer(...args) }
   parkWorkerForApproval(...args: Parameters<RunsRepository['parkWorkerForApproval']>) { return this.runsRepo.parkWorkerForApproval(...args) }
@@ -486,7 +483,6 @@ export class Store {
   createRun(...args: Parameters<RunsRepository['createRun']>) { return this.runsRepo.createRun(...args) }
   suggestCandidateHost(...args: Parameters<RunsRepository['suggestCandidateHost']>) { return this.runsRepo.suggestCandidateHost(...args) }
   makeWorker(...args: Parameters<RunsRepository['makeWorker']>) { return this.runsRepo.makeWorker(...args) }
-  commitReviewPlan(...args: Parameters<RunsRepository['commitReviewPlan']>) { return this.runsRepo.commitReviewPlan(...args) }
   updateRun(...args: Parameters<RunsRepository['updateRun']>) { return this.runsRepo.updateRun(...args) }
   updateWorker(...args: Parameters<RunsRepository['updateWorker']>) { return this.runsRepo.updateWorker(...args) }
   setStatus(...args: Parameters<RunsRepository['setStatus']>) { return this.runsRepo.setStatus(...args) }
@@ -574,12 +570,9 @@ export class Store {
   enforceConfirmationEvidence(runId: string, findingId: string, cause: string): boolean {
     return this.findingsRepo.enforceConfirmationEvidence(runId, findingId, cause)
   }
-  incrementReplaySpecAttempt(...args: Parameters<FindingsRepository['incrementReplaySpecAttempt']>) { return this.findingsRepo.incrementReplaySpecAttempt(...args) }
   recordReplaySpecVerification(...args: Parameters<FindingsRepository['recordReplaySpecVerification']>) { return this.findingsRepo.recordReplaySpecVerification(...args) }
   recordRetestRun(...args: Parameters<FindingsRepository['recordRetestRun']>) { return this.findingsRepo.recordRetestRun(...args) }
-  recordSastRun(...args: Parameters<FindingsRepository['recordSastRun']>) { return this.findingsRepo.recordSastRun(...args) }
   listSastRuns(...args: Parameters<FindingsRepository['listSastRuns']>) { return this.findingsRepo.listSastRuns(...args) }
-  recordSurfaceProbe(...args: Parameters<FindingsRepository['recordSurfaceProbe']>) { return this.findingsRepo.recordSurfaceProbe(...args) }
   listSurfaceProbes(...args: Parameters<FindingsRepository['listSurfaceProbes']>) { return this.findingsRepo.listSurfaceProbes(...args) }
   savePatchProposal(...args: Parameters<FindingsRepository['savePatchProposal']>) { return this.findingsRepo.savePatchProposal(...args) }
   listPatchProposals(...args: Parameters<FindingsRepository['listPatchProposals']>) { return this.findingsRepo.listPatchProposals(...args) }
@@ -598,15 +591,11 @@ export class Store {
   listEndpointParams(...args: Parameters<FindingsRepository['listEndpointParams']>) { return this.findingsRepo.listEndpointParams(...args) }
   recordApiDependency(...args: Parameters<FindingsRepository['recordApiDependency']>) { return this.findingsRepo.recordApiDependency(...args) }
   listApiDependencies(...args: Parameters<FindingsRepository['listApiDependencies']>) { return this.findingsRepo.listApiDependencies(...args) }
-  markApiDependencyTestedBola(...args: Parameters<FindingsRepository['markApiDependencyTestedBola']>) { return this.findingsRepo.markApiDependencyTestedBola(...args) }
   recordResourceSample(...args: Parameters<FindingsRepository['recordResourceSample']>) { return this.findingsRepo.recordResourceSample(...args) }
   listResourceSamples(...args: Parameters<FindingsRepository['listResourceSamples']>) { return this.findingsRepo.listResourceSamples(...args) }
   trackExchangeResources(...args: Parameters<FindingsRepository['trackExchangeResources']>) { return this.findingsRepo.trackExchangeResources(...args) }
   noteEndpointProbe(...args: Parameters<FindingsRepository['noteEndpointProbe']>) { return this.findingsRepo.noteEndpointProbe(...args) }
   insertSecondOrderCanary(...args: Parameters<FindingsRepository['insertSecondOrderCanary']>) { return this.findingsRepo.insertSecondOrderCanary(...args) }
-  markSecondOrderCanarySurfaced(...args: Parameters<FindingsRepository['markSecondOrderCanarySurfaced']>) { return this.findingsRepo.markSecondOrderCanarySurfaced(...args) }
-  listSecondOrderCanaries(...args: Parameters<FindingsRepository['listSecondOrderCanaries']>) { return this.findingsRepo.listSecondOrderCanaries(...args) }
-  insertLabTelemetry(...args: Parameters<FindingsRepository['insertLabTelemetry']>) { return this.findingsRepo.insertLabTelemetry(...args) }
   listLabTelemetry(...args: Parameters<FindingsRepository['listLabTelemetry']>) { return this.findingsRepo.listLabTelemetry(...args) }
   insertBenchmarkRun(...args: Parameters<FindingsRepository['insertBenchmarkRun']>) { return this.findingsRepo.insertBenchmarkRun(...args) }
   listBenchmarkRuns(...args: Parameters<FindingsRepository['listBenchmarkRuns']>) { return this.findingsRepo.listBenchmarkRuns(...args) }

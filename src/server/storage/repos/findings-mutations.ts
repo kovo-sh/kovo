@@ -10,7 +10,7 @@ import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { type FindingProvenance } from '../../../report-summary.ts'
 import { FindingCodec } from '../../core/dedup/finding-codec.ts'
 import { replaySpecOobSubscriptionIds } from '../../core/ports/store-primitives.ts'
-import { redactJsonValue, redactProofReceiptDisplayText, type NamedSecret } from '../../redact.ts'
+import { redactJsonValue, redactProofReceiptDisplayText } from '../../redact.ts'
 import * as tables from '../schema.ts'
 import {
   InvariantError,
@@ -458,68 +458,9 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
     )
   }
 
-  incrementReplaySpecAttempt(
-    id: string,
-    feedback: InlineVerifyFeedback,
-    updated?: {
-      spec?: DeclarativeReplaySpec
-      sourceOrigins?: string[]
-      secrets?: readonly NamedSecret[]
-    },
-  ): ReplaySpecRow {
-    const secrets = updated?.secrets ?? []
-    const cleanFeedback = redactJsonValue(feedback, secrets)
-    return this.session.transaction(
-      () => {
-        const existing = this.session.db
-          .select()
-          .from(tables.replaySpecs)
-          .where(eq(tables.replaySpecs.id, id))
-          .get()
-        if (!existing) throw new Error('Replay spec not found.')
-        const verified =
-          existing.verifiedInline ||
-          cleanFeedback.verdict === 'confirmed' ||
-          cleanFeedback.verdict === 'static_verified'
-        const specPatch =
-          updated?.spec && !existing.verifiedInline
-            ? {
-                spec: updated.spec,
-                specSha256: createHash('sha256').update(JSON.stringify(updated.spec)).digest('hex'),
-                ...(updated.sourceOrigins
-                  ? { sourceOrigins: [...new Set(updated.sourceOrigins)] }
-                  : {}),
-              }
-            : {}
-        const row = this.session.db
-          .update(tables.replaySpecs)
-          .set({
-            attemptCount: sql`${tables.replaySpecs.attemptCount} + 1`,
-            verifiedInline: verified,
-            lastVerificationDiff: cleanFeedback,
-            ...specPatch,
-          })
-          .where(eq(tables.replaySpecs.id, id))
-          .returning()
-          .get()!
-        // A retry that no longer confirms must not leave the finding's confirmed claim backed by a
-        // non-confirming diff. Demote (and count) instead of silently keeping the old status.
-        if (cleanFeedback.verdict !== 'confirmed') {
-          this.enforceConfirmationEvidence(
-            existing.runId,
-            existing.findingId,
-            `replay spec attempt ${row.attemptCount} returned ${cleanFeedback.verdict}`,
-          )
-        }
-        return row
-      },
-      { behavior: 'immediate' },
-    )
-  }
-
   /**
-   * Persist a verification diff on an existing spec (Phase-3 retest path). Shares the confirmation
-   * invariant with `incrementReplaySpecAttempt`: a non-confirming write demotes a confirmed claim.
+   * Persist a verification diff on an existing spec (Phase-3 retest path). A non-confirming write
+   * demotes a confirmed claim.
    */
   recordReplaySpecVerification(
     runId: string,

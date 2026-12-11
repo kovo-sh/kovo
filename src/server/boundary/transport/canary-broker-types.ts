@@ -45,20 +45,6 @@ export interface SecondOrderStore {
     injectedParam: string
     injectedPersona?: string | null
   }): SecondOrderCanaryRecord
-  markSecondOrderCanarySurfaced(
-    id: string,
-    details: {
-      surfacedOrigin: string
-      surfacedEndpoint: string
-      surfacedPersona?: string | null
-      surfacedExchangeId?: string | null
-      status?: 'surfaced' | 'verified'
-    },
-  ): SecondOrderCanaryRecord
-  listSecondOrderCanaries(
-    runId: string,
-    status?: 'planted' | 'surfaced' | 'verified',
-  ): SecondOrderCanaryRecord[]
   /**
    * Structured run event sink. Optional so embedding harnesses can supply only the canary API; the
    * broker uses it best-effort for transport-level invariants (e.g. persona scope mismatches).

@@ -372,35 +372,6 @@ export abstract class RunsExchangesRepository extends RunsStepsAuditRepository {
     )
   }
 
-  revokeApprovalLeasesForOrigin(run: Run, origin: string): number {
-    const normalized = normalizeScopeOrigin(origin)
-    if (!normalized) return 0
-    const revoked = this.session.db
-      .update(tables.approvalLeases)
-      .set({ status: 'revoked', updatedAt: Date.now() })
-      .where(
-        and(
-          eq(tables.approvalLeases.runId, run.id),
-          eq(tables.approvalLeases.status, 'active'),
-          eq(tables.approvalLeases.origin, normalized),
-        ),
-      )
-      .returning({ id: tables.approvalLeases.id })
-      .all()
-    if (revoked.length) {
-      this.session.event(
-        run.id,
-        'approval.lease_revoked',
-        `${revoked.length} durable lease(s) revoked for ${normalized}.`,
-        {
-          origin: normalized,
-          leases: revoked.map(row => row.id),
-        },
-      )
-    }
-    return revoked.length
-  }
-
   /**
    * Broker-side lease check. Evaluates active, unexpired, non-exhausted leases in the run's current
    * scope revision in strict specificity order using the typed `leaseScope` column (never inferring

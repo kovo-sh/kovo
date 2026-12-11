@@ -68,8 +68,6 @@ function makeRecordingEventStore() {
   const events: Array<{ runId: string | null; kind: string; message: string; detail?: Record<string, unknown> }> = []
   const store: SecondOrderStore = {
     insertSecondOrderCanary: () => { throw new Error('unused') },
-    markSecondOrderCanarySurfaced: () => { throw new Error('unused') },
-    listSecondOrderCanaries: () => [],
     event: (runId, kind, message, detail) => {
       events.push({ runId, kind, message, detail })
     },

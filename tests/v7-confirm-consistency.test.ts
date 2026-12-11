@@ -115,7 +115,7 @@ test('confirm-consistency: a promotion followed by an inconclusive diff cannot s
   const confirmedRow = storage.db.select().from(findings).get()!
   assert.equal(confirmedRow.verificationClass, 'runtime_confirmed')
 
-  storage.incrementReplaySpecAttempt(spec.id, feedback('inconclusive', 'probe returned 401'))
+  storage.recordReplaySpecVerification(spec.runId, spec.id, feedback('inconclusive', 'probe returned 401'), 'fixture retest')
 
   const row = storage.db.select().from(findings).get()!
   assert.equal(row.finding.status, 'inconclusive', 'the demoted claim must not stay confirmed')
@@ -133,7 +133,7 @@ test('confirm-consistency: a promotion followed by an inconclusive diff cannot s
   assert.equal(detail.conflictsForRun, 1)
 
   // A second non-confirming write on an already-demoted claim is not a new conflict.
-  storage.incrementReplaySpecAttempt(spec.id, feedback('inconclusive', 'probe returned 401 again'))
+  storage.recordReplaySpecVerification(spec.runId, spec.id, feedback('inconclusive', 'probe returned 401 again'), 'fixture retest')
   assert.equal(storage.confirmationConflictCount(run.id), 1)
 })
 
@@ -165,7 +165,7 @@ test('confirm-consistency: a confirmed trial with an inconclusive losing sibling
 
   // Sibling trial reused the same finding id with a second, non-confirming spec.
   const siblingSpec = storage.createReplaySpec(run, assignment, winnerId, specFor('Trial A repaired'), [ORIGIN], { initialAttemptCount: 2 })
-  storage.incrementReplaySpecAttempt(siblingSpec.id, feedback('inconclusive', 'sibling repair failed'))
+  storage.recordReplaySpecVerification(siblingSpec.runId, siblingSpec.id, feedback('inconclusive', 'sibling repair failed'), 'fixture retest')
 
   const winner = storage.db.select().from(findings).get()!
   assert.equal(winner.finding.status, 'confirmed', 'an inconclusive sibling must not demote the confirmed anchor')
@@ -239,7 +239,7 @@ test('confirm-consistency: existing confirmed evidence (floor artifact, receipt,
   })
   storage.upsertChainFinding(run, asset.id, confirmedFinding(anchorId, 'Anchored confirmed', 'CWE-639'), anchorSpec.id, [ORIGIN])
   const otherSpec = storage.createReplaySpec(run, assignment, '00000000-0000-4000-8000-000000000008', specFor('Unrelated failing'), [ORIGIN])
-  storage.incrementReplaySpecAttempt(otherSpec.id, feedback('inconclusive'))
+  storage.recordReplaySpecVerification(otherSpec.runId, otherSpec.id, feedback('inconclusive'), 'fixture retest')
   const anchorRow = storage.db.select().from(findings).all().find(r => r.id === anchorId)!
   assert.equal(anchorRow.finding.status, 'confirmed')
   assert.equal(storage.confirmationConflictCount(run.id), 0)

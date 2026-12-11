@@ -35,6 +35,7 @@
     "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
     "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
     "src/server/composite-autodag.ts::augmentCompositeReceiptWithAutoDag",
+    "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
@@ -64,8 +65,6 @@
     "src/server/protocol/request-compiler.ts::compileVariant",
     "src/server/protocol/request-compiler.ts::decodeTemplate",
     "src/server/public-suffix.ts::publicSuffix",
-    "src/server/receipt-export.ts::getReceiptSigningPublicKey",
-    "src/server/receipt-export.ts::verifyProofReceiptBundle",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/remediation/patch-workflow.ts::summarizeCompositePatchClosure",
     "src/server/remediation/patch-workflow.ts::verifyCompositePatchRetestProofIntegrity",
@@ -129,6 +128,12 @@
     "src/server/verify/replay/composite-grant-helpers.ts::isCrossTenantOwnerPair"
   ],
   "ticketedAdditions": [
+    {
+      "key": "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
+      "owner": "bl-w5-3-dead-storage-writers",
+      "ticket": "BL-W5-3-KERNEL-CAUSAL-EDGE-KINDS-UNEXPORT",
+      "expires": "2026-12-24"
+    },
     {
       "key": "src/server/boundary/auth/observed-custody-manifest.ts::deriveObservedAuthCustodyFacts",
       "owner": "c51-w0-custody-facts",

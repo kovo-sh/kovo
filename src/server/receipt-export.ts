@@ -9,8 +9,7 @@
  *  - Patch-retest proof verdicts (`retest_runs`),
  *  - Honest operational coverage-gap summary (`CoverageGapReport`).
  */
-import { createHmac, createPrivateKey, createPublicKey, sign as cryptoSign, timingSafeEqual, verify as cryptoVerify } from 'node:crypto'
-import type { KeyObject } from 'node:crypto'
+import { createHmac, createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { normalizeCurlHttpMethod, quotePosixShellArg } from '../shared/curl-parser.ts'
 import { isCurrentGoalRevisionFinding, projectRunFindings } from '../findings-view.ts'
@@ -22,13 +21,8 @@ import { brokerExchanges, facts as factsTable, findings as findingsTable, replay
 import { canonicalJson } from './core/scope/policy.ts'
 import type { Store } from './store.ts'
 import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
-import { compositeRecordDigest, recordDigest, scrubText, sha256Hex } from './app/export/receipt-export-common.ts'
-import {
-  VALID_EDGE_KINDS,
-  VALID_REPLAY_MODES,
-  buildPortableCompositeReceiptRecord,
-  isPortableCompositeReceiptRecord,
-} from './app/export/receipt-export-composite.ts'
+import { recordDigest, scrubText, sha256Hex } from './app/export/receipt-export-common.ts'
+import { buildPortableCompositeReceiptRecord } from './app/export/receipt-export-composite.ts'
 import {
   buildFindingTranscript,
   buildReceiptExportCoverageSummary,
@@ -39,7 +33,6 @@ import {
 import {
   buildPortablePatchRetests,
   extractStoreCompositeReceipts,
-  isKnownCompositeVerdict,
   loadRetestCompositeArtifacts,
 } from './app/export/receipt-export-retest.ts'
 import { ed25519KeyId, loadOrCreateReceiptSigningKeyPair, payloadSigningBytes } from './app/export/receipt-export-signing.ts'
@@ -51,9 +44,7 @@ import type {
   PortableReproducerStep,
   ProofReceiptExportPayload,
   ReceiptBundleSignOptions,
-  ReceiptBundleVerifyOptions,
   SignedProofReceiptBundle,
-  VerifyProofReceiptBundleResult,
 } from './app/export/receipt-export-types.ts'
 
 export type {
@@ -70,10 +61,8 @@ export type {
   ProofReceiptExportPayload,
   ReceiptBundleAlgorithm,
   ReceiptBundleSignOptions,
-  ReceiptBundleVerifyOptions,
   ReceiptSigningKeyPair,
   SignedProofReceiptBundle,
-  VerifyProofReceiptBundleResult,
 } from './app/export/receipt-export-types.ts'
 export {
   buildPortableCompositeReceiptRecord,
@@ -82,11 +71,6 @@ export {
 } from './app/export/receipt-export-composite.ts'
 export { extractStoreCompositeReceipts, loadRetestCompositeArtifacts } from './app/export/receipt-export-retest.ts'
 export { loadOrCreateReceiptSigningKeyPair } from './app/export/receipt-export-signing.ts'
-
-/** Return the workspace's Ed25519 public key for verifying default-signed receipt bundles. */
-export function getReceiptSigningPublicKey(storage: Store): KeyObject {
-  return loadOrCreateReceiptSigningKeyPair(storage).publicKey
-}
 
 function resolveDefaultSigningOptions(storage: Store): ReceiptBundleSignOptions {
   const fromEnv = (process.env.KOVO_RECEIPT_SIGNING_KEY ?? '').trim()
@@ -350,122 +334,4 @@ export function exportRunReceiptBundle(
     ...(signing.keyId ? { keyId: signing.keyId } : {}),
     signature,
   }
-}
-
-/**
- * Independently verify a portable `SignedProofReceiptBundle` — checks every single-hop and
- * composite record SHA-256, the bundle payload SHA-256, and the cryptographic signature
- * (HMAC-SHA256 or Ed25519).
- */
-export function verifyProofReceiptBundle(
-  bundle: unknown,
-  options: ReceiptBundleVerifyOptions,
-): VerifyProofReceiptBundleResult {
-  if (!bundle || typeof bundle !== 'object') {
-    return { valid: false, reason: 'Receipt bundle must be a JSON object.', verifiedRecords: 0 }
-  }
-  const candidate = bundle as Partial<SignedProofReceiptBundle>
-  if (
-    !candidate.payload ||
-    typeof candidate.payload !== 'object' ||
-    candidate.payload.schemaVersion !== 1 ||
-    !Array.isArray(candidate.payload.records) ||
-    typeof candidate.payloadSha256 !== 'string' ||
-    typeof candidate.signature !== 'string' ||
-    (candidate.keyId !== undefined && typeof candidate.keyId !== 'string') ||
-    (candidate.algorithm !== 'hmac-sha256' && candidate.algorithm !== 'ed25519')
-  ) {
-    return { valid: false, reason: 'Receipt bundle is malformed.', verifiedRecords: 0 }
-  }
-  if (
-    typeof candidate.payload.receiptCount !== 'number'
-    || !Number.isInteger(candidate.payload.receiptCount)
-    || candidate.payload.receiptCount !== candidate.payload.records.length
-  ) {
-    return {
-      valid: false,
-      reason: `Bundle receiptCount (${String(candidate.payload.receiptCount)}) does not match records.length (${candidate.payload.records.length}).`,
-      verifiedRecords: 0,
-    }
-  }
-  if (options.algorithm && candidate.algorithm !== options.algorithm) {
-    return { valid: false, reason: `Bundle algorithm "${candidate.algorithm}" does not match expected "${options.algorithm}".`, verifiedRecords: 0 }
-  }
-
-  const computedPayloadHash = sha256Hex(canonicalJson(candidate.payload))
-  if (computedPayloadHash !== candidate.payloadSha256) {
-    return { valid: false, reason: 'Bundle payload SHA-256 mismatch (payload was modified).', verifiedRecords: 0 }
-  }
-
-  for (const rec of candidate.payload.records) {
-    const { recordSha256, ...rest } = rec
-    const expectedRecHash = recordDigest(rest)
-    if (expectedRecHash !== recordSha256) {
-      return { valid: false, reason: `Record SHA-256 mismatch for finding ${rec.findingId}.`, verifiedRecords: 0 }
-    }
-  }
-
-  const rawComposites = candidate.payload.compositeReceipts
-  if (rawComposites !== undefined) {
-    if (!Array.isArray(rawComposites)) {
-      return { valid: false, reason: 'Composite receipts field is malformed.', verifiedRecords: 0 }
-    }
-    for (const comp of rawComposites) {
-      if (!isPortableCompositeReceiptRecord(comp) || !VALID_REPLAY_MODES.has(comp.replayMode)) {
-        return { valid: false, reason: 'Composite receipt record is malformed.', verifiedRecords: 0 }
-      }
-      if (comp.compositeVerdict !== undefined && comp.compositeVerdict !== null && !isKnownCompositeVerdict(comp.compositeVerdict)) {
-        return { valid: false, reason: `Composite receipt ${comp.chainId} contains an invalid compositeVerdict.`, verifiedRecords: 0 }
-      }
-      for (const edge of comp.causalEdges) {
-        if (!edge || typeof edge !== 'object' || !VALID_EDGE_KINDS.has(edge.kind)) {
-          return { valid: false, reason: `Composite receipt ${comp.chainId} contains an invalid causal edge kind.`, verifiedRecords: 0 }
-        }
-      }
-      const { recordSha256, ...rest } = comp
-      const expectedCompHash = compositeRecordDigest(rest)
-      if (expectedCompHash !== recordSha256) {
-        return { valid: false, reason: `Composite receipt SHA-256 mismatch for chain ${comp.chainId}.`, verifiedRecords: 0 }
-      }
-    }
-  }
-
-  const providedSig = Buffer.from(candidate.signature, 'base64url')
-  if (providedSig.length === 0) {
-    return { valid: false, reason: 'Bundle signature is empty.', verifiedRecords: 0 }
-  }
-  const bytes = payloadSigningBytes(candidate.payload, candidate.payloadSha256, {
-    algorithm: candidate.algorithm,
-    keyId: candidate.keyId ?? null,
-  })
-  if (candidate.algorithm === 'hmac-sha256') {
-    if (!options.secret) {
-      return { valid: false, reason: 'HMAC secret is required to verify receipt bundle.', verifiedRecords: 0 }
-    }
-    const expectedSig = createHmac('sha256', options.secret).update(bytes).digest()
-    if (expectedSig.length !== providedSig.length || !timingSafeEqual(expectedSig, providedSig)) {
-      return { valid: false, reason: 'Bundle HMAC signature verification failed.', verifiedRecords: 0 }
-    }
-  } else {
-    if (!options.publicKey) {
-      return { valid: false, reason: 'Ed25519 public key is required to verify receipt bundle.', verifiedRecords: 0 }
-    }
-    let ok = false
-    try {
-      ok = cryptoVerify(null, bytes, options.publicKey, providedSig)
-    } catch {
-      ok = false
-    }
-    if (!ok) {
-      return { valid: false, reason: 'Bundle Ed25519 signature verification failed.', verifiedRecords: 0 }
-    }
-  }
-
-  return rawComposites !== undefined
-    ? {
-        valid: true,
-        verifiedRecords: candidate.payload.records.length,
-        verifiedCompositeRecords: rawComposites.length,
-      }
-    : { valid: true, verifiedRecords: candidate.payload.records.length }
 }

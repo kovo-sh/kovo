@@ -34,8 +34,6 @@ import { buildCoverageGapReport, formatCoverageGapMarkdown } from '../src/server
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import {
   exportRunReceiptBundle,
-  getReceiptSigningPublicKey,
-  verifyProofReceiptBundle,
 } from '../src/server/receipt-export.ts'
 import { redactPii, redactZdr, redactZdrJsonValue } from '../src/server/redact.ts'
 import { exportReportMarkdown } from '../src/server/report-export.ts'
@@ -50,6 +48,7 @@ import {
   retestRuns,
 } from '../src/server/storage/schema.ts'
 import { Store, TenantIsolationError } from '../src/server/store.ts'
+import { getReceiptSigningPublicKey, verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 describe('M4 operational hardening (formerly v7-m4-ops)', () => {
   const appOrigin = 'https://target.example.test'
