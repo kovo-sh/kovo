@@ -343,17 +343,24 @@ function parseStructuredTextExport(body: string | undefined): StructuredTextExpo
 /** Case-folded, edge-trimmed probe used ONLY by fail-closed exclusion checks (reflection, volatility, baseline). */
 const exclusionProbe = (v: string): string => v.trim().toLowerCase()
 
+const unquoted = (s: string): string => s.trim().replace(/^"([^"]*)"$/, '$1') // one RFC quoted-string layer
 /**
- * Bare tokens inside a framed header credential (`<scheme> <token>`, `name=<token>` pairs): replay detection must see
- * the token itself, never only the framed whole value. Exclusion-only (adds values), never the scheme word.
+ * Bare tokens inside a framed header credential (`<scheme> <token>`, quoted `"<token>"`, `Basic` user:pass, `;`/`,`
+ * `name=<token>` pairs): replay detection sees the token, not only the framed value. Exclusion-only, never the scheme.
  */
 function framedCredentialValues(v: string): string[] {
   const out: string[] = []
-  const scheme = /^\s*[a-z][\w.+~-]*\s+(\S+)\s*$/i.exec(v)
-  if (scheme) out.push(scheme[1]!)
-  for (const pair of v.split(';')) {
+  const scheme = /^\s*([a-z][\w.+~-]*)\s+(\S+)\s*$/i.exec(v)
+  if (scheme) {
+    const cred = unquoted(scheme[2]!)
+    out.push(cred)
+    // Obtained tokens are ASCII, so atob's Latin-1 reading of a validated RFC 7617 `user:pass` suffices.
+    if (/^basic$/i.test(scheme[1]!) && /^[a-z0-9+/]+={0,2}$/i.test(cred) && cred.length % 4 === 0)
+      out.push(...atob(cred).split(':'))
+  }
+  for (const pair of v.split(/[;,]/)) {
     const eq = pair.indexOf('=')
-    if (eq > 0) out.push(pair.slice(eq + 1))
+    if (eq > 0) out.push(unquoted(pair.slice(eq + 1)))
   }
   return out
 }

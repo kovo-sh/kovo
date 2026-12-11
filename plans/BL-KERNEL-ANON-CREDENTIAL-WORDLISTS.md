@@ -18,6 +18,11 @@
   `<scheme> <token>` and `name=<token>` pairs, never the scheme word). The whole-value-only read missed an owner read
   replaying the attacker-obtained token as `Bearer <token>` or as a cookie pair. That read confirmed on the branch tip.
   The change only adds exclusion values. Rejecting pin: `kcsv-owner-replays-obtained-bearer-scheme-credential-opus-fp`.
+- Second R3-05 review (claude-opus-5-5): `framedCredentialValues` also unwraps one RFC quoted-string layer
+  (`sid="<token>"`, `Bearer "<token>"`, `Token token="<token>"`), splits auth-param pairs on `,` as well as `;`, and
+  reads the decoded `user:pass` parts of a `Basic` credential. Each framing still confirmed an owner read replaying the
+  attacker-obtained token. Exclusion-only. Rejecting pins: `kcsv-owner-replays-obtained-quoted-cookie-credential-opus-fp`,
+  `kcsv-owner-replays-obtained-basic-credential-opus-fp`.
 
 ## Rows left in place (`Vestigial-skip`)
 
