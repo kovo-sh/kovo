@@ -5,6 +5,7 @@ import type { importProjectSpec } from '../../../domain.ts'
 import { listProjectPersonas } from '../../boundary/custody/vault.ts'
 import { personaAccessMatrix } from '../../persona-privilege.ts'
 import { listModelProfiles, modelReady } from '../../runtime/llm/model-settings.ts'
+import { toClientProject } from '../../storage/store-projects-core.ts'
 import { deleteProjectWithActiveGuard } from '../../store.ts'
 import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
@@ -27,6 +28,7 @@ function workspaceData({ store, vcs }: ActionContext) {
 
   return {
     ...summary,
+    projects: summary.projects.map(toClientProject),
     hasModel,
     poolHealth,
     hasGithubPat: githubPatStatus.configured,
@@ -37,8 +39,10 @@ function workspaceData({ store, vcs }: ActionContext) {
 function projectData({ store, vcs }: ActionContext, data: { projectId: string }) {
   const db = store()
   const githubPatStatus = vcs.authStatus(db.directory)
+  const detail = db.projectDetail(data.projectId)
   return {
-    ...db.projectDetail(data.projectId),
+    ...detail,
+    project: toClientProject(detail.project),
     hasModel: modelReady(db),
     hasGithubPat: githubPatStatus.configured,
     githubPatStatus,

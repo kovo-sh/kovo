@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import ts from 'typescript'
 import { labConfigSchema } from '../src/domain.ts'
-import { LAB_ENV_VALUE_MASK } from '../src/server/storage/store-projects-core.ts'
+import { LAB_ENV_VALUE_MASK, toClientProject } from '../src/server/storage/store-projects-core.ts'
 import { Store } from '../src/server/store.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -282,7 +282,7 @@ test('Guardrails parseLabEnv/formatLabEnv and UI CRUD stream 1 wiring', () => {
   assert.match(inventorySrc, /Edit host/)
 })
 
-test('lab settings save keeps hidden opt-outs, masks env in projectDetail, and keeps rule source', async t => {
+test('lab settings save keeps hidden opt-outs, masks env in the client projection, and keeps rule source', async t => {
   const prevLab = process.env.KOVO_ALLOW_LOCAL_LAB
   process.env.KOVO_ALLOW_LOCAL_LAB = '1'
   t.after(() => {
@@ -307,8 +307,8 @@ test('lab settings save keeps hidden opt-outs, masks env in projectDetail, and k
       ],
     })
 
-    // projectDetail never ships stored env values to the browser.
-    const detail = store.projectDetail(created.id)
+    // The client projection never ships stored env values to the browser.
+    const detail = { project: toClientProject(store.projectDetail(created.id).project) }
     assert.deepEqual(detail.project.labConfig?.env, { DATABASE_URL: LAB_ENV_VALUE_MASK, NODE_ENV: LAB_ENV_VALUE_MASK })
     assert.doesNotMatch(JSON.stringify(detail), /canary-secret/)
 
