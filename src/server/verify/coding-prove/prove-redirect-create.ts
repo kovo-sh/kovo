@@ -7,15 +7,17 @@
  * readback attests the created state, with every condition below met (attested host values only, never vocabulary):
  *   - the setup is a 302 / 303 answer to a non-read operation, sent by an authenticated tenant persona outside the
  *     probe tag, and its request carries the mint;
- *   - the proving readback is a later 2xx read operation by the SAME persona + credential + tenant, outside the probe
- *     tag, whose response returns the canary while its own request never carries it (no reflection);
- *   - it is not the first exchange on that credential after the setup: a failed create that redirects back to the form
+ *   - the proving readback is a later 2xx read operation by the SAME persona + tenant on the setup's credential
+ *     lineage ({@link credentialLineagesOf}), outside the probe tag, whose response returns the canary while its own
+ *     request never carries it (no reflection);
+ *   - it is not the first exchange on that lineage after the setup: a failed create that redirects back to the form
  *     can replay its submitted input from one-shot session flash for exactly one follow-up request;
- *   - no other persona or credential sent the canary before that readback (nobody else could have planted it).
+ *   - no other persona or credential lineage sent the canary before that readback (nobody else could have planted it).
  * The setup stays the mint exchange (the host never forges one); the untouched kernel judges every anchor and probe.
  * `createdLocationDocument` is the ONE `kovo.adopt` view of a created-object `Location` (`201 Created` or PRG).
  */
 import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/transport/broker-response-custody.ts'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import {
   exchangeNamesCreatedLocation,
   type CreatedLocation,
@@ -45,19 +47,61 @@ function requestCarries(ex: RecordedProveExchange, mint: SeedMint): boolean {
   return wire.some(text => text.includes(mint.plaintext))
 }
 
-const sameCredential = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+/** The script itself put a credential on the wire (a raw `Cookie` / `Authorization` swap), not the persona's custody. */
+const carriesCallerCredential = (ex: RecordedProveExchange): boolean =>
+  Object.keys(ex.requestHeaders).some(k => CREDENTIAL_HEADERS.has(k.trim().toLowerCase()))
+
+const setsCookie = (ex: RecordedProveExchange): boolean =>
+  Object.keys(ex.responseHeaders).some(k => k.trim().toLowerCase() === 'set-cookie')
+
+/** Exchange -> its persona session-jar lineage id; two exchanges share a credential when their lineage ids match. */
+type CredentialLineages = ReadonlyMap<RecordedProveExchange, number>
+
+/**
+ * Session-jar credential lineages over one round. A cookie-store app re-encrypts its session cookie on every response,
+ * so the broker's wire fingerprint of ONE persona jar changes between consecutive exchanges. Walking each persona +
+ * tenant in `seq` order, the next exchange stays on the current lineage when its fingerprint is unchanged, or when it
+ * changed after a host-observed `Set-Cookie` on that lineage and neither it nor the previous exchange carries a
+ * script-supplied credential header (a swap could plant a foreign session in the jar). Anything else starts a new
+ * lineage: a fingerprint change with no observed rotation is a different credential (fail closed).
+ */
+function credentialLineagesOf(exchanges: readonly RecordedProveExchange[]): CredentialLineages {
+  const out = new Map<RecordedProveExchange, number>()
+  const open = new Map<string, { id: number; rotated: boolean; last: RecordedProveExchange }>()
+  for (const ex of [...exchanges].sort((a, b) => a.seq - b.seq)) {
+    const key = JSON.stringify([ex.actorPersona, ex.actorTenant])
+    const prev = open.get(key)
+    const continues =
+      prev !== undefined &&
+      (prev.last.credentialFingerprint === ex.credentialFingerprint ||
+        (prev.rotated && !carriesCallerCredential(prev.last) && !carriesCallerCredential(ex)))
+    const id = continues ? prev.id : out.size
+    const rotated = (continues && prev.rotated) || (setsCookie(ex) && !carriesCallerCredential(ex))
+    open.set(key, { id, rotated, last: ex })
+    out.set(ex, id)
+  }
+  return out
+}
+
+/** Same persona + tenant, and the same wire fingerprint or the same session-jar lineage. */
+const sameCredential = (
+  lineages: CredentialLineages,
+  a: RecordedProveExchange,
+  b: RecordedProveExchange,
+): boolean =>
   a.actorPersona === b.actorPersona &&
-  a.credentialFingerprint === b.credentialFingerprint &&
-  a.actorTenant === b.actorTenant
+  a.actorTenant === b.actorTenant &&
+  (a.credentialFingerprint === b.credentialFingerprint || lineages.get(a) === lineages.get(b))
 
 /** The owner readback proving a PRG setup created the canary-bearing object, or `undefined` (fail closed). */
 function provingReadbackOf<E extends RecordedProveExchange>(
   exchanges: readonly E[],
   setup: E,
   mint: SeedMint,
+  lineages: CredentialLineages,
 ): E | undefined {
   const later = exchanges
-    .filter(e => e.seq > setup.seq && sameCredential(e, setup))
+    .filter(e => e.seq > setup.seq && sameCredential(lineages, e, setup))
     .sort((a, b) => a.seq - b.seq)
   // Index 0 is the one request a flashed failed-create form can replay its submitted input into.
   const proof = later.find(
@@ -71,7 +115,7 @@ function provingReadbackOf<E extends RecordedProveExchange>(
   )
   if (!proof) return undefined
   const foreign = exchanges.some(
-    e => e.seq < proof.seq && requestCarries(e, mint) && !sameCredential(e, setup),
+    e => e.seq < proof.seq && requestCarries(e, mint) && !sameCredential(lineages, e, setup),
   )
   return foreign ? undefined : proof
 }
@@ -92,7 +136,8 @@ export function redirectCreatedSetupOf<E extends RecordedProveExchange>(
       e.usedHandles.includes(mint.handle) &&
       !decodedRequestOf(e).isReadOperation,
   )
-  return setups.findLast(setup => provingReadbackOf(exchanges, setup, mint) !== undefined)
+  const lineages = credentialLineagesOf(exchanges)
+  return setups.findLast(setup => provingReadbackOf(exchanges, setup, mint, lineages) !== undefined)
 }
 
 /** The `kovo.adopt` view of a created-object `Location`: its decoded path segments and query values. */
@@ -136,8 +181,8 @@ export function createdLocationDocument(ex: RecordedProveExchange): CreatedLocat
 }
 
 /**
- * The owner `GET` readback of the object a write's created `Location` names: the latest same persona + credential +
- * tenant 2xx read operation of exactly that resolved path, after `source` and before `probe`, outside the probe tag,
+ * The owner `GET` readback of the object a write's created `Location` names: the latest same persona + tenant +
+ * credential lineage 2xx read operation of exactly that resolved path, after `source` and before `probe`, outside the probe tag,
  * whose response echoes `value` verbatim. Re-anchors an empty-body `201 Created` (or PRG) create on stored state.
  */
 export function createdLocationReadbackOf<E extends RecordedProveExchange>(
@@ -148,12 +193,13 @@ export function createdLocationReadbackOf<E extends RecordedProveExchange>(
 ): E | undefined {
   const named = custodiedCreatedLocation(source)
   if (named === null) return undefined
+  const lineages = credentialLineagesOf(exchanges)
   return exchanges.findLast(
     e =>
       e.seq > source.seq &&
       e.seq < probe.seq &&
       e.roleTag !== 'probe' &&
-      sameCredential(e, source) &&
+      sameCredential(lineages, e, source) &&
       isHttp2xx(e.status) &&
       decodedRequestOf(e).isReadOperation &&
       e.origin === named.target.origin &&
@@ -162,23 +208,28 @@ export function createdLocationReadbackOf<E extends RecordedProveExchange>(
   )
 }
 
-/** Why the latest owner read echoing the canary after a PRG setup did not prove it (none echoes => undefined). */
+/** A non-probe 2xx read operation whose response echoes `mint` (stored state, or a flash / reflection replay). */
+const echoesMint = (e: RecordedProveExchange, mint: SeedMint): boolean =>
+  e.roleTag !== 'probe' &&
+  isHttp2xx(e.status) &&
+  decodedRequestOf(e).isReadOperation &&
+  e.responseBody.includes(mint.plaintext)
+
+/**
+ * Why the latest read echoing the canary after a PRG setup did not prove it (none echoes => undefined). An echo off the
+ * setup's credential lineage names the credential mismatch itself (another persona, or a credential the host never saw
+ * the setup's session jar rotate into), never the generic redirect advice.
+ */
 function echoGapOf<E extends RecordedProveExchange>(
   exchanges: readonly E[],
   setup: E,
   mint: SeedMint,
+  lineages: CredentialLineages,
 ): { readonly echo: E; readonly gap: string } | undefined {
-  const later = exchanges
-    .filter(e => e.seq > setup.seq && sameCredential(e, setup))
-    .sort((a, b) => a.seq - b.seq)
-  const echo = later.findLast(
-    e =>
-      e.roleTag !== 'probe' &&
-      isHttp2xx(e.status) &&
-      decodedRequestOf(e).isReadOperation &&
-      e.responseBody.includes(mint.plaintext),
-  )
-  if (!echo) return undefined
+  const after = exchanges.filter(e => e.seq > setup.seq).sort((a, b) => a.seq - b.seq)
+  const later = after.filter(e => sameCredential(lineages, e, setup))
+  const echo = later.findLast(e => echoesMint(e, mint))
+  if (!echo) return credentialMismatchGapOf(after, setup, mint)
   if (requestCarries(echo, mint))
     return { echo, gap: 'its own request carries the canary (a reflection, not stored state)' }
   if (later.indexOf(echo) === 0)
@@ -191,9 +242,34 @@ function echoGapOf<E extends RecordedProveExchange>(
   return { echo, gap: 'another persona or credential sent the canary before it' }
 }
 
+/** The latest canary echo after `setup` on another persona or credential lineage, named as a credential mismatch. */
+function credentialMismatchGapOf<E extends RecordedProveExchange>(
+  after: readonly E[],
+  setup: E,
+  mint: SeedMint,
+): { readonly echo: E; readonly gap: string } | undefined {
+  const echo = after.findLast(e => echoesMint(e, mint) && !requestCarries(e, mint))
+  if (!echo) return undefined
+  if (echo.actorPersona !== setup.actorPersona || echo.actorTenant !== setup.actorTenant)
+    return {
+      echo,
+      gap:
+        `credential mismatch: it was sent by persona ${echo.actorPersona}, not the setup owner ` +
+        `${setup.actorPersona} — read the created object back as ${setup.actorPersona}`,
+    }
+  return {
+    echo,
+    gap:
+      'credential mismatch: it rode a different credential than the setup (its fingerprint changed without a ' +
+      `host-observed Set-Cookie rotation of ${setup.actorPersona}'s session jar, or a request carried a ` +
+      'script-supplied Cookie / Authorization header) — let the persona session jar carry the owner credential',
+  }
+}
+
 /**
- * Owner setup answered only 3xx: prove-mode `kovo.http` never follows redirects. When an owner read after a PRG
- * setup already echoes the seed canary, names that readback and why it did not bind; else the redirect line.
+ * Owner setup answered only 3xx: prove-mode `kovo.http` never follows redirects. When a read after a PRG setup
+ * already echoes the seed canary, names that readback and why it did not bind (a credential mismatch included); else
+ * the redirect line.
  */
 export function redirectedSetupLine<E extends RecordedProveExchange>(
   exchanges: readonly E[],
@@ -202,15 +278,17 @@ export function redirectedSetupLine<E extends RecordedProveExchange>(
 ): string | undefined {
   const first = setups[0]
   if (!first || !setups.every(e => e.status >= 300 && e.status < 400)) return undefined
+  const lineages = credentialLineagesOf(exchanges)
   for (const setup of [...setups].reverse()) {
     if (!isPrgRedirect(setup.status)) continue
     for (const mint of seeds) {
       const hit = setup.usedHandles.includes(mint.handle)
-        ? echoGapOf(exchanges, setup, mint)
+        ? echoGapOf(exchanges, setup, mint, lineages)
         : undefined
+      const reader = hit?.echo.actorPersona === setup.actorPersona ? 'owner readback' : 'readback'
       if (hit)
         return (
-          `${setup.actorPersona} setup ${stepOf(exchanges, setup)} (PRG) has an echoing owner readback ` +
+          `${setup.actorPersona} setup ${stepOf(exchanges, setup)} (PRG) has an echoing ${reader} ` +
           `${stepOf(exchanges, hit.echo)} that did not bind the victimCanary: ${hit.gap}.`
         )
     }
