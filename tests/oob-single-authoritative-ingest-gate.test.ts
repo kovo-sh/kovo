@@ -13,8 +13,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { request } from 'node:http'
-import { createServer as createNetServer } from 'node:net'
+import { createServer, request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -101,8 +100,9 @@ test('positive twin: AF_UNIX relay callback is attested, durably accepted, and a
 test('positive twin: relay attestation admits a callback whose bridged peer reads as 127.0.0.1', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-oob-gate-'))
   const relay = new OobRelay()
-  const unixServer = createNetServer()
+  const unixServer = createServer()
   t.after(async () => {
+    unixServer.closeAllConnections()
     await new Promise<void>(resolve => unixServer.close(() => resolve()))
     relay.close()
     rmSync(dir, { recursive: true, force: true })
