@@ -138,6 +138,9 @@ const FACADE_RUNTIME_EXPORTS = [
   'LEASE_BODY_SCAN_MAX_CHARS',
   'LEASE_BODY_SCAN_MAX_DEPTH',
   'LEASE_BODY_SCAN_MAX_STEPS',
+  // Target-origin restart grace (anonymous recovery probe + origin-liveness grace window)
+  'ORIGIN_RECOVERY_PROBE_BUDGETS',
+  'resolveOriginRestartGraceMs',
 ]
 
 function withLiveEnv<T>(vars: Record<string, string>, fn: () => T): T {

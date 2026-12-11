@@ -5,8 +5,10 @@
  *   - `--json` on a `--prove` line is an accepted no-op alias (the verdict is already JSON), never an exit-2 refusal;
  *   - persistent `origin_down`: the REAL broker re-opens its origin breaker after the half-open probe against a
  *     127.0.0.1 origin that only answers 503 (`consecutiveOpens > 1` on the run-keyed load-event feed) while a single
- *     open followed by a healthy response stays a blip; the engine then publishes `origin.liveness_lost`, stops the run
- *     (`origin_liveness_lost`), settles it failed, and relabels unconfirmed proves `infra_unavailable`.
+ *     open followed by a healthy response stays a blip; a re-open makes the origin suspect and only a recovery probe
+ *     that gets no answer for the whole restart grace is loss (`origin-restart-grace.test.ts` covers the recovery); the
+ *     engine then publishes `origin.liveness_lost`, stops the run (`origin_liveness_lost`), settles it failed, and
+ *     relabels unconfirmed proves `infra_unavailable`.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -26,6 +28,7 @@ import {
   OriginLivenessLostError,
   OriginLivenessMonitor,
   type OriginLivenessLoss,
+  type OriginRecoveryWatch,
 } from '../src/server/engine/coding-swarm/origin-liveness.ts'
 import { SwarmRunFailedError } from '../src/server/engine/coding-swarm/run-failure-settlement.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -98,7 +101,7 @@ function scriptedLlm(step: (idx: number) => SwarmLlmResponse) {
 
 function fakeRuntime(
   llm: SwarmLlmPort,
-  onProve: (input: ProofScriptInput) => void = () => {},
+  onProve: (input: ProofScriptInput) => void | Promise<void> = () => {},
   runId?: string,
 ) {
   const counters = new Map<string, number>()
@@ -114,7 +117,7 @@ function fakeRuntime(
       listOracles: () => ['bola'],
       runProofScript: async input => {
         proofScripts.push(input)
-        onProve(input)
+        await onProve(input)
         return {
           confirmed: false,
           oracle: input.oracle,
@@ -330,8 +333,22 @@ async function brokerFor(origin: string, runId: string) {
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
+/** A recovery probe that never gets an answer within the grace window (a permanently dead container). */
+const neverRecovers: OriginRecoveryWatch = async () => ({
+  kind: 'unrecovered',
+  lastError: 'fetch failed (ECONNREFUSED)',
+  attempts: 3,
+})
+const monitorFor = (target: string, onLost: (l: OriginLivenessLoss) => void, counted?: string[]) =>
+  new OriginLivenessMonitor({
+    target,
+    onLost,
+    awaitRecovery: neverRecovers,
+    counter: name => void counted?.push(name),
+  })
+
 describe('persistent origin_down: broker breaker re-open is the liveness authority', () => {
-  it('a breaker that re-opens after its half-open probe trips liveness; the event rides the run-keyed feed', async t => {
+  it('a breaker re-open after its half-open probe + an unanswered restart grace trips liveness (run-keyed feed)', async t => {
     const o = await flippableOrigin()
     t.after(() => o.close())
     const runId = 'run-liveness-dead'
@@ -339,7 +356,7 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
     t.after(() => broker.closeTransport())
     const events: BrokerLoadEvent[] = []
     const losses: OriginLivenessLoss[] = []
-    const monitor = new OriginLivenessMonitor(o.origin, l => losses.push(l))
+    const monitor = monitorFor(o.origin, l => losses.push(l))
     const unbind = brokerLoadEventFeed.subscribe(runId, e => {
       events.push(e)
       monitor.observe(e)
@@ -350,6 +367,7 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
     assert.equal(losses.length, 0, 'one open may be a blip')
     await sleep(BACKOFF_MS * 3)
     assert.equal(await send(), 'open') // half-open probe answered 503 again: re-open
+    await sleep(0) // the (never-answered) recovery probe settles the suspect origin as lost
     const opens = events.filter(e => e.kind === 'broker.origin_breaker_open')
     assert.deepEqual(
       opens.map(e => [e.statusClass, e.consecutiveOpens]),
@@ -371,7 +389,7 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
     const { broker, send } = await brokerFor(o.origin, runId)
     t.after(() => broker.closeTransport())
     const losses: OriginLivenessLoss[] = []
-    const monitor = new OriginLivenessMonitor(o.origin, l => losses.push(l))
+    const monitor = monitorFor(o.origin, l => losses.push(l))
     t.after(brokerLoadEventFeed.subscribe(runId, e => monitor.observe(e)))
     assert.equal(await send(), 503)
     assert.equal(await send(), 'open')
@@ -384,9 +402,9 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
     assert.equal(losses.length, 0)
   })
 
-  it('ignores throttled opens, other origins, and other runs', () => {
+  it('ignores throttled opens, other origins, and other runs', async () => {
     const losses: OriginLivenessLoss[] = []
-    const m = new OriginLivenessMonitor(TARGET, l => losses.push(l))
+    const m = monitorFor(TARGET, l => losses.push(l))
     const base = {
       kind: 'broker.origin_breaker_open' as const,
       runId: 'r',
@@ -408,7 +426,10 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
     assert.equal(losses.length, 0)
     m.observe(ev({}))
     m.observe(ev({}))
-    assert.equal(losses.length, 1, 'latches at the first loss')
+    await sleep(0)
+    m.observe(ev({}))
+    await sleep(0)
+    assert.equal(losses.length, 1, 'one probe per suspect episode; latches at the first loss')
     assert.equal(losses[0]!.status, null, 'transport-failure open (no status)')
     // The feed is run-keyed: another run's breaker never reaches this run's listener.
     const seen: string[] = []
@@ -420,8 +441,8 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
     assert.deepEqual(seen, ['run-a'])
   })
 
-  it('relabels only unconfirmed, non-preflight verdicts after the loss as infra_unavailable', () => {
-    const m = new OriginLivenessMonitor(TARGET, () => {})
+  it('relabels only unconfirmed, non-preflight verdicts while suspect / after the loss as infra_unavailable', async () => {
+    const m = monitorFor(TARGET, () => {})
     const rejected = {
       confirmed: false,
       oracle: 'bola',
@@ -440,10 +461,17 @@ describe('persistent origin_down: broker breaker re-open is the liveness authori
       reason: 'Observed 5 HTTP 502 responses',
       timestamp: 0,
     })
+    const during = m.classifyProve(rejected)
+    assert.equal(during.reasonCode, 'infra_unavailable')
+    assert.match(during.hint!, /^origin_restart_suspected .*HTTP 502.*was transport_error/)
+    await sleep(0)
     const out = m.classifyProve(rejected)
     assert.equal(out.reasonCode, 'infra_unavailable')
     assert.equal(out.confirmed, false)
-    assert.match(out.hint!, /origin_liveness_lost: .*HTTP 502.*was transport_error/)
+    assert.match(
+      out.hint!,
+      /^origin_liveness_lost: .*HTTP 502.*restart grace.*ECONNREFUSED.*was transport_error/,
+    )
     const confirmed = { ...rejected, confirmed: true, round: 2 as const, reasonCode: undefined }
     assert.equal(m.classifyProve(confirmed), confirmed)
     const preflight = { ...rejected, preflightRefused: true as const }
@@ -471,13 +499,22 @@ describe('coding-swarm engine fails fast when the target origin dies', () => {
       reason: 'Observed 5 connection resets/timeouts within 30s.',
       timestamp: 0,
     })
-    // The prove's sends meet a dead origin: the broker opens, half-opens, and re-opens its breaker.
+    // The prove's sends meet a dead origin: the broker opens, half-opens, and re-opens its breaker; the prove spans
+    // the (short) restart grace, during which the host's recovery probe gets no answer from the unresolvable target.
+    let counters: Map<string, number> = new Map()
     const f = fakeRuntime(
       llm.port,
-      () => [1, 2].forEach(n => brokerLoadEventFeed.publish(runId, dead(n))),
+      async () => {
+        ;[1, 2].forEach(n => brokerLoadEventFeed.publish(runId, dead(n)))
+        assert.equal(counters.get('coding_swarm.origin.restart_suspected'), 1)
+        for (let i = 0; i < 200 && !counters.has('coding_swarm.origin.liveness_lost'); i++)
+          await sleep(10)
+      },
       runId,
     )
-    const err = await withEnv({ KOVO_WORKER_CONCURRENCY: '1' }, () =>
+    counters = f.counters
+    const env = { KOVO_WORKER_CONCURRENCY: '1', KOVO_ORIGIN_RESTART_GRACE_MS: '200' }
+    const err = await withEnv(env, () =>
       codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1 }),
     ).then(
       () => assert.fail('the run must fail closed'),
@@ -490,6 +527,7 @@ describe('coding-swarm engine fails fast when the target origin dies', () => {
     assert.ok(lost, 'the infra failure rides the settlement')
     assert.equal(lost.loss.consecutiveOpens, 2)
     assert.equal(f.counters.get('coding_swarm.origin.liveness_lost'), 1)
+    assert.equal(f.counters.get('coding_swarm.origin.liveness_recovered'), undefined)
     assert.equal(f.counters.get('coding_swarm.stop.origin_liveness_lost'), 1)
     assert.equal(llm.snapshots.length, 1, 'no LLM turn after the loss')
     assert.equal(f.proofScripts.length, 1)
