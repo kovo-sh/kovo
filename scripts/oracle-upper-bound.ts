@@ -59,6 +59,12 @@ import {
   type UpperBoundPersona,
 } from './lib/upper-bound-personas.ts'
 import { resolveCanaryHost } from '../src/server/core/config/canary-host.ts'
+import {
+  type LabFsSentinelMap,
+  loadLabFsSentinelMap,
+  resolveLabFsSentinelForOrigins,
+} from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
+import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
 import type {
   SynthExecutionResult,
   SynthPersonaSnapshot,
@@ -409,6 +415,7 @@ export async function runUpperBoundCase(
   target: ResolvedUpperBoundTarget,
   ctx: CaseRunContext,
   canaryListener: oobRelay.CaseCanaryListener | null,
+  fsSentinelMount: LabFsSentinelMount | null,
 ): Promise<UpperBoundCaseResult> {
   const { runSynthExecution } = await import('./lib/synth-llm/execution-harness.ts')
   const origin = target.origin.toLowerCase()
@@ -418,7 +425,10 @@ export async function runUpperBoundCase(
     seed: target.seed,
   }
   const sid = `ub-${spec.id}-${(ctx.seq += 1)}`
-  const secrets = target.personas.flatMap(personaSecrets)
+  const secrets = [
+    ...target.personas.flatMap(personaSecrets),
+    ...(fsSentinelMount ? [fsSentinelMount.readSecret] : []),
+  ]
   const chain = kovoRunChain(spec.turns(rt), ctx)
   const designated = designatedProveOracles(chain)
   ctx.server.registerSession(sid, {
@@ -444,6 +454,7 @@ export async function runUpperBoundCase(
     timeoutMs: ctx.timeoutMs,
     verifier: ctx.verifier,
     ...(canaryListener ? { canaryListener } : {}),
+    ...(fsSentinelMount ? { fsSentinelMount } : {}),
     onBeforeTeardown: (storage, runId) => {
       const attempt = collectReceiptAttribution(storage, runId, designated)
       diag.attempt = attempt
@@ -507,6 +518,8 @@ export interface UpperBoundRunOptions extends FarmTargetOptions, ProveGuardAncho
   readonly verifier?: SynthVerifierKind
   /** External `kovo.proof-gt-case/v1` variants: when non-empty they REPLACE the built-in catalog selection. */
   readonly externalCases?: readonly ExternalUpperBoundCase[]
+  /** `KOVO_LAB_FS_SENTINEL_MAP` (loaded once at CLI entry): each case's origin -> its containerized lab's sentinels. */
+  readonly fsSentinels: LabFsSentinelMap
 }
 
 /** Run the selected cases (bounded concurrency; each case owns its data dir and, on loopback, its twin). */
@@ -563,7 +576,10 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
         canaryPinned ? undefined : target.oobRelay,
         oobRelay.canaryHostListener(host),
       )
-      return await runUpperBoundCase(spec, target, ctx, canary.listener)
+      // An origin the map does not cover runs without a sentinel: `file_boundary` fails closed, never a host tmp dir.
+      const sentinel = resolveLabFsSentinelForOrigins(opts.fsSentinels, [target.origin])
+      const mount = sentinel.kind === 'mounted' ? sentinel.mount : null
+      return await runUpperBoundCase(spec, target, ctx, canary.listener, mount)
     } finally {
       await canary?.release()
       await target.stop()
@@ -691,6 +707,8 @@ export async function main(
     )
       throw new UsageError('--target-url points at ONE app: pass --case <id> or --app <app>')
     // Harness data dirs use resolveKovoTmpDir(); also pin os.tmpdir() for any in-process scratch (never /tmp).
+    // Consumed (deleted from env) before any case so no worker sandbox inherits the descriptor paths.
+    const fsSentinels = loadLabFsSentinelMap(process.env)
     const scratch = resolveKovoTmpDir(process.env)
     process.env.TMPDIR = scratch
     process.env.KOVO_TMPDIR = scratch
@@ -709,6 +727,7 @@ export async function main(
       ...(timeoutMs ? { timeoutMs } : {}),
       ...(concurrency ? { concurrency } : {}),
       ...(externalCases.length ? { externalCases } : {}),
+      fsSentinels,
       ...guard,
       verifier,
     })

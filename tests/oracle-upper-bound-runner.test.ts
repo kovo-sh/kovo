@@ -1274,7 +1274,7 @@ test('a failing loopback case row carries secret-free detail + exchangeStatuses 
     const ctx = { server, timeoutMs: 20_000, verifier: 'stub' as const, seq: 0 }
     // Vuln spec against the clean twin: the kernel rejects, so the row fails and must carry diagnostics.
     const twin = await startLoopbackNotesTwin('clean')
-    const failing = await runUpperBoundCase(spec, twin, ctx, null).finally(() => twin.stop())
+    const failing = await runUpperBoundCase(spec, twin, ctx, null, null).finally(() => twin.stop())
     assert.equal(failing.passed, false)
     assert.ok(failing.rejectedBy && failing.failedStage, 'legacy fields stay populated')
     assert.ok(failing.detail && failing.detail.length <= UPPER_BOUND_DETAIL_MAX_CHARS)
@@ -1293,7 +1293,7 @@ test('a failing loopback case row carries secret-free detail + exchangeStatuses 
     for (const leak of ['ubtok_', 'Bearer', 'authorization', 'cookie'])
       assert.ok(!json.includes(leak), `failing row leaks ${leak}`)
     const cleanTwin = await startLoopbackNotesTwin('clean')
-    const ok = await runUpperBoundCase(passing, cleanTwin, ctx, null).finally(() =>
+    const ok = await runUpperBoundCase(passing, cleanTwin, ctx, null, null).finally(() =>
       cleanTwin.stop(),
     )
     assert.equal(ok.passed, true)

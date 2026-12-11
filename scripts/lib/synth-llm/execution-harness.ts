@@ -11,6 +11,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { type PersonaPrivilege, personaPrivileges } from '../../../src/domain.ts'
 import { getAppRuntime } from '../../../src/server/app-runtime.ts'
 import { Execution } from '../../../src/server/execution.ts'
+import { getSharedLabRunner } from '../../../src/server/lab-runner.ts'
+import type { LabFsSentinelMount } from '../../../src/server/runtime/lab/lab-runner-types.ts'
 import { listProjectPersonas } from '../../../src/server/boundary/custody/vault.ts'
 import { projectReposDir } from '../../../src/server/remediation/github-connector.ts'
 import { saveModelProfile } from '../../../src/server/runtime/llm/model-settings.ts'
@@ -116,6 +118,12 @@ export interface SynthExecutionInput {
    * `KOVO_CANARY_*`), so concurrent runs keep independent canary endpoints; absent = the broker's env/loopback bind.
    */
   readonly canaryListener?: SynthCanaryListener
+  /**
+   * The target lab's out-of-root FS sentinel mount (a `KOVO_LAB_FS_SENTINEL_MAP` hand-off for this run's origin):
+   * adopted into the shared LabRunner for the run id, so the live session binds it as `seam.v9FsSentinel`; absent =
+   * `file_boundary` fails closed (`run_no_lab_fs_sentinel_mount`, never a host temp dir).
+   */
+  readonly fsSentinelMount?: LabFsSentinelMount
   /**
    * Read-only inspection of the run's `Store` after the run settles and before its data dir is torn down (callers
    * extract secret-free structured diagnostics; never persist or return raw rows).
@@ -386,6 +394,7 @@ export async function runSynthExecution(input: SynthExecutionInput): Promise<Syn
   let runtime: ReturnType<typeof getAppRuntime> | null = null
   let execution: Execution | null = null
   let backend: WorkerBackend | null = null
+  let sentinelRunId: string | null = null
   try {
     storage = new Store(dataDir)
     runtime = getAppRuntime({ dataDir, store: storage })
@@ -431,6 +440,10 @@ export async function runSynthExecution(input: SynthExecutionInput): Promise<Syn
       })
     }
     backend = await createRunBackend(verifier, storage)
+    if (input.fsSentinelMount) {
+      getSharedLabRunner().adoptFsSentinel(setup.runId, input.fsSentinelMount)
+      sentinelRunId = setup.runId
+    }
     if (input.canaryListener) await runtime.canaryBroker.startListener({ ...input.canaryListener })
     const started = Date.now()
     execution = new Execution(storage, {
@@ -471,6 +484,8 @@ export async function runSynthExecution(input: SynthExecutionInput): Promise<Syn
     }
     releaseEnv()
     rmSync(dataDir, { recursive: true, force: true })
+    // Drops the adopted launch profile last (no container was booted for this run id: no docker work).
+    if (sentinelRunId) await getSharedLabRunner().stopLabTarget(sentinelRunId)
   }
 }
 
