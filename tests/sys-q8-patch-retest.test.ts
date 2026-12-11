@@ -127,9 +127,6 @@ function stubBackend(): WorkerBackend {
       return { exitCode: 0, stdout: 'syntax-ok\n', stderr: '', outputs: {}, durationMs: 1, timedOut: false }
     },
     async openSession() { throw new Error('unused') },
-    async verifyStaticAst() {
-      return { verified: true, engine: 'ast-grep', repo: 'svc', file: 'src/export.ts', startLine: 1, endLine: 1, matchedLines: [], codeExcerpt: '', matchCount: 0, durationMs: 1 }
-    },
   }
 }
 

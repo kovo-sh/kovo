@@ -173,20 +173,6 @@ function createJqBackend(): WorkerBackend {
         rmSync(dir, { recursive: true, force: true })
       }
     },
-    async verifyStaticAst() {
-      return {
-        verified: false,
-        engine: 'opengrep',
-        repo: 'r',
-        file: 'f',
-        startLine: 1,
-        endLine: 1,
-        matchedLines: [],
-        codeExcerpt: '',
-        matchCount: 0,
-        durationMs: 1,
-      }
-    },
     async openSession() {
       throw new Error('Not needed in M2 test.')
     },

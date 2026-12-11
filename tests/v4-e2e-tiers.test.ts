@@ -625,16 +625,6 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
     assert.match(backendSrc, /256/)
   })
 
-  test('T1-12e: LinuxWorkerBackend rejects /repos path traversal before launching container', async (t) => {
-    const backend = new LinuxWorkerBackend()
-    const repoDir = makeTempDir(t, 'kovo-v4-trav-')
-    const req = { repo: '../etc', file: 'passwd', startLine: 1, endLine: 1, engine: 'ast-grep', ruleOrPattern: '$X' } as const
-    await assert.rejects(
-      () => backend.verifyStaticAst(randomUUID(), req, AbortSignal.timeout(10_000), { reposDir: repoDir }),
-      /invalid|traversal|repository/i,
-    )
-  })
-
   // --- Feature 13: 3-Stage Offline Semantic Audit Pipeline ---
 
   test('T1-13d: Stage-3 git-history security miner filters security-fix commits and ignores docs commits', async (t) => {
@@ -2488,33 +2478,6 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
   })
 
   // --- Feature 12: kovo-worker:v4 Hardened Offline Toolchain ---
-
-  test('T2-12e: verifyStaticAst confirms planted line range and rejects non-matching line range', async (t) => {
-    assert.equal(await dockerAvailable(), true, 'Docker daemon required for T2-12e')
-    const backend = new LinuxWorkerBackend()
-    const repoDir = makeTempDir(t, 'kovo-v4-astv-')
-    writeLabRepoFixture(join(repoDir, 'app'), { withVulns: true })
-    const ok = await backend.verifyStaticAst(
-      randomUUID(),
-      {
-        repo: 'app', file: 'src/orders.ts', startLine: 1, endLine: 3,
-        engine: 'ast-grep', ruleOrPattern: 'db.query($SQL)',
-      },
-      AbortSignal.timeout(45_000),
-      { reposDir: repoDir },
-    )
-    assert.equal(ok.verified, true)
-    const miss = await backend.verifyStaticAst(
-      randomUUID(),
-      {
-        repo: 'app', file: 'src/orders.ts', startLine: 1, endLine: 3,
-        engine: 'ast-grep', ruleOrPattern: 'exec($CMD)',
-      },
-      AbortSignal.timeout(45_000),
-      { reposDir: repoDir },
-    )
-    assert.equal(miss.verified, false)
-  })
 
   // --- Feature 13: 3-Stage Offline Semantic Audit Pipeline ---
 
@@ -4857,9 +4820,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
       const inspectedPidsLimit = Number(inspectOut.trim())
       assert.ok(Number.isFinite(inspectedPidsLimit) && inspectedPidsLimit > 0, `Expected HostConfig.PidsLimit > 0, got ${inspectOut.trim()}`)
 
-      res = await session.runScript({
-        runtime: 'node',
-        code: [
+      const probe = [
           `import fs from 'node:fs';`,
           `import cp from 'node:child_process';`,
           `let roBlocked = false; try { fs.writeFileSync('/etc/pwned', 'x'); } catch { roBlocked = true; }`,
@@ -4872,8 +4833,14 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
           `  Promise.race([fetch('http://169.254.169.254/latest/meta-data/').then(() => false).catch(() => true), new Promise(r => setTimeout(() => r(true), 1200))])`,
           `  .then(netBlocked => { console.log(JSON.stringify({ uid: process.getuid(), roBlocked, repoRoBlocked, pidsContained, spawned, netBlocked })); });`,
           `}, 500);`,
-        ].join('\n'),
-      }, AbortSignal.timeout(45_000))
+      ].join('\n')
+      const encoded = Buffer.from(probe).toString('base64')
+      const shellRes = await session.shellExec!(
+        { command: `node --input-type=module -e "$(printf %s ${encoded} | base64 -d)"`, timeoutMs: 30_000 },
+        AbortSignal.timeout(45_000),
+      )
+      assert.equal(shellRes.truncated, false)
+      res = { exitCode: shellRes.exitCode, stdout: shellRes.stdout, stderr: shellRes.stderr }
     } finally {
       await session.close()
     }

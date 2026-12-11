@@ -58,7 +58,7 @@ test('M3-T1: worker/Dockerfile & worker-backend.ts enforce kovo-worker:v4, TRIVY
   assert.ok(rootPkg.scripts['worker:build']?.includes('kovo-worker:v4'))
 })
 
-test('M3-T4: kovo-worker:v4 runs scripts as uid 10001 and denies network/RO-mount writes', async (t) => {
+test('M3-T4: kovo-worker:v4 runs shell_exec as uid 10001 and denies network/RO-mount writes', async (t) => {
   if (!(await dockerHasImage('kovo-worker:v4'))) {
     t.skip('kovo-worker:v4 image not built')
     return
@@ -72,9 +72,7 @@ test('M3-T4: kovo-worker:v4 runs scripts as uid 10001 and denies network/RO-moun
   const session = await backend.openSession(randomUUID(), AbortSignal.timeout(30_000), { reposDir })
   t.after(() => session.close())
 
-  const scriptRes = await session.runScript({
-    runtime: 'node',
-    code: `
+  const probeSource = `
 import fs from 'node:fs';
 import net from 'node:net';
 let roErr = false;
@@ -82,9 +80,13 @@ try { fs.writeFileSync('/repos/app/pwn.txt', 'x'); } catch { roErr = true; }
 const sock = net.connect({ host: '1.1.1.1', port: 80, timeout: 500 });
 sock.on('error', () => { process.stdout.write(JSON.stringify({ uid: process.getuid(), roErr, netBlocked: true })); });
 sock.on('connect', () => { process.stdout.write(JSON.stringify({ uid: process.getuid(), roErr, netBlocked: false })); sock.destroy(); });
-`,
-    timeoutMs: 10_000,
-  }, AbortSignal.timeout(15_000))
+`
+  const encoded = Buffer.from(probeSource).toString('base64')
+  const scriptRes = await session.shellExec!(
+    { command: `node --input-type=module -e "$(printf %s ${encoded} | base64 -d)"`, timeoutMs: 10_000 },
+    AbortSignal.timeout(15_000),
+  )
+  assert.equal(scriptRes.truncated, false)
   const probe = JSON.parse(scriptRes.stdout) as { uid: number; roErr: boolean; netBlocked: boolean }
   assert.equal(probe.uid, 10001)
   assert.equal(probe.roErr, true)

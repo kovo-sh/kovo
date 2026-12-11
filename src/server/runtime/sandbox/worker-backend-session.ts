@@ -1,12 +1,10 @@
 /**
  * Worker sessions (Council 15 split of `worker-backend.ts`): long-lived `--session` containers acquired from the
- * per-run verify pool, the run's warm pool, or a cold create, driven over a bounded NDJSON stdio channel.
+ * run's warm pool or a cold create, driven over a bounded NDJSON stdio channel (`shell_exec` only).
  */
 import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { z } from 'zod'
 import { readArchivedIpcRef, readMountedIpcRef } from './worker-ipc.ts'
-import { readVerifyContextRunId, type RunVerifyAttemptLease } from './run-container-pool.ts'
 import type { WorkerSession } from './worker-backend.ts'
 import { allocatePtcHostDir } from './mount-manifest.ts'
 import {
@@ -22,19 +20,10 @@ import {
 import type { WarmWorkerPoolCore } from './worker-backend-helpers.ts'
 import {
   BoundedLineDecoder,
-  astVerifyRequestSchema,
-  astVerifyResultSchema,
   maxDockerStderrBytes,
   normalizeReposDirKey,
-  offlineScriptRequestSchema,
-  offlineScriptResultSchema,
-  outputNameSchema,
-  pathSchema,
-  resultSchema,
   shellExecRequestSchema,
   shellExecResultSchema,
-  verifyScriptRequestSchema,
-  verifyScriptResultSchema,
   type DockerRunner,
   type RunRepoSnapshotLease,
   type WarmPoolSlot,
@@ -93,30 +82,12 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
     const releaseVerify = options?.rpcMountDir
       ? await this.verifySemaphore.acquire(signal)
       : undefined
-    const verifyRunKey =
-      options?.rpcMountDir && !options.reposDir && this.host.warmWorkersEnabled()
-        ? (this.resolveRunKeyForOptions(options) ?? readVerifyContextRunId(options.rpcMountDir))
-        : undefined
-    let verifyLease: RunVerifyAttemptLease | null = null
-    if (verifyRunKey && options?.rpcMountDir) {
-      try {
-        verifyLease = await this.runVerifyPool.acquireVerifyAttempt({
-          runKey: verifyRunKey,
-          rpcMountDir: options.rpcMountDir,
-          signal,
-          options,
-        })
-      } catch (err) {
-        releaseVerify?.()
-        throw err
-      }
-    }
     // Warm work-pool lookup: strictly scoped to caller's explicit `warmPoolPolicy` or `runId`
     // (never mutable backend-global state) so concurrent runs never steal each other's containers.
     const requestedPolicy = options?.warmPoolPolicy?.trim()
     const effectiveRunKey = this.resolveRunKeyForOptions(options)
     let candidateSlot: WarmPoolSlot | undefined
-    if (!verifyLease && requestedPolicy) {
+    if (requestedPolicy) {
       const exactSlot = this.warmPools.get(requestedPolicy)
       if (
         exactSlot &&
@@ -126,7 +97,7 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
       ) {
         candidateSlot = exactSlot
       }
-    } else if (!verifyLease && effectiveRunKey) {
+    } else if (effectiveRunKey) {
       const defaultPolicy = this.defaultWarmPolicy()
       for (const slot of this.warmPools.values()) {
         if (!slot.retired && slot.runKey === effectiveRunKey && slot.policy !== defaultPolicy) {
@@ -188,10 +159,7 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
     }
     let warm: string | null = null
     try {
-      warm =
-        !verifyLease && activePool && !options?.rpcMountDir
-          ? await activePool.take(signal, takeOptions)
-          : null
+      warm = activePool && !options?.rpcMountDir ? await activePool.take(signal, takeOptions) : null
     } catch (error) {
       releaseWarmRepos()
       releaseSlot()
@@ -202,14 +170,12 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
       releaseSlot()
     }
     let pooled = warm !== null
-    let name = verifyLease?.containerName ?? warm ?? 'kovo-' + randomUUID()
+    let name = warm ?? 'kovo-' + randomUUID()
     this.sessionsServed += 1
     if (pooled && activePool) this.pooled.set(name, activePool)
-    else if (!verifyLease) this.coldSessionCreates += 1
-    if (!verifyLease) {
-      this.activeContainers.add(name)
-      this.host.trackLiveContainer(name)
-    }
+    else this.coldSessionCreates += 1
+    this.activeContainers.add(name)
+    this.host.trackLiveContainer(name)
     let repoAcquisition: { mountDir: string; release: () => void } | null = null
     let coldPtcHostDir: string | undefined
     let coldIpcDir: string | undefined
@@ -245,7 +211,7 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
         AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
       )
     }
-    if (!pooled && !verifyLease) {
+    if (!pooled) {
       try {
         await createColdSessionContainer(name)
       } catch (error) {
@@ -262,22 +228,15 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
 
     let cli: ChildProcess
     try {
-      cli = verifyLease ? verifyLease.spawnBridge() : this.spawnSession(name)
+      cli = this.spawnSession(name)
     } catch (error) {
-      const failedVerify = verifyLease
-      verifyLease = null
-      if (failedVerify) {
-        await failedVerify.release().catch(() => undefined)
-        await this.runVerifyPool.evictContainer(name)
-      } else {
-        await this.removeContainer(name)
-        cleanupRepos()
-        releaseWarmRepos()
-        releaseSlot()
-        this.activeContainers.delete(name)
-        this.host.liveContainers.delete(name)
-      }
-      if (!pooled && !failedVerify) {
+      await this.removeContainer(name)
+      cleanupRepos()
+      releaseWarmRepos()
+      releaseSlot()
+      this.activeContainers.delete(name)
+      this.host.liveContainers.delete(name)
+      if (!pooled) {
         releaseVerify?.()
         throw error
       }
@@ -304,7 +263,6 @@ export abstract class WorkerSessionBackend extends WorkerBackendCore {
       pooled,
       activePool,
       activeSlot,
-      verifyLease,
       signal,
       coldIpcDir: () => coldIpcDir,
       ptcHostDir: () => sessionPtcHostDir,
@@ -328,14 +286,13 @@ type SessionWaiter = {
 }
 type SessionMessage = { id?: string; ok?: boolean; error?: string } & Record<string, unknown>
 
-/** An acquired session container (verify lease, warm pooled, or cold) plus its teardown hooks. */
+/** An acquired session container (warm pooled or cold) plus its teardown hooks. */
 interface SessionChannelInput {
   cli: ChildProcess
   name: string
   pooled: boolean
   activePool: WarmWorkerPoolCore | undefined
   activeSlot: WarmPoolSlot | undefined
-  verifyLease: RunVerifyAttemptLease | null
   signal: AbortSignal
   /** Read lazily: the cold-session dirs are cleared once the session releases its repos/dirs. */
   coldIpcDir(): string | undefined
@@ -411,7 +368,7 @@ class WorkerSessionChannel {
         /^The isolated worker failed/,
         'Isolated worker session exited unexpectedly',
       )
-      if (this.onChildGone(new Error(message))) return
+      this.onChildGone(new Error(message))
       input.activeContainers.delete(input.name)
       if (!this.preserveOnExit) {
         input.host.liveContainers.delete(input.name)
@@ -419,7 +376,7 @@ class WorkerSessionChannel {
       }
     })
     cli.once('error', error => {
-      if (this.onChildGone(error)) return
+      this.onChildGone(error)
       this.preserveOnExit = false
       input.activeContainers.delete(input.name)
       input.host.liveContainers.delete(input.name)
@@ -429,16 +386,12 @@ class WorkerSessionChannel {
     if (signal.aborted) void this.close()
   }
 
-  /** Child exit/error: settle every waiter; a verify-lease session hands teardown to its lease (true). */
-  private onChildGone(err: Error): boolean {
+  /** Child exit/error: settle every waiter (the caller then removes the container and releases its leases). */
+  private onChildGone(err: Error): void {
     this.closed = true
     this.exited = true
     this.resolveExit?.()
     this.failAll(err)
-    const { verifyLease } = this.s
-    if (!verifyLease) return false
-    void verifyLease.release().finally(() => this.s.releaseVerify?.())
-    return true
   }
 
   private releaseAll(): void {
@@ -461,9 +414,8 @@ class WorkerSessionChannel {
       return
     }
     // Oversized payload: read the /kovo-ipc spill from the host mount, validate size + sha256, then settle.
-    const { verifyLease, pooled, activePool, name } = this.s
-    const ipcDir =
-      verifyLease?.ipcDir ?? (pooled ? activePool?.ipcHostDirFor(name) : this.s.coldIpcDir())
+    const { pooled, activePool, name } = this.s
+    const ipcDir = pooled ? activePool?.ipcHostDirFor(name) : this.s.coldIpcDir()
     void (
       ipcDir
         ? Promise.resolve().then(() => readMountedIpcRef(ipcDir, msg.resultRef))
@@ -530,12 +482,7 @@ class WorkerSessionChannel {
 
   private async closeOnce(): Promise<void> {
     this.closed = true
-    const { cli, name, verifyLease, activePool, activeSlot } = this.s
-    if (verifyLease) {
-      this.terminateChild()
-      await verifyLease.release().finally(() => this.s.releaseVerify?.())
-      return
-    }
+    const { cli, name, activePool, activeSlot } = this.s
     const reusable =
       this.s.pooled &&
       activePool?.enabled === true &&
@@ -639,7 +586,7 @@ class WorkerSessionChannel {
 
   /** The public `WorkerSession` surface over this channel. */
   session(): WorkerSession {
-    const { signal, verifyLease, host } = this.s
+    const { signal } = this.s
     const onAbort = this.onAbort
     const close = () => this.close()
     const request = (payload: Record<string, unknown>, opSignal: AbortSignal, timeoutMs?: number) =>
@@ -648,52 +595,6 @@ class WorkerSessionChannel {
     return {
       get ptcHostDir() {
         return ptcHostDir()
-      },
-      async stage(fileName, content, opSignal) {
-        const clean = pathSchema.parse(fileName)
-        const res = await request({ op: 'stage', name: clean, content }, opSignal, 15_000)
-        return String(res.path ?? '/evidence/' + clean)
-      },
-      async exec(command: string, outputs, opSignal, timeoutMs = 60_000) {
-        const validOutputs = z.array(outputNameSchema).max(16).parse(outputs)
-        const res = await request(
-          { op: 'exec', command: command.slice(0, 16 * 1024), outputs: validOutputs, timeoutMs },
-          opSignal,
-          timeoutMs + 10_000,
-        )
-        return resultSchema.parse(res.result)
-      },
-      async runScript(rawReq, opSignal) {
-        const parsed = offlineScriptRequestSchema.parse(rawReq)
-        const timeoutMs = (parsed.timeoutMs ?? 30_000) + 10_000
-        const res = await request({ op: 'script', ...parsed }, opSignal, timeoutMs)
-        return offlineScriptResultSchema.parse(res.result)
-      },
-      async verifyScript(rawReq, opSignal) {
-        const parsed = verifyScriptRequestSchema.parse(rawReq)
-        const preparedCode = host.prepareVerifyScript(parsed.code, parsed.runtime, parsed.title)
-        const timeoutMs = (parsed.timeoutMs ?? 90_000) + 15_000
-        const rpcPaths = verifyLease
-          ? {
-              rpcSocket: verifyLease.containerSocketPath,
-              rpcTokenFile: verifyLease.containerTokenFile,
-              rpcContextFile: verifyLease.containerContextFile,
-            }
-          : {}
-        const res = await request(
-          {
-            op: 'verify',
-            runtime: parsed.runtime,
-            code: preparedCode,
-            nonce: parsed.nonce,
-            ...(parsed.timeoutMs !== undefined ? { timeoutMs: parsed.timeoutMs } : {}),
-            ...rpcPaths,
-            sdkFiles: host.readVerifySdkFiles(),
-          },
-          opSignal,
-          timeoutMs,
-        )
-        return verifyScriptResultSchema.parse(res.result)
       },
       async shellExec(rawReq, opSignal) {
         // Resolve the registered defaults host-side so the worker never runs on its own mirror defaults.
@@ -706,12 +607,6 @@ class WorkerSessionChannel {
           timeoutMs + SHELL_EXEC_RPC_GRACE_MS,
         )
         return shellExecResultSchema.parse(res.result)
-      },
-      async verifyStaticAst(rawReq, opSignal) {
-        const parsed = astVerifyRequestSchema.parse(rawReq)
-        const timeoutMs = (parsed.timeoutMs ?? 30_000) + 10_000
-        const res = await request({ op: 'ast_verify', ...parsed }, opSignal, timeoutMs)
-        return astVerifyResultSchema.parse(res.result)
       },
       // `RunScope.use` / `await using` reaping: `[Symbol.asyncDispose]` is the same idempotent teardown as
       // `close()` (the inner `close` is memoized), so a leased session is reaped LIFO with the rest of the run.

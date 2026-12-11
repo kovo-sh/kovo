@@ -38,6 +38,9 @@
     "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
     "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
+    "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
+    "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
+    "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/text/response-similarity.ts::responseSimilarity",
     "src/server/discovery/audit/data-access-obligations.ts::isRowIdentifierKey",
@@ -516,6 +519,24 @@
       "key": "src/server/composite-receipt.ts::CAUSAL_EDGE_KINDS",
       "owner": "bl-w5-3-dead-storage-writers",
       "ticket": "BL-W5-3-KERNEL-CAUSAL-EDGE-KINDS-UNEXPORT",
+      "expires": "2026-12-24"
+    },
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
+      "owner": "bl-w5-2-dead-verify-worker-bridge",
+      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
+      "expires": "2026-12-24"
+    },
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
+      "owner": "bl-w5-2-dead-verify-worker-bridge",
+      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
+      "expires": "2026-12-24"
+    },
+    {
+      "key": "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
+      "owner": "bl-w5-2-dead-verify-worker-bridge",
+      "ticket": "BL-W6-KOVO-VERIFY-SDK-DELETE",
       "expires": "2026-12-24"
     }
   ]

@@ -158,33 +158,34 @@ test('chunked IPC: one-shot output >64 KiB hydrates through a tmpfs pointer', as
   assert.equal(res.stdout.length, 120_000)
 })
 
-test('chunked IPC: >64 KiB output survives without terminating the worker session', async t => {
+test('shell_exec: >64 KiB output spills to scratch without terminating the worker session', async t => {
   if (!(await dockerReady())) {
     t.skip('docker daemon or kovo-worker:v4 image unavailable')
     return
   }
   const backend = new LinuxWorkerBackend({ runId: 'run-v6-verify-ipc' })
   const session = await backend.openSession(randomUUID(), AbortSignal.timeout(90_000))
+  const shell = session.shellExec!.bind(session)
   try {
-    // Stage a genuinely large payload; the response envelope must spill to tmpfs instead of
+    // A genuinely large output: the combined stream spills to the worker scratch (head/tail + outputPath) instead of
     // tripping the host's 64 KiB NDJSON line guard.
-    await session.stage('large.txt', 'a'.repeat(100_000), AbortSignal.timeout(15_000))
-    const large = await session.exec('cat /evidence/large.txt', [], AbortSignal.timeout(60_000), 30_000)
-    assert.equal(large.exitCode, 0, large.stderr)
-    assert.ok(large.stdout.length > 64 * 1024, `expected >64 KiB, got ${large.stdout.length}`)
-    assert.equal(large.stdout.length, 100_000)
+    const large = await shell({ command: 'head -c 100000 /dev/zero | tr "\\0" a', timeoutMs: 30_000 }, AbortSignal.timeout(60_000))
+    assert.equal(large.exitCode, 0)
+    assert.equal(large.truncated, true)
+    assert.equal(large.totalBytes, 100_000)
+    assert.ok(large.truncated && large.outputPath.startsWith('/'), 'spilled output carries its scratch locator')
 
-    const alive = await session.exec('echo still-alive', [], AbortSignal.timeout(30_000), 10_000)
+    const alive = await shell({ command: 'echo still-alive', timeoutMs: 10_000 }, AbortSignal.timeout(30_000))
     assert.equal(alive.exitCode, 0)
-    assert.match(alive.stdout, /still-alive/)
+    assert.equal(alive.truncated ? alive.head : alive.stdout, 'still-alive\n')
 
-    const timedOut = await session.exec('sleep 30', [], AbortSignal.timeout(30_000), 1_200)
+    const timedOut = await shell({ command: 'sleep 30', timeoutMs: 1_200 }, AbortSignal.timeout(30_000))
     assert.equal(timedOut.exitCode, 124)
     assert.equal(timedOut.timedOut, true)
 
-    const afterTimeout = await session.exec('echo alive-after-timeout', [], AbortSignal.timeout(30_000), 10_000)
+    const afterTimeout = await shell({ command: 'echo alive-after-timeout', timeoutMs: 10_000 }, AbortSignal.timeout(30_000))
     assert.equal(afterTimeout.exitCode, 0)
-    assert.match(afterTimeout.stdout, /alive-after-timeout/)
+    assert.equal(afterTimeout.truncated ? afterTimeout.head : afterTimeout.stdout, 'alive-after-timeout\n')
   } finally {
     await session.close()
   }

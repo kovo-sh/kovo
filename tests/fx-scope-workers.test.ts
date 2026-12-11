@@ -1,35 +1,18 @@
 /**
- * fx-1: `RunScope` LIFO teardown for worker sessions + worker-side `ast-grep` / `sg`.
- *
- *  1. `LinuxWorkerBackend` session handles implement `[Symbol.asyncDispose]` (idempotent `close()`), so `RunScope.use`
- *     reaps the worker container (hermetic fake docker + spawner) when the scope body throws.
- *  2. `worker/bridge.ts` registers read-only `ast-grep` / `sg` just-bash commands confined to `/repos`, refusing
- *     rewrite / interactive flags, write subcommands, and out-of-repo paths.
+ * fx-1: `RunScope` LIFO teardown for worker sessions: `LinuxWorkerBackend` session handles implement
+ * `[Symbol.asyncDispose]` (idempotent `close()`), so `RunScope.use` reaps the worker container (hermetic fake docker +
+ * spawner) when the scope body throws.
  */
 import assert from 'node:assert/strict'
 import { type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { PassThrough } from 'node:stream'
 import { describe, it } from 'node:test'
 import { RunScope } from '../src/server/core/fx/index.ts'
 import { LinuxWorkerBackend, type DockerRunner, type WorkerSession } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { astGrepInvocationViolation, createAstGrepCommands, WORKER_AST_GREP_COMMANDS } from '../worker/bridge.ts'
-
-const REPO_ROOT = join(import.meta.dirname, '..')
-
-/** `just-bash` lives in `worker/node_modules` (the worker package); load the same ESM build `worker/bridge.ts` uses. */
-interface JustBashModule {
-  Bash: new (options: Record<string, unknown>) => { exec(command: string): Promise<{ stdout: string; stderr: string; exitCode: number }> }
-  InMemoryFs: new (files: Record<string, string>) => { mkdirSync(path: string): void }
-  MountableFs: new (options: { base: unknown; mounts: Array<{ mountPoint: string; filesystem: unknown }> }) => unknown
-  OverlayFs: new (options: { root: string; mountPoint: string; readOnly: boolean; allowSymlinks: boolean }) => unknown
-}
-const loadJustBash = async (): Promise<JustBashModule> =>
-  await import(pathToFileURL(join(REPO_ROOT, 'worker/node_modules/just-bash/dist/bundle/index.js')).href) as JustBashModule
 
 function hermeticDocker() {
   const states = new Map<string, string>()
@@ -72,7 +55,7 @@ describe('fx-1 worker session handles', () => {
     await session![Symbol.asyncDispose]!()
     await session!.close()
     assert.equal(docker.removed.length, removedCount, 'asyncDispose / close after teardown are no-ops')
-    await assert.rejects(session!.exec('true', [], new AbortController().signal), /closed/)
+    await assert.rejects(session!.shellExec!({ command: 'true' }, new AbortController().signal), /closed/)
   })
 
   it('`await using` disposes a LinuxWorkerBackend session directly', async t => {
@@ -86,88 +69,5 @@ describe('fx-1 worker session handles', () => {
       assert.ok(session)
     }
     assert.ok(docker.removed.includes(docker.started[0]!))
-  })
-})
-
-describe('fx-1 worker ast-grep / sg read-only commands', () => {
-  it('refuses rewrite / interactive flags', () => {
-    for (const flag of ['-U', '--update-all', '-i', '--interactive', '-r', '--rewrite', '--fix', '--rewrite=x']) {
-      for (const name of WORKER_AST_GREP_COMMANDS) {
-        assert.match(astGrepInvocationViolation(name, ['run', '-p', 'foo($A)', flag], '/repos/app') ?? '', /^readonly_violation/, `${name} ${flag} refused in worker`)
-      }
-    }
-    assert.match(astGrepInvocationViolation('sg', ['-Ui', '-p', 'x'], '/repos') ?? '', /^readonly_violation: sg -U/, 'clustered short flags are refused')
-  })
-
-  it('accepts read-only structural queries confined to /repos and refuses escapes / write subcommands', () => {
-    const ok: Array<readonly string[]> = [
-      ['run', '--pattern', '$M.findUnique($$$)', '--json=compact', 'src'],
-      ['-p', 'foo($A)', '-l', 'ts', '-A3', '.'],
-      ['scan', '--inline-rules', 'id: x', '--json'],
-      ['scan', '-c', 'sgconfig.yml'],
-      ['run', '-p', 'x', '--', '/repos/app/src'],
-      ['--version'],
-    ]
-    for (const args of ok) assert.equal(astGrepInvocationViolation('ast-grep', args, '/repos/app'), undefined, args.join(' '))
-    const refused: Array<[readonly string[], string, RegExp]> = [
-      [['run', '-p', 'x', '/etc'], '/repos/app', /outside \/repos/],
-      [['run', '-p', 'x', '../../etc/passwd'], '/repos/app', /outside \/repos/],
-      [['run', '-p', 'x', '--', '/proc/self'], '/repos', /outside \/repos/],
-      [['scan', '--config=/etc/sgconfig.yml'], '/repos/app', /--config must name a file inside/],
-      [['scan', '-c', '/tmp/x.yml'], '/repos/app', /-c must name a file inside/],
-      [['scan', '--rule', '../../../tmp/r.yml'], '/repos/app', /--rule must name a file inside/],
-      [['new', 'rule'], '/repos', /subcommand 'new'/],
-      [['lsp'], '/repos', /subcommand 'lsp'/],
-      [['run', '-p', 'x'], '/work', /runs only inside \/repos/],
-      [['run', '-p', 'x'], '/evidence', /runs only inside \/repos/],
-    ]
-    for (const [args, cwd, re] of refused) assert.match(astGrepInvocationViolation('sg', args, cwd) ?? '', re, `${cwd}: ${args.join(' ')}`)
-  })
-
-  it('runs inside the just-bash sandbox with the virtual /repos cwd mapped onto the read-only repos root', async t => {
-    const root = mkdtempSync(join(tmpdir(), 'kovo-fx1-sg-'))
-    t.after(() => rmSync(root, { recursive: true, force: true }))
-    mkdirSync(join(root, 'app', 'src'), { recursive: true })
-    writeFileSync(join(root, 'app', 'src', 'a.ts'), 'export const a = 1\n')
-    const calls: Array<{ name: string; args: string[]; cwd: string }> = []
-    const commands = createAstGrepCommands({
-      reposRoot: root,
-      run: async (name, args, opts) => {
-        calls.push({ name, args, cwd: opts.cwd })
-        return { exitCode: args.includes('nomatch') ? 1 : 0, stdout: 'src/a.ts:1:export const a = 1\nsecond\n', stderr: '',
-          stdoutCapture: { truncated: false, totalBytes: 40 }, stderrCapture: { truncated: false, totalBytes: 0 },
-          durationMs: 1, timedOut: false }
-      },
-    })
-    const { Bash, InMemoryFs, MountableFs, OverlayFs } = await loadJustBash()
-    const scratch = new InMemoryFs({})
-    scratch.mkdirSync('/work')
-    const fs = new MountableFs({ base: scratch, mounts: [{ mountPoint: '/repos', filesystem: new OverlayFs({ root, mountPoint: '/', readOnly: true, allowSymlinks: false }) }] })
-    const shell = new Bash({ cwd: '/work', fs, executionLimitProfile: 'hardened', python: false, javascript: false, customCommands: commands })
-
-    const piped = await shell.exec(`cd /repos/app && sg run -p 'export const $A = $B' --json=compact src | head -1`)
-    assert.equal(piped.exitCode, 0)
-    assert.equal(piped.stdout, 'src/a.ts:1:export const a = 1\n', 'ast-grep output composes with read-only pipelines')
-    assert.deepEqual(calls[0], { name: 'sg', args: ['run', '-p', 'export const $A = $B', '--json=compact', 'src'], cwd: join(root, 'app') })
-
-    const noMatch = await shell.exec(`cd /repos && ast-grep run -p nomatch`)
-    assert.equal(noMatch.exitCode, 1, 'no-match exit code passes through')
-    assert.equal(calls[1]!.cwd, root)
-
-    const rewrite = await shell.exec(`cd /repos/app && sg run -p 'a' -r 'b' -U`)
-    assert.equal(rewrite.exitCode, 2)
-    assert.match(rewrite.stderr, /^readonly_violation: sg -r/)
-    const outside = await shell.exec(`sg run -p a`)
-    assert.equal(outside.exitCode, 2, 'cwd /work (scratch) is not the repo')
-    assert.equal(calls.length, 2, 'refused invocations never spawn the binary')
-  })
-
-  it('every worker sandbox shell registers the ast-grep commands (one-shot and session)', () => {
-    const src = readFileSync(join(REPO_ROOT, 'worker/bridge.ts'), 'utf8')
-    assert.match(src, /customCommands:\s*createAstGrepCommands\(\)/)
-    assert.equal(src.match(/new Bash\(/g)?.length, 1, 'createSandbox is the single shell factory')
-    const dockerfile = readFileSync(join(REPO_ROOT, 'worker/Dockerfile'), 'utf8')
-    assert.match(dockerfile, /ln -sf "\$\{AST_GREP_BIN\}" \/usr\/local\/bin\/ast-grep/)
-    assert.match(dockerfile, /ln -sf "\$\{AST_GREP_BIN\}" \/usr\/local\/bin\/sg/)
   })
 })

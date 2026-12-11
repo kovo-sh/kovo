@@ -494,25 +494,6 @@ export function cleanupSessionSubdir(dir: string, env: NodeJS.ProcessEnv): void 
   }
 }
 
-const verifySdkFiles = ['kovo_verify.ts'] as const
-
-/**
- * The worker image predates the SDK, so the host stages it per call. This keeps the container
- * filesystem immutable and makes the SDK version auditable alongside the verifier that ran it.
- */
-export function readVerifySdkFiles(dir: string): Array<{ name: string; content: string }> {
-  const files: Array<{ name: string; content: string }> = []
-  for (const name of verifySdkFiles) {
-    const path = join(dir, name)
-    if (!existsSync(path)) continue
-    if (statSync(path).size > 256 * 1024)
-      throw new Error('kovo_verify SDK file exceeds the size limit.')
-    files.push({ name, content: readFileSync(path, 'utf8') })
-  }
-  if (files.length === 0) throw new Error('kovo_verify SDK files are unavailable on this host.')
-  return files
-}
-
 /**
  * Apply a group-scoped mode to a host dir/file the worker container reaches via `--group-add`: when a non-root
  * shared GID is configured (including a `KOVO_WORKER_SHARED_GID` override that differs from the process GID),

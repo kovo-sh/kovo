@@ -4,9 +4,8 @@
  * Inside the production Docker image the server code runs from `/app/build/server/assets/*.js`, so
  * module-relative `new URL('../x', import.meta.url)` hops land on non-existent paths. These
  * behavioral tests simulate that bundle location and prove every critical runtime asset resolves
- * to an existing file via `resolveAppAsset`, that the `KOVO_APP_ROOT` override wins, that a real
- * worker round-trip and SDK read succeed from the simulated bundle URL, and that startup failures
- * are surfaced (never erased) by `verifyScript`.
+ * to an existing file via `resolveAppAsset`, that the `KOVO_APP_ROOT` override wins, and that a real
+ * worker round-trip succeeds from the simulated bundle URL.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
@@ -16,7 +15,6 @@ import { describe, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveAppAsset, resolveAppRoot } from '../src/server/runtime/app-paths.ts'
 import { UntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
-import { readVerifySdkFiles } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './v4-tier-helpers.ts'
 import { withEnv as withScopedEnv } from './helpers/with-env.ts'
 
@@ -112,17 +110,5 @@ describe('runtime consumers succeed from the simulated bundle location', () => {
     const pool = new UntrustedComputePool({ isolation: 'thread', maxConcurrency: 1 })
     t.after(() => pool.close())
     assert.deepEqual(await pool.run('parse_json', { text: '[1,2]' }), [1, 2])
-  })
-
-  test('kovo_verify SDK files load from bundle-resolved paths', async () => {
-    const sdkDir = withoutAppRootEnv(() => resolveAppAsset('worker/kovo_verify', bundleChunkUrl))
-    const files = readVerifySdkFiles(sdkDir)
-    assert.ok(files.some(file => file.name === 'kovo_verify.ts' && file.content.length > 0))
-  })
-
-  test('default SDK resolution works with KOVO_APP_ROOT pointing at the app root (Docker ENV)', async () => {
-    await withEnv({ KOVO_APP_ROOT: repoRoot, KOVO_VERIFY_SDK_DIR: undefined }, () => {
-      assert.ok(readVerifySdkFiles().some(file => file.name === 'kovo_verify.ts'))
-    })
   })
 })

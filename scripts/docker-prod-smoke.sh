@@ -993,26 +993,28 @@ http.createServer((req, res) => {
     const backend = new LinuxWorkerBackend({ workspace: { id: "kovo-prod-smoke", directory: process.env.KOVO_DATA_DIR || "/data" }, dockerRunner: countingRunner })
     const session = await backend.openSession(assignmentId, AbortSignal.timeout(60_000))
     const canary = "kovo-prod-smoke-canary"
-    // Benign, deterministic hex canary well past IPC_SPILL_THRESHOLD (48 KiB): the bridge must spill the
+    // Benign, deterministic hex canary well past IPC_SPILL_THRESHOLD (48 KiB): the one-shot bridge must spill the
     // response to /kovo-ipc and the host must hydrate it with size + SHA-256 verification.
     const spill = Array.from({ length: Math.ceil(spillBytes / 64) }, (_, i) => sha256("kovo-spill-" + i)).join("").slice(0, spillBytes)
     let spillOk = false
     try {
-      const staged = await session.stage("smoke.txt", canary, AbortSignal.timeout(30_000))
       const ids = byLabel("-q")
       if (ids.length !== 1) fail(`expected exactly 1 running worker container, found ${ids.length}`)
       assertHardenedWorker(JSON.parse(docker(["inspect", ids[0]]))[0], expectedImage, scratchVolume)
-      const res = await session.exec(`wc -c < ${staged} > /work/out.txt`, ["out.txt"], AbortSignal.timeout(30_000))
-      const execOut = String(res.outputs["out.txt"] ?? "").trim()
-      if (res.exitCode !== 0 || execOut !== String(canary.length)) fail(`worker exec exit=${res.exitCode}`)
-      const stagedSpill = await session.stage("spill.txt", spill, AbortSignal.timeout(30_000))
-      const big = await session.exec(`cat ${stagedSpill} > /work/spill.txt && cat ${stagedSpill}`, ["spill.txt"], AbortSignal.timeout(60_000), 30_000)
-      if (big.exitCode !== 0) fail(`spill exec exit=${big.exitCode}`)
+      const res = await session.shellExec({ command: `printf %s ${canary} | wc -c` }, AbortSignal.timeout(30_000))
+      if (res.exitCode !== 0 || res.truncated || res.stdout.trim() !== String(canary.length)) fail(`worker shell_exec exit=${res.exitCode}`)
+      // One-shot `run` is the /kovo-ipc spill producer: its >48 KiB result must come back as a verified resultRef.
+      const big = await backend.run({
+        assignmentId, files: [{ name: "spill.txt", content: spill }], outputs: ["spill.txt"], timeoutMs: 30_000,
+        command: "cat /evidence/spill.txt > /work/spill.txt && cat /evidence/spill.txt",
+      }, AbortSignal.timeout(60_000))
+      if (big.exitCode !== 0) fail(`spill run exit=${big.exitCode}`)
       if (big.stdout.length !== spillBytes || sha256(big.stdout) !== sha256(spill)) fail(`spilled stdout mismatch (${big.stdout.length} bytes)`)
       const spilledFile = String(big.outputs["spill.txt"] ?? "")
       if (spilledFile.length !== spillBytes || sha256(spilledFile) !== sha256(spill)) fail(`spilled output file mismatch (${spilledFile.length} bytes)`)
-      const alive = await session.exec("echo still-alive", [], AbortSignal.timeout(30_000), 10_000)
-      if (alive.exitCode !== 0 || !/still-alive/.test(alive.stdout)) fail("worker session died after the spilled response")
+      const alive = await session.shellExec({ command: "echo still-alive", timeoutMs: 10_000 }, AbortSignal.timeout(30_000))
+      const aliveText = alive.truncated ? alive.head : alive.stdout
+      if (alive.exitCode !== 0 || !/still-alive/.test(aliveText)) fail("worker session died beside the spilled run")
       spillOk = true
     } finally {
       await session.close()
