@@ -415,6 +415,7 @@
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
+    "c13-fp-protocol-bh41-mass-assign-readback-query-unbound",
     "bh2-01-host-expr-single-or-late-control-opus-fp",
     "c10-fp-tenancy-anon-control-off-object-read",
     "c10-fp-tenancy-attacker-list-already-entitled-read",
@@ -561,6 +562,7 @@
     "r305-rar-rotation-not-declared-fp"
   ],
   "proof_receipt/none:receipt_unbuildable": [
+    "c13-fp-protocol-bh41-pp-probe-body-not-isolated",
     "bh6-c23-fp-anon-control-500-inconclusive",
     "bh6-c23-fp-conservation-cross-persona-read",
     "bh6-c23-fp-multiplexed-graphql-diff-op-surface",

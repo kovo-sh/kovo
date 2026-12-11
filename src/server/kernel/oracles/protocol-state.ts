@@ -319,10 +319,6 @@ const MASS_REJECTS = {
   write_session_custody: ['same_principal_writes', 'Writes not by one authenticated actor.'],
   readback_session_custody: ['same_principal_readbacks', 'Readbacks use mixed sessions.'],
   ordering: ['before_benign_twin_probe_after', 'Arms are not in custody-chain order.'],
-  probe_missing_restricted_field: [
-    'restricted_field_in_probe',
-    'Probe lacks the restricted value.',
-  ],
   benign_missing_field: ['benign_field_in_control', 'Benign control lacks the benign field.'],
   benign_carries_restricted: [
     'benign_only_control_write',
@@ -339,6 +335,7 @@ const MASS_REJECTS = {
   benign_not_persisted: ['benign_write_observed', 'Benign write not reflected in readback.'],
   server_defaulted: ['restricted_value_absent_in_clean_twin', 'Benign write alone set the value.'],
   restricted_not_persisted: ['restricted_value_in_after_readback', 'Server ignored the field.'],
+  ...H.PROBE_BODY_REJECTS,
   ...MASS_PREMISE_REJECTS,
 } as const
 type MassCode = keyof typeof MASS_REJECTS
@@ -421,7 +418,9 @@ export function evaluateAuthorityTwinMassAssign(
   const order = [before, benign, twin, probe, after].map(x => x.seq)
   if (order.some((s, i) => i > 0 && s <= order[i - 1]!)) return fail('ordering')
   const ev = { probe: probe.exchangeId, after: after.exchangeId, cls: input.vulnClass }
-  if (!readEquals(probe.requestJson, wp, value)) return fail('probe_missing_restricted_field', ev)
+  const ma = input.vulnClass === 'mass_assignment'
+  const gap = H.probeBodyGap(probe.requestJson, wp, value, !ma)
+  if (gap) return fail(gap, ev)
   const benignBody = benign.requestJson
   if (!readEquals(benignBody, bp, input.benignValue)) return fail('benign_missing_field', ev)
   const leaks = H.readPath(benignBody, wp).found || H.leafPathsEqual(benignBody, value).length > 0
@@ -438,7 +437,6 @@ export function evaluateAuthorityTwinMassAssign(
   if (!readEquals(twinData, brp, input.benignValue)) return fail('benign_not_persisted', ev)
   if (holdsValue(input, twinData, rp)) return fail('server_defaulted', ev)
   if (!readEquals(afterData, rp, value)) return fail('restricted_not_persisted', ev)
-  const ma = input.vulnClass === 'mass_assignment'
   const gate = ma
     ? assessMassPremise(input, { wp, rp, value, arms: [before, benign, twin, probe, after] })
     : null

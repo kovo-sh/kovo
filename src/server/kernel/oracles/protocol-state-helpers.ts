@@ -262,6 +262,37 @@ export function leafPathsEqual(root: unknown, needle: Scalar): string[] {
   return out
 }
 
+/** Probe-body custody reject codes for the restricted write (`authority_twin_mass_assign`). */
+export const PROBE_BODY_REJECTS = {
+  probe_missing_restricted_field: [
+    'restricted_field_in_probe',
+    'Probe lacks the restricted value.',
+  ],
+  probe_canary_not_isolated: [
+    'isolated_pollution_canary',
+    'Probe carries the pollution canary outside the polluting path.',
+  ],
+} as const
+
+/**
+ * Restricted probe-body custody: the value sits at `wp`; with `sole` (pollution canary) that leaf is the canary's only
+ * occurrence anywhere in the body (other leaves, keys, nested-encoded strings), so an ordinary field write carrying the
+ * same canary can never stand in for the polluting write.
+ */
+export function probeBodyGap(
+  body: unknown,
+  wp: JsonPath,
+  v: Scalar,
+  sole: boolean,
+): keyof typeof PROBE_BODY_REJECTS | null {
+  const r = readPath(body, wp)
+  if (!r.found || r.value !== v) return 'probe_missing_restricted_field'
+  const needle = JSON.stringify(String(v)).slice(1, -1)
+  return sole && JSON.stringify(asJson(body)).split(needle).length !== 2
+    ? 'probe_canary_not_isolated'
+    : null
+}
+
 /** Sorted set of own-property leaf key paths (array indices collapsed to `[]`). */
 export function leafKeyPaths(root: unknown): Set<string> {
   const out = new Set<string>()

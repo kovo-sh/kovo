@@ -324,6 +324,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   privileged_field_mismatch: true,
   privileged_not_observed: true,
   probe_anonymous: true,
+  probe_canary_not_isolated: true,
   probe_empty_data: true,
   probe_lacks_canary: true,
   probe_missing_canary: true,
