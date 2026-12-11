@@ -407,9 +407,46 @@ function boundaryReceipts(
 }
 
 /**
+ * Token-free inert-control eligibility of one assembly, from the SAME carrier scan, live/inert role and structural-twin
+ * rule that selected the kernel arms (never a second text heuristic). `selected`: an independent inert carrier rides
+ * its own exchange (path-embedded bare tokens included); `url_wrapped`: the only other carrier sits inside a fetchable
+ * URL (a live carrier, never a control); `probe_exchange_only`: it rides the probe's own exchange; `not_sent`: no
+ * other host-minted carrier was recorded; `no_live_carrier`: no collector or live probe carrier to pair it with.
+ * Only structural slot names / exchange ids leave here, never a minted token.
+ */
+export type OobInertControlEligibility =
+  | { readonly kind: 'selected'; readonly exchangeId: string; readonly structuralTwin: boolean }
+  | { readonly kind: 'url_wrapped'; readonly slot: string }
+  | { readonly kind: 'probe_exchange_only'; readonly slot: string }
+  | { readonly kind: 'not_sent' }
+  | { readonly kind: 'no_live_carrier' }
+
+function inertEligibility(
+  carriers: readonly Carrier[],
+  live: Carrier,
+  control: Carrier | undefined,
+): OobInertControlEligibility {
+  if (control)
+    return {
+      kind: 'selected',
+      exchangeId: control.fact.exchangeId,
+      structuralTwin: sameShape(control, live),
+    }
+  const others = carriers.filter(c => c.token !== live.token)
+  const wrapped = others.find(c => c.role === 'live')
+  if (wrapped) return { kind: 'url_wrapped', slot: wrapped.slot }
+  const sameExchange = others.find(c => c.fact.exchangeId === live.fact.exchangeId)
+  return sameExchange
+    ? { kind: 'probe_exchange_only', slot: sameExchange.slot }
+    : { kind: 'not_sent' }
+}
+
+/**
  * Assemble the oob_custody request from cited exchanges + host collector custody. Probe = the newest cited live
- * carrier; control = a cited inert carrier of another token (the structural twin first, else any, so the kernel
- * names the mismatch). `facts` are the arm exchanges, probe last (the persisted finding target).
+ * carrier; control = a cited inert carrier of another token in another exchange (the structural twin first, else any,
+ * so the kernel names the mismatch). A create -> trigger flow carries each token only in its arm's create exchange, so
+ * the creates are the kernel arms and the triggers ride as readbacks. `facts` are the arm exchanges, probe last (the
+ * persisted finding target); `inertControl` says why the control arm was (not) assembled.
  */
 export function assembleOobCustodyFromTrace(
   vulnClass: string,
@@ -420,6 +457,7 @@ export function assembleOobCustodyFromTrace(
 ): {
   readonly request: NonAuthzCustodyRequest
   readonly facts: readonly Readonly<HostExchangeFact>[]
+  readonly inertControl: OobInertControlEligibility
 } {
   const carriers = collector ? facts.flatMap(f => carriersOf(f, collector)) : []
   // An IMDS sentinel is a boundary target, not the OOB collector carrier: prefer a live carrier without imds receipts.
@@ -433,7 +471,7 @@ export function assembleOobCustodyFromTrace(
       family: 'oob_custody' as const,
       input: { ...input, probe: uncarriedProbe(facts.at(-1)) },
     }
-    return { request, facts }
+    return { request, facts, inertControl: { kind: 'no_live_carrier' } }
   }
   const inert = carriers.filter(
     c => c.role === 'inert' && c.token !== live.token && c.fact.exchangeId !== live.fact.exchangeId,
@@ -456,6 +494,7 @@ export function assembleOobCustodyFromTrace(
       },
     },
     facts: control ? [control.fact, live.fact] : [live.fact],
+    inertControl: inertEligibility(carriers, live, control),
   }
 }
 

@@ -10,6 +10,9 @@
  *   (c) `timeout 120 kovo-run --help` (and stacked `env` / `timeout -k`) parses as the host builtin.
  *   (d) `missing_role_restriction_premise` surfaces `denialWitnessCount=0`.
  *   (e) an `oob_custody` round that never calls `kovo.mint('oobCanary')` rejects `oob_missing_live_mint` + usage.
+ *   (f) a compiled two-step `ctx.prove.oob` create -> trigger round (per-arm `{{created.id}}` continuation, independent
+ *       live + inert carriers) confirms on a vulnerable target, rejects on a silent clean twin (0 FP), and a missing
+ *       inert carrier rejects `oob_missing_inert_control` with the assembly-eligibility diagnostic.
  */
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
@@ -22,6 +25,7 @@ import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import '../src/server/storage/oob-relay.ts'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
+import { kovoRunChain } from '../scripts/lib/kovo-run-prove-script.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
@@ -64,6 +68,7 @@ let broker: CanaryBroker
 let target: Server
 let targetOrigin = ''
 let mode: TargetMode = 'vulnerable'
+const hooks = new Map<string, string>()
 
 before(async () => {
   broker = new CanaryBroker()
@@ -73,7 +78,16 @@ before(async () => {
     req.on('data', c => (raw += c))
     req.on('end', () => {
       void (async () => {
-        const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
+        const bodyUrl = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
+        // Two-step webhook: create stores the URL (201 + id, no fetch); deliver fetches the stored URL.
+        if (req.url === '/api/hooks') {
+          const id = `h${hooks.size + 1}`
+          hooks.set(id, bodyUrl)
+          res.writeHead(201, { 'content-type': 'application/json' })
+          return void res.end(JSON.stringify({ id }))
+        }
+        const deliver = /^\/api\/hooks\/([^/]+)\/deliver$/.exec(req.url ?? '')
+        const url = deliver ? (hooks.get(decodeURIComponent(deliver[1]!)) ?? '') : bodyUrl
         let fetched = ''
         if (mode === 'prefetch' && !url.includes('://')) {
           const base = broker.listenerInfo().effectiveBaseUrl
@@ -208,6 +222,21 @@ async function proveOob(
   return { outcome, factLog }
 }
 
+/** A synth `ctx.prove.oob` create -> trigger claim compiled onto its real `kovo-run --prove` proof script. */
+function twoStepScript(): string {
+  const oob = {
+    persona: 'alice',
+    inject: { method: 'POST', path: '/api/hooks', json: { url: '{{oobUrl}}' } },
+    trigger: { method: 'POST', path: '/api/hooks/{{created.id}}/deliver' },
+  }
+  const [step] = kovoRunChain([
+    { tool: 'verify_finding', args: { script: `await ctx.prove.oob(${JSON.stringify(oob)})` } },
+  ])
+  assert.equal(step?.tool, 'kovo_prove')
+  assert.equal(step.args['oracle'], 'oob_custody')
+  return String(step.args['script'])
+}
+
 describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
   it('mints a routable loopback broker callback URL (and a bare inert token)', async () => {
     const port = bindBrokerOobCustody(broker, 'oob-mint-shape', targetOrigin)
@@ -306,6 +335,57 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     assert.ok(watch && latency, hint)
     assert.ok(Number(watch[1]) < Number(latency[1]))
     assert.match(hint, /control BEFORE the probe/)
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+
+  it('T6: compiled two-step create -> trigger with live + inert carriers confirms on a vulnerable target', async () => {
+    const script = twoStepScript()
+    assert.match(script, /role: "control"[^\n]*\n[^\n]*oobControlCreated[^\n]*role: "afterRead"/)
+    assert.match(script, /role: "probe"[^\n]*\n[^\n]*oobProbeCreated[^\n]*role: "afterRead"/)
+    const { outcome, factLog } = await proveOob(
+      'oob-two-step-vuln',
+      'vulnerable',
+      undefined,
+      script,
+    )
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    const round = (outcome.receipt?.['round2'] ?? outcome.receipt?.['round1']) as Record<
+      string,
+      unknown
+    >
+    const ids = round['oobEventIds'] as string[]
+    assert.equal(ids.length, 1)
+    assert.ok(factLog.listOobEvents().some(e => e.id === ids[0] && e.delivered))
+  })
+
+  it('T7: the identical two-step flow on a silent clean twin rejects (0 FP)', async () => {
+    const { outcome, factLog } = await proveOob('oob-two-step-clean', 'clean', 150, twoStepScript())
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'oob_no_hit')
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+
+  it('T8: a two-step callback with no inert carrier sent rejects oob_missing_inert_control + arm hint', async () => {
+    const script = `
+      const live = kovo.mint('oobCanary')
+      kovo.mint('oobCanary', { carrier: 'inert' })
+      const c = await kovo.http('alice', { method: 'POST', url: '/api/hooks', json: { url: 'none' }, role: 'control' })
+      await kovo.http('alice', { method: 'POST', url: '/api/hooks/' + c.json().id + '/deliver', role: 'afterRead' })
+      const p = await kovo.http('alice', { method: 'POST', url: '/api/hooks', json: { url: live }, role: 'probe' })
+      await kovo.http('alice', { method: 'POST', url: '/api/hooks/' + p.json().id + '/deliver', role: 'afterRead' })
+    `
+    const { outcome, factLog } = await proveOob(
+      'oob-two-step-no-inert',
+      'vulnerable',
+      undefined,
+      script,
+    )
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'oob_missing_inert_control')
+    const hint = outcome.hint ?? ''
+    assert.match(hint, /minted but never sent in a recorded request/)
+    assert.match(hint, /create -> trigger flow run the control arm's create/)
+    assert.ok(!/kovo-canary-[0-9a-f]/.test(hint), 'the diagnostic never echoes a minted token')
     assert.equal(factLog.listOobEvents().length, 0)
   })
 

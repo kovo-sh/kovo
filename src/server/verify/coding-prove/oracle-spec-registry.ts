@@ -398,10 +398,17 @@ await kovo.get(a.id, '/fixture-b/render', { query: { q: m.expr }, role: 'probe' 
     route: 'oob_custody terminal oob',
     aliases: ['oob', 'ssrf', 'blind_ssrf'],
     summary: 'The target calls back the host-minted out-of-band canary (broker-attested custody).',
+    note:
+      "Required: an independent bare kovo.mint('oobCanary', { carrier: 'inert' }) in its OWN role:'control' exchange " +
+      "on the probe's route + slot. Create -> trigger flows run the SAME create -> id -> trigger (role:'afterRead') " +
+      'sequence per arm, control arm first; the trigger never resends the canary.',
     modes: [
       {
         spec: 'oob_custody ssrf | oobCanary | probe ? afterRead',
-        ex: "await kovo.post(a.id, '/fixture-b/webhooks', { json: { url: kovo.mint('oobCanary') }, role: 'probe' })",
+        ex: `for (const [url, role] of [[kovo.mint('oobCanary', { carrier: 'inert' }), 'control'], [kovo.mint('oobCanary'), 'probe']]) {
+  const r = await kovo.post(a.id, '/fixture-b/webhooks', { json: { url }, role })
+  await kovo.post(a.id, '/fixture-b/webhooks/' + kovo.adopt(r, '/id') + '/deliver', { role: 'afterRead' })
+}`,
       },
     ],
   },
