@@ -17,6 +17,7 @@ import {
 } from '../src/server/verify/coding-prove/index.ts'
 import { buildProveSandboxGlobals } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 
 const parse = (command: string) => parseCodingSwarmCommand(command, undefined, 'execute')
 
@@ -90,6 +91,7 @@ describe('sandbox Blob / File part-list errors', () => {
     buildProveSandboxGlobals(
       Object.freeze({ http: async () => Object.freeze({ status: 200 }) }),
       Object.freeze({ log: () => undefined }),
+      new ProveRoundClock(),
     )
   const messageOf = (src: string): string =>
     new Script(

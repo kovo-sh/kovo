@@ -24,6 +24,7 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -124,6 +125,7 @@ function makeReplayContext(sqlBreakout?: SqlBooleanBreakout): {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
+    clock: new ProveRoundClock(),
     notes: new Map(),
     console: new ProveConsoleBuffer(text => text),
     session: 'replay-sql-breakout-test',

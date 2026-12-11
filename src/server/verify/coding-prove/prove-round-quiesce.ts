@@ -25,12 +25,12 @@ const HOP_LEASE: ProveHopQuiesce = Object.freeze({ kind: 'hop_lease' })
 /** The admission of one broker entry the round makes on `origin` (see {@link ProveHopQuiesce}). */
 export async function roundHopQuiesceOf(
   core: ProveHostCore,
-  state: Pick<RoundState, 'explore' | 'session'>,
+  state: Pick<RoundState, 'explore' | 'session' | 'clock'>,
   origin: string,
   signal: AbortSignal,
 ): Promise<ProveHopQuiesce> {
   if (state.explore || !core.allowedOrigins.has(origin)) return HOP_LEASE
-  const leaseToken = await roundQuiesceLeaseOf(core, state.session, origin, signal)
+  const leaseToken = await roundQuiesceLeaseOf(core, state, origin, signal)
   return leaseToken === null ? HOP_LEASE : { kind: 'round_lease', leaseToken }
 }
 

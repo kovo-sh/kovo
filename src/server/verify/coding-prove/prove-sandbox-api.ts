@@ -6,7 +6,7 @@
  */
 
 import { isNativeError, isPromise, isUint8Array } from 'node:util/types'
-import { type Context, createContext, Script } from 'node:vm'
+import { type Context, Script } from 'node:vm'
 
 import {
   decodeNextFlightPayload,
@@ -17,6 +17,7 @@ import { ProveHttpBodyError } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { installProveBinaryRealm, realmBodyCarrierOf, realmGuard } from './prove-sandbox-binary.ts'
+import { openProveRealm, type ProveRoundClock } from './prove-realm-microtasks.ts'
 import { binaryCarrierBodyOf, type ProveWireBody } from './prove-wire-body.ts'
 import {
   encodeRequestBody,
@@ -435,11 +436,6 @@ export function substituteBodyHandles(
 /** Host `URLSearchParams` behind each sandbox-realm `URLSearchParams` shim (read by the `kovo.http` normalizer). */
 const SEARCH_PARAMS_OF_SHIM = new WeakMap<object, URLSearchParams>()
 
-/** Strict realm options every proof-script context is created with (no string / wasm code generation). */
-export const PROVE_SANDBOX_CONTEXT_OPTIONS = Object.freeze({
-  codeGeneration: Object.freeze({ strings: false, wasm: false }),
-})
-
 /**
  * Sandbox-realm toolkit, compiled inside each context. Everything the script can reach is built from the
  * realm's OWN intrinsics, so `x.constructor.constructor` always lands on the realm `Function`, which
@@ -584,7 +580,7 @@ function isHostRealmValue(v: object, tk: RealmToolkit): boolean {
  * promises; errors become realm mirrors (see-through `instanceof` host-side); data objects / arrays / bytes are
  * copied into realm objects (frozen when the source was). Realm values pass through untouched.
  */
-function createRealmMembrane(tk: RealmToolkit) {
+function createRealmMembrane(tk: RealmToolkit, drainRealm: () => void) {
   const seen = new WeakMap<object, unknown>()
   // Captured before any script runs (realm `Promise.prototype` is frozen): script code cannot swap either `then`.
   const [hostThen, realmThen] = [Promise.prototype.then, tk.Promise.prototype.then]
@@ -618,11 +614,12 @@ function createRealmMembrane(tk: RealmToolkit) {
       }
       return toRealm(out)
     })
-  // Realm callbacks handed to the host resolve thenables INSIDE the realm (a script thenable never sees host
-  // resolving functions).
+  // Realm callbacks handed to the host resolve thenables INSIDE the realm (a script thenable never sees host resolving
+  // functions); a host-entered callback's realm microtasks run in the next bounded drain.
   const toHostArg = (arg: unknown): unknown =>
     typeof arg === 'function'
       ? (...a: unknown[]) => {
+          drainRealm()
           const out = (arg as (...x: unknown[]) => unknown)(...a)
           return out !== null && (typeof out === 'object' || typeof out === 'function')
             ? tk.Promise.resolve(out)
@@ -641,8 +638,8 @@ function createRealmMembrane(tk: RealmToolkit) {
       // promise's own realm, with callbacks of that realm, so no host function ever reaches script code.
       const host = isHostRealmValue(v, tk)
       out = new tk.Promise((resolve, reject) => {
-        const onValue = (r: unknown) => resolve(toRealm(r))
-        const onError = (e: unknown) => reject(toRealmError(e))
+        const onValue = (r: unknown) => (resolve(toRealm(r)), drainRealm())
+        const onError = (e: unknown) => (reject(toRealmError(e)), drainRealm())
         if (host) hostThen.call(v, onValue, onError)
         else
           realmThen.call(
@@ -755,8 +752,8 @@ function realmShimBridge(membrane: ReturnType<typeof createRealmMembrane>) {
 }
 
 /**
- * Proof-script sandbox: a contextified global object (created with {@link PROVE_SANDBOX_CONTEXT_OPTIONS}; a later
- * `createContext` on it returns it unchanged) exposing a membrane-wrapped `kovo` and buffered `console`, realm
+ * Proof-script sandbox: a contextified global object (`openProveRealm`: strict options, an own microtask queue drained
+ * under `clock`; a later `createContext` on it returns it unchanged) exposing a membrane-wrapped `kovo` and buffered `console`, realm
  * shims for `URL` / `URLSearchParams` / `TextEncoder` / `TextDecoder` / `btoa` / `atob`, realm-built binary globals
  * (`Buffer` / `Blob` / `File` / `FormData`, `installProveBinaryRealm`), and a poisoned `fetch`
  * (`require` stays undefined). Language intrinsics are the realm's own (never host constructors). No timers, no I/O, no `process`.
@@ -765,18 +762,16 @@ export function buildProveSandboxGlobals(
   kovo: object,
   /** Buffered, bounded `console` (`buildProveConsole`): never writes to the host's stdout / stderr. */
   consoleApi: object,
+  clock: ProveRoundClock,
 ): Context {
-  const sandbox: Context = createContext(
-    Object.create(null) as object,
-    PROVE_SANDBOX_CONTEXT_OPTIONS,
-  )
+  const { realm: sandbox, drain } = openProveRealm(clock)
   // The realm shims call the bridge only at script time; it is filled in once the membrane exists.
   const bridge: Record<string, unknown> = {}
   const factory = new Script(REALM_TOOLKIT_SOURCE, {
     filename: 'kovo-sandbox-realm.js',
   }).runInContext(sandbox) as (b: object) => RealmToolkit
   const tk = factory(bridge)
-  const membrane = createRealmMembrane(tk)
+  const membrane = createRealmMembrane(tk, drain)
   Object.assign(bridge, realmShimBridge(membrane))
   sandbox['kovo'] = membrane.toRealm(kovo)
   sandbox['console'] = membrane.toRealm(consoleApi)

@@ -15,6 +15,7 @@
  * belong to a registered realm are forwarded untouched.
  */
 import { type Context, Script } from 'node:vm'
+import { scheduleRealmDrain } from './prove-realm-microtasks.ts'
 
 interface RealmSink {
   /** VM-realm promises currently rejected without a handler -> rejection reason. */
@@ -138,6 +139,8 @@ export function openVmRejectionScope(vmContext: Context): VmRejectionScope {
         hostPromise = Promise.reject(err)
       }
       const settled = hostPromise.then(noop, noop).then(() => {
+        // The realm-side resolution (and every continuation awaiting it) runs in the realm's own bounded drain.
+        scheduleRealmDrain(vmContext)
         inFlight.delete(settled)
         releaseWhenIdle()
       })

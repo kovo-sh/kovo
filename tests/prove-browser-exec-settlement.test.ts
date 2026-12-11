@@ -35,6 +35,7 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 
 const RUN_ID = 'run-browser-exec-rung1'
 const BINDING = '__kovoAttestExecution'
@@ -92,6 +93,7 @@ function newState(cliArgs: Readonly<Record<string, unknown>> = {}): RoundState {
     oobMints: [],
     seq: 0,
     signal: new AbortController().signal,
+    clock: new ProveRoundClock(),
     notes: new Map(),
     console: new ProveConsoleBuffer(t => t),
     session: 'r1:1',

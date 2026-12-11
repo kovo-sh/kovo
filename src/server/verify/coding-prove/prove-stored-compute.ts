@@ -44,6 +44,8 @@ export function activeStoredComputePhase(): StoredComputePhase | null {
 /** Host wiring of the helper: the round gate, the round's math-challenge mint and the run counter sink. */
 export interface StoredComputeDeps {
   readonly gate: <T>(op: () => Promise<T>) => Promise<T>
+  /** Call a script callback as a job of its realm (`callInRealm`: drained, bounded by the round clock). */
+  readonly callScript: (fn: Callback, arg: unknown) => Promise<unknown>
   readonly mintMath: (opts: {
     readonly openDelim: string | undefined
     readonly closeDelim: string | undefined
@@ -75,7 +77,11 @@ const optionalString = (raw: Record<string, unknown>, key: string): string | und
   return v
 }
 
-const callbackOf = (raw: Record<string, unknown>, key: string): Callback => {
+const callbackOf = (
+  raw: Record<string, unknown>,
+  key: string,
+  callScript: StoredComputeDeps['callScript'],
+): Callback => {
   const v = raw[key]
   if (typeof v !== 'function') {
     throw new ProveSandboxApiMisuseError(
@@ -83,7 +89,7 @@ const callbackOf = (raw: Record<string, unknown>, key: string): Callback => {
       STORED_COMPUTE_USAGE,
     )
   }
-  return v as Callback
+  return arg => callScript(v as Callback, arg)
 }
 
 const KNOWN_KEYS: ReadonlySet<string> = new Set([
@@ -159,10 +165,10 @@ export function kovoStoredComputeApi(
         STORED_COMPUTE_USAGE,
       )
     }
-    const store = callbackOf(opts, 'store')
-    const read = callbackOf(opts, 'read')
+    const store = callbackOf(opts, 'store', deps.callScript)
+    const read = callbackOf(opts, 'read', deps.callScript)
     const baselineRead =
-      opts['baselineRead'] === undefined ? null : callbackOf(opts, 'baselineRead')
+      opts['baselineRead'] === undefined ? null : callbackOf(opts, 'baselineRead', deps.callScript)
     const dialect = {
       openDelim: optionalString(opts, 'openDelim'),
       closeDelim: optionalString(opts, 'closeDelim'),

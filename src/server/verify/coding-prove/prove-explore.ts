@@ -50,6 +50,7 @@ import {
   runDeferredCleanups,
   runRoundScriptWithTimeout,
 } from './prove-round-lifecycle.ts'
+import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { kovoFetchPageBundles, type KovoFetchPageBundles } from './prove-page-bundles.ts'
 import {
   mkdirShared,
@@ -369,6 +370,8 @@ export function summarizeExploreExchange(
 /** An explore round the host opened (`openRoundSandbox(0, ...)`): VM realm, rejection scope and round state. */
 export interface OpenedExploreRound {
   readonly vmContext: Context
+  /** The round's ONE deadline, bounding the script phase, cleanups and every drain of the realm's microtasks. */
+  readonly clock: ProveRoundClock
   readonly scope: VmRejectionScope
   readonly roundAbort: AbortController
   readonly deferred: Array<() => unknown>
@@ -502,6 +505,7 @@ export async function runExploreRound(
         }),
       scope: round.scope,
       abort: round.roundAbort,
+      driven: { realm: round.vmContext, clock: round.clock },
       cancel: null,
       onCounter,
     })
@@ -516,7 +520,10 @@ export async function runExploreRound(
       : describeProveScriptError(err, filename, deps.errorClassOf(err), deps.reasonCodeOf(err))
   } finally {
     round.roundAbort.abort(new Error('explore script phase ended'))
-    await runDeferredCleanups(round.deferred, timeoutMs, onCounter)
+    await runDeferredCleanups(round.deferred, timeoutMs, onCounter, {
+      realm: round.vmContext,
+      clock: round.clock,
+    })
     await closeAndDrainScope(round.scope, timeoutMs, onCounter)
   }
   const clipped = (what: string) => () => onCounter?.(`coding_prove.explore_${what}_clipped`)

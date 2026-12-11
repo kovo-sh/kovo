@@ -11,6 +11,7 @@ import {
   newProveRoundBindings,
 } from './prove-explicit-bindings.ts'
 import { createRoundCallGate } from './prove-round-lifecycle.ts'
+import { callInRealm, ProveRoundClock } from './prove-realm-microtasks.ts'
 import { roundBrowserQuiesceOf } from './prove-round-quiesce.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { buildProveConsole, ProveConsoleBuffer } from './prove-console.ts'
@@ -86,6 +87,7 @@ export function openRoundSandbox(
     oobMints: [],
     seq: 0,
     signal: cancel ? AbortSignal.any([roundAbort.signal, cancel]) : roundAbort.signal,
+    clock: new ProveRoundClock(),
     notes,
     console: new ProveConsoleBuffer(t => scrubMintedSecretsFromBody(t, state), core.onCounter),
     session: `${round === 0 ? 'explore' : `r${round}`}:${sessionSeq}`,
@@ -144,6 +146,7 @@ export function openRoundSandbox(
     matrix: kovoMatrixApi(op => callGate(op), core.onCounter),
     storedCompute: kovoStoredComputeApi({
       gate: op => callGate(op),
+      callScript: (fn, arg) => callInRealm(vmContext, fn, [arg]),
       mintMath: opts =>
         mintMathChallenge(core, state, usedPlaintexts, { ...opts, mode: opts.mode ?? input.mode }),
       onCounter: core.onCounter,
@@ -157,7 +160,7 @@ export function openRoundSandbox(
   })
 
   // Already contextified under the strict realm options (no string / wasm code generation).
-  const vmContext = buildProveSandboxGlobals(kovoApi, buildProveConsole(state.console))
+  const vmContext = buildProveSandboxGlobals(kovoApi, buildProveConsole(state.console), state.clock)
   // Floating script rejections stay attributable to this round's realm and never crash the host.
   const scope = openVmRejectionScope(vmContext)
   // Every async kovo.* call: halted callers park (no wire, no microtask spin); settlements yield a macrotask.

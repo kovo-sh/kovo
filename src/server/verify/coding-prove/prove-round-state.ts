@@ -19,6 +19,7 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { ProveOobMint } from './prove-host-ports.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
+import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import { ExploreStateError } from './prove-explore-state.ts'
 import { ProveSandboxApiMisuseError, type ProveScriptNote } from './prove-sandbox-api.ts'
@@ -138,6 +139,8 @@ export interface RoundState {
   seq: number
   /** Script signal: aborted on timeout or when the script phase ends; NEVER re-armed (host phases own theirs). */
   readonly signal: AbortSignal
+  /** The round's ONE deadline (script phase, cleanups, realm microtask drains), paused while queued for a lease. */
+  readonly clock: ProveRoundClock
   /** `kovo.note` diagnostics, surfaced on non-confirmed verdicts. */
   readonly notes: Map<string, ProveScriptNote>
   /** Buffered, bounded sandbox `console.*` output (never host stdout / stderr). */

@@ -37,6 +37,7 @@ import {
 import { provePriorRunGrants } from './prove-prior-run-grants.ts'
 import type { ProveBrowserPort } from './prove-browser.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
+import type { ProveRoundClock, QueueWaitCredit } from './prove-realm-microtasks.ts'
 import { resolveKernelVulnClass, type ProveOracleRoute } from './prove-oracle-routing.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
@@ -370,13 +371,16 @@ export function dispatchPersonaOf(core: ProveHostCore, persona: string): string 
  * The proof round session's exclusive lease on `origin`, acquired on its first hop there (`null` when the port is
  * `unavailable`). Every later hop of the session on that origin re-enters the same hold, so a round never waits on
  * itself; a refused acquisition (`wait_timeout` / `aborted` / `barrier_disposed`) fails each of those hops closed.
+ * The round `clock` is paused while the acquisition queues behind a foreign hold (credit bounded by the barrier's
+ * `ORIGIN_QUIESCE_WAIT_MAX_MS`), so a round queued behind another proof never fails as `sandbox_timeout`.
  */
 export async function roundQuiesceLeaseOf(
   core: ProveHostCore,
-  session: string,
+  round: { readonly session: string; readonly clock: ProveRoundClock },
   origin: string,
   signal: AbortSignal,
 ): Promise<string | null> {
+  const { session } = round
   // The round's sentinel-lock hold (requested at round open) is always taken BEFORE any origin lease: one global
   // acquisition order, so a sentinel round can never deadlock against another round's exclusive origin hold.
   const fsHold = core.fsSentinelHolds.get(session)
@@ -391,10 +395,21 @@ export async function roundQuiesceLeaseOf(
   const existing = origins.get(origin)
   if (existing) return existing.pending
   core.onCounter?.('coding_prove.quiesce.lease_requested')
-  const pending = port.acquire(origin, signal).then(token => (hold.settled = token))
+  const queued = round.clock.holdForQueueWait()
+  const pending = port
+    .acquire(origin, signal)
+    .finally(() => countQueueWaitCredit(core, queued()))
+    .then(token => (hold.settled = token))
   const hold: RoundQuiesceHold = { pending, settled: null }
   origins.set(origin, hold)
   return pending
+}
+
+function countQueueWaitCredit(core: ProveHostCore, credit: QueueWaitCredit): void {
+  if (credit.creditedMs > 0)
+    core.onCounter?.('coding_prove.quiesce.queue_wait_credited_ms', credit.creditedMs)
+  if (credit.uncreditedMs > 0)
+    core.onCounter?.('coding_prove.quiesce.queue_wait_credit_exhausted_ms', credit.uncreditedMs)
 }
 
 /**

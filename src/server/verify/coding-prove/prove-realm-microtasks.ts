@@ -1,0 +1,210 @@
+/**
+ * Microtask custody + the ONE deadline of a proof-script round (`layer: verify`).
+ *
+ * Every proof realm is created `microtaskMode: 'afterEvaluate'` (`PROVE_SANDBOX_CONTEXT_OPTIONS`): it owns its own
+ * microtask queue, so a script continuation (`await kovo.get(..); while (re.exec(body)) {}`, `for (;;) await 0`) never
+ * runs on the host queue. The host drives that queue only through {@link scheduleRealmDrain}: one coalesced macrotask
+ * turn per host settlement, evaluated under the V8 watchdog with the round's remaining budget. A drain terminated at
+ * the deadline (V8 empties the realm queue) expires the {@link ProveRoundClock}, so the round ends as
+ * `sandbox_timeout` while the host event loop keeps turning.
+ *
+ * Time a round spends queued behind a foreign exclusive origin quiesce hold pauses its clock
+ * ({@link ProveRoundClock.holdForQueueWait}); the credit per armed phase is bounded by the barrier's own registered
+ * wait ceiling (`ORIGIN_QUIESCE_WAIT_MAX_MS`), so a round never times out on wait it did not spend running.
+ */
+import { type Context, createContext, Script } from 'node:vm'
+import { ORIGIN_QUIESCE_WAIT_MAX_MS } from '../../run-safety-budgets.ts'
+
+/** Why an armed phase expired: its deadline passed, or a realm drain was terminated at that deadline. */
+export type RoundClockExpiry = 'deadline' | 'realm_microtasks'
+
+/** Queue-wait credit of the last overlapping wait to end (`0` / `0` while other waits of the phase are pending). */
+export interface QueueWaitCredit {
+  readonly creditedMs: number
+  /** Wait beyond the phase's remaining `ORIGIN_QUIESCE_WAIT_MAX_MS` credit (never added to the deadline). */
+  readonly uncreditedMs: number
+}
+
+interface ArmedPhase {
+  readonly kind: 'armed'
+  deadlineAt: number
+  /** Overlapping queue waits in progress; while `> 0` the deadline is paused since `pausedAt`. */
+  waits: number
+  pausedAt: number
+  creditedMs: number
+  timer: ReturnType<typeof setTimeout> | undefined
+  readonly onExpired: (cause: RoundClockExpiry) => void
+}
+
+/**
+ * `unarmed`: no host phase ever bounded the realm (a realm built outside a round, e.g. the scope lint's); `armed`: a
+ * live phase; `ended`: the last phase's deadline still bounds straggler drains (a past deadline => a 1ms drain).
+ */
+type ClockState =
+  | { readonly kind: 'unarmed' }
+  | ArmedPhase
+  | { readonly kind: 'ended'; readonly deadlineAt: number }
+
+const NO_CREDIT: QueueWaitCredit = Object.freeze({ creditedMs: 0, uncreditedMs: 0 })
+
+export class ProveRoundClock {
+  #state: ClockState = { kind: 'unarmed' }
+
+  /** Start a host phase bounded by `budgetMs`; `onExpired` fires at most once, never after {@link end}. */
+  arm(budgetMs: number, onExpired: (cause: RoundClockExpiry) => void): void {
+    this.end()
+    const phase: ArmedPhase = {
+      kind: 'armed',
+      deadlineAt: Date.now() + budgetMs,
+      waits: 0,
+      pausedAt: 0,
+      creditedMs: 0,
+      timer: undefined,
+      onExpired,
+    }
+    this.#state = phase
+    this.#reschedule(phase)
+  }
+
+  /** End the live phase (timer cleared); later drains stay bounded by its deadline. */
+  end(): void {
+    const s = this.#state
+    if (s.kind !== 'armed') return
+    clearTimeout(s.timer)
+    this.#state = { kind: 'ended', deadlineAt: effectiveDeadline(s, Date.now()) }
+  }
+
+  /**
+   * Pause the live phase while the round is queued behind a foreign exclusive hold; the returned release (call once,
+   * when the wait ends) credits the paused time to the deadline. Outside a live phase the wait is not credited.
+   */
+  holdForQueueWait(): () => QueueWaitCredit {
+    const s = this.#state
+    if (s.kind !== 'armed') return () => NO_CREDIT
+    if (s.waits++ === 0) s.pausedAt = Date.now()
+    let released = false
+    return () => {
+      if (released) return NO_CREDIT
+      released = true
+      if (--s.waits > 0 || this.#state !== s) return NO_CREDIT
+      const waited = Date.now() - s.pausedAt
+      const creditedMs = Math.min(waited, ORIGIN_QUIESCE_WAIT_MAX_MS - s.creditedMs)
+      s.deadlineAt += creditedMs
+      s.creditedMs += creditedMs
+      this.#reschedule(s)
+      return { creditedMs, uncreditedMs: waited - creditedMs }
+    }
+  }
+
+  /** Watchdog budget of the next realm drain: `undefined` only for a never-armed (`unarmed`) realm. */
+  drainTimeoutMs(): number | undefined {
+    const s = this.#state
+    if (s.kind === 'unarmed') return undefined
+    const deadline = s.kind === 'armed' ? effectiveDeadline(s, Date.now()) : s.deadlineAt
+    return Math.max(1, Math.ceil(deadline - Date.now()))
+  }
+
+  /** A realm drain was terminated at the deadline: the live phase (if any) expires now. */
+  expireFromRealm(): void {
+    if (this.#state.kind === 'armed') this.#expire(this.#state, 'realm_microtasks')
+  }
+
+  #reschedule(s: ArmedPhase): void {
+    clearTimeout(s.timer)
+    const now = Date.now()
+    // A paused phase cannot expire before its queue-wait credit runs out: re-check only then.
+    const at =
+      s.waits > 0 ? s.deadlineAt + (ORIGIN_QUIESCE_WAIT_MAX_MS - s.creditedMs) : s.deadlineAt
+    s.timer = setTimeout(() => this.#tick(s), Math.max(0, at - now))
+  }
+
+  #tick(s: ArmedPhase): void {
+    if (this.#state !== s) return
+    if (effectiveDeadline(s, Date.now()) > Date.now()) this.#reschedule(s)
+    else this.#expire(s, 'deadline')
+  }
+
+  #expire(s: ArmedPhase, cause: RoundClockExpiry): void {
+    this.end()
+    s.onExpired(cause)
+  }
+}
+
+function effectiveDeadline(s: ArmedPhase, now: number): number {
+  if (s.waits === 0) return s.deadlineAt
+  return s.deadlineAt + Math.min(now - s.pausedAt, ORIGIN_QUIESCE_WAIT_MAX_MS - s.creditedMs)
+}
+
+const DRAIN = new Script('', { filename: 'kovo-realm-microtasks.js' })
+
+interface RealmPump {
+  readonly clock: ProveRoundClock
+  scheduled: boolean
+}
+
+const pumps = new WeakMap<Context, RealmPump>()
+
+/** Strict proof realm options: no string / wasm code generation; an own microtask queue the host drains. */
+export const PROVE_SANDBOX_CONTEXT_OPTIONS = Object.freeze({
+  codeGeneration: Object.freeze({ strings: false, wasm: false }),
+  microtaskMode: 'afterEvaluate' as const,
+})
+
+/** A fresh proof realm whose own microtask queue `clock` bounds; `drain` = {@link scheduleRealmDrain} of it. */
+export function openProveRealm(clock: ProveRoundClock): {
+  readonly realm: Context
+  readonly drain: () => void
+} {
+  const realm = createContext(Object.create(null) as object, PROVE_SANDBOX_CONTEXT_OPTIONS)
+  pumps.set(realm, { clock, scheduled: false })
+  return { realm, drain: () => scheduleRealmDrain(realm) }
+}
+
+/**
+ * The host-side promise of a value a realm evaluation returned. A host subscription to a realm promise is itself a
+ * job of the realm's queue, so it is drained right away (bounded by the realm's round clock).
+ */
+export function settleFromRealm<T>(realm: Context, value: T): Promise<Awaited<T>> {
+  const settled = Promise.resolve(value)
+  scheduleRealmDrain(realm)
+  return settled
+}
+
+/**
+ * Call a script function from host code as a job of its realm's queue (a bound realm function's reaction is queued in
+ * its realm), so even its synchronous part runs inside a drain bounded by the round clock; the host gets a HOST
+ * promise of its awaited result.
+ */
+export function callInRealm(
+  realm: Context,
+  fn: (...args: unknown[]) => unknown,
+  args: readonly unknown[],
+): Promise<unknown> {
+  const ran = Promise.resolve().then(
+    Function.prototype.bind.call(fn, undefined, ...args) as () => unknown,
+  )
+  scheduleRealmDrain(realm)
+  return ran
+}
+
+/**
+ * Drain `realm`'s own microtask queue on the next macrotask turn (coalesced, so no host<->realm promise ping-pong can
+ * starve the host's timers). Call it whenever host code settles a realm promise or enters realm code. A realm not
+ * opened by {@link openProveRealm} runs its microtasks on the host queue: there is nothing to drain.
+ */
+export function scheduleRealmDrain(realm: Context): void {
+  const pump = pumps.get(realm)
+  if (pump === undefined || pump.scheduled) return
+  pump.scheduled = true
+  setImmediate(() => {
+    pump.scheduled = false
+    const timeout = pump.clock.drainTimeoutMs()
+    try {
+      DRAIN.runInContext(realm, timeout === undefined ? {} : { timeout })
+    } catch (err) {
+      // An empty script can only fail by watchdog termination; anything else is a host bug and is rethrown.
+      if ((err as { code?: unknown } | null)?.code !== 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw err
+      pump.clock.expireFromRealm()
+    }
+  })
+}

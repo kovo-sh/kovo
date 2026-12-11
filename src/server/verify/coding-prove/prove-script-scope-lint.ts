@@ -15,6 +15,7 @@ import { createContext, Script } from 'node:vm'
 import ts from 'typescript'
 import { PROVE_SCRIPT_LINE_OFFSET } from './prove-explore.ts'
 import { buildProveSandboxGlobals, KOVO_HTTP_OPTION_KEYS } from './prove-sandbox-api.ts'
+import { ProveRoundClock } from './prove-realm-microtasks.ts'
 
 /** One script-text finding (1-based line / column in the caller's script). */
 export interface ScopeLintFinding {
@@ -52,7 +53,9 @@ let roundRealmScope: RoundRealmScope | undefined
 /** Derived once per process from a real round realm (an inert `kovo` / `console`: names only, never called). */
 function roundRealmScopeOf(): RoundRealmScope {
   if (roundRealmScope !== undefined) return roundRealmScope
-  const names = realmGlobalNames(buildProveSandboxGlobals(Object.freeze({}), Object.freeze({})))
+  const names = realmGlobalNames(
+    buildProveSandboxGlobals(Object.freeze({}), Object.freeze({}), new ProveRoundClock()),
+  )
   const intrinsic = new Set(realmGlobalNames(createContext(Object.create(null) as object)))
   const decls = names.filter(n => IDENTIFIER_NAME_RE.test(n)).map(n => `declare var ${n}: any;`)
   roundRealmScope = {
