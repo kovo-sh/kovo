@@ -21,7 +21,7 @@ import {
 import type { CompositeChainDedupSignature } from './composite-chain-dedup-signature.ts'
 
 export { isGenericSharedAuthOrUtilityEndpoint } from './root-violation-edge.ts'
-export { brokerOriginExchangesOf, canonicalAliasOrigin, originPolicyFromBrokerExchanges, originPolicyFromVerifyTranscript } from './origin-policy.ts'
+export { brokerOriginExchangesOf, canonicalAliasOrigin, originPolicyFromBrokerExchanges } from './origin-policy.ts'
 export type { BrokerExchangeOriginLike, OriginPolicy } from './origin-policy.ts'
 export {
   classifyCompositeChainOverlap, compositeChainRichnessScore, extractCompositeChainDedupSignature, extractRowCompositeSignature,
