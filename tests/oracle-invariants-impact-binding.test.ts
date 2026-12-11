@@ -280,6 +280,11 @@ describe('verifyRepeatedTransitionControl: the refusal control binds the same op
 })
 
 describe('assessMfaBypass: enrollment, challenge and pre/post reads bind one actor and object', () => {
+  // Each persona read carries its host-injected bearer credential (the fact log records it).
+  const bearer = (s: ImpactStep): ImpactStep => ({
+    ...s,
+    requestHeaders: { authorization: `Bearer tok-${s.actor.handle}` },
+  })
   const run = (enrolledBy: ActorIdentity, postPath: string, challengeBy = A) =>
     assessMfaBypass({
       impactClass: 'authorization',
@@ -297,7 +302,7 @@ describe('assessMfaBypass: enrollment, challenge and pre/post reads bind one act
           { code: '000000' },
         ),
         st('post', 'probe', 'GET', postPath, A, 200, { id: 2002, title: 'quarterly figures' }),
-      ],
+      ].map(bearer),
     })
 
   test('a post read of a different report object does not cross the gate', () => {
@@ -315,6 +320,22 @@ describe('assessMfaBypass: enrollment, challenge and pre/post reads bind one act
   test('clean twin: the enrolled actor reads the same report after its own challenge', () => {
     const r = run(A, '/api/reports/1001')
     assert.equal(r.satisfied, true, r.reason)
+  })
+
+  test('R3-05 review: a post read presenting no credential is an anonymous public read, not the account', () => {
+    const r = assessMfaBypass({
+      impactClass: 'authorization',
+      steps: [
+        bearer(st('enrolled', 'control', 'GET', '/api/profile', A, 200, { mfa_enabled: true })),
+        bearer(st('pre', 'probe', 'GET', '/api/news', A, 403, { error: 'mfa_required' })),
+        bearer(st('challenge', 'probe', 'POST', '/api/mfa/verify', A, 401, { error: 'bad' })),
+        {
+          ...st('post', 'probe', 'GET', '/api/news', A, 200, { items: [{ id: 1 }] }),
+          requestHeaders: null,
+        },
+      ],
+    })
+    assert.equal(r.satisfied, false, r.reason)
   })
 })
 

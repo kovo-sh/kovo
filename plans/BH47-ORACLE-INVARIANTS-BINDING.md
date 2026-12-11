@@ -50,6 +50,14 @@
     is a principal only by a non-empty, identical credential header set, so two anonymous credential-less steps are
     never one principal.
   - Reviewer bypass-variant corpus pin: `r305-bh47-review-authz-put-control-arm-403-envelope-readback-fp`.
+- Second independent R3-05 review (`claude-opus-5-5`, fresh session): `credentialsHeldOrMinted` was vacuously true for an
+  MFA post read that presents no principal credential, so an anonymous read of a public page (denied to the half-signed-in
+  session by its middleware) confirmed an MFA bypass even after a refused code check. The post read must now present at
+  least one credential atom. Pins: unit (`R3-05 review: a post read presenting no credential ...`) and corpus
+  `r305-bh47-review-mfa-credentialless-post-public-read-fp` (confirmed on the prior head, rejects now).
+- Residual (reviewer note, pre-existing, not widened): `boundReadbackPair` binds the readback to its baseline, not to the
+  probe's own target, so a readback of a different object that changed for another reason between the two reads still
+  diffs. Binding it to the probe target needs a sub-resource rule (`POST /orders/5/items` then `GET /orders/5`).
 - Residual (accepted, documented): a cross-tenant public feed that serves a caller-created record carrying the
   caller's own non-tenant owner id still satisfies the create-time branch. Telling an own principal id from a
   foreign one needs host persona identity values, which are not on `ImpactStep`.

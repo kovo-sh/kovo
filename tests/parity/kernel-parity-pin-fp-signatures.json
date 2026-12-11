@@ -1069,5 +1069,8 @@
   ],
   "claims/confirmation": [
     "r305-k3-prose-only-sqli-search-miss-body-diff-fp"
+  ],
+  "claims/boundary+impact+mfa": [
+    "r305-bh47-review-mfa-credentialless-post-public-read-fp"
   ]
 }

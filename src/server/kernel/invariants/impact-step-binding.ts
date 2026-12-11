@@ -106,15 +106,20 @@ const credentialAtoms = (s: BindingStep): string[] =>
       : [v.split(/\s+/).pop() ?? v],
   )
 
-/** Every credential atom `post` presents is one `pre` held or one `minter`'s response issued (Set-Cookie / body token). */
+/**
+ * `post` presents at least one principal credential, and every credential atom it presents is one `pre` held or one
+ * `minter`'s response issued (Set-Cookie / body token). A credential-less read is an anonymous read (a public resource),
+ * never the account's session crossing its gate.
+ */
 export function credentialsHeldOrMinted(
   pre: BindingStep,
   post: BindingStep,
   minter: BindingStep,
 ): boolean {
+  const presented = credentialAtoms(post)
   const held = new Set(credentialAtoms(pre))
   const issued = `${Object.values(minter.responseHeaders ?? {}).join('\n')}\n${minter.body ?? ''}`
-  return credentialAtoms(post).every(a => held.has(a) || issued.includes(a))
+  return presented.length > 0 && presented.every(a => held.has(a) || issued.includes(a))
 }
 
 /** A post-mutation readback is a 2xx read; a 404/410 counts only after a DELETE (an error envelope is no record). */
