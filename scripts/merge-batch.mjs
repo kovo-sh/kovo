@@ -78,7 +78,8 @@ import { runShardedRemoteGate } from './lib/remote-sharded-gate.mts'
 import { GATE_TIMINGS_FILE, harvestGateLogTimings } from './lib/gate-shard-balance.mts'
 import { createMainRedClassifier, rerunTestsOnBase, writeMainRedLock } from './lib/merge-batch-main-red.mts'
 import { formatSoloFanoutLine, partitionSolo, runRollingFanout, soloFanoutSlots } from './lib/merge-batch-solo-fanout.mts'
-import { createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync } from './lib/merge-batch-publish.mts'
+import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
+  from './lib/merge-batch-publish.mts'
 import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
 export { DEFAULT_GATE_CMD, buildReusable, fastForward, runPostLandingHooks }
 
@@ -451,7 +452,7 @@ export function consumeMergeHookEnv(env = process.env) {
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failed, error }> (MAIN_RED base re-run of failing tests)
  *   wrapGate(gate) => gate (speculative train: reuse an exact base+tree speculative verdict, observe the head tip)
  *   pickBisectHosts() / pickSoloFanoutHosts() => Promise<string[] | null> (bisect pair / solo fan-out pool hosts)
- *   runHook(cmd, args, { cwd }) => { status, stderr } (per-landing push/fetch + post-landing hooks)
+ *   runHook(cmd, args, { cwd, timeoutMs }) => { status, stderr, error? } (push/fetch/post-landing hooks; landingGitTimeoutMs)
  *   onLanded({ branches, sha }) (settle tickets once their landing is pushed; runQueuedBatch: queue markLanded)
  *   startSync() (pool sync after each pushed landing; default sync-remote-main.mjs --async, off with skipSync)
  *   now() => ms
@@ -498,6 +499,7 @@ async function runBatch(rawOpts, deps, buildCache) {
   const idEnv = identityEnv(repo)
   const warn = (m) => say(`merge-batch: warning: ${m}`)
   const publisher = createLandingPublisher({ repo, base: opts.base, push: opts.push && !opts.dryRun, now, say, warn,
+    timeoutMs: deps.landingGitTimeoutMs || LANDING_GIT_TIMEOUT_MS, // a stalled origin fails the push, never wedges
     run: deps.runHook || defaultRunHook, revParse: (ref) => revParse(repo, ref), isAncestor: (a, b) => isAncestor(repo, a, b),
     startSync: deps.startSync || (deps.skipSync ? () => {} : () => spawnRemoteSync(repo, warn)), onLanded: deps.onLanded || (() => {}) })
   const branchNames = [...new Set(rawOpts.branches || [])]
@@ -566,11 +568,9 @@ async function runBatch(rawOpts, deps, buildCache) {
     }
   }
 
-  // Tree+base-bound premerge review notes clear ONLY the redundant post-merge seam review; gate + R3-05 always run.
-  for (const b of opts.opusReview ? candidates : []) {
-    const opusReviewSha = rawOpts.opusReviewShas?.[b.name] || null
-    if (verifyPremergeReview({ repo, branchSha: b.sha, baseSha: startBase, opusReviewSha }).ok) opusCleared.set(b.sha, 'PREMERGE_NOTE')
-  }
+  // A tree+base-bound premerge note skips ONLY the seam review, and only for a SOLO landing on the exact base it binds.
+  const clearNote = ([b, ...rest], baseSha) => opts.opusReview && !rest.length && !b.carry && verifyPremergeReview({ repo,
+    branchSha: b.sha, baseSha, opusReviewSha: rawOpts.opusReviewShas?.[b.name] || null }).ok && opusCleared.set(b.sha, 'PREMERGE_NOTE')
 
   // --- Step 2/3: speculative gate + parallel binary bisect ----------------------------------------
   const state = { base: startBase }
@@ -615,7 +615,7 @@ async function runBatch(rawOpts, deps, buildCache) {
       blockRed(res.group, 'main became locked red while the gate ran'); return
     }
     if (opts.dryRun) {
-      state.base = res.tip
+      state.base = res.tip; clearNote(res.group, res.baseSha)
       for (const b of res.group) set(b.name, 'WOULD_MERGE', res.tip, `dry-run tip ${short(res.tip)}${opusNote(b)}`)
       return
     }
@@ -633,7 +633,7 @@ async function runBatch(rawOpts, deps, buildCache) {
     if (out.kind === 'landed') {
       state.base = res.tip
       landings += 1
-      buildCache.promote(res.tip)
+      buildCache.promote(res.tip); clearNote(res.group, res.baseSha)
       const note = `${res.host ? `gate@${res.host}` : 'gated'}; batch of ${res.group.length}`
       const lag = out.localLag ? `; local ${opts.base} lags origin (${out.localLag})` : ''
       for (const b of res.group) set(b.name, 'MERGED', res.tip, `${note}${opusNote(b)}${lag}`)

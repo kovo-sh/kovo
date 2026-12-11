@@ -4,9 +4,12 @@
  * A `failed` queue entry whose status is GATE_FAILED / CONFLICT_DEFERRED, idle for at least one train sweep
  * interval, with NO live owner (no process holding its per-stream repair claim and no live `kovo-dispatch`
  * whose `--stream` or `--dag`/`--batch` job list names the stream) gets exactly one detached repair dispatch
- * per (branch, sha): `kovo-dispatch.mjs --stream <s> --prompt-file <brief> --auto-merge --auto-repair 1`,
- * routed to `--model opus --allow-kernel --kernel-review` when the branch diff touches a kernel-manifest
- * file (or the diff is unknown: fail closed to the kernel lane), else `--model sol --pool local`.
+ * per (branch, sha): `kovo-dispatch.mjs --dag <one-node manifest> --auto-merge --auto-repair 1`. The node keeps
+ * the ticket's recorded landing `lease` (globs + allowLedgers), so the repair lands through the same pre-landing
+ * lease gate and post-run lease audit as the original DAG node; a ticket enqueued before leases were recorded
+ * (no `lease` field) is never repaired unattended (ORPHAN_REPAIR_DEFERRED). The node runs `model: opus,
+ * allowKernel` with `--kernel-review` when the branch diff touches a kernel-manifest file (or the diff is
+ * unknown: fail closed to the kernel lane), else `model: sol` with `--pool local`.
  *
  * Ownership: the sweeper takes the stream's repair claim (proves no live owner and serializes concurrent
  * sweepers), records a `orphanRepairPendingSha` / `orphanRepairPendingAt` marker under the queue lock, then
@@ -49,10 +52,17 @@ export interface QueueEntry {
   updatedAt: string
   failedMainSha?: string | null
   failure?: { readonly summary?: string } | null
+  /** Landing lease recorded at enqueue (null = unleased); absent on tickets enqueued before leases were recorded. */
+  lease?: TicketLease | null
   orphanRepairAt?: string
   orphanRepairSha?: string
   orphanRepairPendingAt?: string
   orphanRepairPendingSha?: string
+}
+/** merge-train-queue `ticketLease`: a leased DAG node's globs + effective ledger exemption. */
+export interface TicketLease {
+  readonly globs: readonly string[]
+  readonly allowLedgers: boolean
 }
 interface Queue {
   entries: QueueEntry[]
@@ -215,17 +225,33 @@ export function kernelDiff(repo: string, branch: string): string[] | null {
   return kernelReview.kernelLaneFilesTouched(changed, kernelReview.loadKernelManifest(repo))
 }
 
-/** kovo-dispatch argv (after the script path) for one orphan repair. */
-export function orphanDispatchArgs(o: {
+/** The repair's one-node `--dag` job list: the brief, the kernel-lane route and the ticket's landing lease. */
+export function orphanDispatchManifest(o: {
   stream: string
   promptFile: string
   kernel: boolean
-}): string[] {
-  const route = o.kernel
-    ? ['--model', 'opus', '--allow-kernel', '--kernel-review']
-    : ['--model', 'sol', '--pool', 'local']
-  const base = ['--stream', o.stream, '--prompt-file', o.promptFile, '--auto-merge']
-  return [...base, '--auto-repair', '1', ...route]
+  lease: TicketLease | null
+}) {
+  const route = o.kernel ? { model: 'opus', allowKernel: true } : { model: 'sol' }
+  const lease = o.lease ? { lease: [...o.lease.globs], allowLedgers: o.lease.allowLedgers } : {}
+  return { jobs: [{ stream: o.stream, promptFile: o.promptFile, ...route, ...lease }] }
+}
+
+/** kovo-dispatch argv (after the script path) for one orphan repair's `manifestFile`. */
+export function orphanDispatchArgs(o: { manifestFile: string; kernel: boolean }): string[] {
+  const route = o.kernel ? ['--kernel-review'] : ['--pool', 'local']
+  return ['--dag', o.manifestFile, '--auto-merge', '--auto-repair', '1', ...route]
+}
+
+/** The ticket's recorded lease; a malformed record throws (the attempt fails loudly, never runs unleased). */
+function recordedLease(entry: QueueEntry): TicketLease | null {
+  const l = entry.lease
+  if (l === null) return null
+  const globsOk =
+    Array.isArray(l?.globs) && l.globs.length > 0 && l.globs.every(g => typeof g === 'string' && g)
+  if (!globsOk || typeof l?.allowLedgers !== 'boolean')
+    throw new Error(`malformed ticket lease ${JSON.stringify(l)}`)
+  return l
 }
 
 export interface DispatchLaunch {
@@ -363,6 +389,12 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
   const out: OrphanRepairJob[] = []
   for (const entry of candidates) {
     if (live.streams.has(entry.stream)) continue
+    if (entry.lease === undefined) {
+      say(
+        `merge-train: ORPHAN_REPAIR_DEFERRED branch=${entry.branch} reason=lease_unrecorded (re-enqueue to repair)`,
+      )
+      continue
+    }
     const claim = acquireClaim(entry.stream)
     if (!claim) continue
     let marked = false
@@ -422,6 +454,7 @@ function prepareJob(
   dir: string,
   kernelFiles: string[] | null,
 ): Omit<OrphanRepairJob, 'pid'> {
+  const lease = recordedLease(entry)
   const kernel = kernelFiles === null || kernelFiles.length > 0
   mkdirSync(dir, { recursive: true })
   // A stream may carry `/` (e.g. `agents/x` when enqueued with an explicit stream): flatten it so the brief
@@ -433,7 +466,10 @@ function prepareJob(
     kernelFiles: kernelFiles ?? [],
   })
   writeFileSync(promptFile, brief)
-  const args = orphanDispatchArgs({ stream: entry.stream, promptFile, kernel })
+  const manifestFile = resolve(dir, `${fileStem}-${entry.sha.slice(0, 12)}.dag.json`)
+  const manifest = orphanDispatchManifest({ stream: entry.stream, promptFile, kernel, lease })
+  writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`)
+  const args = orphanDispatchArgs({ manifestFile, kernel })
   return { stream: entry.stream, branch: entry.branch, sha: entry.sha, kernel, args, promptFile }
 }
 

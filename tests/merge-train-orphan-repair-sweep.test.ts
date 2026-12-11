@@ -91,6 +91,14 @@ function failEntry(file: string, branch: string, sha: string, status: string) {
   q.markFailed(branch, sha, { file, status, reason: `${status} reason`, mainSha: fakeSha(99) })
 }
 
+/** The one-node `--dag` job list an orphan repair dispatches. */
+const dagJob = (args: string[]) => {
+  assert.equal(args[0], '--dag')
+  const m = JSON.parse(readFileSync(args[1], 'utf8'))
+  assert.equal(m.jobs.length, 1)
+  return m.jobs[0]
+}
+
 /** Injected-deps sweep over a temp queue; returns { launched, says, file }. */
 function injectedSweep(opts: {
   entries: [string, string][]
@@ -130,11 +138,15 @@ describe('merge-train orphan repair sweep', () => {
     const out = s.run()
     assert.equal(out.length, 1)
     const args = s.launched[0].args
-    assert.deepEqual(args.slice(0, 2), ['--stream', 'lonely'])
-    for (const f of ['--auto-merge', '--pool', 'local', 'sol']) assert.ok(args.includes(f), f)
+    const job = dagJob(args)
+    assert.deepEqual(
+      [job.stream, job.model, job.allowKernel, job.lease],
+      ['lonely', 'sol', undefined, undefined],
+    )
+    for (const f of ['--auto-merge', '--pool', 'local']) assert.ok(args.includes(f), f)
     assert.equal(args[args.indexOf('--auto-repair') + 1], '1')
-    assert.ok(!args.includes('--allow-kernel'))
-    const brief = readFileSync(args[args.indexOf('--prompt-file') + 1], 'utf8')
+    assert.ok(!args.includes('--kernel-review'))
+    const brief = readFileSync(job.promptFile, 'utf8')
     assert.match(brief, /GATE_FAILED reason/)
     assert.ok(s.says.some(l => l.includes('ORPHAN_REPAIR stream=lonely')))
     const e = q.readQueue(s.file).entries[0]
@@ -168,7 +180,7 @@ describe('merge-train orphan repair sweep', () => {
     })
     assert.ok(!says.some(l => l.includes('ORPHAN_REPAIR_FAILED')), says.join('\n'))
     assert.equal(launched.length, 1)
-    const p = launched[0].args[launched[0].args.indexOf('--prompt-file') + 1]
+    const p = dagJob(launched[0].args).promptFile
     assert.equal(dirname(p), join(state, 'orphan-repairs'))
     assert.match(basename(p), /^agents-slashy-/)
     assert.ok(existsSync(p))
@@ -227,8 +239,9 @@ describe('merge-train orphan repair sweep', () => {
     const out = s.run()
     assert.equal(out.length, 2)
     for (const { args } of s.launched) {
-      assert.equal(args[args.indexOf('--model') + 1], 'opus')
-      assert.ok(args.includes('--allow-kernel') && args.includes('--kernel-review'))
+      const job = dagJob(args)
+      assert.deepEqual([job.model, job.allowKernel], ['opus', true])
+      assert.ok(args.includes('--kernel-review'))
     }
   })
 
@@ -315,10 +328,11 @@ describe('merge-train orphan repair sweep', () => {
     put('scripts/kernel-manifest.json', '{"files":["core/kernel/example.ts"]}\n')
     put(
       'scripts/kovo-dispatch.mjs',
-      "import { mkdirSync, writeFileSync } from 'node:fs'\n" +
+      "import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'\n" +
         'const a = process.argv.slice(2)\n' +
+        "const [job] = JSON.parse(readFileSync(a[a.indexOf('--dag') + 1], 'utf8')).jobs\n" +
         "mkdirSync('.dispatched', { recursive: true })\n" +
-        "writeFileSync(`.dispatched/${a[a.indexOf('--stream') + 1]}.json`, JSON.stringify(a))\n",
+        'writeFileSync(`.dispatched/${job.stream}.json`, JSON.stringify({ args: a, job }))\n',
     )
     put('.gitignore', '.dispatched/\n')
     git('add', '-A')
@@ -372,11 +386,11 @@ describe('merge-train orphan repair sweep', () => {
     const argsOf = (s: string) =>
       JSON.parse(readFileSync(join(repo, '.dispatched', `${s}.json`), 'utf8'))
     const kern = argsOf('kern')
-    assert.ok(kern.includes('--allow-kernel') && kern.includes('--kernel-review'))
-    assert.equal(kern[kern.indexOf('--model') + 1], 'opus')
+    assert.ok(kern.args.includes('--kernel-review') && kern.job.allowKernel === true)
+    assert.equal(kern.job.model, 'opus')
     const plain = argsOf('plain')
-    assert.equal(plain[plain.indexOf('--model') + 1], 'sol')
-    assert.equal(plain[plain.indexOf('--pool') + 1], 'local')
+    assert.equal(plain.job.model, 'sol')
+    assert.equal(plain.args[plain.args.indexOf('--pool') + 1], 'local')
     assert.equal(run().length, 0, 'second sweep at the same sha must not re-dispatch')
     assert.equal(says.filter(l => l.includes('ORPHAN_REPAIR stream=')).length, 2)
   })
