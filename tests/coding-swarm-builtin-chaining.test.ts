@@ -15,6 +15,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-activity.ts'
 import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/builtin-command-parser.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import {
   CODING_SWARM_TOOLS,
   codingSwarmCallScheduling,
@@ -218,7 +219,7 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
   it('names exactly the verbs the board command accepts, note included', () => {
     const verbs = [...KOVO_BOARD_USAGE.matchAll(/kovo-board (\w+)/g)].map(m => m[1])
     assert.deepEqual(verbs, ['note', 'fact', 'lead'])
-    const board = new SwarmBoard(() => undefined)
+    const { board } = factBoundBoard()
     for (const argv of [
       ['note', 'a'],
       ['fact', 'b'],
