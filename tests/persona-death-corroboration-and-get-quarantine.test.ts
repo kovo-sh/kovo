@@ -18,11 +18,14 @@ import {
 import {
   credentialDependentResponse,
   sessionCookieEffect,
+  type WireSessionCookies,
 } from '../src/server/boundary/transport/persona-death-attribution.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
 const RUN = 'run-death-attribution'
 const STATIC: PersonaReauth = { kind: 'static_unrecoverable', reason: 'static' }
+/** No session jar on the hop and nothing sent: the carrier's static cookie is the carried value. */
+const NO_JAR: WireSessionCookies = { sent: new Map(), jarAdopts: false }
 const NO_HEADERS = { headers: {}, body: '', mediaType: 'application/json' }
 const PUBLIC_ASSET = {
   headers: { 'cache-control': 'public, max-age=31536000, immutable' },
@@ -58,12 +61,13 @@ function exchange(
   status: number,
   startedAt: number,
   method = 'GET',
+  wireCookies: WireSessionCookies = NO_JAR,
 ): CustodyExchange {
   const handle = String((p as { handle: string }).handle)
   return {
     ...{ runKey: RUN, personaKey: `${RUN}\0${handle}\0shared`, handle, persona: p },
     ...{ origin: ORIGIN, pathAndQuery: template, template, method },
-    ...{ mutating: method !== 'GET', status, startedAt },
+    ...{ mutating: method !== 'GET', status, startedAt, wireCookies },
   }
 }
 
@@ -113,13 +117,74 @@ test('sessionCookieEffect: cleared / rewritten carried cookies only', () => {
   const p = persona({ handle: 'c', authKind: 'cookie', secret: 'sid=s1; theme=x' })
   const url = new URL(`${ORIGIN}/bye`)
   const joined = 'a=1; Path=/, sid=s1; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/'
-  assert.equal(sessionCookieEffect(p, url, { 'set-cookie': joined }), 'cleared')
-  assert.equal(sessionCookieEffect(p, url, { 'set-cookie': 'sid=; Path=/' }), 'cleared')
-  assert.equal(sessionCookieEffect(p, url, { 'set-cookie': 'sid=s2; Path=/' }), 'rewritten')
-  assert.equal(sessionCookieEffect(p, url, { 'set-cookie': 'sid=s1; Max-Age=600' }), null)
-  assert.equal(sessionCookieEffect(p, url, { 'set-cookie': 'other=; Max-Age=0' }), null)
+  const effect = (q: ResolvedPersona, setCookie: string, wire = NO_JAR) =>
+    sessionCookieEffect(q, url, { 'set-cookie': setCookie }, wire)
+  assert.equal(effect(p, joined), 'cleared')
+  assert.equal(effect(p, 'sid=; Path=/'), 'cleared')
+  assert.equal(effect(p, 'sid=s2; Path=/'), 'rewritten')
+  assert.equal(effect(p, 'sid=s1; Max-Age=600'), null)
+  assert.equal(effect(p, 'other=; Max-Age=0'), null)
   const bearer = persona({ handle: 'b', authKind: 'bearer', secret: 'Bearer t' })
-  assert.equal(sessionCookieEffect(bearer, url, { 'set-cookie': 'sid=; Max-Age=0' }), null)
+  assert.equal(effect(bearer, 'sid=; Max-Age=0'), null)
+  // Compared against the value SENT on the wire (the jar's rotation), never the stale static carrier secret.
+  const rotated = { sent: new Map([['sid', 's2']]), jarAdopts: false }
+  assert.equal(effect(p, 'sid=s2; Max-Age=600', rotated), null, 'a rolling re-send is untouched')
+  assert.equal(effect(p, 'sid=s3; Path=/', rotated), 'rewritten')
+  // A rotation the hop's session jar adopts is custody following it, never a kill; a clear still is.
+  const jar = { sent: new Map([['sid', 's2']]), jarAdopts: true }
+  assert.equal(effect(p, 'sid=s3; Path=/', jar), null)
+  assert.equal(effect(p, 'sid=; Max-Age=0', jar), 'cleared')
+})
+
+test('a jar-rotated cookie session keeps its liveness evidence and never blames a benign re-issue', async () => {
+  // The vault secret stays `sid=s1` while the jar carries the rotated value: the server rotates (adopted by the jar),
+  // re-issues the live cookie (rolling) and re-seals it (adopted). None is a kill, and none refuses evidence.
+  const p = persona({ handle: 'c', authKind: 'cookie', secret: 'sid=s1' })
+  const custody = new PersonaAuthCustody()
+  const { host, find, probed, set } = fakeHost(['dead', 'dead', 'dead'])
+  const wire = (sid: string, jarAdopts: boolean) => ({ sent: new Map([['sid', sid]]), jarAdopts })
+  const issue = (sid: string) => ({
+    ...NO_HEADERS,
+    headers: { 'set-cookie': `sid=${sid}; Max-Age=600` },
+  })
+  const feed = exchange(p, '/api/feed', 200, 240, 'GET', wire('s2', true))
+  set(100)
+  custody.observe(exchange(p, '/api/me', 200, 100, 'GET', wire('s1', true)), issue('s2'), host)
+  set(200)
+  custody.observe(
+    exchange(p, '/api/projects', 200, 190, 'GET', wire('s2', false)),
+    issue('s2'),
+    host,
+  )
+  set(250)
+  custody.observe(feed, issue('s3'), host)
+  set(300)
+  await recover(custody, exchange(p, '/api/items', 401, 290, 'GET', wire('s3', true)), host)
+  assert.equal(probed[0], '/api/me', 'the rotating first GET is the liveness template')
+  assert.ok(probed.includes('/api/feed'), 'the re-sealing GET stays a death-corroboration witness')
+  assert.equal(find('broker.persona_auth.death_witness_missing'), undefined)
+  assert.equal(
+    find('broker.session_self_brick_quarantined'),
+    undefined,
+    'no benign re-issue is blamed',
+  )
+  assert.equal(custody.selfBrickDenial(feed.personaKey, 'GET', '/api/feed'), null)
+  custody.disposeRun(RUN)
+})
+
+test('evidence refused for a session-cookie effect is counted on the missing-witness telemetry', async () => {
+  const p = persona({ handle: 'c', authKind: 'cookie', secret: 'sid=s1' })
+  const custody = new PersonaAuthCustody()
+  const { host, find, set } = fakeHost(['dead'])
+  set(100)
+  custody.observe(exchange(p, '/api/me', 200, 100), NO_HEADERS, host)
+  set(200)
+  const rewrite = { ...NO_HEADERS, headers: { 'set-cookie': 'sid=s9; Path=/' } }
+  custody.observe(exchange(p, '/api/switch', 200, 190), rewrite, host)
+  set(300)
+  await recover(custody, exchange(p, '/api/feed', 401, 290), host)
+  assert.equal(find('broker.persona_auth.death_witness_missing')?.detail.sessionCookieRefused, 1)
+  custody.disposeRun(RUN)
 })
 
 test('a GET whose response clears the session cookie is blamed and quarantined', async () => {

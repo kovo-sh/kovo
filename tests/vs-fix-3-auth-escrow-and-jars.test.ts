@@ -74,6 +74,7 @@ function exchange(
     mutating: method !== 'GET',
     status,
     startedAt: Date.now(),
+    wireCookies: { sent: new Map(), jarAdopts: false },
   }
 }
 

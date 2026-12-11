@@ -604,6 +604,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       template: routeCircuitKey(s.url.origin, s.hopRouteTemplate),
       mutating: this.isMutatingMethod(method, req.body),
       status: s.response.status,
+      wireCookies: {
+        sent: parseCookieHeaderPairs(normalizeHeaders(s.outboundHeaders).cookie ?? ''),
+        jarAdopts: s.jar !== undefined,
+      },
     }
     const shared = isolatedKey === null
     if (signal.expired && shared && this.authCustody.supersedingGeneration(exchange) !== null)
