@@ -520,6 +520,7 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   xss_not_isolated_binding: true,
   xss_origin_mismatch: true,
   xss_probe_binding_absent: true,
+  // Lead admission only (never a lead): `prove-next-move.ts` coaches it as an `evidence_gap`, not `target_refuted`.
   xss_raw_reflection_only: true,
   xss_reflected_navigation_lacks_payload: true,
   xss_stored_missing_write: true,

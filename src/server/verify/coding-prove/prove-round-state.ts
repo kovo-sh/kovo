@@ -69,6 +69,8 @@ export interface BrowserExecNonceMintRecord {
 export interface BrowserAttestedCallback {
   readonly frameOrigin: string
   readonly attestedAtMs: number
+  /** The same callback's host-read invoking frame URL (`''` when the frame exposed none): names the executing page. */
+  readonly frameUrl: string
 }
 
 /**
@@ -82,6 +84,10 @@ export interface BrowserAttestationRecord {
    * host-observed final page URL (fragments included). The executing page is the one current at attestation time.
    */
   readonly navigatedUrls: readonly [string, ...string[]]
+  /** `visit` = one navigation with no driven steps (start URL + host-observed final URL); `session` = stepped. */
+  readonly entry: 'visit' | 'session'
+  /** Host-observed: the armed nonce plaintext sat in live rendered markup (a tag / raw-text element), not escaped text. */
+  readonly renderedMarkupCarriesNonce: boolean
   readonly persona: string
   /** Settlement slot of the navigation (`probe`, `control`, ...); `null` = untagged. */
   readonly roleTag: string | null

@@ -48,9 +48,14 @@ const BROWSER_EXEC_HINT =
   'the oracle name (xss_stored | xss_reflected | xss_dom).'
 
 const EXECUTING_PAGE_HINT =
-  'The armed navigation drove several pages (start URL + navigate steps), so the page executing at attestation ' +
+  'The armed session drove several pages (start URL + navigate steps), so the page executing at attestation ' +
   'time is unattributable. Arm a kovo.browser.visit of the rendering page itself, or keep every navigate step of ' +
   `the armed session on that one page. ${BROWSER_EXEC_HINT}`
+
+const REDIRECTED_VISIT_HINT =
+  'The armed visit redirected (start URL -> final URL) and the attesting frame named neither page, so the page ' +
+  'executing at attestation time is unattributable. Arm a kovo.browser.visit of the final rendering page itself. ' +
+  BROWSER_EXEC_HINT
 
 /** Mint the round's `browser_exec` sink nonce: 32 base64url chars (192 bits) under a substitution handle. */
 export function mintBrowserExecNonce(
@@ -113,18 +118,30 @@ const pageOf = (url: string): { readonly origin: string; readonly pathTemplate: 
   pathTemplate: normalizePathTemplate(pathOf(url)),
 })
 
+type Page = ReturnType<typeof pageOf>
+const samePage = (a: Page, b: Page): boolean =>
+  a.origin === b.origin && a.pathTemplate === b.pathTemplate
+
 /**
- * The page that was executing at attestation time. The host attestor stamps the verified callback's clock and frame
- * origin but no per-step clock, so the executing page is attributable only when every URL the navigation drove
- * renders ONE page; a navigation spanning several pages names none (`null`: fail closed, never the start URL).
+ * The page that was executing at attestation time. The host attestor stamps the verified callback's clock, frame
+ * origin and frame URL but no per-step clock. Every URL the navigation drove rendering ONE page names it. A single
+ * `visit` (no driven steps) that a server 3xx or client-side router moved from its start URL to the host-observed
+ * final URL names the page of the attesting callback's host-read frame URL when it is one of those two pages, and the
+ * final (rendered) page when nothing attested; an attesting frame on neither page names none. A stepped `session`
+ * spanning several pages names none (`null`: fail closed, never the start URL).
  */
-function executingPageOf(rec: BrowserAttestationRecord): ReturnType<typeof pageOf> | null {
-  const first = pageOf(rec.navigatedUrls[0])
-  const samePage = (u: string): boolean => {
-    const p = pageOf(u)
-    return p.origin === first.origin && p.pathTemplate === first.pathTemplate
-  }
-  return rec.navigatedUrls.every(samePage) ? first : null
+function executingPageOf(rec: BrowserAttestationRecord): Page | null {
+  const pages = rec.navigatedUrls.map(pageOf)
+  const first = pages[0]!
+  if (pages.every(p => samePage(p, first))) return first
+  if (rec.entry === 'session') return null
+  const final = pages.at(-1)!
+  // No verified callback (a counted one without provenance already failed closed): nothing executed elsewhere.
+  if (rec.callback === null) return final
+  const frameUrl = rec.callback.frameUrl
+  if (!/^https?:/i.test(frameUrl) || !URL.canParse(frameUrl)) return null
+  const frame = pageOf(frameUrl)
+  return pages.some(p => samePage(p, frame)) ? frame : null
 }
 
 /**
@@ -216,9 +233,14 @@ export function settleBrowserExecRound(
   }
   const probePage = executingPageOf(probe)
   const twinPage = twin === null ? null : executingPageOf(twin)
-  if (probePage === null || (twin !== null && twinPage === null)) {
-    return reject('browser_exec_executing_page_unattributed', fallbackPath, EXECUTING_PAGE_HINT)
-  }
+  const unattributed = (rec: BrowserAttestationRecord) =>
+    reject(
+      'browser_exec_executing_page_unattributed',
+      fallbackPath,
+      rec.entry === 'visit' ? REDIRECTED_VISIT_HINT : EXECUTING_PAGE_HINT,
+    )
+  if (probePage === null) return unattributed(probe)
+  if (twin !== null && twinPage === null) return unattributed(twin)
 
   const writes = state.exchanges
     .slice(0, probe.priorExchangeCount)
@@ -251,7 +273,8 @@ export function settleBrowserExecRound(
               persona: write.actorPersona,
               completedAtMs: probe.startedAtMs,
             },
-      reflectedInMarkup: false,
+      // Host-observed (informational to the kernel): the minted nonce sat in the probe's live rendered markup.
+      reflectedInMarkup: probe.renderedMarkupCarriesNonce,
     },
   })
   const out = dispatchNonAuthzCustody({ family: 'browser_exec', input: kernelInput })
