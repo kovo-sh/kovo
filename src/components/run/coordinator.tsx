@@ -442,7 +442,8 @@ export function BoardPane() {
   const handles = useMemo(() => buildMentionHandles(members), [members])
   const options = mention ? handles.filter(h => h.startsWith(mention.query)).slice(0, 10) : []
 
-  const boardStart = iterativeMin(board.map(m => m.createdAt))
+  // A truncated board is a newest-N window: the real board start precedes it, so no operator post is pre-board.
+  const boardStart = detail.projection?.truncated.boardMessages ? -Infinity : iterativeMin(board.map(m => m.createdAt))
   const items = useMemo(() => {
     const thread: Message[] = (workerMsgs ? model.coordinatorMessages.concat(model.workerMessages) : model.coordinatorMessages)
       .filter(m => !(m.role === 'operator' && m.createdAt >= boardStart - 1000))

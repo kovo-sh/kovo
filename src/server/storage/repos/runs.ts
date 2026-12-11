@@ -231,7 +231,7 @@ export class RunsRepository extends RunsScopeRepository {
       .where(eq(tables.events.runId, run.id)).orderBy(desc(tables.events.id)).limit(1).get()
 
     const evidenceBase = this.session.db.select().from(tables.evidence).where(eq(tables.evidence.runId, runId))
-      .orderBy(asc(tables.evidence.createdAt), asc(tables.evidence.id))
+      .orderBy(asc(tables.evidence.createdAt), sql`${tables.evidence}.rowid`)
     const evidenceRows = isPaged(evidencePage)
       ? evidenceBase.limit(resolvePageLimit(evidencePage.limit, 1000)).offset(resolvePageOffset(evidencePage.offset)).all()
       : evidenceBase.all()
@@ -240,7 +240,7 @@ export class RunsRepository extends RunsScopeRepository {
     const chainSteps = this.listChainSteps(runId)
 
     const factsBase = this.session.db.select().from(tables.facts).where(eq(tables.facts.runId, runId))
-      .orderBy(asc(tables.facts.createdAt), asc(tables.facts.id))
+      .orderBy(asc(tables.facts.createdAt), sql`${tables.facts}.rowid`)
     const facts = isPaged(factsPage)
       ? factsBase.limit(resolvePageLimit(factsPage.limit, 100)).offset(resolvePageOffset(factsPage.offset)).all()
       : factsBase.all()

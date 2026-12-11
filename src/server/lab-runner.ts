@@ -165,6 +165,21 @@ export const DEFAULT_LAB_CPUS = '1.0'
 export const MAX_LAB_CPUS = 4.0
 export const DEFAULT_LAB_PIDS_LIMIT = 128
 export const MAX_LAB_PIDS_LIMIT = 512
+/** Per-image build deadline when `labConfig.buildTimeoutMs` is unset (each Dockerfile build is bounded separately). */
+const DEFAULT_LAB_BUILD_TIMEOUT_MS = 120_000
+const DEFAULT_LAB_HEALTH_TIMEOUT_MS = 30_000
+/** Whole-boot slack beyond builds + health: image pulls, proxy socket wait, container starts, seed command. */
+const LAB_BOOT_OVERHEAD_MS = 120_000
+
+/**
+ * Whole-boot deadline for `startLabTarget`, derived from the operator's lab budgets so the outer boot signal never
+ * aborts a build the per-build `buildTimeoutMs` still allows (every declared service may build its own image).
+ */
+export function labBootTimeoutMs(labConfig: Pick<LabConfig, 'buildTimeoutMs' | 'healthTimeoutMs' | 'services'>): number {
+  const builds = Math.max(1, labConfig.services?.length ?? 0)
+  return builds * (labConfig.buildTimeoutMs ?? DEFAULT_LAB_BUILD_TIMEOUT_MS)
+    + (labConfig.healthTimeoutMs ?? DEFAULT_LAB_HEALTH_TIMEOUT_MS) + LAB_BOOT_OVERHEAD_MS
+}
 
 function parseDockerMemoryLimitMb(raw: string | undefined): number | null {
   if (!raw) return null
@@ -383,7 +398,7 @@ export class LabRunner extends LabRunnerBase {
       }
       imageName = assertSafeLabImageReference(`kovo-lab-img-${safeSvc}-${shortId}:local`, `lab build "${service.name}"`)
       const buildSignal = AbortSignal.any([
-        AbortSignal.timeout(labConfig.buildTimeoutMs ?? 120_000),
+        AbortSignal.timeout(labConfig.buildTimeoutMs ?? DEFAULT_LAB_BUILD_TIMEOUT_MS),
         ...(signal ? [signal] : []),
       ])
       // Phase A (build): package / base-layer pulls only when the run opted in; Phase B (run) is always `--internal`.
@@ -665,7 +680,7 @@ export class LabRunner extends LabRunnerBase {
         portCandidate: internalPort,
         explicitPort,
         explicitHealthPath,
-        healthTimeoutMs: labConfig.healthTimeoutMs ?? 30_000,
+        healthTimeoutMs: labConfig.healthTimeoutMs ?? DEFAULT_LAB_HEALTH_TIMEOUT_MS,
       })
       internalPort = endpoint.port
       healthPath = endpoint.healthPath
