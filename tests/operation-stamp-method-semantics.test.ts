@@ -6,15 +6,10 @@
  *   3. The composite RPC claim CWE is typed-only (never scraped from prose `claimedImpact` / `summary`).
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { resetRunCustodyBudgets } from '../src/server/boundary/custody/derived.ts'
 import {
   canonicalMethod,
   isBodilessReadMethod,
@@ -23,13 +18,7 @@ import {
   isStateChangingMethod,
 } from '../src/server/core/http/method-semantics.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
-import { canonicalCweForOracle } from '../src/server/oracle-spec.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -185,126 +174,4 @@ test('OperationStamp: a caller-supplied stamp is ignored (host-derived only, fai
   assert.equal(fact.operation.safeRead, false)
   assert.equal(fact.operation.isReadOperation, false)
   assert.equal(fact.operation.operationKey, 'DELETE /api/items/:id')
-})
-
-function rpcCall(
-  server: VerifyRpcServer,
-  op: string,
-  args: Record<string, unknown>,
-): Promise<{ ok: boolean; result?: unknown }> {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify({ op, args })
-    const req = httpRequest(
-      {
-        socketPath: server.socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(body),
-          [VERIFY_RPC_HEADER]: server.token,
-          [VERIFY_NONCE_HEADER]: server.nonce,
-        },
-      },
-      res => {
-        let data = ''
-        res.setEncoding('utf8')
-        res.on('data', chunk => {
-          data += chunk
-        })
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(data))
-          } catch (err) {
-            reject(err)
-          }
-        })
-      },
-    )
-    req.on('error', reject)
-    req.end(body)
-  })
-}
-
-test('composite RPC claim CWE is typed-only: prose CWE tokens are never scraped', async t => {
-  const runId = 'run-c42-w1-09-cwe'
-  resetRunCustodyBudgets(runId)
-  t.after(() => resetRunCustodyBudgets(runId))
-  const target = createServer((_req, res) => {
-    res.writeHead(200, { 'content-type': 'application/json' })
-    res.end('{"ok":true}')
-  }).listen(0, '127.0.0.1')
-  t.after(() => new Promise<void>(r => target.close(() => r())))
-  await once(target, 'listening')
-  const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-  const grant: Grant = {
-    canRead: o => {
-      try {
-        return new URL(o).origin === origin
-      } catch {
-        return false
-      }
-    },
-    audit: () => undefined,
-    allowLocalLab: true,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    personas: new Map(),
-    secrets: [],
-  }
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker(),
-    grant,
-    runId,
-    assignmentId: 'a-c42-cwe',
-    targetOrigins: [origin],
-  })
-  await rpc.start()
-  t.after(() => rpc.close())
-  const ex = await rpcCall(rpc, 'http.send', { path: '/api/h1', method: 'GET' })
-  const id = (ex.result as { exchangeId: string }).exchangeId
-  const receipt = (extra: Record<string, unknown>) => ({
-    chainId: 'chain-typed-cwe',
-    terminalVulnClass: 'auth_bypass',
-    hops: [
-      {
-        hopId: 'hop_1',
-        surface: 'http',
-        target: { origin, method: 'GET', pathAndQuery: '/api/h1' },
-        exchangeIds: [id],
-        claimedDelta: 'Read.',
-      },
-    ],
-    causalEdges: [],
-    terminalImpact: { terminalHopId: 'hop_1', claimedImpact: 'Prose mentions CWE-89 and CWE-79.' },
-    replayMode: 'fresh_clean_replay',
-    ...extra,
-  })
-  const claimCwe = async (extra: Record<string, unknown>): Promise<unknown> => {
-    const r = await rpcCall(rpc, 'composite.verify', { receipt: receipt(extra) })
-    assert.equal(r.ok, true)
-    const out = r.result as { confirmed: boolean; claim: { cwe?: unknown } }
-    assert.equal(out.confirmed, false, 'a single bare GET chain never confirms')
-    return out.claim.cwe
-  }
-  const typedLabelCwe = canonicalCweForOracle({
-    terminalVulnClass: 'auth_bypass',
-    exactLabelOnly: true,
-  })
-  assert.ok(typedLabelCwe, 'auth_bypass is a registered exact label')
-  assert.equal(
-    await claimCwe({}),
-    typedLabelCwe,
-    'typed terminal vulnClass wins; prose CWE tokens are ignored',
-  )
-  assert.equal(
-    await claimCwe({ cwe: 'cwe-639' }),
-    'CWE-639',
-    'an explicit typed cwe field is normalized and used',
-  )
-  assert.equal(
-    await claimCwe({ cwe: 'see CWE-89' }),
-    typedLabelCwe,
-    'a non-typed cwe string is not scraped',
-  )
 })

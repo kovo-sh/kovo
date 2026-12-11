@@ -17,7 +17,6 @@ import {
   boundReceiptExchangeIds,
   type ReceiptExchangeIdTruncation,
 } from '../src/server/verify/receipt-exchange-ids.ts'
-import { isCreateShapedExchange } from '../src/server/verify/script/trace-proof-unique-fresh.ts'
 
 const ALL_SLOTS: readonly MissingFactSlot[] = [
   'privileged_control',
@@ -113,50 +112,4 @@ test('receipt exchange-id bounding always retains the terminal exchange and emit
     assert.fail('no truncation expected'),
   )
   assert.deepEqual(small, ['a', 'b'])
-})
-
-test('create-shaped replay detection is structural: a 2xx POST whose response echoes a client literal', () => {
-  const base = { method: 'POST', status: 200 }
-  const echoed = {
-    ...base,
-    requestBody: '{"name":"Quartz Pump"}',
-    responseBody: '{"id":7,"name":"Quartz Pump"}',
-  }
-  assert.equal(
-    isCreateShapedExchange(echoed, '/api/v1/gadgets'),
-    true,
-    'echo of a persisted literal on any route noun',
-  )
-  assert.equal(
-    isCreateShapedExchange({ ...echoed, responseBody: '{"ok":true}' }, '/api/v1/gadgets'),
-    false,
-  )
-  assert.equal(isCreateShapedExchange({ ...echoed, status: 201, responseBody: '' }, '/x'), true)
-  assert.equal(isCreateShapedExchange({ ...echoed, method: 'PUT' }, '/api/v1/gadgets'), false)
-  assert.equal(isCreateShapedExchange({ ...echoed, status: 409 }, '/api/v1/gadgets'), false)
-  assert.equal(
-    isCreateShapedExchange(echoed, '/auth/login'),
-    false,
-    'credential exchanges keep the existing identity',
-  )
-  const form = {
-    ...base,
-    requestBody: 'handle=quartz-pump&note=x',
-    responseJson: { handle: 'quartz-pump' },
-  }
-  assert.equal(isCreateShapedExchange(form, '/gadgets/new'), true)
-  const vault = {
-    ...base,
-    requestBody: '{"secret":"[redacted:cap:1]"}',
-    responseBody: '{"secret":"[redacted:cap:1]"}',
-  }
-  assert.equal(
-    isCreateShapedExchange(vault, '/api/v1/gadgets'),
-    false,
-    'vault-owned values never count as client literals',
-  )
-  assert.equal(
-    isCreateShapedExchange({ ...base, requestBody: '{"name":"Quartz Pump"}' }, '/api/v1/gadgets'),
-    false,
-  )
 })

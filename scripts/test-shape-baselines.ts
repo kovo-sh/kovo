@@ -58,7 +58,6 @@ export const BASELINE_SOURCE_TEXT_REGEX_ASSERTS: Readonly<Record<string, number>
   'tests/v8-m2-soundness-fixes.test.ts': 3,
   'tests/v8-patch-retest.test.ts': 9,
   'tests/v8-q26-provenance-soundness.test.ts': 6,
-  'tests/v8-q27-fix-binding.test.ts': 13,
   'tests/v8-q27-fix-sdk-ergo.test.ts': 3,
   'tests/v8-q34-verify-binding.test.ts': 2,
   'tests/v8-sdk-adoption.test.ts': 1,

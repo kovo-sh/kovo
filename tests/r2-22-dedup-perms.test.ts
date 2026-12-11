@@ -29,7 +29,6 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_MAX_FN_LINES, runFunctionGrowthCheck } from '../scripts/check-function-growth.ts'
 import { expandPathAliases, loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import * as browserSessionAuth from '../src/server/boundary/auth/browser-session-auth.ts'
 import {
   buildChromiumLaunchArgs,
@@ -40,12 +39,7 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import * as personaAuth from '../src/server/boundary/auth/persona-auth.ts'
 import * as scopedBrowser from '../src/server/boundary/browser/scoped-browser.ts'
-import {
-  VERIFY_RPC_CONTEXT_NAME,
-  VERIFY_RPC_SOCKET_NAME,
-  VERIFY_RPC_TOKEN_NAME,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
+import { VERIFY_RPC_CONTEXT_NAME, VERIFY_RPC_SOCKET_NAME, VERIFY_RPC_TOKEN_NAME } from '../src/server/core/ports/kernel-host-ports.ts'
 import {
   LinuxWorkerBackend,
   ensureRpcMountReadable,
@@ -233,91 +227,6 @@ test('PR-22a: browser entrypoints share the single launch.ts builder (no per-ent
   const errB = browserSessionAuth.formatChromiumSandboxLaunchError(new Error('No usable sandbox'))
   assert.equal(errA.message, errB.message)
   assert.ok(errA.cause instanceof Error)
-})
-
-// ---------------------------------------------------------------------------
-// 2. PR-22b: Worker mount & IPC permission hardening (M-8 / L-7)
-// ---------------------------------------------------------------------------
-
-test('PR-22b static guard: zero 0o777/0o666/0o444/0o711 worker RPC/IPC modes in verify-rpc.ts and worker-backend.ts', () => {
-  const verifyRpcSrc = stripComments(readFileSync(join(SERVER_DIR, 'verify', 'rpc', 'verify-rpc.ts'), 'utf8'))
-  for (const forbidden of ['0o777', '0o666', '0o444', '0o711']) {
-    assert.equal(
-      verifyRpcSrc.includes(forbidden),
-      false,
-      `verify-rpc.ts must not contain world-accessible mode ${forbidden}`,
-    )
-  }
-
-  const workerBackendSrc = stripComments(readFileSync(join(SERVER_DIR, 'runtime', 'sandbox', 'worker-backend.ts'), 'utf8'))
-  // Extract makeOneShotIpcDir and ensureRpcMountReadable bodies for precise mode verification.
-  const makeIpcMatch = /function makeOneShotIpcDir[\s\S]*?\n\}/.exec(workerBackendSrc)
-  assert.ok(makeIpcMatch, 'makeOneShotIpcDir must exist in worker-backend.ts')
-  for (const forbidden of ['0o777', '0o666', '0o444']) {
-    assert.equal(makeIpcMatch[0].includes(forbidden), false, `makeOneShotIpcDir must not use ${forbidden}`)
-  }
-
-  const ensureRpcMatch = /export function ensureRpcMountReadable[\s\S]*?\n\}/.exec(workerBackendSrc)
-  assert.ok(ensureRpcMatch, 'ensureRpcMountReadable must exist in worker-backend.ts')
-  for (const forbidden of ['0o777', '0o666', '0o444', '0o711', '0o011', '0o044', '0o066']) {
-    assert.equal(ensureRpcMatch[0].includes(forbidden), false, `ensureRpcMountReadable must not use ${forbidden}`)
-  }
-})
-
-test('PR-22b: VerifyRpcServer uses group-scoped 0o750/0o640/0o660 (non-10001) and 0o700/0o600 (UID 10001) with zero world bits', async t => {
-  const dummyGrant: Grant = {
-    canRead: () => false,
-    audit: () => undefined,
-  }
-  const prevUmask = process.umask(0o077)
-  t.after(() => { process.umask(prevUmask) })
-
-  // 1. Standard non-10001 host UID -> group-scoped 0o750 / 0o640 / 0o660, zero world bits.
-  const server = new VerifyRpcServer({
-    broker: new RequestBroker({ rejectUnauthorized: false }),
-    grant: dummyGrant,
-    runId: 'run-r2-22-host',
-    assignmentId: 'asgn-r2-22-host',
-    targetOrigins: ['http://127.0.0.1:18080'],
-  })
-  t.after(() => server.close())
-  await server.start()
-
-  const dirMode = statSync(server.hostDir).mode & 0o777
-  const tokenMode = statSync(join(server.hostDir, VERIFY_RPC_TOKEN_NAME)).mode & 0o777
-  const contextMode = statSync(join(server.hostDir, VERIFY_RPC_CONTEXT_NAME)).mode & 0o777
-  const sockMode = lstatSync(server.socketPath).mode & 0o777
-
-  assert.equal(dirMode, 0o750)
-  assert.equal(tokenMode, 0o640)
-  assert.equal(contextMode, 0o640)
-  assert.equal(sockMode, 0o660)
-  assert.equal(dirMode & 0o007, 0)
-  assert.equal(tokenMode & 0o007, 0)
-  assert.equal(contextMode & 0o007, 0)
-  assert.equal(sockMode & 0o007, 0)
-
-  // 2. Host UID 10001 -> strictly owner-only 0o700 / 0o600, zero group or world bits.
-  const origGetuid = process.getuid
-  process.getuid = () => 10001
-  try {
-    const server10001 = new VerifyRpcServer({
-      broker: new RequestBroker({ rejectUnauthorized: false }),
-      grant: dummyGrant,
-      runId: 'run-r2-22-10001',
-      assignmentId: 'asgn-r2-22-10001',
-      targetOrigins: ['http://127.0.0.1:18080'],
-    })
-    t.after(() => server10001.close())
-    await server10001.start()
-
-    assert.equal(statSync(server10001.hostDir).mode & 0o777, 0o700)
-    assert.equal(statSync(join(server10001.hostDir, VERIFY_RPC_TOKEN_NAME)).mode & 0o777, 0o600)
-    assert.equal(statSync(join(server10001.hostDir, VERIFY_RPC_CONTEXT_NAME)).mode & 0o777, 0o600)
-    assert.equal(lstatSync(server10001.socketPath).mode & 0o777, 0o600)
-  } finally {
-    process.getuid = origGetuid
-  }
 })
 
 test('PR-22b: ensureRpcMountReadable strips world bits, workerContainerCreateArgs emits --group-add (never 0), and one-shot IPC is 0o770/0o700', async t => {

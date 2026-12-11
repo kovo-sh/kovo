@@ -41,11 +41,6 @@
     "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.exchangeCleanSession",
     "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.exchangeViewFromTranscript",
     "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.oobEligiblePersonas",
-    "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.seededPersonaMetadata",
-    "src/server/verify/rpc/universal-prove-handlers.ts:UniversalProveHost.capturedTemplate",
-    "src/server/verify/rpc/universal-prove-handlers.ts:UniversalProveHost.crossOriginRead",
-    "src/server/verify/rpc/universal-prove-handlers.ts:UniversalProveHost.fsSentinel",
-    "src/server/verify/rpc/universal-prove-handlers.ts:UniversalProveHost.persistWireExchange",
-    "src/server/verify/rpc/universal-prove-handlers.ts:UniversalProveHost.reserveSeq"
+    "src/server/verify/inline/verify-prove-handlers-shared.ts:ProveHandlerHost.seededPersonaMetadata"
   ]
 }

@@ -267,7 +267,6 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
       'tests/ui-polish-projects.test.ts',
       'tests/ui-polish-run-workbench.test.ts',
       'tests/v7-realism1-spa.test.ts',
-      'tests/v8-seam1-golden-e2e.test.ts',
     ]
     for (const rel of excludedPlaceholders) {
       writeFileSync(join(repo, rel), '// excluded placeholder\n')

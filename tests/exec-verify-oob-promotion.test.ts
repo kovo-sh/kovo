@@ -4,16 +4,9 @@
  * `oob.receipt_rejected` `rejectedBy` code (never a silent drop) when the callback is blind-only or mis-bound.
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
-
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { OobReceiptCustodyBoundary } from '../src/server/kernel/oracles/oob-custody.ts'
-import { disposeRunScope } from '../src/server/run-disposers.ts'
-import { VERIFY_NONCE_HEADER, VERIFY_RPC_HEADER } from '../src/server/verify-claims.ts'
 import {
   ExecVerifier,
   type ExecVerifyHost,
@@ -21,8 +14,6 @@ import {
   type OobPromotionRejectCode,
 } from '../src/server/verify/inline/exec-verify.ts'
 import type { OobReceiptFindingInput } from '../src/server/verify/inline/exec-verify-finding-store.ts'
-import { VerifyRpcServer } from '../src/server/verify/rpc/verify-rpc.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const ORIGIN = 'http://127.0.0.1:4514'
 const RUN_ID = 'run-sl2-oob'
@@ -224,173 +215,5 @@ describe('SL2-01 late OOB promotion threads the K4 custody boundary', () => {
     assert.equal(cleared.verifier.getOobCustodyBoundary(RUN_ID, TOKEN), undefined)
     assert.equal(cleared.verifier.convertOobPromotions(RUN_ID, latePromotion()), 0)
     assert.deepEqual(rejections(cleared.events), ['oob_promotion_carrier_missing'])
-  })
-})
-
-/** Exposes the session's real prove-handler host (the seam `prove.oob` attests K4 boundaries through). */
-class SeamRpcServer extends VerifyRpcServer {
-  attest(token: string, boundary: OobReceiptCustodyBoundary): void {
-    const host = this.proveHost()
-    assert.ok(
-      host.attestOobCustodyBoundary,
-      'verify-RPC prove host exposes attestOobCustodyBoundary',
-    )
-    host.attestOobCustodyBoundary(token, boundary)
-  }
-}
-
-function rpcHttp(
-  server: VerifyRpcServer,
-  args: Record<string, unknown>,
-): Promise<{ ok: boolean; result?: { exchangeId?: string } }> {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify({ op: 'http', args })
-    const req = httpRequest(
-      {
-        socketPath: server.socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(body),
-          [VERIFY_RPC_HEADER]: server.token,
-          [VERIFY_NONCE_HEADER]: server.nonce,
-        },
-      },
-      res => {
-        let data = ''
-        res.setEncoding('utf8')
-        res.on('data', c => (data += c))
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(data))
-          } catch (error) {
-            reject(error)
-          }
-        })
-      },
-    )
-    req.on('error', reject)
-    req.end(body)
-  })
-}
-
-describe('SL2-01 verify-RPC oobCustodySink seam (real session -> ExecVerifier -> late promotion)', () => {
-  test('a K4 attestation on the session reaches the run verifier and the late callback promotes', async t => {
-    using _localLab = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }) // loopback target app
-    const app = createServer((req, res) => {
-      req.resume()
-      req.on('end', () => {
-        res.writeHead(202, { 'content-type': 'application/json' })
-        res.end('{"queued":true}')
-      })
-    })
-    app.listen(0, '127.0.0.1')
-    t.after(async () => {
-      app.closeAllConnections()
-      await new Promise<void>(resolve => app.close(() => resolve()))
-    })
-    await once(app, 'listening')
-    const origin = `http://127.0.0.1:${(app.address() as AddressInfo).port}`
-    const runId = `run-sl2-seam-${Math.random().toString(16).slice(2, 10)}`
-    const grant: Grant = {
-      canRead: (o: string) => {
-        try {
-          return new URL(o).origin === origin
-        } catch {
-          return o === origin
-        }
-      },
-      audit: () => undefined,
-      allowLocalLab: true,
-      maxRpsPerOrigin: 300,
-      tier: 3,
-      isStateChangeApproved: () => true,
-      personas: new Map(),
-    } as unknown as Grant
-    const events: RecordedEvent[] = []
-    const persisted: OobReceiptFindingInput[] = []
-    const canaryRow = { id: CANARY_ID, runId, token: TOKEN, purpose: `ssrf:prove_oob (${origin})` }
-    const storage = {
-      db: {
-        select: () => ({
-          from: () => ({ where: () => ({ get: () => canaryRow, all: () => [canaryRow] }) }),
-        }),
-      },
-      run: (id: string) => ({ id, status: 'running', candidates: [], approved: [] }),
-      event: (_r: string, kind: string, _m: string, meta: Record<string, unknown>) => {
-        events.push({ kind, meta })
-      },
-      findingsRepo: { findExchangesWithRequestCarrier: () => [] },
-    }
-    const verifier = new ExecVerifier({
-      storage,
-      approvedOriginsSet: () => new Set([origin]),
-    } as unknown as ExecVerifyHost)
-    verifier.persistReceiptFinding = (_run, input) => {
-      persisted.push(input)
-      return true
-    }
-    const sinkCalls: string[] = []
-    const rpc = new SeamRpcServer({
-      broker: new RequestBroker({ transportConfig: { http2: false } }),
-      grant,
-      runId,
-      assignmentId: `asg-${runId}`,
-      targetOrigins: [origin],
-      // The production binding (`Execution.runComposeDeps` -> `RunGraph.oobCustodySink`).
-      oobCustodySink: attestation => {
-        sinkCalls.push(attestation.carrier.exchangeId)
-        verifier.attestOobCustody(runId, attestation)
-      },
-    })
-    t.after(async () => {
-      await Promise.allSettled([rpc.close()])
-      await disposeRunScope(runId)
-    })
-    await rpc.start()
-    try {
-      const sent = await rpcHttp(rpc, {
-        origin,
-        method: 'POST',
-        path: '/api/webhooks/test',
-        json: { callbackUrl: `http://127.0.0.1:9999/c/${TOKEN}` },
-      })
-      assert.equal(sent.ok, true, JSON.stringify(sent).slice(0, 300))
-      const exchangeId = sent.result?.exchangeId
-      assert.ok(exchangeId, 'carrier exchange recorded on the session')
-      rpc.attest(TOKEN, { tier: 'response_secret_readback', probeExchangeId: exchangeId })
-      assert.deepEqual(
-        sinkCalls,
-        [exchangeId],
-        'sink receives the carrier bound to the attested exchange',
-      )
-      assert.equal(verifier.getOobCustodyBoundary(runId, TOKEN)?.probeExchangeId, exchangeId)
-      assert.equal(verifier.getOobCarrier(runId, TOKEN)?.exchangeId, exchangeId)
-
-      const promotions = latePromotion().map(p => ({
-        ...p,
-        subscription: { ...p.subscription, runId },
-      })) as Promotions
-      assert.equal(verifier.convertOobPromotions(runId, promotions), 1)
-      assert.deepEqual(rejections(events), [])
-      assert.equal(persisted[0]?.carrier.id, exchangeId)
-      assert.equal(
-        (persisted[0]?.verification.evidence as Record<string, unknown>).boundaryTier,
-        'response_secret_readback',
-      )
-
-      // Clean twin over the same seam: an attestation naming an exchange the session never sent forwards nothing.
-      rpc.attest('kovocanarysl2cnotsent0123456789', {
-        tier: 'response_secret_readback',
-        probeExchangeId: 'ex-never-sent',
-      })
-      assert.equal(sinkCalls.length, 1)
-    } finally {
-      await rpc.close()
-      app.closeAllConnections()
-      await new Promise<void>(resolve => app.close(() => resolve()))
-      await disposeRunScope(runId)
-    }
   })
 })

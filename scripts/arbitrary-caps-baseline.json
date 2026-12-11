@@ -184,9 +184,6 @@
     "src/server/verify/inline/verify-prove-handlers-signed-url.ts": { "ARBITRARY-SLICE": 2 },
     "src/server/verify/policy-loader.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/verify/replay/live-kis-sink.ts": { "COUNT-CAP-CONST": 1 },
-    "src/server/verify/rpc/verify-rpc.ts": { "ARBITRARY-SLICE": 4 },
-    "src/server/verify/script/verify-runner.ts": { "ARBITRARY-SLICE": 3 },
-    "src/server/verify/script/verify-support.ts": { "COUNT-CAP-CONST": 2 },
     "src/server/worker-session-reader.ts": { "ARBITRARY-SLICE": 1 }
   }
 }

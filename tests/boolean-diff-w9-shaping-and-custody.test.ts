@@ -7,16 +7,9 @@
  *   - Loopback `VerifyRpcServer` -> `queryDifferentialCustodyFromFacts` against vulnerable twin + 3 clean twins (0 FP)
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { TranscriptStore } from '../src/server/verify-claims.ts'
-import { queryDifferentialCustodyFromFacts } from '../src/server/verify/compiler/query-differential-host-custody.ts'
 import {
   booleanParityDefectHint,
   normalizeBooleanDiffArgs,
@@ -27,13 +20,7 @@ import {
   stripTrailingSqlComment,
 } from '../src/server/verify/inline/boolean-diff-base-inference.ts'
 import { rejectDifferential } from '../src/server/verify/inline/boolean-diff-style-ladder.ts'
-import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
 import type { ProveHandlerHost } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -41,8 +28,6 @@ const ORIGIN = 'http://127.0.0.1:4391'
 const FILTER_ROUTE = '/api/v1/records/filter'
 const PARAM_PATH = 'body:payload[0].attribute_key'
 const WHOLE_LEAF = ['{{boolBase}}', '{{boolTrue}}', '{{boolFalse}}']
-const MEMBER_SECRET = 'tok-w9-member'
-type TwinMode = 'vulnerable' | 'clean_allowlist' | 'clean_echo' | 'clean_error'
 
 const body = (k: string) => ({
   payload: [
@@ -79,17 +64,6 @@ const shapeAndNorm = (args: Record<string, unknown>) => {
     's1',
   )
 }
-/** The same call as the canonical RPC args the strict `prove.booleanDiff` schema accepts. */
-const rpcArgs = (args: Record<string, unknown>): Record<string, unknown> => {
-  const wrap = (arm: unknown) =>
-    arm && typeof arm === 'object' && !('path' in arm) ? { json: arm } : arm
-  return {
-    ...args,
-    control: wrap(args.control),
-    variant: wrap(args.variant),
-    ...(args.baseline !== undefined ? { baseline: wrap(args.baseline) } : {}),
-  }
-}
 const attrOf = (arm: unknown): string | undefined =>
   (arm as { json?: { payload?: Array<{ attribute_key?: string }> } } | undefined)?.json
     ?.payload?.[0]?.attribute_key
@@ -117,160 +91,6 @@ const assertDefect = (label: string, input: Record<string, unknown>, defect: str
   assert.equal(res.ok, false, label)
   if (!res.ok) assert.equal(res.parityDefect, defect, label)
   return res
-}
-
-const ROWS = { meta: { count: 2 }, records: [{ id: 201 }, { id: 202 }] }
-const EMPTY = { meta: { count: 0 }, records: [] }
-
-function parseComparison(raw: string): { base: string; quoted: boolean; holds: boolean } {
-  const cleaned = raw.trim().replace(/--$/, '').trim()
-  const parts = cleaned.split(/\s+/)
-  if (parts.length === 1) return { base: cleaned, quoted: false, holds: true }
-  const first = parts[0] ?? ''
-  const quoted = first.endsWith("'") || first.endsWith('"')
-  const base = quoted ? first.slice(0, -1) : first
-  const [lhs, rhs] = (parts.at(-1) ?? '').split('=')
-  const l = (lhs ?? '').replace(/^['"]|['"]$/g, '')
-  const r = (rhs ?? '').replace(/^['"]|['"]$/g, '')
-  return { base, quoted, holds: Boolean(lhs && rhs && l === r) }
-}
-
-async function startFilterTwin(mode: TwinMode, expectedBase: string) {
-  let reqSeq = 0
-  const srv = createServer((req, res) => {
-    let raw = ''
-    req.setEncoding('utf8')
-    req.on('data', c => {
-      raw += c
-    })
-    req.on('end', () => {
-      reqSeq += 1
-      const send = (status: number, data: unknown) => {
-        res.writeHead(status, { 'content-type': 'application/json' })
-        res.end(JSON.stringify(data))
-      }
-      if (req.headers.authorization !== `Bearer ${MEMBER_SECRET}`) return send(401, {})
-      if (new URL(req.url ?? '/', 'http://x').pathname !== FILTER_ROUTE || req.method !== 'POST') {
-        return send(404, {})
-      }
-      let attrKey = ''
-      try {
-        const first = (JSON.parse(raw) as { payload?: Array<Record<string, unknown>> }).payload?.[0]
-        if (!first || first.filter_operator !== 'equal_to') return send(400, {})
-        attrKey = String(first.attribute_key ?? '')
-      } catch {
-        return send(400, {})
-      }
-      if (mode === 'clean_allowlist') {
-        return attrKey === expectedBase ? send(200, ROWS) : send(400, { error: 'invalid' })
-      }
-      if (mode === 'clean_echo') {
-        return send(200, { echo: attrKey, requestSeq: reqSeq, records: ROWS.records })
-      }
-      if (mode === 'clean_error') {
-        return attrKey === expectedBase ? send(200, ROWS) : send(500, { error: 'syntax_error' })
-      }
-      const parsed = parseComparison(attrKey)
-      if (parsed.base !== expectedBase) return send(200, EMPTY)
-      if (attrKey !== expectedBase && !parsed.quoted) return send(500, { error: 'type_mismatch' })
-      return send(200, parsed.holds ? ROWS : EMPTY)
-    })
-  })
-  srv.listen(0, '127.0.0.1')
-  await once(srv, 'listening')
-  return {
-    origin: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
-    close: () => new Promise<void>(r => srv.close(() => r())),
-  }
-}
-
-function grantFor(origin: string): Grant {
-  const persona = {
-    id: 'p-member',
-    handle: 'p_member',
-    roleLabel: 'member',
-    privilege: 'member',
-    tenantRef: 'group-1',
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: null,
-    secret: MEMBER_SECRET,
-    canaryMarkers: [],
-  } as unknown as ResolvedPersona
-  return {
-    canRead: o => o === origin || o.startsWith(`${origin}/`),
-    audit: () => undefined,
-    allowLocalLab: true,
-    maxRpsPerOrigin: 300,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    personas: new Map([['p_member', persona]]),
-  }
-}
-
-type RpcResp = { ok: boolean; result?: Record<string, unknown>; error?: string }
-
-function rpcCall(
-  srv: VerifyRpcServer,
-  op: string,
-  args: Record<string, unknown>,
-): Promise<RpcResp> {
-  return new Promise((resolve, reject) => {
-    const payload = JSON.stringify({ op, args })
-    const headers = {
-      'content-type': 'application/json',
-      'content-length': Buffer.byteLength(payload),
-      [VERIFY_RPC_HEADER]: srv.token,
-      [VERIFY_NONCE_HEADER]: srv.nonce,
-    }
-    const req = httpRequest(
-      { socketPath: srv.socketPath, path: '/rpc', method: 'POST', headers },
-      res => {
-        const chunks: Buffer[] = []
-        res.on('data', c => chunks.push(Buffer.from(c)))
-        res.on('end', () => resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as RpcResp))
-      },
-    )
-    req.on('error', reject)
-    req.end(payload)
-  })
-}
-
-async function runFilterLoopback(
-  mode: TwinMode,
-  args: Record<string, unknown>,
-  oracle: 'sqli_boolean' | 'sqli_error' = 'sqli_boolean',
-) {
-  const app = await startFilterTwin(mode, 'status')
-  const runId = `run-w9-${mode}-${Math.random().toString(16).slice(2, 10)}`
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant: grantFor(app.origin),
-    runId,
-    assignmentId: `asg-${runId}`,
-    targetOrigins: [app.origin],
-  })
-  await rpc.start()
-  try {
-    const resp = await rpcCall(rpc, 'prove.differential', { mode: 'boolean', ...args })
-    const sentCount = rpc.transcript.list().length
-    const log = HostFactLog.fromTranscriptStore(rpc.transcript, { runId })
-    const stamped = log.orderedExchanges().filter(f => f.hostBooleanPair)
-    let custody: { confirmed: boolean; reason: string }
-    try {
-      const k = dispatchNonAuthzCustody(
-        queryDifferentialCustodyFromFacts(oracle, stamped, log, runId),
-      )
-      custody = { confirmed: k.confirmed, reason: k.reason }
-    } catch (err) {
-      custody = { confirmed: false, reason: err instanceof Error ? err.message : String(err) }
-    }
-    return { resp, out: resp.result ?? {}, sentCount, custody }
-  } finally {
-    await rpc.close()
-    await app.close()
-    await disposeRunScope(runId)
-  }
 }
 
 const makeStubHost = (runId: string): ProveHandlerHost => ({
@@ -496,72 +316,5 @@ describe('W9-A diagnostic fidelity & Modes A/B/C custody hints', () => {
     } finally {
       void disposeRunScope(runId)
     }
-  })
-})
-
-describe('W9-A loopback nested-JSON vulnerable vs 3 clean twins (0 FP)', () => {
-  const NEW_FORMS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
-    [
-      'S1+S2 combinator + comment',
-      rpcArgs(
-        arms("status' AND {{boolTrue}}--", "status' AND {{boolFalse}}--", {
-          booleanBase: 'status',
-          baseline: body('{{boolBase}}'),
-        }),
-      ),
-    ],
-    ['S5 (benign_base, {{boolFalse}})', rpcArgs(arms('status', '{{boolFalse}}'))],
-    [
-      'S5 ({{boolBase}}, {{boolFalse}})',
-      rpcArgs(arms('{{boolBase}}', '{{boolFalse}}', { booleanBase: 'status' })),
-    ],
-    [
-      'template + slot',
-      { ...BASE, template: { json: body('status') }, slot: 'body.payload.0.attribute_key' },
-    ],
-  ]
-
-  test('every W9-A canonical form confirms on vulnerable twin and rejects on all 3 clean twins (0 FP)', async () => {
-    for (const [label, args] of NEW_FORMS) {
-      const vuln = await runFilterLoopback('vulnerable', args)
-      assert.equal(vuln.resp.ok, true, `${label}: ${vuln.resp.error ?? ''}`)
-      assert.equal(
-        (vuln.out.hostBooleanPair as { baseValue?: string } | undefined)?.baseValue,
-        'status',
-        label,
-      )
-      assert.equal(
-        (vuln.out.kernelCustody as { confirmed?: boolean } | undefined)?.confirmed,
-        true,
-        label,
-      )
-      assert.equal(vuln.custody.confirmed, true, `${label}: ${vuln.custody.reason}`)
-
-      for (const mode of ['clean_allowlist', 'clean_echo', 'clean_error'] as const) {
-        const clean = await runFilterLoopback(mode, args)
-        assert.equal(clean.out.confirmed, false, `${label}/${mode} (0 FP)`)
-        assert.notEqual(
-          (clean.out.kernelCustody as { confirmed?: boolean } | undefined)?.confirmed,
-          true,
-          `${label}/${mode}`,
-        )
-        assert.equal(clean.custody.confirmed, false, `${label}/${mode} custody (0 FP)`)
-      }
-    }
-  })
-
-  test('negative security case: sqli_error concrete arms against clean_error send 0 traffic and steer cleanly (0 FP)', async () => {
-    const clean = await runFilterLoopback(
-      'clean_error',
-      rpcArgs(arms('status', 'status_bad_syntax', { vulnClass: 'sqli_error' })),
-      'sqli_error',
-    )
-    assert.equal(clean.sentCount, 0, 'zero traffic before preflight reject')
-    assert.equal(clean.out.confirmed, false)
-    assert.equal(clean.out.rejectedBy, 'boolean_base_mismatch')
-    assert.equal(clean.out.parityDefect, 'missing_host_boolean_pair')
-    assert.ok(String(clean.out.reason).includes('"sqli_boolean"'), String(clean.out.reason))
-    assert.ok(String(clean.out.reason).includes('ctx.prove.timingDiff'), String(clean.out.reason))
-    assert.equal(clean.custody.confirmed, false, '0 FP')
   })
 })

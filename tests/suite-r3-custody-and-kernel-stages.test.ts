@@ -87,7 +87,7 @@ import {
   handleProveInjection,
 } from '../src/server/verify-prove-handlers.ts'
 import type { ProveHandlerHost, ProveHttpExchangeStamps } from '../src/server/verify-prove-handlers.ts'
-import { verifyBooleanArmBaseParity } from '../src/server/verify/script/verify-support.ts'
+import { verifyBooleanArmBaseParity } from '../src/server/kernel/support/boolean-pair.ts'
 import { InMemoryNonceStore } from './helpers/in-memory-nonce-persistence.ts'
 
 // Consolidated from tests/r3-16-custody-nonce.test.ts.

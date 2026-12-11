@@ -29,8 +29,8 @@ import * as proveHandlers from '../src/server/verify-prove-handlers.ts'
 import * as proveBoundary from '../src/server/verify/inline/verify-prove-handlers-boundary.ts'
 import * as proveOobRace from '../src/server/verify/inline/verify-prove-handlers-oob-race.ts'
 import * as proveSignedUrl from '../src/server/verify/inline/verify-prove-handlers-signed-url.ts'
-import { prepareVerifyScript as rpcPrepareVerifyScript } from '../src/server/verify/rpc/verify-rpc.ts'
-import { prepareVerifyScript as runnerPrepareVerifyScript } from '../src/server/verify/script/verify-runner.ts'
+import { prepareVerifyScript as rpcPrepareVerifyScript } from '../src/server/core/ports/runtime-execution-ports.ts'
+import { prepareVerifyScript as runnerPrepareVerifyScript } from '../src/server/core/ports/runtime-execution-ports.ts'
 
 const root = resolve(fileURLToPath(import.meta.url), '../..')
 const map = loadLayerMap(join(root, DEFAULT_LAYER_MAP))

@@ -35,8 +35,9 @@ import {
 } from '../src/server/proof-receipt.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
 import { TranscriptStore, evaluateClaims, type VerifyClaim } from '../src/server/verify-claims.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import '../src/server/terminal-oracle-registry.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 

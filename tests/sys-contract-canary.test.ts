@@ -10,24 +10,17 @@
  *        `kovo_verify` calls missing `script`/`scriptPath`, zero v8 benchmark literals, and
  *        clean strict TypeScript typecheck against `worker/kovo_verify/kovo_verify.ts` (including
  *        normalization through `prepareVerifyScript`).
- *   2. 50× Dual-Replay Multi-Hop Budget Stress Test:
- *      - Drives 50 simulated dual-replay 4-hop chains (100 attempts × 4 seals + 100 composite
- *        verifies + 100 repeated shared `/login` endpoint seals) through `VerifyRpcServer` and
- *        `DerivedCapabilityVault` under default `RunSafetyBudgets` with zero starvation, while
- *        verifying strict finite OOM ceiling enforcement when exceeded.
+ *   2. RunSafetyBudgets Policy + Finite Custody Ceilings:
+ *      - Verifies default/scaled/env-configured budgets and strict CAPACITY_EXCEEDED enforcement on the
+ *        per-run seal / composite-verify budgets and `DerivedCapabilityVault`.
  *   3. Isolated Multi-Cell Credential Preflight Smoke:
  *      - Runs `prepareIsolatedDataDir` + `acquireCredentialsDirEnv` concurrently across 3 temp
  *        cells, asserting real `0700` dirs (never symlinks), zero copied keys, and strict M-15
  *        symlink refusal.
- *   4. "Messy LLM Script" Corpus Check:
- *      - Verifies `capability.seal` rejects `{ regex }` with `SEAL_REGEX_RETIRED_ERROR` without
- *        burning budget and accepts `$.access_token`, `access_token`, `setCookie`, and
- *        `locationQuery`. (The host `kovo_verify` worker-tool schema checks were retired with the
- *        v5–v8 worker loop in KILL-DEAD-ENGINE Tier A.)
+ *   5. R4-H-3 / R3-08 security-primitive production reachability, pinned to the live coding-prove path.
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import {
   chmodSync,
   existsSync,
@@ -42,7 +35,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
@@ -57,7 +50,6 @@ import {
   type StepUpArm,
   type StepUpFactorBypassInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   RECORD_COVERAGE_CONTRACT,
   coverageStatusRank,
@@ -66,7 +58,6 @@ import { coverageClosureStatuses } from '../src/domain.ts'
 import {
   DerivedCapabilityVault,
   DerivedCustodyError,
-  SEAL_REGEX_RETIRED_ERROR,
   consumeRunCompositeVerifyBudget,
   consumeRunSealBudget,
   getRunCustodyBudgetUsage,
@@ -93,15 +84,10 @@ import {
   verifyReceipt,
 } from '../src/server/proof-receipt.ts'
 import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import {
   TERMINAL_CLASS_CONTRACT,
   resolveTerminalContract,
 } from '../src/server/v8-oracle-hydrate.ts'
-import { prepareVerifyScript } from '../src/server/verify/script/verify-runner.ts'
+import { prepareVerifyScript } from '../src/server/core/ports/runtime-execution-ports.ts'
 import {
   acquireCredentialsDirEnv,
   openCellStore,
@@ -153,8 +139,6 @@ import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-
 import { nextHintFor } from '../src/server/verify/compiler/trace-to-kernel.ts'
 import { OPTION7_PI_TOOLS, option7ActiveTools } from '../src/server/engine/live-turn-driver.ts'
 import { armOnlyPrincipalIdsOf } from '../src/server/engine/prompt-views.ts'
-import { PROMOTE_CAPABILITY_RPC_OP, UNIVERSAL_PROVE_OPS, VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
-import { UNIVERSAL_PROVE_SDK_METHODS } from '../src/server/verify/script/plain-reproducer-shim.ts'
 import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -368,51 +352,6 @@ test('zero-account prompt and recovery hints advertise the denied control versus
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-interface RpcResp {
-  ok: boolean
-  result?: unknown
-  error?: string
-}
-
-function rpcCall(server: VerifyRpcServer, op: string, args: Record<string, unknown> = {}): Promise<RpcResp> {
-  return new Promise((resolvePromise, reject) => {
-    const body = JSON.stringify({ op, args })
-    const req = httpRequest({
-      socketPath: server.socketPath,
-      path: '/rpc',
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'content-length': Buffer.byteLength(body),
-        [VERIFY_RPC_HEADER]: server.token,
-        [VERIFY_NONCE_HEADER]: server.nonce,
-      },
-    }, res => {
-      let data = ''
-      res.setEncoding('utf8')
-      res.on('data', chunk => { data += chunk })
-      res.on('end', () => {
-        try { resolvePromise(JSON.parse(data) as RpcResp) } catch (err) { reject(err) }
-      })
-    })
-    req.on('error', reject)
-    req.end(body)
-  })
-}
-
-function makeGrant(origin: string, secrets: Array<{ value: string; placeholder: string }> = []): Grant {
-  return {
-    canRead: o => { try { return new URL(o).origin === origin } catch { return o === origin } },
-    audit: () => undefined,
-    allowLocalLab: true,
-    maxRpsPerOrigin: 100,
-    tier: 3,
-    isStateChangeApproved: () => true,
-    personas: new Map(),
-    secrets,
-  }
-}
-
 function sha256(val: string): string {
   return createHash('sha256').update(val, 'utf8').digest('hex')
 }
@@ -588,9 +527,9 @@ test('Check 1: Prompt & skill fenced snippets obey SDK contract, strict TS types
 })
 
 // ---------------------------------------------------------------------------
-// Check 2 — 50× Dual-Replay Multi-Hop Budget Stress Test + RunSafetyBudgets Policy
+// Check 2 — RunSafetyBudgets Policy + Finite Custody Ceilings
 // ---------------------------------------------------------------------------
-test('Check 2: 50x dual-replay 4-hop chains complete with zero starvation under default RunSafetyBudgets and still enforce finite caps', async t => {
+test('Check 2: default RunSafetyBudgets scale with assignments and custody budgets still enforce finite caps', t => {
   // 2a) Verify RunSafetyBudgets defaults, scaling, env parsing, and strict finite OOM ceilings.
   const defaults = resolveRunSafetyBudgets({ env: {} })
   assert.deepEqual(defaults, RUN_SAFETY_BUDGET_DEFAULTS)
@@ -612,11 +551,7 @@ test('Check 2: 50x dual-replay 4-hop chains complete with zero starvation under 
   for (const envKey of Object.values(RUN_SAFETY_BUDGET_ENV_KEYS)) {
     clampedEnv[envKey] = '99999999'
   }
-  const clamped = resolveRunSafetyBudgets({
-    maxAssignments: 1_000_000,
-    dualReplay: true,
-    env: clampedEnv,
-  })
+  const clamped = resolveRunSafetyBudgets({ maxAssignments: 1_000_000, dualReplay: true, env: clampedEnv })
   assert.deepEqual(clamped, RUN_SAFETY_BUDGET_HARD_CEILINGS)
 
   const envConfigured = resolveRunSafetyBudgets({
@@ -630,146 +565,24 @@ test('Check 2: 50x dual-replay 4-hop chains complete with zero starvation under 
   assert.equal(envConfigured.maxSealsPerRun, 6000)
   assert.equal(envConfigured.maxSealsPerEndpoint, 512)
 
-  // 2b) Live 50× dual-replay 4-hop chain stress test (100 attempts × 4 seals = 400 seals,
-  //     100 repeated shared `/login` seals, 100 composite verifies).
-  const runId = `run-canary-50x-${randomUUID().slice(0, 8)}`
+  // 2b) Finite per-run custody ceilings fail with CAPACITY_EXCEEDED once exceeded.
+  const runId = `run-canary-budgets-${randomUUID().slice(0, 8)}`
   resetRunCustodyBudgets(runId)
   t.after(() => resetRunCustodyBudgets(runId))
-
-  let seq = 0
-  const target = createServer((req, res) => {
-    seq += 1
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    res.writeHead(200, { 'content-type': 'application/json' })
-    if (url.pathname === '/login') {
-      res.end(JSON.stringify({ token: `login_tok_${String(seq).padStart(6, '0')}_alpha` }))
-      return
-    }
-    res.end(JSON.stringify({ token: `hop_tok_${url.pathname.replace(/\W+/g, '_')}_${String(seq).padStart(6, '0')}` }))
-  }).listen(0, '127.0.0.1')
-  t.after(() => new Promise<void>(r => { target.closeAllConnections(); target.close(() => r()) }))
-  await once(target, 'listening')
-  const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-  const broker = new RequestBroker({ transportConfig: { http2: false } })
-  const grant = makeGrant(origin)
-  const sharedVault = new DerivedCapabilityVault({
-    runId,
-    maxEntries: defaults.maxVaultEntries,
-    maxSealAttempts: defaults.maxSealAttempts,
-  })
-
-  // Drive 50 dual-replay 4-hop chains (100 attempts) across 5 concurrent workers to stay fast (<1.5s).
-  const TOTAL_CHAINS = 50
-  const ATTEMPTS_PER_CHAIN = 2
-  const runAttempt = async (chainIdx: number, attemptIdx: number): Promise<void> => {
-    const rpc = new VerifyRpcServer({
-      broker: new RequestBroker({ transportConfig: { http2: false } }),
-      grant,
-      runId,
-      assignmentId: `chain-${chainIdx}-att-${attemptIdx}`,
-      targetOrigins: [origin],
-      capabilityVault: sharedVault,
-    })
-    await rpc.start()
-    try {
-      const hopPaths = ['/login', `/api/c${chainIdx}/hop2`, `/api/c${chainIdx}/hop3`, `/api/c${chainIdx}/hop4`]
-      const hops: Array<Record<string, unknown>> = []
-      let prevHandle: string | undefined
-      for (let h = 0; h < hopPaths.length; h += 1) {
-        const sendRes = await rpcCall(rpc, 'http.send', { path: hopPaths[h]!, method: h === 0 ? 'POST' : 'GET' })
-        assert.equal(sendRes.ok, true, `http.send failed at c${chainIdx}/a${attemptIdx}/h${h}: ${sendRes.error ?? ''}`)
-        const exId = (sendRes.result as { exchangeId: string }).exchangeId
-        const hopId = `c${chainIdx}_a${attemptIdx}_h${h + 1}`
-        const sealRes = await rpcCall(rpc, 'capability.seal', {
-          exchangeId: exId,
-          hopReceiptId: hopId,
-          slot: 'tok',
-          jsonPath: '$.token',
-          kind: 'bearer_token',
-        })
-        assert.equal(sealRes.ok, true, `capability.seal starved at ${hopId}: ${sealRes.error ?? ''}`)
-        const handle = (sealRes.result as { handle: string }).handle
-        hops.push({
-          hopId,
-          surface: 'http',
-          exchangeIds: [exId],
-          target: { origin, method: h === 0 ? 'POST' : 'GET', pathAndQuery: hopPaths[h]! },
-          producedCapabilities: [handle],
-          ...(prevHandle ? { consumedCapabilities: [prevHandle] } : {}),
-          claimedDelta: `Hop ${h + 1} completed`,
-        })
-        prevHandle = handle
-      }
-      const compRes = await rpcCall(rpc, 'composite.verify', {
-        receipt: {
-          chainId: `canary-chain-${chainIdx}-a${attemptIdx}`,
-          terminalVulnClass: 'dual_tenant_abac',
-          replayMode: 'fresh_clean_replay',
-          hops,
-          terminalImpact: {
-            terminalHopId: `c${chainIdx}_a${attemptIdx}_h4`,
-            claimedImpact: '4-hop stress chain verification',
-          },
-        },
-      })
-      assert.equal(compRes.ok, true, `composite.verify starved at c${chainIdx}/a${attemptIdx}: ${compRes.error ?? ''}`)
-    } finally {
-      await rpc.close()
-    }
-  }
-
-  const tasks: Array<() => Promise<void>> = []
-  for (let c = 0; c < TOTAL_CHAINS; c += 1) {
-    for (let a = 0; a < ATTEMPTS_PER_CHAIN; a += 1) {
-      tasks.push(() => runAttempt(c, a))
-    }
-  }
-  const CONCURRENCY = 5
-  let cursor = 0
-  await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
-    while (cursor < tasks.length) {
-      const idx = cursor
-      cursor += 1
-      await tasks[idx]!()
-    }
-  }))
-
-  const usage = getRunCustodyBudgetUsage(runId)
-  assert.equal(usage.sealTotal, 400, 'Expected 100 attempts x 4 seals = 400 seals')
-  assert.equal(usage.compositeVerifyTotal, 100, 'Expected 50 dual-replay chains = 100 composite verifies')
-  const loginEndpointKey = `${origin}|/login|`
-  assert.equal(usage.sealByEndpoint[loginEndpointKey], 100, 'Expected 100 shared /login endpoint seals')
-  assert.equal(sharedVault.list().length, 400, 'Expected 400 sealed entries in shared vault')
-
-  // 2c) Verify finite ceilings STILL enforce CAPACITY_EXCEEDED once exceeded!
-  for (let i = 100; i < DEFAULT_MAX_SEALS_PER_ENDPOINT; i += 1) {
-    consumeRunSealBudget(runId, loginEndpointKey)
-  }
+  const endpointKey = 'http://127.0.0.1:9|/login|'
+  for (let i = 0; i < DEFAULT_MAX_SEALS_PER_ENDPOINT; i += 1) consumeRunSealBudget(runId, endpointKey)
+  assert.equal(getRunCustodyBudgetUsage(runId).sealByEndpoint[endpointKey], DEFAULT_MAX_SEALS_PER_ENDPOINT)
   assert.throws(
-    () => consumeRunSealBudget(runId, loginEndpointKey),
+    () => consumeRunSealBudget(runId, endpointKey),
     (err: unknown) => err instanceof DerivedCustodyError && err.code === 'CAPACITY_EXCEEDED' && /max 256 per endpoint per run/.test(err.message),
   )
-
-  for (let i = 100; i < DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN; i += 1) {
-    consumeRunCompositeVerifyBudget(runId)
-  }
+  for (let i = 0; i < DEFAULT_MAX_COMPOSITE_VERIFIES_PER_RUN; i += 1) consumeRunCompositeVerifyBudget(runId)
   assert.throws(
     () => consumeRunCompositeVerifyBudget(runId),
     (err: unknown) => err instanceof DerivedCustodyError && err.code === 'CAPACITY_EXCEEDED' && /max 1024 per run/.test(err.message),
   )
 
-  // Verify live VerifyRpcServer rejects the 1025th composite.verify with CAPACITY_EXCEEDED error.
-  const overflowRpc = new VerifyRpcServer({ broker, grant, runId, assignmentId: 'overflow', targetOrigins: [origin], capabilityVault: sharedVault })
-  await overflowRpc.start()
-  t.after(() => overflowRpc.close())
-  const overflowResp = await rpcCall(overflowRpc, 'composite.verify', {
-    receipt: { chainId: 'overflow', terminalVulnClass: 'dual_tenant_abac', hops: [{ hopId: 'h1' }] },
-  })
-  assert.equal(overflowResp.ok, false)
-  assert.match(overflowResp.error ?? '', /composite\.verify run budget exceeded \(max 1024 per run\)/)
-
-  // Verify finite vault capacity enforcement.
+  // 2c) Finite vault capacity enforcement.
   const boundedVault = new DerivedCapabilityVault({ runId: `${runId}-bounded`, maxEntries: 2, maxSealAttempts: 3 })
   boundedVault.seal({ hopReceiptId: 'h1', slot: 'a', rawValue: 'canary_secret_value_0001' })
   boundedVault.seal({ hopReceiptId: 'h2', slot: 'b', rawValue: 'canary_secret_value_0002' })
@@ -895,90 +708,6 @@ test('Check 3: Isolated multi-cell credentials create real 0700 dirs, copy zero 
     () => prepareIsolatedDataDir({ sourceDataDir: hostDir, targetDir: join(outRoot, 'reject-file-link') }),
     /symbolic link/i,
   )
-})
-
-// ---------------------------------------------------------------------------
-// Check 4 — "Messy LLM Script" Corpus Check
-// ---------------------------------------------------------------------------
-test('Check 4: Messy LLM corpus — capability.seal rejects retired regex without burning budget', async t => {
-  // 4) `capability.seal`: reject `{ regex }` with SEAL_REGEX_RETIRED_ERROR & 0 budget burned;
-  //     accept `$.access_token`, `access_token`, `setCookie`, and `locationQuery`.
-  const runId = `run-canary-corpus-${randomUUID().slice(0, 8)}`
-  resetRunCustodyBudgets(runId)
-  t.after(() => resetRunCustodyBudgets(runId))
-
-  const ACCESS_TOK = 'corpus_access_tok_alpha_44556677'
-  const COOKIE_VAL = 'corpus_cookie_sid_88990011'
-  const LOC_CODE = 'corpus_redirect_code_22334455'
-
-  const target = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname === '/oauth/token') {
-      res.writeHead(200, {
-        'content-type': 'application/json',
-        'set-cookie': `canary_sid=${COOKIE_VAL}; Path=/; HttpOnly; SameSite=Lax`,
-      })
-      res.end(JSON.stringify({ access_token: ACCESS_TOK }))
-      return
-    }
-    if (url.pathname === '/oauth/authorize') {
-      res.writeHead(302, {
-        location: `https://client.example.invalid/cb?code=${LOC_CODE}&state=ok`,
-      })
-      res.end('')
-      return
-    }
-    res.writeHead(404)
-    res.end('not found')
-  }).listen(0, '127.0.0.1')
-  t.after(() => new Promise<void>(r => { target.closeAllConnections(); target.close(() => r()) }))
-  await once(target, 'listening')
-  const origin = `http://127.0.0.1:${(target.address() as AddressInfo).port}`
-
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant: makeGrant(origin),
-    runId,
-    assignmentId: 'a-corpus',
-    targetOrigins: [origin],
-  })
-  await rpc.start()
-  t.after(() => rpc.close())
-
-  const exTok = await rpcCall(rpc, 'http.send', { path: '/oauth/token', method: 'POST' })
-  assert.equal(exTok.ok, true)
-  const tokExId = (exTok.result as { exchangeId: string }).exchangeId
-
-  const exAuth = await rpcCall(rpc, 'http.send', { path: '/oauth/authorize', method: 'GET', followRedirects: false })
-  assert.equal(exAuth.ok, true)
-  const authExId = (exAuth.result as { exchangeId: string }).exchangeId
-
-  // Retired `regex` selector (both standalone and mixed with jsonPath) rejected with SEAL_REGEX_RETIRED_ERROR & 0 budget burned.
-  for (const args of [
-    { exchangeId: tokExId, hopReceiptId: 'h1', slot: 'rx_only', regex: '"access_token":"([^"]+)"' },
-    { exchangeId: tokExId, hopReceiptId: 'h1', slot: 'rx_mixed', jsonPath: '$.access_token', regex: '(.+)' },
-  ]) {
-    const r = await rpcCall(rpc, 'capability.seal', args)
-    assert.equal(r.ok, false)
-    assert.equal(r.error, SEAL_REGEX_RETIRED_ERROR)
-  }
-  assert.equal(getRunCustodyBudgetUsage(runId).sealTotal, 0, 'Retired regex rejections must burn ZERO seal budget')
-
-  // Structured selectors succeed cleanly and seal exact raw bytes without echoing them.
-  const structuredCases = [
-    { exchangeId: tokExId, slot: 'dollar_path', args: { jsonPath: '$.access_token', kind: 'bearer_token' }, expectedRaw: ACCESS_TOK },
-    { exchangeId: tokExId, slot: 'bare_path', args: { jsonPath: 'access_token', kind: 'bearer_token' }, expectedRaw: ACCESS_TOK },
-    { exchangeId: tokExId, slot: 'set_cookie', args: { setCookie: 'canary_sid' }, expectedRaw: COOKIE_VAL },
-    { exchangeId: authExId, slot: 'loc_query', args: { locationQuery: 'code' }, expectedRaw: LOC_CODE },
-  ]
-  for (const c of structuredCases) {
-    const r = await rpcCall(rpc, 'capability.seal', { exchangeId: c.exchangeId, hopReceiptId: 'h2', slot: c.slot, ...c.args })
-    assert.equal(r.ok, true, `Structured selector ${c.slot} failed: ${r.error ?? ''}`)
-    const handle = (r.result as { handle: string }).handle
-    assert.equal(rpc.capabilityVault.getMeta(handle)?.sha256, sha256(c.expectedRaw))
-    assert.equal(JSON.stringify(r).includes(c.expectedRaw), false)
-  }
-  assert.equal(getRunCustodyBudgetUsage(runId).sealTotal, 4)
 })
 
 function toPosixPath(p: string): string {
@@ -1317,7 +1046,8 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
     // `synthesizeInvariantsInWorker` left this set in Purge D2: its only production caller (v8 invariant
     // seeding) was deleted, so no host path synthesizes invariants at all (sandboxed or in-process).
     { file: 'src/server/proof-receipt.ts', symbol: 'verifyHostExpressionProbe' },
-    { file: 'src/server/kernel/support/structural-diff.ts', symbol: 'computeWorkerVisibleBodyDigest' },
+    // `computeWorkerVisibleBodyDigest` left this set in DEL-LEGACY Wave 2A-1: its only product path ran through the
+    // deleted `VerifyRpcServer` (`verify/rpc/**`) into the legacy `prove.signedUrlMint` handler.
     { file: 'src/server/kernel/support/signed-url-mint.ts', symbol: 'assessSignedUrlMintDifferential' },
   ]
   const requiredSymbolNames = new Set(REQUIRED_PRODUCTION_REACHABLE.map(r => r.symbol))
@@ -1369,12 +1099,23 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
     `R3-08 production-entry reachability failures:\n${unreachable.join('\n')}`,
   )
 
-  // 5d) AST call lock-in: verify-rpc.ts must call buildPersonaSecretNeedles and must not call duplicate personaSecrets.
-  const verifyRpcPath = join(REPO_ROOT, resolveCanonicalPath('src/server/verify-rpc.ts', loadRepoMoveLedger(REPO_ROOT)))
-  const verifyRpcSf = ts.createSourceFile(verifyRpcPath, readFileSync(verifyRpcPath, 'utf8'), ts.ScriptTarget.Latest, true)
-  const verifyRpcAst = collectAstCallsAndProps(verifyRpcSf, verifyRpcSf)
-  assert.ok(verifyRpcAst.callees.has('buildPersonaSecretNeedles'), 'src/server/verify-rpc.ts must call buildPersonaSecretNeedles')
-  assert.equal(verifyRpcAst.callees.has('personaSecrets'), false, 'src/server/verify-rpc.ts must not duplicate personaSecrets alongside buildPersonaSecretNeedles')
+  // 5d) AST call lock-in on the live coding-prove verification path (DEL-LEGACY retired verify/rpc + verify/script):
+  //     the production seam builds the prove host, and every proof round settles through the shared settlement core.
+  const codingProveHost = 'src/server/verify/coding-prove/prove-host.ts'
+  assert.ok(graph.reachableModules.has(codingProveHost), `${codingProveHost} must be reachable from a production entrypoint`)
+  assert.ok(graph.reachableSymbols.has(`${codingProveHost}::createCodingProveHost`), 'createCodingProveHost must be production-reachable')
+  const astOf = (rel: string) => {
+    const abs = join(REPO_ROOT, rel)
+    const sf = ts.createSourceFile(abs, readFileSync(abs, 'utf8'), ts.ScriptTarget.Latest, true)
+    return collectAstCallsAndProps(sf, sf)
+  }
+  assert.ok(
+    astOf('src/server/engine/coding-swarm/seam-kernel-port.ts').callees.has('createCodingProveHost'),
+    'the seam kernel port must build the coding-prove host',
+  )
+  assert.ok(astOf(codingProveHost).callees.has('settleRound'), 'prove-host.ts must settle every round through settleRound')
+  assert.equal(existsSync(join(REPO_ROOT, 'src/server/verify/rpc')), false, 'DEL-LEGACY: verify/rpc is deleted')
+  assert.equal(existsSync(join(REPO_ROOT, 'src/server/verify/script')), false, 'DEL-LEGACY: verify/script is deleted')
 })
 
 // ---------------------------------------------------------------------------
@@ -1841,59 +1582,6 @@ test('Check 11: C38/C43 — the live driver offers CODING_SWARM_TOOLS + COORDINA
   assert.deepEqual(option7ActiveTools(['bash']).map(t => t.name), ['bash'], 'a worker turn offers exactly bash')
   assert.deepEqual(option7ActiveTools([]), [], 'empty tool turns offer no schemas')
   assert.deepEqual(option7ActiveTools(['http_send', 'verify_finding']), [], 'an undeclared tool name is never offered')
-})
-
-test('Check 14: C23 — ctx.prove.* / ctx.promoteCapability: SDK bridge <-> plain runtime <-> VerifyRpcServer never drift', async () => {
-  // One SDK implementation: ctx.prove.* / ctx.promoteCapability are native VerifyContext members (staged kovo_verify.ts SDK).
-  assert.ok(Object.getOwnPropertyDescriptor(VerifyContext.prototype, 'prove')?.get, 'the staged SDK serves ctx.prove natively')
-  assert.equal(typeof VerifyContext.prototype.promoteCapability, 'function', 'the staged SDK serves ctx.promoteCapability natively')
-  assert.deepEqual([...UNIVERSAL_PROVE_SDK_METHODS], Object.keys(UNIVERSAL_PROVE_OPS), 'prompt methods mirror the SDK op table')
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant: makeGrant('http://127.0.0.1:9'),
-    runId: 'run-mode-d-dispatch',
-    assignmentId: 'mode-d-dispatch',
-    targetOrigins: ['http://127.0.0.1:9'],
-  })
-  await rpc.start()
-  try {
-    const unsupported = (r: RpcResp): boolean => (r.error ?? '').includes('Unsupported verification RPC operation')
-    assert.equal(unsupported(await rpcCall(rpc, 'prove.notAProof', {})), true, 'control: unknown ops stay unsupported')
-    for (const m of UNIVERSAL_PROVE_SDK_METHODS) {
-      const op = `prove.${m}`
-      assert.equal(UNIVERSAL_PROVE_OPS[m], op, `staged-SDK ctx.prove.${m} must send ${op}`)
-      assert.equal(unsupported(await rpcCall(rpc, op, {})), false, `VerifyRpcServer must dispatch ${op}`)
-    }
-    const promote = await rpcCall(rpc, PROMOTE_CAPABILITY_RPC_OP, { exchangeId: 'ex-unknown', leafPath: 'json:$.token' })
-    assert.equal(promote.ok, false)
-    assert.ok((promote.error ?? '').includes('host-witnessed'), 'VerifyRpcServer dispatches promoteCapability (fail-closed on unknown exchanges)')
-  } finally {
-    await rpc.close()
-  }
-})
-
-test('Check 17: C26 W1 — every ctx.prove.* RPC op forks { captureId }', async () => {
-  const PROVE_RPC_OPS = ['prove.accessBoundary', 'prove.isolation', 'prove.persistedMutation', 'prove.mutation', 'prove.headerContract',
-    'prove.revocation', 'prove.conservation', 'prove.differential', 'prove.oob', 'prove.race', 'prove.injection', 'prove.signedUrlMint',
-    'prove.fileBoundary', 'prove.authTakeover', 'prove.bindingHijack', 'prove.artifactReplay']
-  for (const m of UNIVERSAL_PROVE_SDK_METHODS) assert.ok(PROVE_RPC_OPS.includes(UNIVERSAL_PROVE_OPS[m]), `ctx.prove.${m} op is covered`)
-  const rpc = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant: makeGrant('http://127.0.0.1:9'),
-    runId: 'run-capture-fork-contract',
-    assignmentId: 'capture-fork-contract',
-    targetOrigins: ['http://127.0.0.1:9'],
-  })
-  await rpc.start()
-  try {
-    // An unknown captureId fails loudly on EVERY op: no op silently ignores the captured template and sends a bare arm.
-    for (const op of PROVE_RPC_OPS) {
-      const out = await rpcCall(rpc, op, { captureId: 'cw-contract-unknown', persona: 'alice' })
-      assert.match(out.error ?? '', /Unknown captured template "cw-contract-unknown"/, `${op} resolves { captureId }`)
-    }
-  } finally {
-    await rpc.close()
-  }
 })
 
 test('Check 18: C53 SE-53-10/11 — prove-host carrier guard unwraps JSON-in-string carriers; booleanPair mints sqlBreakout', async t => {

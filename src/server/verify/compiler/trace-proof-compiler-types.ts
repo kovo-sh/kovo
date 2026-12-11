@@ -4,7 +4,6 @@
  * Split verbatim out of the former `src/server/trace-proof-compiler.ts` facade (deleted).
  */
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
-import type { UniqueFreshRegistry } from '../script/trace-proof-unique-fresh.ts'
 
 export type { RecordedRequestExchange }
 export interface ExploitTraceSubmission {
@@ -130,29 +129,6 @@ export interface CollectionFreshIdPlan {
   afterStepIdx: number
   firstConsumerStepIdx: number
   used: boolean
-}
-export interface BindingState {
-  plans: StepPlan[]
-  allowedSet: ReadonlySet<string> | undefined
-  blocked: ReadonlySet<string>
-  warnings: string[]
-  inferredBindings: BindingRecord[]
-  sealMap: Map<string, SealSpec>
-  varMap: Map<string, VarSpec>
-  freshIdMap: Map<string, VarSpec>
-  valueIndex: Map<string, ExtractedSource>
-  shortValueIndex: Map<string, ExtractedSource>
-  freshIdIndex: Map<string, ExtractedSource>
-  sealedValues: Map<string, number>
-  collectionFreshList: CollectionFreshIdPlan[]
-  collectionFreshByOrigId: Map<string, CollectionFreshIdPlan>
-  edges: CompiledEdge[]
-  edgeKeys: Map<string, number>
-  needsSha256: boolean
-  sealN: number
-  varN: number
-  freshIdN: number
-  uniqueFresh: UniqueFreshRegistry
 }
 export interface CrossOwnerCompileCtx {
   readonly allow: boolean

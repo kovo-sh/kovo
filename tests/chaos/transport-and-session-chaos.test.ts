@@ -12,7 +12,6 @@
  *   5. 12-worker concurrent SQLite write contention.
  */
 import assert from 'node:assert/strict'
-import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -32,16 +31,7 @@ import { redact, redactHeaders, redactJsonValue, redactZdrJsonValue, SENSITIVE_H
 import { SseToolCallArgTracker, TOOL_CALL_JSON_REPAIR_HINT } from '../../src/server/runtime/llm/provider.ts'
 import type { Run, Store as StoreType } from '../../src/server/store.ts'
 import { Store } from '../../src/server/store.ts'
-import {
-  VERIFY_NONCE_ENV,
-  VERIFY_RPC_CONTEXT_ENV,
-  VERIFY_RPC_SOCKET_ENV,
-  VERIFY_RPC_TOKEN_ENV,
-  VerifyRpcServer,
-} from '../../src/server/verify/rpc/verify-rpc.ts'
-import { VerifyContext } from '../../worker/kovo_verify/kovo_verify.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
-import { withEnv } from '../helpers/with-env.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -400,154 +390,6 @@ test('2c: *Salt-keyed signing material is value-redacted in JSON / HTML / CSS / 
   } finally {
     dispose()
     await closeLoopback(target.server)
-  }
-})
-
-// ===========================================================================
-// 3. Messy Tool-Arg & Alias Chaos (`hmac_sign` / `hash` / `http_send` / malformed JSON)
-// ===========================================================================
-
-const P3_SIGNING_KEY = 'synCanarySigningKey7hQ2mZ9rT4wX8vB3nK6pL1'
-const P3_API_TOKEN = 'synCanaryApiToken3fR8kW2qM7xZ5vN9bH4tJ6c'
-
-function bindVerifyEnv(server: VerifyRpcServer): () => void {
-  const env = withEnv({
-    [VERIFY_RPC_SOCKET_ENV]: server.socketPath,
-    [VERIFY_RPC_TOKEN_ENV]: join(server.hostDir, 'token'),
-    [VERIFY_RPC_CONTEXT_ENV]: join(server.hostDir, 'context.json'),
-    [VERIFY_NONCE_ENV]: server.nonce,
-  })
-  return () => env[Symbol.dispose]()
-}
-
-async function expectActionableError(fn: () => Promise<unknown>, pattern: RegExp, label: string): Promise<Error> {
-  let caught: unknown
-  try { await fn() } catch (err) { caught = err }
-  assert.ok(caught instanceof Error, `${label}: must throw an Error (never silently succeed)`)
-  assert.match(caught.message, pattern, `${label}: diagnostic must be actionable`)
-  assert.ok(caught.message.length >= 20, `${label}: diagnostic must not be terse/empty`)
-  return caught
-}
-
-test('3: hmac_sign / hash alias chaos, nested cap:* substitution in http_send, crisp failures on missing/invalid handles', async () => {
-  const received: Array<{ path: string; headers: Record<string, string | string[] | undefined>; body: string }> = []
-  const fixture = await listenLoopback((req, body, res) => {
-    const u = new URL(req.url ?? '/', 'http://x')
-    received.push({ path: u.pathname + u.search, headers: req.headers, body })
-    if (u.pathname === '/api/v1/service-meta') return sendJson(res, 200, { signingKey: P3_SIGNING_KEY, apiToken: P3_API_TOKEN, region: 'eu' })
-    if (u.pathname === '/api/v1/echo') {
-      // Respond with digests only: the fixture confirms receipt without reflecting raw material.
-      return sendJson(res, 200, { bodySha: createHash('sha256').update(body).digest('hex'), ok: true })
-    }
-    return sendJson(res, 404, { error: 'not found' })
-  })
-  const server = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant: makeMultiOriginGrant([fixture.origin], [fixture.port]),
-    runId: `run-chaos-p3-${randomUUID().slice(0, 8)}`,
-    assignmentId: 'assign-chaos-p3',
-    targetOrigins: [fixture.origin],
-  })
-  await server.start()
-  const restore = bindVerifyEnv(server)
-  try {
-    const ctx = new VerifyContext()
-    const meta = await ctx.http_send('/api/v1/service-meta', { role: 'probe' })
-    assert.equal(meta.status, 200)
-    const keyCap = await ctx.seal_capability({ exchange: meta, hopReceiptId: '1', slot: 'signing_key', jsonPath: '$.signingKey', kind: 'hmac_key' })
-    const tokCap = await ctx.seal_capability({ exchange: meta, hopReceiptId: '1', slot: 'api_token', jsonPath: '$.apiToken' })
-    assert.match(keyCap.handle, /^cap:hop_1:signing_key/)
-    assert.match(tokCap.handle, /^cap:hop_1:api_token/)
-
-    // --- hmac_sign: every handle alias x every payload alias yields a sealed, custody-preserving
-    // signature handle; the host resolves it on the wire to the exact HMAC of the payload.
-    const payloadObj = { action: 'export', tenant: 'org_a', n: 1 }
-    const payloadStr = JSON.stringify(payloadObj)
-    const expectedSig = createHmac('sha256', P3_SIGNING_KEY).update(payloadStr).digest('hex')
-    const handleAliases = ['secretHandle', 'handle', 'capability', 'keyHandle'] as const
-    const payloadAliases = ['payload', 'data', 'body', 'message'] as const
-    const sigHandles: Array<{ label: string; handle: string }> = []
-    for (const h of handleAliases) {
-      for (const p of payloadAliases) {
-        const sig = await ctx.hmac_sign({ [h]: keyCap.handle, [p]: payloadStr, alg: 'sha256', encoding: 'hex' })
-        assert.match(sig.handle, /^cap:hop_[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$/, `hmac_sign alias ${h}/${p} returns a sealed handle`)
-        assert.equal(sig.signature, sig.handle, 'signature alias mirrors the sealed handle (raw MAC never worker-visible)')
-        assert.equal(sig.derivedHandle, sig.handle)
-        assert.ok(sig.exchangeId.length > 0)
-        sigHandles.push({ label: `${h}/${p}`, handle: sig.handle })
-      }
-    }
-    // Object payload is canonically serialized; sealed-result object accepted as the handle; positional form.
-    sigHandles.push({ label: 'keyHandle=sealedResult/data=object', handle: (await ctx.hmac_sign({ keyHandle: keyCap, data: payloadObj })).handle })
-    sigHandles.push({ label: 'positional', handle: (await ctx.hmac_sign(keyCap.handle, payloadStr, 'sha256')).handle })
-    // Each call mints a fresh per-call derived capability; every alias spelling must resolve to the same MAC.
-    assert.equal(new Set(sigHandles.map(s => s.handle)).size, sigHandles.length, 'each hmac_sign call mints its own derived handle')
-    for (const { label, handle } of sigHandles) {
-      const before = received.length
-      const r = await ctx.http_send('/api/v1/echo', { method: 'POST', role: 'probe', headers: { 'X-Signature': handle }, textBody: payloadStr })
-      assert.equal(r.status, 200)
-      const wire = received.slice(before).find(x => x.path === '/api/v1/echo')
-      assert.equal(wire?.headers['x-signature'], expectedSig, `hmac_sign ${label}: host resolves handle to the exact HMAC on the wire`)
-      assert.equal(wire?.body, payloadStr)
-    }
-
-    // --- hash: handle aliases resolve to the same host-attested digest of the sealed value.
-    const expectedDigest = createHash('sha256').update(P3_API_TOKEN).digest('hex')
-    for (const h of ['inputHandle', 'handle', 'capability', 'secretHandle', 'sourceHandle'] as const) {
-      const d = await ctx.hash({ [h]: tokCap.handle, alg: 'sha256', encoding: 'hex' })
-      assert.equal(d.digest, expectedDigest, `hash alias ${h}`)
-    }
-    assert.equal((await ctx.hash(tokCap.handle)).digest, expectedDigest)
-
-    // --- Missing / empty / invalid handles fail crisply and name the fix (never an empty-key HMAC).
-    await expectActionableError(() => ctx.hmac_sign({ payload: payloadStr }), /secretHandle is empty.*seal_capability/s, 'hmac_sign missing handle')
-    await expectActionableError(() => ctx.hmac_sign({ secretHandle: '   ', payload: payloadStr }), /secretHandle is empty/, 'hmac_sign blank handle')
-    await expectActionableError(() => ctx.hash({ alg: 'sha256' } as never), /inputHandle is empty.*seal_capability/s, 'hash missing handle')
-    await expectActionableError(() => ctx.hmac_sign({ secretHandle: 'cap:hop_9:never_sealed', payload: payloadStr }), /cap:hop_9:never_sealed|unknown|not found|capability/i, 'hmac_sign unknown handle')
-    await expectActionableError(() => ctx.hash({ inputHandle: 'cap:hop_9:never_sealed' }), /cap:hop_9:never_sealed|unknown|not found|capability/i, 'hash unknown handle')
-
-    // --- http_send: nested cap:* substitution inside deep JSON objects, arrays, and headers.
-    const before = received.length
-    const sent = await ctx.http_send('/api/v1/echo', {
-      method: 'POST',
-      role: 'probe',
-      headers: { 'X-Api-Key': tokCap.handle, 'X-Trace': 'chaos-p3' },
-      json: {
-        level1: { level2: { level3: { token: tokCap.handle, keep: 'literal' } } },
-        list: [{ deep: [tokCap.handle, 'plain'] }, 7, null],
-        note: 'no handle here',
-      },
-    })
-    assert.equal(sent.status, 200)
-    const wire = received.slice(before).find(r => r.path === '/api/v1/echo')
-    assert.ok(wire, 'echo fixture must receive the request')
-    const wireJson = JSON.parse(wire.body) as { level1: { level2: { level3: { token: string; keep: string } } }; list: [{ deep: [string, string] }, number, null]; note: string }
-    assert.equal(wireJson.level1.level2.level3.token, P3_API_TOKEN, 'deep object cap:* resolved host-side')
-    assert.equal(wireJson.level1.level2.level3.keep, 'literal', 'sibling literals preserved')
-    assert.equal(wireJson.list[0].deep[0], P3_API_TOKEN, 'nested array cap:* resolved host-side')
-    assert.deepEqual([wireJson.list[0].deep[1], wireJson.list[1], wireJson.list[2], wireJson.note], ['plain', 7, null, 'no handle here'], 'payload structure never erased')
-    assert.equal(wire.headers['x-api-key'], P3_API_TOKEN, 'header cap:* resolved host-side')
-    assert.equal(wire.headers['x-trace'], 'chaos-p3')
-    // Worker-visible exchange never echoes the resolved raw value.
-    assertNoCanaryLeak(JSON.stringify(sent), [P3_API_TOKEN, P3_SIGNING_KEY], 'http_send worker-visible result')
-
-    // --- Unresolvable cap:* handles fail closed instead of passing through or erasing the payload.
-    const beforeBad = received.length
-    await expectActionableError(() => ctx.http_send('/api/v1/echo', {
-      method: 'POST', role: 'probe', json: { outer: { inner: ['cap:hop_77:missing_slot'] } },
-    }), /cap:hop_77:missing_slot|unknown|not found|unresolv|capability/i, 'http_send unknown nested json handle')
-    await expectActionableError(() => ctx.http_send('/api/v1/echo', {
-      method: 'POST', role: 'probe', headers: { 'X-Api-Key': 'cap:hop_77:missing_slot' }, json: { a: 1 },
-    }), /cap:hop_77:missing_slot|unknown|not found|unresolv|capability/i, 'http_send unknown header handle')
-    assert.equal(received.slice(beforeBad).filter(r => r.path === '/api/v1/echo').length, 0, 'unresolvable handles never reach the wire')
-
-    // --- Missing URL / target fails crisply.
-    await expectActionableError(() => ctx.http_send('' as never, { role: 'probe' }), /url|path|target|origin/i, 'http_send missing url')
-    await expectActionableError(() => ctx.http_send(undefined as never, { role: 'probe' }), /url|path|target|origin/i, 'http_send undefined url')
-  } finally {
-    restore()
-    await server.close()
-    await closeLoopback(fixture.server)
   }
 })
 

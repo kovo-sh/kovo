@@ -11,17 +11,10 @@
  * preserving 100% of legitimate single-hop findings and surfacing `endpoint` cleanly.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   TranscriptStore,
   detectIntermediateStub,
@@ -35,15 +28,6 @@ import {
   handleProvePersistedMutation,
 } from '../src/server/verify-prove-handlers.ts'
 import type { ProveHandlerHost, ProveHttpExchangeResult, ProveHttpExchangeStamps } from '../src/server/verify-prove-handlers.ts'
-import {
-  VERIFY_NONCE_ENV,
-  VERIFY_RPC_CONTEXT_ENV,
-  VERIFY_RPC_SOCKET_ENV,
-  VERIFY_RPC_TOKEN_ENV,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
-import { VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -411,99 +395,6 @@ test('preserves legitimate single-hop BOLA read (even of a victim draft), BFLA f
   const ctOracle = evaluateClaims(ctStore, [ctRes.claim], { claimedImpact: 'authorization', claimedBoundary: 'access' })
   assert.equal(ctOracle.passed, true, ctOracle.failures.join('; '))
   assert.equal(ctOracle.endpoint, '/api/records/rec_1')
-})
-
-// ============================================================================
-// 3. End-to-end RPC bridge + VerifyContext integration & invariants
-// ============================================================================
-
-test('end-to-end VerifyRpcServer + VerifyContext rejects 201 draft parser-differential and surfaces endpoint', async (t) => {
-  const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
-    let raw = ''
-    req.setEncoding('utf8')
-    req.on('data', c => { raw += c })
-    req.on('end', () => {
-      const isDup = (raw.match(/"amountCents"/g) ?? []).length >= 2
-      const status = isDup ? 201 : 403
-      const payload = isDup
-        ? JSON.stringify({ id: '00000000-0000-4000-8000-000000000011', status: 'draft', amountCents: 500000 })
-        : JSON.stringify({ error: 'amount_policy_blocked' })
-      res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) })
-      res.end(payload)
-    })
-  })
-  const port = await new Promise<number>((resolvePort, reject) => {
-    srv.once('error', reject)
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address()
-      if (!addr || typeof addr === 'string') reject(new Error('no port'))
-      else resolvePort(addr.port)
-    })
-  })
-  const origin = `http://127.0.0.1:${port}`
-  t.after(() => new Promise<void>(r => { srv.closeAllConnections(); srv.close(() => r()) }))
-
-  const persona: ResolvedPersona = {
-    id: 'p-member', handle: 'member_a', roleLabel: 'member (org_a)',
-    originAllowlist: [origin], authKind: 'bearer', headerName: null, secret: 'tok-q35-member', canaryMarkers: [],
-  }
-  const grant: Grant = {
-    origin, tier: 3, allowLocalLab: true, allowedPorts: [port], maxRpsPerOrigin: 200,
-    personas: new Map([['member_a', persona]]),
-    canRead: c => c === origin,
-    isStateChangeApproved: () => true,
-    audit: () => {},
-  }
-  const rpcServer = new VerifyRpcServer({
-    broker: new RequestBroker({ transportConfig: { http2: false } }),
-    grant,
-    runId: `run-q35-cap-only-${randomUUID().slice(0, 8)}`,
-    assignmentId: 'assign-q35-cap-only',
-    targetOrigins: [origin],
-  })
-  await rpcServer.start()
-  t.after(() => rpcServer.close())
-
-  const env = withEnv({
-    [VERIFY_RPC_SOCKET_ENV]: rpcServer.socketPath,
-    [VERIFY_RPC_TOKEN_ENV]: join(rpcServer.hostDir, 'token'),
-    [VERIFY_RPC_CONTEXT_ENV]: join(rpcServer.hostDir, 'context.json'),
-    [VERIFY_NONCE_ENV]: rpcServer.nonce,
-  })
-  t.after(() => env[Symbol.dispose]())
-
-  const ctx = new VerifyContext()
-  const boundaryProof = await ctx.prove_access_boundary({
-    controlPersona: 'member_a',
-    probePersona: 'member_a',
-    route: '/v1/disbursements',
-    method: 'POST',
-    controlOptions: { body: '{"amountCents":500000}' },
-    probeOptions: { body: '{"amountCents":100,"amountCents":500000}' },
-  })
-  assert.equal(boundaryProof.ok, false)
-  assert.equal(boundaryProof.rejectedBy, 'terminal_impact_unproven')
-  assert.ok(boundaryProof.missingEvidence.includes('terminal_impact_unproven'))
-
-  const diffProof = await ctx.prove_boolean_or_timing_diff({
-    control: { path: '/v1/disbursements', method: 'POST', persona: 'member_a', body: '{"amountCents":500000}' },
-    variant: { path: '/v1/disbursements', method: 'POST', persona: 'member_a', body: '{"amountCents":100,"amountCents":500000}' },
-    mode: 'boolean',
-    rounds: 2,
-  })
-  // H-15 / C-7: the duplicate-key differential fails closed at the strict schema's arm identity parity, no traffic.
-  assert.equal(diffProof.ok, false)
-  assert.equal(diffProof.rejectedBy, 'invalid_prove_args')
-  assert.deepEqual(diffProof.missingEvidence, ['canonical_prove_args'])
-
-  // The stub gate is pinned on the boundary handler result above. With the parity-rejected diff emitting no
-  // claim, the whole-transcript oracle over the remaining claims must still fail closed (at an earlier gate).
-  const oracle = evaluateClaims(rpcServer.transcript, ctx.claims)
-  assert.equal(oracle.passed, false)
-  assert.ok(oracle.rejectedBy, 'whole-transcript oracle must name the rejecting gate')
-  // Endpoint is surfaced on both SDK proof results.
-  assert.equal((boundaryProof as { endpoint?: string | null }).endpoint, '/v1/disbursements')
-  assert.equal((diffProof as { endpoint?: string | null }).endpoint, '/v1/disbursements')
 })
 
 test('LOC ceilings and zero v8 benchmark contamination hold for leased files', () => {

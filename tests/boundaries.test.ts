@@ -1162,7 +1162,6 @@ test('WS-20 AST lint: zero unallowlisted non-literal RegExp calls in src/server/
     'src/server/proof-receipt.ts': 2,
     'src/server/replay-verifier.ts': 1,
     'src/server/v8-oracle-hydrate.ts': 1,
-    'src/server/verify/rpc/verify-rpc-request.ts': 3,
   }
 
   const hitsByFile = new Map<string, string[]>()
