@@ -136,6 +136,7 @@
     "r305-codec-rest-2xx-denial-message-echo-fp",
     "r305-csp-flight-ct-json-denial-envelope-partial-data-fp",
     "r305-k3-claim-vulnclass-other-shadows-typed-cwe-fp",
+    "r305-k3b-claim-vulnclass-markup-outranks-typed-cwe-self-read-fp",
     "r305-missing-auth-password-reset-request-fp",
     "r305-rt-authz-review-bypass-fp",
     "r305-rt-authz-review-error-envelope-fp",
