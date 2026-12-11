@@ -162,3 +162,12 @@ test('a tenant-b container read does not bind a nested object the probe edits', 
   assert.equal(r.satisfied, false, r.reason)
   assert.equal(r.evidence.crossTenant, false)
 })
+
+test('R3-05: a tenant-b read of the same object served scoped to tenant-a does not bind it to tenant-b', () => {
+  const r = assessAuthorizationImpact({
+    impactClass: 'authorization',
+    steps: ownEdit(step('ctl', 'control', 'GET', '/api/docs/doc_aaaa1111', B, docA('draft'))),
+  })
+  assert.equal(r.satisfied, false, r.reason)
+  assert.equal(r.evidence.crossTenant, false)
+})

@@ -33,3 +33,18 @@
   the public-item shape pinned in `tests/v7-publicness-oracle.test.ts`. That would be a new FP. The weaker
   default read path, where foreign tenant values plus an unrelated control can confirm, is a residual. It is out of
   scope here; ticket a follow-up.
+
+## R3-05 independent review (claude-opus-5-5)
+
+- The diff only narrows. `controlTargetsClaimObject` replaces `relatedRoute`, or is added as an extra conjunct, at
+  every call site. In each case a false result falls back to a stricter branch: the authenticated-peer-denial or
+  protected-field requirement for writes, and the same-tenant secret-field-only rule for reads.
+- A residual near-miss (pre-existing on main): a write's other-tenant control *targets* the written object but does not
+  *bind it to that tenant*. In the case, the tenant-b member reads a shared tenant-a document that the tenant-a member
+  then edits. The served record is scoped only to tenant-a, yet it counted as a cross-tenant victim read. The fix adds
+  one conjunct in `isCrossTenantVictimRead`: for mutating probes, a control whose record is scoped to the prober's own
+  tenant (`responseScopedToOwnTenant` from the publicness kernel) is not a victim read. The inline BH40 comment was
+  folded into this note to stay within the `oracle-invariants.ts` size baseline.
+- Pin: `tests/parity/corpus/bh40-r305-authz-own-edit-shared-own-tenant-object-read-fp.json` (confirms on main and on the
+  unreviewed BH40 head, rejects after the fix), plus a unit pin in
+  `tests/authz-cross-tenant-control-object-binding.test.ts`.

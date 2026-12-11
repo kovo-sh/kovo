@@ -1669,13 +1669,13 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
   if (originGap && !originGap.ok) return no(`${originGap.rejectedBy}: ${originGap.reason}`)
   const probeRank = roleRank(probe.actor.role)
   const resourceTenant = input.resourceTenant?.toLowerCase() ?? null
-  // BH40: a write's other-tenant control must target the written object; reads keep the strict cross-tenant branch.
   const isCrossTenantVictimRead = (control: ImpactStep): boolean =>
     stepReadsState(control) &&
     isSuccess(control.status) &&
     control.json !== undefined &&
     (mutatingProbe ? controlTargetsClaimObject : relatedRoute)(control, probe) &&
-    actorsAreCrossTenant(control.actor, probe.actor)
+    actorsAreCrossTenant(control.actor, probe.actor) &&
+    !(mutatingProbe && responseScopedToOwnTenant({ ...control, actor: probe.actor }, steps))
   const crossTenantControlRead = controls.some(isCrossTenantVictimRead)
   const sameTenantControlRead = controls.some(
     control =>
