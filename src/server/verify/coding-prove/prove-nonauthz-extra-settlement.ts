@@ -6,6 +6,8 @@
  * (`ORACLE_SPEC_REGISTRY` `roleAliases`, canonical tag first); settlement params are the round's effective args
  * (`--args` overlaid with `kovo.bind({ params })`).
  */
+import { existsSync } from 'node:fs'
+import { posix } from 'node:path'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
@@ -32,8 +34,14 @@ import { attestSignedUrlHandler } from '../inline/non-authz-dispatch.ts'
 import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { signedUrlMintPrivilege } from './prove-persona-privilege.ts'
-import { nonAuthzMintLedgerOf } from './prove-host-mints.ts'
-import { evidenceFactLog, FACT_LOG_UNBOUND, FS_SENTINEL_UNAVAILABLE } from './prove-host-ports.ts'
+import { nonAuthzMintLedgerOf, type FsSentinelRecord } from './prove-host-mints.ts'
+import {
+  evidenceFactLog,
+  FACT_LOG_UNBOUND,
+  FS_SENTINEL_READ_ONLY,
+  FS_SENTINEL_UNAVAILABLE,
+} from './prove-host-ports.ts'
+import { isFsSentinelWriteMode } from './prove-fs-sentinel-site.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -75,9 +83,6 @@ const FILE_BOUNDARY_FIX: Readonly<Partial<Record<FileBoundaryReasonCode, string>
     "webRoot must be the target's own absolute served / upload dir (never / or a parent of the OS temp dir): " +
     `${FS_SENTINEL_MINT} plants s.path outside it.`,
   sentinel_location_invalid: `webRoot must be an absolute, normalised path: ${FS_SENTINEL_MINT}.`,
-  sentinel_absent_from_variant:
-    "role:'variant' must read s.path out of root (enough '../' segments before it, or absolute s.path) so its " +
-    '2xx body returns the secret.',
   benign_control_tripped_sentinel:
     "role:'benignControl' must request an in-root benign name on the same route, never s.path / s.dir.",
   no_out_of_root_write:
@@ -113,6 +118,11 @@ export function settleFileBoundary(
   if (core.fsSentinels.kind === 'unavailable') {
     const why = `no target-reachable FS sentinel mount backs this prove host (${core.fsSentinels.reason})`
     return rejectedSettlement(pathTemplate, FS_SENTINEL_UNAVAILABLE, why, 'file_boundary')
+  }
+  // A read-only lab mount carries only its pre-planted read sentinel: write modes fail closed (never a host temp dir).
+  if (core.fsSentinels.kind === 'mounted_lab_read_only' && isFsSentinelWriteMode(mode)) {
+    const why = `${mode} needs a host-writable sentinel dir; this run's lab sentinel mount is read-only (out_of_root_read only)`
+    return rejectedSettlement(pathTemplate, FS_SENTINEL_READ_ONLY, why, 'file_boundary')
   }
   const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
   if (!rec) {
@@ -158,11 +168,12 @@ export function settleFileBoundary(
       benignControl: sealRoundExchange(core, benignControl),
       variant: sealRoundExchange(core, variant),
     })
-    return relayFileBoundary(v, variant, [
-      baseline.exchangeId,
-      benignControl.exchangeId,
-      variant.exchangeId,
-    ])
+    return relayFileBoundary(
+      v,
+      variant,
+      [baseline.exchangeId, benignControl.exchangeId, variant.exchangeId],
+      () => fileBoundaryReadFacts(rec, variant, benignControl),
+    )
   }
 
   if (!benignControl || !variant || benignControl.exchangeId === variant.exchangeId) {
@@ -209,20 +220,55 @@ export function settleFileBoundary(
     variant: sealRoundExchange(core, variant),
     snapshotAfterProbe: attestSnap(snapAfterProbe),
   })
-  return relayFileBoundary(v, variant, [benignControl.exchangeId, variant.exchangeId])
+  return relayFileBoundary(v, variant, [benignControl.exchangeId, variant.exchangeId], null)
 }
+
+/**
+ * Host facts behind an `out_of_root_read` variant that missed the sentinel (kernel `variant_not_2xx` /
+ * `sentinel_absent_from_variant`): the variant's status + body size, whether it replayed the benign control's body or
+ * reflected only the sentinel's file name, and whether the host still holds the sentinel file. Never body bytes.
+ */
+function fileBoundaryReadFacts(
+  rec: FsSentinelRecord,
+  variant: RecordedRoundExchange,
+  benignControl: RecordedRoundExchange,
+): string {
+  const body = variant.responseBody
+  const kind = rec.access === 'pre_planted_read_only' ? 'pre-planted read-only' : 'host-planted'
+  const held = existsSync(rec.hostSecretPath) ? 'present on the host' : 'MISSING on the host'
+  const sentinel = `${kind} sentinel s.path=${rec.path} (${held})`
+  const got = `role:'variant' got HTTP ${variant.status} with a ${body.length}-byte body`
+  if (variant.status < 200 || variant.status > 299)
+    return `${got} (non-2xx): the target refused or failed the request before any file bytes came back; ${sentinel}.`
+  if (body === benignControl.responseBody)
+    return `${got} identical to role:'benignControl': the target served the in-root / default file; ${sentinel}.`
+  if (body.includes(posix.basename(rec.path)))
+    return `${got} echoing the sentinel's file name but not its contents (path reflected, not read); ${sentinel}.`
+  return `${got} carrying neither the sentinel secret nor its file name (the path did not resolve to it); ${sentinel}.`
+}
+
+/** Kernel read misses whose repair is the host's own facts about the variant (never a hardcoded traversal hint). */
+const READ_MISS_CODES: ReadonlySet<FileBoundaryReasonCode> = new Set([
+  'variant_not_2xx',
+  'sentinel_absent_from_variant',
+])
 
 function relayFileBoundary(
   v: ReturnType<typeof evaluateFileBoundaryOracle>,
   variant: RecordedRoundExchange,
   exchangeIds: readonly string[],
+  readFacts: (() => string) | null,
 ): RoundExecutionResult {
   const pathTemplate = normalizePathTemplate(variant.path)
   if (!v.confirmed) {
+    const facts =
+      readFacts && v.rejectedBy && READ_MISS_CODES.has(v.rejectedBy) ? readFacts() : null
+    const fix =
+      facts ?? ((v.rejectedBy && FILE_BOUNDARY_FIX[v.rejectedBy]) || routeNote('file_boundary'))
     return rejectedSettlement(
       pathTemplate,
       machineCode('file_boundary_rejected', v.rejectedBy, v.reasonCode),
-      `${(v.rejectedBy && FILE_BOUNDARY_FIX[v.rejectedBy]) || routeNote('file_boundary')} (${v.reason})`,
+      `${fix} (${v.reason})`,
       'file_boundary',
     )
   }

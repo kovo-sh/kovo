@@ -90,8 +90,8 @@ import type { VerifySettlementSource } from './swarm-floor.ts'
 
 /**
  * Where the run's `kovo.mint('fsSentinel')` plants: `mounted_lab` hands the containerized target's lab mount port
- * (`labFsSentinelPortOf`, which is itself `unavailable` for a missing / read-only mount); `host_local_tmp` declares the
- * target host-colocated (an in-process / loopback fixture sharing the host filesystem).
+ * (`labFsSentinelPortOf`: read-only mount -> `mounted_lab_read_only`, none -> `unavailable`); `host_local_tmp`
+ * declares the target host-colocated (an in-process / loopback fixture sharing the host filesystem).
  */
 export type SeamFsSentinelBinding =
   | { readonly kind: 'mounted_lab'; readonly port: ProveFsSentinelPort }
@@ -100,21 +100,21 @@ export type SeamFsSentinelBinding =
 declare module '../index.ts' {
   interface V9Option7ExecutionSeam {
     /**
-     * The run's declared FS sentinel binding (in-process cells always declare one). A hosted seam that declares none
-     * resolves to `host_local_tmp` (`seam_fs_sentinel_undeclared`), counted as `kernel.fs_sentinel_undeclared`.
+     * The run's declared FS sentinel binding (live sessions: the run's lab mount; in-process cells: theirs). A seam
+     * that declares none fails closed `unavailable` (`seam_fs_sentinel_undeclared`), never a host temp dir.
      */
     readonly v9FsSentinel?: SeamFsSentinelBinding
   }
 }
 
-/** The prove host's sentinel port for the seam's declared binding (an undeclared binding is counted, never silent). */
+/** The prove host's sentinel port for the seam's declared binding (undeclared: counted + `unavailable`, fail closed). */
 export function seamFsSentinelPort(
   binding: SeamFsSentinelBinding | undefined,
   bump: (name: string) => void,
 ): ProveFsSentinelPort {
   if (binding === undefined) {
     bump('kernel.fs_sentinel_undeclared')
-    return { kind: 'host_local_tmp', reason: 'seam_fs_sentinel_undeclared' }
+    return { kind: 'unavailable', reason: 'seam_fs_sentinel_undeclared' }
   }
   switch (binding.kind) {
     case 'mounted_lab':

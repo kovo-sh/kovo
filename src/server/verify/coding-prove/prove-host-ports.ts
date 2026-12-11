@@ -210,7 +210,10 @@ export const FS_SENTINEL_LOCK_KEY = 'fs-sentinel:write'
  * lab container that bind-mounts `mount.hostDir/write` at `mount.writeDir`, so each round plants its own subtree there and
  * the script receives container-visible paths; sentinel rounds on the shared mount hold `rwLock` (`FS_SENTINEL_LOCK_KEY`:
  * write modes exclusive, reads shared). `host_local_tmp`: the target shares the host filesystem (an in-process / loopback
- * fixture), so the OS temp dir is reachable. `unavailable`: no target-reachable mount exists; the mint fails closed
+ * fixture), so the OS temp dir is reachable. `mounted_lab_read_only`: a warm / pre-started lab whose read sentinel was
+ * planted into the running container (`mount.readPath`, secret held host-side in `<hostDir>/read`) and that exposes no
+ * host-writable dir: `out_of_root_read` proves against that pre-planted sentinel, write modes fail closed
+ * (`fs_sentinel_read_only`). `unavailable`: no target-reachable mount exists; the mint fails closed
  * (`fs_sentinel_unavailable`) instead of planting a host temp file the target can never touch.
  */
 export type ProveFsSentinelPort =
@@ -219,22 +222,26 @@ export type ProveFsSentinelPort =
       readonly mount: LabFsSentinelMount
       readonly rwLock: ProveRwLock
     }
+  | { readonly kind: 'mounted_lab_read_only'; readonly mount: LabFsSentinelMount }
   | { readonly kind: 'host_local_tmp'; readonly reason: string }
   | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** Machine code of a write-mode `file_boundary` mint / round refused on a read-only sentinel mount. */
+export const FS_SENTINEL_READ_ONLY = 'fs_sentinel_read_only'
 
 /** Machine code of a sentinel mint / `file_boundary` round refused for want of a target-reachable mount. */
 export const FS_SENTINEL_UNAVAILABLE = 'fs_sentinel_unavailable'
 
 /**
- * The port over a lab's sentinel mount: `mounted_lab` (with a fresh lock) for a writable mount, else `unavailable` (no
- * mount: `absentReason`; a read-only warm-lab mount exposes no host-writable dir the host can plant per-round trees in).
+ * The port over a lab's sentinel mount: `mounted_lab` (with a fresh lock) for a writable mount, `mounted_lab_read_only`
+ * for a read-only warm-lab mount (reads its pre-planted sentinel; no host-writable dir for per-round trees), else
+ * `unavailable` (no mount: `absentReason`).
  */
 export function labFsSentinelPortOf(
   mount: LabFsSentinelMount | undefined,
   absentReason: string,
 ): ProveFsSentinelPort {
   if (!mount) return { kind: 'unavailable', reason: absentReason }
-  if (mount.readOnly === true)
-    return { kind: 'unavailable', reason: 'lab_fs_sentinel_mount_read_only' }
+  if (mount.readOnly === true) return { kind: 'mounted_lab_read_only', mount }
   return { kind: 'mounted_lab', mount, rwLock: createProveRwLock() }
 }
