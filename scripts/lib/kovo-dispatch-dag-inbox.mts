@@ -2,7 +2,7 @@
  * kovo-dispatch `--dag` live append inbox: `--append <run-id|latest>` drops one job (or a mini-DAG) into an
  * already-running `--dag` batch instead of spawning a second dispatcher (one process, one completion summary).
  *
- * Runner side (`openDagRun`, wired by kovo-dispatch.mjs into `runDagDispatch` -> `runDag({ live })`):
+ * Runner side (`openDagRun`, wired by the dispatcher CLI into `runDagDispatch` -> `runDag({ live })`):
  *   `${KOVO_STATE_DIR:-~/.config/kovo}/dag-runs/<run-id>/` (mode 0700) holds `meta.json` (pid, startTs, repo,
  *   baseRef, waveTitle, appendDeadlineTs, every node's id / stream / status / lease / dependsOn) plus `inbox/` and
  *   `claimed/`. The runner polls `inbox/` while nodes run, CLAIMS each record by an atomic rename into `claimed/`,
@@ -35,28 +35,25 @@ type Env = Record<string, string | undefined>
 type UsageErrorCtor = new (message: string) => Error
 type RawEntry = Record<string, unknown>
 
-export interface DagJob {
+interface DagJob {
   stream: string
   promptFile: string
   model: string
   mode: string
-  allowRawSecurityTerms?: boolean
-  allowProactiveCyber?: boolean
   [key: string]: unknown
 }
 
-export interface DagNode {
+interface DagNode {
   id: string
   kind: 'job' | 'cmd'
   dependsOn: string[]
   job?: DagJob
   lease?: string[]
-  cmd?: string
   [key: string]: unknown
 }
 
 /** A DAG node as `meta.json` records it (and as append validation sees the live DAG). */
-export interface LiveNode {
+interface LiveNode {
   id: string
   stream: string | null
   status: string
@@ -64,7 +61,7 @@ export interface LiveNode {
   dependsOn: string[]
 }
 
-export interface DagRunMeta {
+interface DagRunMeta {
   version: 1
   runId: string
   pid: number
@@ -89,20 +86,18 @@ interface InboxRecord {
 
 type NormalizeJob = (raw: RawEntry, at: { baseDir: string; where: string }) => DagJob
 
+type DagCheck = (
+  nodes: readonly Pick<DagNode, 'id' | 'dependsOn' | 'lease'>[],
+  E: UsageErrorCtor,
+) => unknown
 interface DagModule {
   parseDagEntry(
     raw: unknown,
     where: string,
     o: { baseDir: string; normalizeJob: NormalizeJob; UsageError: UsageErrorCtor },
   ): DagNode
-  validateDag(
-    nodes: readonly Pick<DagNode, 'id' | 'dependsOn'>[],
-    UsageError: UsageErrorCtor,
-  ): unknown
-  assertDisjointConcurrentLeases(
-    nodes: readonly Pick<DagNode, 'id' | 'dependsOn' | 'lease'>[],
-    UsageError: UsageErrorCtor,
-  ): unknown
+  validateDag: DagCheck
+  assertDisjointConcurrentLeases: DagCheck
 }
 
 interface BriefLintResult {
@@ -131,16 +126,16 @@ const { readDispatchManifest } = (await import(sibling('./dispatch-title-why.mjs
 }
 
 export const APPEND_FLAG = '--append'
-export const DAG_APPEND_NOT_RUNNING = 'DAG_APPEND_NOT_RUNNING'
-export const DAG_APPEND_CLOSED = 'DAG_APPEND_CLOSED'
-export const DAG_APPEND_DUPLICATE = 'DAG_APPEND_DUPLICATE'
-export const DAG_APPEND_LEASE_OVERLAP = 'DAG_APPEND_LEASE_OVERLAP'
+const DAG_APPEND_NOT_RUNNING = 'DAG_APPEND_NOT_RUNNING'
+const DAG_APPEND_CLOSED = 'DAG_APPEND_CLOSED'
+const DAG_APPEND_DUPLICATE = 'DAG_APPEND_DUPLICATE'
+const DAG_APPEND_LEASE_OVERLAP = 'DAG_APPEND_LEASE_OVERLAP'
 /** Seconds after `--dag` start during which `--append` is accepted (`--append-window-sec`; 0 disables appends). */
 export const APPEND_WINDOW_SEC = 1800
 /** Runner inbox poll period ($0: one readdir). */
-export const INBOX_POLL_MS = 1000
+const INBOX_POLL_MS = 1000
 /** A closed run's descriptor stays readable this long (late appenders get DAG_APPEND_CLOSED, not NOT_RUNNING). */
-export const CLOSED_RUN_RETENTION_MS = 10 * 60_000
+const CLOSED_RUN_RETENTION_MS = 10 * 60_000
 const DAG_RUNS_DIRNAME = 'dag-runs'
 const PRE = '[kovo-dispatch]'
 const BUSY = new Set(['pending', 'active'])
@@ -150,7 +145,7 @@ export function dagRunsDir(env: Env): string {
   return join(resolveKovoStateDir(env), DAG_RUNS_DIRNAME)
 }
 
-export function pidAlive(pid: number): boolean {
+function pidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false
   try {
     process.kill(pid, 0)
@@ -211,7 +206,7 @@ export function readDagRunMeta(dir: string): MetaRead {
 }
 
 /** Remove dead-PID runs and runs closed longer than CLOSED_RUN_RETENTION_MS (dot-prefixed dirs are mid-init). */
-export function pruneStaleDagRuns(
+function pruneStaleDagRuns(
   root: string,
   { now, say }: { now: number; say: (l: string) => void },
 ): void {
@@ -242,7 +237,7 @@ export function pruneStaleDagRuns(
 // Shared append validation (appender pre-check + runner re-check at pickup)
 // ---------------------------------------------------------------------------------------------
 
-export interface AppendPlan {
+interface AppendPlan {
   nodes: DagNode[]
   /** New node id -> live node ids added to its dependsOn by lease auto-chaining. */
   autoDependsOn: Record<string, string[]>
@@ -266,7 +261,7 @@ function ancestorsIn(byId: Map<string, Pick<DagNode, 'dependsOn'>>) {
  * a leased node overlapping an active/pending live node (with no dependency path to it) is chained after it
  * (`autoChain`) or rejected with DAG_APPEND_LEASE_OVERLAP. Agent-docs leases stay Neon-only.
  */
-export function planAppend(
+function planAppend(
   entries: unknown,
   o: {
     baseDir: string
@@ -326,7 +321,7 @@ export function planAppend(
   return { nodes, autoDependsOn }
 }
 
-export function formatAutoDependsOn(auto: Record<string, string[]>): string {
+function formatAutoDependsOn(auto: Record<string, string[]>): string {
   const parts = Object.entries(auto).map(([id, deps]) => `${id}:${deps.join('+')}`)
   return parts.length ? parts.join(',') : '-'
 }
@@ -343,7 +338,7 @@ interface RunState {
   isAborted: () => boolean
 }
 
-export interface LiveDagRun {
+interface LiveDagRun {
   readonly runId: string
   readonly dir: string
   /** runDag hands over its live state; starts the inbox poller while the append window is open. */
@@ -356,7 +351,7 @@ export interface LiveDagRun {
   close(): void
 }
 
-export interface OpenDagRunOptions {
+interface OpenDagRunOptions {
   env: Env
   repo: string
   baseRef: string
@@ -370,10 +365,7 @@ export interface OpenDagRunOptions {
 }
 
 function runIdFor(startTs: number): string {
-  const stamp = new Date(startTs)
-    .toISOString()
-    .replace(/[-:]/g, '')
-    .replace(/\.\d+Z$/, 'Z')
+  const stamp = new Date(startTs).toISOString().replace(/\.\d+Z$|[-:]/g, '')
   return `${stamp}-${process.pid}-${nonce()}`
 }
 
@@ -406,19 +398,9 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
   mkdirSync(join(init, 'inbox'), { recursive: true, mode: 0o700 })
   mkdirSync(join(init, 'claimed'), { mode: 0o700 })
   const deadline = o.appendWindowSec > 0 ? startTs + o.appendWindowSec * 1000 : null
-  const meta: DagRunMeta = {
-    version: 1,
-    runId,
-    pid: process.pid,
-    startTs,
-    repo: o.repo,
-    baseRef: o.baseRef,
-    waveTitle: o.waveTitle,
-    appendDeadlineTs: deadline,
-    closed: false,
-    closedTs: null,
-    nodes: [],
-  }
+  const head = { version: 1 as const, runId, pid: process.pid, startTs, baseRef: o.baseRef }
+  const tail = { repo: o.repo, waveTitle: o.waveTitle, appendDeadlineTs: deadline, closed: false }
+  const meta: DagRunMeta = { ...head, ...tail, closedTs: null, nodes: [] }
   writeJsonAtomic(join(init, 'meta.json'), meta)
   renameSync(init, dir) // the descriptor appears complete or not at all
   const until = deadline === null ? 'off' : new Date(deadline).toISOString()
@@ -542,10 +524,10 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Appender side (`kovo-dispatch.mjs --append ...`)
+// Appender side (dispatcher CLI `--append ...`)
 // ---------------------------------------------------------------------------------------------
 
-export interface AppendArgs {
+interface AppendArgs {
   target: string
   dagFile: string | null
   single: RawEntry
@@ -568,7 +550,7 @@ const SINGLE_APPEND_FLAGS: Record<string, string> = {
 const LIST_FLAGS: Record<string, string> = { '--lease': 'lease', '--depends-on': 'dependsOn' }
 
 /** Parse `--append` argv (single job flags XOR `--dag <extra.json>`). */
-export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorCtor): AppendArgs {
+function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorCtor): AppendArgs {
   const out: AppendArgs = {
     target: '',
     dagFile: null,
@@ -628,7 +610,7 @@ type RunPick =
   | { ok: false; code: string; why: string }
 
 /** Resolve `<run-id|latest>` to a live run of `repo` that still accepts appends. */
-export function resolveLiveRun(
+function resolveLiveRun(
   target: string,
   { env, repo, now }: { env: Env; repo: string; now: number },
 ): RunPick {
@@ -674,14 +656,14 @@ export function resolveLiveRun(
   return { ok: true, ...pick }
 }
 
-export interface AppendRepoContext {
+interface AppendRepoContext {
   repoRoot: string
   mainRepo: string
   worktreesDir: string
   worktreeByBranch: Map<string, string>
 }
 
-export interface DagAppendHost {
+interface DagAppendHost {
   env: Env
   cwd: string
   stdout: { write(s: string): unknown }
@@ -717,7 +699,7 @@ function admissionRefusal(
   return null
 }
 
-/** `kovo-dispatch.mjs --append ...`: validate synchronously, drop one atomic inbox record, exit. */
+/** Dispatcher CLI `--append ...`: validate synchronously, drop one atomic inbox record, exit. */
 export function runDagAppend(argv: readonly string[], host: DagAppendHost): number {
   const { env, cwd, stdout, stderr, UsageError } = host
   const now = host.now ?? Date.now

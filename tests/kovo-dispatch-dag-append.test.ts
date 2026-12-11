@@ -22,9 +22,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnDisposable } from './helpers/disposable.ts'
-import { normalizeJob, runKovoDispatch } from '../scripts/kovo-dispatch.mjs'
-import { runDag } from '../scripts/lib/kovo-dispatch-dag.mjs'
-import { KovoDispatchUsageError } from '../scripts/lib/kovo-dispatch-results.mjs'
 import {
   dagRunsDir,
   openDagRun,
@@ -34,6 +31,16 @@ import {
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs')
+type Fn = (...a: any[]) => any
+const lib = (rel: string) => new URL(`../scripts/${rel}`, import.meta.url).href
+const { normalizeJob, runKovoDispatch } = (await import(lib('kovo-dispatch.mjs'))) as Record<
+  string,
+  Fn
+>
+const { runDag } = (await import(lib('lib/kovo-dispatch-dag.mjs'))) as Record<string, Fn>
+const { KovoDispatchUsageError } = (await import(lib('lib/kovo-dispatch-results.mjs'))) as {
+  KovoDispatchUsageError: new (message: string) => Error
+}
 
 const roots: string[] = []
 after(() => {

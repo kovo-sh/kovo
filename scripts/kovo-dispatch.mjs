@@ -1616,7 +1616,8 @@ export async function runKovoDispatch(argv, deps = {}) {
     }
     if (!ensureTarget(opts, repoRoot, deps, say)) return rejected('target_branch')
     const appendWindowSec = opts.appendWindowSec ?? APPEND_WINDOW_SEC
-    const live = { env, repo: mainRepo, waveTitle: opts.waveTitle ?? '', appendWindowSec, normalizeJob, UsageError: KovoDispatchUsageError, say }
+    const live = { env, repo: mainRepo, waveTitle: opts.waveTitle ?? '', appendWindowSec, normalizeJob, say }
+    live.UsageError = KovoDispatchUsageError
     host.openLiveRun = (p) => openDagRun({ ...live, baseRef: p.baseSha })
     dagDeps.mergeTrain = mainMergeTrain(opts, repoRoot, deps, say)
     host.remerge = (branch) => dagDeps.mergeTrain?.resume(branch)
