@@ -53,7 +53,7 @@ const unwrapGroup = (src: string): string =>
 
 const PATH_NOUN_SOURCE = String.raw`^(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?)$`
 const SCOPE_KEY_ALTS = String.raw`tenant|org|organi[sz]ation|workspace|account|merchant|compan(?:y|ies)|team|customer|realm|owner|group|partner|client|domain`
-const ROUTE_OWNER_SOURCE = String.raw`(?:^|\/)(?:tenants?|orgs?|organizations?|workspaces?|accounts?|merchants?)\/([a-z0-9][a-z0-9._-]{1,63})(?:\/|$)`
+const ROUTE_OWNER_SOURCE = String.raw`(?:^|\/)(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?)\/([a-z0-9][a-z0-9._-]{1,63})(?:\/|$)`
 const OWNER_SNAKE_KEYS =
   'owner_tenant_id owner_org_id destination_tenant dest_tenant_id tenant_id tenant org_id'
 
@@ -93,6 +93,18 @@ describe('kernel tenant-noun vocabulary (single home)', () => {
       m => m[1],
     )
     assert.deepEqual(owners, ['ws_b'])
+  })
+
+  test('route-owner and path-noun matchers agree on every tenant noun spelling', () => {
+    for (const noun of ['organisations', 'organizations', 'organisation', 'workspaces', 'orgs']) {
+      assert.ok(TENANT_SCOPE_PATH_NOUN_RE.test(noun), noun)
+      const owners = [...`/api/${noun}/org_c/exports/org_b`.matchAll(tenantRouteOwnerSegRe())]
+      assert.deepEqual(
+        owners.map(m => m[1]),
+        ['org_c'],
+        `${noun}: route-owner matcher must see the path owner`,
+      )
+    }
   })
 
   test('the shared module stays zero-import', () => {
