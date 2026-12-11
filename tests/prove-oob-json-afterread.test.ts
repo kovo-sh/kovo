@@ -9,6 +9,8 @@
  *   - vulnerable: the readback echoes the broker secret -> CONFIRMED with a host-recorded OOB event.
  *   - clean twin A (blind webhook): fetched, but the readback never echoes the secret -> oob_external_blind_webhook_only.
  *   - clean twin B (blocked outbound fetch): 0 broker hits -> oob_no_hit.
+ *   - `probe -> control -> afterRead` on a target that keeps every imported document: the trailing read is the
+ *     probe's readback (never the later control arm's), so it CONFIRMS; the same order on a never-fetching twin rejects.
  */
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
@@ -31,7 +33,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
-type TargetMode = 'vulnerable' | 'blind' | 'blocked'
+type TargetMode = 'vulnerable' | 'blind' | 'blocked' | 'journal'
 
 const PERSONAS = [{ id: 'alice', tenant: 't-a', role: 'member', authenticated: true }] as const
 
@@ -49,6 +51,16 @@ let target: Server
 let targetOrigin = ''
 let mode: TargetMode = 'vulnerable'
 let imported = ''
+/** `journal` mode: every fetched document, newest last (a later import never overwrites an earlier one). */
+let journal: string[] = []
+
+const PROBE_CONTROL_AFTERREAD_SCRIPT = `
+  const live = kovo.mint('oobCanary', { carrier: 'json' })
+  const inert = kovo.mint('oobCanary', { carrier: 'inert' })
+  await kovo.http('alice', { method: 'POST', url: '/import', json: { url: live }, role: 'probe' })
+  await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert }, role: 'control' })
+  await kovo.http('alice', { method: 'GET', url: '/imported', role: 'afterRead' })
+`
 
 before(async () => {
   broker = new CanaryBroker()
@@ -60,6 +72,7 @@ before(async () => {
       void (async () => {
         if (req.method === 'GET' && req.url === '/imported') {
           res.writeHead(200, { 'content-type': 'application/json' })
+          if (mode === 'journal') return void res.end(JSON.stringify({ documents: journal }))
           res.end(mode === 'vulnerable' ? imported || '{}' : JSON.stringify({ imported: true }))
           return
         }
@@ -70,7 +83,12 @@ before(async () => {
           // The kernel window is strictly after the probe send (ms clock); a loopback hop can land in the same ms.
           const arrivedAt = Date.now()
           while (Date.now() <= arrivedAt) await new Promise(resolve => setTimeout(resolve, 1))
-          imported = await (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
+          // The inert twin's `.invalid` URL never resolves: the fetch sink fails like any dead host.
+          imported = await fetch(url, { signal: AbortSignal.timeout(2_000) }).then(
+            r => r.text(),
+            () => '',
+          )
+          if (imported) journal.push(imported)
         }
         res.writeHead(202)
         res.end()
@@ -146,9 +164,15 @@ function brokerPort(runId: string, drainMs?: number): CodingProveHostOptions['oo
   }
 }
 
-async function proveTwoStep(runId: string, targetMode: TargetMode, drainMs?: number) {
+async function proveTwoStep(
+  runId: string,
+  targetMode: TargetMode,
+  drainMs?: number,
+  script = TWO_STEP_SCRIPT,
+) {
   mode = targetMode
   imported = ''
+  journal = []
   const factLog = createProveHostFactLog()
   const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId))
   const host = createCodingProveHost({
@@ -160,7 +184,7 @@ async function proveTwoStep(runId: string, targetMode: TargetMode, drainMs?: num
     kernel: createProveHostKernel(),
     oobCustody: brokerPort(runId, drainMs),
   })
-  const outcome = await host.runProofScript({ oracle: 'oob_custody', script: TWO_STEP_SCRIPT })
+  const outcome = await host.runProofScript({ oracle: 'oob_custody', script })
   return { outcome, factLog }
 }
 
@@ -196,6 +220,35 @@ describe('2-step JSON readback OOB custody (afterRead)', () => {
 
   it('clean twin B: a blocked outbound fetch (0 broker hits) rejects oob_no_hit (0 FP)', async () => {
     const { outcome, factLog } = await proveTwoStep('oob-json-blocked', 'blocked', 150)
+    assert.equal(outcome.confirmed, false)
+    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.equal(factLog.listOobEvents().length, 0)
+  })
+
+  it('probe -> control -> afterRead: the trailing read pairs to the probe arm and CONFIRMS', async () => {
+    const { outcome, factLog } = await proveTwoStep(
+      'oob-json-probe-control-read',
+      'journal',
+      undefined,
+      PROBE_CONTROL_AFTERREAD_SCRIPT,
+    )
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+    const round = (outcome.receipt?.['round2'] ?? outcome.receipt?.['round1']) as Record<
+      string,
+      unknown
+    >
+    const ids = round['oobEventIds'] as string[]
+    assert.equal(ids.length, 1)
+    assert.ok(factLog.listOobEvents().some(e => e.id === ids[0] && e.delivered))
+  })
+
+  it('probe -> control -> afterRead on a never-fetching twin rejects oob_no_hit (0 FP)', async () => {
+    const { outcome, factLog } = await proveTwoStep(
+      'oob-json-probe-control-read-clean',
+      'blocked',
+      150,
+      PROBE_CONTROL_AFTERREAD_SCRIPT,
+    )
     assert.equal(outcome.confirmed, false)
     assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
     assert.equal(factLog.listOobEvents().length, 0)

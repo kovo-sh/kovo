@@ -38,6 +38,10 @@ function broker(
         runOf[token] !== undefined && (!options?.runId || runOf[token] === options.runId)
       return { found: owned, hits: owned ? (hits[token] ?? []) : [] }
     },
+    carrierRoleOf(token, runId) {
+      if (runOf[token] !== runId) return null
+      return token === CONTROL ? 'inert' : 'live'
+    },
   }
 }
 

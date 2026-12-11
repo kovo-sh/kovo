@@ -64,6 +64,20 @@ type CallbackListenerRole = 'external' | 'imds'
 const IMDS_ROLE_NAME = 'kovo-lab-role'
 const IMDS_CREDENTIALS_PATH = '/latest/meta-data/iam/security-credentials'
 const TEXT = 'text/plain; charset=utf-8'
+const HTML_CONTENT_TYPE = 'text/html; charset=utf-8'
+
+/**
+ * Non-JSON readback body: a minimal HTML document carrying the (hex, markup-inert) secret in `<title>`, the
+ * `og:title` / `og:description` / `description` metas and `<body>`, so fetch-and-extract and link-preview sinks that
+ * only surface a page title or meta description echo it as faithfully as a full-body relay.
+ */
+const readbackHtml = (secret: string): string =>
+  '<!doctype html><html><head><meta charset="utf-8">' +
+  `<title>${secret}</title>` +
+  `<meta property="og:title" content="${secret}">` +
+  `<meta property="og:description" content="${secret}">` +
+  `<meta name="description" content="${secret}">` +
+  `</head><body>${secret}</body></html>`
 
 /** Write a complete static response with explicit HTTP/1.1 framing. */
 function writeStaticCanaryResponse(
@@ -361,8 +375,8 @@ export abstract class CanaryBrokerListenerBase {
   }
 
   /**
-   * Response for a callback: the per-token secret (`/r/<token>`, or JSON `{"kovo_readback":"<secret>"}` for
-   * `/r/<token>.json` or `Accept: application/json`), the simulated IMDS tree (`/i/<token>/latest/...`, or bare
+   * Response for a callback: the per-token secret (`/r/<token>` as a minimal HTML page echoing it in title / og
+   * metas / body, or JSON `{"kovo_readback":"<secret>"}` for `/r/<token>.json` or `Accept: application/json`), the simulated IMDS tree (`/i/<token>/latest/...`, or bare
    * `/latest/...` only when exactly one IMDS target is active), 404 for unissued `/r/`, `/i/`, `/latest/` paths,
    * else `null` (legacy `kovo-canary-ok`). With `allowImds = false` every metadata path / IMDS token 404s
    * without recording any hit.
@@ -393,7 +407,13 @@ export abstract class CanaryBrokerListenerBase {
           receipt,
         }
       }
-      return { status: 200, contentType: TEXT, body: plan.secret, token, receipt }
+      return {
+        status: 200,
+        contentType: HTML_CONTENT_TYPE,
+        body: readbackHtml(plan.secret),
+        token,
+        receipt,
+      }
     }
     if (token && plan?.mode === 'imds_json') {
       const match = IMDS_TOKEN_PATH_RE.exec(pathname)

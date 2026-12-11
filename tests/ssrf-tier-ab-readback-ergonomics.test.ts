@@ -268,6 +268,10 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
         }
         return { found: token === ctrlTok, hits: [] }
       },
+      carrierRoleOf(token, ownerRunId) {
+        if (ownerRunId !== runId) return null
+        return token === probeTok ? 'live' : token === ctrlTok ? 'inert' : null
+      },
     }
     const collector = hostOobCollectorFromBroker(
       fakeBroker,

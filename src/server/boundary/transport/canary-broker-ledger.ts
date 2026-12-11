@@ -17,6 +17,12 @@ import type {
   SecondOrderStore,
 } from './canary-broker-types.ts'
 
+/**
+ * Mint-time role of a canary carrier: `live` = a routable broker callback (every `mintCanary` / readback / IMDS
+ * token), `inert` = the non-fetching control twin `issueInertToken` hands out as a non-routable `.invalid` URL.
+ */
+export type CanaryCarrierRole = 'live' | 'inert'
+
 interface MintedMeta {
   id: string
   runId: string
@@ -24,6 +30,7 @@ interface MintedMeta {
   origin: string | null
   storage?: CanaryStore | SecondOrderStore | undefined
   createdAt: number
+  carrierRole: CanaryCarrierRole
 }
 
 interface MintedSecondOrderMeta {
@@ -107,6 +114,30 @@ export abstract class CanaryBrokerLedgerBase extends CanaryBrokerListenerBase {
     }
     const minted = this.mintCanary(validRunId, 'imds-metadata', undefined, options)
     return this.attachImdsPlan(minted, baseUrl)
+  }
+
+  /**
+   * Inert control twin: a run-bound token recorded `inert` in its mint custody record, handed out inside a
+   * non-routable `https://<token>.invalid/` URL (RFC 6761: never resolves), so a target that only accepts URL-shaped
+   * values processes the control exactly like the live probe while it can never call the broker back.
+   */
+  issueInertToken(
+    runId: string,
+    label: string,
+    origin?: string,
+  ): { readonly token: string; readonly url: string } {
+    const { token } = this.mintCanary(runId, label, origin)
+    const meta = this.minted.get(token)
+    if (!meta)
+      throw new Error('CanaryBroker.issueInertToken: minted token missing from the registry')
+    meta.carrierRole = 'inert'
+    return { token, url: `https://${token}.invalid/` }
+  }
+
+  /** Mint-time carrier role of a token `runId` minted (custody record), else null (unknown / foreign-run token). */
+  carrierRoleOf(token: string, runId: string): CanaryCarrierRole | null {
+    const meta = this.minted.get(token.trim().toLowerCase())
+    return meta && meta.runId === runId ? meta.carrierRole : null
   }
 
   protected mintedRunId(token: string): string | null {

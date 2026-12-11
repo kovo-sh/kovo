@@ -57,8 +57,9 @@ function scriptedBroker(hitAtMs: Readonly<Record<string, number>>, t0: number): 
       const landed = at !== undefined && Date.now() - t0 >= at
       return { found: true, hits: landed ? [{ protocol: 'http', timestamp: t0 + at }] : [] }
     },
+    carrierRoleOf: () => 'live',
     issueReadbackToken: () => ({ token: 'unused', httpUrl: 'http://127.0.0.1/r/unused' }),
-    mintCanary: () => ({ token: 'unused' }),
+    issueInertToken: () => ({ token: 'unused', url: 'https://unused.invalid/' }),
   }
 }
 
@@ -126,8 +127,12 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         req.on('end', () => {
           void (async () => {
             const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
+            // The inert twin's `.invalid` URL never resolves: the fetch sink fails like any dead host.
             const fetched = /^https?:\/\//.test(url)
-              ? await (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
+              ? await fetch(url, { signal: AbortSignal.timeout(2_000) }).then(
+                  r => r.text(),
+                  () => '',
+                )
               : ''
             res.writeHead(fetched ? 200 : 403, { 'content-type': 'application/json' })
             res.end(JSON.stringify({ ok: true, preview: fetched }))
