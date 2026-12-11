@@ -86,6 +86,7 @@
     "src/server/kernel/support/signed-url-traversal.ts",
     "src/server/kernel/support/stale-privilege-guard.ts",
     "src/server/kernel/support/structural-diff.ts",
+    "src/server/kernel/support/tenant-nouns.ts",
     "src/server/kernel/support/text-export-evidence.ts",
     "src/server/kernel/support/typed-outcome.ts",
     "src/server/kernel/wire-leaves.ts",
@@ -1329,6 +1330,17 @@
         "assessStructuralDifferential"
       ],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/support/tenant-nouns.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
     },
     {
       "file": "src/server/kernel/support/text-export-evidence.ts",

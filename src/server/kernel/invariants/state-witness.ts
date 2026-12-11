@@ -452,7 +452,8 @@ export interface ReadbackEntryLike {
 }
 const ROUTE_PREFIX_SEG_RE =
   /^(?:api|v\d{1,3}(?:[._-]\d{1,3})?(?:[-_]?(?:alpha|beta|rc)\d*)?|rest|public|internal|external|edge|gateway|graphql|scim)$/
-const TENANT_SCOPE_PREFIX_NOUN_RE =
+/** Exact path segment naming a tenant-scope collection; single home for the kernel and composite terminal. */
+export const TENANT_SCOPE_PATH_NOUN_RE =
   /^(?:tenants?|orgs?|organi[sz]ations?|workspaces?|accounts?|merchants?)$/
 const EXPORT_SEG_RE =
   /^(?:exports?|downloads?|archives?|dumps?|backups?|bundles?|snapshots?|tarballs?|zipballs?)$/
@@ -484,7 +485,7 @@ function resourceRootOf(segs: readonly string[]): string {
   for (let i = 0; i < segs.length; i++) {
     const s = segs[i]!
     if (ROUTE_PREFIX_SEG_RE.test(s)) continue
-    if (TENANT_SCOPE_PREFIX_NOUN_RE.test(s) && i + 2 < segs.length) {
+    if (TENANT_SCOPE_PATH_NOUN_RE.test(s) && i + 2 < segs.length) {
       i += 1
       continue
     }
