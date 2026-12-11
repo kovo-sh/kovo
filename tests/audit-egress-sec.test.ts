@@ -711,14 +711,18 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
       { name: 'sub_ok', value: 'v2', domain: '.example.com', path: '/', secure: true },
       { name: 'foreign_domain', value: 'v3', domain: 'other.example.com', path: '/', secure: true },
       { name: 'evil_suffix', value: 'v4', domain: 'evil-app.example.com', path: '/', secure: true },
-      { name: 'secure_on_http', value: 'v5', domain: '127.0.0.1', path: '/', secure: true },
-      { name: 'plain_on_http', value: 'v6', domain: '127.0.0.1', path: '/', secure: false },
+      { name: 'secure_on_http', value: 'v5', domain: '10.0.0.5', path: '/', secure: true },
+      { name: 'plain_on_http', value: 'v6', domain: '10.0.0.5', path: '/', secure: false },
+      { name: 'secure_on_loopback', value: 'v7', domain: '127.0.0.1', path: '/', secure: true },
     ]
     const httpsFiltered = filterCookiesForOrigin(cookies, 'https://app.example.com')
     assert.deepEqual(httpsFiltered.map(c => c.name), ['exact_ok', 'sub_ok'])
 
-    const httpFiltered = filterCookiesForOrigin(cookies, 'http://127.0.0.1:3000')
+    const httpFiltered = filterCookiesForOrigin(cookies, 'http://10.0.0.5:3000')
     assert.deepEqual(httpFiltered.map(c => c.name), ['plain_on_http'])
+    // Loopback is a potentially trustworthy origin: Chromium keeps and sends its Secure cookies over plain HTTP.
+    const loopbackFiltered = filterCookiesForOrigin(cookies, 'http://127.0.0.1:3000')
+    assert.deepEqual(loopbackFiltered.map(c => c.name), ['secure_on_loopback'])
   })
 
   test('H9: isolated visitPage routes through classifyBrowserHttpRequest enforcing ScopePolicy (prod_readonly & staging_denylist)', async t => {

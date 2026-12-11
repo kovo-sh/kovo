@@ -520,9 +520,19 @@ test('toPlaywrightSeedCookie normalizes ms expiry and repairs SameSite=None so C
   assert.equal(fromSec.expires, Math.floor(future / 1000))
   assert.equal(toPlaywrightSeedCookie({ name: 'a', value: '1', domain: 'localhost', path: '/', expires: Date.now() - 1000 }, 'http://localhost:3000'), null)
 
-  const httpNone = toPlaywrightSeedCookie({ name: 'b', value: '2', domain: '127.0.0.1', path: '/', sameSite: 'None', secure: false }, 'http://127.0.0.1:8080')!
+  const httpNone = toPlaywrightSeedCookie(
+    { name: 'b', value: '2', domain: '10.0.0.5', path: '/', sameSite: 'None', secure: false },
+    'http://10.0.0.5:8080',
+  )!
   assert.equal(httpNone.sameSite, 'Lax')
   assert.equal(httpNone.secure, false)
+  // Loopback is a potentially trustworthy origin, so SameSite=None is repaired with Secure instead of downgraded.
+  const loopNone = toPlaywrightSeedCookie(
+    { name: 'b', value: '2', domain: '127.0.0.1', path: '/', sameSite: 'None', secure: false },
+    'http://127.0.0.1:8080',
+  )!
+  assert.equal(loopNone.sameSite, 'None')
+  assert.equal(loopNone.secure, true)
   const httpsNone = toPlaywrightSeedCookie<BrowserSeedCookie>({ name: 'b', value: '2', domain: 'app.northstar.example', path: '/', sameSite: 'None' }, APP)!
   assert.equal(httpsNone.sameSite, 'None')
   assert.equal(httpsNone.secure, true)
