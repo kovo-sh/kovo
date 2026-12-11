@@ -37,7 +37,7 @@ Use when a problem needs **five independent, read-only architectural proposals**
 ## The 5-Seat Council (one seat per model, never duplicated; all 5 mandatory)
 
 - **1. `c<N>-opus`** (`opus-cyber` proactively when `~/.config/kovo/anthropic-cyber.env` is provisioned; falls back cleanly to regular `opus` → `claude-opus-5-5` with anonymized fixtures if absent or on `429`/quota): deep codebase forensics, exact `file:line` failure chains, LOC-neutral deletions.
-- **2. `c<N>-fable`** (`fable` → `claude-fable-5-2`): systems architecture, unwired primitives, formal invariants, stripping complexity.
+- **2. `c<N>-fable`** (`fable-cyber` proactively when `~/.config/kovo/anthropic-cyber.env` is provisioned; falls back cleanly to regular `fable` → `claude-fable-5-2` with anonymized fixtures if absent or on `429`/quota): systems architecture, unwired primitives, formal invariants, stripping complexity.
 - **3. `c<N>-carbon`** (`gemini-4-carbon-high`): cross-family forensics, blind spots, hidden coupling, cheapest falsifying experiment.
 - **4. `c<N>-neon`** (`gemini-4-neon-xhigh`, fallback `gemini-4-neon-high`): cross-family end-to-end plumbing, concurrency/ops risk, legacy-path deletion order.
 - **5. `c<N>-astra`** (`astra` → `gpt-6.2-astra`, `local`, `priority`, `--mode research`): **mandatory, permanent 5th seat on EVERY council** (4th family, OpenAI — never optional) for strongest cross-family dissent, invariant stress-testing, and falsifiers.
