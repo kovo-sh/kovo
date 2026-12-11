@@ -122,3 +122,25 @@ export async function assertLayoutGates(page: Page, opts: LayoutGateOptions = {}
     )
   }
 }
+
+/**
+ * Deterministic UI settle latch (replaces fixed sleeps): two animation frames so pending React commits
+ * and style recalcs land (CSS transitions start on recalc), then every running finite CSS
+ * transition/animation finishes, then one more frame. Infinite (spinner) and paused animations are
+ * excluded so the latch can never hang. Callbacks stay anonymous: tsx's keep-names `__name` helper
+ * does not exist in the page.
+ */
+export async function settleUi(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+    const running = document
+      .getAnimations()
+      .filter(
+        a =>
+          a.playState === 'running' &&
+          Number.isFinite(Number(a.effect?.getComputedTiming().endTime)),
+      )
+    await Promise.allSettled(running.map(a => a.finished))
+    await new Promise<void>(r => requestAnimationFrame(() => r()))
+  })
+}
