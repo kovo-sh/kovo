@@ -16,17 +16,19 @@ import { resolve } from 'node:path'
 import { describe, test } from 'node:test'
 
 import {
-  assessBooleanDifferential,
   assessBusinessLogicImpact,
   assessInjectionImpact,
-  booleanPredicateTruth,
-  parseBooleanPredicate,
   stateDelta,
-  verifyBooleanTriangleBinding,
   type ActorIdentity,
-  type BooleanDifferentialRound,
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
+import {
+  assessBooleanDifferential,
+  canonicalPredicateSkeleton,
+  parseBooleanPredicate,
+  verifyBooleanTriangleBinding,
+  type BooleanDifferentialRound,
+} from '../src/server/proof-kernel/boolean-differential.ts'
 import { verifyBooleanArmBaseParity } from '../src/server/kernel/support/boolean-pair.ts'
 
 const REPO_ROOT = resolve(new URL('..', import.meta.url).pathname)
@@ -295,9 +297,7 @@ describe('R3-C-4: boolean-differential and status-boolean base-value binding', (
     assert.equal(parseBooleanPredicate('false'), null)
     assert.equal(parseBooleanPredicate('42 AND 1=1 AND 1=2'), null)
     assert.equal(parseBooleanPredicate('42 AND 1=1 trailing_garbage'), null)
-    assert.equal(booleanPredicateTruth('1'), null)
-    assert.equal(booleanPredicateTruth('7919=7919'), true)
-    assert.equal(booleanPredicateTruth('7919=7920'), false)
+    assert.equal(canonicalPredicateSkeleton('1'), null)
   })
 
   test('rejects integer-coercion boolean-differential triangle (existing ID vs missing ID) in BOTH assessBooleanDifferential and statusBoolean', () => {

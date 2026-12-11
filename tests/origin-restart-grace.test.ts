@@ -203,10 +203,30 @@ describe('the anonymous recovery probe is the lab health check primitive', () =>
     const edge = await restartingOrigin(502)
     t.after(() => edge.close())
     await edge.up()
-    const gateway = await awaitOriginRecovery(`${edge.origin}/`, 300)
+    // The 502 answers at once, so the wider window only costs time when broken; it leaves the first attempt slack.
+    const gateway = await awaitOriginRecovery(`${edge.origin}/`, 600)
     assert.deepEqual(gateway.kind === 'unrecovered' && gateway.lastError, 'HTTP 502')
     const aborted = await awaitOriginRecovery(`${edge.origin}/`, 2_000, AbortSignal.timeout(100))
     assert.equal(aborted.kind, 'aborted')
+  })
+
+  it('a later attempt cut short by the window keeps the earlier 502, not its own abort', async t => {
+    let requests = 0
+    const held = createServer((_req, res) => {
+      requests += 1
+      if (requests > 1) return // the edge stops answering: only the window ends this attempt
+      res.writeHead(502)
+      res.end()
+    })
+    await new Promise<void>(r => held.listen(0, '127.0.0.1', r))
+    t.after(() => {
+      held.closeAllConnections()
+      held.close()
+    })
+    const origin = `http://127.0.0.1:${(held.address() as AddressInfo).port}/`
+    const out = await awaitOriginRecovery(origin, 400)
+    assert.equal(requests, 2, 'the second attempt was window-truncated')
+    assert.deepEqual(out.kind === 'unrecovered' && out.lastError, 'HTTP 502')
   })
 
   it('the grace is the registered budget: env override clamped to its hard ceiling', () => {

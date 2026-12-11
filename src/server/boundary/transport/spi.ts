@@ -246,8 +246,6 @@ export type TransportRegistry = ReadonlyMap<Protocol, Transport>
 /** Narrow port over the broker capabilities consumers rely on (`RequestBroker implements BrokerPort`). */
 export interface BrokerPort {
   executeHttp(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult>
-  /** Bounded R2-08 cleanup/restore request (the port exposes no concurrency-bypass option). */
-  executeCleanupHttp(req: BrokerHttpRequest, grant: Grant, options?: { timeoutMs?: number }): Promise<BrokerExchangeResult>
   executeHttp2Exchange(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult>
   probeWebsocket(req: BrokerWebsocketRequest, grant: Grant, signal: AbortSignal): Promise<BrokerWebsocketResult>
   disposeRun(runId: string): void

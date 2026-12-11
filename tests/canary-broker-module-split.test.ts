@@ -138,15 +138,10 @@ test('the unwired public relay profile and duplicate canary outbox stay deleted'
     'startDnsTcpListener',
     'stopDnsTcpListener',
     'publicHttpHandler',
+    'relayStatus',
     'recoverOutbox',
     'canaryPersistenceTelemetry',
   ]) {
     assert.equal(members.has(removed), false, `${removed} must not come back`)
-  }
-  const broker = new CanaryBroker()
-  try {
-    assert.deepEqual(Object.keys(broker.relayStatus().listener).sort(), ['dns', 'http'])
-  } finally {
-    broker.closeOob()
   }
 })

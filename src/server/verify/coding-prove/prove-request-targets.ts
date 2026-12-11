@@ -193,6 +193,10 @@ function anchorObjectIdKeys(json: unknown, canary: string): string[] {
 const isPlainObjectNode = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
+/** The anchor's resolved wire request (path + query, body) carries the canary literal; request headers are never read. */
+const anchorSentCanary = (anchor: RecordedProveExchange, canary: string): boolean =>
+  anchor.pathAndQuery.includes(canary) || (anchor.requestBody ?? '').includes(canary)
+
 /** Rejections the anchor facts serve, keyed to their host counter. */
 export const TENANCY_ANCHOR_DIAG_COUNTERS: ReadonlyMap<string, string> = new Map([
   ['probe_target_object_mismatch', 'coding_prove.diag.target_mismatch'],
@@ -200,11 +204,11 @@ export const TENANCY_ANCHOR_DIAG_COUNTERS: ReadonlyMap<string, string> = new Map
 ])
 
 /**
- * Facts for a `probe_target_object_mismatch` / `victim_anchor_unverified` rejection: the anchor step (`anchor=#k`), the
- * bound object id (a baseline binding's own id, else the seed canary the kernel derives it from), the id-classified
- * keys of the anchor object holding the canary, the ids the probe targeted that any earlier authenticated 2xx
- * response returned, and the earlier owner 2xx steps whose response echoed the canary. Facts only; the kernel's
- * rejection stands.
+ * Facts for a `probe_target_object_mismatch` / `victim_anchor_unverified` rejection: the anchor step (`anchor=#k`, its
+ * status, whether its wire request sent and its response echoed the canary literal), the bound object id (a baseline
+ * binding's own id, else the seed canary the kernel derives it from), the id-classified keys of the anchor object
+ * holding the canary, the ids the probe targeted that any earlier authenticated 2xx response returned, and the earlier
+ * owner 2xx steps whose response echoed the canary. Facts only; the kernel's rejection stands.
  */
 export function tenancyAnchorFactsNote(
   exchanges: readonly RecordedProveExchange[],
@@ -215,7 +219,8 @@ export function tenancyAnchorFactsNote(
   code: string,
 ): string {
   const anchorStep = anchor
-    ? `anchor=${stepOf(exchanges, anchor)} ${anchor.actorPersona} (tenant ${anchor.actorTenant ?? 'none'})`
+    ? `anchor=${stepOf(exchanges, anchor)} ${anchor.actorPersona} (tenant ${anchor.actorTenant ?? 'none'}) ` +
+      `sentCanary=${anchorSentCanary(anchor, canary)} echoedCanary=${anchor.responseBody.includes(canary)}`
     : 'anchor=none recorded'
   const bound =
     boundObjectId === null ? 'seed canary (kernel-derived object)' : JSON.stringify(boundObjectId)

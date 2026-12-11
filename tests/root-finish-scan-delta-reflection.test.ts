@@ -15,8 +15,8 @@ import type {
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { ProveTransportErrorLedger } from '../src/server/engine/coding-swarm/root-finish-runway.ts'
 import {
-  ProveTransportErrorLedger,
   RootOrchestrator,
   type RootOrchestrationHost,
   type RootToolOutcome,
@@ -47,6 +47,7 @@ function harness(init: Partial<State> = {}) {
     provesRun: () => ({ authz: 1, nonAuthz: 0 }),
     confirmed: () => ({ authz: state.confirmed, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => state.transportErrors,
+    repeatedRejectClasses: () => [],
     openFrontier: () => ({ tier0Open: [] }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
     spendUsd: () => 0,

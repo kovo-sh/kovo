@@ -55,6 +55,7 @@ import {
 import { opusFindingsOf, p0Findings } from './kovo-dispatch-velocity.mjs'
 import { leaseGlobsOverlap } from './kovo-dispatch-greening.mjs'
 import { auditNodeLease, branchTouchedFiles } from './kovo-dispatch-dag-lease.mjs'
+import { landWithLeaseGate, landingOverrun } from './kovo-dispatch-dag-lease.mjs'
 import { branchKernelScope } from './kovo-dispatch-kernel-guard.mjs'
 import {
   UNRELATED_GATE_FLAKE,
@@ -529,7 +530,8 @@ export function repairPoolFor({ rebase, pool, env = {} }) {
  * single-job implement plan (auto-merge on, auto-repair off; pool from repairPoolFor) and resolves `{ rows }`.
  * opus-review repairs dispatch with auto-merge OFF, require the branch tip to advance, then land via
  * merge-batch.mjs (`requireBatch`) so the repaired tip re-runs the full Opus seam gate + worker-gate + R3-05.
- * The repo-wide merge lock is never held while the repair worker runs (`withMergeLockReleased`).
+ * The repo-wide merge lock is never held while the repair worker runs (`withMergeLockReleased`). Every repair
+ * landing runs inside `landWithLeaseGate` (`landingGate`: the plan's `{ touchedFiles, overrun }`).
  */
 export async function repairMergeFailedRow(row, deps) {
   const {
@@ -558,17 +560,20 @@ export async function repairMergeFailedRow(row, deps) {
     })
     return lastRebase
   }
-  const remerge = async (_row, { requireBatch = false } = {}) => {
-    const m = await runRepairMerge(row.branch, {
-      repoRoot,
-      lockDir: plan.mergeLock,
-      env,
-      say,
-      ...mergeDeps,
-      requireBatch,
+  // Every repair landing (merge-stream.sh re-merge, opus-review merge-batch.mjs) passes the one lease gate.
+  const gate = { say, ...deps.landingGate }
+  const remerge = (_row, { requireBatch = false } = {}) =>
+    landWithLeaseGate(row, job, plan, gate, async () => {
+      const m = await runRepairMerge(row.branch, {
+        repoRoot,
+        lockDir: plan.mergeLock,
+        env,
+        say,
+        ...mergeDeps,
+        requireBatch,
+      })
+      return { exit: m.exit, merge: m, detail: m.exit === 0 ? null : 'merge-failed' }
     })
-    return { exit: m.exit, merge: m, detail: m.exit === 0 ? null : 'merge-failed' }
-  }
   const tipOf = () => {
     const r = git(repoRoot, ['rev-parse', '--verify', '-q', `refs/heads/${row.branch}^{commit}`])
     return r?.code === 0 && r.stdout ? String(r.stdout).trim() : null
@@ -825,7 +830,14 @@ export async function runDagDispatch(opts, host) {
     const plan = planFor(nodeOpts)
     let { exitCode, rows } = await executePlan(plan, nodeOpts, { signalTarget: nodeSignals })
     if (rows[0]?.detail === BLOCKED_RED_MAIN && remerge) {
-      const row = await waitRedMainThenRemerge(rows[0], redWait)
+      const gate = {
+        say,
+        touchedFiles: host.leaseTouchedFiles,
+        overrun: landingOverrun(opts, host.dagLeaseLedger),
+      }
+      const row = await landWithLeaseGate(rows[0], plan.jobs?.[0], plan, gate, () =>
+        waitRedMainThenRemerge(rows[0], redWait),
+      )
       rows = [row, ...rows.slice(1)]
       exitCode = finalExitCode(rows.map(r => r.exit))
     }

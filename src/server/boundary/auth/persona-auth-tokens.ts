@@ -7,10 +7,6 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import { createHmac } from 'node:crypto'
 import { redact } from '../../redact.ts'
 
-/** Challenge-provider endpoints (request / frame URLs only — response bodies are classified by typed envelopes). */
-export const CAPTCHA_PATTERN =
-  /challenges\.cloudflare\.com|turnstile|recaptcha|hcaptcha|arkoselabs|funcaptcha/i
-
 export function captchaAbortMessage(target: string): string {
   return `Authentication aborted: CAPTCHA / Cloudflare Turnstile challenge detected on ${target}. Kovo never bypasses CAPTCHA or anti-bot challenges — use a Session Cookie / Bearer persona or disable CAPTCHA for dedicated test accounts.`
 }

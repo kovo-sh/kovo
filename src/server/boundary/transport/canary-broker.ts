@@ -23,7 +23,6 @@ import type {
   OobRecordResult,
   OobRelay,
   OobRelayProfile,
-  OobRelayStatus,
   OobSubscription,
   OobSubscriptionInput,
   OobUnsubscribeRunResult,
@@ -256,23 +255,6 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       return
     }
     return this.oobRelayInstance.recordCallback(tokenOrInput)
-  }
-
-  /** Compact relay status for the board (public mode, pending/delivered/promoted counts). */
-  relayStatus(): OobRelayStatus & { listener: { http: string | null; dns: number | null } } {
-    const info = this.listenerInfo()
-    const status = this.oobRelayInstance.status()
-    const profile = this.relayProfile()
-    return {
-      ...status,
-      mode: profile.mode,
-      publicEnabled: profile.publicEnabled,
-      problems: [...profile.problems],
-      listener: {
-        http: info.effectiveBaseUrl,
-        dns: info.dnsPort,
-      },
-    }
   }
 
   async startDnsListener(options: CanaryDnsListenerOptions = {}): Promise<CanaryListenerInfo> {

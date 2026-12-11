@@ -9,7 +9,7 @@
  * fails closed when any one exceeds either boundary, or when a tree cannot be read. `.agents/skills/` is required;
  * `.agents/room-skills/` and `.agents/rules/` are scanned whenever they exist.
  * Fix an over-limit skill by moving a topic into an on-demand reference doc beside its `SKILL.md`
- * (e.g. `.agents/skills/room-manager/rules/routing-ladder.md`) behind a one-line relative link; fix an
+ * (e.g. `.agents/room-skills/room-manager/rules/routing-ladder.md`) behind a one-line relative link; fix an
  * over-limit rule by splitting it into narrower single-topic rule files.
  *
  * Exit 0 when every file fits, 1 otherwise.

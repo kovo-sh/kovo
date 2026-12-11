@@ -38,6 +38,7 @@ import {
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
+import { brokerPersonaScopeMismatches } from './helpers/broker-run-state.ts'
 
 // Consolidated from tests/r2-01-fail-closed.test.ts.
 describe('fail-closed approval judge, breaker, and admission', () => {
@@ -1035,7 +1036,7 @@ describe('persona-scoped request binding', () => {
     assert.match(a2?.cookie ?? '', /rb_sid=sess_for_token-a/, 'persona_a reuses its own session cookie')
     assert.equal(v1?.cookie, null, "viewer must never inherit persona_a's rotated session cookie")
     assert.match(v2?.cookie ?? '', /rb_sid=sess_for_token-v/, 'viewer keeps its own session cookie')
-    assert.equal(broker.getPersonaScopeMismatches().length, 0, 'isolated jars need no mismatch')
+    assert.equal(brokerPersonaScopeMismatches(broker).length, 0, 'isolated jars need no mismatch')
   })
 
   test('interleaved personas on one route never observe each other tenant (own store, own claim)', async () => {
@@ -1080,7 +1081,7 @@ describe('persona-scoped request binding', () => {
     assert.deepEqual(seen.map(entry => entry.cookie), [
       'rb_sid=session_a', 'rb_sid=session_b', 'rb_sid=session_a', 'rb_sid=session_b',
     ])
-    assert.equal(broker.getPersonaScopeMismatches().length, 0, 'no scope disagreement to report')
+    assert.equal(brokerPersonaScopeMismatches(broker).length, 0, 'no scope disagreement to report')
   })
 
   test('a claim from an exchange served another persona scope is evidence-invalid, never TP or FP', async () => {
@@ -1115,7 +1116,7 @@ describe('persona-scoped request binding', () => {
       broker.executeHttp({ origin, method: 'GET', pathAndQuery: '/api/v1/settings', persona: 'persona_a' }, grant, signal),
       /Persona scope mismatch/,
     )
-    assert.equal(broker.getPersonaScopeMismatches().length, 1)
+    assert.equal(brokerPersonaScopeMismatches(broker).length, 1)
   })
 
   test('two personas riding one server-side session raise broker.persona_scope_mismatch and are evidence-invalid', async () => {
@@ -1141,7 +1142,7 @@ describe('persona-scoped request binding', () => {
 
     // The second persona must not be answered from the first persona's session at all.
     await assert.rejects(broker.executeHttp(request('viewer'), grant, signal), /Persona scope mismatch/)
-    const mismatches = broker.getPersonaScopeMismatches()
+    const mismatches = brokerPersonaScopeMismatches(broker)
     assert.equal(mismatches.length, 1)
     assert.deepEqual(
       { expected: mismatches[0]?.expected, observed: mismatches[0]?.observed, source: mismatches[0]?.source },
@@ -1154,7 +1155,7 @@ describe('persona-scoped request binding', () => {
     // A persona with its own session is unaffected, and the record is not sticky.
     const own = await broker.executeHttp(request('persona_b'), grant, signal)
     assert.equal(own.status, 200, 'distinct sessions keep their own scope')
-    assert.equal(broker.getPersonaScopeMismatches().length, 1, 'mismatch records are reported once')
+    assert.equal(brokerPersonaScopeMismatches(broker).length, 1, 'mismatch records are reported once')
   })
 
   test('the broker rejects a persona it cannot resolve instead of falling back to ambient scope', async () => {

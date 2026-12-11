@@ -124,7 +124,6 @@ export interface V4Grant extends Grant {
 
 export interface V4BrokerContract {
   executeHttp(req: V4BrokerHttpRequest, grant: V4Grant, signal: AbortSignal): Promise<BrokerExchangeResult>
-  revokeOrigin?(origin: string, scopeRevision?: number): void
   purgeSessionJars?(runId?: string, origin?: string): void
 }
 

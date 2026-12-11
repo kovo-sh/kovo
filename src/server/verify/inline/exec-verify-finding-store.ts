@@ -224,13 +224,16 @@ export function upsertBaselineFinding(
  * H-18 step 7: Select a replay spec for OOB promotion strictly by structured fields
  * (`origin`, `recipe.args.oobSubscriptionId`/`subscriptionId`, `agentScript.exchangeIds`,
  * or top-level `oobSubscriptionId`) rather than substring-scanning `JSON.stringify(row.spec)`.
+ * The match binds on (spec, class): only a spec of the callback's own `cwe` matches, so a callback of one class
+ * carried by an exchange that a spec of another class cites never selects that spec.
  */
 export function findOobMatchingReplaySpec(
   specs: readonly ReplaySpecRow[],
-  input: { subscriptionId: string; carrierExchangeId: string; origin: string; cwe?: string },
+  input: { subscriptionId: string; carrierExchangeId: string; origin: string; cwe: string },
 ): ReplaySpecRow | undefined {
   const targetOrigin = normalizeOrigin(input.origin)
   return specs.find(row => {
+    if (row.spec.cwe !== input.cwe) return false
     const specRecord = row.spec as Record<string, unknown>
     const specOrigin = typeof row.spec.origin === 'string' ? normalizeOrigin(row.spec.origin) : ''
     if (specOrigin && specOrigin !== targetOrigin) return false
@@ -323,17 +326,27 @@ export function persistOobReceiptFinding(
   } catch {
     specRow = undefined
   }
-  const specExisting = specRow ? rows.find(row => row.id === specRow!.findingId) : undefined
-  const existing =
-    specExisting &&
-    (specExisting.finding.status !== 'confirmed' || specExisting.finding.cwe === template.cwe)
-      ? specExisting
-      : rows.find(
-          row =>
-            row.finding.origin === input.origin &&
-            row.finding.cwe === template.cwe &&
-            row.finding.status !== 'confirmed',
-        )
+  // A spec binds exactly its own finding: it is used only while that finding exists with the callback's class and
+  // the spec carries no proof settled for another finding or already confirmed. Otherwise the callback confirms a
+  // spec-free finding of its own class and never touches the spec's receipt.
+  const specFinding = specRow ? rows.find(row => row.id === specRow!.findingId) : undefined
+  const specProof = specRow ? storage.replaySpecProof(run.id, specRow.id) : null
+  if (
+    specRow &&
+    (specFinding?.finding.cwe !== template.cwe ||
+      (specProof !== null &&
+        (specProof.findingId !== specFinding.id || specProof.verdict === 'confirmed')))
+  ) {
+    specRow = undefined
+  }
+  const existing = specRow
+    ? specFinding
+    : rows.find(
+        row =>
+          row.finding.origin === input.origin &&
+          row.finding.cwe === template.cwe &&
+          row.finding.status !== 'confirmed',
+      )
   const findingId = existing?.id ?? randomUUID()
   // The replay spec link is re-bound from this callback's matched spec only; a prior row's link never carries over.
   const { replaySpecId: _priorReplaySpecId, ...prior }: Partial<Finding> = existing?.finding ?? {}
@@ -378,29 +391,22 @@ export function persistOobReceiptFinding(
   }
   emitOobReceiptConfirmed()
   if (specRow) {
-    const existingProof = storage.replaySpecProof(run.id, specRow.id)
     const receiptRow = serializeProofReceiptRow({
       receipt: input.receipt,
       verification: input.verification,
     })
-    if (existingProof) {
-      storage.setReplaySpecProof(run.id, specRow.id, {
-        ...existingProof,
-        verdict: 'confirmed',
-        receipt: receiptRow,
-      })
-    } else {
-      storage.setReplaySpecProof(run.id, specRow.id, {
+    storage.setReplaySpecProof(run.id, specRow.id, {
+      ...(specProof ?? {
         replaySpecId: specRow.id,
-        findingId,
-        verdict: 'confirmed',
-        runtime: 'ts',
+        runtime: 'ts' as const,
         scriptSha256: specRow.specSha256,
         artifactId: evidence.id,
-        receipt: receiptRow,
         createdAt: Date.now(),
-      })
-    }
+      }),
+      findingId,
+      verdict: 'confirmed',
+      receipt: receiptRow,
+    })
     storage.upsertChainFinding(run, asset.id, finding, specRow.id, specRow.sourceOrigins)
   } else {
     storage.upsertFindingRecord({

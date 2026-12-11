@@ -30,6 +30,7 @@ const lead = (i: number, attempts = 0): RootFrontierLead => ({
   oracleFamily: 'idor',
   handlerRef: `src/routes/o${i}.ts`,
   attempts,
+  outcome: 'open',
 })
 
 interface State {
@@ -67,6 +68,7 @@ function harness(
     provesRun: () => ({ authz: state.proves, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
+    repeatedRejectClasses: () => [],
     openFrontier: () => ({ tier0Open: state.tier0.map((attempts, i) => lead(i, attempts)) }),
     sourceModulesProgress: () => ({ inspected: 2, total: 9 }),
     spendUsd: () => state.spend,
@@ -122,7 +124,7 @@ describe('(a) the Wave-4 reflection -> trivial op -> finish_scan pattern does no
     h.state.spend = 4.2
     const held = textOf(await h.finish())
     const lines = held.split('\n')
-    assert.equal(lines.length, 4, held)
+    assert.equal(lines.length, 5, held)
     assert.ok(
       lines[0]!.startsWith(
         '[host facts] finish_scan not applied: tier0_unattempted=20 (since the previous finish_scan: ' +
@@ -144,8 +146,12 @@ describe('(a) the Wave-4 reflection -> trivial op -> finish_scan pattern does no
       return `${l.method} ${l.pathTemplate} oracle=${l.oracleFamily} handler=${l.handlerRef}`
     }).join('; ')
     assert.equal(lines[1], `[host facts] tier0_unattempted: ${shown} (+10 more)`)
-    assert.match(lines[2]!, /a reflection or a finish_scan call attempts no obligation/)
-    assert.equal(lines[3], HELD_LINE(20))
+    assert.equal(
+      lines[2],
+      '[host facts] runway_unexploited: board_leads_unclaimed=0 tier0_open_rejected_agent_side=0 repeated_reject_classes=none',
+    )
+    assert.match(lines[3]!, /a reflection or a finish_scan call attempts no obligation/)
+    assert.equal(lines[4], HELD_LINE(20))
     // A storm of zero-work repeats: every one is held (no "held once, then accepted" bypass).
     for (let i = 0; i < 5; i++) {
       assert.match(textOf(await h.finish()), /proves_since=0 spawns_since=0 /)

@@ -56,9 +56,17 @@ function harness(budgetUsd: number, windowSec: number, topology?: KovoConcurrenc
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
+    repeatedRejectClasses: () => [],
     openFrontier: () => ({
       tier0Open: [
-        { method: 'GET', pathTemplate: '/x', oracleFamily: 'idor', handlerRef: null, attempts: 0 },
+        {
+          method: 'GET',
+          pathTemplate: '/x',
+          oracleFamily: 'idor',
+          handlerRef: null,
+          attempts: 0,
+          outcome: 'open',
+        },
       ],
     }),
     sourceModulesProgress: () => ({ inspected: 0, total: 0 }),
@@ -136,7 +144,7 @@ describe('reflection surfaces unclaimed board leads', () => {
     const out = text(
       await root.dispatch(call('finish_scan', { disposition: 'verified', summary: 's' })),
     )
-    assert.ok(!out.includes('board_leads_unclaimed'), out)
+    assert.doesNotMatch(out, /^\[host facts\] board_leads_unclaimed=/m)
   })
 })
 

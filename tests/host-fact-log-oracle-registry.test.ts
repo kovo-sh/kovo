@@ -422,12 +422,7 @@ test('receipt gate: strict default proofReceiptMode, open_redirect / oracleDecla
 
   // oracle-invariants: open_redirect (CWE-601) must never be misclassified as disclosure even with "exposure"/"leak" text
   assert.equal(
-    classifyImpactDescriptor({
-      cwe: 'CWE-601',
-      category: 'open-redirect',
-      title: 'Open redirect via next parameter',
-      impact: 'Exposes users to phishing and token leak.',
-    }),
+    classifyImpactDescriptor({ cwe: 'CWE-601', category: 'open-redirect' }),
     'other',
   )
 

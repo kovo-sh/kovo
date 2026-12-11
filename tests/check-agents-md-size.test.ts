@@ -49,7 +49,7 @@ test('a file of 22529 bytes fails with an actionable message', (t) => {
   assert.match(report.error ?? '', /22528 bytes \(22 KB\)/)
   assert.match(report.error ?? '', /by 1 bytes/)
   assert.match(report.error ?? '', /agy truncates AGENTS\.md near ~24 KB/)
-  assert.match(report.error ?? '', /\.agents\/skills\/room-manager\/SKILL\.md/)
+  assert.match(report.error ?? '', /\.agents\/room-skills\/room-manager\/SKILL\.md/)
 })
 
 test('a missing file fails closed instead of throwing', () => {

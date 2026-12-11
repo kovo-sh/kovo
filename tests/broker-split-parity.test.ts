@@ -54,6 +54,7 @@ import type {
   WireCredentialProvenance,
   WireCredentialSource,
 } from '../src/server/boundary/transport/broker.ts'
+import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 
 /** Compile-time pin: every type `broker.ts` exported before the split still resolves from it. */
 export type BrokerSplitTypeSurface = [
@@ -116,7 +117,6 @@ const PRE_SPLIT_PUBLIC_METHODS = [
   'closeTransport',
   'disposeRun',
   'emitRestoreDegradationEvent',
-  'executeCleanupHttp',
   'executeHttp',
   'executeHttp2Exchange',
   'getAdmissionEngine',
@@ -125,12 +125,9 @@ const PRE_SPLIT_PUBLIC_METHODS = [
   'getIpBucketCount',
   'getIpInFlight',
   'getOriginInFlight',
-  'getPersonaScopeMismatches',
   'getRegisteredSecrets',
   'getRouteCircuitState',
-  'getRunStateCounts',
   'getStorage',
-  'getTransportSummary',
   'invalidateAndRemintPersonaSession',
   'isCircuitOpen',
   'isOriginExclusivelyHeld',
@@ -138,9 +135,7 @@ const PRE_SPLIT_PUBLIC_METHODS = [
   'probeWebsocket',
   'purgeSessionJars',
   'resetCircuit',
-  'resolveEffectiveLoadPolicy',
   'resolveJarKey',
-  'revokeOrigin',
   'revokeScope',
   'sessionCookiesForBrowser',
   'setMintIsolatedSession',
@@ -204,6 +199,20 @@ describe('request broker split parity', () => {
     assert.equal(existsSync(barrel), false, 'boundary/transport/index.ts barrel must stay deleted')
   })
 
+  it('keeps the uncalled diagnostic/cleanup broker methods deleted', () => {
+    const proto = RequestBroker.prototype as unknown as Record<string, unknown>
+    for (const name of [
+      'resolveEffectiveLoadPolicy',
+      'getRunStateCounts',
+      'getTransportSummary',
+      'revokeOrigin',
+      'executeCleanupHttp',
+      'executeHttpInternal',
+      'getPersonaScopeMismatches',
+    ])
+      assert.equal(name in proto, false, `RequestBroker.${name} must stay deleted`)
+  })
+
   it('keeps RequestBroker as one concrete class over the layered bases with every public method', () => {
     const instance = new RequestBroker({ resolve: async () => [publicAddr] })
     for (const base of [
@@ -231,10 +240,6 @@ describe('request broker split parity', () => {
       session: 's1',
     }
     assert.deepEqual(instance.resolveJarKey(scope), broker.resolveJarKey(scope))
-    assert.equal(
-      instance.getTransportSummary().mode,
-      instance.getTransportSummary().http2 ? 'http2' : 'http1',
-    )
     instance.closeTransport()
   })
 
@@ -262,7 +267,7 @@ describe('request broker split parity', () => {
       signal,
     )
     assert.equal(first.status, 200)
-    assert.equal(instance.getRunStateCounts(runId).sessionJars, 1)
+    assert.equal(brokerRunStateCounts(instance, runId).sessionJars, 1)
 
     await instance.executeHttp(
       {
@@ -288,7 +293,7 @@ describe('request broker split parity', () => {
     )
 
     instance.disposeRun(runId)
-    assert.deepEqual(instance.getRunStateCounts(runId), {
+    assert.deepEqual(brokerRunStateCounts(instance, runId), {
       sessionJars: 0,
       hasScopeRevision: false,
       personaSessionOwners: 0,

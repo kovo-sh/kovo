@@ -26,7 +26,10 @@ import {
   type HostCoverageLedgerPorts,
 } from '../core/coverage/host-coverage-ledger.ts'
 import { operationProtocolOpId } from '../core/coverage/obligation-priority.ts'
-import type { ProveOutcomeEvidence } from '../core/coverage/prove-outcome-classifier.ts'
+import {
+  reachedNoProveRound,
+  type ProveOutcomeEvidence,
+} from '../core/coverage/prove-outcome-classifier.ts'
 import type { SourceModuleRank } from '../core/coverage/source-map-frontier.ts'
 import type {
   CoverageObligationSignature,
@@ -296,6 +299,8 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
   if (deps.resume !== undefined) bump('coverage.resumed')
 
   const settle = (fact: HostExchangeFact | undefined, family: string, ev: ProveOutcomeEvidence) => {
+    // A dry-run checklist / preflight refusal ran no kernel round: counted apart, never an obligation attempt.
+    if (reachedNoProveRound(ev)) return bump('coverage.prove_outcomes_no_round')
     const sig = fact === undefined ? null : attemptSignature(fact, family, bump)
     const settled = sig === null ? null : ledger.recordProveAttempt(sig, ev)
     if (settled === null) {

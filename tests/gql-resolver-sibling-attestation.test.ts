@@ -14,10 +14,7 @@ import {
   type PolicyModel,
 } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import type { RepoSourceIndex } from '../src/server/discovery/audit/data-access-obligations.ts'
-import {
-  attestSiblingRolePremise,
-  resolveVerifiedRolePremise,
-} from '../src/server/discovery/audit/sibling-role-attestation.ts'
+import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
@@ -113,53 +110,10 @@ test('unguarded resolver mutation resolves the admin floor of its same-file admi
   assert.equal(own?.kind, 'schema_role_annotation')
 })
 
-test('attestSiblingRolePremise attests a cited same-file admin resolver sibling as a kernel-bindable target guard', () => {
-  const res = attestSiblingRolePremise(
-    '/nonexistent',
-    'updateWorkspace',
-    'deleteCurrentWorkspace',
-    {
-      index: workspaceIndex,
-      operationKey: 'POST /metadata#gql:mutation:updateWorkspace',
-    },
-  )
-  assert.equal(res.attested, true)
-  if (!res.attested) return
-  assert.equal(res.requiredRole, 'admin')
-  assert.equal(res.kernelBindable, true)
-  assert.deepEqual(res.handlerRoles, [])
-  assert.deepEqual(res.siblingRoles, ['admin'])
-  assert.equal(res.premise.kind, 'whitebox_guard')
-  if (res.premise.kind === 'whitebox_guard') {
-    assert.equal(res.premise.scope, 'target')
-    assert.equal(res.premise.symbol, 'updateWorkspace')
-    assert.match(res.premise.guardPattern, /deleteCurrentWorkspace/)
-    assert.equal(res.premise.operationKey, 'POST /metadata#gql:mutation:updateWorkspace')
-  }
-  // The cited-ref attestation binds the same premise the omitted-ref auto-resolution resolves.
-  const auto = resolveVerifiedRolePremise(
-    modelOf(workspaceIndex),
-    'POST /metadata#gql:mutation:updateWorkspace',
-  )
-  assert.deepEqual(res.premise, auto?.kernelPremise)
-  // A full sibling route ref on another mount resolves the same sibling.
-  const byRoute = attestSiblingRolePremise(
-    '/nonexistent',
-    'updateWorkspace',
-    'POST /graphql#gql:mutation:updateWorkspaceAllowedEmbeddingOrigins',
-    { index: workspaceIndex },
-  )
-  assert.equal(byRoute.attested, true)
-})
-
 test('0 FP: a read query in the same resolver file never attests a sibling premise', () => {
   const m = modelOf(workspaceIndex)
   assert.equal(resolveVerifiedRolePremise(m, 'POST /metadata#gql:query:getWorkspace'), undefined)
   assert.equal(resolveVerifiedRolePremise(m, 'POST /graphql#gql:query:getWorkspace'), undefined)
-  const res = attestSiblingRolePremise('/nonexistent', 'getWorkspace', 'deleteCurrentWorkspace', {
-    index: workspaceIndex,
-  })
-  assert.equal(res.attested, false)
 })
 
 test('0 FP: a single admin-guarded mutation in a mixed resolver file attests nothing', () => {
@@ -175,15 +129,6 @@ test('0 FP: a single admin-guarded mutation in a mixed resolver file attests not
     resolveVerifiedRolePremise(modelOf(index), 'POST /metadata#gql:mutation:updateWorkspace'),
     undefined,
   )
-  const res = attestSiblingRolePremise(
-    '/nonexistent',
-    'updateWorkspace',
-    'deleteCurrentWorkspace',
-    {
-      index,
-    },
-  )
-  assert.equal(res.attested, false)
 })
 
 test('0 FP: admin siblings in a different resolver file or a mutation off the resource stem attest nothing', () => {

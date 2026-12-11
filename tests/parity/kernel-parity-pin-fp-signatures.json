@@ -84,10 +84,10 @@
     "authz-untenanted-public-post-identical-read-fp",
     "authz-untenanted-public-post-lone-probe-fp",
     "bfla-in-policy-fp",
+    "bh33-socketio-ws-multiframe-connect-error-fp",
     "blk-p1-floor-verdicts-r305-bfla-echo-unpersisted-fp",
     "blk-p1-r2-r305-bfla-status-only-no-readback-fp",
     "blk-p1-r2-r305-bfla-unprotected-field-delta-fp",
-    "bh33-socketio-ws-multiframe-connect-error-fp",
     "boundary-same-persona-sibling-object-403-fp",
     "c21-r305-opir-args-gql-array-past-item-cap-fp",
     "c21-r305-opir-args-gql-inline-list-past-item-cap-fp",
@@ -135,6 +135,8 @@
     "r305-c38-rest-2xx-not-found-envelope-echo-fp",
     "r305-codec-rest-2xx-denial-message-echo-fp",
     "r305-csp-flight-ct-json-denial-envelope-partial-data-fp",
+    "r305-k3-claim-vulnclass-other-shadows-typed-cwe-fp",
+    "r305-k3b-claim-vulnclass-markup-outranks-typed-cwe-self-read-fp",
     "r305-missing-auth-password-reset-request-fp",
     "r305-rt-authz-review-bypass-fp",
     "r305-rt-authz-review-error-envelope-fp",
@@ -350,6 +352,7 @@
     "c13-fp-protocol-jwt-invalid-control-not-denied",
     "c13-fp-protocol-jwt-open-endpoint",
     "c13-fp-protocol-jwt-shape-mismatch",
+    "c13-fp-protocol-r305-jwt-registered-principal-arms",
     "c53-stepup-session-elevation-fp",
     "cwe306-fp-public-read-route",
     "mk-c4a-auth-bypass-404-control-fp",
@@ -406,7 +409,9 @@
     "r305-review-conserved-balance-off-origin-readbacks-fp"
   ],
   "proof_receipt/impact:-": [
+    "bh39-signed-url-control-only-api-key-header-fp",
     "blk-p0-signed-url-decoy-control-mint-fp",
+    "r305-bh39-signed-url-duplicate-header-order-swap-fp",
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
@@ -818,6 +823,7 @@
     "arch-kernel-race-v8-opus-bypass-fp",
     "arch-w4b1-kernel-registry-fp",
     "arch-w4p1-capability-mint-effect-fp",
+    "bh39-victim-setup-unknown-tenant-anon-control-fp",
     "blfa-p0-4-parser-mutation-unbound-readback-drift-fp",
     "blk-p1-r305-denied-own-tenant-row-upstream-foreign-fp",
     "blk-p1-r305b-padded-body-reflected-tenant-fp",

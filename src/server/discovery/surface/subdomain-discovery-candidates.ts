@@ -1,35 +1,66 @@
 import { normalizeHostname, VALID_HOSTNAME_RE } from './subdomain-discovery-hosts.ts'
 
-const PRIORITY_PREFIXES = [
-  'www',
+/**
+ * The ONE high-value first-label vocabulary shared by CT candidate capping (`rankAndCapCandidates`) and Scope Review
+ * ranking (`rankScopeAssets`), so a host Scope Review would rank Tier-1 is never dropped by the CT cap before ranking.
+ */
+const HIGH_VALUE_PREFIX_TIER1: ReadonlySet<string> = new Set([
   'api',
   'app',
   'auth',
-  'oauth',
   'admin',
   'billing',
+  'oauth',
+  'sso',
+  'login',
   'portal',
   'dashboard',
-  'account',
+  'console',
+  'graphql',
+  'gateway',
   'accounts',
-  'login',
-  'sso',
+  'account',
+])
+const HIGH_VALUE_PREFIX_TIER2: ReadonlySet<string> = new Set([
+  'www',
+  'pay',
+  'payments',
+  'checkout',
+  'mcp',
+  'cloud',
+  'engine',
+  'internal',
   'staging',
+  'stage',
   'dev',
+  'beta',
+  'sandbox',
+  'studio',
+  'web',
+  'my',
+  'id',
+  'identity',
+  'token',
+  'webhooks',
+  'webhook',
   'docs',
   'blog',
   'status',
-]
+])
 
-function candidateRank(hostname: string, apex: string): [number, number, string] {
-  const prefix = hostname.slice(0, -(apex.length + 1))
-  const priorityIdx = PRIORITY_PREFIXES.indexOf(prefix)
-  const depth = prefix.split('.').length
-  return [
-    priorityIdx >= 0 ? priorityIdx : PRIORITY_PREFIXES.length + depth,
-    hostname.length,
-    hostname,
-  ]
+/**
+ * Shared subdomain prefix score (higher ranks first) from the prefix relative to its registrable apex: generated preview
+ * sprawl sinks to 50; Tier-1 / Tier-2 first labels score 700 / 550 minus 40 per extra label (floors 300 / 200); any other
+ * prefix scores 440 minus 40 per label (floor 100).
+ */
+export function subdomainPrefixScore(relativePrefix: string): number {
+  const labels = relativePrefix.split('.').filter(Boolean)
+  const depth = labels.length
+  if (relativePrefix && sprawlPatternKey(relativePrefix) !== null) return 50
+  const first = labels[0] ?? ''
+  if (HIGH_VALUE_PREFIX_TIER1.has(first)) return Math.max(300, 700 - Math.max(0, depth - 1) * 40)
+  if (HIGH_VALUE_PREFIX_TIER2.has(first)) return Math.max(200, 550 - Math.max(0, depth - 1) * 40)
+  return Math.max(100, 440 - depth * 40)
 }
 
 export function normalizeCandidateHost(
@@ -116,13 +147,14 @@ export function rankAndCapCandidates(
   options: { collapseSprawl?: boolean } = {},
 ): string[] {
   const deduped = [...new Set(hosts)]
-  deduped.sort((a, b) => {
-    const [ar0, ar1, ar2] = candidateRank(a, normalizedApex)
-    const [br0, br1, br2] = candidateRank(b, normalizedApex)
-    if (ar0 !== br0) return ar0 - br0
-    if (ar1 !== br1) return ar1 - br1
-    return ar2.localeCompare(br2)
-  })
+  const suffix = `.${normalizedApex}`
+  const score = new Map(
+    deduped.map(h => [
+      h,
+      subdomainPrefixScore(h.endsWith(suffix) ? h.slice(0, -suffix.length) : h),
+    ]),
+  )
+  deduped.sort((a, b) => score.get(b)! - score.get(a)! || a.length - b.length || a.localeCompare(b))
   const filtered =
     options.collapseSprawl === false ? deduped : collapseSprawlCandidates(deduped, normalizedApex)
   return filtered.slice(0, Math.max(1, Math.min(Math.floor(maxCandidates), 200)))

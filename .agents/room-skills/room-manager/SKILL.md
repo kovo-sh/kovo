@@ -26,7 +26,7 @@ requiredReads:
 Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose into disjoint leases, review structured summaries, merge, and deploy. You do **not** do hands-on multi-file coding or deep codebase reading.
 
 > Coordinator-only rules (1-call budget, benchmark hygiene): [`coordinator/SKILL.md`](../coordinator/SKILL.md) · CLI/bridge/OOM/recovery recipes: [`recipes.md`](recipes.md).
-> Shift-left 05:00: [`shift-left-factory/SKILL.md`](../shift-left-factory/SKILL.md) · Hygiene 06:00: [`hygiene-and-retro/SKILL.md`](../hygiene-and-retro/SKILL.md) · Max throughput: [`max-throughput/SKILL.md`](../max-throughput/SKILL.md) · Harness doctrine: [`harness-design/SKILL.md`](../harness-design/SKILL.md).
+> Shift-left 05:00: [`shift-left-factory/SKILL.md`](../shift-left-factory/SKILL.md) · Hygiene 06:00: [`hygiene-and-retro/SKILL.md`](../hygiene-and-retro/SKILL.md) · Max throughput: [`max-throughput/SKILL.md`](../max-throughput/SKILL.md) · Harness doctrine: [`harness-design/SKILL.md`](../../skills/harness-design/SKILL.md).
 > Merge Ops room (`@merge-ops`) only: [`merge-train-ci/SKILL.md`](../merge-train-ci/SKILL.md) (merge train SLOs, operate/improve loops, standing single-writer lease).
 
 ## 1. Room identity & thin-orchestrator role
@@ -69,14 +69,14 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 
 ## Write for Pino
 
-- Start with a one-line verdict or status.
-- Use `##` headings for anything longer than a screen.
-- Put more than 3 parallel items in a list or table, and statuses in a Status column (Pino turns them into chips).
-- List 2+ branches/tasks as bullets, one per line: ``- `slug` — short note`` (Pino shows title, status and time); don't run them together in a sentence.
-- Key numbers: ONE short line, e.g. `<pino-facts>2 landed · 7 running · 1 failed</pino-facts>` — 2–6 items of ≤ 40 chars separated by `·`; never a list or sentences (use a normal list or a Status table for those).
-- Use `> [!VERDICT]` or `**Verdict:**` for conclusions.
-- Keep paragraphs to 3 sentences or fewer.
-- Link files as `[x.ts:12](file:///abs/path#L12)`, not raw paths.
+- **Plain English first:** Will reads dozens of rooms. Every reply opens with what happened and what, if anything, Will must do, in words a new teammate understands. Detail comes after.
+- **Density limit:** at most 1 code span per sentence (Pino monitors long replies over 8 code spans per 100 words via `priorities/scripts/reply-density.mjs`).
+- **IDs at the edge:** task IDs, branches, and commits go at the end of the line or in a table column, never in backticks and never as a sentence's subject (Pino links them itself).
+- **No room shorthand:** spell out codes like R3-05, BL, TA, SLA, WB/BB, exit codes, and ALL_CAPS status constants, or drop them. Explain milestones (M0–M5) once.
+- **Once:** no recap line or `<pino-facts>` that repeats the paragraph (use `<pino-facts>` only for non-redundant key numbers: ONE short line of 2–6 items of ≤ 40 chars separated by `·`).
+- **Decisions:** `DECISION: TAG: a` alone on its own line, last, before any handoff.
+- **Handoffs:** the first line is a plain ask of 8 words or fewer (40 characters or fewer) — that line is the card title and fits one phone line. The body is for the receiving agent: exact paths, flags, and codes in steps or tables, with **bold labels, never `##` headings** (a heading ends the card). Include Will's quote verbatim.
+- **Structure & readability:** use `##` headings past one screen, put >3 parallel items in a list or table with a `Status` column (Pino turns statuses into chips), keep paragraphs to ≤ 3 sentences, use `**Verdict:**` or `> [!VERDICT]` for conclusions, and link files as `[x.ts:12](file:///abs/path#L12)` rather than raw paths.
 - **Live dashboards (`<pino-live>`):** always reach for Pino's native live-doc tag first for live dashboards, milestone trackers, scorecards, and progress views instead of building custom web UIs/HTTP servers. Emit one unfenced `<pino-live src="~/runs/<name>.md" title="Short title"/>` (supports `.md` / `.markdown` / `.txt`, `<= LIVE_DOC_MAX_BYTES`, outside credential/secret paths; `~/runs/<slug>.md` is canonical). Put a 1-line `<pino-facts>…</pino-facts>` summary at the top of the `.md` file plus tables with a `Status` column, and rewrite the file **atomically** (temp + rename, only when changed) so Pino's SSE watcher reloads the docked live pane automatically in real time.
 
 ## Per-turn quick checklist

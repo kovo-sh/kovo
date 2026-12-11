@@ -53,7 +53,7 @@ slot, not a coding slot), then proceed to Step 3 once the red-teamed Blueprint i
 deletion, or a spine unification "until after Wave N" solely for apples-to-apples baseline
 continuity; wait ONLY on a hard physical file-lease collision or `main-red.lock`.
 
-**Benchmark discipline prerequisite ([`benchmark-discipline/SKILL.md`](../benchmark-discipline/SKILL.md)):**
+**Benchmark discipline prerequisite ([`benchmark-discipline/SKILL.md`](../../skills/benchmark-discipline/SKILL.md)):**
 recall/forensics triggers require Gate 0 `PROVABLE_0FP` status and Gate 2
 `node scripts/bench-trajectory-digest.mts` (`CLOSE`/`PARTIAL`/`LOST` + derailment turn & `file:line`)
 evidence before seating a recall council or re-running waves.

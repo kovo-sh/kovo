@@ -1,5 +1,5 @@
 /**
- * kovo-dispatch auto-escalation: walk the 5-tier routing ladder (.agents/skills/room-manager/rules/routing-ladder.md)
+ * kovo-dispatch auto-escalation: walk the 5-tier routing ladder (.agents/room-skills/room-manager/rules/routing-ladder.md)
  * for an `implement` job instead of stalling the council on a provider-side stop. ONE wrapper around the shared
  * per-plan executor of the kovo-dispatch CLI, so a single job and every `--dag` node escalate identically (a DAG
  * node reports `exit=0` the moment any tier lands, so its dependents run; only an exhausted ladder fails it).
