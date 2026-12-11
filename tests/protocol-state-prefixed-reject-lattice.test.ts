@@ -15,6 +15,7 @@ import {
   type AuthorityTwinMassAssignInput,
   evaluateProtocolStateOracle,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { proveNextMoveOf } from '../src/server/verify/coding-prove/prove-next-move.ts'
 import type { LeadCandidate } from '../src/server/verify/leads/lead-admission.ts'
 import {
   createReviewLeadEscrow,
@@ -190,4 +191,51 @@ test('real kernel missing-evidence verdicts never poison the lead escrow; a refu
   assert.equal(ignored.rejectedBy, 'authority_twin_mass_assign_restricted_not_persisted')
   escrow.observeRejection(candidate(ignored.rejectedBy!))
   assert.equal(events.filter(e => e.type === 'v9.lead.refuted').length, 1)
+})
+
+test('scheduling, ordering, missing-arm, readback-failure and malformed-path codes never refute a retest', () => {
+  const run = (extra: Record<string, unknown>) =>
+    evaluateProtocolStateOracle({ oracle: 'authority_twin_mass_assign', input: massInput(extra) })
+      .rejectedBy!
+  const emitted = [
+    run({ beforeReadback: undefined }),
+    run({ probeWrite: arm('ma-probe', 0, 'PATCH', { requestJson: { role: 'admin' } }) }),
+    run({ afterReadback: arm('ma-after', 5, 'GET', { status: 500, responseJson: {} }) }),
+    run({ restrictedReadPath: ['__proto__', 'role'] }),
+  ]
+  assert.deepEqual(
+    emitted.map(c => c.slice('authority_twin_mass_assign_'.length)),
+    ['missing_arm', 'ordering', 'readback_failed', 'malformed_paths'],
+  )
+  const codes = [
+    ...emitted,
+    'authority_twin_mass_assign_intervening_mutation',
+    'step_up_bypass_intervening_mutation',
+    'csrf_bypass_control_inside_window',
+    'serial_twin_race_missing_arm',
+    'step_up_bypass_ordering',
+    'csrf_bypass_readback_failed',
+    'step_up_bypass_malformed_paths',
+  ]
+  for (const code of codes) {
+    const bare = code.replace(
+      /^(authority_twin_mass_assign|step_up_bypass|csrf_bypass|serial_twin_race)_/,
+      '',
+    )
+    for (const c of [code, bare]) {
+      assert.equal(isClassifiedRejectCode(c), true, c)
+      assert.ok(['flash_suppliable', 'integrity'].includes(classifyKernelRejectCode(c)), c)
+      // retest-prove-script reads `fixed` and the next-move coach `target_refuted` only off isKernelRefutation.
+      assert.equal(isKernelRefutation(c), false, `${c} would retest as fixed`)
+      const move = proveNextMoveOf({ reasonCode: c, fix: [], visibility: null, probe: undefined })
+      assert.notEqual(move.category, 'target_refuted', c)
+    }
+  }
+  // Clean twin: a genuine protocol refutation still retests as fixed.
+  const ignored = 'authority_twin_mass_assign_restricted_not_persisted'
+  assert.equal(isKernelRefutation(ignored), true)
+  assert.equal(
+    proveNextMoveOf({ reasonCode: ignored, fix: [], visibility: null, probe: undefined }).category,
+    'target_refuted',
+  )
 })

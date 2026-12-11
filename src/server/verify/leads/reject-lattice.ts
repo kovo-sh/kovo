@@ -269,6 +269,16 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   unknown_class: I,
   benign_not_distinct: I,
   class_path_mismatch: I,
+  // BH76 review: never a refutation (a retest reads only a refutation as `fixed`). An uncited concurrent mutation in
+  // the window (every emitter: protocol-state, tenancy canary / secondary-FK, capability readback) or a control run
+  // between readbacks is a scheduling artifact; out-of-order arms are an ordering artifact; an absent / malformed arm
+  // or a non-substantive readback is missing evidence; malformed field / state paths are a malformed declaration.
+  intervening_mutation: F,
+  control_inside_window: F,
+  ordering: F,
+  missing_arm: F,
+  readback_failed: F,
+  malformed_paths: I,
 })
 
 /** Host (non-kernel) stage codes -> class; any `preflight_*` code is glue as well. Every key here and in

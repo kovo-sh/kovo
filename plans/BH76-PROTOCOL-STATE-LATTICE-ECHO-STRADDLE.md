@@ -33,3 +33,14 @@
 - Residual (out of scope): `step_up_bypass` still calls `windowMutation(..., timed=false)`, so an uncited mutation
   with no host timing stays unvetoed. Production facts carry `startedAt` / `endedAt`; flipping to `timed=true` breaks
   untimed simulation transcripts and needs its own stream.
+
+- Seam review P1 (prefix strip read scheduling as refutation): stripping `<oracleId>_` onto a refuted literal turned
+  `*_intervening_mutation`, `*_missing_arm`, `*_ordering`, `*_readback_failed` and `*_malformed_paths` into kernel
+  refutations, so a Gate-6 retest read `fixed` and the coach `target_refuted`. Classified per emitter meaning, bare
+  and prefixed alike: an uncited concurrent mutation (protocol-state, tenancy canary / secondary-FK, capability
+  readback) and a control between readbacks (`control_inside_window`) are scheduling artifacts (F, like
+  `foreign_mutations_in_window`); out-of-order arms (`ordering`), an absent arm (`missing_arm`) and a non-substantive
+  readback (`readback_failed`) are F; malformed field / state paths are integrity. Pin:
+  `tests/protocol-state-prefixed-reject-lattice.test.ts` (real kernel emission + clean-twin `restricted_not_persisted`
+  still refutes). Residual: arm-shape codes (`target_mismatch`, `session_custody`, `probe_missing_canary`, ...) stay
+  refuted as before for their bare spellings; their prefixed spellings now share that class.
