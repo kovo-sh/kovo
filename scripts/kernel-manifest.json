@@ -1439,7 +1439,6 @@
       ],
       "matchedExports": [
         "assessAuthorizationImpact",
-        "assessBooleanDifferential",
         "assessBoundary",
         "assessBusinessLogicImpact",
         "assessCsrfImpact",
@@ -1450,8 +1449,7 @@
         "assessMfaBypass",
         "assessPublicness",
         "assessReadDisclosure",
-        "assessStatusOnlyDivergence",
-        "evaluateV8OracleFamily"
+        "assessStatusOnlyDivergence"
       ],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
