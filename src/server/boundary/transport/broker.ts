@@ -382,7 +382,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     const telemetryRunId = runKey && runKey !== 'default' ? runKey : null
     const state = this.health(origin, readConfiguredRps())
     if (state.openReason && (!state.openUntil || this.now() < state.openUntil)) {
-      throw new BrokerCircuitOpen(origin, state.openReason)
+      throw new BrokerCircuitOpen(origin, state.openReason, 'unsent')
     }
     if (!state.openReason) state.openUntil = undefined
     if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate)
@@ -390,7 +390,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     for (;;) {
       signal.throwIfAborted()
       if (state.openReason && (!state.openUntil || this.now() < state.openUntil)) {
-        throw new BrokerCircuitOpen(origin, state.openReason)
+        throw new BrokerCircuitOpen(origin, state.openReason, 'unsent')
       }
       if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate)
       const now = this.now()
@@ -412,7 +412,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       const ipConcurrencyOk = bypassConcurrency || !ipBucket || ipBucket.inFlight < ipInFlightCap
       if (retryAfterWait <= 0 && concurrencyOk && state.tokens >= 1 && apexTokensOk && ipTokensOk && ipConcurrencyOk) {
         const wire = acquireOriginWirePermit(telemetryRunId, origin, this.options.originBudgetBreaker, this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass))
-        if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`)
+        if (!wire.ok) throw new BrokerCircuitOpen(origin, `pre-dial ${wire.reason}`, 'unsent')
         state.tokens -= 1
         if (apexBucket) apexBucket.tokens -= 1
         if (ipBucket) {

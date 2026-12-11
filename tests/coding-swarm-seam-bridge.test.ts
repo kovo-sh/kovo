@@ -363,7 +363,13 @@ describe('coding swarm seam bridge: broker port', () => {
         if (req.origin === ORIGIN)
           throw new HostQuarantinedError(ORIGIN, 'consecutive request timeouts')
         if (req.path === '/route-cooling')
-          throw new BrokerCircuitOpen(SECOND_ORIGIN, 'route cooldown', 'route', '/route-cooling')
+          throw new BrokerCircuitOpen(
+            SECOND_ORIGIN,
+            'route cooldown',
+            'unsent',
+            'route',
+            '/route-cooling',
+          )
         return { status: 204, exchangeId: `ex-${n}`, headers: {}, bodyText: '' }
       },
     })

@@ -606,7 +606,7 @@ describe('3c. Reflex #19: a target restart (BROKER_CIRCUIT_OPEN) never drains ti
       seam: {
         v9Transport: async () => {
           wireAttempts += 1
-          throw new BrokerCircuitOpen(TARGET, 'Observed 5 HTTP 502 responses within 30s.')
+          throw new BrokerCircuitOpen(TARGET, 'Observed 5 HTTP 502 responses within 30s.', 'unsent')
         },
       } as unknown as V9Option7ExecutionSeam,
       counters,

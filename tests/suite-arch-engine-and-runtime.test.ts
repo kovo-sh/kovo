@@ -597,7 +597,7 @@ describe('W2-A transport and broker pipeline', () => {
     const cases: Array<{ protocol: Protocol; stage: BoundStageName; error: Error }> = [
       { protocol: 'h1', stage: 'request-admission', error: new BrokerDenied('scope denied') },
       { protocol: 'h1', stage: 'redirect-follow', error: new BrokerApprovalRequired('https://app.w2a.example', 'POST', '/next') },
-      { protocol: 'h2', stage: 'rate-limit-lease', error: new BrokerCircuitOpen('https://app.w2a.example', 'open') },
+      { protocol: 'h2', stage: 'rate-limit-lease', error: new BrokerCircuitOpen('https://app.w2a.example', 'open', 'unsent') },
       { protocol: 'h2', stage: 'redaction-projection', error: new RedactionCapacityError('run-1', 1, 2) },
       { protocol: 'ws', stage: 'dns-pin', error: new BrokerDenied('ws denied') },
     ]

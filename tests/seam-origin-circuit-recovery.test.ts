@@ -25,7 +25,8 @@ import { withEnv } from './helpers/with-env.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const policy = (graceMs: number): OriginRecoveryPolicy => ({ graceMs, pollMs: 5, now: Date.now })
-const originOpen = () => new BrokerCircuitOpen(ORIGIN, 'Observed 5 HTTP 502 responses within 30s.')
+const originOpen = () =>
+  new BrokerCircuitOpen(ORIGIN, 'Observed 5 HTTP 502 responses within 30s.', 'unsent')
 
 /** `send` failing with `errs` in order, then answering `ok`. */
 function scripted(errs: readonly Error[]) {
@@ -57,7 +58,7 @@ describe('sendThroughOriginRecovery', () => {
   })
 
   it('never waits on a route-scoped open, a throttle, or any other failure', async () => {
-    const route = new BrokerCircuitOpen(ORIGIN, 'route 5xx', 'route', '/api/x')
+    const route = new BrokerCircuitOpen(ORIGIN, 'route 5xx', 'unsent', 'route', '/api/x')
     const throttle = new BrokerThrottled(ORIGIN, 10, 'cooldown')
     for (const err of [route, throttle, new Error('ECONNRESET')]) {
       assert.equal(isTransientOriginOpen(err), false)

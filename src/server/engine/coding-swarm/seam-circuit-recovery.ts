@@ -3,9 +3,12 @@
  * pre-wire, zero bytes left) waits out the breaker's recovery window and re-admits, the same pacing the prove host
  * applies to a `BrokerThrottled` deferral — never an immediate `BROKER_CIRCUIT_OPEN` round failure.
  *
- *   - transient: an ORIGIN-scoped `BrokerCircuitOpen` (half-open after its exponential cooldown) or a timeout
- *     quarantine (`HostQuarantinedError`, half-open after its cooldown). A route-scoped open is that route's own 5xx
- *     circuit (never an origin restart) and a throttle is the prove host's own pacing: both propagate untouched.
+ *   - transient: an ORIGIN-scoped `BrokerCircuitOpen` the broker raised with `wire: 'unsent'` (admission refused the
+ *     exchange before its first dispatch; half-open after its exponential cooldown) or a timeout quarantine
+ *     (`HostQuarantinedError`, refused before `send`). An open tripped by this exchange's own response / wire error,
+ *     or raised on a later redirect / re-auth hop, is `wire: 'sent'`: the target may already have acted, so it
+ *     propagates untouched (never a silent second write). A route-scoped open is that route's own 5xx circuit (never
+ *     an origin restart) and a throttle is the prove host's own pacing: both propagate untouched too.
  *   - bounded: the waits share ONE window, the registered origin restart grace (`resolveOriginRestartGraceMs`, the
  *     origin-liveness budget), polled at the breaker's first backoff; the round's abort signal (its deadline / the
  *     run stop) ends a wait at once. Past the window the last refusal propagates unchanged (fail closed).
@@ -38,7 +41,7 @@ export function resolveOriginRecoveryPolicy(): OriginRecoveryPolicy {
 export function isTransientOriginOpen(err: unknown): boolean {
   if (err instanceof BrokerThrottled) return false
   if (err instanceof HostQuarantinedError) return true
-  return err instanceof BrokerCircuitOpen && err.scope === 'origin'
+  return err instanceof BrokerCircuitOpen && err.scope === 'origin' && err.wire === 'unsent'
 }
 
 /**
