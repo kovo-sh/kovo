@@ -1,7 +1,6 @@
 /**
  * The seam bridge's `kernel` port (extracted from `seam-runtime-bridge.ts`, C38 W3 S8c). Every `CodingProveHost` /
- * kernel confirmation settles ONCE and persists directly through the run's `FindingSink`
- * (`swarmRuntime.persistHostConfirmedReceipt`); nothing re-settles it:
+ * kernel confirmation settles ONCE and persists via `FindingSink` (`persistHostConfirmedReceipt`), never re-settled:
  *
  *   - `prove`          -> the shared single-hop primitive (`settleSingleHopProve`, hosted runtime parity) over the seam
  *                         fact log and the port's bound confirmation kernel; a kernel confirmation persists as a
