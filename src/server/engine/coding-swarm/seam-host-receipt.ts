@@ -8,16 +8,18 @@
  * terminal oracle spec) persists under its own id. The untouched confirmation kernel already confirmed over
  * host-recorded fact-log exchanges, so this projects that receipt onto the run's one persistence authority. It never
  * adjudicates and never mints a verdict: the kernel's own `confirmed` is relayed verbatim, and a receipt the kernel did
- * not confirm, naming no canonical route, citing no exchange, or citing ANY exchange (or a decisive probe) absent from
- * the run fact log fails closed (`null`, nothing persisted).
+ * not confirm, naming no canonical route, citing no exchange, or citing ANY exchange, OOB event (or a decisive probe)
+ * absent from the run fact log fails closed (`null`, nothing persisted). The kernel-cited OOB event ids and the
+ * host-resolved actor of the decisive probe persist on the receipt, so CVSS never scores an authenticated actor `PR:N`.
  */
 import { httpMethods, type HttpMethod } from '../../../domain.ts'
-import type { HostFactLog } from '../../host-fact-log.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import {
   buildConfirmedProbeReplaySpec,
   calibratedConfirmedSeverity,
   kernelCustodyReceiptRow,
+  type KernelCustodyActor,
 } from '../../verify/confirmed-finding-copy.ts'
 import type { ConfirmedFindingRef, FindingSink } from '../../verify/finding-sink.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
@@ -38,6 +40,8 @@ export interface HostConfirmedProofReceipt {
   readonly reasonCode: string
   /** Host exchange ids both confirming rounds cited (fact-log ids); every one must be recorded in the run fact log. */
   readonly exchangeIds: readonly string[]
+  /** Host OOB callback event ids the confirming rounds' kernel receipts cited; every one must be in the run fact log. */
+  readonly oobEventIds: readonly string[]
   /** Decisive probe exchange of the confirming round (null: last cited exchange is the target); must be recorded. */
   readonly probeExchangeId: string | null
   readonly hypothesis?: string
@@ -102,6 +106,12 @@ function isHostSettledIdentity(kernel: BoundKernel, r: HostConfirmedProofReceipt
   )
 }
 
+/** Host-resolved privilege of the decisive probe's actor (fact-log persona identity; never a worker claim). */
+function custodyActorOf(target: Readonly<HostExchangeFact>): KernelCustodyActor {
+  const privilege = target.actorPrivilege ?? target.actorRole
+  return privilege ? { kind: 'attested', privilege } : { kind: 'unattested' }
+}
+
 function persistHostConfirmedReceipt(
   deps: {
     readonly sink: FindingSink
@@ -116,6 +126,8 @@ function persistHostConfirmedReceipt(
   // Every cited Round-1 / Round-2 exchange must be host-recorded: a forged or dropped id is never silently skipped.
   const cited = [...new Set(r.exchangeIds)]
   if (cited.length === 0 || cited.some(id => !deps.factLog.getExchange(id))) return null
+  const oobEventIds = [...new Set(r.oobEventIds)]
+  if (oobEventIds.some(id => !deps.factLog.getOobEvent(id))) return null
   const recorded = deps.factLog.orderedExchanges(cited)
   const exchangeIds = recorded.map(f => f.exchangeId)
   const target = r.probeExchangeId ? deps.factLog.getExchange(r.probeExchangeId) : recorded.at(-1)
@@ -136,6 +148,8 @@ function persistHostConfirmedReceipt(
     vulnClass: r.vulnClass,
     target: { origin, method, pathAndQuery },
     exchangeIds,
+    oobEventIds,
+    actor: custodyActorOf(target),
     confirmed: r.confirmed,
     rule: `coding_prove:${r.oracle}`,
     reason,
@@ -179,6 +193,7 @@ function persistHostConfirmedReceipt(
         reasonCode: r.reasonCode,
         settlement: r.settlement,
         exchangeIds,
+        oobEventIds,
       },
     },
     replaySpec,
