@@ -291,23 +291,6 @@ export function isReadOnlyDirectoryOrMetadataImpact(
   )
 }
 
-const TENANT_TEXT_KEY_RE =
-  /^(?:tenant|tenant_id|tenantid|org|org_id|orgid|organization|organization_id|workspace|workspace_id|owner_tenant|owner_tenant_id|merchant_id)$/i
-const TENANT_HEADER_NOISE: ReadonlySet<string> = new Set([
-  'tenant',
-  'tenant_id',
-  'tenantid',
-  'org',
-  'org_id',
-  'orgid',
-  'value',
-  'field',
-  'key',
-  'id',
-  'slug',
-  'name',
-])
-
 /**
  * Request-supplied tokens by source: URL path segments; query + decoded request body leaves (`requestJson`, else the raw
  * `requestBody` in any wire format); and request header / cookie values. A truncated or malformed request extraction
@@ -384,42 +367,24 @@ function hasSubstantiveJsonRecords(json: unknown): boolean {
   return false
 }
 
-/** Tenant markers from key-value (`tenant,acme` / `tenant_id=org_b`) or tabular CSV text exports. */
-export function extractCsvOrKvTenantMarkers(body: string | undefined): Set<string> {
-  const out = new Set<string>()
-  if (typeof body !== 'string' || !body.trim()) return out
-  const lines = body
-    .split(/\r?\n/)
-    .map(l => l.trim())
-    .filter(Boolean)
-    .slice(0, 128)
-  if (lines.length === 0) return out
-  // 1. Key-value CSV or `key=val` / `key: val` rows (e.g. `tenant,acme` or `tenant_id=org_b`).
-  for (const line of lines) {
-    const m = /^([A-Za-z_][A-Za-z0-9_-]{1,32})\s*[,:=]\s*"?([A-Za-z0-9._-]{2,64})"?$/.exec(line)
-    if (!m) continue
-    const key = m[1]!.toLowerCase(),
-      val = m[2]!.toLowerCase()
-    if (TENANT_TEXT_KEY_RE.test(key) && !TENANT_HEADER_NOISE.has(val)) out.add(val)
-  }
-  // 2. Tabular CSV header row (`id,tenant,amount\n1,org_b,500`). Skip when Step 1 already parsed
-  //    2-column `key,value` rows (e.g. `tenant,acme\ncanary,...`) so column-0 keys aren't misread as tenants.
-  const hdrCols = lines[0]!.split(',').map(c => c.trim().replace(/^"|"$/g, '').toLowerCase())
-  if (out.size > 0 && hdrCols.length === 2 && TENANT_TEXT_KEY_RE.test(hdrCols[0]!)) return out
-  const tenantColIdxs = hdrCols
-    .map((c, i) => (TENANT_TEXT_KEY_RE.test(c) ? i : -1))
-    .filter(i => i >= 0)
-  if (tenantColIdxs.length > 0 && lines.length >= 2) {
-    for (const row of lines.slice(1, 64)) {
-      const cells = row.split(',').map(c => c.trim().replace(/^"|"$/g, '').toLowerCase())
-      for (const idx of tenantColIdxs) {
-        const val = cells[idx]
-        if (val && val.length >= 2 && val.length <= 64 && !TENANT_HEADER_NOISE.has(val))
-          out.add(val)
-      }
-    }
-  }
-  return out
+/**
+ * Host-known tenant set gating the text (CSV/TSV/KV) marker fallback of `extractTenantMarkers`: attacker tenants, tenant
+ * aliases, and host-attested persona tenants of the cited exchanges. Request-supplied tokens are never host-known, so an
+ * export of arbitrary strings with no host-known tenant yields no markers (fail closed).
+ */
+function hostKnownTenants(
+  attackerTenants: ReadonlySet<string>,
+  tenantAliases: Readonly<Record<string, string>> | undefined,
+  entries: readonly HostTranscriptEntry[],
+): Set<string> {
+  const known = new Set<string>([
+    ...attackerTenants,
+    ...Object.keys(tenantAliases ?? {}),
+    ...Object.values(tenantAliases ?? {}),
+  ])
+  for (const e of entries)
+    for (const t of [e.actorTenant, e.step.actor.tenant]) if (t?.trim()) known.add(t.trim())
+  return known
 }
 
 const STATIC_WEB_ASSET_CT_RE =
@@ -489,17 +454,18 @@ export function analyzeCrossTenantTerminalEvidence(
   const canon = (t: string): string =>
     tenantAliases && Object.hasOwn(tenantAliases, t) ? tenantAliases[t]! : t
   const isStaticAsset = isStaticWebAssetEntry(termEx)
-  const textMarkers =
-    termEx.step.json === undefined && !isStaticAsset
-      ? extractCsvOrKvTenantMarkers(termEx.step.body)
-      : new Set<string>()
+  const known = isStaticAsset
+    ? undefined
+    : hostKnownTenants(attackerTenants, tenantAliases, [
+        termEx,
+        ...upstreamEntries,
+        ...textExportCorroborationEntries,
+      ])
   // Veto scope (own-tenant-only / reflected) keeps denied rows: dropping an own-tenant denied row must never lift the
   // own-tenant veto. Only served (non-denied) markers count as positive foreign evidence.
   const markersOf = (skipDenied: boolean): Set<string> =>
     new Set(
-      [...extractTenantMarkers(termEx.step.json, termEx.step.body, skipDenied), ...textMarkers].map(
-        canon,
-      ),
+      [...extractTenantMarkers(termEx.step.json, termEx.step.body, skipDenied, known)].map(canon),
     )
   const allMarkers = markersOf(false),
     servedMarkers = markersOf(true)

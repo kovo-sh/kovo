@@ -4,7 +4,6 @@ import {
   isHttpAuthDenied,
   isHttpDeniedOrNotFound,
 } from './kernel/fact-graph/predicates.ts'
-import { extractCsvOrKvTenantMarkers } from './kernel/invariants/baseline-disclosure.ts'
 import {
   isZeroDeltaPostMutationReadback,
   TENANT_SCOPE_PATH_NOUN_RE,
@@ -636,15 +635,13 @@ function extractRouteTenantMarkers(
   return out
 }
 
-const respTenants = (e: Entry): Set<string> =>
-  new Set([
-    ...jsonTenants(e),
-    ...(e.step.json === undefined ? extractCsvOrKvTenantMarkers(e.step.body) : []),
-  ])
+/** Response JSON markers plus host-known CSV/TSV/KV text markers (text fallback is inert without `known`). */
+const respTenants = (e: Entry, known?: StrSet): Set<string> =>
+  extractTenantMarkers(e.step.json, e.step.body, false, known)
 
 /** Extract host-attested tenant markers from response JSON/CSV/KV, falling back to route/query markers. */
 export function extractEntryTenantMarkers(entry: Entry, knownTenants?: StrSet): Set<string> {
-  const resp = respTenants(entry)
+  const resp = respTenants(entry, knownTenants)
   return resp.size > 0 ? resp : extractRouteTenantMarkers(rawPath(entry), knownTenants)
 }
 
@@ -686,7 +683,7 @@ export function evaluateExchangeTenantPrivilege(
   const routeTs = new Set(
     [...extractRouteTenantMarkers(rawPath(entry), profile.allTenants)].map(canon),
   )
-  const rTs = new Set([...respTenants(entry)].map(canon))
+  const rTs = new Set([...respTenants(entry, profile.allTenants)].map(canon))
   const hostTs = extractHostTargetMarkers(
     entry,
     profile.allTenants,
