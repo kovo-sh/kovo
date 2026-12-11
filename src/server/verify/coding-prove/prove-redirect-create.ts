@@ -14,8 +14,15 @@
  *   - no other persona or credential sent the canary before that readback (nobody else could have planted it).
  * The setup stays the mint exchange (the host never forges one); the untouched kernel judges every anchor and probe.
  */
+import { exchangeIsPostRedirectGet } from '../../kernel/support/typed-outcome.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { decodedRequestOf, isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
+import {
+  decodedRequestOf,
+  isHttp2xx,
+  isTenantAttributedActor,
+  pathSegmentsOf,
+  stepOf,
+} from './prove-request-targets.ts'
 
 /** The host mint fields the PRG binding reads: the opaque handle the script sent and its substituted plaintext. */
 interface SeedMint {
@@ -81,4 +88,91 @@ export function redirectCreatedSetupOf<E extends RecordedProveExchange>(
       !decodedRequestOf(e).isReadOperation,
   )
   return setups.findLast(setup => provingReadbackOf(exchanges, setup, mint) !== undefined)
+}
+
+/** The `kovo.adopt` view of a PRG source: its same-origin `Location`'s decoded path segments and query values. */
+export interface PrgLocationDocument {
+  readonly location: {
+    readonly path: readonly string[]
+    readonly query: Readonly<Record<string, string>>
+  }
+}
+
+/**
+ * The adoptable document of a PRG answer (the kernel's {@link exchangeIsPostRedirectGet}: a 302 / 303, not a login
+ * sink, `Location` on the exchange's own origin), else null. A server-rendered create names its new object only here.
+ */
+export function prgLocationDocument(ex: RecordedProveExchange): PrgLocationDocument | null {
+  if (!exchangeIsPostRedirectGet(ex)) return null
+  const location = Object.entries(ex.responseHeaders).find(
+    ([k]) => k.toLowerCase() === 'location',
+  )?.[1]
+  if (location === undefined) return null
+  const target = new URL(location, new URL(ex.origin.trim()))
+  return {
+    location: {
+      path: pathSegmentsOf(target.pathname).filter(s => s.length > 0),
+      query: Object.fromEntries(target.searchParams),
+    },
+  }
+}
+
+/** Why the latest owner read echoing the canary after a PRG setup did not prove it (none echoes => undefined). */
+function echoGapOf<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  setup: E,
+  mint: SeedMint,
+): { readonly echo: E; readonly gap: string } | undefined {
+  const later = exchanges
+    .filter(e => e.seq > setup.seq && sameCredential(e, setup))
+    .sort((a, b) => a.seq - b.seq)
+  const echo = later.findLast(
+    e =>
+      e.roleTag !== 'probe' &&
+      isHttp2xx(e.status) &&
+      decodedRequestOf(e).isReadOperation &&
+      e.responseBody.includes(mint.plaintext),
+  )
+  if (!echo) return undefined
+  if (requestCarries(echo, mint))
+    return { echo, gap: 'its own request carries the canary (a reflection, not stored state)' }
+  if (later.indexOf(echo) === 0)
+    return {
+      echo,
+      gap:
+        'it is the first request on that credential after the redirect (a failed create can replay its form ' +
+        'input from one-shot flash there) — send one more owner read of the created object after it',
+    }
+  return { echo, gap: 'another persona or credential sent the canary before it' }
+}
+
+/**
+ * Owner setup answered only 3xx: prove-mode `kovo.http` never follows redirects. When an owner read after a PRG
+ * setup already echoes the seed canary, names that readback and why it did not bind; else the redirect line.
+ */
+export function redirectedSetupLine<E extends RecordedProveExchange>(
+  exchanges: readonly E[],
+  setups: readonly E[],
+  seeds: readonly SeedMint[],
+): string | undefined {
+  const first = setups[0]
+  if (!first || !setups.every(e => e.status >= 300 && e.status < 400)) return undefined
+  for (const setup of [...setups].reverse()) {
+    if (!isPrgRedirect(setup.status)) continue
+    for (const mint of seeds) {
+      const hit = setup.usedHandles.includes(mint.handle)
+        ? echoGapOf(exchanges, setup, mint)
+        : undefined
+      if (hit)
+        return (
+          `${setup.actorPersona} setup ${stepOf(exchanges, setup)} (PRG) has an echoing owner readback ` +
+          `${stepOf(exchanges, hit.echo)} that did not bind the victimCanary: ${hit.gap}.`
+        )
+    }
+  }
+  return (
+    `${first.actorPersona} setup returned HTTP ${first.status} (PRG/redirect; followRedirects is ` +
+    'disabled in prove mode) — seed via a 2xx API/REST/AJAX write endpoint (or check Location for login ' +
+    'redirect) instead of retrying a 3xx form POST.'
+  )
 }

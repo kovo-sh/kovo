@@ -36,6 +36,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../inline/live-dynamic-role-premises.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
+import { isHttp2xx, stepOf } from './prove-request-targets.ts'
 import { rolesInvertedDiagnostic } from './prove-rbac-role-rank.ts'
 import type {
   ProveGuardAnchorPort,
@@ -128,6 +129,64 @@ function probeDeniedByTarget(
     failedStage: 'probe_denied_by_target',
     reasonCode: 'probe_not_ok',
     hint: `veto=probe_denied_by_target ${probeFacts(probe.method, pathTemplate, probe.status, fact.hasTypedDenialError)}`,
+  }
+}
+
+/** A 3xx answer's `Location` resolved against its origin (absolute / relative spellings compare equal), else null. */
+function resolvedLocationOf(ex: RecordedProveExchange): string | null {
+  const raw = Object.entries(ex.responseHeaders).find(([k]) => k.toLowerCase() === 'location')?.[1]
+  return raw !== undefined && URL.canParse(raw, ex.origin) ? new URL(raw, ex.origin).href : null
+}
+
+/**
+ * The target answered the probe exactly as it answered the anonymous control of the probe's own operation (the same
+ * 3xx with the same resolved `Location` — a login bounce — or the same 404 / 410 masking) while the privileged control
+ * got 2xx — the privileged control, else any earlier same-tenant authenticated 2xx of the probe's operation by another
+ * persona: the probe persona was denied like an unauthenticated caller. Rejection-only (a probe the target cannot tell
+ * from anonymous never confirms), settled before any guard-anchor binding or premise resolution.
+ */
+function probeMatchesAnonDenial(
+  probe: RecordedProveExchange,
+  exchanges: readonly RecordedProveExchange[],
+  privControl: RecordedProveExchange | undefined,
+  pathTemplate: string,
+): ProveRbacSettlementResult | null {
+  const redirect = probe.status >= 300 && probe.status < 400
+  if (!redirect && probe.status !== 404 && probe.status !== 410) return null
+  const operation = proveOperationKeyOf(probe)
+  const control =
+    privControl ??
+    exchanges.findLast(
+      e =>
+        e.actorPersona !== 'anonymous' &&
+        e.actorPersona !== probe.actorPersona &&
+        e.actorTenant === probe.actorTenant &&
+        e.seq < probe.seq &&
+        e.pathAndQuery === probe.pathAndQuery &&
+        proveOperationKeyOf(e) === operation,
+    )
+  if (!control || !isHttp2xx(control.status)) return null
+  const location = redirect ? resolvedLocationOf(probe) : null
+  if (redirect && location === null) return null
+  const anon = exchanges.find(
+    e =>
+      e.actorPersona === 'anonymous' &&
+      e.status === probe.status &&
+      e.method.toUpperCase() === probe.method.toUpperCase() &&
+      e.pathAndQuery === probe.pathAndQuery &&
+      proveOperationKeyOf(e) === operation &&
+      (!redirect || resolvedLocationOf(e) === location),
+  )
+  if (!anon) return null
+  return {
+    confirmed: false,
+    pathTemplate,
+    failedStage: 'probe_denied_by_target',
+    reasonCode: 'probe_not_ok',
+    hint:
+      `veto=probe_denied_by_target ${probeFacts(probe.method, pathTemplate, probe.status, false)} ` +
+      `matchesAnonControl=${stepOf(exchanges, anon)}${redirect ? ' sameLocation=true' : ''} ` +
+      `authorizedControl=${stepOf(exchanges, control)}`,
   }
 }
 
@@ -391,6 +450,16 @@ export async function settleProveIntraTenantRbac(
 
   const tenant = probe.actorTenant
   const privControl = selectPrivilegedControl(exchanges, probe, order.outranks)
+  const anonLike = probeMatchesAnonDenial(
+    probe,
+    exchanges,
+    privControl,
+    normalizePathTemplate(probe.path),
+  )
+  if (anonLike) {
+    deps.onCounter('coding_prove.rbac.probe_matches_anon_denial')
+    return anonLike
+  }
   const beforeRead = exchanges.find(e => e.roleTag === 'beforeRead')
   const afterRead = exchanges.find(e => e.roleTag === 'afterRead')
   const anonExchanges = exchanges.filter(e => e.actorPersona === 'anonymous')
