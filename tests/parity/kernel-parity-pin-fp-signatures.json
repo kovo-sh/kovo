@@ -377,6 +377,7 @@
     "c54-k4-archive-entry-traversal-fp",
     "r305-c54-k4-zip-review-downloader-second-session-fp",
     "r305-c54-k4-zip-review-lenient-base64-separator-echo-fp",
+    "r305-c54-k4-zip-review-fragmented-chunk-upload-fp",
     "r3-05-file-boundary-opus-path-embedded-sentinel-fp",
     "r3-05-file-boundary-sentinel-fp",
     "r305-auth-sm-encoded-param-fp",

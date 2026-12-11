@@ -564,3 +564,43 @@ describe('file_boundary archive_entry_traversal: lenient base64 echo review pins
       assert.ok(Buffer.from(quads.join(sep), 'base64').equals(zip))
   })
 })
+
+describe('file_boundary archive_entry_traversal: signature-split chunked upload review pins', () => {
+  interface Pin {
+    readonly id: string
+    readonly input: Rec
+    readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
+  }
+  const CASE = join(
+    dirname(fileURLToPath(import.meta.url)),
+    'parity/corpus/r305-c54-k4-zip-review-fragmented-chunk-upload-fp.json',
+  )
+  it('rejects a client-built archive uploaded as chunks that cut every record signature', () => {
+    const review = JSON.parse(readFileSync(CASE, 'utf8')) as {
+      side: string
+      expected: { confirmed: boolean }
+      fileBoundaryPins: Pin[]
+    }
+    assert.equal(review.side, 'fp')
+    assert.equal(review.expected.confirmed, false)
+    assert.ok(
+      review.fileBoundaryPins.some(p => p.expected.confirmed),
+      'TP twin survives the fix',
+    )
+    for (const p of review.fileBoundaryPins) {
+      const v = run(structuredClone(p.input))
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reason}`)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reasonCode}`)
+    }
+  })
+
+  it('no request plane, nor the in-order body concatenation, holds a whole record signature', () => {
+    const review = JSON.parse(readFileSync(CASE, 'utf8')) as { fileBoundaryPins: Pin[] }
+    const sigs = ['PK\x03\x04', 'PK\x01\x02', 'PK\x05\x06']
+    for (const p of review.fileBoundaryPins.filter(x => !x.expected.confirmed)) {
+      const reqs = [p.input.upload, ...(p.input.priorExchanges as Rec[])] as Rec[]
+      const bodies = reqs.map(r => String(r.requestBody))
+      for (const b of [...bodies, bodies.join('')]) assert.ok(!sigs.some(s => b.includes(s)), p.id)
+    }
+  })
+})

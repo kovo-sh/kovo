@@ -665,8 +665,12 @@ function lenientBase64Views(v: string): string[] {
     Buffer.from(alpha.slice(k), 'base64').toString('latin1'),
   )
 }
+// ZIP signature tail bytes (+ gzip method byte): C0 controls that every raw / escaped archive delivery must carry, however
+// fragmented (multipart-framed or out-of-order chunks split mid-signature defeat whole-needle and in-order span scans).
+const ARCHIVE_SIG_CONTROL_RE = /[\x01-\x08]/
 /** A needle in a plane or any decoded view of it; a view still decoding past the depth fails closed as an echo. */
 function planeEchoesArchive(plane: string, needles: readonly string[]): boolean {
+  if (escDecode(plane).some(t => ARCHIVE_SIG_CONTROL_RE.test(t))) return true
   const seen = new Set<string>()
   let frontier = [plane]
   for (let depth = 0; frontier.length > 0; depth++) {
