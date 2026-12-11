@@ -232,10 +232,6 @@ const SPAWNERS: Record<
     decision: 'explicit',
     reason: 'fix --auto-merge; kernel suggestion --hold',
   },
-  'scripts/tight-loop.mjs': {
-    decision: 'explicit',
-    reason: 'fix --auto-merge; kernel suggestion --hold',
-  },
   'scripts/velocity-watchdog.mjs': {
     decision: 'default',
     reason: '--mode research only: never merges',

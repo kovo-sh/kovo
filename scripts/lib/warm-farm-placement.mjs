@@ -49,8 +49,6 @@ export const SCAN_SLOT_KINDS = Object.freeze(['flash-scan', 'warm-farm'])
 export const KVM_JOB_KIND = 'kvm-cert'
 /** A KVM VM gauntlet owns its node: one per headless node. */
 export const KVM_SLOTS_PER_NODE = 1
-/** One TTL source for every kvm-cert placement path (pool-scheduler pick + pool-kvm-run): pool-profiles LEASE_TTL_MS. */
-export const KVM_LEASE_TTL_MS = leaseTtlMs(KVM_JOB_KIND)
 export const PLACEMENT_POLL_MS = 15_000
 
 const slotKinds = jobKind => (SCAN_SLOT_KINDS.includes(jobKind) ? SCAN_SLOT_KINDS : [jobKind])

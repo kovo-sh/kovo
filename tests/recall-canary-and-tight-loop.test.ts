@@ -1,8 +1,7 @@
 /**
- * recall-canary + tight-loop: hermetic, $0-LLM, no network / Docker. Pure gate / plan / table helpers,
+ * recall-canary: hermetic, $0-LLM, no network / Docker. Pure gate / plan / table helpers,
  * the worker-side transcript collector over a synthetic durable-transcript SQLite, `runCanary` with injected
- * steps, both `--dry-run` CLIs, `runTightLoop` with an injected step runner (green, fix -> green, kernel stop),
- * and the remote guardianSha sync over `ssh` / `scp` shims that run against local "remote" git checkouts.
+ * steps, the `--dry-run` CLI, and the remote guardianSha sync over `ssh` / `scp` shims that run against local "remote" git checkouts.
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -28,7 +27,6 @@ import { formatPreflightResult } from '../scripts/lib/script-schemas.mts'
 type Rec = Record<string, any>
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CANARY = join(REPO_ROOT, 'scripts/recall-canary.mjs')
-const LOOP = join(REPO_ROOT, 'scripts/tight-loop.mjs')
 const rc = (await import(pathToFileURL(CANARY).href)) as Rec
 /** A green provider preflight as the real producer formats it (`kovo.preflight-canary/v1`). */
 const GREEN_PREFLIGHT_STDOUT: string = formatPreflightResult({
@@ -37,7 +35,6 @@ const GREEN_PREFLIGHT_STDOUT: string = formatPreflightResult({
   failing: [],
   rows: [],
 })
-const tl = (await import(pathToFileURL(LOOP).href)) as Rec
 
 const roots: string[] = []
 after(() => {
@@ -808,108 +805,6 @@ describe('CLI --dry-run', () => {
       JSON.parse(run(CANARY, ['--dry-run', '--host', 'local']).stdout).plan.noRepo,
       false,
     )
-  })
-
-  it('tight-loop prints the plan; usage errors exit 2', () => {
-    const r = run(LOOP, ['--dry-run', '--auto-fix', '--fast-diag'])
-    assert.equal(r.status, 0, r.stderr)
-    const { plan } = JSON.parse(r.stdout)
-    assert.deepEqual(plan.sync.slice(-2), ['--nodes', 'kovo-worker-1'])
-    assert.equal(plan.diagModel, 'fable')
-    assert.ok(plan.fix.argv.includes('--auto-merge'))
-    assert.equal(run(LOOP, ['--budget-usd', 'x']).status, 2)
-  })
-})
-
-describe('runTightLoop (injected step runner)', () => {
-  const plan = () => ({ ...tl.buildLoopPlan(tl.parseLoopArgs(['--auto-fix']), { HOME: tmp() }) })
-  const canaryReport = (verdict: string) => ({
-    verdict,
-    cassetteDir: '/c/cassettes',
-    failures: verdict === 'PASS' ? [] : [{ engine: 'eng-a', reason: 'confirmed_zero' }],
-  })
-  const diagnosis = (over: Rec = {}) => ({
-    rootCause: 'premise not bound',
-    fileLine: 'src/server/engine/x.ts:10',
-    isKernelFile: false,
-    fixLease: ['src/server/engine/x.ts'],
-    fixSummary: 'bind it',
-    ...over,
-  })
-  const steps = (verdicts: string[], diag: Rec | null, calls: string[]): Rec => ({
-    sync: async () => (calls.push('sync'), 0),
-    canary: async (_p: Rec, attempt: number) => {
-      calls.push(`canary${attempt}`)
-      const v = verdicts[attempt - 1]
-      return {
-        code: v === 'PASS' ? 0 : 1,
-        report: canaryReport(v),
-        path: `/c/canary-${attempt}.json`,
-      }
-    },
-    diagnose: async () => (calls.push('diagnose'), { code: 0, diagnosis: diag }),
-    writeFixBrief: () => calls.push('brief'),
-    fix: async () => (calls.push('fix'), 0),
-    loadKernelFiles: () => new Set(['src/server/verify/kernel-file.ts']),
-  })
-
-  it('green first try: zero diagnoses, zero fix dispatches', async () => {
-    const calls: string[] = []
-    const r = await tl.runTightLoop(plan(), steps(['PASS'], null, calls))
-    assert.equal(r.status, 'green')
-    assert.equal(r.fixDispatches, 0)
-    assert.deepEqual(calls, ['sync', 'canary1'])
-  })
-
-  it('non-kernel fail -> diagnose -> cassette-guided fix -> re-sync -> re-canary -> green', async () => {
-    const calls: string[] = []
-    const r = await tl.runTightLoop(plan(), steps(['FAIL', 'PASS'], diagnosis(), calls))
-    assert.equal(r.status, 'green')
-    assert.equal(r.fixDispatches, 1)
-    assert.deepEqual(calls, ['sync', 'canary1', 'diagnose', 'brief', 'fix', 'sync', 'canary2'])
-    assert.equal(r.attempts[0].cassetteDir, '/c/cassettes')
-  })
-
-  it('kernel-manifest lease fails closed with requires_r305_review (never dispatches a fix)', async () => {
-    for (const d of [
-      diagnosis({ fixLease: ['src/server/verify/kernel-file.ts'] }),
-      diagnosis({ isKernelFile: true }),
-    ]) {
-      const calls: string[] = []
-      const r = await tl.runTightLoop(plan(), steps(['FAIL'], d, calls))
-      assert.equal(r.status, 'requires_r305_review')
-      assert.equal(r.fixDispatches, 0)
-      assert.ok(!calls.includes('fix'))
-      assert.ok(!r.kernelReview.suggestedCommand.includes('--auto-merge'))
-      assert.ok(
-        r.kernelReview.suggestedCommand.includes('--hold'),
-        'auto-merge is the default: hold explicitly',
-      )
-    }
-  })
-
-  it('an unreadable kernel manifest fails closed too', async () => {
-    const s = steps(['FAIL'], diagnosis(), [])
-    s.loadKernelFiles = () => {
-      throw new Error('missing')
-    }
-    const r = await tl.runTightLoop(plan(), s)
-    assert.equal(r.status, 'requires_r305_review')
-  })
-
-  it('a fix that does not turn the canary green ends still_red after ONE re-run', async () => {
-    const calls: string[] = []
-    const r = await tl.runTightLoop(plan(), steps(['FAIL', 'FAIL'], diagnosis(), calls))
-    assert.equal(r.status, 'still_red')
-    assert.equal(calls.filter(c => c.startsWith('canary')).length, 2)
-  })
-
-  it('parseDiagnosis takes the last fenced JSON and treats a missing isKernelFile as kernel', () => {
-    const d = tl.parseDiagnosis(
-      'notes\n```json\n{"rootCause":"r","fixLease":["./a.ts"],"fixSummary":"s"}\n```',
-    )
-    assert.deepEqual([d.isKernelFile, d.fixLease], [true, ['a.ts']])
-    assert.equal(tl.parseDiagnosis('no json here'), null)
   })
 })
 
