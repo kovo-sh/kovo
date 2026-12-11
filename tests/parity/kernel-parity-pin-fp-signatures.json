@@ -306,6 +306,7 @@
   ],
   "proof_receipt/impact:oracle_disagreement": [
     "bl-del-k5-cross-tenant-export-bare-collection-own-tenant-opus-review-fp",
+    "blfa-w0b-safe-regex-nonascii-run-past-haystack-cap-fp",
     "bh2-01-host-expr-single-or-late-control-opus-fp",
     "c10-fp-tenancy-anon-control-off-object-read",
     "c10-fp-tenancy-attacker-list-already-entitled-read",
