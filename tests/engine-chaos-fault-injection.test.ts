@@ -19,8 +19,8 @@
  *      never attempts: `tier0_unattempted` stays and `finish_scan` stays held with the unexploited-runway facts;
  *      Reflex #19 (Wave-6): a target restart outlasting the restart grace — every seam prove hop waits out the open
  *      origin breaker, then its residual `BROKER_CIRCUIT_OPEN` verdict is no attempt, so `finish_scan` stays held;
- *      Reflex #19 (Wave-7): a mid-flight `ECONNRESET` during the restart — a read waits out the grace and re-sends, a
- *      write is never replayed, and a residual reset verdict is transport-indeterminate (no attempt, finish held);
+ *      Reflex #19 (Wave-7): a restart's connect refusal is waited out and re-sent; a mid-flight `ECONNRESET` (read or
+ *      write) is never re-sent, its residual verdict transport-indeterminate (no attempt, finish held);
  *   0. (the class-1 root cause) the provider SSE transport `egressFetchStream` rejects a pre-response connection
  *      reset / refusal in `fetch`'s `TypeError('fetch failed', { cause })` contract, so it types as a provider
  *      `stream_drop` / `server` failure (a bare node error typed `other`: no sibling wait, the Root died `root_failed`);
@@ -705,7 +705,7 @@ describe('3c. Reflex #19: a target restart (BROKER_CIRCUIT_OPEN) never drains ti
 })
 
 describe('3d. Reflex #19: a mid-flight ECONNRESET during a target restart is transport-indeterminate (Wave-7 Gate-2)', () => {
-  it('a reset read waits out the restart grace and re-sends; a residual / reset-write ECONNRESET is no attempt', async t => {
+  it('a refused hop waits out the restart and re-sends; a mid-flight ECONNRESET is never re-sent, no attempt', async t => {
     const server = await synthServer(t)
     const runId = chaosRunId('econnreset')
     t.after(() => runAllRunDisposers(runId))
@@ -717,7 +717,7 @@ describe('3d. Reflex #19: a mid-flight ECONNRESET during a target restart is tra
     })
     const grace = withEnv({ KOVO_ORIGIN_RESTART_GRACE_MS: '250' })
     t.after(() => grace[Symbol.dispose]())
-    // The restarting target: /api/o0 resets once then answers; every other hop resets mid-flight (socket hang up).
+    // The restarting target: /api/o0 is refused once then answers; every other hop resets mid-flight (socket hang up).
     const hits = new Map<string, number>()
     const counters = new Map<string, number>()
     const seam: SeamBridgeState = {
@@ -726,8 +726,10 @@ describe('3d. Reflex #19: a mid-flight ECONNRESET during a target restart is tra
         v9Transport: async (req: { readonly path: string }) => {
           const n = (hits.get(req.path) ?? 0) + 1
           hits.set(req.path, n)
-          if (req.path === '/api/o0' && n > 1)
-            return { status: 200, exchangeId: 'wire-o0', headers: {}, bodyText: 'up' }
+          if (req.path === '/api/o0') {
+            if (n > 1) return { status: 200, exchangeId: 'wire-o0', headers: {}, bodyText: 'up' }
+            throw Object.assign(new Error('connect refused'), { code: 'ECONNREFUSED' })
+          }
           throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
         },
       } as unknown as V9Option7ExecutionSeam,
@@ -765,7 +767,7 @@ describe('3d. Reflex #19: a mid-flight ECONNRESET during a target restart is tra
       kernel: {
         runProofScript: async input => {
           const i = /\/api\/o(\d+)$/.exec(input.opId ?? '')![1]
-          // o1 is a state-changing hop: a mid-flight reset may have reached the target, so it is never re-sent.
+          // o1 is a state-changing hop, o2 a read: a mid-flight reset of either reached the target, never re-sent.
           const req =
             i === '1'
               ? { method: 'POST', url: `${TARGET}/api/o${i}`, body: '{"n":1}' }
@@ -793,15 +795,15 @@ describe('3d. Reflex #19: a mid-flight ECONNRESET during a target restart is tra
     assert.equal(
       hits.get('/api/o0'),
       2,
-      'the reset read waited out the restart and was re-sent once',
+      'the refused read waited out the restart and was re-sent once',
     )
     assert.equal(
       hits.get('/api/o1'),
       1,
       'the reset write reached the target once and was never replayed',
     )
-    assert.ok((hits.get('/api/o2') ?? 0) >= 2, 'the residual read re-sent inside the grace')
-    assert.ok((counters.get('broker.socket_loss_wait') ?? 0) >= 2)
+    assert.equal(hits.get('/api/o2'), 1, 'the reset read reached the target once, never re-sent')
+    assert.equal(counters.get('broker.socket_loss_wait'), 1)
     assert.equal(counters.get('broker.circuit_open_wait'), undefined)
     assert.deepEqual(
       cov.attempts(),

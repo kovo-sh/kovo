@@ -46,7 +46,7 @@ describe('sendThroughOriginRecovery', () => {
     let waits = 0
     const out = await sendThroughOriginRecovery(
       s.send,
-      'replay_safe_read',
+      'unconnected',
       AbortSignal.timeout(2_000),
       policy(1_000),
       () => {
@@ -67,7 +67,7 @@ describe('sendThroughOriginRecovery', () => {
       await assert.rejects(
         sendThroughOriginRecovery(
           s.send,
-          'replay_safe_read',
+          'unconnected',
           AbortSignal.timeout(2_000),
           policy(1_000),
           () => {

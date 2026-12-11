@@ -2,9 +2,8 @@
  * Reflex #19 (< 5s, $0, loopback only): a target restart that resets / refuses a prove hop's socket is
  * transport-indeterminate, never a plain proof rejection.
  *
- *   - the seam re-sends a socket loss only within the request's resend scope: a connect refusal (zero bytes left) for
- *     any single-hop request, a mid-flight reset only for a single-hop replay-safe read; a reset write and any loss on a
- *     redirect-following exchange propagate (never a silent second write);
+ *   - the seam re-sends only a connect refusal (zero bytes left) of a single-hop request; a mid-flight reset (read or
+ *     write: it reached the target) and any loss on a redirect-following exchange propagate (never a silent re-send);
  *   - a residual socket-loss verdict (`ECONNRESET` / `ws_EPIPE` / a `fetch failed` cause code) reaches no prove round,
  *     so it never settles an obligation attempt.
  */
@@ -87,31 +86,30 @@ describe('socket-loss classification', () => {
   })
 
   it('the resend scope follows the request shape', () => {
-    assert.equal(resendScopeOf('get', false), 'replay_safe_read')
-    assert.equal(resendScopeOf('POST', false), 'unconnected')
-    assert.equal(resendScopeOf('GET', true), 'unsent')
+    assert.equal(resendScopeOf(false), 'unconnected')
+    assert.equal(resendScopeOf(true), 'unsent')
   })
 })
 
 describe('sendThroughOriginRecovery: socket loss within the resend scope', () => {
-  it('a replay-safe read waits out a mid-flight reset and the restart refusals, then answers', async () => {
-    const r = await resend('replay_safe_read', [
-      socketError('ECONNRESET'),
+  it('a single-hop request waits out the restart refusals, then answers', async () => {
+    const r = await resend('unconnected', [
       socketError('ECONNREFUSED'),
-      fetchFailed('UND_ERR_SOCKET'),
+      fetchFailed('ECONNREFUSED'),
       new BrokerCircuitOpen(ORIGIN, 'refused x5', 'unsent'),
     ])
     assert.equal(r.out, 'ok')
-    assert.equal(r.calls, 5)
-    assert.equal(r.waited.length, 4)
+    assert.equal(r.calls, 4)
+    assert.equal(r.waited.length, 3)
   })
 
-  it('a write re-sends only a connect refusal; a mid-flight reset propagates', async () => {
-    const reset = socketError('ECONNRESET')
-    const r = await resend('unconnected', [socketError('ECONNREFUSED'), reset])
-    assert.equal(r.out, reset)
-    assert.equal(r.calls, 2, 'the reset write is never re-sent')
-    assert.equal(r.waited.length, 1)
+  it('a mid-flight loss (it reached the target) propagates after the refusals, never re-sent', async () => {
+    for (const lost of [socketError('ECONNRESET'), fetchFailed('UND_ERR_SOCKET')]) {
+      const r = await resend('unconnected', [socketError('ECONNREFUSED'), lost])
+      assert.equal(r.out, lost)
+      assert.equal(r.calls, 2, 'the reset exchange is never re-sent')
+      assert.equal(r.waited.length, 1)
+    }
   })
 
   it('a redirect-following exchange re-sends no socket loss (it may come from a later hop)', async () => {
@@ -121,18 +119,18 @@ describe('sendThroughOriginRecovery: socket loss within the resend scope', () =>
     assert.equal(r.calls, 1)
   })
 
-  it('a socket loss outlasting the grace propagates unchanged (fail closed)', async () => {
-    const errs = Array.from({ length: 1_000 }, () => socketError('ECONNRESET'))
+  it('a connect refusal outlasting the grace propagates unchanged (fail closed)', async () => {
+    const errs = Array.from({ length: 1_000 }, () => socketError('ECONNREFUSED'))
     const s = scripted(errs)
     await assert.rejects(
       sendThroughOriginRecovery(
         s.send,
-        'replay_safe_read',
+        'unconnected',
         AbortSignal.timeout(2_000),
         { ...policy, graceMs: 30 },
         () => {},
       ),
-      e => socketLossOf(e) === 'mid_flight',
+      e => socketLossOf(e) === 'unconnected',
     )
     assert.ok(s.calls() >= 2 && s.calls() < 50, `${s.calls()} attempts within a 30ms window`)
   })
@@ -174,29 +172,24 @@ async function restartingOrigin(t: TestContext, resets: number) {
 }
 
 describe('real broker against a loopback origin that resets mid-flight', () => {
-  it('a GET reset mid-flight is re-sent and answers; a reset POST reaches the target once', async t => {
-    const get = await restartingOrigin(t, 1)
-    const out = await sendThroughOriginRecovery(
-      get.exchange({ method: 'GET', pathAndQuery: '/api/o' }),
-      resendScopeOf('GET', false),
-      AbortSignal.timeout(2_000),
-      policy,
-      () => {},
-    )
-    assert.equal(out.status, 200)
-    assert.equal(get.hits(), 2)
-
-    const post = await restartingOrigin(t, 1)
-    await assert.rejects(
-      sendThroughOriginRecovery(
-        post.exchange({ method: 'POST', pathAndQuery: '/api/o', body: '{"n":1}' }),
-        resendScopeOf('POST', false),
-        AbortSignal.timeout(2_000),
-        policy,
-        () => assert.fail('a reset write is never waited / re-sent'),
-      ),
-      e => transportReasonCodeOf(e) === 'ECONNRESET',
-    )
-    assert.equal(post.hits(), 1, 'the write reached the target once and was never replayed')
+  it('a GET or POST reset mid-flight reaches the target once and is never re-sent', async t => {
+    const reqs: ReadonlyArray<Omit<BrokerHttpRequest, 'origin'>> = [
+      { method: 'GET', pathAndQuery: '/api/o' },
+      { method: 'POST', pathAndQuery: '/api/o', body: '{"n":1}' },
+    ]
+    for (const req of reqs) {
+      const origin = await restartingOrigin(t, 1)
+      await assert.rejects(
+        sendThroughOriginRecovery(
+          origin.exchange(req),
+          resendScopeOf(false),
+          AbortSignal.timeout(2_000),
+          policy,
+          () => assert.fail('a mid-flight reset is never waited / re-sent'),
+        ),
+        e => transportReasonCodeOf(e) === 'ECONNRESET',
+      )
+      assert.equal(origin.hits(), 1, `${req.method} reached the target once, never replayed`)
+    }
   })
 })

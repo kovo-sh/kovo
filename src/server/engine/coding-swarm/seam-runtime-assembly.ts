@@ -252,10 +252,10 @@ export function createSeamSend(
     }
     let res: EngineHttpResponse
     try {
-      // A prove hop (round signal) waits out a transient origin open / restart socket loss instead of failing its round.
+      // A prove hop (round signal) waits out a transient origin open / restart connect refusal instead of failing its round.
       const bump = (err: unknown) =>
         st.bump(socketLossOf(err) === null ? 'broker.circuit_open_wait' : 'broker.socket_loss_wait')
-      const scope = resendScopeOf(wire.method, follow)
+      const scope = resendScopeOf(follow)
       res = await (signal === undefined
         ? transport(wire)
         : sendThroughOriginRecovery(() => transport(wire), scope, signal, recovery, bump))
