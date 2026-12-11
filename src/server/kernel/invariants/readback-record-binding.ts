@@ -41,7 +41,7 @@ function ownId(value: unknown): string | null {
  * not an envelope), and a body with more than one row array (a compound document) has no collection (fail closed). A
  * complete walk (no row / leaf cap), so a shifted row is never missed.
  */
-export function collectionRows(json: unknown): object[] {
+function collectionRows(json: unknown): object[] {
   const arrays: object[][] = [],
     stack: Array<readonly [unknown, number]> = [[json, 0]]
   while (stack.length > 0) {
@@ -86,7 +86,7 @@ function segmentBelow(
 }
 
 /** `read` is the item an action probe acts on (`GET /c/<id>` around `POST /c/<id>/<action>`): it serves its own path id. */
-export function isActedOnItem(probe: RecordStep, read: RecordStep): boolean {
+function isActedOnItem(probe: RecordStep, read: RecordStep): boolean {
   const own = ownId(read.json)
   return (
     own !== null &&
@@ -314,7 +314,7 @@ export function baseConfounderFloor<
 }
 
 /** True when any scalar value anywhere in `json` equals `id` (a full walk: a capped flatten could miss a moved row). */
-export function servesScalarValue(json: unknown, id: string): boolean {
+function servesScalarValue(json: unknown, id: string): boolean {
   let hit = false
   JSON.stringify(json ?? null, (_k, v: unknown) => {
     if (v !== null && typeof v !== 'object' && String(v) === id) hit = true
