@@ -507,9 +507,9 @@ describe('sync-warm-farm.sh --all-pool (default)', () => {
 })
 
 describe('kvm-cert lease TTL: one source (pool-profiles via pool-scheduler)', () => {
-  test('the warm-farm kvm job kind resolves the pool-scheduler 45m lease TTL', async () => {
+  test('the kvm-cert job kind resolves the pool-scheduler 45m lease TTL', async () => {
     const ps = await load('scripts/pool-scheduler.mjs')
-    assert.equal(ps.leaseTtlMs(place.KVM_JOB_KIND), 45 * MIN)
+    assert.equal(ps.leaseTtlMs('kvm-cert'), 45 * MIN)
   })
 })
 

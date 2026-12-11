@@ -131,7 +131,7 @@ if (mode === 'pick') {
   const farm = await import(url('lib/warm-farm-placement.mjs'))
   const topo = await import(url('lib/warm-farm-topology.mjs'))
   const r = farm.reserveSlot({ nodes: nodes.filter((n) => !n.interactive).map((n) => n.name), jobKind: 'kvm-cert',
-    perNodeCap: farm.KVM_SLOTS_PER_NODE, state: { nodes }, topology: topo.DEFAULT_TOPOLOGY, leaseOpts: { path } })
+    perNodeCap: 1, state: { nodes }, topology: topo.DEFAULT_TOPOLOGY, leaseOpts: { path } })
   out.push({ via: mode, kind: 'kvm-cert', action: r.decision.action, node: r.decision.node ?? null,
     reason: r.decision.reason ?? null, leaseId: r.lease?.id ?? null })
 }
