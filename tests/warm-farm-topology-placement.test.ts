@@ -1,7 +1,7 @@
 /**
  * Warm-farm topology + placement: 4 + 4 home-node resolution (file + deterministic fallback, fail-closed on
  * malformed files), sync-warm-farm.sh `--all-pool` default, the KOVO_DOCKER_VERIFY_CONCURRENCY <= 4 cap,
- * per-node 2 + 2 slot leases with renewal, and pool-kvm-run.mjs headlessOnly + 45m renewable lease.
+ * per-node 2 + 2 slot leases with renewal, and the single kvm-cert 45m lease TTL source (pool-profiles).
  * Hermetic: temp ledgers / topology files, a local fake ssh, no Docker, no network.
  */
 import assert from 'node:assert/strict'
@@ -29,7 +29,6 @@ after(() => rmSync(STATE_ROOT, { recursive: true, force: true }))
 const load = async (rel: string): Promise<Mod> => import(pathToFileURL(join(REPO_ROOT, rel)).href)
 const topo = await load('scripts/lib/warm-farm-topology.mjs')
 const place = await load('scripts/lib/warm-farm-placement.mjs')
-const kvm = await load('scripts/pool-kvm-run.mjs')
 const probe = await load('scripts/rolling-app-probe.mjs')
 const TOPO_CLI = join(REPO_ROOT, 'scripts/lib/warm-farm-topology.mjs')
 const SYNC_SH = join(REPO_ROOT, 'scripts/sync-warm-farm.sh')
@@ -507,78 +506,10 @@ describe('sync-warm-farm.sh --all-pool (default)', () => {
   })
 })
 
-describe('pool-kvm-run.mjs: headlessOnly + 45m renewable lease', () => {
-  const pool = [
-    { name: 'local', local: true, interactive: true },
-    { name: 'kovo-worker-1', host: 'kovo-worker-1', local: false, interactive: false },
-    { name: 'kovo-worker-2', host: 'kovo-worker-2', local: false, interactive: false },
-  ]
-
-  test('candidates are headless nodes only; the interactive desktop is refused', () => {
-    assert.deepEqual(
-      kvm.headlessCandidates(pool).map((n: Mod) => n.name),
-      ['kovo-worker-1', 'kovo-worker-2'],
-    )
-    assert.throws(() => kvm.headlessCandidates(pool, 'local'), kvm.KvmUsageError)
-    assert.throws(() => kvm.headlessCandidates([pool[0]]), kvm.KvmUsageError)
-    assert.throws(() => kvm.parseArgs(['bogus']), kvm.KvmUsageError)
-    const o = kvm.parseArgs(['oss-dogfood', '--node', 'kovo-worker-2', '--', '--target', "a'b"])
-    assert.deepEqual(
-      [o.kind, o.node, o.scriptArgs],
-      ['oss-dogfood', 'kovo-worker-2', ['--target', "a'b"]],
-    )
-    assert.equal(
-      kvm.buildKvmCommand('oss-dogfood', o.scriptArgs, { node: pool[2], env: {} }),
-      `bash "$HOME"/'guardian-lab/foundry'/scripts/oss-dogfood-vm.sh --kovo-repo "$PWD" '--target' 'a'\\''b'`,
-    )
-    assert.equal(
-      kvm.buildKvmCommand('release-smoke', ['--version', 'v1.2.3'], { node: pool[2], env: {} }),
-      "bash scripts/release-smoke-vm.sh '--version' 'v1.2.3'",
-    )
-  })
-
-  test('places on a headless node under a 45m lease renewed every 15m, released after the run', async t => {
-    const leaseOpts = { path: join(tempDir(t), 'pool-leases.json') }
-    const opts = kvm.parseArgs(['release-smoke', '--wait-min', '0', '--', '--version', 'v1.2.3'])
-    const seen: Mod[] = []
-    const { exitCode, report } = await kvm.runKvm(opts, {
-      loadPool: () => pool,
-      probe: async () => null,
-      leaseOpts,
-      runRemote: async (job: Mod) => {
-        const live = readLedger(leaseOpts.path)
-        seen.push({ job, live })
-        return { exitCode: 7, reason: 'job_failed' }
-      },
-    })
-    assert.equal(exitCode, 7, 'the remote exit code is propagated')
-    assert.deepEqual(
-      [report.placed, report.node, report.jobKind],
-      [true, 'kovo-worker-1', 'kvm-cert'],
-    )
-    assert.deepEqual([report.leaseTtlMs, report.renewEveryMs], [45 * MIN, 15 * MIN])
-    // One TTL source: pool-scheduler pick (pool-profiles) and pool-kvm-run (warm-farm-placement) agree.
+describe('kvm-cert lease TTL: one source (pool-profiles via pool-scheduler)', () => {
+  test('the kvm-cert job kind resolves the pool-scheduler 45m lease TTL', async () => {
     const ps = await load('scripts/pool-scheduler.mjs')
-    assert.equal(place.KVM_LEASE_TTL_MS, ps.leaseTtlMs(place.KVM_JOB_KIND))
     assert.equal(ps.leaseTtlMs('kvm-cert'), 45 * MIN)
-    const [{ job, live }] = seen as [Mod]
-    assert.equal(job.host, 'kovo-worker-1')
-    assert.equal(job.jobKind, 'kvm-cert')
-    assert.equal(live.length, 1)
-    assert.equal(live[0].expiresAt - live[0].startedAt, 45 * MIN)
-    assert.deepEqual(readLedger(leaseOpts.path), [], 'lease released after the run')
-    const busy = await kvm.runKvm(opts, {
-      loadPool: () => pool,
-      probe: async () => null,
-      leaseOpts,
-      acquire: async () => ({ node: null, reason: 'node_slots_full' }),
-    })
-    assert.deepEqual(
-      [busy.exitCode, busy.report.placed, busy.report.reason],
-      [3, false, 'node_slots_full'],
-    )
-    const dry = await kvm.runKvm({ ...opts, dryRun: true }, { loadPool: () => pool })
-    assert.deepEqual(dry.report.candidates, ['kovo-worker-1', 'kovo-worker-2'])
   })
 })
 
