@@ -114,7 +114,8 @@ const ratchetedRules = (b: ArbitraryCapBaseline): readonly ArbitraryCapRule[] =>
 /** A count the baseline does not ratchet yet (new scope / extension / rule): its first value is a one-time bootstrap. */
 const isBootstrap = (b: ArbitraryCapBaseline, file: string, rule: ArbitraryCapRule): boolean =>
   !ratchetedScopes(b).some(s => file.startsWith(`${s}/`)) ||
-  (file.startsWith(`${SCRIPTS_SCAN_ROOT_REL}/`) && !ratchetedScriptExts(b).includes(fileExt(file))) ||
+  (file.startsWith(`${SCRIPTS_SCAN_ROOT_REL}/`) &&
+    !ratchetedScriptExts(b).includes(fileExt(file))) ||
   !ratchetedRules(b).includes(rule)
 
 /**
@@ -200,7 +201,9 @@ export function serializeBaseline(baseline: ArbitraryCapBaseline): string {
     })
   const files = entries.length === 0 ? '{}' : `{\n${entries.join(',\n')}\n  }`
   const scopes = baseline.scopes ? `\n  "scopes": ${JSON.stringify(baseline.scopes)},` : ''
-  const exts = baseline.scriptExts ? `\n  "scriptExts": ${JSON.stringify(baseline.scriptExts)},` : ''
+  const exts = baseline.scriptExts
+    ? `\n  "scriptExts": ${JSON.stringify(baseline.scriptExts)},`
+    : ''
   const rules = baseline.rules ? `\n  "rules": ${JSON.stringify(baseline.rules)},` : ''
   return `{\n  "version": 1,\n  "description": ${JSON.stringify(baseline.description ?? '')},${scopes}${exts}${rules}\n  "files": ${files}\n}\n`
 }
