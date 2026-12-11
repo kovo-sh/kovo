@@ -6,8 +6,9 @@
  *     token-shaped path segment / query value / request JSON string leaf renders only as `<charset-class:length>`; a
  *     named grant outside the round (a run-wide / earlier-round grant) resolves off the run fact log as
  *     `run-wide <exchangeId> actor METHOD masked-path -> status` (the path only, never its query or body);
- *     A kernel run-wide prior-grant veto (`run-wide grant <id>`) appends a `grant scope:` clause to the first grant
- *     hop line: the grant seats the shared persona pair run-wide, so a fresh-resource re-anchor repeats the veto (the verdict pivots, `prove-next-move.ts`);
+ *     A kernel run-wide prior-grant veto (`run-wide grant <id>`) appends a `grant scope:` clause to the redeemer
+ *     (else last) line: the grant seats the shared persona pair run-wide, so a fresh-resource re-anchor repeats the
+ *     veto (the verdict pivots, `prove-next-move.ts`);
  *   - `guard_anchor_*` binding stages: the probe operation's nearest host-VERIFIED route guard (`relPath:line`, symbol,
  *     required role) from the mounted guard-anchor port, else the resolver's unresolved reason;
  *   - `true_not_baseline_equivalent` (query differential): baseline vs true-arm status / body length / JSON key shape;
@@ -155,16 +156,17 @@ function grantContaminationLines(
     lines.push("grant hop: outside this round's transcript (a run-wide / earlier-round grant)")
   }
   const probe = probeExchangeOf(exchanges)
-  const runWide = runWideGrantIdsOf(result.hint)
-  if (runWide.length > 0) {
-    // The scope rides the first grant-hop line: it qualifies that hop, never a separate hop.
-    lines[0] +=
-      `; grant scope: run-wide grant ${runWide.join(', ')} seats the shared persona pair` +
-      `${probe ? ` (prober ${probe.actorPersona})` : ''} for every resource of this run, so a fresh-resource ` +
-      're-anchor on this pair repeats the veto: switch to distinct principals or a non-tenancy class'
-  }
   if (probe && !grants.some(g => g.ex === probe)) {
     lines.push(`redeemer hop (probe): ${hopSummaryOf(probe, exchanges.indexOf(probe) + 1)}`)
+  }
+  const runWide = runWideGrantIdsOf(result.hint)
+  if (runWide.length > 0) {
+    // The scope qualifies the prober's persona pair: it rides the redeemer (else last) line, never a new hop line.
+    const scope =
+      `grant scope: run-wide grant ${runWide.join(', ')} seats the shared persona pair` +
+      `${probe ? ` (prober ${probe.actorPersona})` : ''} for every resource of this run, so a fresh-resource ` +
+      're-anchor on this pair repeats the veto: switch to distinct principals or a non-tenancy class'
+    lines[lines.length - 1] += `; ${scope}`
   }
   return lines
 }

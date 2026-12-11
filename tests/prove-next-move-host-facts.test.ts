@@ -85,8 +85,8 @@ describe('intervening_share_or_grant: run-wide vs in-window grant guidance', () 
     const lines = detailOf({ reasonCode: GRANT, hint }, [probe])
     assert.equal(lines.length, 2)
     assert.match(
-      lines[0]!,
-      /^grant hop: outside .*; grant scope: run-wide grant hx-seat-7 seats the shared persona pair \(prober bob\)/,
+      lines[1]!,
+      /^redeemer hop \(probe\): .*; grant scope: run-wide grant hx-seat-7 seats the shared persona pair \(prober bob\)/,
     )
   })
 
@@ -132,7 +132,10 @@ describe('intervening_share_or_grant: run-wide vs in-window grant guidance', () 
       detail: detailOf(result, exchanges),
     })
     const hint = out.hint ?? ''
-    assert.match(hint, /\n {2}detail: grant hop: .*; grant scope: run-wide grant hx-seat-7 /)
+    assert.match(
+      hint,
+      /\n {2}detail: redeemer hop \(probe\): .*; grant scope: run-wide grant hx-seat-7 /,
+    )
     assert.match(
       hint,
       /verdict: environment_blocked: intervening_share_or_grant: run-wide grant hx-seat-7/,
