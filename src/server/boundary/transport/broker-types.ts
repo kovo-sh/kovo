@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { HttpMethod, PreparedObservation } from '../../../domain.ts'
 import type { CsrfBind } from '../../../replay-spec.ts'
+import type { ReauthOutcome } from '../auth/session-liveness.ts'
 import {
   CREDENTIAL_HEADERS,
   isPrincipalCredentialHeader,
@@ -144,14 +145,15 @@ export interface BrokerReauthOptions {
 
 /**
  * Rate-limited persona re-authentication invoked by the broker on a persona-bound session expiry. `options` bounds it
- * by the caller's abort signal. Returning true retries the request once.
+ * by the caller's abort signal. A refreshed result (`true` / `void` / a succeeded {@link ReauthOutcome}) retries the
+ * request once; a typed `no_handler` outcome tells the persona custody no replayable refresh exists.
  */
 export type BrokerReauthHandler = (
   personaHandle: string,
   runId?: string,
   origin?: string,
   options?: BrokerReauthOptions,
-) => Promise<boolean | void>
+) => Promise<boolean | void | ReauthOutcome>
 
 export type { WireCredentialProvenance, WireCredentialSource }
 

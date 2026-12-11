@@ -40,6 +40,7 @@ import {
   withCarrierCredential,
 } from './persona-credential-carrier.ts'
 import { RunKeyedFeed } from './run-keyed-feed.ts'
+import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import {
   classifySessionConcurrency,
@@ -127,8 +128,18 @@ const livenessOf = (x: CustodyExchange): LivenessTemplate => ({
   template: x.template,
 })
 
-export type CustodyRecovery = { readonly ok: boolean; readonly rebuilt?: Record<string, string> }
+export type CustodyRecovery = {
+  readonly ok: boolean
+  readonly rebuilt?: Record<string, string>
+  /** The broker-wide re-auth has no replayable refresh (no pool entry / login config) for the persona. */
+  readonly unconfigured?: true
+}
 const NOT_RECOVERED: CustodyRecovery = { ok: false }
+/** A shared persona whose broker-wide re-auth reported no replayable refresh: its death is unrecoverable. */
+const NO_REFRESH_HANDLER: PersonaReauth = {
+  kind: 'static_unrecoverable',
+  reason: 'no_refresh_handler',
+}
 
 function degradedReason(
   reauth: PersonaReauth | undefined,
@@ -219,7 +230,7 @@ export async function runPersonaSessionSentinel(
       },
     )
   if (!decision.refresh) return null
-  const runReauth = x.isolated ? undefined : custody.reauthFor(exchange.runKey, handle)
+  let runReauth = x.isolated ? undefined : custody.reauthFor(exchange.runKey, handle)
   if (!runReauth && x.refresh) {
     const mintStartedAt = host.now()
     const { result, joined } = await keeper.refresh(personaKey, x.refresh)
@@ -228,6 +239,7 @@ export async function runPersonaSessionSentinel(
     if (result.ok && x.isolated && !joined)
       await custody.probeSessionConcurrency(exchange, mintStartedAt, host, null)
     if (result.ok || x.isolated) return result
+    if (result.unconfigured) runReauth = NO_REFRESH_HANDLER
   }
   if (x.isolated) return null
   const refreshFailed = !runReauth && x.refresh !== null
@@ -255,6 +267,8 @@ interface SuspectMutation {
  */
 export class PersonaAuthCustody {
   readonly bindings = new Map<string, RunPersonaCustodyBinding>()
+  /** Differentially attested own principal ids of each shared persona (self-credential rotation shield). */
+  readonly selfPrincipals = new PersonaSelfPrincipalLedger()
   private readonly liveness = new Map<string, LivenessTemplate>()
   private readonly escrow = new Map<string, readonly string[]>()
   private readonly suspects = new Map<string, SuspectMutation>()
@@ -311,6 +325,7 @@ export class PersonaAuthCustody {
     if (ok && x.method.toUpperCase() === 'GET') {
       if (!this.liveness.has(pk)) this.liveness.set(pk, livenessOf(x))
       this.noteOkGet(x, host)
+      this.selfPrincipals.observe(x, response, host)
     }
     if (ok && this.degraded.has(pk) && this.liveness.get(pk)?.template === x.template)
       this.healed(x, 'liveness_success', null, host)
@@ -698,6 +713,14 @@ export class PersonaAuthCustody {
         reason,
       },
     )
+    // Raw host fact (no gate): the persona's known-2xx liveness route now rejects its credential and nothing healed it.
+    const pk = x.personaKey
+    const evidence = { status: x.status, method: x.method, template: x.template, recovery: reason }
+    host.event('broker.persona_dead', `Persona "${x.handle}" is dead after prior 2xx.`, {
+      ...{ persona: x.handle, generation, ...evidence },
+      livenessTemplate: this.liveness.get(pk)?.template ?? null,
+      lastOkSentAt: this.lastOkSentAt.get(pk) ?? null,
+    })
     personaAuthHealthFeed.publish(x.runKey, {
       kind: 'degraded',
       persona: x.handle,
@@ -749,6 +772,7 @@ export class PersonaAuthCustody {
 
   disposeRun(runKey: string): void {
     this.bindings.delete(runKey)
+    this.selfPrincipals.disposeRun(runKey)
     const prefix = `${runKey}\0`
     for (const store of [
       this.liveness,
