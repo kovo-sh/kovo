@@ -98,6 +98,44 @@ describe('repeated transition: a cited write inside [beforeFirst..afterSecond] c
     assert.equal(r.satisfied, false, r.reason)
   })
 
+  test('a cited same-route control redeem of another code overlapping the second redeem is not its twin', () => {
+    // R3-05 review: host timing places the bonus redeem inside the second probe's interval; only the same request twins.
+    const timed = (s: ImpactStep, t: number): ImpactStep => ({
+      ...s,
+      startedAt: t,
+      endedAt: t + 50,
+    })
+    const bonus = (code: string) =>
+      timed(
+        step('bonus', 'control', 'POST', `${WALLET}/redeem`, 200, {
+          requestJson: { code },
+          json: { ok: true },
+        }),
+        305,
+      )
+    const window = (code: string) => [
+      timed(read('r0', 100), 0),
+      timed(redeem('t1'), 100),
+      timed(read('r1', 110), 200),
+      timed(redeem('t2'), 300),
+      bonus(code),
+      timed(read('r2', 120), 400),
+    ]
+    const run = (steps: ImpactStep[]) =>
+      assessBusinessLogicImpact({
+        impactClass: 'business_logic',
+        invariantBounds: singleUse,
+        steps,
+        allTranscriptSteps: steps,
+      })
+    const other = run(window('BONUS10'))
+    assert.equal(other.satisfied, false, other.reason)
+    assert.equal(other.evidence.repeatedTransition, false, other.reason)
+    // Clean twin: a concurrent identical redeem is the second probe's race twin and still confirms.
+    const same = run(window('GIFT10'))
+    assert.equal(same.satisfied, true, same.reason)
+  })
+
   test('clean twin: the same double redeem without an intervening write still confirms', () => {
     const steps = [read('r0', 100), redeem('t1'), read('r1', 110), redeem('t2'), read('r2', 120)]
     const bound = assessBusinessLogicImpact({

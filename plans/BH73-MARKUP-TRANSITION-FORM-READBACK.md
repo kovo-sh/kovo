@@ -22,3 +22,8 @@
   oracle boundary. Both corpus pins confirm on `main` and reject after the fix.
 - Probe authors that rely on the nonce path must place the nonce in a code token (for example a call or assignment
   target), never inside a string literal.
+- R3-05 review: the shared confounder's twin exemption is now a required `twinOf` predicate. Single-step keeps
+  same-route twins. The repeated path accepts only a same-request twin (`sameMutatingRequest`), so a cited same-route
+  write with a different body that overlaps a redemption in time confounds. Pins: corpus
+  `r305-bh73-review1-repeated-transition-same-route-overlap-fp` and a timed unit case in
+  `tests/repeated-transition-cited-intervening-write.test.ts`.

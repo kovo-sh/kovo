@@ -2653,14 +2653,15 @@ export function checkCitedWindowCompleteness(input: {
   return { complete: uncitedMutatingIds.length === 0, uncitedMutatingIds }
 }
 
+type OwnProbes = { readonly probes: readonly ImpactStep[]; readonly twinOf: typeof sameRoute }
 /**
  * BH73: one window-confounder check for the single-step and repeated-transition paths. A cited mutating (or browser)
- * step other than the `own` probes, inside `[before..after]` (seq, time overlap, else cited order), confounds the
- * transition. A same-route non-setup step overlapping an own probe is that probe's twin.
+ * step other than the own probes, inside `[before..after]` (seq, time overlap, else cited order), confounds. A non-setup
+ * step overlapping an own probe is its twin only when `twinOf` holds (single-step: same route; repeated: same request).
  */
 function citedWriteConfounds(
   steps: readonly ImpactStep[],
-  own: readonly ImpactStep[],
+  own: OwnProbes,
   before: ImpactStep,
   after: ImpactStep,
   transcript?: readonly ImpactStep[] | null,
@@ -2675,27 +2676,25 @@ function citedWriteConfounds(
     steps.some((s, idx) => {
       const br = (s.method ?? '').toUpperCase() === 'BROWSER'
       if (
-        own.includes(s) ||
+        own.probes.includes(s) ||
         (!stepMutatesState(s) && !br) ||
         (!isSuccess(s.status) && s.status !== null && !br)
       )
         return false
-      const sSeq = stepSeqOf(s, order),
-        sIv = stepIntervalOf(s)
+      const [sSeq, sIv] = [stepSeqOf(s, order), stepIntervalOf(s)]
       const inSeq = bSeq !== null && aSeq !== null && sSeq !== null && sSeq > bSeq && sSeq < aSeq
       const inTime = Boolean(bIv && aIv && sIv && sIv.start <= aIv.end && sIv.end >= bIv.start)
       const inWin =
         inSeq ||
         inTime ||
         ((bSeq === null || aSeq === null || sSeq === null) && idx > bIdx && idx < aIdx)
-      const twin = own.some(p => {
-        const pIv = stepIntervalOf(p),
-          pSeq = stepSeqOf(p, order)
+      const twin = own.probes.some(p => {
+        const [pIv, pSeq] = [stepIntervalOf(p), stepSeqOf(p, order)]
         const disjoint =
           sIv && pIv
             ? sIv.end < pIv.start || sIv.start > pIv.end
             : sSeq !== null && pSeq !== null && sSeq !== pSeq
-        return sameRoute(s, p) && s.arm !== 'setup' && !disjoint
+        return own.twinOf(s, p) && s.arm !== 'setup' && !disjoint
       })
       return inWin && !twin
     })
@@ -3173,8 +3172,8 @@ function findVerifiedRepeatedTransition(
           const ordered = seqs.every((q, x) => x === 0 || q! > seqs[x - 1]!)
           if (seqs.every(q => q !== null) && !ordered) continue
 
-          // BH73: a cited setup/control write inside the window confounds the double effect (single-step parity).
-          const own = [first, second]
+          // BH73: a cited write inside the window (other than a same-request twin) confounds the double effect.
+          const own = { probes: [first, second], twinOf: sameMutatingRequest }
           if (citedWriteConfounds(steps, own, beforeFirst, afterSecond, allTranscriptSteps))
             continue
           // R4-C-4: Cited-window completeness check against full HostFactLog transcript.
@@ -3590,11 +3589,12 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   }
 
   // Single-step bound / refusal overdraft (reject if another mutating/browser step confounds [beforeRead..afterRead]).
+  const single = { probes: [mutatingProbe], twinOf: sameRoute }
   const confounded =
     labels.persisted &&
     !!beforeRead &&
     !!afterRead &&
-    citedWriteConfounds(steps, [mutatingProbe], beforeRead, afterRead, input.allTranscriptSteps)
+    citedWriteConfounds(steps, single, beforeRead, afterRead, input.allTranscriptSteps)
   if (labels.persisted && !confounded) {
     const sb = checkSingleStepBoundCrossed({
       invariantBounds: input.invariantBounds,
