@@ -22,6 +22,7 @@ import { BrokerOriginQuiesce } from './broker-origin-quiesce.ts'
 import {
   type AggregateRateBucket,
   BrokerCircuitOpen,
+  normalizeRunKey,
   type OriginHealth,
   routeCircuitKey,
   type RouteHealth,
@@ -30,6 +31,8 @@ import {
   routeScopeTemplate,
 } from './broker-types.ts'
 import type { Grant } from './broker.ts'
+import { socketLossOf } from '../../core/coverage/prove-outcome-classifier.ts'
+import { originRecoveryGates, type OriginRecoveryGate } from './run-keyed-feed.ts'
 
 export function resolveGrantMaxRps(grant: Grant, fallback: number): number {
   const live = grant.getMaxRpsPerOrigin ? grant.getMaxRpsPerOrigin() : grant.maxRpsPerOrigin
@@ -68,6 +71,13 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
   protected readonly originQuiesce = new BrokerOriginQuiesce()
   /** Live `EXCLUSIVE_PROVE` burst holds per origin; each entry is deleted when its last hold releases. */
   private readonly exclusiveOriginHolds = new Map<string, number>()
+  /** The ONE in-flight half-open probe per expired origin breaker (cleared when that probe's slot settles). */
+  private readonly halfOpenProbes = new WeakMap<OriginHealth, symbol>()
+  /** Per-run subscription to the run's origin recovery gate (closes the breaker on `recovered`; dropped on dispose). */
+  private readonly recoveryGateSubscriptions = new Map<
+    string,
+    { readonly gate: OriginRecoveryGate; readonly unsubscribe: () => void }
+  >()
 
   private isAggregateKeyReferenced(kind: AggregateBucketKind, key: string): boolean {
     for (const runKinds of this.activeAggregateKeysByRun.values()) {
@@ -275,18 +285,75 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     else this.exclusiveOriginHolds.delete(origin)
   }
 
-  /** Origin-wide circuit (connection resets/timeouts/global 502–504 & 520–526/429 exhaustion). */
+  /**
+   * Origin-wide circuit (connection resets/timeouts/global 502–504 & 520–526/429 exhaustion). An expired breaker is
+   * half-open: admissible for exactly ONE probe, open again while that probe is in flight (a pure read: the probe's
+   * own outcome closes or re-opens it).
+   */
   isCircuitOpen(origin: string): boolean {
     const state = this.origins.get(origin)
     if (!state?.openReason) return false
-    if (state.openUntil !== undefined && this.now() >= state.openUntil) {
-      // Half-open: allow a single recovery probe by clearing the hard block.
-      state.openReason = undefined
-      state.openUntil = undefined
-      state.errors5xx = []
-      return false
-    }
+    if (state.openUntil !== undefined && this.now() >= state.openUntil)
+      return this.halfOpenProbes.has(state)
     return true
+  }
+
+  /**
+   * Origin breaker admission (pre-wire, zero bytes left: `wire: 'unsent'`): refused while it cools down, and while its
+   * single half-open probe is in flight, so siblings re-admit after the probe instead of stampeding the origin.
+   */
+  protected assertOriginAdmissible(origin: string, state: OriginHealth): void {
+    if (state.openReason === undefined) return
+    if (state.openUntil === undefined || this.now() < state.openUntil)
+      throw new BrokerCircuitOpen(origin, state.openReason, 'unsent')
+    if (this.halfOpenProbes.has(state))
+      throw new BrokerCircuitOpen(
+        origin,
+        `${state.openReason} (half-open probe in flight)`,
+        'unsent',
+      )
+  }
+
+  /**
+   * Claim the expired breaker's single half-open probe for the slot being granted (call right after
+   * `assertOriginAdmissible`, no await in between); returns the slot-settle release (a no-op on a closed breaker).
+   */
+  protected claimHalfOpenProbe(state: OriginHealth): () => void {
+    if (state.openReason === undefined) return () => {}
+    const token = Symbol('half-open-probe')
+    this.halfOpenProbes.set(state, token)
+    return () => {
+      if (this.halfOpenProbes.get(state) === token) this.halfOpenProbes.delete(state)
+    }
+  }
+
+  /** The run's origin-liveness monitor saw `origin` answer again: close its breaker now (no leftover cooldown). */
+  private closeRecoveredOriginCircuit(origin: string): void {
+    const state = this.origins.get(origin)
+    if (state === undefined) return
+    this.halfOpenProbes.delete(state)
+    state.openReason = undefined
+    state.openUntil = undefined
+    this.markOriginAnswered(state, this.now())
+  }
+
+  /** Follow the run's origin recovery gate (once per run and gate) so a `recovered` origin closes its breaker. */
+  private followOriginRecovery(runId: string | null | undefined): void {
+    if (runId === null || runId === undefined) return
+    const key = normalizeRunKey(runId)
+    const gate = originRecoveryGates.get(key)
+    const held = this.recoveryGateSubscriptions.get(key)
+    if (gate === undefined || held?.gate === gate) return
+    held?.unsubscribe()
+    const unsubscribe = gate.onRecovered(origin => this.closeRecoveredOriginCircuit(origin))
+    this.recoveryGateSubscriptions.set(key, { gate, unsubscribe })
+  }
+
+  override disposeRun(runId: string): void {
+    super.disposeRun(runId)
+    const key = normalizeRunKey(runId)
+    this.recoveryGateSubscriptions.get(key)?.unsubscribe()
+    this.recoveryGateSubscriptions.delete(key)
   }
 
   /** Read-only breaker snapshot (tests/diagnostics); never contains request content. */
@@ -479,15 +546,18 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       storage?: SecondOrderStore | undefined
       status?: number
       retryAfterSec?: number
+      /** The tripping transport failure (absent for a status trip). */
+      err?: unknown
     },
   ): never {
     const now = this.now()
+    this.followOriginRecovery(meta.runId)
     // In-flight echoes of the burst that tripped the breaker land while it is still open: they answer with the open
     // circuit but never count as a re-open (no `consecutiveOpens` jump, no second event, no extended backoff) — only a
     // failure after the half-open expiry may re-open, so one dead burst never reads as a lost origin.
     const openReason = state.openReason
     if (openReason !== undefined && state.openUntil !== undefined && now < state.openUntil)
-      throw new BrokerCircuitOpen(origin, openReason, 'sent')
+      throw circuitOpenWithWireTruth(origin, openReason, meta.err)
     state.openReason = reason
     state.consecutiveOpens += 1
     state.backoffMs = this.cooldownMs(state.consecutiveOpens)
@@ -509,7 +579,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       },
       meta.storage,
     )
-    throw new BrokerCircuitOpen(origin, reason, 'sent')
+    throw circuitOpenWithWireTruth(origin, reason, meta.err)
   }
 
   protected recordRouteStatus(
@@ -613,4 +683,17 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
         storage,
       )
   }
+}
+
+/**
+ * The origin open a failed exchange surfaces, keeping its wire truth: a connect refusal (`unconnected`: zero bytes of
+ * this hop left) is `unsent` and carries the refusal as its `cause` (the seam re-admits a single-hop request on it even
+ * after the pipeline stamps a dispatched exchange `sent`); a 5xx status or a post-write reset / broken pipe / timeout
+ * stays `sent` (the target may have acted: never auto-resent).
+ */
+function circuitOpenWithWireTruth(origin: string, reason: string, err: unknown): BrokerCircuitOpen {
+  if (socketLossOf(err) !== 'unconnected') return new BrokerCircuitOpen(origin, reason, 'sent')
+  const open = new BrokerCircuitOpen(origin, reason, 'unsent')
+  open.cause = err
+  return open
 }

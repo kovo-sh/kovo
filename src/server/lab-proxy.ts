@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, chownSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { awaitOriginRecovery } from './boundary/transport/origin-recovery-probe.ts'
+import { awaitOriginRecovery, recordOriginBootFacts } from './boundary/transport/origin-recovery-probe.ts'
 import { parseComposeDocument } from './compose-parse.ts'
 import { dockerEnv as workerDockerEnv } from './runtime/sandbox/worker-backend.ts'
 import { MAX_SERVICE_COUNT } from './core/compose/compose-parse-limits.ts'
@@ -365,8 +365,13 @@ export async function waitForHealthCheck(
 ): Promise<void> {
   const path = healthPath.startsWith('/') ? healthPath : '/' + healthPath
   const url = `${origin}${path}`
+  const started = Date.now()
   const outcome = await awaitOriginRecovery(url, timeoutMs, signal)
-  if (outcome.kind === 'recovered') return
+  if (outcome.kind === 'recovered') {
+    // The run's restart grace and recovery probe reuse this measured boot and the path the target answered on.
+    recordOriginBootFacts(origin, { healthPath: path, observedColdBootMs: Date.now() - started })
+    return
+  }
   signal?.throwIfAborted()
   const lastError = outcome.kind === 'unrecovered' ? outcome.lastError : 'aborted'
   throw new Error(`Lab target health check timed out after ${timeoutMs}ms at ${url} (${lastError}).`)

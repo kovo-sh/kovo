@@ -47,7 +47,7 @@ import type { RuntimeCoverageBinding } from '../runtime-coverage-binding.ts'
 import { SeamBrokerRefusal } from './broker-refusal.ts'
 import {
   resendScopeOf,
-  resolveOriginRecoveryPolicy,
+  resolveOriginRecoveryPolicies,
   sendThroughOriginRecovery,
 } from './seam-circuit-recovery.ts'
 import {
@@ -205,7 +205,7 @@ export function createSeamSend(
   observe: (exchange: ResponseExchange) => void,
 ): { send: SeamSend; proveSend: SeamProveSend } {
   const transport = st.seam.v9Transport!
-  const recovery = resolveOriginRecoveryPolicy()
+  const recoveryFor = resolveOriginRecoveryPolicies(st.runId)
   const refuse = (refusal: SeamBrokerRefusal): never => {
     st.refusals.set(refusal.error, (st.refusals.get(refusal.error) ?? 0) + 1)
     st.bump(`broker.refused.${refusal.error}`)
@@ -252,13 +252,22 @@ export function createSeamSend(
     }
     let res: EngineHttpResponse
     try {
-      // A prove hop (round signal) waits out a transient origin open / restart connect refusal instead of failing its round.
+      // A prove hop (round signal) or an explore send (run signal) waits out a transient origin open / restart connect
+      // refusal on the run's shared recovery gate instead of surfacing a raw `BROKER_CIRCUIT_OPEN`. An explore send
+      // follows redirects by default, so only a pre-wire admission refusal is ever re-sent for it.
       const bump = (err: unknown) =>
         st.bump(socketLossOf(err) === null ? 'broker.circuit_open_wait' : 'broker.socket_loss_wait')
-      const scope = resendScopeOf(follow)
-      res = await (signal === undefined
+      const scope = resendScopeOf(proveHop ? follow : true)
+      const waitSignal = signal ?? st.seam.signal
+      res = await (waitSignal === undefined
         ? transport(wire)
-        : sendThroughOriginRecovery(() => transport(wire), scope, signal, recovery, bump))
+        : sendThroughOriginRecovery(
+            () => transport(wire),
+            scope,
+            waitSignal,
+            recoveryFor(url.origin),
+            bump,
+          ))
     } catch (err) {
       const refusal = classifyRefusal(err, url.origin)
       if (refusal) refuse(refusal)

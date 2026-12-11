@@ -276,17 +276,42 @@ export function resolveMaxActiveJarsPerRun(explicit?: number, env?: Readonly<Rec
 }
 
 // ---- Target-origin restart grace (`boundary/transport/origin-recovery-probe.ts`, `coding-swarm/origin-liveness.ts`) ----
-/** One anonymous recovery-probe attempt's timeout and the pause between attempts (lab health checks reuse both). */
-export const ORIGIN_RECOVERY_PROBE_BUDGETS = { attemptTimeoutMs: 2_500, pollIntervalMs: 250 } as const
+/**
+ * One anonymous recovery-probe attempt's timeout and the pause between attempts (lab health checks reuse both), and the
+ * physical ceiling on the process-wide lab boot-fact table (`bootFactsMaxEntries`: one row per lab origin a health
+ * check measured; past it the oldest row is evicted and that origin falls back to the default restart grace).
+ */
+export const ORIGIN_RECOVERY_PROBE_BUDGETS = {
+  attemptTimeoutMs: 2_500,
+  pollIntervalMs: 250,
+  bootFactsMaxEntries: 256, // kovo-cap: physical: process-wide lab origin boot-fact table OOM bound
+} as const
 /**
  * How long a re-opened origin breaker may stay unanswered before the run declares `origin_liveness_lost`: a target
  * container restart (5-15s) re-opens the breaker after its 1s half-open probe but answers again inside this window.
- * The run's own end (deadline / abort / finish) cancels the wait earlier.
+ * A heavy target's measured cold boot (`observedColdBootMs`, the lab health check's wait) scales it by
+ * `coldBootMultiplier`, clamped to `[defaultMs, hardMaxMs]`. The run's own end (deadline / abort / finish) cancels the
+ * wait earlier.
  */
-const ORIGIN_RESTART_GRACE_BUDGET = { defaultMs: 30_000, hardMaxMs: 120_000 } as const
+const ORIGIN_RESTART_GRACE_BUDGET = { defaultMs: 30_000, hardMaxMs: 120_000, coldBootMultiplier: 2.5 } as const
 const ORIGIN_RESTART_GRACE_ENV_KEY = 'KOVO_ORIGIN_RESTART_GRACE_MS'
-/** `KOVO_ORIGIN_RESTART_GRACE_MS` > default, clamped to `[1, hardMaxMs]`. */
-export function resolveOriginRestartGraceMs(env?: Readonly<Record<string, string | undefined>>): number {
-  const { defaultMs, hardMaxMs } = ORIGIN_RESTART_GRACE_BUDGET
-  return resolveBoundedBudgetCap(undefined, ORIGIN_RESTART_GRACE_ENV_KEY, defaultMs, hardMaxMs, env)
+/** Measured restart evidence for one target origin (`null`: never measured). */
+export interface OriginRestartEvidence {
+  readonly observedColdBootMs: number | null
+}
+/**
+ * `KOVO_ORIGIN_RESTART_GRACE_MS` > `coldBootMultiplier` x measured cold boot (clamped to `[defaultMs, hardMaxMs]`) >
+ * default; the result is clamped to `[1, hardMaxMs]`.
+ */
+export function resolveOriginRestartGraceMs(
+  env?: Readonly<Record<string, string | undefined>>,
+  evidence: OriginRestartEvidence = { observedColdBootMs: null },
+): number {
+  const { defaultMs, hardMaxMs, coldBootMultiplier } = ORIGIN_RESTART_GRACE_BUDGET
+  const coldBoot = evidence.observedColdBootMs
+  const fallback =
+    coldBoot !== null && Number.isFinite(coldBoot) && coldBoot > 0
+      ? Math.min(hardMaxMs, Math.max(defaultMs, Math.round(coldBoot * coldBootMultiplier)))
+      : defaultMs
+  return resolveBoundedBudgetCap(undefined, ORIGIN_RESTART_GRACE_ENV_KEY, fallback, hardMaxMs, env)
 }
