@@ -41,7 +41,9 @@ function hostWith(sent: Sent[], byteBodies: boolean) {
     })
     return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
   }
-  const send = (byteBodies ? Object.assign(fn, { byteBodies: true as const }) : fn) as CodingProveHostOptions['send']
+  const send = (
+    byteBodies ? Object.assign(fn, { byteBodies: true as const }) : fn
+  ) as CodingProveHostOptions['send']
   return createCodingProveHost({
     ...proveHostTestPorts(),
     runId: `multipart-globals-${String(byteBodies)}`,
@@ -136,7 +138,12 @@ describe('prove sandbox binary / multipart globals', () => {
       `,
     })
     assert.deepEqual(sent[0]!.multipartParts, [
-      { name: 'file', contentBase64: 'if8A', filename: 'x.png', contentType: 'application/octet-stream' },
+      {
+        name: 'file',
+        contentBase64: 'if8A',
+        filename: 'x.png',
+        contentType: 'application/octet-stream',
+      },
     ])
   })
 
