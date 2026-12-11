@@ -634,8 +634,10 @@ const ARCHIVE_MAGIC =
 // Shortest base64 / hex run that can carry a 4-byte record signature at any alignment.
 const ECHO_B64_RUN_RE = /[A-Za-z0-9+/_-]{8,}/g
 const ECHO_HEX_RUN_RE = /[0-9a-f]{8,}/gi
+// Decimal byte arrays (`Array.from(bytes)` / `Buffer#toJSON` JSON) long enough to carry a 4-byte signature.
+const ECHO_DEC_RUN_RE = /\d{1,3}(?:,\d{1,3}){3,}/g
 
-/** One decode layer: escape rounds, then every unwrapped base64 / hex run (each alignment) as Latin-1 bytes. */
+/** One decode layer: escape rounds, then every unwrapped base64 / hex / decimal-byte run (each alignment) as Latin-1. */
 function echoLayer(s: string): string[] {
   const flat = s.replace(/\\[nr]|\s+/g, '')
   const runs = (re: RegExp, enc: 'base64' | 'hex', align: number): string[] =>
@@ -646,6 +648,10 @@ function echoLayer(s: string): string[] {
     ...escDecode(s).slice(1),
     ...runs(ECHO_B64_RUN_RE, 'base64', 4),
     ...runs(ECHO_HEX_RUN_RE, 'hex', 2),
+    ...(flat.match(ECHO_DEC_RUN_RE) ?? [])
+      .map(r => r.split(',').map(Number))
+      .filter(b => b.every(n => n <= 0xff))
+      .map(b => Buffer.from(b).toString('latin1')),
   ]
 }
 /** A needle in a plane or any decoded view of it; a view still decoding past the depth fails closed as an echo. */
@@ -707,6 +713,11 @@ const crossPrincipal = (up: WitnessedWireExchange, down: WitnessedWireExchange):
   fingerprintOf(up) !== '' &&
   principalOf(up) !== principalOf(down) &&
   fingerprintOf(up) !== fingerprintOf(down)
+/** The downloader's actor: same principal, same credential binding, or both anonymous (any one suffices). */
+const downloaderActor = (e: WitnessedWireExchange, down: WitnessedWireExchange): boolean =>
+  principalOf(e) === principalOf(down) ||
+  (fingerprintOf(down) !== '' && fingerprintOf(e) === fingerprintOf(down)) ||
+  (isAnonymousExchange(e) && isAnonymousExchange(down))
 const contentEncoded = (ex: WitnessedWireExchange): boolean =>
   (wireHeaderValues(ex.requestHeaders).values.get('content-encoding') ?? []).some(
     v => v.trim().toLowerCase() !== 'identity',
@@ -749,7 +760,7 @@ function evaluateArchiveEntry(i: FileBoundaryArchiveEntryInput): FileBoundaryVer
   if (!requestCarries(up, forms))
     return verdict(mode, 'archive_canary_missing', { detail: 'upload' })
   const selfNamed = requests.find(
-    e => e !== up && binding(e) === binding(v) && requestCarries(e, forms),
+    e => e !== up && downloaderActor(e, v) && requestCarries(e, forms),
   )
   if (selfNamed) return verdict(mode, 'archive_self_download', { seq: selfNamed.seq })
   const probe = downloadedArchive(v, 'variant_not_2xx', 'archive_invalid_zip')

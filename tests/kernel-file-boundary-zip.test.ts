@@ -497,3 +497,33 @@ describe('file_boundary archive_entry_traversal: corpus pins', () => {
     }
   })
 })
+
+describe('file_boundary archive_entry_traversal: independent R3-05 review pins', () => {
+  interface Pin {
+    readonly id: string
+    readonly input: Rec
+    readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
+  }
+  const REVIEW = join(
+    dirname(fileURLToPath(import.meta.url)),
+    'parity/corpus/r305-c54-k4-zip-review-downloader-second-session-fp.json',
+  )
+  it('rejects downloader self-naming under a second credential and decimal-byte-array archive echoes', () => {
+    const review = JSON.parse(readFileSync(REVIEW, 'utf8')) as {
+      side: string
+      expected: { confirmed: boolean }
+      fileBoundaryPins: Pin[]
+    }
+    assert.equal(review.side, 'fp')
+    assert.equal(review.expected.confirmed, false)
+    assert.ok(
+      review.fileBoundaryPins.some(p => p.expected.confirmed),
+      'TP twin survives the fix',
+    )
+    for (const p of review.fileBoundaryPins) {
+      const v = run(structuredClone(p.input))
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reason}`)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reasonCode}`)
+    }
+  })
+})
