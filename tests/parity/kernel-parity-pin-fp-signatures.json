@@ -488,6 +488,7 @@
     "r3-05-auth-state-machine-opus-echoed-session-fp",
     "r3-05-compute-expr-prg-store-fp",
     "r3-05-compute-expr-prg-validation-bounce-fp",
+    "r3-05-auth-sm-control-shadowed-operation-selector-fp",
     "r3-05-compute-expr-stored-bare-operand-fp",
     "r3-05-compute-expr-stored-calc-slot-edge-fp",
     "r3-05-compute-expr-stored-formula-cell-fp",

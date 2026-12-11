@@ -361,6 +361,8 @@ const ENCODED_PIN = 'r305-auth-sm-encoded-param-fp'
 const MFA_TWIN_PIN = 'r305-auth-sm-mfa-clean-twin-fp'
 const GET_LINK_PIN = 'r305-auth-sm-get-action-link-fp'
 const ABSENT_BASE_PIN = 'r305-auth-sm-absent-baseline-fp'
+/** C-BIND-2D R3-05 re-review: N shadows T's JSON-RPC method selector (repeated / escaped key, raw vs parsed). */
+const SHADOWED_OP_PIN = 'r3-05-auth-sm-control-shadowed-operation-selector-fp'
 for (const pin of [
   'r3-05-auth-state-machine-fp',
   OPUS_PIN,
@@ -369,6 +371,7 @@ for (const pin of [
   MFA_TWIN_PIN,
   GET_LINK_PIN,
   ABSENT_BASE_PIN,
+  SHADOWED_OP_PIN,
 ])
   test(`parity corpus ${pin}: rejecting pins reject, TP twins confirm`, () => {
     const doc = JSON.parse(readFileSync(resolve(corpusDir, `${pin}.json`), 'utf8')) as {
