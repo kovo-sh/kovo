@@ -2,7 +2,7 @@
  * Wired workspace vertical slice, end to end over the PRODUCTION seam bridge: a real
  * `createWorkerShellPool` dedicated workspace lease (its backend simulates only the Docker bind mount by translating
  * `/kovo-scratch` to the leased host scratch dir and running real `bash`), the real minimal worker loop, the real
- * prove-host explore round and exchange archive, `kovo-run | <filter>` piping, host-side `repo.search`, and the
+ * prove-host explore round and exchange archive, `kovo-run | <filter>` piping, and the
  * engine config without a synthetic wall-clock turn ceiling.
  */
 import assert from 'node:assert/strict'
@@ -191,26 +191,6 @@ describe('wired workspace over the production seam bridge', () => {
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-c41' })
     assert.equal('maxTurns' in bridge.config, false, JSON.stringify(bridge.config))
     assert.equal(bridge.config.budgetUsd, 5)
-    await bridge.close()
-  })
-
-  it('serves host-side repo.search over the jailed checkout', async () => {
-    const { seam } = seamFixture()
-    const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-c41' })
-    const found = await bridge.runtime.repo!.search!('tenantGuardNeedle')
-    assert.deepEqual(
-      found.matches.map(m => [m.path, m.line]),
-      [['src/api/users.ts', 2]],
-    )
-    assert.equal(found.truncated, false)
-    const scoped = await bridge.runtime.repo!.search!('tenantGuardNeedle', { glob: 'README.md' })
-    assert.equal(scoped.matches.length, 0)
-    await assert.rejects(
-      bridge.runtime.repo!.search!('x', { glob: '../outside' }),
-      /outside the repository/,
-    )
-    await assert.rejects(bridge.runtime.repo!.search!('x', { glob: 'src/*.ts' }), /path prefix/)
-    assert.equal(bridge.snapshot().counters['repo.search.calls'], 2)
     await bridge.close()
   })
 

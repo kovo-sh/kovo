@@ -12,8 +12,7 @@
  *
  * Ports are bound exactly as a hosted run binds them (Council #43 W0-05): the white-box repo is mounted under the
  * project's `/repos` root (the session resolves it like any synced repo; black-box mounts none), and the run's ONE
- * `ScopedBrowser` is grant-bound by the shared `bindLiveSeamBrowser` (it backs both `rt.browser` and the prove host's
- * `kovo.browser`). `seam.browser_bound` / `seam.in_process.repo_*` report what was bound.
+ * `ScopedBrowser` is grant-bound by the shared `bindLiveSeamBrowser` (it backs the prove host's `kovo.browser`). `seam.browser_bound` / `seam.in_process.repo_*` report what was bound.
  *
  * A `local-lab` cell leases the canary broker's OOB listener (started here when no caller has started it, bound where
  * `KOVO_CANARY_HOST` / `KOVO_CANARY_PORT` / `KOVO_CANARY_PUBLIC_URL` say, else strict loopback `127.0.0.1:0`).

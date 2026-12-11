@@ -10,6 +10,7 @@
  * or too-wide document — including trailing content after the root element — yields `null`. Values are never
  * invented: the projection carries exactly the document's own element/attribute text.
  */
+import { headerCI } from './header-read.ts'
 
 const XML_CONTENT_TYPE_RE = /^(?:application|text)\/(?:[\w.-]+\+)?xml$/
 const MAX_XML_BYTES = 1_048_576
@@ -45,11 +46,6 @@ export interface XmlTokenSink {
   readonly close: (qname: string) => void
 }
 export type XmlTokenizeResult = 'ok' | 'malformed' | 'stopped'
-
-function mediaTypeOf(headers: Readonly<Record<string, string>> | undefined, name: string): string {
-  const hit = Object.entries(headers ?? {}).find(([k]) => k.toLowerCase() === name)
-  return (hit?.[1] ?? '').split(';')[0]!.trim().toLowerCase()
-}
 
 /** Predefined + numeric (valid code point) references only; any other `&` (bare, unknown, DTD-declared) is `null`. */
 function decodeXmlEntities(raw: string): string | null {
@@ -279,7 +275,7 @@ export function decodeXmlWireBody(
   headers: Readonly<Record<string, string>> | undefined,
   body: unknown,
 ): XmlRecord | null {
-  const ctype = mediaTypeOf(headers, 'content-type')
+  const ctype = (headerCI(headers, 'content-type').split(';')[0] ?? '').trim().toLowerCase()
   if (typeof body !== 'string' || !XML_CONTENT_TYPE_RE.test(ctype)) return null
   return ctype === 'application/xhtml+xml' ? null : parseXmlDocument(body)
 }

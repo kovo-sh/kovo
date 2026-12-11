@@ -6,7 +6,6 @@
  *   - `broker.send` / the prove host's single-hop send over the run's ONE broker transport, with structured refusals
  *     (`SeamBrokerRefusal`) and the exact-scrubbed agent wire view;
  *   - the durable transcript binding (commit-ordered `turnsExecuted`, writer-ACK durability);
- *   - the rendered `browser` port over the required `RunBrowserPort`;
  *   - the sandbox / per-worker workspace ports over the required `RunWorkspacePort` (`docker_pool` | `unavailable`).
  *
  * Every helper takes the bridge's `SeamBridgeState`; the bridge's `close()` releases what they allocate.
@@ -48,7 +47,6 @@ import { SeamBrokerRefusal } from './broker-refusal.ts'
 import {
   assertNever,
   runWorkspaceCounter,
-  type RunBrowserPort,
   type RunWorkspacePort,
   type RunWorkspaceUnavailableReason,
 } from './seam-contracts.ts'
@@ -402,55 +400,6 @@ export function createSeamTranscript(
       closed = true
       open.clear()
       await writer.close()
-    },
-  }
-}
-
-/**
- * Rendered navigation through the run's real `ScopedBrowser` (`RunBrowserPort`), persona-gated exactly like
- * `broker.send` (unconfigured personas refused before any page load). An `unavailable` port fails every call
- * closed with its named reason — never an HTTP GET passed off as a rendered visit.
- */
-export function createSeamBrowserPort(
-  st: SeamBridgeState,
-  personaIds: ReadonlySet<string>,
-  port: RunBrowserPort,
-): KovoScanRuntime['browser'] {
-  const persona = (requested: string, url: string): string => {
-    const refuse = (refusal: SeamBrokerRefusal): never => {
-      st.bump(`browser.refused.${refusal.error}`)
-      throw refusal
-    }
-    return resolveSendPersona(personaIds, requested, new URL(url).origin, refuse)
-  }
-  const bound = (): NonNullable<V9Option7ExecutionSeam['browser']> => {
-    switch (port.kind) {
-      case 'available':
-        return port.browser
-      case 'unavailable':
-        st.bump('browser.unbound')
-        throw new Error(
-          `coding-swarm seam bridge: run ${st.runId} has no ScopedBrowser bound (seam.browser: ${port.reason}).`,
-        )
-      default:
-        return assertNever(port, 'RunBrowserPort')
-    }
-  }
-  return {
-    async navigate(requested, url) {
-      const r = await bound().visitPage(persona(requested, url), url)
-      st.bump('browser.visits')
-      return { status: r.status ?? 0, ...(r.title ? { title: r.title } : {}) }
-    },
-    async visitPage(requested, url, opts) {
-      const r = await bound().visitPage(persona(requested, url), url, opts)
-      st.bump('browser.visits')
-      return r
-    },
-    async runSession(requested, url, steps, opts) {
-      const r = await bound().runSession(persona(requested, url), url, steps, opts)
-      st.bump('browser.sessions')
-      return r
     },
   }
 }

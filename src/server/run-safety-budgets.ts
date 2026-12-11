@@ -10,8 +10,6 @@
  * sub-module owns its tables (defaults, hard ceilings, env keys) together with the resolvers that read them and is
  * re-exported here, so call sites import from one place and no resolver takes its tables as a parameter.
  */
-import { RunAsyncPollBudgetLedgerBase } from './core/budgets/run-safety-budgets-async-poll.ts'
-import type { AsyncPollBudgetLedgerOptions, AsyncPollLedgerTables } from './core/budgets/run-safety-budgets-async-poll.ts'
 import {
   DEFAULT_MAX_TUNNEL_LIFETIME_MS,
   parseBoundedBudgetEnv,
@@ -22,7 +20,6 @@ import { RUN_SAFETY_BUDGET_DEFAULTS, RUN_SAFETY_BUDGET_HARD_CEILINGS } from './c
 
 export { DEFAULT_MAX_TUNNEL_LIFETIME_MS, parseBoundedBudgetEnv, resolveBoundedBudgetCap }
 export { runBoundedParallel, runKeyedExclusive, settledValuesOrThrow }
-export type { AsyncPollBudgetLedgerOptions, AsyncPollBudgetUsage } from './core/budgets/run-safety-budgets-async-poll.ts'
 export type { BoundedSettled } from './core/budgets/run-safety-budgets-parallel.ts'
 export {
   RUN_SAFETY_BUDGET_DEFAULTS, RUN_SAFETY_BUDGET_ENV_KEYS, RUN_SAFETY_BUDGET_HARD_CEILINGS, resolveAssignmentLeaseBudget,
@@ -83,29 +80,6 @@ export function resolveReviewLeadRunBudget(input: { readonly explicit?: number; 
   const scaled = Math.min(h.maxLeads, Math.max(d.maxLeads, workload * d.perWorkload))
   const maxLeads = resolveBoundedBudgetCap(input.explicit, REVIEW_LEAD_RUN_BUDGET_ENV_KEYS.maxLeads, scaled, h.maxLeads, env)
   return { maxLeads, maxObserved: Math.min(h.maxObserved, Math.max(d.maxObserved, maxLeads * 32)) }
-}
-
-// ---- R2-08: Fail-closed per-run async-poll safety budget policy & ledger ----
-
-export const DEFAULT_MAX_ASYNC_POLL_CALLS_PER_RUN = 128
-export const HARD_MAX_ASYNC_POLL_CALLS_PER_RUN = 2_048
-export const DEFAULT_MAX_ASYNC_POLL_ATTEMPTS_PER_RUN = 512
-export const HARD_MAX_ASYNC_POLL_ATTEMPTS_PER_RUN = 8_192
-
-const DEFAULT_MAX_TRACKED_ASYNC_POLL_RUNS = 2_048
-const HARD_MAX_TRACKED_ASYNC_POLL_RUNS = 16_384
-const ASYNC_POLL_CALLS_ENV_KEY = 'KOVO_MAX_ASYNC_POLL_CALLS_PER_RUN'
-const ASYNC_POLL_ATTEMPTS_ENV_KEY = 'KOVO_MAX_ASYNC_POLL_ATTEMPTS_PER_RUN'
-const ASYNC_POLL_TRACKED_RUNS_ENV_KEY = 'KOVO_MAX_TRACKED_ASYNC_POLL_RUNS'
-
-/**
- * Fail-closed per-run async-poll safety budget ledger bound to the ceilings above (logic and invariants:
- * `RunAsyncPollBudgetLedgerBase` in `core/budgets/run-safety-budgets-async-poll.ts`).
- */
-export class RunAsyncPollBudgetLedger extends RunAsyncPollBudgetLedgerBase {
-  constructor(options: AsyncPollBudgetLedgerOptions = {}) {
-    super(ASYNC_POLL_LEDGER_TABLES, options)
-  }
 }
 
 // ---- R2-16: Single host-owned TargetLoadPolicy & unified HTTP status taxonomy ----
@@ -170,8 +144,6 @@ export function resolveStartupConcurrency(
     input.env ?? process.env,
   )
 }
-
-export { WITNESS_CAPTURED_READBACK_MAX_CANDIDATES } from './core/budgets/run-safety-budgets-swarm.ts'
 
 // ---- C17: Option 7 investigator turn-output & dossier render ceilings (UTF-16 chars) ----
 
@@ -256,8 +228,6 @@ export const SECONDARY_FK_SCAN_BUDGETS = {
 export const PATCH_RETEST_SLOT_WALK_BUDGETS = {
   maxTokens: 256, maxDepth: 5, maxArrayElements: 32, maxValueChars: 2_048,
 } as const
-export { RSC_FLIGHT_PROJECTION_BUDGETS, WITNESS_REPLAY_RECOVERY_BUDGETS } from './core/budgets/run-safety-budgets-witness.ts'
-export { OOB_PERSONA_HINT_BUDGETS, RESPONSE_DIFF_MAX_TOKENS } from './core/budgets/run-safety-budgets-nonauthz.ts'
 export { PHASE0_ROOT_PROBE_BUDGETS } from './core/budgets/run-safety-budgets-transport.ts'
 export { POLICY_ROLE_KEY_SCAN_BUDGETS } from './core/budgets/run-safety-budgets-policy-grammar.ts'
 /**
@@ -286,15 +256,6 @@ export const CAPTURED_WIRE_VAULT_MAX_BYTES = 16 * 1024 * 1024
  * the file to deduplicate. Records past it are dropped and counted in `coding_swarm.probe_coverage.dropped_at_ceiling`.
  */
 export const PROBE_COVERAGE_PLANE_MAX_BYTES = 4 * 1024 * 1024
-
-// ---- Async-poll ledger table binding (`src/server/core/budgets/run-safety-budgets-async-poll.ts`) ----
-
-const ASYNC_POLL_LEDGER_TABLES: AsyncPollLedgerTables = Object.freeze({
-  DEFAULT_MAX_ASYNC_POLL_CALLS_PER_RUN, HARD_MAX_ASYNC_POLL_CALLS_PER_RUN,
-  DEFAULT_MAX_ASYNC_POLL_ATTEMPTS_PER_RUN, HARD_MAX_ASYNC_POLL_ATTEMPTS_PER_RUN,
-  DEFAULT_MAX_TRACKED_ASYNC_POLL_RUNS, HARD_MAX_TRACKED_ASYNC_POLL_RUNS,
-  ASYNC_POLL_CALLS_ENV_KEY, ASYNC_POLL_ATTEMPTS_ENV_KEY, ASYNC_POLL_TRACKED_RUNS_ENV_KEY,
-})
 
 // ---- C47-MWPI W0-S1: multi-worker origin isolation physical ceilings (`boundary/transport/origin-quiesce-barrier.ts`) ----
 /** Physical deadlock guard: the longest one hop may wait at the origin quiesce barrier before failing closed. */

@@ -1,5 +1,5 @@
 /**
- * Unauthenticated `kovo.browser` / `rt.browser` visits reach the broker with NO persona (`kovo.http` parity). The
+ * Unauthenticated `kovo.browser` visits reach the broker with NO persona (`kovo.http` parity). The
  * shared scoped-browser grant binding strips `anonymous` / `anon` / `unauthenticated` before the visit request, so the
  * WireTap never hands the broker a handle no vault entry backs. Before the fix the handle rode every same-origin
  * request, the broker failed to resolve it (BrokerDenied), and the WireTap aborted the page document itself.
@@ -164,7 +164,7 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
     })
   }
 
-  test('the agentic rt.browser binding (same runtime) strips the alias too', async () => {
+  test('the bound seam browser runtime strips the alias too', async () => {
     const t = trace()
     await runtimeOf(t).visitPage('anon', `${APP}/home`)
     assert.deepEqual([t.visit, t.broker, t.routes], [['-'], ['-', '-'], OK_ROUTES])

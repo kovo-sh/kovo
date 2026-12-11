@@ -132,7 +132,6 @@ describe('non-prove shell turns advance explores_since_prove', () => {
         listOracles: () => ['bola'],
       }),
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-      browser: { navigate: async () => ({ status: 200 }) },
       surface: { read: () => null },
       repo: null,
       sandbox: { execBash: async () => ({ exitCode: 0, stdout: 'ok\n', stderr: '' }) },

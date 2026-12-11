@@ -60,7 +60,6 @@ function fakeRt(opts: {
       },
     },
     vault: { listTemplates: () => opts.templates, roleDenialCount: () => 0 },
-    browser: { navigate: async () => ({ status: 200 }) },
     surface: { read: () => null },
     repo: null,
     telemetry: {

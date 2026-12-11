@@ -176,7 +176,6 @@ export function chaosRuntime(o: ChaosRuntimeOptions) {
     kernel: testKernelPort({ listOracles: () => ['cross_tenant_read'], ...o.kernel }),
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
     surface: { read: () => null },
-    browser: { navigate: async () => ({ status: 200 }) },
     sandbox: {
       execBash: async ({ command }) => ({
         exitCode: 0,

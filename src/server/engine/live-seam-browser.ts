@@ -1,7 +1,7 @@
 /**
  * The ONE `ScopedBrowser` binder every live seam uses (Council #43 W0-05): hosted `Execution` and in-process
- * `runCell` cells both reach it through `buildV9LiveSeam`, so `rt.browser` and the coding prove host's `kovo.browser`
- * (`seam-kernel-port.ts` `browserPort`) are bound from the same grant-scoped runtime in every mode.
+ * `runCell` cells both reach it through `buildV9LiveSeam`, so the coding prove host's `kovo.browser`
+ * (`seam-kernel-port.ts` `browserPort`) is bound from the same grant-scoped runtime in every mode.
  */
 import { createBrowserPort } from '../boundary/browser/port.ts'
 import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'

@@ -6,6 +6,10 @@ import {
   extractRouteFamily,
   wireTemplateIdentity,
 } from '../src/server/core/coverage/obligation-priority.ts'
+import {
+  ANONYMOUS_PERSONA,
+  isUnauthenticatedPersonaId,
+} from '../src/server/core/auth/unauthenticated-persona.ts'
 import type {
   AuthenticatedPersona,
   OperationKey,
@@ -36,6 +40,36 @@ describe('AuthenticatedPersona boundary (fail-closed)', () => {
       assert.equal(p, name)
       assert.equal(canonicalPersonaId(name), name, 'broker agrees the id is not unauthenticated')
       if (p !== null) assert.equal(needsPersona(p), name)
+    }
+  })
+
+  test('isUnauthenticatedPersonaId is the normalized view of the one alias table (guest stays a persona)', () => {
+    for (const id of [
+      '',
+      '  ',
+      null,
+      undefined,
+      ' Anon ',
+      'anonymous',
+      'ANONYMOUS',
+      'unauthenticated',
+    ]) {
+      assert.equal(isUnauthenticatedPersonaId(id), true, String(id))
+    }
+    for (const id of ['guest', 'public', 'org_a_owner', 'anon_user']) {
+      assert.equal(isUnauthenticatedPersonaId(id), false, id)
+    }
+    for (const id of [
+      'anon',
+      'anonymous',
+      'unauthenticated',
+      'guest',
+      'public',
+      'org_a_owner',
+      ' Anon ',
+    ]) {
+      const viaTable = canonicalPersonaId(id.trim().toLowerCase()) === ANONYMOUS_PERSONA
+      assert.equal(isUnauthenticatedPersonaId(id), viaTable, id)
     }
   })
 

@@ -33,14 +33,12 @@ import {
 import {
   extractRootViolationEdge,
   isAnchoredRootEdge,
-  isCredentiallessExchange,
   isUnauthenticatedActor,
   personaForHopActor,
   rootViolationEdgesEquivalent,
   rootViolationQuotientMatches,
   selectPersonaRootMintHop,
   UNAUTHENTICATED_HOP_ACTOR,
-  withCallerDenials,
 } from '../src/server/core/dedup/root-violation-edge.ts'
 import type { RootMintSubject, RootViolationEdge } from '../src/server/core/dedup/root-violation-edge.ts'
 import { DEFAULT_DEDUP_POLICY } from '../src/server/core/dedup/spi.ts'
@@ -109,15 +107,7 @@ describe('unauthenticated hop actors and CWE mapping', () => {
   const subj = (rec: unknown, extra: Partial<RootMintSubject> = {}): RootMintSubject =>
     ({ origin: ORIGIN, compositeReceipt: rec, hopActors: UNAUTH_ACTORS, vulnClass: (rec as { terminalVulnClass: string }).terminalVulnClass, ...extra })
 
-  test('1a: shared credentialless predicate and persona helper', () => {
-    assert.equal(isCredentiallessExchange([null, '', []], ['content-type', 'accept']), true)
-    const shared = ['x-access-token', 'x-session-token', 'X-CSRF-Token', 'private-token', 'apikey']
-    for (const header of ['Authorization', 'cookie', 'X-API-Key', 'x-auth-token', 'proxy-authorization', 'x-session-id', ...shared]) {
-      assert.equal(isCredentiallessExchange([], [header]), false, header)
-    }
-    assert.equal(isCredentiallessExchange(['alice'], []), false)
-    assert.equal(isCredentiallessExchange([['cap:x']], []), false)
-    assert.equal(isCredentiallessExchange([], null), false, 'an unobserved header map is never credentialless')
+  test('1a: unauthenticated actor and persona helper', () => {
     assert.equal(isUnauthenticatedActor(' Unauthenticated '), true)
     assert.equal(isUnauthenticatedActor('anonymous'), false)
     assert.equal(personaForHopActor('unauthenticated', 'attacker'), null)
@@ -230,22 +220,15 @@ describe('unauthenticated hop actors and CWE mapping', () => {
       'non-mint boundaries keep unauthenticated and authenticated principals distinct')
   })
 
-  test('1c: withCallerDenials records unauthenticated denials and host hop principals from signed records only', () => {
-    const rec = (exchangeId: string, status: number, path: string, req: Record<string, unknown>) => ({ exchangeId, request: { origin: ORIGIN, method: 'GET', pathAndQuery: path, ...req }, response: { status } })
-    const chain = unauthChain('c-ev', '/v1/billing/export')
-    const ev = withCallerDenials<Record<string, unknown>>({ compositeReceipt: chain }, { transcriptRecords: [
-      rec('x0', 403, '/v1/billing/export', { headers: { accept: 'application/json' } }), // credentialless
-      rec('x1', 401, '/v1/audit/logs', { headers: { Authorization: '[redacted]' } }), // ad-hoc credential: skipped
-      rec('x2', 403, '/v1/other', {}), // header map unobserved: skipped
-      rec('c-ev-h2', 200, '/v1/billing/export', { personaHandle: 'cap:hop_h1:owner', consumedCapabilityId: 'cap:hop_h1:owner', actorTenant: 'org_a', actorPrivilege: 'admin', headers: {} }),
-    ] })
-    assert.deepEqual(ev.callerDenials, [{ principal: 'unauthenticated', method: 'GET', route: '/v1/billing/export' }])
-    assert.deepEqual(ev.hopPrincipals, { h2: 'principal:org_a:admin' })
+  test('1c: persisted host root-anchor facts (callerDenials, hopPrincipals) anchor the root edge', () => {
+    // Historical evidence rows carry these host-observed facts; the store chokepoint still reads them.
+    const ev = {
+      callerDenials: [{ principal: 'unauthenticated', method: 'GET', route: '/v1/billing/export' }],
+      hopPrincipals: { h2: 'principal:org_a:admin' },
+    }
     // End-to-end: the persisted evidence anchors the root edge on the store-chokepoint subject.
     const findingLike = (id: string, terminal: string) => ({ id, origin: ORIGIN, cwe: 'CWE-269', severity: 'high' as const, status: 'confirmed' as const, evidence: { ...ev, compositeReceipt: unauthChain(`c-${id}`, terminal), hopActors: UNAUTH_ACTORS } })
     assert.equal(classifyRootViolationQuotientPair(findingLike('f1', '/v1/billing/export'), findingLike('f2', '/v1/audit/logs')), 'lateral')
-    const plain = { hopCount: 2 }
-    assert.equal(withCallerDenials(plain, { transcriptRecords: [] }), plain, 'nothing observed: same reference')
   })
 
   // ---------------------------------------------------------------------------------------------

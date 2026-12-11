@@ -36,19 +36,7 @@
     "src/server/boundary/egress/sanitizer.ts::extractRequestEntityIds",
     "src/server/composite-autodag.ts::augmentCompositeReceiptWithAutoDag",
     "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
-    "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
-    "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
-    "src/server/core/auth/replay-sentinel-header.ts::isAnonSyntheticSentinelHeader",
-    "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
-    "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
-    "src/server/core/budgets/run-safety-budgets-nonauthz.ts::OOB_PERSONA_HINT_BUDGETS",
-    "src/server/core/budgets/run-safety-budgets-swarm.ts::WITNESS_CAPTURED_READBACK_MAX_CANDIDATES",
-    "src/server/core/budgets/run-safety-budgets-witness.ts::RSC_FLIGHT_PROJECTION_BUDGETS",
-    "src/server/core/budgets/run-safety-budgets-witness.ts::WITNESS_REPLAY_RECOVERY_BUDGETS",
     "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
-    "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
-    "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
-    "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
     "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
     "src/server/core/text/response-similarity.ts::responseSimilarity",
     "src/server/discovery/audit/data-access-obligations.ts::isRowIdentifierKey",
@@ -84,7 +72,6 @@
     "src/server/retest-health.ts::classifyAgentScriptOracleFailure",
     "src/server/retest-health.ts::isFixedEligibleFailureReason",
     "src/server/retry-governor.ts::isTypedOracleRemediationCode",
-    "src/server/run-safety-budgets.ts::RunAsyncPollBudgetLedger",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
     "src/server/run-safety-budgets.ts::resolveMaxActiveJarsPerRun",
@@ -95,6 +82,7 @@
     "src/server/runtime/llm/model-settings.ts::privateModelSettings",
     "src/server/runtime/llm/model-settings.ts::saveModelSettings",
     "src/server/runtime/llm/token-telemetry.ts::getTrackedRunTelemetryCount",
+    "src/server/runtime/sandbox/repo-mount-stage.ts::stageFilteredRepoMount",
     "src/server/runtime/sandbox/untrusted-compute-pool.ts::closeSharedUntrustedComputePool",
     "src/server/runtime/sandbox/worker-backend.ts::WORKER_SESSION_LABEL",
     "src/server/runtime/sandbox/worker-backend.ts::dockerCliRunner",
@@ -158,40 +146,10 @@
       "expires": "2026-12-23"
     },
     {
-      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::ANTI_ABUSE_LATENCY_ESCALATION",
-      "owner": "c51-w0-custody-facts",
-      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::MIN_DISTINCT_GUESSES",
-      "owner": "c51-w0-custody-facts",
-      "ticket": "C51-W1-CUSTODY-FACTS-WIRING",
-      "expires": "2026-12-23"
-    },
-    {
       "key": "src/server/core/dedup/composite-chain-dedup.ts::chainFindingRootViolationKey",
       "owner": "purge-2-dead-v8-verify",
       "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
       "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/origin-policy.ts::originPolicyFromVerifyTranscript",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/dedup/root-violation-edge.ts::withCallerDenials",
-      "owner": "purge-2-dead-v8-verify",
-      "ticket": "PURGE-D1B-V8-VERIFY-CASCADE-ORPHANS",
-      "expires": "2026-12-17"
-    },
-    {
-      "key": "src/server/core/ports/runtime-execution-ports.ts::buildResponseEvidence",
-      "owner": "bl-r5-stream-4",
-      "ticket": "BL-R5-DELETE-RESPONSE-EVIDENCE-PORT",
-      "expires": "2026-12-23"
     },
     {
       "key": "src/server/core/redact/redact-heuristic.ts::redactJsonValueForExport",
@@ -239,48 +197,6 @@
       "key": "src/server/composite-receipt.ts::resolveTranscriptReplayMode",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/auth/persona-rank.ts::DECLARED_ROLE_LADDER",
-      "owner": "c52-w2-delete-sink-compiler",
-      "ticket": "C52-MOVE3-SINK-COMPILER-RESIDUE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/auth/replay-sentinel-header.ts::isAnonSentinelOnlyRequest",
-      "owner": "blfa-w0a-kill-trace-compiler-entry",
-      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/auth/replay-sentinel-header.ts::isAnonSyntheticSentinelHeader",
-      "owner": "blfa-w0a-kill-trace-compiler-entry",
-      "ticket": "PURGE-TRACE-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-nonauthz.ts::OOB_PERSONA_HINT_BUDGETS",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-swarm.ts::WITNESS_CAPTURED_READBACK_MAX_CANDIDATES",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-witness.ts::RSC_FLIGHT_PROJECTION_BUDGETS",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/budgets/run-safety-budgets-witness.ts::WITNESS_REPLAY_RECOVERY_BUDGETS",
-      "owner": "del-legacy-w2a2",
-      "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
       "expires": "2027-01-31"
     },
     {
@@ -393,12 +309,6 @@
     },
     {
       "key": "src/server/retest-health.ts::isFixedEligibleFailureReason",
-      "owner": "del-legacy-w2a1",
-      "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/run-safety-budgets.ts::RunAsyncPollBudgetLedger",
       "owner": "del-legacy-w2a1",
       "ticket": "DEL-LEGACY-W2A2-VERIFY-RPC-CASCADE-ORPHANS",
       "expires": "2027-01-31"
@@ -702,6 +612,12 @@
       "owner": "bl-del-k4-trim-composite-host-structural-diff",
       "ticket": "BL-TRIM-COMPOSITE-HOST-AND-STRUCTURAL-DIFF-ORPHANS",
       "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/runtime/sandbox/repo-mount-stage.ts::stageFilteredRepoMount",
+      "owner": "bl-core-2",
+      "ticket": "bl-w3-1-followup-repo-mount-stage",
+      "expires": "2026-12-24"
     }
   ]
 }

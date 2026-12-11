@@ -1,8 +1,6 @@
 process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
 /**
  * R2-08 (`r2-08-restore-disp`) verification suite:
- *  4. Fail-closed async-poll safety budget (`RunAsyncPollBudgetLedger`): requires explicit `runId`
- *     (no `'__default__'`), denies with counters at cap, and NEVER FIFO-evicts/resets active runs.
  *  5. `registerRunDisposer` + `runAllRunDisposers(runId)` (wired from `Execution.cleanupRunState`)
  *     deterministically purges `verify-runner` alias counters, `token-telemetry`, and `verify-support`
  *     async-poll state without touching sibling runs.

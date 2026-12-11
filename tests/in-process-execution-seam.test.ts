@@ -1,7 +1,7 @@
 /**
  * `runCell` over the production in-process seam against a loopback HTTP app —
  * `seam.in_process.cells_bound`, declared persona metadata (never handle-classified), the typed stop reason, the
- * canonical `LlmBudgetExceededError`.
+ * typed provider `BudgetExceededError`.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -16,11 +16,8 @@ import type { InProcessPersonaConfig } from '../src/server/app/in-process-execut
 import { runCell } from '../src/server/app/run-cell.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import {
-  LlmBudgetExceededError as PortLlmBudgetExceededError,
-  type KovoEngine,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { LlmBudgetExceededError } from '../src/server/core/ports/llm-errors.ts'
+import type { KovoEngine } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { BudgetExceededError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -204,16 +201,11 @@ describe('runCell over createInProcessExecutionSeam', () => {
     })
   })
 
-  it('classifies a canonical LlmBudgetExceededError as budget_exhausted', async () => {
-    assert.equal(
-      PortLlmBudgetExceededError,
-      LlmBudgetExceededError,
-      'the port re-exports the canonical class',
-    )
+  it('classifies a typed BudgetExceededError as budget_exhausted', async () => {
     const engine: KovoEngine = {
       id: 'cell-spent-engine',
       async run() {
-        throw new LlmBudgetExceededError(1, 1)
+        throw new BudgetExceededError('LLM budget exhausted: spent $1 of $1')
       },
     }
     await withCell(engine, result => {
@@ -222,8 +214,5 @@ describe('runCell over createInProcessExecutionSeam', () => {
       assert.match(result.error ?? '', /LLM budget exhausted/)
       assert.equal(result.hostCounters['seam.in_process.cells_bound'], 1)
     })
-    const err = new PortLlmBudgetExceededError(2, 1)
-    assert.ok(err instanceof LlmBudgetExceededError && err instanceof Error)
-    assert.deepEqual([err.spendUsd, err.budgetUsd, err.name], [2, 1, 'LlmBudgetExceededError'])
   })
 })

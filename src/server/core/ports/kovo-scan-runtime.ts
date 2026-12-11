@@ -1,7 +1,7 @@
 /**
  * KovoScanRuntime port (EXPERIMENT-HARNESS-ARCH b): the six host-owned capability ports an engine — the
  * default production engine or a quarantined `src/server/experiments/<id>/` engine — may drive. Pure
- * `core/ports` shapes (zero upward imports): the host binds the real broker / kernel / vault / browser /
+ * `core/ports` shapes (zero upward imports): the host binds the real broker / kernel / vault / surface /
  * repo / telemetry implementations; an engine never reaches past these ports. `kernel.prove` is the ONLY
  * path to `confirmed: true` — engines report counts from proven receipts, never self-assert a verdict.
  */
@@ -540,25 +540,6 @@ export interface RuntimeBrowserVisitResult {
   readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
 }
 
-export interface RuntimeRepoSearchOptions {
-  /** Repo-relative glob restricting the searched files. */
-  readonly glob?: string
-  readonly maxMatches?: number
-}
-
-export interface RuntimeRepoSearchMatch {
-  readonly path: string
-  /** 1-based line number. */
-  readonly line: number
-  readonly text: string
-}
-
-export interface RuntimeRepoSearchResult {
-  readonly matches: readonly RuntimeRepoSearchMatch[]
-  /** `maxMatches` (or a registered host ceiling) stopped the search before it finished. */
-  readonly truncated: boolean
-}
-
 /**
  * One coding-swarm source lead (a worker's `kovo-board lead` post or a child's final text reply) handed to the host's
  * durable run board at emission time, so it outlives the in-memory `SwarmBoard` / worker pool teardown.
@@ -601,29 +582,11 @@ export interface KovoScanRuntime {
     listTemplates(limit?: number): readonly RuntimeWireTemplate[]
     roleDenialCount(): number
   }
-  readonly browser: {
-    navigate(persona: string, url: string): Promise<{ status: number; title?: string }>
-    /** Rendered visit through a real broker-proxied `ScopedBrowser` lease (absent on hosts without one). */
-    visitPage?(
-      persona: string,
-      url: string,
-      opts?: RuntimeBrowserVisitOptions,
-    ): Promise<RuntimeBrowserVisitResult>
-    /** Rendered visit followed by ordered interactive steps in the same page. */
-    runSession?(
-      persona: string,
-      url: string,
-      steps: readonly RuntimeBrowserStep[],
-      opts?: RuntimeBrowserVisitOptions,
-    ): Promise<RuntimeBrowserVisitResult>
-  }
   /** Host-projected `/surface/` directory, read back from disk; `null` until the host projects one. */
   readonly surface: { read(): RuntimeSurfaceSnapshot | null }
   readonly repo: {
     rootDir: string
     readSlice(relPath: string, startLine: number, endLine: number): Promise<string>
-    /** Host-side code search (sandboxless runs); `pattern` is a literal-or-regex source per the host searcher. */
-    search?(pattern: string, opts?: RuntimeRepoSearchOptions): Promise<RuntimeRepoSearchResult>
   } | null
   readonly sandbox?: RuntimeSandboxPort
   readonly transcript: RuntimeTranscriptPort
@@ -656,7 +619,7 @@ export interface KovoEngineConfig {
   readonly deadlineMs?: number
   /** Upstream run cancellation (the seam's run signal): aborting it stops every engine lane immediately. */
   readonly signal?: AbortSignal
-  /** Root Agent sub-worker topology; absent => budget/window-scaled (additive until the W1 cutover). */
+  /** Root Agent sub-worker topology; absent => budget/window-scaled (`resolveMaxSubWorkers`). */
   readonly concurrencyTopology?: KovoConcurrencyTopology
 }
 
@@ -690,8 +653,6 @@ export interface ExperimentManifest {
   killCriterion: string
   status?: ExperimentStatus
 }
-
-export { LlmBudgetExceededError } from './llm-errors.ts'
 
 /**
  * Provider-level failures where the next profile in the pool may still serve the same request: transport (`0`),

@@ -1,12 +1,12 @@
 /**
- * React Flight wire framing shared by the Next.js Server Action classifier (`./next-flight.ts`) and the Flight
- * projection / trace readers: the NF-01/NF-02 row framer (length-prefixed rows consume exact UTF-8 bytes) and the NF-03
- * bounded `$@<id>` / `$<id>` reference resolver. Pure, synchronous, zero I/O, zero dependencies (kernel-reachable).
+ * React Flight wire framing behind the Next.js Server Action classifier (`./next-flight.ts`, its only product importer):
+ * the NF-01/NF-02 row framer (length-prefixed rows consume exact UTF-8 bytes) and the NF-03 bounded `$@<id>` / `$<id>`
+ * reference resolver. Pure, synchronous, zero I/O, zero dependencies (kernel-reachable).
  */
 
 // kovo-cap: physical:FLIGHT_BODY_DOS_GUARD (per-response framing + ref-expansion ceiling; over-cap reads fail closed)
 /** Body chars framed per Flight response; also the expanded-size ceiling of ref resolution. Over-cap -> `truncated` / `bad`. */
-export const MAX_FLIGHT_BODY_CHARS = 65_536
+const MAX_FLIGHT_BODY_CHARS = 65_536
 const MAX_FLIGHT_REF_DEPTH = 64
 
 const FLIGHT_ROW_HEAD_RE = /^([0-9a-f]{1,8}):/i

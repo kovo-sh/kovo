@@ -61,7 +61,6 @@ function swarmRuntime(llm: SwarmLlmPort) {
       listOracles: () => ['bola'],
     }),
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-    browser: { navigate: async () => ({ status: 200 }) },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),

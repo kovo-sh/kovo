@@ -292,12 +292,6 @@ export function resolveCodeAuditorReasoningShardTurnCap(
   return { cap, scaled, clampedBy: scaled < b.min ? 'min' : scaled > b.max ? 'max' : null }
 }
 
-export interface CodeAuditorUsdCeiling {
-  readonly ceilingUsd: number
-  readonly fraction: number
-  readonly source: 'run_budget' | 'unbudgeted'
-}
-
 /**
  * Experiment swarm session budgets (shared by every quarantined swarm engine and its coordinator conversation).
  * `checkpointRatio`: a session whose last reported input tokens reach this share of the model window checkpoints and

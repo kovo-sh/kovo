@@ -169,7 +169,6 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
         repoTree: whitebox ? REPO_TREE : null,
       }),
     },
-    browser: { navigate: async () => ({ status: 200 }) },
     repo: whitebox ? { rootDir: repoRoot, readSlice: async () => '' } : null,
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {

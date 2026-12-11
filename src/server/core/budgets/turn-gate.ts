@@ -21,16 +21,9 @@ export class SwarmTurnRefusedError extends Error {
   override readonly name = 'SwarmTurnRefusedError'
 }
 
-/** Error class names a host port throws when the run refuses another turn (matched by class name across realms). */
-const RUN_REFUSAL_ERROR_NAMES: ReadonlySet<string> = new Set([
-  'SwarmTurnRefusedError',
-  'LlmBudgetExceededError',
-])
-
-/** `true` when `err` is a run-level turn refusal (a graceful stop), never a worker failure. */
+/** `true` when `err` is a run-level turn refusal (a graceful stop), never a worker failure; typed, never by name. */
 export function isRunRefusal(err: unknown): boolean {
-  if (err instanceof SwarmTurnRefusedError) return true
-  return err instanceof Error && RUN_REFUSAL_ERROR_NAMES.has(err.name)
+  return err instanceof SwarmTurnRefusedError
 }
 
 /** Mutable admitted-turn count a gate reserves against (an engine-owned ledger or context). */

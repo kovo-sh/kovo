@@ -212,7 +212,6 @@ describe('coding-swarm Root isolates single sub-worker upstream LLM outages', ()
         listOracles: () => ['bola'],
       }),
       vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-      browser: { navigate: async () => ({ status: 200 }) },
       repo: {
         rootDir: '/repo',
         readSlice: async () => '',

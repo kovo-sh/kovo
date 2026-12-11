@@ -3,7 +3,7 @@
  * `createInProcessExecutionSeam` -> `runCodingSwarmOnSeam` (which binds `buildCodingSwarmRuntimeFromSeam`, runs the
  * engine, closes the bridge and emits `v9.option7.completed` / `v9.option7.failed`) -> a typed `RunCellResult`.
  *
- * The stop reason is classified from typed errors (`LlmBudgetExceededError`, the provider `BudgetExceededError`) and
+ * The stop reason is classified from typed errors (the provider `BudgetExceededError`) and
  * the host's attested `terminationReason` metric, never from error names or messages.
  *
  * Arena races, experiment smoke runs and hosted `Execution` share this ONE spine (Council #43 W0-05): the repo mount
@@ -27,7 +27,6 @@ import type {
   ResumedObligationState,
   RuntimeCoverageSummary,
 } from '../core/ports/kovo-scan-runtime.ts'
-import { LlmBudgetExceededError } from '../core/ports/llm-errors.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
 import type { SwarmLlmPort } from '../engine/coding-swarm/worker-loop.ts'
 import {
@@ -219,8 +218,7 @@ function classifyStop(
   terminationReason: string | undefined,
   signal: AbortSignal,
 ): RunCellStopReason {
-  if (err instanceof LlmBudgetExceededError || err instanceof BudgetExceededError)
-    return 'budget_exhausted'
+  if (err instanceof BudgetExceededError) return 'budget_exhausted'
   if (
     terminationReason === 'budget_exhausted' ||
     terminationReason === 'timed_out' ||

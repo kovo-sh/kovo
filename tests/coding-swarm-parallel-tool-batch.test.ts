@@ -170,7 +170,6 @@ function workerRuntime(delays: Readonly<Record<string, number>>): MinimalSwarmRu
       listOracles: () => ['bola'],
     }),
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-    browser: { navigate: async () => ({ status: 200 }) },
     surface: { read: () => null },
     repo: null,
     sandbox: {

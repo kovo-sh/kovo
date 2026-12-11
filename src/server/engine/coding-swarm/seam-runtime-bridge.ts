@@ -25,9 +25,7 @@
  *                           `execBash` forwarded to the worker session's `shellExec` (`docker-proxy EXEC=0` safe);
  *                           `openWorkspace` gives each swarm worker ONE dedicated container with its private scratch
  *                           mounted read/write at `/kovo-scratch` (`seam-workspace.ts`).
- *   - `browser`          -> the run's real broker-proxied `ScopedBrowser` (`seam.browser`, `bindScopedBrowserGrant`):
- *                           rendered `navigate` / `visitPage` / `runSession` under the same persona gate as `broker.send`.
- *   - `repo`             -> jailed `readSlice` / `listFiles` + host-side `search` (`seam-repo-port.ts`).
+ *   - `repo`             -> jailed `readSlice` / `listFiles` (`seam-repo-port.ts`).
  *   - `surface`          -> `seam-surface.ts`: live wire templates + role denials, and (white-box) the `$0` repo topology
  *                           digest seeded into the read-only run-shared `/kovo-shared` plane (the app projector's
  *                           SAME walker + writer).
@@ -80,7 +78,6 @@ import type { MinimalSwarmRuntime, SwarmLlmPort } from './worker-loop.ts'
 import { createSeamKernelPort, type SeamKernelPort } from './seam-kernel-port.ts'
 import {
   bindSeamWorkspace,
-  createSeamBrowserPort,
   createSeamSend,
   createSeamTranscript,
   disposeSeamWorkspace,
@@ -113,8 +110,6 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime {
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles(prefix?: string): Promise<readonly string[]>
-        /** Remove the run's staged filtered repo mount (bridge `close()`). */
-        dispose(): Promise<void>
       })
     | null
   /** One dedicated workspace container per swarm worker (absent iff the `RunWorkspacePort` is `unavailable`). */
@@ -343,9 +338,8 @@ export function buildCodingSwarmRuntimeFromSeam(
     seedCoverageFromProjection: projection =>
       coverage.seedFromProjection(projection, surface.port.read()),
     vault,
-    browser: createSeamBrowserPort(st, personaIds, contract.browser),
     surface: surface.port,
-    repo: createSeamRepoPort(repoRoot, coverage.observeSourceRead, st.bump),
+    repo: createSeamRepoPort(repoRoot, coverage.observeSourceRead),
     ...seamWorkspaceFields(workspace, coverage),
     runScratchDir,
     llm: seam.v9Llm ? createSeamLlmPort(seam.v9Llm, allowedOrigins, st.bump) : null,
@@ -385,7 +379,7 @@ export function buildCodingSwarmRuntimeFromSeam(
       try {
         await transcript.close()
       } finally {
-        await Promise.all([disposeSeamWorkspace(workspace), runtime.repo?.dispose()])
+        await disposeSeamWorkspace(workspace)
       }
       mirrorSeamCoverage(st, coverage)
       const final = snapshot()

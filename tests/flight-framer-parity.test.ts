@@ -1,16 +1,13 @@
 /**
- * L3 #2: ONE Flight row framer. `readFlightRows` (core/http/next-flight.ts) is the only framer; the codec
+ * L3 #2: ONE Flight row framer. `readFlightRows` (core/http/flight-framing.ts) is the only framer; the codec
  * (`decodeNextFlightPayload`) must agree with it on length-prefixed `T` rows carrying embedded newlines, `E` error
  * rows, binary typed-array rows, CRLF framing, id-less `:HL` hints, and the shared body ceiling (a 100K body is never
  * partially decoded).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import {
-  decodeNextFlightPayload,
-  isFlightMediaType,
-  readFlightRows,
-} from '../src/server/core/http/next-flight.ts'
+import { readFlightRows } from '../src/server/core/http/flight-framing.ts'
+import { decodeNextFlightPayload, isFlightMediaType } from '../src/server/core/http/next-flight.ts'
 
 const FLIGHT = Object.freeze({ 'Content-Type': 'text/x-component; charset=utf-8' })
 const ENVELOPE = '0:{"a":"$@1","f":"","b":"dev"}\n'

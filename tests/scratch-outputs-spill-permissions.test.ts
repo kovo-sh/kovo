@@ -69,7 +69,6 @@ function runtime(counters: Map<string, number>): MinimalSwarmRuntime {
       listOracles: () => ['bola'],
     }),
     vault: { listTemplates: () => [], roleDenialCount: () => 0 },
-    browser: { navigate: async () => ({ status: 200 }) },
     surface: { read: () => null },
     repo: null,
     sandbox: {

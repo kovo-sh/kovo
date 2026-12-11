@@ -1,7 +1,7 @@
 // @kernel @fixes V11-M6A
 /**
  * V11-M6A K4 Dual-Principal Binding Witness (`dual_principal_binding`) + `ctx.prove.bindingHijack` E2E suite.
- * Covers structural invariants for `invite_hijack` & `oauth_state_swap`, all 8 `r305-k4-*.json` FP bypass pins,
+ * Covers structural invariants for `invite_hijack` & `oauth_state_swap`, all 9 `r305-k4-*.json` FP bypass pins,
  * regression pins (`k4-identity-binding-consented-invite-fp` & pre-anchor membership grant), hints, and live RPC.
  */
 import assert from 'node:assert/strict'
@@ -515,9 +515,10 @@ const REQUIRED_PINS: readonly (readonly [string, string])[] = [
   ['r305-k4-binding-not-persisted-fp', 'binding_not_persisted'],
   ['r305-k4-oauth-unauthenticated-callback-fp', 'unauthenticated_callback_accepted'],
   ['r305-k4-review-actor-side-channel-join-fp', 'actor_side_channel_in_window'],
+  ['r305-k4-redeem-absolute-login-bounce-fp', 'redeem_not_successful'],
 ]
 
-test('parity corpus r305-k4-*.json: all 8 rejecting FP bypass pins reject at their exact kernel stage', () => {
+test('parity corpus r305-k4-*.json: all 9 rejecting FP bypass pins reject at their exact kernel stage', () => {
   for (const [pinId, expectedCode] of REQUIRED_PINS) {
     const doc = loadCorpus(pinId)
     assert.equal(doc.id, pinId)

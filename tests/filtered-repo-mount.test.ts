@@ -1,8 +1,8 @@
 /**
  * Filtered `:ro` repo mount primitives: the canonical `isSensitiveRepoPath` filter, the descriptor-based
  * `readRegularFile` reader (symlink / FIFO / empty / oversize / pre-read budget refusals kept distinct), the
- * `stageFilteredRepoMount` stager (secret + escaping-symlink exclusion, registered budgets, no partial tree), and the
- * seam repo port searching that staged tree and removing it on `dispose()`.
+ * `stageFilteredRepoMount` stager (secret + escaping-symlink exclusion, registered budgets, no partial tree), and
+ * host / container staging parity.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -24,9 +24,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { readRegularFile } from '../src/server/core/fs/read-regular-file.ts'
-import { liveStagedScratchDirRegistry } from '../src/server/core/scratch/live-staged-scratch-dirs.ts'
 import { isSensitiveRepoPath } from '../src/server/core/repo-sensitive-filter.ts'
-import { createSeamRepoPort } from '../src/server/engine/coding-swarm/seam-repo-port.ts'
 import { stageFilteredRepoMount } from '../src/server/runtime/sandbox/repo-mount-stage.ts'
 import { getSharedUntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import { RepoStagingQuotaExceededError } from '../src/server/runtime/sandbox/worker-backend-helpers.ts'
@@ -278,32 +276,5 @@ describe('dual-stager parity: container /repos tree vs host filtered mount', () 
     assert.deepEqual(containerFiles, hostFiles)
     assert.deepEqual(containerFiles, [...kept].sort())
     assert.deepEqual(containerFiles.filter(isSensitiveRepoPath), [])
-  })
-})
-
-describe('seam repo port over the filtered mount', () => {
-  test('search never returns secret matches and dispose() removes the staged mount', async () => {
-    const { repo } = fixtureRepo()
-    const counters = new Map<string, number>()
-    const port = createSeamRepoPort(
-      repo,
-      () => {},
-      (name, delta = 1) => {
-        counters.set(name, (counters.get(name) ?? 0) + delta)
-      },
-    )
-    assert.ok(port?.search)
-    const search = port.search.bind(port)
-    const res = await search('needle')
-    assert.deepEqual(res.matches.map(m => m.path).sort(), ['.env.example', 'src/app.ts'])
-    assert.equal(counters.get('repo.mount.excluded_sensitive'), 9)
-    await assert.rejects(search('needle', { glob: '.git/**' }), /outside the repository/)
-    const live = [...liveStagedScratchDirRegistry()].filter(d =>
-      d.startsWith(join(realpathSync(tmpdir()), 'kovo-repos-')),
-    )
-    assert.equal(live.length, 1, 'the staged mount is registered live while the port is in use')
-    await port.dispose()
-    assert.equal(existsSync(live[0]!), false, 'dispose() removes the staged mount')
-    assert.equal(liveStagedScratchDirRegistry().has(live[0]!), false)
   })
 })

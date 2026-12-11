@@ -104,18 +104,33 @@ describe('REST codec: auth redirects (RJ-05, WD-19)', () => {
     '/login;jsessionid=ABC123',
     '/login.php?next=/x',
     '/#/login',
+    '/#!/signin?r=1',
+    // R3-05 bl-w3-k1 review: origin-less absolute / protocol-relative hops are read on their own origin (an absolute
+    // same-origin login `Location` must never fold to a non-auth `ok` 3xx).
+    'https://app.example/login?next=/x',
     'https://app.example/#!/signin?r=1',
     '//idp.example/login',
-    'https://idp.example/realms/acme/protocol/openid-connect/auth?client_id=x',
+    'https://idp.example/realms/acme/protocol/openid-connect/auth?client_id=x&response_type=code',
     '/account/login',
     '/en/login',
     '/users/sign_in',
-    'https://accounts.example/o/oauth2/v2/auth',
-    '/dashboard/login',
+    'https://accounts.example/o/oauth2/v2/auth?response_type=code&client_id=x',
     '/en/account/login',
-    '/products/sso',
   ]
-  const no = ['//login.example/products', '/dashboard', '', '/blog/auth-guide']
+  // BL-UNIFY-FLIGHT-REST-AUTH-DENIAL: REST shares the Next positional rule (a deep `/products/sso` or `/docs/auth/...`
+  // page is not a login wall) at any origin; grammar-less deep IdP paths stay non-auth.
+  const no = [
+    '//login.example/products',
+    '/dashboard',
+    '',
+    '/blog/auth-guide',
+    '/docs/auth/overview',
+    '/products/sso',
+    '/dashboard/login',
+    'https://app.example/docs/auth/overview',
+    'https://idp.example/realms/acme/protocol/openid-connect/auth?client_id=x',
+    'https://accounts.example/o/oauth2/v2/auth',
+  ]
   test('login / SSO / IdP targets are auth redirects', () => {
     for (const l of yes) assert.equal(isAuthRedirect(l), true, l)
   })
