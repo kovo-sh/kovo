@@ -16,9 +16,16 @@
  * The citation scope of an item is its own line plus its continuation lines (until the next blank line,
  * heading, list item or fence); the scope of a heading gate is its body up to the next heading.
  *
+ * Split-card rule (DECISION: SPLIT-SIGNOFF-AND-RECOMMENDED-CARDS) over unfenced `<pino-action>` cards:
+ *   - a sign-off card (its tag / question / options cite `human-only-decisions.md#1..#5` or name a sign-off /
+ *     `H<n>` gate) must not carry a `recommended` option;
+ *   - a mixed document (cited sign-off gates plus non-sign-off items: a non-gate sibling of a gate list item,
+ *     or a non-sign-off card) needs a separate core card WITH `recommended` and a sign-off card WITHOUT it.
+ * Documents without `<pino-action>` cards only get the citation check.
+ *
  *   node scripts/check-council-signoff-citations.mts [--json] [--stdin] <file.md> [file.md ...]
  *
- * Exit 0 = every gate cites a valid rule (or there are no gates), 1 = violations, 2 = usage / missing file.
+ * Exit 0 = clean (or no gates / cards), 1 = violations, 2 = usage / missing file. `--help` prints usage.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -32,8 +39,16 @@ export type SignoffTrigger =
   | 'signoff_section_item'
   | 'h_gate'
   | 'human_signoff_marker'
+  | 'pino_action_card'
 
-export type SignoffViolationKind = 'uncited' | 'unnumbered_citation' | 'invalid_rule'
+export type SignoffViolationKind =
+  | 'uncited'
+  | 'unnumbered_citation'
+  | 'invalid_rule'
+  | 'signoff_card_recommended'
+  | 'missing_core_card'
+  | 'missing_signoff_card'
+  | 'unclosed_card'
 
 export interface SignoffViolation {
   file: string
@@ -52,6 +67,8 @@ export interface SignoffCitationReport {
   file: string
   /** Number of sign-off gates detected. */
   gates: number
+  /** Number of unfenced `<pino-action>` cards detected. */
+  cards: number
   violations: SignoffViolation[]
 }
 
@@ -66,6 +83,13 @@ const SIGNOFF_MARKER = /["']?\bhumanSignOff["']?[ \t]*:[ \t]*true\b/
 const CITATION = /human-only-decisions\.md(#[^\s)\]>`'"|]*)?/g
 const VALID_FRAGMENT = /^#[1-5]$/
 const TRAILING_PUNCT = /[.,;:!?*_]+$/
+const ATTRS = String.raw`((?:"[^"]*"|'[^']*'|[^'">])*)`
+const CARD = new RegExp(String.raw`<pino-action(?=[\s>])${ATTRS}>([\s\S]*?)</pino-action\s*>`, 'g')
+const CARD_OPEN = /<pino-action(?=[\s>])/g
+const OPTION = new RegExp(String.raw`<option(?=[\s>/])${ATTRS}>`, 'g')
+const ATTR = /([A-Za-z_:][-\w:.]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g
+const SIGNOFF_CARD_TEXT = /human-only-decisions\.md#[1-5](?!\d)|(?<!non[- ]?)\bsign[- ]?off/i
+const H_GATE_TOKEN = /\bH[1-9]\d*\b/
 
 interface Line {
   index: number
@@ -133,6 +157,14 @@ function headingScope(lines: readonly Line[], start: number): string[] {
   return scope
 }
 
+function hasValidCitation(gate: Gate): boolean {
+  return gate.scope.some(text =>
+    [...text.matchAll(CITATION)].some(m =>
+      VALID_FRAGMENT.test((m[1] ?? '').replace(TRAILING_PUNCT, '')),
+    ),
+  )
+}
+
 function classify(gate: Gate, file: string): SignoffViolation | null {
   let valid = 0
   let unnumbered = 0
@@ -180,6 +212,8 @@ export function checkCouncilSignoffCitations(
 
   let section: { level: number; itemIndent: number | null } | null = null
   let itemStart: number | null = null
+  let headingIndex = -1
+  const items: ListItemPos[] = []
   for (const l of lines) {
     if (l.fenced) {
       itemStart = null
@@ -188,6 +222,7 @@ export function checkCouncilSignoffCitations(
     const heading = HEADING.exec(l.text)
     if (heading) {
       itemStart = null
+      headingIndex = l.index
       const level = heading[1].length
       const title = stripInlineCode(heading[2])
       if (section && level <= section.level) section = null
@@ -209,6 +244,7 @@ export function checkCouncilSignoffCitations(
       const scope = paragraphScope(lines, l.index)
       const body = stripInlineCode(scope.join('\n'))
       const indent = indentWidth(item[1])
+      items.push({ index: l.index, section: headingIndex, indent })
       if (section) {
         section.itemIndent ??= indent
         if (indent <= section.itemIndent) addGate(l.index, scope, 'signoff_section_item')
@@ -224,10 +260,143 @@ export function checkCouncilSignoffCitations(
   }
 
   const ordered = [...gates.values()].sort((a, b) => a.start - b.start)
-  const violations = ordered
+  const citationViolations = ordered
     .map(g => classify(g, fileLabel))
     .filter((v): v is SignoffViolation => v !== null)
-  return { ok: violations.length === 0, file: fileLabel, gates: ordered.length, violations }
+  const cited = ordered.some(hasValidCitation)
+  const card = checkSplitCards(lines, fileLabel, cited, hasNonGateSibling(items, gates))
+  const violations = [...citationViolations, ...card.violations].sort((a, b) => a.line - b.line)
+  return {
+    ok: violations.length === 0,
+    file: fileLabel,
+    gates: ordered.length,
+    cards: card.cards,
+    violations,
+  }
+}
+
+interface ListItemPos {
+  index: number
+  /** Line index of the enclosing heading (-1 before the first heading). */
+  section: number
+  indent: number
+}
+
+/** A non-gate list item at the same depth and under the same heading as a gate item (a mixed list). */
+function hasNonGateSibling(
+  items: readonly ListItemPos[],
+  gates: ReadonlyMap<number, Gate>,
+): boolean {
+  const gateSlots = new Set(
+    items.filter(i => gates.has(i.index)).map(i => `${i.section}:${i.indent}`),
+  )
+  return items.some(i => !gates.has(i.index) && gateSlots.has(`${i.section}:${i.indent}`))
+}
+
+interface Card {
+  line: number
+  head: string
+  signoff: boolean
+  /** 1-indexed lines of `<option … recommended>` tags. */
+  recommendedLines: number[]
+}
+
+const lineAt = (text: string, offset: number): number => text.slice(0, offset).split('\n').length
+
+function hasAttr(attrs: string, name: string): boolean {
+  return [...attrs.matchAll(ATTR)].some(m => m[1].toLowerCase() === name)
+}
+
+/** Unfenced cards; inline code spans are blanked so prose like `` `<pino-action>` `` is never a card. */
+function parseCards(lines: readonly Line[]): { cards: Card[]; unclosed: number[] } {
+  const text = lines.map(l => (l.fenced ? '' : stripInlineCode(l.text))).join('\n')
+  const cards: Card[] = []
+  const spans: [number, number][] = []
+  for (const m of text.matchAll(CARD)) {
+    const start = m.index
+    spans.push([start, start + m[0].length])
+    const bodyStart = start + '<pino-action'.length + m[1].length + 1
+    const recommendedLines = [...m[2].matchAll(OPTION)]
+      .filter(o => hasAttr(o[1], 'recommended'))
+      .map(o => lineAt(text, bodyStart + o.index))
+    const cardText = `${m[1]}\n${m[2]}`
+    cards.push({
+      line: lineAt(text, start),
+      head: `<pino-action${m[1]}>`.trim(),
+      signoff: SIGNOFF_CARD_TEXT.test(cardText) || H_GATE_TOKEN.test(cardText),
+      recommendedLines,
+    })
+  }
+  const unclosed = [...text.matchAll(CARD_OPEN)]
+    .map(m => m.index)
+    .filter(at => !spans.some(([s, e]) => at >= s && at < e))
+    .map(at => lineAt(text, at))
+  return { cards, unclosed }
+}
+
+function cardViolation(
+  file: string,
+  line: number,
+  kind: SignoffViolationKind,
+  text: string,
+  message: string,
+): SignoffViolation {
+  return { file, line, kind, triggers: ['pino_action_card'], invalidCitations: [], text, message }
+}
+
+/** Split-card rule over the document's `<pino-action>` cards (no-op when there are none). */
+function checkSplitCards(
+  lines: readonly Line[],
+  file: string,
+  citedGates: boolean,
+  nonGateSibling: boolean,
+): { cards: number; violations: SignoffViolation[] } {
+  const { cards, unclosed } = parseCards(lines)
+  const out: SignoffViolation[] = unclosed.map(line =>
+    cardViolation(
+      file,
+      line,
+      'unclosed_card',
+      '<pino-action',
+      '<pino-action> card has no closing tag',
+    ),
+  )
+  for (const c of cards.filter(c => c.signoff))
+    for (const line of c.recommendedLines)
+      out.push(
+        cardViolation(
+          file,
+          line,
+          'signoff_card_recommended',
+          c.head,
+          `sign-off <pino-action> card (line ${c.line}) must not carry a recommended option`,
+        ),
+      )
+  if (cards.length === 0 || !citedGates) return { cards: cards.length, violations: out }
+  const core = cards.filter(c => !c.signoff)
+  if (!nonGateSibling && core.length === 0) return { cards: cards.length, violations: out }
+  const first = cards[0]
+  if (!core.some(c => c.recommendedLines.length > 0))
+    out.push(
+      cardViolation(
+        file,
+        first.line,
+        'missing_core_card',
+        first.head,
+        'mixed sign-off / non-sign-off document needs a separate core <pino-action> card WITH a recommended option',
+      ),
+    )
+  if (!cards.some(c => c.signoff))
+    out.push(
+      cardViolation(
+        file,
+        first.line,
+        'missing_signoff_card',
+        first.head,
+        `document cites ${RULE_FILE}#1..#5 sign-off gates but no separate sign-off <pino-action> card (without recommended) covers them`,
+      ),
+    )
+  return { cards: cards.length, violations: out }
 }
 
 interface CliOptions {
@@ -238,11 +407,19 @@ interface CliOptions {
 
 class UsageError extends Error {}
 
-const USAGE = `usage: node scripts/${TAG}.mts [--json] [--stdin] <file.md> [file.md ...]`
+const USAGE = `usage: node scripts/${TAG}.mts [--json] [--stdin] [--help] <file.md> [file.md ...]
+  Fails closed on sign-off gates lacking a ${RULE_FILE}#1..#5 citation and on <pino-action> cards that break
+  the split-card rule (sign-off card never recommended; mixed documents need core + sign-off cards).
+  Exit 0 = clean, 1 = violations, 2 = usage error / missing file.`
 
-function parseArgs(argv: readonly string[]): CliOptions {
+interface HelpRequest {
+  help: true
+}
+
+function parseArgs(argv: readonly string[]): CliOptions | HelpRequest {
   const opts: CliOptions = { json: false, stdin: false, files: [] }
   for (const arg of argv) {
+    if (arg === '--help' || arg === '-h') return { help: true }
     if (arg === '--json') opts.json = true
     else if (arg === '--stdin') opts.stdin = true
     else if (arg.startsWith('-')) throw new UsageError(`unknown flag: ${arg}`)
@@ -253,12 +430,16 @@ function parseArgs(argv: readonly string[]): CliOptions {
 }
 
 function main(): void {
-  let opts: CliOptions
+  let opts: CliOptions | HelpRequest
   try {
     opts = parseArgs(process.argv.slice(2))
   } catch (err) {
     process.stderr.write(`${TAG}: ${(err as Error).message}\n${USAGE}\n`)
     process.exit(2)
+  }
+  if ('help' in opts) {
+    process.stdout.write(`${USAGE}\n`)
+    process.exit(0)
   }
   const inputs: { label: string; text: string }[] = []
   for (const file of opts.files) {
@@ -274,6 +455,8 @@ function main(): void {
   const violations = reports.flatMap(r => r.violations)
   const ok = violations.length === 0
   const gates = reports.reduce((n, r) => n + r.gates, 0)
+  const cards = reports.reduce((n, r) => n + r.cards, 0)
+  const cardNote = cards > 0 ? `; ${cards} <pino-action> card(s) follow the split-card rule` : ''
   if (opts.json) {
     process.stdout.write(`${JSON.stringify({ ok, gates, files: reports, violations }, null, 2)}\n`)
   } else {
@@ -283,11 +466,11 @@ function main(): void {
       )
     if (ok)
       process.stdout.write(
-        `${TAG}: OK ${gates} sign-off gate(s) across ${reports.length} file(s), all cite ${RULE_FILE}#1..#5\n`,
+        `${TAG}: OK ${gates} sign-off gate(s) across ${reports.length} file(s), all cite ${RULE_FILE}#1..#5${cardNote}\n`,
       )
     else
       process.stderr.write(
-        `${TAG}: ${violations.length} of ${gates} sign-off gate(s) lack a valid ${RULE_FILE}#1..#5 citation\n`,
+        `${TAG}: ${violations.length} violation(s) across ${gates} sign-off gate(s) and ${cards} <pino-action> card(s)\n`,
       )
   }
   process.exit(ok ? 0 : 1)

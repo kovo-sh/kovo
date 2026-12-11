@@ -57,50 +57,9 @@ export function rawWirePathOf(url: URL): string | undefined {
 // Shared Response Readers (every Layer-1 transport: H1, H2, proxied H1, fixture)
 // ---------------------------------------------------------------------------
 
-/** Broker header-value ceiling: `normalizeHeaders` keeps at most this many chars of one (joined) header value. */
-const BROKER_HEADER_VALUE_CEILING_CHARS = 2048
-
-/** Raw response-header custody, observed before any parser dedupe or downstream slicing. */
-export interface ResponseHeaderCustody {
-  /** Raw `Location` header lines on the wire (case-insensitive), counted before parser dedupe/overwrite. */
-  locationCount: number
-  /** True when any header value exceeds {@link BROKER_HEADER_VALUE_CEILING_CHARS} (downstream sees it sliced). */
-  headerTruncated: boolean
-}
-
-/** Lossless wire custody every Layer-1 reader settles alongside the decoded body. */
-export interface ResponseWireCustody extends ResponseHeaderCustody {
-  /** Exact capped post-decompression body bytes (never round-tripped through UTF-8). */
-  rawBytes: Buffer
-}
-
-/**
- * Header custody from a flat raw `[name, value, ...]` list (H1 `res.rawHeaders` / the H2 `response` raw pairs) plus
- * the parsed header map the reader settles (joined values are what the broker ceiling slices).
- */
-export function rawHeaderCustody(
-  rawPairs: readonly string[],
-  parsed: Readonly<Record<string, string | readonly string[] | undefined>>,
-): ResponseHeaderCustody {
-  let locationCount = 0
-  let headerTruncated = false
-  for (let i = 0; i + 1 < rawPairs.length; i += 2) {
-    if (rawPairs[i]!.toLowerCase() === 'location') locationCount += 1
-    if (rawPairs[i + 1]!.length > BROKER_HEADER_VALUE_CEILING_CHARS) headerTruncated = true
-  }
-  for (const v of Object.values(parsed)) {
-    if (v === undefined) continue
-    const joined = typeof v === 'string' ? v : v.join(', ')
-    if (joined.length > BROKER_HEADER_VALUE_CEILING_CHARS) headerTruncated = true
-  }
-  return { locationCount, headerTruncated }
-}
-
 /** Capped, decompressed body of one HTTP response (shared by every Layer-1 reader). */
 export interface CappedResponseBody {
   body: string
-  /** Exact capped post-decompression bytes; `body` is their UTF-8 decoding. */
-  rawBytes: Buffer
   bodyBytes: number
   bodyTruncated: boolean
   headers: IncomingHttpHeaders
@@ -127,7 +86,7 @@ export interface CappedBodyRead {
 
 /**
  * Single bounded body reader for every Layer-1 transport (`R2-H-19`): decodes content-encoding, keeps at most `cap`
- * bytes losslessly (a cap hit settles `bodyTruncated: true` instead of failing), and fails closed on abort /
+ * bytes (a cap hit settles `bodyTruncated: true` instead of failing), and fails closed on abort /
  * premature close.
  */
 export function readCappedResponseBody(read: CappedBodyRead): void {
@@ -151,10 +110,8 @@ export function readCappedResponseBody(read: CappedBodyRead): void {
         delete outHeaders['content-encoding']
         delete outHeaders['content-length']
       }
-      const rawBytes = Buffer.concat(chunks)
       read.settle({
-        body: rawBytes.toString('utf8'),
-        rawBytes,
+        body: Buffer.concat(chunks).toString('utf8'),
         bodyBytes: total,
         bodyTruncated: truncated,
         headers: outHeaders,
@@ -383,16 +340,13 @@ export async function dialSinglePinnedHttp1(
 // Raw Transport Hook (`egressRawHttp1`)
 // ---------------------------------------------------------------------------
 
-/** One settled raw HTTP/1.1 exchange: the gateway contract plus lossless wire custody. */
-type RawHttp1Settled<TTls> = EgressRawHttp1Response<TTls> & ResponseWireCustody
-
 /** `egressRawHttp1` transport (public contract documented on the `gateway.ts` export). */
 export async function dialPinnedRawHttp1<TTls = unknown>(
   host: EgressGatewayHost,
   url: URL,
   address: { address: string; family?: number },
   options: EgressRawHttp1Options<TTls>,
-): Promise<RawHttp1Settled<TTls>> {
+): Promise<EgressRawHttp1Response<TTls>> {
   host.warnIfEnvProxyEnabled()
   const { ks, tenantId } = host.resolveEgressKillSwitch(options)
   ks.assertAllowed(tenantId)
@@ -417,7 +371,7 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
   const signal = ksBound.signal
 
   try {
-    return await new Promise<RawHttp1Settled<TTls>>((resolve, reject) => {
+    return await new Promise<EgressRawHttp1Response<TTls>>((resolve, reject) => {
       const isHttps = url.protocol === 'https:'
       const port = urlDialPort(url)
       const method = options.method ?? 'GET'
@@ -468,7 +422,6 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
               : undefined
           const egressIp = socketEgressIp(res.socket) ?? null
           const parsedHeaders = parseRawHeadersNullProto(res.rawHeaders)
-          const headerCustody = rawHeaderCustody(res.rawHeaders, parsedHeaders)
           if (!readBody || method === 'HEAD') {
             if (!finished) {
               finished = true
@@ -479,8 +432,6 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
                 body: '',
                 bodyBytes: 0,
                 bodyTruncated: false,
-                rawBytes: Buffer.alloc(0),
-                ...headerCustody,
                 ...(tls !== undefined ? { tls } : {}),
                 ...(egressIp ? { egressIp } : {}),
               })
@@ -506,7 +457,6 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
               resolve({
                 status: res.statusCode ?? 0,
                 ...read,
-                ...headerCustody,
                 ...(tls !== undefined ? { tls } : {}),
                 ...(egressIp ? { egressIp } : {}),
               })

@@ -120,7 +120,8 @@ export interface AdmissionRequest {
   allowSessionDestructive?: boolean | undefined
   /**
    * The request DECLARES a run-isolated persona session (`resolveIsolatedSessionKey`, e.g. a prove round session): it
-   * may end only that session. The exchange stage re-checks the effective (post-mint) isolation fail-closed.
+   * may end only that session. Admission judges only the path shape (no minted custody yet); the exchange stage
+   * re-judges every wire hop with the effective (post-mint) custody across every carrier, fail-closed.
    */
   isolatedPersonaSession?: boolean | undefined
   scopeHook?: ScopeHook | null | undefined

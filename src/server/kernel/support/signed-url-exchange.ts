@@ -5,6 +5,7 @@
  * Moved verbatim out of the demoted I/O shell `src/server/verify/script/verify-support.ts`.
  */
 import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
+import { repeatsJsonKey } from './json-leaves.ts'
 import {
   HTTPS_URL_CANDIDATE_RE,
   REDACTED_PLACEHOLDER_RE,
@@ -177,30 +178,31 @@ export function stableCanonicalJson(value: unknown, depth = 0): string | null {
   return `{${parts.join(',')}}`
 }
 
-/** Canonical request body; `null` when a JSON body nests past the canonicalization depth ceiling. */
+/** Canonical body text: key-sorted JSON, else the trimmed raw text; `null` past the JSON depth ceiling. */
+function canonicalBodyText(text: string): string | null {
+  const trimmed = text.trim()
+  if (!trimmed) return ''
+  try {
+    return stableCanonicalJson(JSON.parse(trimmed))
+  } catch {
+    return trimmed
+  }
+}
+
+/**
+ * Canonical request body; `null` (fail closed) when a JSON body nests past the depth ceiling or either raw body carrier
+ * repeats a key (BH67): `JSON.parse` folds it last-wins while a first-wins server routes on the shadowed copy, so two
+ * bodies that canonicalise equal could still name different requests.
+ */
 export function canonicalExchangeBody(exchange: SignedUrlMintExchange): string | null {
-  if (exchange.requestJson !== undefined) {
-    if (typeof exchange.requestJson === 'string') {
-      const trimmed = exchange.requestJson.trim()
-      if (!trimmed) return ''
-      try {
-        return stableCanonicalJson(JSON.parse(trimmed))
-      } catch {
-        return trimmed
-      }
-    }
-    return stableCanonicalJson(exchange.requestJson)
+  const { requestJson, requestBody } = exchange
+  if (repeatsJsonKey(requestJson) || repeatsJsonKey(requestBody)) return null
+  if (requestJson !== undefined) {
+    return typeof requestJson === 'string'
+      ? canonicalBodyText(requestJson)
+      : stableCanonicalJson(requestJson)
   }
-  if (typeof exchange.requestBody === 'string') {
-    const trimmed = exchange.requestBody.trim()
-    if (!trimmed) return ''
-    try {
-      return stableCanonicalJson(JSON.parse(trimmed))
-    } catch {
-      return trimmed
-    }
-  }
-  return ''
+  return typeof requestBody === 'string' ? canonicalBodyText(requestBody) : ''
 }
 
 function canonicalQueryPairs(pathAndQuery: string): string {

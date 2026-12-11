@@ -48,7 +48,6 @@
     "scripts/opus-diff-review.mjs": { "ALIASED-CAP-CONST": 2 },
     "scripts/org-in-a-box/acme-org-server.mjs": { "COUNT-CAP-CONST": 2 },
     "scripts/pool-daemon.mjs": { "COUNT-CAP-CONST": 4 },
-    "scripts/pool-kvm-run.mjs": { "COUNT-CAP-CONST": 2 },
     "scripts/recall-death-map.mjs": { "COUNT-CAP-CONST": 3 },
     "scripts/recall-factory.mjs": { "COUNT-CAP-CONST": 3 },
     "scripts/recall-merge-sweeper.mjs": { "COUNT-CAP-CONST": 1 },

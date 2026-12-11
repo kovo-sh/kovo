@@ -292,16 +292,23 @@
     "r305-review-conserved-balance-off-origin-readbacks-fp"
   ],
   "proof_receipt/impact:-": [
-    "arch-w4a3-final-runners-demotion-fp",
     "bh39-signed-url-control-only-api-key-header-fp",
     "bh55-review-signed-url-cross-field-prefix-reassignment-fp",
     "bh55-signed-url-sibling-prefix-unbound-control-fp",
     "bh59-signed-url-per-request-folder-fp",
+    "bh67-signed-url-repeated-json-key-control-fp",
     "blk-p0-signed-url-decoy-control-mint-fp",
     "r305-bh39-signed-url-duplicate-header-order-swap-fp",
+    "r305-bh67-signed-url-control-repeats-escaped-key-in-array-fp",
+    "r305-bh67-review2-signed-url-batch-solidus-escaped-key-fp",
+    "r305-bh67-review2-signed-url-probe-repeats-key-after-nested-scope-fp",
+    "r305-bh67-review3-signed-url-probe-repeat-after-structural-chars-in-string-fp",
+    "r305-bh67-review3-signed-url-probe-repeats-object-valued-key-fp",
+    "r305-bh67-review4-signed-url-probe-repeats-escaped-key-across-whitespace-colon-fp",
     "r305-bh59-signed-url-header-id-folder-fp",
     "r305-bh59-signed-url-steered-subdir-under-fresh-folder-fp",
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp",
+    "arch-w4a3-final-runners-demotion-fp",
     "w4a3-final-runners-neon-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
@@ -1195,5 +1202,9 @@
   ],
   "proof_receipt/impact:remediation_mutation_idempotent": [
     "w1c-retry-governor-neon-fp"
+  ],
+  "tenancy_canary/cross_tenant_read_sanitized_subset": [
+    "v10-tenancy-canary-sanitized-subset-nested-numeric-strip-read-fp",
+    "v10-tenancy-canary-sanitized-subset-read-fp"
   ]
 }

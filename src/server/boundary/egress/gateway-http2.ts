@@ -9,13 +9,7 @@ import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import { resolveAndValidateHost } from './gateway-address.ts'
-import {
-  announcePinnedDial,
-  rawHeaderCustody,
-  resolveEgressDialFloors,
-  urlDialPort,
-} from './gateway-http1.ts'
-import type { ResponseHeaderCustody, ResponseWireCustody } from './gateway-http1.ts'
+import { announcePinnedDial, resolveEgressDialFloors, urlDialPort } from './gateway-http1.ts'
 import {
   bindEgressKillSwitchSignal,
   createResponseDecompressor,
@@ -33,7 +27,7 @@ export async function dialPinnedHttp2(
   urlInput: string | URL,
   init: EgressHttp2Init,
   policy: EgressPolicy,
-): Promise<EgressHttp2Response & ResponseWireCustody> {
+): Promise<EgressHttp2Response> {
   host.warnIfEnvProxyEnabled()
   const { ks, tenantId } = host.resolveEgressKillSwitch(policy)
   ks.assertAllowed(tenantId)
@@ -83,7 +77,7 @@ export async function dialPinnedHttp2(
 
   try {
     signal.throwIfAborted()
-    return await new Promise<EgressHttp2Response & ResponseWireCustody>((resolve, reject) => {
+    return await new Promise<EgressHttp2Response>((resolve, reject) => {
       let settled = false
       let activeDecoder: Duplex | null = null
       const timer = setTimeout(() => {
@@ -95,7 +89,7 @@ export async function dialPinnedHttp2(
       }, timeoutMs)
       timer.unref?.()
 
-      const finish = (err: unknown, result?: EgressHttp2Response & ResponseWireCustody) => {
+      const finish = (err: unknown, result?: EgressHttp2Response) => {
         if (settled) return
         settled = true
         clearTimeout(timer)
@@ -143,7 +137,6 @@ export async function dialPinnedHttp2(
 
       let status = 0
       const rawHeaders = Object.create(null) as Record<string, string>
-      let headerCustody: ResponseHeaderCustody = { locationCount: 0, headerTruncated: false }
       const chunks: Buffer[] = []
       let rawCaptured = 0
       let captured = 0
@@ -179,7 +172,7 @@ export async function dialPinnedHttp2(
         targetStream.once('error', err => finish(err))
         targetStream.once('end', () => {
           try {
-            const rawBytes = Buffer.concat(chunks)
+            const body = Buffer.concat(chunks).toString('utf8')
             const egressIp = socketEgressIp(activeSocket)
             const outHeaders = Object.create(null) as Record<string, string>
             for (const [k, v] of Object.entries(rawHeaders)) {
@@ -193,9 +186,7 @@ export async function dialPinnedHttp2(
               status,
               headers: outHeaders,
               rawHeaders,
-              body: rawBytes.toString('utf8'),
-              rawBytes,
-              ...headerCustody,
+              body,
               bodyBytes: captured,
               bodyTruncated: truncated,
               pinnedAddress: pinned.address,
@@ -208,7 +199,7 @@ export async function dialPinnedHttp2(
         })
       }
 
-      stream.on('response', (value, _flags, rawPairs) => {
+      stream.on('response', value => {
         try {
           status = Number(value[':status'] ?? 0)
           for (const [k, v] of Object.entries(value)) {
@@ -217,7 +208,6 @@ export async function dialPinnedHttp2(
             if (RESERVED_PROTO_HEADER_KEYS.has(lower)) continue
             rawHeaders[lower] = Array.isArray(v) ? v.join(', ') : String(v)
           }
-          headerCustody = rawHeaderCustody(rawPairs, rawHeaders)
           const decomp = createResponseDecompressor(rawHeaders['content-encoding'])
           if (decomp) {
             activeDecoder = decomp.decoder

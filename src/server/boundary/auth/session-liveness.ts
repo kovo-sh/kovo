@@ -134,7 +134,7 @@ function httpUrl(raw: string | undefined | null, base = PROBE_BASE): URL | null 
   return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password ? url : null
 }
 
-function matchesLoginUrl(target: URL, configured: URL | null): boolean {
+export function matchesLoginUrl(target: URL, configured: URL | null): boolean {
   if (!configured || target.origin !== configured.origin ||
       target.pathname !== configured.pathname || target.hash !== configured.hash) return false
   return [...new Set(configured.searchParams.keys())].every(key => {

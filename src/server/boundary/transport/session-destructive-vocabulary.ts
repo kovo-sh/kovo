@@ -29,8 +29,36 @@ const TEARDOWN_FAMILIES: readonly RegExp[] = [
   /cancel[-_.\s]?(?:subscription|plan)/i,
   /transfer[-_.\s]?ownership/i,
 ]
-/** The session resource itself (`DELETE /api/session`, `DELETE /sessions/current`). */
-const SESSION_RESOURCE_RE = /^sessions?$/i
+/** The session resource itself (`DELETE /api/session`, `DELETE /sessions/current`), incl. the `-all` variant. */
+const SESSION_RESOURCE_RE = /^sessions?(?:[-_.\s]?all)?$/i
+/** The single-session subset of {@link SESSION_RESOURCE_RE} (no `-all` variant). */
+const SESSION_RESOURCE_ONE_RE = /^sessions?$/i
+/** A bare bulk selector segment (`/accounts/all/sessions`, `/all/sessions/logout`): every session, never one. */
+const BULK_SEGMENT_RE = /^all$/i
+
+/** Non-empty path segments per spelling (raw, then percent-decoded when well-formed; query / fragment ignored). */
+function segmentSpellings(pathOrPathAndQuery: string | null | undefined): string[][] {
+  if (!pathOrPathAndQuery) return []
+  const path = pathOrPathAndQuery.split(/[?#]/, 1)[0] ?? ''
+  const segments = (p: string): string[] => p.split('/').filter(seg => seg.length > 0)
+  try {
+    return [segments(path), segments(decodeURIComponent(path))]
+  } catch {
+    // Malformed percent-encoding: only the raw spelling is judged.
+    return [segments(path)]
+  }
+}
+
+/** A segment's head: the segment stripped of a `.ext` / `;param` suffix (`/logout.php`, `/logout;jsessionid=..`). */
+function segmentHead(segment: string): string {
+  return segment.split(/[.;]/, 1)[0] ?? ''
+}
+
+/** True when `re` matches the whole of `text`. */
+function fullMatch(re: RegExp, text: string): boolean {
+  const m = re.exec(text)
+  return m !== null && m.index === 0 && m[0].length === text.length
+}
 
 /**
  * True when some path segment (query / fragment ignored; tested raw AND percent-decoded) is exactly an operation one of
@@ -40,23 +68,35 @@ function segmentNames(
   families: readonly RegExp[],
   pathOrPathAndQuery: string | null | undefined,
 ): boolean {
-  if (!pathOrPathAndQuery) return false
-  const path = pathOrPathAndQuery.split(/[?#]/, 1)[0] ?? ''
-  const whole = (p: string): boolean =>
-    p.split('/').some(seg => {
-      const head = seg.split(/[.;]/, 1)[0] ?? ''
-      return families.some(re => {
-        const m = re.exec(head)
-        return m !== null && m.index === 0 && m[0].length === head.length
-      })
-    })
-  if (whole(path)) return true
-  try {
-    return whole(decodeURIComponent(path))
-  } catch {
-    // Malformed percent-encoding: the raw path was already checked above.
-    return false
-  }
+  return segmentSpellings(pathOrPathAndQuery).some(segments =>
+    segments.some(seg => families.some(re => fullMatch(re, segmentHead(seg)))),
+  )
+}
+
+/**
+ * True when the path, judged WHOLE (every segment, before and after the session segment), reaches beyond the
+ * requesting session: some segment or adjacent segment pair (`logout/all` judged as `logout-all`) names an `-all`
+ * session end, an `-all` session resource, a bare bulk selector or a credential / account teardown, or a `DELETE`
+ * ends on the plural sessions collection (`DELETE /users/me/sessions`).
+ */
+function pathReachesAccount(pathOrPathAndQuery: string | null | undefined, verb: string): boolean {
+  const accountWide = (window: string): boolean =>
+    (fullMatch(SESSION_END_RE, window) && !fullMatch(SESSION_END_ONE_RE, window)) ||
+    (fullMatch(SESSION_RESOURCE_RE, window) && !fullMatch(SESSION_RESOURCE_ONE_RE, window)) ||
+    fullMatch(BULK_SEGMENT_RE, window) ||
+    TEARDOWN_FAMILIES.some(re => fullMatch(re, window))
+  return segmentSpellings(pathOrPathAndQuery).some(segments => {
+    const heads = segments.map(segmentHead)
+    if (heads.some(accountWide)) return true
+    if (heads.slice(1).some((head, i) => accountWide(`${heads[i]}-${head}`))) return true
+    const last = heads.at(-1) ?? ''
+    // The plural resource with no member after it is the whole collection, not the requesting session.
+    return (
+      verb === 'DELETE' &&
+      fullMatch(SESSION_RESOURCE_ONE_RE, last) &&
+      last.toLowerCase().endsWith('s')
+    )
+  })
 }
 
 /** RFC 9110 safe methods never rotate a credential; every other method is treated as state-changing. */
@@ -83,21 +123,55 @@ export function isSessionDestructiveRequest(
   return segmentNames(TEARDOWN_FAMILIES, pathOrPathAndQuery)
 }
 
+/** True when the segment head addresses the single session itself: the session resource or a single-session end. */
+function addressesOneSession(head: string): boolean {
+  return fullMatch(SESSION_RESOURCE_ONE_RE, head) || fullMatch(SESSION_END_ONE_RE, head)
+}
+
 /**
- * True when the request ends ONLY the requesting session (a single-session logout route on any method, or `DELETE` on
- * the session resource), never another session, the account or a credential. A run-isolated persona session (its own
- * minted login) may do this without touching the shared persona session; every other session-destructive operation
- * (`-all` session ends, credential rotation, account teardown) reaches the account itself and stays shielded.
+ * True when the request's PATH SHAPE ends ONLY the requesting session (a single-session logout route on any method, or
+ * `DELETE` on the session resource) and no segment anywhere in the path (prefix or suffix, {@link pathReachesAccount})
+ * reaches another session, the account or a credential. The shape alone never proves WHOSE session is ended: the
+ * isolated-session exemption also proves every member carrier against host custody (`session-end-carriers.ts`).
  */
 export function isSessionScopedEndRequest(
   pathOrPathAndQuery: string | null | undefined,
   method: string | undefined,
 ): boolean {
-  if (segmentNames([SESSION_END_ONE_RE], pathOrPathAndQuery)) return true
-  return (
-    (method ?? 'GET').toUpperCase() === 'DELETE' &&
-    segmentNames([SESSION_RESOURCE_RE], pathOrPathAndQuery)
-  )
+  const verb = (method ?? 'GET').toUpperCase()
+  const endsOneSession =
+    segmentNames([SESSION_END_ONE_RE], pathOrPathAndQuery) ||
+    (verb === 'DELETE' && segmentNames([SESSION_RESOURCE_ONE_RE], pathOrPathAndQuery))
+  return endsOneSession && !pathReachesAccount(pathOrPathAndQuery, verb)
+}
+
+/**
+ * One value a session-end path carries, by position: `route` = a segment BEFORE the first session-addressing segment
+ * (`/users/<id>/sessions/logout`: a route literal or a principal / session selector), `member` = a segment AFTER it
+ * that is not itself session-addressing (`/sessions/<id>`) or any segment's `;param` value. Session-addressing
+ * segments themselves carry no value. Every spelling (raw + percent-decoded) contributes its own carriers.
+ */
+export interface SessionEndPathCarrier {
+  readonly position: 'route' | 'member'
+  readonly value: string
+}
+
+/** Every value carrier of a session-end path ({@link SessionEndPathCarrier}); judged by `session-end-carriers.ts`. */
+export function sessionEndPathCarriers(
+  pathOrPathAndQuery: string | null | undefined,
+): SessionEndPathCarrier[] {
+  const out: SessionEndPathCarrier[] = []
+  for (const segments of segmentSpellings(pathOrPathAndQuery)) {
+    const first = segments.findIndex(seg => addressesOneSession(segmentHead(seg)))
+    segments.forEach((seg, i) => {
+      const [bare = '', ...params] = seg.split(';')
+      for (const param of params)
+        out.push({ position: 'member', value: param.slice(param.indexOf('=') + 1) })
+      if (addressesOneSession(segmentHead(bare))) return
+      out.push({ position: first < 0 || i < first ? 'route' : 'member', value: bare })
+    })
+  }
+  return out
 }
 
 /** True when an operation name or control label (never a URL path) names a session-destructive operation. */

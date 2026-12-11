@@ -7,7 +7,6 @@
  *  LB-E2 headroom tiers + SCHEDULER-TURBO: idle claude rooms keep the desktop > 50% free, headlessOnly kinds never
  *        land on `local`, a lease's CPU decays to 0 at 45s, headless gates fit down to the 15% floor.
  *  LB-E3 standing (resting warm-farm) vs ephemeral containers, maxStandingContainers, 2 + 2 Flash split, verify cap 4.
- *  LB-E4 pool-kvm-run: kvm-cert is headlessOnly, leased, renewed, released; `local` is never a candidate.
  *  LB-E5 retry ladder prefers a headless sibling before `local`; merge-batch bisect + remote-gate defaults.
  *  LB-E6 node-role slice caps (48G / 1800% local, 56G / 2600% headless) through the real systemctl argv.
  *  LB-E7 pool-events.jsonl allowlist, pulse-cluster JSON (jobsByNode / headlessSkew), remote-only liveness.
@@ -32,7 +31,6 @@ const daemonMod = await import(lib('pool-daemon.mjs'))
 const quota = await import(lib('lib/pool-disk-quota.mjs'))
 const topo = await import(lib('lib/warm-farm-topology.mjs'))
 const farm = await import(lib('lib/warm-farm-placement.mjs'))
-const kvm = await import(lib('pool-kvm-run.mjs'))
 const helpers = await import(lib('lib/kovo-dispatch-helpers.mjs'))
 const mergeBatch = await import(lib('merge-batch.mjs'))
 const mqd = await import(lib('merge-queue-daemon.mjs'))
@@ -133,7 +131,7 @@ if (mode === 'pick') {
   const farm = await import(url('lib/warm-farm-placement.mjs'))
   const topo = await import(url('lib/warm-farm-topology.mjs'))
   const r = farm.reserveSlot({ nodes: nodes.filter((n) => !n.interactive).map((n) => n.name), jobKind: 'kvm-cert',
-    perNodeCap: farm.KVM_SLOTS_PER_NODE, state: { nodes }, topology: topo.DEFAULT_TOPOLOGY, leaseOpts: { path } })
+    perNodeCap: 1, state: { nodes }, topology: topo.DEFAULT_TOPOLOGY, leaseOpts: { path } })
   out.push({ via: mode, kind: 'kvm-cert', action: r.decision.action, node: r.decision.node ?? null,
     reason: r.decision.reason ?? null, leaseId: r.lease?.id ?? null })
 }
@@ -565,71 +563,6 @@ describe('LB-E3 standing warm-farm containers, topology caps, 2 + 2 Flash split'
       now,
     )
     assert.equal(quota.dockerAdmission(view), 'containers_saturated')
-  })
-})
-
-// ---------------------------------------------------------------------------------------------
-// LB-E4 pool-kvm-run
-// ---------------------------------------------------------------------------------------------
-
-describe('LB-E4 pool-kvm-run routes kvm-cert headless-only under a renewable lease', () => {
-  const opts = {
-    kind: 'release-smoke',
-    node: 'auto',
-    waitMin: 0,
-    repo: REPO_ROOT,
-    dryRun: false,
-    json: true,
-    scriptArgs: [],
-  }
-
-  it('plans the 3 headless nodes only, 45m lease renewed every 15m; local is refused even when pinned', () => {
-    const plan = kvm.planKvmRun(opts, { loadPool: () => pool.DEFAULT_POOL, env: {} })
-    assert.deepEqual(plan.candidates, HEADLESS)
-    assert.equal(plan.jobKind, 'kvm-cert')
-    assert.equal(pool.JOB_PROFILES['kvm-cert'].headlessOnly, true)
-    assert.deepEqual([plan.leaseTtlMs, plan.renewEveryMs], [45 * 60_000, 15 * 60_000])
-    assert.throws(() => kvm.headlessCandidates(pool.DEFAULT_POOL, 'local'), kvm.KvmUsageError)
-  })
-
-  it('places through the real acquireSlot, holds the lease while the VM runs, releases it after (even on throw)', async () => {
-    const store = leases.createMemoryLeaseStore()
-    const leaseOpts = { store, env: { KOVO_POOL_EVENTS_OFF: '1' } }
-    // The probe sees the desktop as the freest KVM-capable node: it still must never be chosen.
-    const probe = async () => ({
-      probedAt: 0,
-      nodes: [node('local', { load1: 0, hasKvm: true }), ...HEADLESS.map(n => headlessAt(n, 0.6))],
-    })
-    const seen: AnyNode[] = []
-    for (const outcome of ['ok', 'throw']) {
-      const run = kvm.runKvm(opts, {
-        loadPool: () => pool.DEFAULT_POOL,
-        env: {},
-        probe,
-        leaseOpts,
-        runRemote: async (a: AnyNode) => {
-          const held = leases.readLeaseSnapshot({ store }).leases
-          seen.push({
-            node: a.nodeName,
-            jobKind: a.jobKind,
-            held: held.map((l: Lease) => [l.node, l.jobKind, l.ttlMs]),
-          })
-          if (outcome === 'throw') throw new Error('ssh dropped')
-          return { exitCode: 0 }
-        },
-      })
-      if (outcome === 'throw') await assert.rejects(run, /ssh dropped/)
-      else assert.equal((await run).exitCode, 0)
-      assert.deepEqual(
-        leases.readLeaseSnapshot({ store }).leases,
-        [],
-        `lease released (${outcome})`,
-      )
-    }
-    for (const s of seen) {
-      assert.ok(HEADLESS.includes(s.node), s.node)
-      assert.deepEqual(s.held, [[s.node, 'kvm-cert', 45 * 60_000]])
-    }
   })
 })
 

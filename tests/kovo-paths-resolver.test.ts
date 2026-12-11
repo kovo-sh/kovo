@@ -20,7 +20,6 @@ const { resolveKovoTmpDir } = await lib('lib/kovo-tmpdir.mjs')
 const dispatch = await lib('kovo-dispatch.mjs')
 const syncMain = await lib('sync-remote-main.mjs')
 const poolSync = await lib('kovo-pool-sync.mjs')
-const kvm = await lib('pool-kvm-run.mjs')
 
 const ROOT = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-paths-'))
 after(() => rmSync(ROOT, { recursive: true, force: true }))
@@ -306,31 +305,6 @@ describe('registry-aware callers (resolved after placement / per node)', () => {
         dataDir: '~/guardian-data',
       },
     ])
-  })
-
-  it('pool-kvm-run filters kvm/arch and resolves the foundry for the placed node', () => {
-    const pool = load(nodes)
-    assert.deepEqual(
-      kvm.headlessCandidates(pool).map((n: { name: string }) => n.name),
-      ['w1', 'w4'],
-    )
-    const plan = kvm.planKvmRun(kvm.parseArgs(['oss-dogfood', '--', '--t']), {
-      env: {},
-      loadPool: () => pool,
-    })
-    assert.equal(
-      plan.cmds.w1,
-      `bash '/srv/lab/foundry'/scripts/oss-dogfood-vm.sh --kovo-repo "$PWD" '--t'`,
-    )
-    assert.equal(
-      plan.cmds.w4,
-      `bash "$HOME"/'guardian-lab/foundry'/scripts/oss-dogfood-vm.sh --kovo-repo "$PWD" '--t'`,
-    )
-    const pinned = kvm.buildKvmCommand('oss-dogfood', [], {
-      node: pool[1],
-      env: { KOVO_REMOTE_FOUNDRY_DIR: '/f' },
-    })
-    assert.equal(pinned, `bash '/f'/scripts/oss-dogfood-vm.sh --kovo-repo "$PWD"`)
   })
 })
 
