@@ -17,7 +17,6 @@ import type { Run } from '../src/server/store.ts'
 
 const PRE_SPLIT_PUBLIC_METHODS = [
   'clearRunState',
-  'frontierControllerFor',
   'getQuarantinedOriginRecords',
   'getQuarantinedOriginSet',
   'needsPhase0BeforeV9',

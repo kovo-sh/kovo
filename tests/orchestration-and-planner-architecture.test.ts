@@ -383,7 +383,6 @@ describe('assignment budgets and frontier dispatch', () => {
     const authView = store.mapView('runAuthInFlight')
     const laneView = store.mapView('agenticLaneJob')
     const stallTurnsView = store.mapView('providerStallTurns')
-    const prePhaseView = store.prefixedMapView<boolean, 'prePhase0SeededSteps'>('prePhase0SeededSteps', ':')
     const circuitView = store.prefixedSetView('circuitNotified', ':')
 
     timersView.set('run-a', () => { timerACanceled = true })
@@ -395,8 +394,6 @@ describe('assignment budgets and frontier dispatch', () => {
     laneView.set('run-a', { controller: laneCtrlA, promise: Promise.resolve(), key: 'run-a:1:1', assignmentId: 'a1' })
     stallTurnsView.set('run-a', 7)
     stallTurnsView.set('run-b', 3)
-    prePhaseView.set('run-a:1:1', true)
-    prePhaseView.set('run-b:1:1', true)
     circuitView.add('run-a:origin-1')
     circuitView.add('run-b:origin-2')
     store.ensure('run-a').runLifecycleUnsub = () => { unsubACalled = true }
@@ -424,11 +421,9 @@ describe('assignment budgets and frontier dispatch', () => {
     assert.equal(store.has('run-b'), true, 'sibling run-b record must remain intact')
     assert.equal(dirtyView.has('run-a'), false)
     assert.equal(stallTurnsView.get('run-a'), undefined)
-    assert.equal(prePhaseView.has('run-a:1:1'), false)
     assert.equal(circuitView.has('run-a:origin-1'), false)
     assert.equal(dirtyView.has('run-b'), true)
     assert.equal(stallTurnsView.get('run-b'), 3)
-    assert.equal(prePhaseView.get('run-b:1:1'), true)
     assert.equal(circuitView.has('run-b:origin-2'), true)
 
     // Live Execution.disposeRun single-call cleanup verification.
@@ -442,7 +437,6 @@ describe('assignment budgets and frontier dispatch', () => {
 
     exec.runState.ensure(runId).providerStallTurns = 5
     exec.runState.ensure(runId).plannerDirty = true
-    exec.frontierControllerFor(runId)
     assert.ok(exec.getRunOrchestrationState(runId), 'run orchestration state must exist while run is active')
 
     await exec.disposeRun(runId, { terminalState: 'canceled', reason: 'o3o5 test cleanup' })
