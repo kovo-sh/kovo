@@ -2,13 +2,11 @@
  * L3 #1 (P0): an RSC `GET` (`RSC: 1`) is decoded by the REST codec, but its `200 text/x-component` body is a Flight
  * stream. The REST codec must route it through THE Flight classifier (`classifyNextActionResponse`) so in-band
  * `NEXT_HTTP_ERROR_FALLBACK;401|403` digests and login `NEXT_REDIRECT`s fail closed (`denied`), error / not-found /
- * truncated streams are `error`, and only a clean page is `ok` with data. `decodeProtocolResponse` and
- * `projectRscFlightProps` must agree on every fixture: data-bearing `ok` <=> a props projection exists.
+ * truncated streams are `error`, and only a clean page is `ok` with data.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { decodeProtocolResponse } from '../src/server/protocol/operation-ir.ts'
-import { projectRscFlightProps } from '../src/server/verify/inline/rsc-flight-projection.ts'
 
 const RSC_GET = Object.freeze({
   origin: 'https://app.example.test',
@@ -86,7 +84,7 @@ const FIXTURES: readonly Fixture[] = [
 ]
 
 for (const fx of FIXTURES) {
-  test(`RSC over REST: ${fx.name} -> ${fx.outcome}, and the props projection agrees`, () => {
+  test(`RSC over REST: ${fx.name} -> ${fx.outcome}`, () => {
     const decoded = decodeProtocolResponse(RSC_GET, {
       status: fx.status,
       headers: FLIGHT,
@@ -95,13 +93,6 @@ for (const fx of FIXTURES) {
     assert.equal(decoded.transport, 'rest')
     assert.equal(decoded.outcome, fx.outcome)
     assert.equal(decoded.denialReason, fx.denialReason)
-    const projection = projectRscFlightProps(FLIGHT, fx.body)
-    const decodedData = decoded.outcome === 'ok' && decoded.hasSubstantiveData
-    assert.equal(
-      decodedData,
-      projection !== undefined,
-      'codec data-bearing ok <=> RSC props projection',
-    )
     if (decoded.outcome !== 'ok') assert.equal(decoded.dataPayload, undefined)
   })
 }

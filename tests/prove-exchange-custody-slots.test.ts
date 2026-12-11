@@ -10,7 +10,6 @@ import { describe, it } from 'node:test'
 
 import { extractResolvedImports, loadResolverConfig } from '../scripts/lib/ts-imports.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
-import { paramMapFromArmArgs as inlineParamMapFromArmArgs } from '../src/server/verify/inline/verify-prove-handlers-shared.ts'
 import {
   paramMapFromArmArgs,
   proveExchangeStamper,
@@ -193,10 +192,6 @@ describe('coding-prove owns the arm param map (detached from the legacy verify R
         .map(e => `${file} -> ${e.resolved} (${e.kind})`),
     )
     assert.deepEqual(offenders, [])
-  })
-
-  it('the inline prove handlers re-export the SAME binding (one implementation)', () => {
-    assert.equal(inlineParamMapFromArmArgs, paramMapFromArmArgs)
   })
 
   it('flattens query keys, depth-5 JSON leaves and form fields into one slot map', () => {

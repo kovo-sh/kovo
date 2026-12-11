@@ -198,12 +198,12 @@ function resolveEngineConfig(
   const budgetUsd =
     positive(seam.budgetUsd) ?? positive(stored.budgetUsd) ?? Number.POSITIVE_INFINITY
   const topology = seam.concurrencyTopology
-  return {
-    target,
-    budgetUsd,
-    ...horizonEngineBounds(horizon, seam),
-    ...(topology ? { concurrencyTopology: topology } : {}),
-  }
+  const config = { target, budgetUsd, ...(topology ? { concurrencyTopology: topology } : {}) }
+  // By descriptor: the horizon's `deadlineMs` stays a live (stall-credited) read the engine's stop gate re-reads.
+  return Object.defineProperties(
+    config,
+    Object.getOwnPropertyDescriptors(horizonEngineBounds(horizon, seam)),
+  )
 }
 
 /** Fail fast on a seam that cannot back the production ports (no silent `deterministic-no-llm`-style fallback). */
@@ -301,6 +301,8 @@ export function buildCodingSwarmRuntimeFromSeam(
     },
   }
   for (const name of seamContractCounters(contract)) st.bump(name)
+  // The live seam's ONE stall-credited horizon reaches the engine config (stop gate, Root runway, pool) as a live read.
+  st.bump(`coding_swarm.horizon.${seam.horizon ? 'stall_credit_bound' : 'stall_credit_unbound'}`)
   const personas = resolvePersonas(seam)
   const transcript = createSeamTranscript(st, openSeamTranscriptWriter(seam, run.id))
   const coverage = bindSeamCoverage(st, contract, personas.summaries)

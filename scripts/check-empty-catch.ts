@@ -5,10 +5,10 @@
  * Fast (<1s), parser-only (`ts.createSourceFile`, no typechecker) scanner over:
  *   - `src/server/execution.ts`
  *   - `src/server/run-actor.ts`
- *   - `src/server/exec-*.ts`
  *   - `src/server/assignment-claim.ts`
  *   - `src/server/run-disposers.ts`
- *   - `src/server/orchestration/execution-*.ts` (layered `Execution` bases split out of `execution.ts`)
+ *   - `exec-*.ts` / `execution-*.ts` at ANY depth under `src/server` (recursive: layered `Execution`
+ *     bases split out of `execution.ts`, planner/frontier/assignment `exec-*` siblings, future splits)
  *
  * Flags every TypeScript `CatchClause` whose block has zero statements (`catch {}`,
  * `catch { /* comment *\/ }`, `catch (e) {}`), which silently swallows lifecycle
@@ -60,13 +60,18 @@ export const BASELINE_EMPTY_CATCH_BY_FILE: Readonly<Record<string, number>> = Ob
   'src/server/orchestration/execution-lanes.ts': 2,
   'src/server/orchestration/execution-patch-workflow.ts': 0,
   'src/server/orchestration/execution-run-lifecycle.ts': 13,
-  'src/server/orchestration/execution-scheduling.ts': 2,
+  'src/server/orchestration/execution-scheduling.ts': 1,
   'src/server/orchestration/execution-wake.ts': 0,
   'src/server/orchestration/frontier/exec-board.ts': 10,
   'src/server/orchestration/planner/exec-recon-planner.ts': 3,
+  'src/server/orchestration/planner/exec-recon-planner-phase0.ts': 2,
+  'src/server/orchestration/planner/exec-recon-planner-quarantine.ts': 5,
+  'src/server/orchestration/planner/exec-recon-planner-state.ts': 2,
   'src/server/run-actor.ts': 4,
   'src/server/run-disposers.ts': 0,
   'src/server/verify/inline/exec-verify.ts': 1,
+  'src/server/verify/inline/exec-verify-finding-store.ts': 2,
+  'src/server/verify/inline/exec-verify-oob.ts': 1,
 })
 
 export const BASELINE_EMPTY_CATCH_TOTAL = Object.values(BASELINE_EMPTY_CATCH_BY_FILE).reduce((sum, n) => sum + n, 0)
@@ -108,20 +113,22 @@ export interface EmptyCatchAuditResult {
 }
 
 /**
- * Watched lifecycle directories (repo-relative, non-recursive) and the basename pattern scanned in each.
- * `src/server/orchestration/execution-*.ts` are the layered `Execution` bases split out of `execution.ts`
- * (run-lifecycle, lanes, scheduling, grants, wake, patch-workflow, ...); a future split lands there too.
+ * Watched lifecycle directories (repo-relative) and the basename pattern scanned in each. Fixed lifecycle
+ * owners live directly in `src/server`; every `exec-*.ts` / `execution-*.ts` layer is matched RECURSIVELY
+ * under `src/server/**` (e.g. `orchestration/execution-*.ts` bases split out of `execution.ts`, or the
+ * `orchestration/planner/exec-recon-planner-*.ts` siblings), so a future split never leaves the scan.
  */
-const WATCHED_LIFECYCLE_DIRS: ReadonlyArray<{ readonly dir: string; readonly basename: RegExp }> = [
-  { dir: 'src/server', basename: /^(?:execution|run-actor|assignment-claim|run-disposers|exec-[a-z0-9-]+)\.ts$/i },
-  { dir: 'src/server/orchestration', basename: /^execution-[a-z0-9-]+\.ts$/i },
+const WATCHED_LIFECYCLE_DIRS: ReadonlyArray<{ readonly dir: string; readonly recursive: boolean; readonly basename: RegExp }> = [
+  { dir: 'src/server', recursive: false, basename: /^(?:execution|run-actor|assignment-claim|run-disposers)\.ts$/i },
+  { dir: 'src/server', recursive: true, basename: /^(?:exec|execution)-[a-z0-9-]+\.ts$/i },
 ]
 
 function isWatchedDirEntry(relPath: string): boolean {
   if (relPath.endsWith('.d.ts')) return false
   const dir = posix.dirname(relPath)
   const base = posix.basename(relPath)
-  return WATCHED_LIFECYCLE_DIRS.some(w => w.dir === dir && w.basename.test(base))
+  const inDir = (w: { dir: string; recursive: boolean }) => dir === w.dir || (w.recursive && dir.startsWith(`${w.dir}/`))
+  return WATCHED_LIFECYCLE_DIRS.some(w => inDir(w) && w.basename.test(base))
 }
 
 /** Watched-path predicate on a repo-relative path (watched-dir lifecycle name or explicit baseline key). */
@@ -129,18 +136,20 @@ function isWatchedLifecyclePath(relPath: string, baselineByFile: Readonly<Record
   return Object.hasOwn(baselineByFile, relPath) || isWatchedDirEntry(relPath)
 }
 
-/** Sorted repo-relative files in the watched lifecycle directories matching their basename pattern. */
+/** Sorted repo-relative files under the watched lifecycle directories (recursive where declared) matching their pattern. */
 function listWatchedDirFiles(rootDir: string): string[] {
-  const out: string[] = []
-  for (const w of WATCHED_LIFECYCLE_DIRS) {
-    const absDir = join(rootDir, ...w.dir.split('/'))
-    if (!existsSync(absDir)) continue
+  const out = new Set<string>()
+  const walk = (relDir: string, recursive: boolean): void => {
+    const absDir = join(rootDir, ...relDir.split('/'))
+    if (!existsSync(absDir)) return
     for (const entry of readdirSync(absDir, { withFileTypes: true })) {
-      const rel = `${w.dir}/${entry.name}`
-      if (entry.isFile() && isWatchedDirEntry(rel)) out.push(rel)
+      const rel = `${relDir}/${entry.name}`
+      if (entry.isDirectory() && recursive && entry.name !== 'node_modules') walk(rel, true)
+      else if (entry.isFile() && isWatchedDirEntry(rel)) out.add(rel)
     }
   }
-  return out.sort()
+  for (const w of WATCHED_LIFECYCLE_DIRS) walk(w.dir, w.recursive)
+  return [...out].sort()
 }
 
 function isExistingFile(abs: string): boolean {
@@ -299,9 +308,9 @@ export interface ClaimDisciplineResult {
 /** Fixed claim-owner files; the split `orchestration/execution-*.ts` layers are discovered per root. */
 const CLAIM_OWNER_FILES: readonly string[] = ['src/server/execution.ts', 'src/server/storage/repos/runs.ts']
 
-/** Claim-owner files for `rootDir`: the fixed owners plus every watched `orchestration/execution-*.ts` layer. */
+/** Claim-owner files for `rootDir`: the fixed owners plus every `orchestration/execution-*.ts` layer. */
 function claimDisciplineFiles(rootDir: string): string[] {
-  const split = listWatchedDirFiles(rootDir).filter(f => f.startsWith('src/server/orchestration/'))
+  const split = listWatchedDirFiles(rootDir).filter(f => /^src\/server\/orchestration\/execution-[^/]+\.ts$/.test(f))
   return [...new Set([...CLAIM_OWNER_FILES, ...split])]
 }
 

@@ -2,7 +2,7 @@
  * Shared shapes of the polyglot policy model (`policy-model-extractor.ts`): the public rule / premise / lead / model
  * contracts plus the internal guard and handler-unit records its unit parser and assembly pass exchange.
  */
-import type { GuardStrengthTier, SurfaceCohortLead } from './policy-surface-cohorts.ts'
+import type { GuardStrengthTier } from './policy-surface-cohorts.ts'
 export type PolicyLanguage = 'typescript' | 'python' | 'ruby' | 'go' | 'php' | 'java'
 export type PolicyGuardKind =
   | 'role_decorator'
@@ -94,12 +94,9 @@ export interface PolicyModel {
   readonly rolePremises: readonly ExtractedRolePremise[]
   /** v11 recall leads: weakly guarded sensitive handlers incl. privileged reads (never kernel premises). */
   readonly guardLevelLeads: readonly GuardLevelLead[]
-  /** Handler count per guard strength tier (every handler, incl. reads), for recall telemetry. */
-  readonly guardTierCounts: Readonly<Record<GuardStrengthTier, number>>
   readonly truncated: boolean
   readonly filesScanned: number
   readonly unguardedOperations?: readonly string[] // canonical keys of route-bound handlers with no restricting guard
-  readonly cohortLeads?: readonly SurfaceCohortLead[] // advisory cross-file cohort leads (never kernel premises)
 }
 /** One detected guard on a handler / class line (roles resolved later by helper, policy and Gate indexes). */
 export interface Guard {

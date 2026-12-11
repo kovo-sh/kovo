@@ -5,8 +5,8 @@
  *     under a forced local lease (shared `scripts/lib/pool-lease-rehome.mts` with run-batch REMOTE_FALLBACK_LOCAL).
  *  2. A codex worker whose prompt hit EPIPE on stdin fails closed (`codex-stdin:<code>`) and is never host-committed,
  *     even when the binary exits 0 with an agent message.
- *  3. The micro sweep reconciles streamed host-kernel confirmations with the twin's persisted count: a clean-twin FP
- *     is never masked as `TN 0` (`confirm_count_mismatch`), including when the twin throws after confirming.
+ *  3. The micro sweep scores the twin's host-persisted count only (`confirm_count_mismatch` = engine vs persisted);
+ *     a twin that throws after confirming is a fail-closed engine-error cell, never a completed clean twin.
  *  4. `KOVO_RUN_TAG` reaches the remote-exec job environment (so the babysitter's tag-scoped sweep matches remote
  *     cells), and run-babysitter resolves `--nodes` through the compute-pool config to ssh hosts (unknown -> exit 2).
  *  5. `sync-warm-farm.sh --checks-only` runs the node checks without any sync verdict (pool-join step 4).
@@ -256,12 +256,13 @@ describe('3. micro sweep confirmation reconciliation', () => {
     reasonCode: null,
     preflightRejected: false,
   } as const
-  const twin = (mode: ExerciseMode, confirmed: number): MicroTwinResult => ({
+  const twin = (mode: ExerciseMode, confirmed: number, engine = confirmed): MicroTwinResult => ({
     mode,
     runId: `run-${mode}`,
     stopReason: 'completed',
     error: null,
-    confirmedCount: confirmed,
+    persisted: { kind: 'measured', count: confirmed },
+    engineReportedConfirmed: engine,
     confirmedByOracle: confirmed > 0 ? { missing_authentication: confirmed } : {},
     terminalMetrics: { kind: 'unavailable', reason: 'stub twin' },
     spendUsd: 0,
@@ -282,16 +283,16 @@ describe('3. micro sweep confirmation reconciliation', () => {
       now: Date.now,
     })
 
-  it('a streamed clean-twin confirmation with a persisted 0 is an FP flagged confirm_count_mismatch', async () => {
+  it('an engine count above the persisted count is flagged confirm_count_mismatch, never credited', async () => {
     const [score] = await sweep(async (_ex, mode, ctl) => {
       ctl.settled(confirmedProve, 0)
-      return twin(mode, mode === 'vuln' ? 1 : 0)
+      return twin(mode, mode === 'vuln' ? 1 : 0, 1)
     })
-    assert.equal(score!.clean.confirmedCount, 1)
-    assert.equal(score!.falsePositive, true)
+    assert.deepEqual(score!.clean.persisted, { kind: 'measured', count: 0 })
+    assert.equal(score!.falsePositive, false)
     assert.equal(score!.vuln.confirmCountMismatch, false)
     const rec = microDoneRecord(score!)
-    assert.equal(rec.cleanVerdict, 'FP')
+    assert.equal(rec.cleanVerdict, 'TN')
     assert.deepEqual(rec.confirmCountMismatch, ['clean'])
     assert.ok(
       formatMicroDone(rec).endsWith(` ${CONFIRM_COUNT_MISMATCH}=clean`),
@@ -299,18 +300,19 @@ describe('3. micro sweep confirmation reconciliation', () => {
     )
   })
 
-  it('a twin that throws after confirming is an engine-error FP, never a silent TN 0', async () => {
+  it('a clean twin that throws after confirming is an engine error AND an FP, never TN', async () => {
     const [score] = await sweep(async (_ex, mode, ctl) => {
       if (mode === 'vuln') return twin(mode, 0)
       ctl.settled(confirmedProve, 0)
       throw new Error('getMetrics unavailable')
     })
     const rec = microDoneRecord(score!)
+    assert.equal(score!.clean.stopReason, 'engine_error')
+    assert.equal(score!.clean.persisted.kind, 'unknown')
     assert.equal(rec.cleanVerdict, 'FP')
-    assert.deepEqual(rec.confirmCountMismatch, ['clean'])
     assert.match(
       rec.engineErrors[0] ?? '',
-      /^clean: confirm_count_mismatch: .*getMetrics unavailable/,
+      /^clean: confirmed_findings_unknown: .*getMetrics unavailable/,
     )
   })
 

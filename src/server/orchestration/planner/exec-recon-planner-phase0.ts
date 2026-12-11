@@ -3,6 +3,7 @@ import { classifyPersonaPrivilege } from '../../persona-privilege.ts'
 import type { BrokerExchangeResult } from '../../boundary/transport/broker.ts'
 import { computeDynamicStepBudget } from '../assignments/exec-dispatch.ts'
 import { recordBrokerExchange } from '../exec-exchange.ts'
+import { adoptOwnScopeAdmissions } from '../run-revision-ownership.ts'
 import { runPhase0Recon } from '../../discovery/providers/phase0-recon.ts'
 import { getRunWireCatalog } from '../../engine/wire-template-catalog.ts'
 import {
@@ -134,6 +135,7 @@ export abstract class ExecReconPlannerPhase0 extends ExecReconPlannerQuarantine 
                   }
                 }
                 freshRun = this.storage.run(freshRun.id)
+                adoptOwnScopeAdmissions(task, applied.admitted.length, freshRun) // own admit != supersede
                 const refreshed = this.host.buildGrant(job, freshRun, approvedOrigins)
                 grant = refreshed.grant
                 secrets = refreshed.secrets

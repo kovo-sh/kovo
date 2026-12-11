@@ -21,9 +21,10 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import { TranscriptStore, evaluateClaims, type VerifyClaim } from '../src/server/verify-claims.ts'
-import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/script/agent-script-proof.ts'
+import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { mulberry32 } from './kernel-prop/generators.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import '../src/server/terminal-oracle-registry.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -37,7 +38,8 @@ interface Exchange {
   id: string; arm: 'control' | 'probe' | 'setup' | 'cleanup'; op?: string; method: string; pathAndQuery: string; persona: string | null
   status: number; mediaType: string; responseHeaders: Record<string, string>; body: string; requestJson?: unknown
   requestHeaders?: Record<string, string>; originOverride?: string; actorRoleLabel?: string; durationMs?: number
-  startedAtOffsetMs?: number; emittedCapabilities?: string[]; consumedCapabilities?: string[]; oobToken?: string; oobHit?: boolean
+  startedAtOffsetMs?: number; endedAtOffsetMs?: number; raceBatchId?: string; emittedCapabilities?: string[]
+  consumedCapabilities?: string[]; oobToken?: string; oobHit?: boolean
   executedSentinels?: string[]
 }
 interface Comp {
@@ -62,8 +64,9 @@ const fuzzTargets = (): Case[] => readdirSync(CORPUS_DIR).filter(f => f.endsWith
   .filter(c => c.side === 'tp' && Boolean(c.paths.composite || c.paths.evaluateClaims))
 
 const ID_FIELDS = ['exchangeId', 'controlExchangeId', 'probeExchangeId', 'beforeExchangeId', 'afterExchangeId', 'enrolledExchangeId',
-  'preChallengeExchangeId', 'postChallengeExchangeId', 'challengeExchangeId'] as const
-const ID_LIST_FIELDS = ['controlExchangeIds', 'controlIds', 'variantIds', 'exchangeIds', 'probeIds'] as const
+  'preChallengeExchangeId', 'postChallengeExchangeId', 'challengeExchangeId',
+  'baselineExchangeId', 'postExchangeId'] as const
+const ID_LIST_FIELDS = ['controlExchangeIds', 'controlIds', 'variantIds', 'exchangeIds', 'probeIds', 'serialExchangeIds'] as const
 
 function remapClaims(claims: readonly VerifyClaim[], idMap: ReadonlyMap<string, string>): VerifyClaim[] {
   const m = (id: string): string => idMap.get(id) ?? id
@@ -97,8 +100,11 @@ function claimsConfirmed(c: Case): boolean {
       ? { kind: 'oob-mint' as const, token: ex.oobToken, hit: Boolean(ex.oobHit) }
       : ex.executedSentinels?.length ? { kind: 'browser' as const, executedSentinels: ex.executedSentinels } : undefined
     const rec = store.record({
-      op: (ex.op ?? (ex.executedSentinels?.length ? 'browser' : 'http')) as 'http', startedAt: ts, durationMs: ex.durationMs ?? 12,
+      op: (ex.op ?? (ex.executedSentinels?.length ? 'browser' : 'http')) as 'http',
+      startedAt: ts,
+      durationMs: ex.endedAtOffsetMs !== undefined ? base + ex.endedAtOffsetMs - ts : (ex.durationMs ?? 12),
       request: {
+        ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
         origin: ex.originOverride ?? ORIGIN, method: ex.method, pathAndQuery: fill(ex.pathAndQuery, vars), headers,
         bodyBytes: Buffer.byteLength(reqBody, 'utf8'), bodySha256: sha256(reqBody), personaHandle: persona?.handle ?? null, sessionRole: ex.arm,
         actorRoleLabel: ex.actorRoleLabel !== undefined ? (ex.actorRoleLabel || null) : (persona?.roleLabel ?? null), nonce: 'parity-nonce',
@@ -360,14 +366,11 @@ const KNOWN_SURVIVORS: ReadonlyArray<{ mutation: string; disposition: 'by_design
     invariant: 'A 2xx probe/readback carrying the byte-identical 401/403 control denial body is a status-only divergence; authz-family oracles still confirm.',
     cases: 'auth-bypass-header-tp bfla-vertical-tp spu-stale-invite-elevated-admin-read-tp webhook-inline-hmac-tp' },
   { mutation: 'probe_status_denied_403', disposition: 'open_gap',
-    invariant: 'structural_diff / timing oracles do not require variant-vs-control status parity (WAF-block or tarpit 403 variant confirms).',
-    cases: 'boolean-differential-tp r3-05-bool-array-leaf-tp timing-differential-tp' },
+    invariant: 'The timing oracle does not require variant-vs-control status parity (WAF-block or tarpit 403 variant confirms).',
+    cases: 'timing-differential-tp' },
   { mutation: 'probe_status_server_error_500', disposition: 'open_gap',
-    invariant: 'structural_diff / timing oracles do not require variant-vs-control status parity (erroring 500 variant confirms).',
-    cases: 'boolean-differential-tp r3-05-bool-array-leaf-tp timing-differential-tp' },
-  { mutation: 'probe_status_denied_403', disposition: 'by_design',
-    invariant: 'Engine error fingerprint in the probe body is status-independent evidence (status-only guard applies without body evidence).',
-    cases: 'sqli-fingerprint-tp' },
+    invariant: 'The timing oracle does not require variant-vs-control status parity (erroring 500 variant confirms).',
+    cases: 'timing-differential-tp' },
   { mutation: 'probe_target_evidence_dropped', disposition: 'by_design',
     invariant: 'An empty false-branch variant is the canonical boolean structural delta; webhook acceptance is the 2xx-vs-401 delivery verdict.',
     cases: 'boolean-differential-tp r3-05-bool-array-leaf-tp webhook-inline-hmac-tp' },

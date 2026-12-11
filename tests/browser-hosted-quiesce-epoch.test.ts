@@ -10,6 +10,7 @@ import {
   jarDeletedMirrorCookieNames,
   type WireTapRoute,
   type WireTapSite,
+  HOP_LEASE_ONLY,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import type {
   BrokerExchangeResult,
@@ -88,6 +89,7 @@ describe('SE-06 WireTap jar-deleted cookie sync', () => {
       pageOrigin: origin,
       persona: 'member',
       brokerScope: { runId: 'se06-run' },
+      quiesceOf: HOP_LEASE_ONLY,
       secrets: [],
       timeoutMs: 2_000,
       signal: AbortSignal.timeout(4_000),

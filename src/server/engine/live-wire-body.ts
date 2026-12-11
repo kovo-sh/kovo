@@ -8,7 +8,11 @@
  * readable. Persisted surfaces (store, transcripts, UI, receipts) keep their full heuristic `redact()`.
  */
 import { createHash } from 'node:crypto'
-import type { BrokerHttpRequest, BrokerMultipartPart } from '../boundary/transport/broker.ts'
+import {
+  cookieHeaderPairs,
+  createSecretNeedleBuilder,
+} from '../boundary/custody/vault-secret-needles.ts'
+import type { BrokerHttpRequest, BrokerMultipartPart, Grant } from '../boundary/transport/broker.ts'
 import { redactExactValues, type NamedSecret } from '../redact.ts'
 import {
   attachRawCapture,
@@ -92,6 +96,38 @@ export function recordedRequestBody(req: BodyRequest): string | undefined {
 export function brokerSessionHandle(session: string): string {
   if (session.trim().length === 0) throw new TypeError('session key must be a non-empty string.')
   return createHash('shake256', { outputLength: 16 }).update(session).digest('hex')
+}
+
+/**
+ * Exact needles of one live agent view: the run's static secrets, the grant's current persona credentials, and any
+ * persona credential the target rotated on this very response — a raw `Set-Cookie` re-setting a cookie the Persona Vault
+ * injected on the request (attested `vaultCookieNames`). Target-issued cookies (CSRF, preferences) stay readable.
+ */
+export function currentWireSecrets(input: {
+  readonly secrets: readonly NamedSecret[]
+  readonly personas: Grant['personas']
+  readonly rotation: {
+    readonly persona: string | null
+    readonly rawHeaders: Readonly<Record<string, string>>
+    readonly vaultCookieNames: readonly string[]
+  }
+}): NamedSecret[] {
+  const builder = createSecretNeedleBuilder()
+  for (const persona of input.personas?.values() ?? [])
+    builder.addPersona(persona, { refreshFromDisk: false })
+  const { persona, rawHeaders, vaultCookieNames } = input.rotation
+  const vaultNames = new Set(vaultCookieNames)
+  const placeholder = `[persona:${persona ?? 'session'}:secret]`
+  for (const [name, value] of Object.entries(rawHeaders)) {
+    if (name.toLowerCase() !== 'set-cookie') continue
+    for (const pair of cookieHeaderPairs(value, true)) {
+      const eq = pair.indexOf('=')
+      const cookie = pair.slice(0, eq).trim()
+      if (eq > 0 && vaultNames.has(cookie))
+        builder.addCookiePair(placeholder, cookie, pair.slice(eq + 1), 'primary_credential')
+    }
+  }
+  return [...input.secrets, ...builder.build()]
 }
 
 /**

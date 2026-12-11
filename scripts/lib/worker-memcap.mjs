@@ -53,15 +53,19 @@ export function resolveDefaultWorkerMemMax(totalMemBytes) {
   return Number.isFinite(totalMemBytes) && totalMemBytes >= HIGH_RAM_HOST_BYTES ? HIGH_RAM_WORKER_MEM_MAX : DEFAULT_WORKER_MEM_MAX
 }
 export const GATES_SLICE = 'kovo-gates.slice'
-/** Per node-role slice totals (systemd property syntax). `local` = interactive desktop (tighter). */
+/**
+ * Per node-role slice totals (systemd property syntax). `local` = interactive desktop (tighter).
+ * CPUWeight: gates 400 vs workers 100 on every role, so a gate (or gate shard) on a node busy with coding
+ * workers gets 4x their CPU share under contention instead of being starved.
+ */
 export const SLICE_CAPS = Object.freeze({
   local: Object.freeze({
-    workers: Object.freeze({ slice: WORKERS_SLICE, MemoryMax: '48G', CPUQuota: '1800%' }),
-    gates: Object.freeze({ slice: GATES_SLICE, MemoryMax: '24G', CPUQuota: '1200%' }),
+    workers: Object.freeze({ slice: WORKERS_SLICE, MemoryMax: '48G', CPUQuota: '1800%', CPUWeight: 100 }),
+    gates: Object.freeze({ slice: GATES_SLICE, MemoryMax: '24G', CPUQuota: '1200%', CPUWeight: 400 }),
   }),
   headless: Object.freeze({
-    workers: Object.freeze({ slice: WORKERS_SLICE, MemoryMax: '56G', CPUQuota: '2600%' }),
-    gates: Object.freeze({ slice: GATES_SLICE, MemoryMax: '48G', CPUQuota: '4800%' }),
+    workers: Object.freeze({ slice: WORKERS_SLICE, MemoryMax: '56G', CPUQuota: '2600%', CPUWeight: 100 }),
+    gates: Object.freeze({ slice: GATES_SLICE, MemoryMax: '48G', CPUQuota: '4800%', CPUWeight: 400 }),
   }),
 })
 export const MEM_TIERS = Object.freeze(['standard', 'heavy'])
@@ -187,8 +191,10 @@ function logSliceLine(line) {
 }
 
 /**
- * Best-effort `systemctl --user set-property --runtime <slice> MemoryMax=.. CPUQuota=..` for the role caps.
- * `memoryMax` / `cpuQuota` override the SLICE_CAPS value; `null` omits that property. Never throws:
+ * Best-effort `systemctl --user set-property --runtime <slice> MemoryMax=.. CPUQuota=.. CPUWeight=..` for the
+ * role caps. `memoryMax` / `cpuQuota` override the SLICE_CAPS value; `null` omits that property. CPUWeight is
+ * always (re)applied: `--runtime` properties vanish on reboot, and every gate re-applies them through
+ * `resolveGateSlice`. Never throws:
  * returns `{ ok, reason, slice }` and, on failure, writes one structured `slice_caps_failed` line via `log`
  * (`log: null` = the caller reports `reason` itself).
  */
@@ -206,7 +212,7 @@ export function applySliceCaps(kind, role, { run = makeSystemRunner(), memoryMax
   const props = []
   if (memoryMax !== null) props.push(`MemoryMax=${memoryMax ?? caps.MemoryMax}`)
   if (cpuQuota !== null) props.push(`CPUQuota=${cpuQuota ?? caps.CPUQuota}`)
-  if (props.length === 0) return { ok: true, reason: null, slice: caps.slice }
+  props.push(`CPUWeight=${caps.CPUWeight}`)
   let r
   try {
     r = run('systemctl', ['--user', 'set-property', '--runtime', caps.slice, ...props])

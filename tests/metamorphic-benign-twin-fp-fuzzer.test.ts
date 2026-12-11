@@ -25,7 +25,7 @@ import {
   signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type CompositeReceiptVerification, type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { extractPolicyModel, type PolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
-import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/live-tenancy-verifier.ts'
+import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/role-premise-projection.ts'
 import { mulberry32, pick } from './kernel-prop/generators.ts'
 
 const KEY = 'metamorphic-benign-twin-fp-fuzzer-key-0001'

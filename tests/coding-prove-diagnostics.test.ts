@@ -84,7 +84,7 @@ describe('zero-custody explore', () => {
       assert.deepEqual(out.returnValue, {
         round: 0,
         origin: 'http://127.0.0.1:9',
-        personas: ['alice', 'bob'],
+        personas: ['alice', 'bob', 'anonymous'],
       })
       assert.equal(out.exchanges[0]?.method, 'POST')
       assert.equal(out.exchanges[1]?.method, 'GET')

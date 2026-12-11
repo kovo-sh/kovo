@@ -7,27 +7,20 @@
  *   - `CellResultV1`: one scored arena/recall-canary cell. Missing or non-numeric `confirmedCount` /
  *     `cleanTwinFp` / `spendUsd` are REJECTED, never coerced to `0` (a corrupt twin cell must not read as
  *     "0 clean-twin false positives").
- *   - `PROVE_TOOL_NAMES` (re-exported from its single table in `recall-canary-collect.mjs`) and the
- *     token-based `isKovoRunProve` (argv token `--prove` / `--prove=<oracle>` after a `kovo-run` builtin).
+ *   - `PROVE_TOOL_NAMES` and the token-based `isKovoRunProve` (argv token `--prove` / `--prove=<oracle>` after a
+ *     `kovo-run` builtin): the single prove-call matcher `recall-canary-collect.mjs` counts telemetry with. This module
+ *     never imports the collector (no sqlite/store stack for `kovo-dispatch`, which only needs the job contracts).
  *
  * Real TypeScript (`.mts`), run natively by Node's type stripping: no enums, no parameter properties.
  */
 import { BATCH_STATUSES, isMergeStatus, MERGE_STATUS, type MergeStatus } from './merge-status.mts'
 
-// The `.mjs` collector ships no declaration file: load it by URL and validate the one table we share (fail closed).
-const collect: unknown = await import(new URL('./recall-canary-collect.mjs', import.meta.url).href)
-const proveToolNames: unknown = (collect as { PROVE_TOOL_NAMES?: unknown }).PROVE_TOOL_NAMES
-if (
-  !Array.isArray(proveToolNames) ||
-  proveToolNames.length === 0 ||
-  !proveToolNames.every(n => typeof n === 'string')
-)
-  throw new Error(
-    'harness-contracts: recall-canary-collect.mjs PROVE_TOOL_NAMES is not a non-empty string[]',
-  )
-
-/** Kernel prove tools dispatched directly (single table: `recall-canary-collect.mjs`). */
-export const PROVE_TOOL_NAMES: readonly string[] = proveToolNames
+/** Kernel prove tools dispatched directly (not through bash `kovo-run --prove`). */
+export const PROVE_TOOL_NAMES: readonly string[] = Object.freeze([
+  'run_proof_script',
+  'prove',
+  'prove_kernel',
+])
 
 export const JOB_DONE_RESULT_SCHEMA = 'kovo.job-done/v1'
 

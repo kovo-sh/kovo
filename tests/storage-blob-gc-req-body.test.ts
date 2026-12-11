@@ -5,16 +5,31 @@
  *    as its request body, and must GC the request-body blobs of pruned exchanges;
  *  - `deleteRun` must not unlink a tenant-partitioned blob a surviving sibling run of the same
  *    tenant still uses as a request body.
+ *
+ * Plus the initial-insert wiring: the broker's redacted `reqBody` projection (real 127.0.0.1 H1 dispatch) and the
+ * live-seam browser's `onExchange` persist through the canonical `recordWireExchange` into `reqBodyArtifactId` at row
+ * insertion — writes (POST/PATCH/PUT, redirected) store a scrubbed blob, bodyless requests stay `null`.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import test, { after, before } from 'node:test'
 import { newProject, newRun } from '../src/domain.ts'
+import type { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
+import type {
+  BrowserVisitRequest,
+  BrowserVisitResult,
+} from '../src/server/boundary/browser/scoped-browser-types.ts'
+import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { artifactShardFile, tenantBlobFile } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
+import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 const ORIGIN = 'https://blob-gc.example.test'
 
@@ -144,3 +159,230 @@ test('deleteRun keeps a tenant blob still referenced as a sibling run request bo
   assert.equal(store.readBlob(b.reqBodyArtifactId!, runB.run.id), shared)
   assert.equal(existsSync(aReqFile), false, 'deleted run request-body-only blob is reclaimed')
 })
+
+// --- Initial-insert wiring: broker `reqBody` projection -> recordWireExchange -> reqBodyArtifactId ---
+
+const CALLER_SECRET = 'caller-named-secret-value-9d41c7'
+const RUN_SECRET = 'run-scoped-secret-value-2e8b55'
+let labOrigin = ''
+const lab = createServer((req: IncomingMessage, res: ServerResponse) => {
+  req.resume()
+  req.on('end', () => {
+    if (req.url === '/see-other') res.writeHead(303, { location: '/landing' }).end()
+    else res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
+  })
+})
+before(async () => {
+  await new Promise<void>(resolve => lab.listen(0, '127.0.0.1', resolve))
+  labOrigin = `http://127.0.0.1:${(lab.address() as AddressInfo).port}`
+})
+after(async () => {
+  lab.closeAllConnections()
+  await new Promise<void>(resolve => lab.close(() => resolve()))
+})
+
+function labGrant(): Grant {
+  return {
+    origin: labOrigin,
+    tier: 3,
+    allowLocalLab: true,
+    maxRpsPerOrigin: 100,
+    isStateChangeApproved: () => true,
+    canRead: o => o === labOrigin,
+    audit: () => {},
+  }
+}
+
+async function withLabBroker(fn: (broker: RequestBroker, grant: Grant) => Promise<void>) {
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
+    const broker = new RequestBroker({
+      resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+      transportConfig: { http2: false },
+    })
+    try {
+      await fn(broker, labGrant())
+    } finally {
+      await broker.closeTransport()
+    }
+  })
+}
+
+const sendLab = (
+  broker: RequestBroker,
+  grant: Grant,
+  method: 'GET' | 'DELETE' | 'POST' | 'PATCH' | 'PUT',
+  pathAndQuery: string,
+  body?: string,
+) =>
+  broker.executeHttp(
+    {
+      origin: labOrigin,
+      method,
+      pathAndQuery,
+      headers: { 'Content-Type': 'application/json' },
+      ...(body !== undefined ? { body } : {}),
+      secrets: [{ value: CALLER_SECRET, placeholder: '[caller-secret]' }],
+    },
+    grant,
+    AbortSignal.timeout(5_000),
+  )
+
+test('broker write exchanges persist a redacted request-body blob at insert; bodyless stay null', async t => {
+  const { store } = makeTempStore(t)
+  const ctx = approvedRun(store, newProj(store).id)
+  const secrets = [{ value: RUN_SECRET, placeholder: '[run-secret]' }]
+  const persist = (ex: Parameters<typeof recordWireExchange>[1]['exchange']) =>
+    store.getExchange(
+      ctx.run.id,
+      recordWireExchange(store, {
+        run: ctx.run,
+        assignmentId: ctx.worker.id,
+        exchange: ex,
+        secrets,
+      }).id,
+    )!
+  await withLabBroker(async (broker, grant) => {
+    for (const method of ['POST', 'PATCH', 'PUT'] as const) {
+      const body = JSON.stringify({ title: `via-${method}`, keep: 'visible-field' })
+      const row = persist(await sendLab(broker, grant, method, '/items', body))
+      assert.ok(row.reqBodyArtifactId, `${method} stores a request-body artifact`)
+      assert.equal(store.readBlob(row.reqBodyArtifactId, ctx.run.id), body)
+    }
+
+    const redirectedBody = '{"action":"update","value":2}'
+    const redirected = persist(await sendLab(broker, grant, 'POST', '/see-other', redirectedBody))
+    assert.equal(redirected.status, 200, '303 followed to the landing page')
+    assert.equal(store.readBlob(redirected.reqBodyArtifactId!, ctx.run.id), redirectedBody)
+
+    for (const method of ['GET', 'DELETE'] as const) {
+      const row = persist(await sendLab(broker, grant, method, '/items'))
+      assert.equal(
+        row.reqBodyArtifactId,
+        null,
+        `${method} without a body keeps reqBodyArtifactId null`,
+      )
+    }
+
+    const leaky = JSON.stringify({ broker: CALLER_SECRET, run: RUN_SECRET, keep: 'visible-field' })
+    const scrubbed = persist(await sendLab(broker, grant, 'POST', '/items', leaky))
+    const stored = store.readBlob(scrubbed.reqBodyArtifactId!, ctx.run.id)
+    assert.ok(
+      !stored.includes(CALLER_SECRET),
+      'broker-scrubbed caller secret never reaches the blob',
+    )
+    assert.ok(!stored.includes(RUN_SECRET), 'run secrets re-scrub the projection at write time')
+    assert.ok(stored.includes('visible-field'))
+  })
+  // Synthesized / replayed exchanges without a projection stay bodyless.
+  const synthesized = persist({
+    origin: ORIGIN,
+    method: 'POST',
+    pathAndQuery: '/x',
+    status: 200,
+    body: '{}',
+  })
+  assert.equal(synthesized.reqBodyArtifactId, null)
+})
+
+test('stored request-body blobs are GC-tracked: retained rows keep theirs, pruned rows reclaim theirs', async t => {
+  const { dir, store } = makeTempStore(t)
+  const ctx = approvedRun(store, newProj(store).id)
+  const ids: string[] = []
+  await withLabBroker(async (broker, grant) => {
+    for (const n of [1, 2]) {
+      const ex = await sendLab(
+        broker,
+        grant,
+        'POST',
+        '/items',
+        JSON.stringify({ unique: `req-${n}` }),
+      )
+      ids.push(
+        recordWireExchange(store, {
+          run: ctx.run,
+          assignmentId: ctx.worker.id,
+          exchange: ex,
+          secrets: [],
+        }).id,
+      )
+    }
+  })
+  const [oldRow, keptRow] = ids.map(id => store.getExchange(ctx.run.id, id)!)
+  const oldFile = artifactShardFile(dir, ctx.run.id, oldRow!.reqBodyArtifactId!, 'blobs')
+  const keptFile = artifactShardFile(dir, ctx.run.id, keptRow!.reqBodyArtifactId!, 'blobs')
+  assert.ok(existsSync(oldFile) && existsSync(keptFile))
+  assert.ok(!readFileSync(keptFile).includes(CALLER_SECRET))
+  store.pruneExchanges({ runId: ctx.run.id, keepLatest: 1 })
+  assert.equal(existsSync(oldFile), false, 'pruned exchange request-body blob reclaimed')
+  assert.equal(
+    store.readBlob(keptRow!.reqBodyArtifactId!, ctx.run.id),
+    JSON.stringify({ unique: 'req-2' }),
+  )
+})
+
+test('live-seam browser onExchange persists visit write exchanges with their request-body artifact', async t => {
+  const { store } = makeTempStore(t)
+  const ctx = approvedRun(store, newProj(store).id)
+  const formBody = JSON.stringify({ comment: 'from-the-rendered-page' })
+  await withLabBroker(async (broker, grant) => {
+    let visitExchangeIds: string[] = []
+    // Rendered-visit driver: the page's write XHR rides the real broker, then the visit's `onExchange` sink.
+    const browser = {
+      visitPage: async (req: BrowserVisitRequest, g: Grant): Promise<BrowserVisitResult> => {
+        const write = await sendLab(broker, g, 'POST', '/items', formBody)
+        const read = await sendLab(broker, g, 'GET', '/items')
+        visitExchangeIds = [write, read]
+          .map(ex => req.onExchange?.(ex))
+          .filter(id => typeof id === 'string')
+        return visitResult(req.origin)
+      },
+    } as unknown as ScopedBrowser
+    const recorded: string[] = []
+    const runtime = bindLiveSeamBrowser(browser, grant, [labOrigin], exchange => {
+      const id = recordWireExchange(store, {
+        run: ctx.run,
+        assignmentId: ctx.worker.id,
+        exchange,
+        secrets: [],
+      }).id
+      recorded.push(id)
+      return id
+    })
+    await runtime!.visitPage('anon', `${labOrigin}/form`)
+    assert.deepEqual(visitExchangeIds, recorded, 'recorder ids land on the visit exchangeIds')
+    const [writeRow, readRow] = recorded.map(id => store.getExchange(ctx.run.id, id)!)
+    assert.equal(store.readBlob(writeRow!.reqBodyArtifactId!, ctx.run.id), formBody)
+    assert.equal(readRow!.reqBodyArtifactId, null)
+  })
+})
+
+function visitResult(origin: string): BrowserVisitResult {
+  return {
+    origin,
+    finalUrl: `${origin}/form`,
+    title: '',
+    status: 200,
+    domSnippet: '',
+    links: [],
+    forms: [],
+    xhrRequests: [],
+    blockedOrigins: [],
+    consoleMessages: [],
+    postMessageListeners: {
+      count: 0,
+      hasOnMessage: false,
+      handlers: [],
+      observedEvents: 0,
+      canaryHandledWithoutOriginCheck: false,
+    },
+    cookieNames: [],
+    localStorageKeys: [],
+    sessionStorageKeys: [],
+    canaryCheck: { token: null, triggered: false, detail: null },
+    domSinkTraces: [],
+    actionResults: [],
+    exchangeIds: [],
+    exchanges: [],
+    durationMs: 1,
+  }
+}

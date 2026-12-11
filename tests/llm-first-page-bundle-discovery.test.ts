@@ -176,6 +176,7 @@ function seamRuntime(): RuntimeUnderTest {
       },
     ],
     swarmRuntime: {
+      persistSwarmLead: () => {}, // no durable run board in this harness
       factLog: { size: 0, getExchange: () => undefined },
       personas: new Map([['principal_a', {}]]),
       hostBreaker: { check: () => ({ quarantined: false }) },

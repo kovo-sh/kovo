@@ -9,19 +9,11 @@
  * end to end while a blind fetcher (clean twin of the by-design webhook shape) never does.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { createServer, request as httpRequest } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { after, before, describe, test } from 'node:test'
-
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { describe, test } from 'node:test'
 import { signHostRecord } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import { oobReceiptBoundaryCode } from '../src/server/kernel/oracles/oob-custody.ts'
 import {
-  buildAgentScriptReceipt,
   signOobCallback,
   verifyReceipt,
   type ProofReceipt,
@@ -29,11 +21,6 @@ import {
   type ReceiptTranscript,
 } from '../src/server/proof-receipt.ts'
 import '../src/server/storage/oob-relay.ts'
-import {
-  VERIFY_NONCE_HEADER,
-  VERIFY_RPC_HEADER,
-  VerifyRpcServer,
-} from '../src/server/verify/rpc/verify-rpc.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -302,156 +289,6 @@ describe('verifyReceipt rule=oob requires a K4 boundary tier', () => {
         assert.ok(v.reason.startsWith(`${pin.expected.reasonCode}:`), `${pin.id}: ${v.reason}`)
     }
     assert.deepEqual([...sides].sort(), ['fp', 'tp'])
-  })
-})
-
-function rpc(server: VerifyRpcServer, op: string, args: Record<string, unknown>): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const payload = JSON.stringify({ op, args })
-    const req = httpRequest(
-      {
-        socketPath: server.socketPath,
-        path: '/rpc',
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(payload),
-          [VERIFY_RPC_HEADER]: server.token,
-          [VERIFY_NONCE_HEADER]: server.nonce,
-        },
-      },
-      res => {
-        const chunks: Buffer[] = []
-        res.on('data', c => chunks.push(Buffer.from(c)))
-        res.on('end', () => {
-          try {
-            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
-              ok: boolean
-              result?: unknown
-              error?: string
-            }
-            if (parsed.ok) resolve(parsed.result)
-            else reject(new Error(parsed.error ?? 'rpc failed'))
-          } catch (err) {
-            reject(err)
-          }
-        })
-      },
-    )
-    req.once('error', reject)
-    req.end(payload)
-  })
-}
-
-/** Loopback outbound fetcher: `/fetch-echo` reflects fetched bodies (full-read SSRF), `/fetch-blind` does not. */
-async function startFetchTarget() {
-  const server = createServer((req, res) => {
-    const chunks: Buffer[] = []
-    req.on('data', c => chunks.push(Buffer.from(c)))
-    req.on('end', async () => {
-      let urls: string[] = []
-      try {
-        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { urls?: unknown }
-        if (Array.isArray(parsed.urls))
-          urls = parsed.urls.filter((u): u is string => typeof u === 'string')
-      } catch (err) {
-        void err
-      }
-      const bodies: string[] = []
-      for (const url of urls) {
-        try {
-          bodies.push(await (await fetch(url)).text())
-        } catch (err) {
-          void err
-        }
-      }
-      res
-        .writeHead(200, { 'content-type': 'text/plain' })
-        .end(req.url === '/fetch-echo' ? bodies.join('\n') : '{"queued":true}')
-    })
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as AddressInfo
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    close: () => new Promise<void>(r => server.close(() => r())),
-  }
-}
-
-describe('prove.oob forwards the K4 tier to the single-hop oob receipt (live VerifyRpcServer)', () => {
-  let canary: CanaryBroker
-  let target: Awaited<ReturnType<typeof startFetchTarget>>
-  let server: VerifyRpcServer
-  const runId = `oob-boundary-${randomUUID().slice(0, 8)}`
-
-  before(async () => {
-    canary = new CanaryBroker()
-    await canary.startLocalListener()
-    target = await startFetchTarget()
-    const grant: Grant = {
-      canRead: o => o === target.origin,
-      audit: () => undefined,
-      allowLocalLab: true,
-      tier: 3,
-      isStateChangeApproved: () => true,
-    }
-    server = new VerifyRpcServer({
-      broker: new RequestBroker(),
-      grant,
-      runId,
-      assignmentId: 'assign-oob-boundary',
-      targetOrigins: [target.origin],
-      canary,
-    })
-    await server.start()
-  })
-
-  after(async () => {
-    await server.close()
-    await target.close()
-    await canary.stop()
-    canary.closeOob()
-  })
-
-  const proveAndReceipt = async (path: string, urls: string[]) => {
-    const proof = (await rpc(server, 'prove.oob', {
-      vulnClass: 'ssrf',
-      inject: { target: path, method: 'POST', body: { urls } },
-      immediateMs: 600,
-      timeoutMs: 1_200,
-    })) as { ok: boolean; hit: boolean; claim: Record<string, unknown> }
-    const factLog = HostFactLog.fromTranscriptStore(server.transcript, {
-      hostTranscript: server.buildHostSignedTranscript(),
-      runId,
-    })
-    const built = buildAgentScriptReceipt({
-      claims: [proof.claim],
-      exchanges: [],
-      factLog,
-      origin: target.origin,
-      title: 'ssrf',
-      runId,
-    })
-    assert.ok(built, 'a delivered callback with a unique carrier builds the receipt')
-    return { proof, verdict: server.evaluateSingleHopReceipt(built.factLog, built).singleHop }
-  }
-
-  test('full-read SSRF (Tier A readback echoed) confirms through the receipt plane', async () => {
-    const { proof, verdict } = await proveAndReceipt('/fetch-echo', [
-      '{{canaryUrl}}',
-      '{{readbackUrl}}',
-    ])
-    assert.equal(proof.ok, true)
-    assert.equal(verdict?.confirmed, true, verdict?.reason ?? 'no single-hop verdict')
-    assert.equal(verdict?.evidence?.boundaryTier, 'response_secret_readback')
-  })
-
-  test('blind outbound fetch (by-design webhook shape) never confirms via a raw oob claim', async () => {
-    const { proof, verdict } = await proveAndReceipt('/fetch-blind', ['{{canaryUrl}}'])
-    assert.equal(proof.hit, true, 'the external callback itself is delivered')
-    assert.equal(proof.ok, false)
-    assert.equal(verdict?.confirmed, false)
-    assert.match(verdict?.reason ?? '', /oob_external_blind_webhook_only/)
   })
 })
 

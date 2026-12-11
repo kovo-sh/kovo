@@ -4,6 +4,8 @@
  * only when no remote is admitted (`reason=no_remote_eligible`) or it truly has more free cores than every remote.
  * Every merge-batch local fallback holds a logged forced `local` lease (scripts/lib/merge-gate-local-lease.mts), and
  * a `place` without a known jobKind is a hard error (scripts/lib/pool-leases.mjs).
+ * A scheduler-held local gate lease is renewed while the gate runs, a throwing forced-lease release never replaces the
+ * gate verdict, and the CLI default R3-05 kernel review fails closed when its checker is missing (scripts/merge-batch.mjs).
  * Injected probes and in-memory ledgers; one real `pool-scheduler.mjs pick` process pair behind an ssh shim.
  */
 import { after, describe, it } from 'node:test'
@@ -32,6 +34,7 @@ const { coordinatorReserveCores, formatPlaceScores } = await load(
 )
 const { selectNodeForProfile } = await load('lib/pool-headroom.mjs')
 const { leaseLocalGate } = await load('lib/merge-gate-local-lease.mts')
+const mb = await load('merge-batch.mjs')
 const SCHEDULER = join(REPO_ROOT, 'scripts', 'pool-scheduler.mjs')
 const GB = 1024 * 1024
 const roots: string[] = []
@@ -180,6 +183,105 @@ describe('place events require a known jobKind', () => {
     release()
     release()
     await assert.rejects(leaseLocalGate({ reason: 'No Remote', label: 'x' }), /invalid reason/)
+  })
+
+  it('a forced local lease whose ledger release throws logs it and never throws into the gate finally', async t => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-gate-release-')))
+    roots.push(dir)
+    const prev = process.env.KOVO_POOL_LEASES_PATH
+    t.after(() => {
+      if (prev === undefined) delete process.env.KOVO_POOL_LEASES_PATH
+      else process.env.KOVO_POOL_LEASES_PATH = prev
+    })
+    process.env.KOVO_POOL_LEASES_PATH = join(dir, 'pool-leases.json')
+    const lines: string[] = []
+    const release = await leaseLocalGate({
+      reason: 'no_remote_eligible',
+      label: 'x',
+      log: (m: string) => lines.push(m),
+    })
+    assert.match(lines[0], /lease=pl-\S+/)
+    writeFileSync(join(dir, 'blocker'), '')
+    process.env.KOVO_POOL_LEASES_PATH = join(dir, 'blocker', 'pool-leases.json') // ENOTDIR on the ledger lock
+    assert.doesNotThrow(() => release())
+    assert.match(
+      lines.at(-1) ?? '',
+      /^merge-batch: lease release failed lease=pl-\S+ \(.+\); it expires with its TTL$/,
+    )
+  })
+})
+
+describe('merge-batch local gate leases and kernel review', () => {
+  it('a scheduler-held local gate lease is renewed while the gate runs, then released', async t => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-gate-held-')))
+    const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-gate-held-state-')))
+    roots.push(repo, stateDir)
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+    const git = (...a: string[]) =>
+      spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], {
+        cwd: repo,
+        encoding: 'utf8',
+        env: gitEnv,
+      })
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'a.txt'), 'a\n')
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    const sha = git('rev-parse', 'HEAD').stdout.trim()
+    const keys = [
+      'KOVO_MERGE_BATCH_GATE_CMD',
+      'KOVO_GATE_CACHE_BYPASS',
+      'KOVO_MERGE_GATE_LEASE_RENEW_SEC',
+    ] as const
+    const prev = keys.map(k => process.env[k])
+    t.after(() =>
+      keys.forEach((k, i) =>
+        prev[i] === undefined ? delete process.env[k] : (process.env[k] = prev[i]),
+      ),
+    )
+    delete process.env.KOVO_MERGE_BATCH_GATE_CMD
+    process.env.KOVO_GATE_CACHE_BYPASS = '1'
+    process.env.KOVO_MERGE_GATE_LEASE_RENEW_SEC = '1'
+    const released: string[] = []
+    const renewed: string[] = []
+    // Mocked interval clock: the gate run advances it past one 1s renew period (no real-clock sleeps).
+    t.mock.timers.enable({ apis: ['setInterval'] })
+    const pick = {
+      action: 'place',
+      local: true,
+      node: 'local',
+      leaseId: 'L9',
+      reason: 'no_remote_eligible',
+    }
+    const gate = mb.makeDefaultGate(
+      { repo, base: 'main', remoteGate: 'auto', stateDir },
+      {
+        spawnSync: (_bin: string, argv: string[]) => {
+          if (argv[1] === 'release')
+            released.push(argv[argv.indexOf('--lease-id') + 1] ?? argv.join(' '))
+          return { status: 0, stdout: argv[1] === 'pick' ? `${JSON.stringify(pick)}\n` : '' }
+        },
+        runLogged: async () => (t.mock.timers.tick(1200), 0),
+        renewLease: (id: string) => (renewed.push(id), { id }),
+      },
+    )
+    const r = await gate({ baseSha: sha, tipSha: sha, label: 'held', hint: 'local' })
+    assert.deepEqual([r.ok, r.host], [true, 'local'])
+    assert.ok(
+      renewed.length >= 1 && renewed.every(id => id === 'L9'),
+      `renewals: ${renewed.join(',')}`,
+    )
+    assert.equal(released.length, 1, 'the held lease is released once, after the gate')
+    const after = renewed.length
+    t.mock.timers.tick(5000)
+    assert.equal(renewed.length, after, 'the heartbeat stops with the gate')
+  })
+
+  it('the CLI default kernel review fails closed when check-kernel-review.ts is missing', () => {
+    const missing = join(tmpdir(), 'kovo-no-such-dir', 'check-kernel-review.ts')
+    const r = mb.defaultKernelReview({ worktree: REPO_ROOT, base: 'HEAD' }, missing)
+    assert.equal(r.ok, false)
+    assert.match(r.note, /kernel review script missing/)
   })
 })
 

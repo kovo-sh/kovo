@@ -8,8 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { UNIVERSAL_PROVE_SDK_METHODS } from '../src/server/verify/script/plain-reproducer-shim.ts'
-import { UNIVERSAL_PROVE_OPS, VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
+import { VerifyContext } from '../worker/kovo_verify/kovo_verify.ts'
 
 type RpcCall = { op: string; args: Record<string, unknown> }
 /** A staged-SDK `VerifyContext` whose brokered RPC is the given recorder (no socket, no container). */
@@ -21,27 +20,6 @@ function stagedContext(rpc: (op: string, args: Record<string, unknown>) => unkno
   })
   return ctx
 }
-
-test('SDK surface: the shim tables and the staged SDK forward every ctx.prove.* method to its prove.<method> op', async () => {
-  for (const m of UNIVERSAL_PROVE_SDK_METHODS) {
-    assert.equal(UNIVERSAL_PROVE_OPS[m], `prove.${m}`, `ctx.prove.${m} forwards to prove.${m}`)
-  }
-  const calls: RpcCall[] = []
-  const ctx = stagedContext(
-    (op, args) => (calls.push({ op, args }), { ok: true, arm: 'cap:hop_x:promoted_1' }),
-  )
-  for (const m of UNIVERSAL_PROVE_SDK_METHODS) await ctx.prove[m]({ path: '/x' })
-  await ctx.promoteCapability({
-    exchange: { exchangeId: 'ex-1' } as never,
-    leafPath: 'json:$.token',
-  })
-  assert.deepEqual(
-    calls.map(c => c.op),
-    [...UNIVERSAL_PROVE_SDK_METHODS.map(m => `prove.${m}`), 'promoteCapability'],
-  )
-  assert.equal(calls.at(-1)!.args.exchangeId, 'ex-1')
-  assert.equal('exchange' in calls.at(-1)!.args, false)
-})
 
 test('staged SDK ctx.prove.isolation / mutation proof-call contract (normalize, hydrate, route aliases)', async () => {
   const claim = (id: string) => ({ kind: 'status', exchangeId: id, expected: [200] }) as never

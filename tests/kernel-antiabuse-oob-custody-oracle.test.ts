@@ -10,13 +10,22 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { evaluateAntiAbuseParity, type AntiAbuseExchange, type AntiAbuseParityInput } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import { attestPrincipalValue, freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
+import { evaluateAntiAbuseParity, type AntiAbuseExchange, type AntiAbuseParityInput } from '../src/server/kernel/index.ts'
 import { verifySignedOobCustodyToken, type OobCustodyBinding } from '../src/server/kernel/oracles/flow-canary.ts'
 import { evaluateXffRateLimitBypass, type XffRateLimitBypassInput } from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
 
 const CORPUS_DIR = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'tests', 'parity', 'corpus')
 
-interface AbusePin { id: string; side: 'fp' | 'tp'; oracle: 'anti_abuse_parity'; input: AntiAbuseParityInput; expected: { confirmed: boolean; rejectedBy: string | null } }
+interface AbusePin {
+  id: string
+  side: 'fp' | 'tp'
+  oracle: 'anti_abuse_parity'
+  input: Omit<AntiAbuseParityInput, 'authCustody'>
+  expected: { confirmed: boolean; rejectedBy: string | null }
+  /** Optional custody carrier namespaces observed by the login capture (default `cookie:sid`). */
+  authLifecycleNamespaces?: string[]
+}
 interface OobPin {
   id: string; side: 'fp' | 'tp'; oracle: 'oob_custody'; token: string; binding: OobCustodyBinding; consumedTokens?: string[]
   expected: { ok: boolean; reasonCode: string }
@@ -25,6 +34,26 @@ interface C10Case { id: string; side: string; expected: { confirmed: boolean }; 
 
 const cases: C10Case[] = readdirSync(CORPUS_DIR).filter(f => /^c10-fp-abuse-oob-.*\.json$/.test(f)).sort()
   .map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as C10Case)
+
+const ORIGIN = 'https://auth.example.test'
+const authCustody = freezeObservedAuthCustodyFacts({
+  verifiedLoginTargets: [{ origin: ORIGIN, method: 'POST', path: '/api/v1/auth/login' }],
+  attestedPrincipalValues: [attestPrincipalValue('alice@example.test')],
+  authLifecycleNamespaces: ['cookie:sid'],
+  idpOrigins: [],
+  publicRoutes: [],
+})
+
+function withCustody(input: AbusePin['input'], namespaces?: string[]): AntiAbuseParityInput {
+  const custody = namespaces ? freezeObservedAuthCustodyFacts({ ...authCustody, authLifecycleNamespaces: namespaces }) : authCustody
+  const { invalidBurst, validControl } = input
+  const last = invalidBurst.at(-1)
+  // These archival pins isolate latency and sequence vetoes. The cadence veto has its own pin.
+  if (last?.timestampMs != null && validControl && validControl.seq > last.seq) {
+    return { invalidBurst, validControl: { ...validControl, timestampMs: last.timestampMs + 1000 }, authCustody: custody }
+  }
+  return { ...input, authCustody: custody }
+}
 
 const runOob = (p: OobPin) => verifySignedOobCustodyToken(p.token, { ...p.binding, consumedTokens: new Set(p.consumedTokens ?? []) })
 
@@ -47,12 +76,14 @@ describe('c10 corpus pins (@kernel)', () => {
       it(`${c.id} :: ${p.side.toUpperCase()} ${p.id}`, () => {
         if (p.oracle === 'anti_abuse_parity') {
           assert.ok(c.covers.files.includes('src/server/kernel/oracles/anti-abuse-parity.ts'))
-          const v = evaluateAntiAbuseParity(p.input)
+          const input = withCustody(p.input, p.authLifecycleNamespaces)
+          const v = evaluateAntiAbuseParity(input)
           assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
           assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
-          // The XFF delegate route must agree (no seam drops the veto).
-          const viaXff = evaluateXffRateLimitBypass({ antiAbuseParity: p.input } as unknown as XffRateLimitBypassInput)
-          assert.equal(viaXff.confirmed, v.confirmed, `${p.id}: xff delegate parity`)
+          // No XFF delegate route: an anti-abuse-only input must never be relabeled as an XFF verdict.
+          const viaXff = evaluateXffRateLimitBypass({ antiAbuseParity: input } as unknown as XffRateLimitBypassInput)
+          assert.equal(viaXff.confirmed, false, `${p.id}: xff must fail closed on antiAbuseParity-only input`)
+          assert.equal(viaXff.rejectedBy, 'xff_malformed_input', p.id)
         } else {
           assert.ok(c.covers.files.includes('src/server/kernel/oracles/flow-canary.ts'))
           const r = runOob(p)
@@ -64,7 +95,6 @@ describe('c10 corpus pins (@kernel)', () => {
   }
 })
 
-const ORIGIN = 'https://auth.example.test'
 const BASE_TS = 1_796_200_000_000
 const guess = (i: number, latencyMs?: unknown): AntiAbuseExchange => ({
   exchangeId: `g-${i}`, seq: i + 1, origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/auth/login', status: 401,
@@ -75,16 +105,16 @@ const guess = (i: number, latencyMs?: unknown): AntiAbuseExchange => ({
 })
 const control = (seq: number): AntiAbuseExchange => ({
   exchangeId: 'ctrl', seq, origin: ORIGIN, method: 'POST', pathAndQuery: '/api/v1/auth/login', status: 200,
-  timestampMs: BASE_TS + seq * 1000, requestHeaders: { 'content-type': 'application/json' },
+  timestampMs: BASE_TS + (seq - 1) * 1000, requestHeaders: { 'content-type': 'application/json' },
   requestBody: { email: 'alice@example.test', password: 'valid-account-credential' },
   responseHeaders: { 'content-type': 'application/json', 'set-cookie': 'sid=v; HttpOnly' }, responseBody: '{"ok":true,"sessionId":"s1"}',
 })
 const burstInput = (lat: readonly unknown[]): AntiAbuseParityInput =>
-  ({ invalidBurst: lat.map((l, i) => guess(i, l)), validControl: control(lat.length + 1) })
+  ({ invalidBurst: lat.map((l, i) => guess(i, l)), validControl: control(lat.length + 1), authCustody })
 const RAMP = Array.from({ length: 15 }, (_, i) => 50 * 1.4 ** i)
 
 describe('anti_abuse_parity progressive-latency tarpit veto (@kernel)', () => {
-  it('leaves latency-free bursts (current host wiring) untouched: existing TPs still confirm', () => {
+  it('allows complete custody and cadence evidence on latency-free historical bursts', () => {
     assert.equal(evaluateAntiAbuseParity(burstInput(Array(15).fill(undefined))).confirmed, true)
   })
 

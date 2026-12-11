@@ -24,7 +24,7 @@ import {
   type XffRateLimitBypassInput,
   type XffRateLimitExchange,
 } from '../../src/server/kernel/index.ts'
-import type { RecordedRequestExchange } from '../../src/server/trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../../src/server/core/ports/recorded-exchange.ts'
 
 export type ModernSaasParityRequest =
   | {

@@ -76,13 +76,6 @@ export function isLiveRuntimeVerificationRun(
   return supportsVerifyScript && run.capabilityTier > 0 && run.sourceMode !== 'prepared'
 }
 
-export interface InlineDeferredFindingCandidate {
-  assetId: string
-  finding: Finding
-  sourceOrigins: string[]
-  validFactIds: string[]
-}
-
 /** D2: needs_review note when a replay's confirmed ProofReceipt class has no canonical taxonomy entry. */
 export function replayUnclassifiedConfirmationNote(
   replay: Pick<ReplayVerificationResult, 'receipt'>,
@@ -116,7 +109,7 @@ export function deriveReplayOutcomeStatus(
   return { staticSpec, isStaticAst, finalStatus, verificationTier }
 }
 
-export function extractSpecEndpointAndMethod(
+function extractSpecEndpointAndMethod(
   spec: DeclarativeReplaySpec,
   replay: Pick<ReplayVerificationResult, 'receipt' | 'exchanges'>,
 ): { endpoint: string | null; method: string | null } {

@@ -2,15 +2,10 @@
  * Baseline object-ID key generalization: `extractBaselineObjectIds` must carry server-generated identifiers named
  * `universalIdentifier` / `uid` / `resourceIdentifier` / `<noun>Id` (row primary keys), while FK references beside a
  * self-identifier, envelope scalars (`requestId` / `traceId`), repeated scope containers (`workspaceId`), and low-entropy
- * values stay excluded (0 FP). Mode-2 `baseline_read` must plan from a `{ id, universalIdentifier }` GraphQL listing.
+ * values stay excluded (0 FP).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
-import type { TraceStep } from '../src/server/verify/compiler/trace-witness-plan.ts'
-import { planBaselineReadArms } from '../src/server/verify/compiler/trace-witness-modes.ts'
 import {
   baselineIdKeyKind,
   extractBaselineObjectIds,
@@ -102,96 +97,4 @@ test('tenant-container, telemetry, FK-reference keys and low-entropy values are 
     ]),
     [],
   )
-})
-
-const ORIGIN = 'http://127.0.0.1:1'
-const persona = (handle: string, tenantRef: string): ResolvedPersona =>
-  ({
-    id: `p_${handle}`,
-    handle,
-    roleLabel: handle,
-    tenantRef,
-    privilege: 'owner',
-    originAllowlist: [ORIGIN],
-  }) as never
-
-function gqlStep(
-  seq: number,
-  actor: string,
-  query: string,
-  variables: Record<string, unknown>,
-  response: unknown,
-): TraceStep {
-  const body = JSON.stringify({ query, variables })
-  const headers = { 'content-type': 'application/json' }
-  const fact = {
-    exchangeId: `x${seq}`,
-    seq,
-    origin: ORIGIN,
-    method: 'POST',
-    pathAndQuery: '/metadata',
-    status: 200,
-    requestHeaders: headers,
-    rawRequestBody: body,
-    responseHeaders: headers,
-    rawResponseBody: JSON.stringify(response),
-    actor,
-  } as never
-  return {
-    fact,
-    persona: actor,
-    tpl: decodeTemplate({ origin: ORIGIN, method: 'POST', path: '/metadata', headers, body }),
-  }
-}
-
-test('Mode-2 baseline_read plans from a { id, universalIdentifier } listing queried by universalIdentifier', () => {
-  const personas = new Map([
-    ['victim', persona('victim', 'ws-a')],
-    ['attacker', persona('attacker', 'ws-b')],
-  ])
-  const listQ =
-    'query FindManyApplicationRegistrations { findManyApplicationRegistrations { id universalIdentifier name } }'
-  const victimList = gqlStep(
-    1,
-    'victim',
-    listQ,
-    {},
-    {
-      data: { findManyApplicationRegistrations: [{ id: U1, universalIdentifier: U2, name: 'A' }] },
-    },
-  )
-  const attackerList = gqlStep(
-    2,
-    'attacker',
-    listQ,
-    {},
-    {
-      data: { findManyApplicationRegistrations: [{ id: U3, universalIdentifier: U4, name: 'B' }] },
-    },
-  )
-  const terminal = gqlStep(
-    3,
-    'attacker',
-    'query FindApp($universalIdentifier: String!) { findApplicationRegistrationByUniversalIdentifier(universalIdentifier: $universalIdentifier) { id name } }',
-    { universalIdentifier: U2 },
-    { data: { findApplicationRegistrationByUniversalIdentifier: { id: U1, name: 'A' } } },
-  )
-  const plan = planBaselineReadArms({
-    sourceLog: new HostFactLog(),
-    personas,
-    steps: [victimList, attackerList, terminal],
-    terminal,
-    hops: [],
-    hasVictimSeedSetup: false,
-    hasSetupFreeRbac: false,
-    allowedTenantHeaders: new Set(),
-    tenantHeadersByTenant: new Map(),
-    templateOf: () => {
-      throw new Error('unused: all exchanges are cited steps')
-    },
-  })
-  assert.ok(plan, 'expected a Mode-2 baseline_read plan')
-  assert.equal(plan.baselineId, U2)
-  assert.equal(plan.victimBaseline, victimList)
-  assert.equal(plan.attackerBaseline, attackerList)
 })

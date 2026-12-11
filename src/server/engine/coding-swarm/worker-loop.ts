@@ -73,7 +73,8 @@ import {
 } from './run-artifacts.ts'
 import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explore-state.ts'
 import { spillOversizedOutput } from './spill-output.ts'
-import { runKovoBoardCommand, WorkerActivity } from './worker-activity.ts'
+import { WorkerActivity } from './worker-activity.ts'
+import { SourceLeadEmitter } from './source-leads.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
 import type { SwarmLlmMessage, SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 
@@ -216,6 +217,7 @@ class MinimalCodingWorker {
   /** Host progress meter; `null` when the engine bound no budget / deadline into this worker. */
   private readonly progress: TurnProgress | null
   private readonly activity: WorkerActivity
+  private readonly leads: SourceLeadEmitter // own board leads + final reply -> the durable run board at emission
 
   private readonly o: MinimalWorkerOptions
   private readonly toolHandlers: CodingSwarmToolHandlers = {
@@ -234,6 +236,7 @@ class MinimalCodingWorker {
     this.systemPrompt = buildWorkerSystemPrompt(o.rt, o.target, sessionKindOf(o.role))
     this.now = o.nowMs ?? Date.now
     this.activity = o.activity ?? new WorkerActivity()
+    this.leads = new SourceLeadEmitter(o)
     const bound = o.budgetUsd !== undefined || o.deadlineMs !== undefined
     this.progress = !bound
       ? null
@@ -342,6 +345,7 @@ class MinimalCodingWorker {
           await this.append({ role: 'user', content: notice }, { metadata: { narration: true } })
           continue
         }
+        if (textOnly.kind === 'reply') this.leads.finalReply(res.text) // persisted before the session ends
         stopReason = textOnly.kind === 'exhausted' ? 'empty_response' : 'finished'
         break
       }
@@ -579,7 +583,7 @@ class MinimalCodingWorker {
   private async kovoRun(argv: string[], stdin: string | undefined): Promise<ToolOutput> {
     const help = kovoRunHelpOf(argv) // zero-LLM registry help, audit mode too: no parse, script, round or egress
     if (help !== null) return help
-    const refused = role.kovoRunRefusal(this.o.role, this.swarmCounter)
+    const refused = role.kovoRunRefusal(this.o.role, this.swarmCounter, argv)
     if (refused !== null) return refused
     const args = parseKovoRunArgv(argv)
     if (typeof args === 'string') {
@@ -755,7 +759,7 @@ class MinimalCodingWorker {
 
   private kovoBoard(argv: string[], stdin: string | undefined): ToolOutput {
     this.counter('tool.kovo_board')
-    return runKovoBoardCommand(this.o.board, this.o.workerId, argv, stdin)
+    return this.leads.runBoardCommand(argv, stdin)
   }
 
   /** Physical overflow guard ONLY: at the registered checkpoint ratio, checkpoint and start a fresh session. */

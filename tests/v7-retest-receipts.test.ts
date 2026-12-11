@@ -4,7 +4,7 @@
  * Typed floor recipe runners are retired. These tests pin:
  *   1. a persisted `{ recipeId, args }` envelope still survives the persisted-spec schema,
  *   2. a legacy recipe-owned record retests `inconclusive` (retired), never `reproduced`/`fixed`,
- *   3. retired race_burst envelopes are not summarized as runtime-verified floor recipes.
+ *   3. only a sha-bound kernel_oracle corroboration exports as runtime-verified (no recipe/script/runner promotion).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -137,12 +137,86 @@ test('v7 retest receipts: retired race_burst floor envelopes are not summarized 
     const summary = summarizeVerifiedReplaySpec(spec)
     assert.equal(summary.currency, 'legacy', `${spec.kind} + retired race_burst recipe must not export as floor_recipe`)
     assert.equal(summary.verificationTier, 'unverified')
-    assert.equal(summary.recipeId, undefined)
   }
 
-  // The active conserved_balance recipe still confirms the race_burst spec kind.
-  const active = summarizeVerifiedReplaySpec(raceSpec('conserved_balance'))
-  assert.equal(active.currency, 'floor_recipe')
-  assert.equal(active.verificationTier, 'runtime')
-  assert.equal(active.recipeId, 'conserved_balance')
+  // No floor recipe executes on retest any more, so even an active recipe id is never runtime-verified.
+  const active = summarizeVerifiedReplaySpec(raceSpec('conserved_balance'), { proofKind: 'floor_recipe' })
+  assert.deepEqual(active, { currency: 'legacy', verificationTier: 'unverified', specKind: 'race_burst', proofKind: 'floor_recipe' })
+})
+
+test('v7 retest receipts: only a sha-bound kernel_oracle corroboration exports as runtime-verified', () => {
+  const origin = 'http://127.0.0.1:9'
+  const sha = 'a'.repeat(64)
+  const base = {
+    version: 1 as const,
+    kind: 'http_chain' as const,
+    title: 'Persisted proof envelope',
+    cwe: 'CWE-639',
+    category: 'bola',
+    severity: 'high' as const,
+    severityRationale: 'Cross-tenant object read.',
+    impact: 'Tenant B reads tenant A objects.',
+    remediation: 'Scope object lookups by tenant.',
+    recheckInstructions: 'Re-run the proof.',
+    origin,
+    steps: [
+      { id: 'c1', role: 'control', description: 'owner read', request: { origin, method: 'GET', pathAndQuery: '/api/items/1' } },
+      { id: 'p1', role: 'probe', description: 'foreign read', request: { origin, method: 'GET', pathAndQuery: '/api/items/1' } },
+    ],
+  }
+  const agentScript = (verdict: 'confirmed' | 'dismissed' | 'inconclusive') => ({
+    kind: 'agent_script',
+    runtime: 'ts',
+    script: 'await kovo.get("/api/items/1")',
+    scriptSha256: sha,
+    verdict,
+    confirmedAt: 1,
+  })
+  const kernelCorroboration = {
+    kind: 'modern_saas_corroborated',
+    oracleId: 'xff_ratelimit_bypass',
+    verdict: 'confirmed',
+    exchangeIds: ['gx-1'],
+    receiptSha256: sha,
+    confirmedAt: 1,
+  }
+  const legacy = (specKind: string | null) => ({ currency: 'legacy', verificationTier: 'unverified', specKind })
+
+  // Agent-script envelopes of every verdict (even with a matching host sha) stay legacy: none re-runs on retest.
+  for (const verdict of ['confirmed', 'dismissed', 'inconclusive'] as const) {
+    const spec = { ...base, agentScript: agentScript(verdict) }
+    assert.equal(declarativeReplaySpecSchema.safeParse(spec).success, true)
+    assert.deepEqual(summarizeVerifiedReplaySpec(spec, { proofScriptSha256: sha }), legacy('http_chain'), verdict)
+  }
+
+  // Retired typed-runner kinds (schema-valid or not) are never runtime- or static-verified.
+  assert.deepEqual(summarizeVerifiedReplaySpec({ kind: 'rce_proof', origin }), legacy('rce_proof'))
+  const staticSpec = {
+    ...base,
+    kind: 'static_ast_proof' as const,
+    steps: undefined,
+    repo: 'acme/app',
+    file: 'src/app.ts',
+    startLine: 10,
+    endLine: 12,
+    engine: 'opengrep',
+    ruleOrPattern: 'render($X)',
+    runtimeProofGap: 'Static sink verified without live execution.',
+  }
+  assert.equal(declarativeReplaySpecSchema.safeParse(staticSpec).success, true)
+  assert.deepEqual(summarizeVerifiedReplaySpec(staticSpec), legacy('static_ast_proof'))
+
+  // Kernel corroboration without, or with a mismatched, host-bound sha stays legacy.
+  const corroborated = { ...base, kernelCorroboration }
+  assert.deepEqual(summarizeVerifiedReplaySpec(corroborated), legacy('http_chain'))
+  assert.deepEqual(summarizeVerifiedReplaySpec(corroborated, { proofScriptSha256: 'b'.repeat(64) }), legacy('http_chain'))
+
+  // The sha-bound kernel_oracle corroboration is the only runtime currency.
+  assert.deepEqual(summarizeVerifiedReplaySpec(corroborated, { proofScriptSha256: sha.toUpperCase() }), {
+    currency: 'kernel_oracle',
+    verificationTier: 'runtime',
+    specKind: 'http_chain',
+    proofKind: 'modern_saas_corroborated',
+    scriptSha256: sha,
+  })
 })

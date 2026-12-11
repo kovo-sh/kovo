@@ -13,6 +13,7 @@ import {
   isHttpAuthDenied,
   isHttpDeniedOrNotFound,
 } from '../kernel/fact-graph/predicates.ts'
+import { foldStatus, outcomeIsClientRejection } from '../kernel/support/typed-outcome.ts'
 import {
   AUTH_BYPASS_PARAM_KEY_RE,
   AUTH_OR_BYPASS_HEADER_RE,
@@ -727,6 +728,47 @@ function checkControlContractParity(
   return null
 }
 
+/**
+ * SE-53-09: a denied same-verb control that drops a non-credential request header the probe carried (e.g. an
+ * anti-forgery token) is denied by its own omission, not by the boundary. Credential/bypass carriers (the persona or
+ * bypass axis), header-borne contract axes, and representation metadata on a payload-axis contract are exempt.
+ */
+function controlOmittedProbeHeaders(
+  control: ControlLegitimacyExchange,
+  probe: ControlLegitimacyExchange,
+  contract: OracleControlContract,
+): string[] {
+  const axes = contract.differsOnlyIn
+  if (
+    !control.requestHeaders ||
+    contract.role === 'denied_unauthenticated' ||
+    axes.includes('bypass_artifact') ||
+    axes.includes('cache_poison_input') ||
+    !outcomeIsClientRejection(foldStatus(control.status)) ||
+    (control.method ?? '').trim().toUpperCase() !== (probe.method ?? '').trim().toUpperCase() ||
+    (contract.role === 'denied_revoked' && hasSharedSealedCapability(control, probe))
+  )
+    return []
+  const ctl = canonicalHeaderMap(control.requestHeaders),
+    prb = canonicalHeaderMap(probe.requestHeaders),
+    wp = probe.wireCredentialProvenance
+  const credential = toLowerSet([
+    ...(wp?.callerAuthHeaderNames ?? []),
+    ...(wp?.vaultHeaderNames ?? []),
+  ])
+  const payloadAxis = axes.includes('request_payload')
+  return Object.keys(prb)
+    .filter(
+      k =>
+        Boolean(prb[k]) &&
+        !ctl[k] &&
+        !AUTH_OR_BYPASS_HEADER_RE.test(k) &&
+        !credential.has(k) &&
+        !(payloadAxis && k.startsWith('content-')),
+    )
+    .sort()
+}
+
 function checkControlSelfSabotage(
   control: ControlLegitimacyExchange,
   probe: ControlLegitimacyExchange | null | undefined,
@@ -747,6 +789,13 @@ function checkControlSelfSabotage(
   }
   const parityErr = checkControlContractParity(control, probe, contract)
   if (parityErr) return parityErr
+  const omitted = probe ? controlOmittedProbeHeaders(control, probe, contract) : []
+  if (omitted.length > 0) {
+    return r317(
+      `denied control omits request header(s) [${omitted.join(', ')}] the same-verb probe carried ` +
+        '(self-sabotaged control).',
+    )
+  }
   if (
     !(
       contract.role === 'denied_unauthenticated' ||
@@ -980,6 +1029,41 @@ function hydratableEntryToImpactStep(e: HydratableEntry): ImpactStep {
   }
 }
 
+const idList = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+const plainRec = (v: unknown): Record<string, unknown> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+
+/**
+ * SE-53-09: every declared pre-chain control (any arm) plus every `control`-arm exchange inside the host-declared
+ * citation scope (`econCtx` terminal hop / cited ids, caller `exchangeIds`; the whole transcript index when nothing is
+ * declared), restricted to the probe's own route template — controls on other hops' surfaces (multi-hop ablations) are
+ * bound by their causal edges, not by this probe. Each one must pass `assertLegitimateControl`.
+ */
+function scopedV8ControlEntries(
+  scope: unknown,
+  idx: HydratableTranscriptIndex,
+  probe: HydratableEntry,
+): HydratableEntry[] {
+  const sc = plainRec(scope),
+    ec = plainRec(sc?.econCtx)
+  const routeOf = (e: HydratableEntry): string =>
+    normalizeRouteTemplate(e.step.route ?? e.step.pathAndQuery)
+  const probeRoute = routeOf(probe)
+  const resolve = (ids: readonly string[]): HydratableEntry[] =>
+    ids.flatMap(id => idx.entriesById.get(id) ?? [])
+  const cited = [
+    ...idList(ec?.termHopExchangeIds),
+    ...idList(ec?.citedExchangeIds),
+    ...idList(sc?.exchangeIds),
+  ]
+  const pool = ec || cited.length > 0 ? resolve(cited) : [...idx.entriesById.values()]
+  return [
+    ...resolve(idList(ec?.preChainControlExchangeIds)),
+    ...pool.filter(e => e.step.arm === 'control'),
+  ].filter(e => probeRoute !== '' && routeOf(e) === probeRoute)
+}
+
 /** Extract denied control(s), primary probe, and full transcript steps for a hydrated v8 family input (`R3-17`). */
 export function extractV8KernelStageContext(
   family: V8OracleFamilyId,
@@ -1047,7 +1131,15 @@ export function extractV8KernelStageContext(
       }
     }
   }
-
+  // A resolved spec control is still required; the scoped arms only supplement it (never substitute).
+  if (controlEntries.length > 0 && probeEntry && hydrated.controlScope !== undefined) {
+    const seen = new Set([...controlEntries.map(e => e.exchangeId), probeEntry.exchangeId])
+    for (const e of scopedV8ControlEntries(hydrated.controlScope, idx, probeEntry)) {
+      if (seen.has(e.exchangeId)) continue
+      seen.add(e.exchangeId)
+      controlEntries.push(e)
+    }
+  }
   const allEntries = [...idx.entriesById.values()]
   return {
     controls: controlEntries.map(transcriptEntryToControlExchange),

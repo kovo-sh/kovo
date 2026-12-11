@@ -28,7 +28,7 @@
  * drained by `registerRunDisposer`.
  */
 import type { CapturedWireFrame, CapturedWireVaultPort } from '../core/ports/run-graph.ts'
-import { decodeProtocolRequest, decodeProtocolResponse } from '../protocol/index.ts'
+import { decodeProtocolRequest, decodeProtocolResponse } from '../protocol/operation-ir.ts'
 import { BidirectionalSlotCodec, type SlotNode, type SlotTree, type WireEnvelopeOutput } from '../protocol/slot-codec.ts'
 import { isOpaqueResourceId } from '../resource-harvest.ts'
 import { registerRunDisposer } from '../run-disposers.ts'

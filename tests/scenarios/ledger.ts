@@ -18,7 +18,7 @@
  *
  * Defensive QA framing: signals are control-vs-variant triage labels, never verdicts or probe strings.
  */
-import { decodeProtocolRequest, decodeProtocolResponse, type ProtocolRequestInput } from '../../src/server/protocol/index.ts'
+import { decodeProtocolRequest, decodeProtocolResponse, type ProtocolRequestInput } from '../../src/server/protocol/operation-ir.ts'
 import { collectDataAccessObligations, type OrmObligationAdapter } from '../../src/server/discovery/audit/data-access-obligations.ts'
 import { POLYGLOT_ORM_ADAPTERS } from '../../src/server/discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
 import { pythonDjangoSqlaAdapter } from '../../src/server/discovery/audit/orm-adapters/python-django-sqla.ts'

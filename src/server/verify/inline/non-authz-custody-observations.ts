@@ -9,13 +9,13 @@
  * Nothing here decides a verdict: missing or malformed host evidence stays absent so the kernel rejects fail-closed.
  */
 import type { BrowserExecutionAttestation } from '../../boundary/browser/scoped-browser-types.ts'
+import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type {
   BrowserExecInput,
   BrowserNavigation,
   BrowserWriteStep,
 } from '../../kernel/oracles/browser-exec.ts'
 import type { TranscriptStore } from '../../verify-claims.ts'
-import { parseJsonSafe } from './verify-prove-handlers-shared.ts'
 
 // ===== serial_twin_race: fresh-state custody + conserved-state readbacks =====
 
@@ -83,7 +83,9 @@ function readbackValue(
   if (batch.some(b => b?.request?.origin !== rec.request?.origin)) return null
   const seqs = batch.map(b => b?.seq ?? Number.NaN)
   const bracketed = side === 'before' ? rec.seq < Math.min(...seqs) : rec.seq > Math.max(...seqs)
-  return bracketed ? numberAtPath(parseJsonSafe(transcript.body(readId)), path) : null
+  return bracketed
+    ? numberAtPath(safeJsonParse<unknown>(transcript.body(readId) ?? '', undefined), path)
+    : null
 }
 
 /** Kernel state fields of one twin batch from its host custody (`sharedStateId` for `shared_state`). */

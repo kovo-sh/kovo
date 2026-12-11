@@ -1,0 +1,57 @@
+/** Settings → model profile sheet: pure form-value helpers (no React) behind `ModelProfileSheet`. */
+import type { PublicModelProfile } from '../../domain.ts'
+
+/**
+ * Fields the server derives when a save omits them: the context window via `discoverContextWindow`, prices via
+ * `normalizeModelProfilePricingInput` (conservative fallback for non-default models). The form leaves them blank
+ * unless the operator (or the profile being edited, for the same model) supplies a real value.
+ */
+export const AUTO_LIMIT_FIELDS = [
+  'contextWindow',
+  'inputCostPerMtok',
+  'cachedInputCostPerMtok',
+  'outputCostPerMtok',
+] as const
+export type AutoLimitField = (typeof AUTO_LIMIT_FIELDS)[number]
+
+/** Prefilled sheet values; an `undefined` auto field renders blank so the server decides it. */
+export type ProfileFormDefaults = Omit<
+  PublicModelProfile,
+  'id' | 'healthState' | 'cooldownUntil' | 'lastError' | 'updatedAt' | AutoLimitField
+> &
+  Partial<Pick<PublicModelProfile, AutoLimitField>>
+
+/** Reads the auto fields, omitting blanks: `Number('') === 0` would save a $0 price and zero the USD hard cap. */
+export function readAutoLimitFields(
+  form: Pick<FormData, 'get'>,
+): Partial<Record<AutoLimitField, number>> {
+  const values: Partial<Record<AutoLimitField, number>> = {}
+  for (const field of AUTO_LIMIT_FIELDS) {
+    const raw = form.get(field)
+    const text = typeof raw === 'string' ? raw.trim() : ''
+    if (text !== '') values[field] = Number(text)
+  }
+  return values
+}
+
+/**
+ * Prefill for an untouched auto field after the model ID changes: the source profile's value only while the model
+ * still matches it, so another model's window and prices are never resubmitted as explicit values.
+ */
+export function autoLimitPrefill(
+  defaults: ProfileFormDefaults,
+  field: AutoLimitField,
+  model: string,
+): string {
+  const value = model.trim() === defaults.model ? defaults[field] : undefined
+  return value === undefined ? '' : String(value)
+}
+
+/** Narrows a submitted `<select>` value to its option tuple, falling back when it is absent or unknown. */
+export function pickOption<T extends string>(
+  options: readonly T[],
+  raw: FormDataEntryValue | null,
+  fallback: T,
+): T {
+  return options.find(option => option === raw) ?? fallback
+}

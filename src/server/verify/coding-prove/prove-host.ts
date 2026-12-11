@@ -30,6 +30,7 @@ import {
   type RejectedProofRounds,
   type RejectedRoundRecord,
 } from './prove-rejection-diagnostics.ts'
+import { proveRejectionDetailOf } from './prove-rejection-detail.ts'
 import { ProveHttpTransportError, settlementTransportRejection } from './prove-transport-error.ts'
 import {
   compileProveScript,
@@ -67,14 +68,19 @@ import {
 import { settleRound } from './prove-host-settlement.ts'
 import {
   lintProofScriptBeforeRun,
+  ORACLE_CAPABILITY_UNAVAILABLE,
   proofContractChecklist,
   tenantCountOf,
+  type OracleCapabilityStatus,
 } from './prove-preflight-linter.ts'
+import { FS_SENTINEL_UNAVAILABLE } from './prove-host-ports.ts'
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 
 export const DEFAULT_PROVE_ROUND_TIMEOUT_MS = 30_000
 
 export type { CodingProveRejection, CodingProveHostOptions, CodingProvePersonaInfo }
+
+const ORACLE_AVAILABLE: OracleCapabilityStatus = Object.freeze({ available: true })
 
 /** Per-call `runProofScript` options: `dryRun` runs the static preflight + contract checklist only (0 sends). */
 export interface ProveRunOptions {
@@ -124,10 +130,25 @@ export class CodingProveHost {
     this.onOutcome = opts.onOutcome
   }
 
-  /** Canonical routable oracles (`ORACLE_ROUTES`) plus registered kernel v8 families — every name routes. */
+  /**
+   * Canonical routable oracles (`ORACLE_ROUTES`) plus registered kernel v8 families — every name routes — minus those
+   * this host's runtime capabilities cannot settle (`oracleCapabilityStatus`).
+   */
   listOracles(): readonly string[] {
     const v8 = [...this.core.kernel.terminalOracles.listRegisteredV8Families()].sort()
-    return Object.freeze([...new Set([...CANONICAL_PROVE_ORACLES, ...v8])])
+    const names = [...new Set([...CANONICAL_PROVE_ORACLES, ...v8])]
+    return Object.freeze(names.filter(name => this.oracleCapabilityStatus(name).available))
+  }
+
+  /**
+   * Whether this host can settle `oracle` with its actual runtime capabilities: a `file_boundary` route needs a
+   * target-reachable FS sentinel mount (`fsSentinels` not `unavailable`). Every other route is host-settleable.
+   */
+  oracleCapabilityStatus(oracle: string): OracleCapabilityStatus {
+    const fs = this.core.fsSentinels
+    if (resolveOracleRoute(oracle)?.settlement === 'file_boundary' && fs.kind === 'unavailable')
+      return { available: false, reason: `${FS_SENTINEL_UNAVAILABLE}: ${fs.reason}` }
+    return ORACLE_AVAILABLE
   }
 
   /** The preflight routability decision for `oracle`: route table, registered v8 family, or kernel vulnClass. */
@@ -308,11 +329,13 @@ export class CodingProveHost {
     }
     const lint = lintProofScriptBeforeRun(input, {
       routesOracle: name => this.routesOracle(name),
-      listOracles: () => this.listOracles(),
+      oracleCapabilityStatus: name => this.oracleCapabilityStatus(name),
       tenantCount: tenantCountOf(this.core.personaMap.values()),
     })
     if (lint) {
       const { diagnostic: d } = lint
+      if (d.code === ORACLE_CAPABILITY_UNAVAILABLE)
+        this.core.onCounter?.('coding_prove.preflight.oracle_capability_unavailable')
       const { rejected } = reject(d.code, renderPreflightDiagnostic(d, this.core.onCounter))
       // Script-text lints carry the script error class + line; call-shape lints (oracle / args) carry neither.
       const scriptFacts = lint.scriptError
@@ -461,6 +484,11 @@ export class CodingProveHost {
         result: r,
         notes,
         onCounter: this.core.onCounter,
+        detail: proveRejectionDetailOf({
+          result: r,
+          exchanges,
+          guardAnchors: this.core.guardAnchors,
+        }),
       })
     }
     const [notes1, ex1] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]

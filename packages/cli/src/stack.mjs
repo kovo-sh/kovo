@@ -13,7 +13,8 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSyn
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { httpRequest } from './http.mjs'
-import { CliError, parseIntOption, redactSecrets } from './util.mjs'
+import { redactText } from './fix-prompt.mjs'
+import { CliError, STATE_FILE, isNonTerminalRunStatus, parseIntOption, readState, stackConnection } from './util.mjs'
 import { CLI_VERSION, DEFAULT_IMAGE_TAG, IMAGE_TAG_RE, compareVersions, imagesForTag } from './version.mjs'
 import { checkHealth, listWorkspace, mintPairingLink, normalizeServerUrl, resolveConnection, resolveHome, writeSession, TOKEN_RE } from './rpc.mjs'
 
@@ -25,7 +26,7 @@ export const COMPOSE_FILE = 'docker-compose.yml'
 export const SECCOMP_FILE = join('docker', 'chromium-seccomp.json')
 export const PIN_FILE = 'compose.kovo-cli.yml'
 export const USER_OVERRIDE_FILE = 'compose.override.yml'
-export const STATE_FILE = 'kovo-cli.json'
+export { STATE_FILE, readState }
 export const DEFAULT_PORT = 8000
 export const DEFAULT_BIND = '127.0.0.1'
 export const DEFAULT_PROJECT = 'kovo'
@@ -42,15 +43,6 @@ export function stackPaths(home) {
     userOverride: join(home, USER_OVERRIDE_FILE),
     state: join(home, STATE_FILE),
     env: join(home, '.env'),
-  }
-}
-
-export function readState(home) {
-  try {
-    const parsed = JSON.parse(readFileSync(stackPaths(home).state, 'utf8'))
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
   }
 }
 
@@ -166,19 +158,8 @@ export function resolveStackConfig(ctx, home, flags = {}, { forUp = false } = {}
   const workerImage = pick(ctx.env.KOVO_WORKER_IMAGE, images.workerImage)
   const project = String(pick(ctx.env.KOVO_COMPOSE_PROJECT, state.project, DEFAULT_PROJECT))
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(project)) throw new CliError('KOVO_COMPOSE_PROJECT must be a lowercase compose project name.')
-  const connectHost = bind === '0.0.0.0' || bind === '::' || bind === 'localhost' ? '127.0.0.1' : bind.includes(':') ? `[${bind}]` : bind
-  return {
-    home,
-    port,
-    bind,
-    tag,
-    kovoImage,
-    workerImage,
-    project,
-    url: `http://${connectHost}:${port}`,
-    // Kovo only answers on loopback origins (or KOVO_PUBLIC_ORIGIN); the Host/Origin we present.
-    origin: `http://127.0.0.1:${port}`,
-  }
+  // Kovo only answers on loopback origins (or KOVO_PUBLIC_ORIGIN): `origin` is the Host/Origin we present.
+  return { home, port, bind, tag, kovoImage, workerImage, project, ...stackConnection({ bind, port }) }
 }
 
 /** Environment passed to `docker compose` (exact variable names used by docker-compose.yml). */
@@ -517,7 +498,6 @@ export async function cmdLogin(ctx, flags) {
 
 export const RELEASES_LATEST_API = 'https://api.github.com/repos/kovo-sh/kovo/releases/latest'
 export const UPGRADE_COMMAND = 'npx @kovo-sh/cli@latest upgrade'
-const ACTIVE_RUN_STATUSES = new Set(['running', 'queued'])
 const RELEASE_TAG_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 /** `-1 | 0 | 1` with SemVer prerelease ordering at the core-version tie (`0.0.7-rc.1 < 0.0.7`). */
@@ -594,14 +574,15 @@ export async function maybePrintUpdateHint(ctx, flags, currentTag) {
 function activeRuns(workspace) {
   const seen = new Map()
   for (const run of [...workspace.recentRuns, ...workspace.projects.map(p => p?.latestRun)]) {
-    if (run && typeof run.id === 'string' && ACTIVE_RUN_STATUSES.has(run.status)) seen.set(run.id, { id: run.id, status: run.status })
+    if (run && typeof run.id === 'string' && isNonTerminalRunStatus(run.status)) seen.set(run.id, { id: run.id, status: run.status })
   }
   return [...seen.values()]
 }
 
 /**
- * Ask the running server whether any scan is running/queued. Never throws: a stopped stack reports
- * `{ reachable: false }`, and an unauthenticated/failed lookup reports `{ checked: false, reason }`.
+ * Ask the running server whether any scan has not finished (running, queued, waiting, paused, budget-paused).
+ * A stopped stack reports `{ reachable: false }`, and an unauthenticated/failed lookup reports
+ * `{ checked: false, reason }`. An insecure or malformed session.json throws, as everywhere else in the CLI.
  * Session: KOVO_TOKEN > saved session.json for this URL > the container's local session (local stack).
  */
 export async function detectActiveScans(ctx, config, flags = {}) {
@@ -609,16 +590,11 @@ export async function detectActiveScans(ctx, config, flags = {}) {
   try {
     conn = flags.url ? { url: normalizeServerUrl(flags.url), origin: normalizeServerUrl(flags.url) } : { url: config.url, origin: config.origin }
   } catch (error) {
-    return { reachable: false, checked: false, reason: redactSecrets(error?.message ?? error), active: [] }
+    return { reachable: false, checked: false, reason: redactText(error?.message ?? error, { max: 200 }), active: [] }
   }
   const health = await checkHealth(ctx, conn, { timeoutMs: 3_000 })
   if (!health.ok) return { reachable: false, checked: true, reason: 'not running', active: [] }
-  let token
-  try {
-    token = resolveConnection(ctx, { url: conn.url, home: config.home }).token
-  } catch {
-    token = undefined
-  }
+  let token = resolveConnection(ctx, { url: conn.url, home: config.home }).token
   if (!token && !flags.url) {
     try {
       token = await readContainerSessionToken(ctx, config)
@@ -631,7 +607,7 @@ export async function detectActiveScans(ctx, config, flags = {}) {
     const workspace = await listWorkspace(ctx, { ...conn, token })
     return { reachable: true, checked: true, active: activeRuns(workspace) }
   } catch (error) {
-    return { reachable: true, checked: false, reason: redactSecrets(error?.message ?? error).slice(0, 200), active: [] }
+    return { reachable: true, checked: false, reason: redactText(error?.message ?? error, { max: 200 }), active: [] }
   }
 }
 
@@ -654,6 +630,8 @@ export async function cmdUpgrade(ctx, flags) {
   await assertDockerPreflights(ctx)
 
   const scans = await detectActiveScans(ctx, config, flags)
+  // Fail closed: an unchecked running server is treated like one with active scans.
+  const unchecked = scans.reachable && !scans.checked
   if (scans.active.length) {
     if (!flags.force) {
       throw new CliError('Active scan(s) in progress — wait until they finish or re-run with --force', {
@@ -661,8 +639,13 @@ export async function cmdUpgrade(ctx, flags) {
       })
     }
     log(`[kovo] --force: upgrading with ${scans.active.length} active scan(s); they will be interrupted.`)
-  } else if (scans.reachable && !scans.checked) {
-    log(`[kovo] Could not check for active scans (${scans.reason}); continuing.`)
+  } else if (unchecked) {
+    if (!flags.force) {
+      throw new CliError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
+        hint: 'Run `kovo login` (or set KOVO_TOKEN) so the CLI can check, or re-run with --force to upgrade anyway.',
+      })
+    }
+    log(`[kovo] --force: upgrading without an active-scan check (${scans.reason}); any running scan will be interrupted.`)
   }
 
   if (!flags.tag) await maybePrintUpdateHint(ctx, flags, DEFAULT_IMAGE_TAG)
@@ -706,7 +689,7 @@ export async function cmdUpgrade(ctx, flags) {
     files,
     healthy,
     activeScans: { checked: scans.checked, count: scans.active.length },
-    forced: Boolean(flags.force && scans.active.length),
+    forced: Boolean(flags.force && (scans.active.length || unchecked)),
   }
   if (flags.json) {
     ctx.out(JSON.stringify(summary, null, 2))

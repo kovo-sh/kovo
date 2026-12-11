@@ -1,6 +1,6 @@
 /**
- * Shared public type surface for the host transcript adjudicator & declarative experiment broker
- * (re-exported verbatim from `transcript-adjudicator.ts`).
+ * Shared type surface for host choreography arms, typed missing-fact slots and choreographed adjudication outcomes
+ * (the transcript adjudicator / experiment broker runtime was retired in DEL-LEGACY W2B-2).
  */
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -9,18 +9,20 @@ import type {
   BoundKernel,
   HostCanaryMintRecord,
   IntraTenantRolePremise,
+  TenancyCanaryMode,
 } from '../../kernel/index.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
 import type { TerminalOraclePolicyContext } from '../../terminal-oracle-registry.ts'
-import type { RecordedRequestExchange } from '../../trace-proof-compiler.ts'
+import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type {
   DynamicPremiseEvalHook,
   LiveDynamicDenialWitness,
-  LiveTenancyOracleId,
-  LiveTenancyVerifyMode,
-} from '../inline/live-tenancy-verifier.ts'
+} from '../inline/live-dynamic-role-premises.ts'
 import type { V11KisSink, V11OracleClaim } from './v11-claim-adjudicator.ts'
+
+export type LiveTenancyOracleId = 'tenancy_canary' | 'intra_tenant_rbac_bfla'
+export type LiveTenancyVerifyMode = TenancyCanaryMode
 
 export type AdjudicatorBugClass =
   | 'authz_tenancy'
@@ -61,24 +63,6 @@ export interface ExperimentArm {
   readonly waitForSelector?: string
 }
 
-export interface ExperimentPlan {
-  readonly bugClass: AdjudicatorBugClass
-  readonly origin: string
-  readonly operationKey?: string
-  readonly vulnClassHint?: string
-  readonly mode?: LiveTenancyVerifyMode
-  readonly arms: readonly ExperimentArm[]
-  readonly flowCanary?: string // byte-level flow_canary
-  /** Clean replay count required before confirming live experiments (default: 2). */
-  readonly replayCount?: number
-  readonly hostMintLedger?: readonly HostCanaryMintRecord[]
-  readonly hostRolePremises?: readonly IntraTenantRolePremise[]
-  readonly autoChoreograph?: boolean
-  readonly privilegedWitnessCandidates?: readonly ExperimentArm[]
-  readonly baselineCollectionCandidates?: readonly ExperimentArm[]
-  readonly victimSeedCandidates?: readonly ExperimentArm[]
-}
-
 /** Typed missing-evidence slots replacing ad-hoc prose substring maps across tool/choreo layers. */
 export type MissingFactSlot =
   | 'privileged_control'
@@ -111,6 +95,8 @@ export interface AdjudicateTranscriptInput {
   readonly onSecondaryFkScanTruncated?: (counter: string) => void // scan-budget truncation sink (RSC Flight props projection)
   readonly runId?: string
   readonly recordedExchanges?: readonly RecordedRequestExchange[]
+  /** R305-GRANT-01: run-wide host-recorded exchanges outside this proof (kernel `priorRunGrants` veto candidates). */
+  readonly priorRunExchanges?: readonly RecordedRequestExchange[]
   readonly personas?: ReadonlyMap<string, ResolvedPersona>
   readonly terminalExchangeId?: string
   readonly ownerExchangeId?: string
@@ -160,23 +146,4 @@ export interface TranscriptAdjudicationOutcome {
   readonly replayVerifiedCount?: number
   readonly autoChoreographed?: boolean
   readonly choreographedSteps?: readonly string[]
-}
-
-export interface ExperimentBrokerTransport {
-  sendHttp(arm: ExperimentArm): Promise<{
-    readonly exchangeId: string
-    readonly status: number
-    readonly headers?: Readonly<Record<string, string>>
-    readonly body?: string
-    readonly json?: unknown
-  }>
-  sendRace?(arm: ExperimentArm): Promise<
-    ReadonlyArray<{
-      readonly exchangeId: string
-      readonly status: number
-      readonly headers?: Readonly<Record<string, string>>
-      readonly body?: string
-      readonly json?: unknown
-    }>
-  >
 }

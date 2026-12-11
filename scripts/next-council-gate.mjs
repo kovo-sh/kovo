@@ -5,10 +5,11 @@
  * + ranked top-3 slate), quietly refreshes warm-farm telemetry first (`REFRESH_DATA_FIRST`), or stays
  * 100% silent (`YIELD`). Never vibe-scheduled: every branch is a threshold on structured signals.
  *
- * Signals: `main-red.lock`, `priorities.md` `## Plan C<N>` sections (coding councils, Wave-0 %), the
+ * Signals: `main-red.lock` (`resolveKovoStatePath('gate')`), `priorities.md` `## Plan C<N>` sections (coding councils, Wave-0 %), the
  * next-council ledger (proposals, deliberating councils, snoozes, last warm-farm sweep),
  * `recall-death-map.mjs` JSON (reject clusters, UB gaps, coverage, clean-twin FP),
- * `pool-scheduler.mjs status --json` (headless headroom, weekly Claude quota), and
+ * `pool-scheduler.mjs status --json` (headless headroom, weekly Claude quota; a failed live probe YIELDs
+ * `pool_status_unavailable`), and
  * `parallel-pulse.sh --json` (`repeatPatchEscalations`). Pipeline full = `codingCouncils >= 3 ||
  * deliberatingCouncils >= 2` (`--max-coding-councils` / `--max-deliberating-councils`).
  * Diminishing returns (`RECOMMEND_TRAJECTORY_AUDIT`): completed-council recall snapshots plateau
@@ -17,7 +18,7 @@
  * State: atomic JSON ledger `${KOVO_STATE_DIR:-~/.config/kovo}/next-council-ledger.json` (`--ledger`).
  * Bitter-Lesson feeder (`AUTO_BL_AUDIT`): `signals.blAuditCandidates` ranks unaudited/stale
  * `src/server/<subdir>` debt hotspots (`scripts/lib/bl-audit-debt.mts`, ledger `--bl-audit-ledger`); a
- * full pipeline with headroom >= 30% routes the top one to its read-only Research room instead of YIELD.
+ * full pipeline with headroom >= 30% routes the top one to `@coordinator` (ephemeral Gemini audit subagent) instead of YIELD.
  * Usage: [--json] [--ledger p] [--red-lock p] [--priorities p] [--death-map-json p | --runs-dir d]
  *   [--pool-json p] [--pulse-json p] [--now iso] [--skip-telemetry-probe] [--plateau-councils n]
  *   [signal overrides...]
@@ -27,13 +28,13 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { computeDelta } from './bug-hunt-gate.mjs'
 import { autoBlAudit, collectBlAuditCandidates, recordBlAudit } from './lib/bl-audit-debt.mts'
-import { fail, isObj } from './lib/fingerprint-ledger.mjs'
+import { fail, isObj, jsonObject } from './lib/fingerprint-ledger.mjs'
+import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import {
   cmpStr,
   councilTrajectory,
@@ -54,18 +55,7 @@ import {
 } from './lib/next-council-ledger.mjs'
 import { baseApp, homeNodeFor, loadWarmFarmTopology } from './lib/warm-farm-topology.mjs'
 
-export {
-  countCouncils,
-  emptyLedger,
-  LEDGER_SCHEMA,
-  loadLedger,
-  markSweep,
-  parsePrioritiesCouncilState,
-  PROPOSAL_STATUSES,
-  recordProposal,
-  snoozeTopic,
-  TRAJECTORY_AUDIT_TOPIC,
-} from './lib/next-council-ledger.mjs'
+export { countCouncils, parsePrioritiesCouncilState } from './lib/next-council-ledger.mjs'
 
 export const SCHEMA = 'kovo.next-council-gate/v1'
 /** The canonical 8-app warm-farm certification fleet. */
@@ -78,8 +68,6 @@ export const CORE_VULN_CLASSES = Object.freeze([
   ...['sqli', 'file_upload', 'auth_state_machine'],
 ])
 export const DEFAULT_THRESHOLDS = Object.freeze({
-  /** Legacy combined cap, used only when a caller passes `activeCouncils` without the split counters. */
-  maxActiveCouncils: 2,
   maxCodingCouncils: 3,
   maxDeliberatingCouncils: 2,
   /** Consumed share of the weekly Claude quota at which the gate yields (`claude_quota_guard`). */
@@ -99,16 +87,16 @@ export const DEFAULT_THRESHOLDS = Object.freeze({
   maxNetLocDelta: 3000,
   /** Consecutive completed councils with non-increasing recallPct that recommend a trajectory audit. */
   plateauCouncils: 2,
-  /** Headless headroom (%) at which a full council pipeline backfills Research rooms (`AUTO_BL_AUDIT`). */
+  /** Headless headroom (%) at which a full council pipeline backfills BL audits (`AUTO_BL_AUDIT`). */
   minBlAuditHeadroomPct: 30,
 })
 export const TRAJECTORY_AUDIT_SKILL = '.agents/skills/trajectory-audit/SKILL.md'
 const TOP_N = 3
 const LOC_WINDOW_COUNCILS = 3
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
-const CONFIG_DIR = join(homedir(), '.config', 'kovo')
-const STATE_DIR = process.env.KOVO_STATE_DIR || CONFIG_DIR
-const GATE_DIR = process.env.KOVO_GATE_STATE_DIR || STATE_DIR
+const STATE_DIR = resolveKovoStateDir()
+// The red lock lives where merge-stream.sh writes it: `gate` never follows KOVO_STATE_DIR.
+const GATE_DIR = resolveKovoStatePath('gate')
 
 const ANTI_FP = Object.freeze({
   FUNNEL_CLIFF:
@@ -227,7 +215,7 @@ function leaseStatusFor(candidate, s) {
   const activeText = (s.activePlanTitles ?? []).join(' \n ')
   const key = candidate.topic.split(':').slice(1).join(':')
   // Only coding councils hold file leases; read-only deliberation never blocks a cutover.
-  const coding = s.codingCouncils ?? s.activeCouncils ?? 0
+  const coding = s.codingCouncils ?? 0
   if (
     coding > 0 &&
     (candidate.trigger === 'ARCH_DEBT_TRIPWIRE' || (key && activeText.includes(key)))
@@ -345,14 +333,13 @@ export function evaluateNextCouncilGate(signals, thresholds = {}) {
   const s = { ...signals }
   const nowMs = Date.parse(s.now)
   const base = { schema: SCHEMA, now: s.now }
-  // Split counters are authoritative; a bare legacy `activeCouncils` keeps the old combined cap.
-  const split = s.codingCouncils != null || s.deliberatingCouncils != null
-  const coding = split ? (s.codingCouncils ?? 0) : null
-  const deliberating = split ? (s.deliberatingCouncils ?? 0) : null
+  const coding = s.codingCouncils ?? 0
+  const deliberating = s.deliberatingCouncils ?? 0
   const summary = {
-    activeCouncils: split ? coding + deliberating : s.activeCouncils,
+    activeCouncils: coding + deliberating,
     codingCouncils: coding,
     deliberatingCouncils: deliberating,
+    staleLaunchedCouncils: s.staleLaunchedCouncils ?? [],
     claudeQuotaWeeklyPct: finiteOrNull(s.claudeQuotaWeeklyPct),
     activeWave0Pct: s.activeWave0Pct ?? null,
     queuedBlueprints: s.queuedBlueprints ?? 0,
@@ -368,9 +355,9 @@ export function evaluateNextCouncilGate(signals, thresholds = {}) {
   const yieldOn = reason => ({ ...base, action: 'YIELD', reason, signals: summary, candidates: [] })
   if (s.redLock?.present)
     return { ...yieldOn('main_red_lock'), redLockReason: s.redLock.reason ?? null }
-  const full = split
-    ? coding >= t.maxCodingCouncils || deliberating >= t.maxDeliberatingCouncils
-    : s.activeCouncils >= t.maxActiveCouncils
+  // A failed live pool probe leaves quota + headroom unknown: fail closed, never read null as healthy.
+  if (s.poolUnavailable) return yieldOn('pool_status_unavailable')
+  const full = coding >= t.maxCodingCouncils || deliberating >= t.maxDeliberatingCouncils
   const blAuto =
     full && autoBlAudit(summary.blAuditCandidates, s.headroomPct, t.minBlAuditHeadroomPct)
   if (blAuto) return { ...yieldOn('council_pipeline_full'), action: 'AUTO_BL_AUDIT', ...blAuto }
@@ -534,13 +521,7 @@ async function loadDeathMap(o, sources) {
 
 /** Council load signals; a `--coding-councils` override wins over the counted coding councils. */
 function councilLoad(ov, counted) {
-  const codingCouncils = ov.codingCouncils ?? counted.codingCouncils
-  const { deliberatingCouncils } = counted
-  return {
-    activeCouncils: codingCouncils + deliberatingCouncils,
-    codingCouncils,
-    deliberatingCouncils,
-  }
+  return { ...counted, codingCouncils: ov.codingCouncils ?? counted.codingCouncils }
 }
 
 /** Gather every gate input from host state; overrides (`o.overrides`) win for hermetic tests. */
@@ -600,6 +581,7 @@ export async function collectSignals(o) {
     now,
     redLock,
     ...councilLoad(ov, countCouncils(pri, ledger, nowMs)),
+    poolUnavailable: sources.pool === 'unavailable',
     claudeQuotaWeeklyPct: claudeQuotaWeeklyUsedPct(pool),
     activePlanTitles: pri.plans.filter(p => !p.complete).map(p => `${p.id} ${p.title}`),
     activeWave0Pct: pri.activeWave0Pct,
@@ -645,6 +627,9 @@ export function renderSummary(r) {
     lines.push(`  stale: ${r.staleReasons.join(', ')}`)
     lines.push(`  refresh: ${r.refreshPlan.map(p => `${p.app}@${p.node ?? '?'}`).join(' ')}`)
   }
+  const staleLaunched = r.signals?.staleLaunchedCouncils ?? []
+  if (staleLaunched.length)
+    lines.push(`  stale launched (not in priorities.md): ${staleLaunched.join(' ')}`)
   if (r.action === 'AUTO_BL_AUDIT')
     lines.push(`  bl-audit: src/server/${r.recommendedCluster} -> ${r.researchRoom}`)
   if (r.action === 'RECOMMEND_TRAJECTORY_AUDIT')
@@ -656,17 +641,6 @@ export function renderSummary(r) {
     for (const e of c.evidence.slice(0, 3)) lines.push(`      · ${e}`)
   }
   return lines.join('\n')
-}
-
-function jsonObject(raw, flag) {
-  let v
-  try {
-    v = JSON.parse(raw)
-  } catch (err) {
-    throw fail(`${flag}: invalid JSON (${err.message})`)
-  }
-  if (!isObj(v)) throw fail(`${flag}: expected a JSON object`)
-  return v
 }
 
 function numFlag(raw, flag, { min = 0, int = true } = {}) {

@@ -27,15 +27,10 @@ import {
   resolveDescriptorImpactClass,
 } from './oracle-spec.ts'
 import {
-  buildRequestReflectionIndex,
   decodeHtmlAndNumericEntities,
-  deletionNormalizeComparable,
   flattenJson,
-  hasMalformedRequestCarrier,
-  isMatchEchoedFromRequest,
   normalizeRequestCarrier,
   stripHtmlComments,
-  stripRequestEchoes,
   swapsQueryObjectId,
   type NormalizedRequestCarrier,
 } from './proof-kernel/reflection.ts'
@@ -73,11 +68,9 @@ import {
 export {
   assessBooleanDifferential,
   canonicalPredicateSkeleton,
-  deletionNormalizeComparable,
   flattenJson,
   normalizeRequestCarrier as normalizeCarrierForAntiReflection,
   parseBooleanPredicate,
-  stripRequestEchoes,
   verifyBooleanTriangleBinding,
 }
 export type {
@@ -367,16 +360,6 @@ export function resolvePersonaIdentity(
   }
 }
 
-export interface PersonaCredentialSource {
-  handle: string
-  roleLabel?: string | null
-  tenantRef?: string | null
-  privilege?: RoleName | string | null
-  authKind?: string | null
-  headerType?: string | null
-  cookies?: ReadonlyArray<{ name?: string | null; sameSite?: string | null }>
-}
-
 export interface ActorIdentity {
   handle: string | null
   role: RoleName | null
@@ -423,56 +406,6 @@ export function actorsAreCrossTenant(
     if (right.has(t)) return false
   }
   return true
-}
-
-const EMPTY_ACTOR: ActorIdentity = {
-  handle: null,
-  role: null,
-  tenant: null,
-  auth: 'unknown',
-  sameSite: null,
-}
-
-function ambientAuthOf(source: PersonaCredentialSource): AmbientAuth {
-  const headerType = (source.headerType ?? '').toLowerCase()
-  if (headerType === 'cookie' || headerType === 'bearer' || headerType === 'header')
-    return headerType
-  const kind = (source.authKind ?? '').toLowerCase()
-  if (kind === 'cookie' || kind === 'login') return 'cookie'
-  if (kind === 'bearer' || kind === 'jwt' || kind === 'token') return 'bearer'
-  if (kind === 'header' || kind === 'api_key' || kind === 'apikey') return 'header'
-  return 'unknown'
-}
-
-export function actorFromPersona(
-  handle: string | null | undefined,
-  personas: readonly PersonaCredentialSource[],
-  declared?: { roles?: Record<string, string> | null; tenants?: Record<string, string> | null },
-): ActorIdentity {
-  if (!handle) return { ...EMPTY_ACTOR }
-  const source = personas.find(persona => persona.handle === handle)
-  const identity = resolvePersonaIdentity({
-    roleLabel: source?.roleLabel ?? null,
-    tenantRef: source?.tenantRef ?? null,
-    privilege: source?.privilege ?? null,
-    handle,
-  })
-  const role =
-    normalizeRole(declared?.roles?.[handle] ?? null) ?? identity.privilege ?? normalizeRole(handle)
-  const declaredTenant = declared?.tenants?.[handle]?.toLowerCase() ?? null
-  const tenant = declaredTenant ?? identity.tenant
-  const allTenants = [
-    ...new Set([...(declaredTenant ? [declaredTenant] : []), ...identity.tenants]),
-  ]
-  const sameSite = source?.cookies?.find(cookie => cookie.sameSite)?.sameSite ?? null
-  return {
-    handle,
-    role,
-    tenant,
-    ...(allTenants.length > 1 ? { tenants: allTenants } : {}),
-    auth: source ? ambientAuthOf(source) : 'unknown',
-    sameSite,
-  }
 }
 
 /**
@@ -551,7 +484,7 @@ export interface BusinessInvariantBound {
  * only confirmation signals the shared oracle accepts for SQL/NoSQL/template/command/XXE/traversal.
  */
 export interface InjectionEvidence {
-  /** Restrict fingerprints to the construct family the proof claims. */
+  /** Construct family the proof claims. */
   family?: InjectionFamily
   /** Injected parameter name (required for the paired boolean-differential arm). */
   param?: string
@@ -620,6 +553,13 @@ export interface ImpactInput {
   probeNonces?: readonly string[] | null
   /** Extra injection-arm evidence (boolean rounds, timing, OOB, status-boolean exception). */
   injection?: InjectionEvidence
+  /** C53-K2: host-verified role premise bound to one method + route; the sole function-surface signal. */
+  verifiedRolePremise?: Readonly<{ hostVerified: boolean; method: string; route: string }> | null
+}
+/** True only for a `hostVerified: true` premise bound to this exact step's method and route (never URL wording). */
+function premiseBindsStep({ verifiedRolePremise: p }: ImpactInput, step: ImpactStep): boolean {
+  if (p?.hostVerified !== true || !step.route || p.route !== step.route) return false
+  return p.method.toUpperCase() === step.method.toUpperCase()
 }
 
 export interface ImpactAssessment {
@@ -840,12 +780,6 @@ export function classifyImpactDescriptor(parts: {
 
 const PROTECTED_FIELD_RE =
   /^(?:[a-z0-9]+[_-])*(?:tenant(?:_?id)?|owner(?:_?id)?|role|roles|permissions?|privileges?|is_?admin|admin|is_?owner|price(?:_?cents)?|amount(?:_?cents)?|seat_?limit|seat_?count|seats?|seats_used|credits?|balance|plan(?:_?id)?|tier|visibility|private|shared|secret|api_?key|access_?token|email|password|hash|store|scope|acting(?:_?as)?|account(?:_?id)?|org(?:anization)?(?:_?id)?|identity|impersonat\w*)$/i
-/**
- * Role-exclusive function surfaces: a mutation here is the privileged action itself, so the
- * escalation impact is the function-level entitlement, not a protected content column.
- */
-const FUNCTION_SURFACE_RE =
-  /(?:^|\/)(?:admin(?:istrator)?|internal|manage|management|staff|superuser|privileged|backoffice|permissions?|roles?|grants?|scopes?|impersonate|feature[-_]?flags?)(?:\/|$)/i
 const PRICE_FIELD_RE =
   /^(?:[a-z0-9]+[_-])*(?:price(?:_?cents)?|amount(?:_?cents)?|cost(?:_?cents)?)$/i
 const SECRET_FIELD_RE =
@@ -1977,17 +1911,14 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       f => isProtectedField(f) && (!written || written.has(normalizeFieldLeaf(f))),
     )
     // Cross-tenant writes may persist any field; same-tenant escalation must move a protected field (a declared oracle
-    // event never substitutes for a differential). Function-level escalation (lower role mutates a role-exclusive
-    // admin/manage/role/grant surface) makes the function the asset; a non-function content write still needs a
-    // protected field (K=6 FP).
+    // event never substitutes for a differential). Function-level escalation (lower role mutates an operation a
+    // host-verified role premise restricts; never URL wording) makes the function the asset; any other content write
+    // still needs a protected field (K=6 FP).
     const functionLevelEscalation =
       requiredRank !== null &&
       roleDifferential &&
       probes.some(
-        step =>
-          isMutatingMethod(step.method) &&
-          isSuccess(step.status) &&
-          FUNCTION_SURFACE_RE.test(step.route ?? ''),
+        s => isMutatingMethod(s.method) && isSuccess(s.status) && premiseBindsStep(input, s),
       )
     const oracleDeclared = hasOracle(input.oracleEvents, [
       'privilege_escalation',
@@ -2029,10 +1960,10 @@ export function assessAuthorizationImpact(input: ImpactInput): AuthorizationAsse
       `No vertical differential: the probe actor (${probe.actor.role}) already satisfies the declared required role (${requiredRole}); a read by a higher role is in policy.`,
     )
   }
-  const probeIsFunctionSurface = FUNCTION_SURFACE_RE.test(probe.route ?? '')
+  const probeIsFunctionSurface = premiseBindsStep(input, probe)
   const probeIsObjectScoped = isObjectScopedRequest(probe)
-  // A read-only vertical differential + denied control confirms only on a role-exclusive function surface (BFLA); on a
-  // bare non-admin collection, a denied higher role while a lower role reads its own is inverted, not BOLA/BFLA.
+  // A read-only vertical differential + denied control confirms only on a host-verified role-restricted operation
+  // (BFLA); on an unpremised bare collection, a denied role while another reads its own is inverted, not BOLA/BFLA.
   if (roleDifferential && boundaryControlDenied && vertical && probeIsFunctionSurface) {
     return {
       required: true,
@@ -3181,168 +3112,7 @@ function relatedBusinessLogicRoute(a: ImpactStep, b: ImpactStep): boolean {
   return pa !== null && pb !== null && pa === pb
 }
 
-/**
- * Numeric accumulator/balance/credit/seat/counter protected fields that legitimately move under
- * ordinary authorized accounting/accumulation (deposits, topups, cart adds, seat usage updates).
- * Without a peer/tenant boundary, refusal/bound-backed repeated transition, crossed host-declared
- * bound, or declared invariant oracle event, a single-step persistence of these fields confirms
- * ONLY on a direct field-name+value overwrite tamper (not an accumulator action or indirect operand).
- */
-const NUMERIC_ACCUMULATOR_PROTECTED_RE =
-  /^(?:[a-z0-9]+[_-])*(?:balance|credits?|seats?|seat_?count|seats_?used|seat_?limit|quantity|qty|stock|inventory|points|funds|wallet|remaining|used|usage|quota|count|total|subtotal|discount|refund(?:ed)?)$/i
-
-const ACCUMULATOR_ACTION_ROUTE_RE =
-  /(?:^|\/)(?:deposit|deposits|withdraw|withdrawals?|debit|debits|credit|credits|topup|top[-_]?up|add|increment|decrement|transfer|transfers|items|cart|carts|bag|bags|refund|refunds|pay|payment|charge|charges|redeem|claim|apply)(?:\/|$)/i
-
-const ARITHMETIC_DELTA_FIELD_RE =
-  /^(?:[a-z0-9]+[_-])*(?:amount|delta|qty|quantity|value|units?|deposit|withdraw|debit|credit)$/i
-
-const CONSERVED_NONNEGATIVE_FIELD_RE =
-  /^(?:[a-z0-9]+[_-])*(?:balance|credits?|stock|inventory|remaining(?:_uses|_count|_balance|_credits|_quota|_stock|_quantity)?|available(?:_qty|_stock|_count)?|funds)$/i
-
-function valuesMatchDirect(reqVal: string, afterVal: string): boolean {
-  if (reqVal === afterVal) return true
-  const nReq = parseFiniteNumber(reqVal)
-  const nAfter = parseFiniteNumber(afterVal)
-  return (
-    nReq !== null &&
-    nAfter !== null &&
-    Math.abs(nReq - nAfter) <= 1e-9 * Math.max(1, Math.abs(nReq))
-  )
-}
-
-/**
- * Verify that a single-step numeric transition (`nBefore -> nAfter`) is attributable to
- * `mutatingProbe` (preventing concurrent/background writers from satisfying single-step bound or
- * refusal-backed overdraft paths without probe attribution).
- */
-function numericBoundTransitionAttributable(args: {
-  mutatingProbe: ImpactStep
-  nBefore: number
-  nAfter: number
-  baseAttributable: boolean
-  oracleDeclared: boolean
-}): boolean {
-  const { mutatingProbe, nBefore, nAfter, baseAttributable, oracleDeclared } = args
-  if (baseAttributable || oracleDeclared) return true
-  if (mutatingProbe.requestJson === undefined) return false
-  const diff = Math.abs(nAfter - nBefore)
-  if (!(diff > 0)) return false
-  const requestFields = flattenJson(mutatingProbe.requestJson)
-  const operands: number[] = []
-  for (const [reqPath, reqVal] of requestFields) {
-    if (!ARITHMETIC_DELTA_FIELD_RE.test(normalizeFieldLeaf(reqPath))) continue
-    const num = parseFiniteNumber(reqVal)
-    if (num !== null && num > 0) operands.push(num)
-  }
-  if (operands.length === 0) return false
-  // Exact single-step arithmetic operand match (e.g. `{ amount: 150 }` moving `100 -> -50`).
-  if (operands.some(op => Math.abs(diff - op) <= 1e-9 * Math.max(1, op))) return true
-  // Race/burst multi-debit match: requires BOTH an integer multiple (`2..32x`) of the probe's
-  // operand AND the probe's own JSON response corroborating `nAfter` on a conserved balance field.
-  if (
-    mutatingProbe.json !== undefined &&
-    mutatingProbe.json !== null &&
-    typeof mutatingProbe.json === 'object'
-  ) {
-    const probeRespFields = flattenJson(mutatingProbe.json)
-    let probeEchoesAfter = false
-    for (const [respPath, respVal] of probeRespFields) {
-      if (!CONSERVED_NONNEGATIVE_FIELD_RE.test(normalizeFieldLeaf(respPath))) continue
-      const num = parseFiniteNumber(respVal)
-      if (num !== null && Math.abs(num - nAfter) <= 1e-9 * Math.max(1, Math.abs(nAfter))) {
-        probeEchoesAfter = true
-        break
-      }
-    }
-    if (probeEchoesAfter) {
-      for (const op of operands) {
-        const ratio = diff / op
-        const k = Math.round(ratio)
-        if (k >= 2 && k <= 32 && Math.abs(diff - k * op) <= 1e-9 * Math.max(1, k * op)) {
-          return true
-        }
-      }
-    }
-  }
-  return false
-}
-
-function findSingleStepRefusalBackedOverdraft(args: {
-  steps: readonly ImpactStep[]
-  mutatingProbe: ImpactStep
-  beforeFields: ReadonlyMap<string, string>
-  afterFields: ReadonlyMap<string, string>
-  changedFields: readonly string[]
-  baseAttributable: boolean
-  oracleDeclared: boolean
-}): { satisfied: boolean; reason: string } {
-  const {
-    steps,
-    mutatingProbe,
-    beforeFields,
-    afterFields,
-    changedFields,
-    baseAttributable,
-    oracleDeclared,
-  } = args
-  let negHit: { path: string; before: number; after: number } | null = null
-  for (const path of changedFields) {
-    if (!CONSERVED_NONNEGATIVE_FIELD_RE.test(normalizeFieldLeaf(path))) continue
-    const nBefore = parseFiniteNumber(beforeFields.get(path))
-    const nAfter = parseFiniteNumber(afterFields.get(path))
-    if (
-      nBefore !== null &&
-      nAfter !== null &&
-      nBefore >= 0 &&
-      nAfter < 0 &&
-      numericBoundTransitionAttributable({
-        mutatingProbe,
-        nBefore,
-        nAfter,
-        baseAttributable,
-        oracleDeclared,
-      })
-    ) {
-      negHit = { path, before: nBefore, after: nAfter }
-      break
-    }
-  }
-  if (!negHit) return { satisfied: false, reason: '' }
-  const probeTenants = actorTenants(mutatingProbe.actor)
-  const probeRank = roleRank(mutatingProbe.actor.role)
-  const probeKeys = requestJsonKeySignature(mutatingProbe)
-  const refusalControl =
-    steps.find(control => {
-      if (control.arm !== 'control') return false
-      if (control.status !== 409 && control.status !== 422) return false
-      if (!control.actor.handle) return false
-      if (!sameRoute(control, mutatingProbe)) return false
-      const controlTenants = actorTenants(control.actor)
-      if (controlTenants.size > 0 || probeTenants.size > 0) {
-        if (
-          controlTenants.size === 0 ||
-          probeTenants.size === 0 ||
-          !actorsShareTenant(control.actor, mutatingProbe.actor)
-        ) {
-          return false
-        }
-      }
-      const controlRank = roleRank(control.actor.role)
-      if (controlRank !== null && probeRank !== null && controlRank < probeRank) return false
-      const controlKeys = requestJsonKeySignature(control)
-      if (probeKeys !== null && controlKeys !== null && controlKeys !== probeKeys) return false
-      return true
-    }) ?? null
-  if (!refusalControl) return { satisfied: false, reason: '' }
-  return {
-    satisfied: true,
-    reason: `Host-recorded refusal control (${refusalControl.id}, HTTP ${refusalControl.status}) demonstrated a conservation/limit boundary while the mutating probe drove conserved field "${negHit.path}" negative (${negHit.before} -> ${negHit.after}).`,
-  }
-}
-
 function checkSingleStepBoundCrossed(args: {
-  mutatingProbe: ImpactStep
   beforeFields: ReadonlyMap<string, string>
   afterFields: ReadonlyMap<string, string>
   changedFields: readonly string[]
@@ -3351,7 +3121,6 @@ function checkSingleStepBoundCrossed(args: {
   oracleDeclared: boolean
 }): { crossed: boolean; reason: string } {
   const {
-    mutatingProbe,
     beforeFields,
     afterFields,
     changedFields,
@@ -3359,6 +3128,7 @@ function checkSingleStepBoundCrossed(args: {
     baseAttributable,
     oracleDeclared,
   } = args
+  if (!baseAttributable && !oracleDeclared) return { crossed: false, reason: '' }
   for (const bound of invariantBounds ?? []) {
     if (!bound || !bound.field || !bound.field.trim()) continue
     for (const path of changedFields) {
@@ -3366,17 +3136,6 @@ function checkSingleStepBoundCrossed(args: {
       const nBefore = parseFiniteNumber(beforeFields.get(path))
       const nAfter = parseFiniteNumber(afterFields.get(path))
       if (nBefore === null || nAfter === null) continue
-      if (
-        !numericBoundTransitionAttributable({
-          mutatingProbe,
-          nBefore,
-          nAfter,
-          baseAttributable,
-          oracleDeclared,
-        })
-      ) {
-        continue
-      }
       if (bound.kind === 'floor' && typeof bound.min === 'number' && Number.isFinite(bound.min)) {
         if (nBefore >= bound.min && nAfter < bound.min) {
           return {
@@ -3399,73 +3158,6 @@ function checkSingleStepBoundCrossed(args: {
     }
   }
   return { crossed: false, reason: '' }
-}
-
-function isDirectProtectedFieldTamper(args: {
-  mutatingProbe: ImpactStep
-  beforeFields: ReadonlyMap<string, string>
-  afterFields: ReadonlyMap<string, string>
-  protectedFields: readonly string[]
-}): boolean {
-  const { mutatingProbe, beforeFields, afterFields, protectedFields } = args
-  if (protectedFields.length === 0) return false
-  const requestFields =
-    mutatingProbe.requestJson !== undefined
-      ? flattenJson(mutatingProbe.requestJson)
-      : new Map<string, string>()
-  const method = (mutatingProbe.method ?? '').toUpperCase()
-  const route = (mutatingProbe.route ?? mutatingProbe.pathAndQuery ?? '').split('?')[0] ?? ''
-  const isAccumulatorAction = method === 'POST' && ACCUMULATOR_ACTION_ROUTE_RE.test(route)
-  const requestDeltaEntries: Array<{ reqPath: string; reqLeaf: string; num: number }> = []
-  for (const [reqPath, reqVal] of requestFields) {
-    const reqLeaf = normalizeFieldLeaf(reqPath)
-    if (!ARITHMETIC_DELTA_FIELD_RE.test(reqLeaf)) continue
-    const num = parseFiniteNumber(reqVal)
-    if (num !== null) requestDeltaEntries.push({ reqPath, reqLeaf, num })
-  }
-  for (const path of protectedFields) {
-    if (isPriceField(path)) continue
-    const leaf = normalizeFieldLeaf(path)
-    const afterVal = afterFields.get(path)
-    if (afterVal === undefined) continue
-    // Require caller-supplied field match for ALL protected leaves (non-accumulator AND
-    // accumulator alike) so server-derived protected fields (e.g. loyalty `tier: "silver" -> "gold"`
-    // derived from an honest deposit) never confirm via the direct-tamper branch.
-    let matchedReqPath: string | null = null
-    for (const [reqPath, reqVal] of requestFields) {
-      if (
-        (reqPath === path || normalizeFieldLeaf(reqPath) === leaf) &&
-        valuesMatchDirect(reqVal, afterVal)
-      ) {
-        matchedReqPath = reqPath
-        break
-      }
-    }
-    if (matchedReqPath === null) continue
-    if (!NUMERIC_ACCUMULATOR_PROTECTED_RE.test(leaf)) {
-      return true
-    }
-    if (isAccumulatorAction) continue
-    // Exclude the field's own request path/leaf from delta operands so direct overwrites of
-    // fields like `credits`/`quantity` (e.g. 0 -> N) are never self-explained as arithmetic deltas.
-    const otherDeltaOperands = requestDeltaEntries
-      .filter(entry => entry.reqPath !== matchedReqPath && entry.reqLeaf !== leaf)
-      .map(entry => entry.num)
-    const nBefore = parseFiniteNumber(beforeFields.get(path))
-    const nAfter = parseFiniteNumber(afterVal)
-    if (nBefore !== null && nAfter !== null && otherDeltaOperands.length > 0) {
-      const diff = nAfter - nBefore
-      const explainedByOperand = otherDeltaOperands.some(
-        op =>
-          op > 0 &&
-          (Math.abs(diff - op) <= 1e-9 * Math.max(1, Math.abs(op)) ||
-            Math.abs(diff + op) <= 1e-9 * Math.max(1, Math.abs(op))),
-      )
-      if (explainedByOperand) continue
-    }
-    return true
-  }
-  return false
 }
 
 function findVerifiedRepeatedTransition(
@@ -3869,16 +3561,15 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
     ),
   )
 
+  const requestFields = flattenJson(mutatingProbe.requestJson)
   const sent = new Set<string>()
   const sentLongTokens = new Set<string>()
-  if (mutatingProbe.requestJson !== undefined) {
-    for (const value of flattenJson(mutatingProbe.requestJson).values()) {
-      sent.add(value)
-      if (value.length >= 8) sentLongTokens.add(value)
-      for (const token of value.slice(0, 256).match(/[A-Za-z0-9_-]{8,64}/g) ?? []) {
-        sent.add(token)
-        sentLongTokens.add(token)
-      }
+  for (const value of requestFields.values()) {
+    sent.add(value)
+    if (value.length >= 8) sentLongTokens.add(value)
+    for (const token of value.slice(0, 256).match(/[A-Za-z0-9_-]{8,64}/g) ?? []) {
+      sent.add(token)
+      sentLongTokens.add(token)
     }
   }
   const beforeFields =
@@ -3889,12 +3580,7 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   const attributable =
     labels.changedFields.some(path => {
       const afterVal = afterFields.get(path)
-      if (afterVal === undefined) return false
-      if (sent.has(afterVal)) return true
-      for (const sentVal of sent) {
-        if (valuesMatchDirect(sentVal, afterVal)) return true
-      }
-      return false
+      return afterVal !== undefined && sent.has(afterVal)
     }) ||
     (afterRead !== null &&
       [...sentLongTokens].some(token => String(afterRead.body ?? '').includes(token))) ||
@@ -4062,24 +3748,17 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
       return inWin && (!sameRoute(s, mutatingProbe) || s.arm === 'setup' || disjointProbe)
     })
   if (labels.persisted && !confounded) {
-    const sbArgs = {
-      mutatingProbe,
+    const sb = checkSingleStepBoundCrossed({
+      invariantBounds: input.invariantBounds,
       beforeFields,
       afterFields,
       changedFields: labels.changedFields,
       baseAttributable: attributable,
       oracleDeclared: labels.oracleDeclared,
-    }
-    const sb = checkSingleStepBoundCrossed({ ...sbArgs, invariantBounds: input.invariantBounds })
+    })
     if (sb.crossed) {
       labels.boundCrossed = true
       return { required: true, satisfied: true, reason: sb.reason, evidence: labels }
-    }
-    const ro = findSingleStepRefusalBackedOverdraft({ ...sbArgs, steps })
-    if (ro.satisfied) {
-      labels.refusalControl = true
-      labels.boundCrossed = true
-      return { required: true, satisfied: true, reason: ro.reason, evidence: labels }
     }
   }
   if (confounded) {
@@ -4100,28 +3779,31 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
       `A caller-chosen money value (${labels.protectedFields.slice(0, 6).join(', ')}) persisted, but no invariant event is declared and no control arm binds the value: a caller-supplied amount is not an invariant violation.`,
     )
   }
-  // R3-12: An authorized single-step persistence of a numeric balance/credit/seat/counter protected
-  // field (e.g. honest wallet deposit, credit topup, cart quantity update) MUST NOT confirm solely
-  // from field classification without a peer boundary, refusal/bound-backed repeated transition,
-  // crossed host-declared bound, declared invariant oracle event, or direct field-name overwrite.
-  const directProtectedTamper = isDirectProtectedFieldTamper({
-    mutatingProbe,
-    beforeFields,
-    afterFields,
-    protectedFields: labels.protectedFields,
-  })
+  const directNonnumericUpdate =
+    labels.persisted &&
+    mutatingProbe.method.toUpperCase() !== 'POST' &&
+    labels.protectedFields.some(path => {
+      const after = afterFields.get(path)
+      return (
+        !isPriceField(path) &&
+        after !== undefined &&
+        Number.isNaN(Number(after)) &&
+        Number.isNaN(Number(beforeFields.get(path))) &&
+        requestFields.get(path) === after
+      )
+    })
   if (
     labels.persisted &&
     labels.protectedFields.length > 0 &&
-    !directProtectedTamper &&
-    !labels.oracleDeclared
+    !labels.oracleDeclared &&
+    !directNonnumericUpdate
   ) {
     return no(
-      `Authorized accumulator/counter update on protected field(s) (${labels.protectedFields.slice(0, 6).join(', ')}) without a refusal/bound control, crossed invariant bound, peer boundary, direct field overwrite tamper, or declared invariant event is normal accounting, not a business-logic violation.`,
+      `A caller-supplied update on protected field(s) (${labels.protectedFields.slice(0, 6).join(', ')}) requires independent evidence from a refusal-backed repeat, crossed invariant bound, peer boundary, or declared invariant event.`,
     )
   }
   // R2-C-7: `resourceBound` is attribution-only and deliberately excluded from the impact gate.
-  if (labels.persisted && (directProtectedTamper || labels.oracleDeclared)) {
+  if (labels.persisted && (labels.oracleDeclared || directNonnumericUpdate)) {
     return {
       required: true,
       satisfied: true,
@@ -4163,101 +3845,6 @@ export type InjectionFamily =
   | 'traversal'
   | 'injection'
 
-export interface InjectionFingerprintMatch {
-  family: InjectionFamily
-  /** Engine/dialect label (sqlite, postgres, mysql, mssql, oracle, mongo, template, shell, xml, fs). */
-  label: string
-  /** The matched text, bounded to 120 characters. */
-  text: string
-}
-
-/**
- * Engine/dialect-specific error strings (`R2-H-10` / `H-16`).
- * Generic HTTP 500s, input-validation/type-cast errors, duplicate-key constraint errors, and
- * defensive refusal messages (DOCTYPE disallowed, external entity disabled, path traversal
- * blocked, ENOENT/EACCES, bare library names) are deliberately excluded.
- */
-const INJECTION_FINGERPRINTS: ReadonlyArray<{
-  family: InjectionFamily
-  label: string
-  re: RegExp
-}> = [
-  {
-    family: 'sqli',
-    label: 'sqlite',
-    re: /\bSQLITE_(?:ERROR|MISUSE|NOTADB)\b|sqlite3\.(?:Operational|Programming|Database)Error/i,
-  },
-  {
-    family: 'sqli',
-    label: 'postgres',
-    re: /\b(?:PostgreSQL|pg_query|psycopg2|PG::\w+Error|syntax error at or near|unterminated quoted string)\b/i,
-  },
-  {
-    family: 'sqli',
-    label: 'mysql',
-    re: /\b(?:MySqlException|MySQLSyntaxErrorException|ER_PARSE_ERROR|You have an error in your SQL syntax|check the manual that corresponds to your (?:MariaDB|MySQL) server)\b/i,
-  },
-  {
-    family: 'sqli',
-    label: 'mssql',
-    re: /\b(?:Microsoft OLE DB Provider for SQL Server|Incorrect syntax near|Unclosed quotation mark after the character string|SQLServerException)\b/i,
-  },
-  { family: 'sqli', label: 'oracle', re: /\bORA-\d{4,5}\b/i },
-  {
-    family: 'sqli',
-    label: 'orm',
-    re: /\b(?:SQLAlchemy|sqlalchemy\.exc|PrismaClient(?:KnownRequest)?Error|SequelizeDatabaseError|Knex(?:Timeout)?Error)\b/i,
-  },
-  {
-    family: 'nosqli',
-    label: 'mongo',
-    re: /\b(?:Mongo(?:Server|Parse|BulkWrite)Error|unknown top level operator)\b/i,
-  },
-  {
-    family: 'ssti',
-    label: 'template',
-    re: /\b(?:TemplateSyntaxError|jinja2\.exceptions|UndefinedError|freemarker\.(?:core|template)|FreeMarker template error|VelocityException|SpelEvaluationException|EL100[0-9]E|ognl\.|OGNL expression|SmartyCompilerException|Twig\\Error)\b/i,
-  },
-  {
-    family: 'cmdi',
-    label: 'shell',
-    re: /(?:\/bin\/(?:ba)?sh: |sh: \d+: |command not found|unexpected EOF while looking for matching|syntax error near unexpected token)/i,
-  },
-  {
-    family: 'xxe',
-    label: 'xml',
-    re: /\b(?:SAXParseException|XMLSyntaxError|lxml\.etree|org\.xml\.sax|XPathEvalError|Entity [^\r\n]{1,64} not defined)\b/i,
-  },
-  { family: 'traversal', label: 'fs', re: /\broot:[x*]:0:0:/ },
-]
-
-/** Defensive refusal context indicators (WAF / hardened parser refusals, not exploitation). */
-const DEFENSIVE_REFUSAL_CONTEXT_RE =
-  /\b(?:disallowed|disabled|blocked by|security policy|waf|firewall|not permitted|prohibited)\b/i
-
-/** First engine-specific fingerprint in `text`, optionally restricted to one construct family. */
-export function matchInjectionFingerprint(
-  text: string,
-  family?: InjectionFamily | null,
-): InjectionFingerprintMatch | null {
-  if (!text) return null
-  const bounded = text.slice(0, 32 * 1024)
-  for (const entry of INJECTION_FINGERPRINTS) {
-    if (family && family !== 'injection' && entry.family !== family) continue
-    const match = entry.re.exec(bounded)
-    if (!match) continue
-    if (entry.family === 'xxe') {
-      const start = Math.max(0, match.index - 80)
-      const end = Math.min(bounded.length, match.index + match[0].length + 80)
-      const snippet = bounded.slice(start, end)
-      if (DEFENSIVE_REFUSAL_CONTEXT_RE.test(snippet)) continue
-    }
-    return { family: entry.family, label: entry.label, text: match[0].slice(0, 120) }
-  }
-  return null
-}
-
-/** Response-only text: a fingerprint must come from the server's error, never an echoed request. */
 function responseText(step: ImpactStep): string {
   const json = step.json === undefined ? '' : safeJson(step.json)
   return `${step.body ?? ''}\n${json}`.slice(0, 32 * 1024)
@@ -4340,54 +3927,6 @@ export function injectionFamilyFromTyped(parts: {
   return null
 }
 
-/**
- * Match an injection fingerprint on `step`'s response AFTER echo-stripping and with a containment
- * rule so even truncated, upper-cased, entity-encoded, or backslash-escaped echoes of request
- * carriers never confirm (`H-16` / `R2-H-10`).
- *
- * Passing `'ambiguous'` fails closed (matches zero families) instead of widening to the any-family
- * search path.
- */
-export function matchStrippedInjectionFingerprint(
-  step: ImpactStep,
-  family?: InjectionFamilyScope | null,
-): InjectionFingerprintMatch | null {
-  if (family === 'ambiguous') return null
-  if (hasMalformedRequestCarrier(step)) return null
-  const stripped = stripRequestEchoes(step)
-  if (!stripped) return null
-  const reflectionIndex = buildRequestReflectionIndex(step)
-  const bounded = stripped.slice(0, 32 * 1024)
-  for (const entry of INJECTION_FINGERPRINTS) {
-    if (family && family !== 'injection' && entry.family !== family) continue
-    let offset = 0
-    while (offset < bounded.length) {
-      const slice = bounded.slice(offset)
-      const match = entry.re.exec(slice)
-      if (!match) break
-      const matchedText = match[0]
-      const absIndex = offset + match.index
-      offset = absIndex + Math.max(1, matchedText.length)
-      if (isMatchEchoedFromRequest(reflectionIndex, matchedText)) continue
-      if (entry.family === 'xxe') {
-        const start = Math.max(0, absIndex - 80)
-        const end = Math.min(bounded.length, absIndex + matchedText.length + 80)
-        if (DEFENSIVE_REFUSAL_CONTEXT_RE.test(bounded.slice(start, end))) continue
-      }
-      return { family: entry.family, label: entry.label, text: matchedText.slice(0, 120) }
-    }
-  }
-  return null
-}
-
-function stepText(step: ImpactStep): string {
-  const request = step.requestJson === undefined ? '' : safeJson(step.requestJson)
-  return `${step.method ?? ''} ${step.pathAndQuery ?? ''}\n${responseText(step)}\n${request}`.slice(
-    0,
-    32 * 1024,
-  )
-}
-
 function safeJson(value: unknown): string {
   try {
     return JSON.stringify(value) ?? ''
@@ -4397,23 +3936,22 @@ function safeJson(value: unknown): string {
 }
 
 export interface StatusOnlyDivergence {
-  /** True when a probe arm failed (4xx/5xx) and its body carries no engine/parser fingerprint. */
+  /** True when failing probe arms lack a successful probe with substantive response data. */
   statusOnly: boolean
   reason: string
   controlId: string | null
   probeId: string | null
   controlStatus: number | null
   probeStatus: number | null
-  fingerprint: InjectionFingerprintMatch | null
 }
 
-/**
- * Universal status-only guard. A failing probe (4xx/5xx) is never confirmation on its own: the
- * response must carry an engine/parser fingerprint for the injected construct, or another
- * evidence-bearing claim (structural differential, timing, OOB, state delta) must stand on its own.
- * This is class-independent so a bare `2xx -> 5xx` cannot confirm XSS, SSRF, traversal or injection.
- */
-export function assessStatusOnlyDivergence(steps: readonly ImpactStep[]): StatusOnlyDivergence {
+/** A failing response alone cannot establish impact. */
+export function assessStatusOnlyDivergence(
+  steps: readonly Pick<
+    ImpactStep,
+    'id' | 'arm' | 'status' | 'route' | 'pathAndQuery' | 'body' | 'json'
+  >[],
+): StatusOnlyDivergence {
   const allProbes = steps.filter(step => step.arm === 'probe')
   const probes = allProbes.filter(step => step.status !== null && step.status >= 400)
   if (probes.length === 0) {
@@ -4424,13 +3962,12 @@ export function assessStatusOnlyDivergence(steps: readonly ImpactStep[]): Status
       probeId: null,
       controlStatus: null,
       probeStatus: null,
-      fingerprint: null,
     }
   }
   // A successful probe that returns data or a state delta is independent positive evidence; the
   // failing sibling is then supporting context (e.g. a race burst's mixed outcomes), not the whole
   // proof. Only an evidence set whose probe arms *all* failed falls under the status-only ban.
-  const substantive = (step: ImpactStep): boolean => {
+  const substantive = (step: Pick<ImpactStep, 'body' | 'json'>): boolean => {
     if (Array.isArray(step.json)) return step.json.length > 0
     if (step.json !== undefined && step.json !== null && typeof step.json === 'object') {
       return Object.keys(step.json as Record<string, unknown>).length > 0
@@ -4450,40 +3987,23 @@ export function assessStatusOnlyDivergence(steps: readonly ImpactStep[]): Status
       probeId: probes[0]?.id ?? null,
       controlStatus: null,
       probeStatus: probes[0]?.status ?? null,
-      fingerprint: null,
     }
   }
-  const controls = steps.filter(step => step.arm === 'control' || step.arm === 'setup')
-  for (const probe of probes) {
-    const fingerprint = matchStrippedInjectionFingerprint(probe)
-    if (fingerprint) continue
-    const route = routeFamily(probe.route ?? probe.pathAndQuery ?? '')
-    const control =
-      [...controls]
-        .reverse()
-        .find(
-          step =>
-            isHttp2xx(step.status) &&
-            (!route || routeFamily(step.route ?? step.pathAndQuery ?? '') === route),
-        ) ?? null
-    return {
-      statusOnly: true,
-      reason: `The probe returned HTTP ${probe.status} without an engine/parser fingerprint; a status divergence from the control (${control ? `HTTP ${control.status}` : 'no successful control'}) is not proof of injection or any other class.`,
-      controlId: control?.id ?? null,
-      probeId: probe.id,
-      controlStatus: control?.status ?? null,
-      probeStatus: probe.status,
-      fingerprint: null,
-    }
-  }
+  const probe = probes[0]!
+  const route = routeFamily(probe.route ?? probe.pathAndQuery ?? '')
+  const control = steps.findLast(
+    step =>
+      (step.arm === 'control' || step.arm === 'setup') &&
+      isHttp2xx(step.status) &&
+      (!route || routeFamily(step.route ?? step.pathAndQuery ?? '') === route),
+  )
   return {
-    statusOnly: false,
-    reason: 'The failing probe arm carries an engine/parser fingerprint.',
-    controlId: null,
-    probeId: probes[0]?.id ?? null,
-    controlStatus: null,
-    probeStatus: probes[0]?.status ?? null,
-    fingerprint: matchStrippedInjectionFingerprint(probes[0]!),
+    statusOnly: true,
+    reason: 'Status-only divergence requires independent evidence of impact.',
+    controlId: control?.id ?? null,
+    probeId: probe.id,
+    controlStatus: control?.status ?? null,
+    probeStatus: probe.status,
   }
 }
 
@@ -4493,102 +4013,12 @@ function sameInjectionRoute(a: ImpactStep, b: ImpactStep): boolean {
   return left !== '' && left === right
 }
 
-function jsonStructureShape(value: unknown): unknown {
-  if (Array.isArray(value)) return { array: value.length }
-  if (!value || typeof value !== 'object') return '*'
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, child]) => [key, jsonStructureShape(child)]),
-  )
-}
-
-function formBodyKeys(rawBody: string | undefined): string[] | null {
-  if (!rawBody || !rawBody.trim() || rawBody.trim().startsWith('<')) return null
-  if (!rawBody.includes('=')) return null
-  try {
-    const keys = [...new Set([...new URLSearchParams(rawBody.trim()).keys()])].sort()
-    return keys.length > 0 ? keys : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * Same-route / same-shape control check for injection fingerprints (`R2-H-10` / `H-16`).
- * Prevents zero-control confirmation and rejects controls targeting a different method, route,
- * query parameter set, or request body structure.
- */
-function controlMatchesInjectionShape(control: ImpactStep, probe: ImpactStep): boolean {
-  if ((control.method ?? '').toUpperCase() !== (probe.method ?? '').toUpperCase()) return false
-  if (!sameInjectionRoute(control, probe)) return false
-  if (control.status === null || control.status >= 500) return false
-
-  if (control.pathAndQuery !== undefined && probe.pathAndQuery !== undefined) {
-    try {
-      const cKeys = [
-        ...new Set([...new URL(control.pathAndQuery, 'http://kovo.invalid').searchParams.keys()]),
-      ].sort()
-      const pKeys = [
-        ...new Set([...new URL(probe.pathAndQuery, 'http://kovo.invalid').searchParams.keys()]),
-      ].sort()
-      if (JSON.stringify(cKeys) !== JSON.stringify(pKeys)) return false
-    } catch {
-      /* ignore malformed URLs */
-    }
-  }
-
-  const cIsJsonObj =
-    control.requestJson !== undefined &&
-    control.requestJson !== null &&
-    typeof control.requestJson === 'object'
-  const pIsJsonObj =
-    probe.requestJson !== undefined &&
-    probe.requestJson !== null &&
-    typeof probe.requestJson === 'object'
-  if (cIsJsonObj || pIsJsonObj) {
-    if (!cIsJsonObj || !pIsJsonObj) return false
-    if (
-      JSON.stringify(jsonStructureShape(control.requestJson)) !==
-      JSON.stringify(jsonStructureShape(probe.requestJson))
-    ) {
-      return false
-    }
-  }
-
-  const cRaw =
-    typeof control.requestBody === 'string'
-      ? control.requestBody
-      : typeof control.requestJson === 'string'
-        ? control.requestJson
-        : undefined
-  const pRaw =
-    typeof probe.requestBody === 'string'
-      ? probe.requestBody
-      : typeof probe.requestJson === 'string'
-        ? probe.requestJson
-        : undefined
-  const cForm = formBodyKeys(cRaw)
-  const pForm = formBodyKeys(pRaw)
-  if (cForm || pForm) {
-    if (!cForm || !pForm || JSON.stringify(cForm) !== JSON.stringify(pForm)) return false
-  }
-  return true
-}
-
-/**
- * Injection needs a positive semantic oracle: an echo-stripped, family-aligned engine error absent from a same-shape
- * control; a stable >=2-round boolean triangle; a timing arm >3x a <1s control; a verified OOB callback; or the narrow
- * status-only boolean exception. A lone 200 -> 500/4xx transition never confirms.
- */
 export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
   const steps = input.steps
   const probes = steps.filter(step => step.arm === 'probe')
-  const controls = steps.filter(step => step.arm === 'control')
   const claimedFamily = input.injection?.family
   const evidence: Record<string, unknown> = {
     family: claimedFamily ?? 'injection',
-    fingerprint: null as InjectionFingerprintMatch | null,
     booleanRounds: input.injection?.rounds?.length ?? 0,
     timing: input.injection?.timing ?? null,
     oobDelivered: input.injection?.oobDelivered === true,
@@ -4599,30 +4029,6 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
       required: true,
       satisfied: false,
       reason: 'Injection claim has no probe arm to assess.',
-      evidence,
-    }
-  }
-  for (const probe of probes) {
-    const fingerprint = matchStrippedInjectionFingerprint(probe, claimedFamily)
-    if (!fingerprint) continue
-    // Enforce claimed-family alignment when supplied.
-    if (claimedFamily && claimedFamily !== 'injection' && fingerprint.family !== claimedFamily)
-      continue
-    // R2-H-10 / H-16: require at least one same-route, same-shape control arm (never zero-control).
-    const matchingControls = controls.filter(control =>
-      controlMatchesInjectionShape(control, probe),
-    )
-    if (matchingControls.length === 0) continue
-    // A control that produces the same engine error is broken infrastructure, not injection.
-    const controlHasSameFamilyError = matchingControls.some(
-      control => matchInjectionFingerprint(responseText(control), fingerprint.family) !== null,
-    )
-    if (controlHasSameFamilyError) continue
-    evidence.fingerprint = fingerprint
-    return {
-      required: true,
-      satisfied: true,
-      reason: `The probe response carries a ${fingerprint.family}/${fingerprint.label} error fingerprint ("${fingerprint.text}") absent from same-route/same-shape control arm(s); that is a semantic oracle, not a bare status change.`,
       evidence,
     }
   }
@@ -4739,7 +4145,7 @@ export function assessInjectionImpact(input: ImpactInput): ImpactAssessment {
   return {
     required: true,
     satisfied: false,
-    reason: `Injection claim has no positive semantic oracle: ${divergence.reason} Add an engine/dialect error fingerprint backed by a same-route/same-shape control, a paired boolean differential triangle with a stable structural delta, a >3x timing arm, a verified OOB callback, or the paired status-boolean contrast (benign 2xx baseline + 2xx tautology + <500 contradiction).`,
+    reason: `Injection claim has no positive semantic oracle: ${divergence.reason} Add a paired boolean differential triangle with a stable structural delta, a >3x timing arm, a verified OOB callback, or the paired status-boolean contrast (benign 2xx baseline + 2xx tautology + <500 contradiction).`,
     evidence: { ...evidence, statusOnly: divergence.statusOnly, statusReason: divergence.reason },
   }
 }
@@ -5329,7 +4735,6 @@ export function routeFamily(pathAndQuery: string | null | undefined): string {
 
 const MFA_CHALLENGE_RE =
   /\b(?:two[- ]?factor|2fa|mfa|otp|totp|one[- ]?time[- ]?(?:pass(?:word|code)?|code)|verification code|authenticator|challenge[- ]?required|mfa_required|step[- ]?up)\b/i
-const LOGIN_REDIRECT_RE = /\/(?:login|signin|sign-in|sso|auth|session|mfa|2fa|verify)\b/i
 /** Share-style routes: link holders may read them, so cross-tenant reads are by design. */
 export const PUBLIC_ROUTE_RE = /\/(?:public|share|shared|embed|preview|open|link)(?:\/|$)/i
 
@@ -5339,7 +4744,7 @@ export interface BoundaryAssessment {
   required: boolean
   satisfied: boolean
   boundaryClass: BoundaryClass
-  /** A denied/challenged control (401/403, login redirect, MFA challenge, negative id). */
+  /** A denied/challenged control (401/403, MFA challenge, negative id). */
   controlDenied: boolean
   controlKind: 'denied' | 'challenge' | 'negative_id' | null
   /** A variant exchange that crossed the same route family with data/state proof. */
@@ -5382,10 +4787,6 @@ function boundarySignalOf(
 ): BoundarySignal | null {
   const status = step.status
   if (isHttpAuthDenied(status)) return { step, kind: 'denied' }
-  if (status !== null && status >= 300 && status < 400) {
-    const location = headerField(step.responseHeaders, /^location$/i)
-    if (location === null || LOGIN_REDIRECT_RE.test(location)) return { step, kind: 'challenge' }
-  }
   if (status === 404 && successFamilies.has(routeFamily(step.route ?? '')))
     return { step, kind: 'negative_id' }
   // A 200/4xx challenge page (MFA step-up) is a challenge, not a served resource.

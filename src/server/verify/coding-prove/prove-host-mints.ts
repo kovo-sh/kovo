@@ -25,6 +25,7 @@ import {
   mintHostBooleanPair,
   type BooleanPairStyle,
   type HostMintedBooleanPair,
+  type SqlBooleanBreakout,
 } from '../../kernel/support/boolean-pair.ts'
 import type {
   ExpressionConstructFamily,
@@ -48,6 +49,7 @@ import {
   type ProveCanaryFormat,
 } from './prove-mint-formats.ts'
 import { requestRoundFsSentinelHold, type ProveHostCore } from './prove-host-core.ts'
+import { mintBrowserExecNonce } from './prove-browser-exec-settlement.ts'
 import type {
   BooleanMintRecord,
   MathMintRecord,
@@ -311,12 +313,16 @@ const FS_SENTINEL_USAGE =
   'traversalFrom(baseDir) }; send s.path / s.traversalFrom(baseDir) / s.dir / s.nonce; write modes: s.snapshot() ' +
   'before / after the benign control and after the variant'
 
-/** A host-minted external canary origin (`https://<label>-<hex>.invalid`): never resolvable, never target-related. */
+/**
+ * A host-minted external canary origin (`https://<label>-<hex>.invalid`): never resolvable, never target-related.
+ * Self-substituting (handle === plaintext) in `state.mints` too, so the round's `mintKinds` carry the kind.
+ */
 function mintCanaryOrigin(state: RoundState, kind: 'corsCanaryOrigin' | 'redirectCanary'): string {
   const { ledger } = nonAuthzSlotOf(state)
   const label = kind === 'corsCanaryOrigin' ? 'kovo-cors' : 'kovo-redirect'
   const origin = `https://${label}-${randomBytes(8).toString('hex')}.invalid`
   ;(kind === 'corsCanaryOrigin' ? ledger.corsCanaryOrigins : ledger.redirectCanaries).push(origin)
+  state.mints.set(origin, { handle: origin, kind, plaintext: origin })
   return origin
 }
 
@@ -502,13 +508,18 @@ function mintBooleanPairRecord(
     baseValue: string
     style?: BooleanPairStyle
     param?: string | null
+    sqlBreakout?: SqlBooleanBreakout
   },
 ): BooleanMintRecord {
   const style: BooleanPairStyle = opts.style ?? 'numeric'
   const boundOracle = {
     mintBooleanPair: (
       baseValue: string,
-      mintOpts?: { style?: BooleanPairStyle; param?: string | null },
+      mintOpts?: {
+        style?: BooleanPairStyle
+        param?: string | null
+        sqlBreakout?: SqlBooleanBreakout
+      },
     ) =>
       (challenge = state.oracle.mintBooleanPair(baseValue, {
         ...mintOpts,
@@ -521,6 +532,7 @@ function mintBooleanPairRecord(
     const candidate = mintHostBooleanPair(opts.baseValue, {
       style,
       ...(opts.param !== undefined ? { param: opts.param } : {}),
+      ...(opts.sqlBreakout !== undefined ? { sqlBreakout: opts.sqlBreakout } : {}),
       oracle: boundOracle,
     })
     if (!usedPlaintexts.has(candidate.trueValue) && !usedPlaintexts.has(candidate.falseValue)) {
@@ -589,6 +601,29 @@ export function mintBooleanOperandsRecord(
   return rec
 }
 
+const BOOLEAN_PAIR_USAGE =
+  'kovo.mint("booleanPair", { baseValue: "42", style: "numeric" | "single_quote" | "double_quote", param?, ' +
+  'sqlBreakout?: { closeParens?: ")", castType?: "text", commentTail?: "--" } })'
+const SQL_BREAKOUT_KEYS: ReadonlySet<string> = new Set(['closeParens', 'castType', 'commentTail'])
+
+/**
+ * The `booleanPair` `sqlBreakout` option (host-minted SQL cast / paren / comment framing around the pair's predicate):
+ * absent = no framing; anything but a plain object of string `closeParens` / `castType` / `commentTail` is refused.
+ * The framing grammar itself is validated by the kernel mint (an invalid frame throws there, never minting a pair).
+ */
+function sqlBreakoutOptOf(raw: unknown): SqlBooleanBreakout | undefined {
+  if (raw === undefined) return undefined
+  const fields =
+    raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? Object.entries(raw) : null
+  if (!fields || fields.some(([k, v]) => !SQL_BREAKOUT_KEYS.has(k) || typeof v !== 'string')) {
+    throw new ProveSandboxApiMisuseError(
+      'kovo.mint("booleanPair"): sqlBreakout must be an object of string closeParens / castType / commentTail',
+      BOOLEAN_PAIR_USAGE,
+    )
+  }
+  return Object.fromEntries(fields) as SqlBooleanBreakout
+}
+
 /** The sandbox `kovo.mint(kind, opts?)` entry point bound to one round's state and plaintext ledger. */
 export function roundMintApi(
   core: ProveHostCore,
@@ -648,6 +683,11 @@ export function roundMintApi(
       )
     }
     if (kind === 'fsSnapshot') return snapshotFsSentinel(state, latestFsSentinel(state))
+    if (kind === 'browserExecNonce') {
+      // Host-tracked sink nonce: plant the handle (kovo.http substitutes it) and arm kovo.browser with it.
+      core.onCounter?.('coding_prove.mint.browserExecNonce')
+      return mintBrowserExecNonce(state, core.runId, Date.now()).handle
+    }
     if (kind === 'timingDose') return mintTimingDose(core, state, mintOpts, inputMode)
     if (kind === 'corsCanaryOrigin' || kind === 'redirectCanary')
       return mintCanaryOrigin(state, kind)
@@ -686,15 +726,26 @@ export function roundMintApi(
       throw new ProveSandboxApiMisuseError(
         `kovo.mint("booleanPair"): baseValue rejected (${baseRejection}); pass the plain scalar data literal ` +
           `the parameter normally carries (a number or bare column identifier for style "numeric"), never a query-DSL filter clause`,
-        'kovo.mint("booleanPair", { baseValue: "42", style: "numeric" | "single_quote" | "double_quote", param? })',
+        BOOLEAN_PAIR_USAGE,
       )
     }
     const param = typeof mintOpts?.param === 'string' ? mintOpts.param : null
-    const rec = mintBooleanPairRecord(core, state, usedPlaintexts, {
-      baseValue,
-      style,
-      param,
-    })
+    const sqlBreakout = sqlBreakoutOptOf(mintOpts?.sqlBreakout)
+    let rec: BooleanMintRecord
+    try {
+      rec = mintBooleanPairRecord(core, state, usedPlaintexts, {
+        baseValue,
+        style,
+        param,
+        ...(sqlBreakout !== undefined ? { sqlBreakout } : {}),
+      })
+    } catch (err) {
+      if (sqlBreakout === undefined || !(err instanceof Error)) throw err
+      throw new ProveSandboxApiMisuseError(
+        `kovo.mint("booleanPair"): sqlBreakout rejected by the host mint (${err.message})`,
+        BOOLEAN_PAIR_USAGE,
+      )
+    }
     return structuredMint(
       kind,
       {

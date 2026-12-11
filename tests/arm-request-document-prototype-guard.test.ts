@@ -1,13 +1,12 @@
 /**
  * Rung-1 (< 5s, zero I/O): the `body:<field>` leaf rewrite in `arm-request-document.ts` never walks the prototype
- * chain. `__proto__` / `constructor` / `prototype` segments fail closed (throw) through both `withArmDocumentLeaf`
- * and `replaceParam`, inherited keys are never traversed, and `Object.prototype` stays untouched.
+ * chain. `__proto__` / `constructor` / `prototype` segments fail closed (throw) through `withArmDocumentLeaf`,
+ * inherited keys are never traversed, and `Object.prototype` stays untouched.
  */
 import assert from 'node:assert/strict'
 import { afterEach, describe, test } from 'node:test'
 
 import { withArmDocumentLeaf } from '../src/server/verify/inline/arm-request-document.ts'
-import { replaceParam } from '../src/server/verify/inline/boolean-diff-arm-normalizer.ts'
 
 const jsonArm = {
   method: 'POST',
@@ -48,13 +47,6 @@ describe('arm-request-document prototype guard', () => {
         assertPrototypeClean()
       }
     })
-
-    test(`replaceParam rejects "body:${field}" without mutating Object.prototype`, () => {
-      for (const arm of [jsonArm, formArm]) {
-        assert.throws(() => replaceParam(arm, `body:${field}`, 'yes'), /prototype segment/)
-        assertPrototypeClean()
-      }
-    })
   }
 
   test('inherited (non-own) keys are never traversed', () => {
@@ -68,10 +60,6 @@ describe('arm-request-document prototype guard', () => {
     assert.deepEqual(withArmDocumentLeaf(jsonArm, 'a.b', 'x')?.json, {
       a: { b: 'x' },
       list: [{ id: 1 }],
-    })
-    assert.deepEqual(replaceParam(jsonArm, 'body:list[0].id', '7').json, {
-      a: { b: 1 },
-      list: [{ id: '7' }],
     })
     assert.deepEqual(withArmDocumentLeaf(formArm, 'c', 'z')?.form, { a: '1', b: '2', c: 'z' })
     assert.deepEqual(JSON.parse(jsonArm.body), { a: { b: 1 }, list: [{ id: 1 }] })

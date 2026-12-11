@@ -236,6 +236,17 @@ export const LLM_CONCURRENCY_GOVERNOR_BOUNDS = Object.freeze({
 } as const)
 
 /**
+ * Multi-profile `providerPool` sibling-cooldown wait (`runtime/llm/provider-core-pool.ts`). After every routable profile
+ * of a logical call fails transiently while sibling profiles sit in a transient cooldown, the pool sleeps until the
+ * soonest sibling recovers and re-routes instead of failing the call. One logical call sleeps at most `maxTotalWaitMs`
+ * in total (always cut short by its `AbortSignal`); a recovery past that horizon fails closed with the last typed
+ * provider failure, never a silent stall.
+ */
+export const LLM_POOL_COOLDOWN_WAIT_BOUNDS = Object.freeze({
+  maxTotalWaitMs: 60_000,
+} as const)
+
+/**
  * C27 W0B: Code Auditor `reasoning` pool ceilings (`buildV9LiveSeam` -> `ReasoningPoolGovernor`). Only Code Auditor
  * shards ever route to a distinct reasoning profile (hunters stay 100% on the tactical / Flash pool). A shard past its
  * `resolveCodeAuditorReasoningShardTurnCap` reasoning turns, or a run whose reasoning-turn spend (an upper bound: all

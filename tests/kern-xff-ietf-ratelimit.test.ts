@@ -245,7 +245,7 @@ describe('IETF draft-7/8 RateLimit & x-kovo-trace-id (@kernel)', () => {
       }),
     }))
     assert.equal(withAltIpAndTrace.confirmed, false)
-    assert.equal(withAltIpAndTrace.rejectedBy, 'xff_alt_ip_header_asymmetry')
+    assert.equal(withAltIpAndTrace.rejectedBy, 'xff_request_headers_asymmetric')
     assert.equal(withAltIpAndTrace.evidence.header, 'x-real-ip')
   })
 

@@ -1,9 +1,10 @@
 /**
  * Multi-layer `/surface/` projection (C39-W0-C) through the shared projector `runCell` drives (`projectCodingSurface`):
- *   Layer 1 declared-spec route IR + route-bound sink hypotheses and Layer 2 framework-independent source-module frontier
- *   (white-box, accelerated). Projection is `$0`: the projector owns no transport, so it dials no target exchange.
+ *   advisory declared-spec routes (`openapi-routes.jsonl`, read from the ONE topology walk) and Layer 2
+ *   framework-independent source-module frontier (white-box, accelerated). Projection is `$0`: the projector owns no
+ *   transport, so it dials no target exchange.
  *
- *   1. a repo declaring an OpenAPI document emits route IR (+ the sink-hypotheses document) + source modules;
+ *   1. a repo declaring an OpenAPI document emits advisory routes + source modules (no sink-hypotheses document);
  *   2. a custom-router repo with no declared spec (zero IR routes) still yields a non-empty source-module frontier;
  *   3. a black-box scan (`repoDir: null`) projects only the base documents.
  *
@@ -73,7 +74,7 @@ function assertSecretFree(dir: string, res: ProjectCodingSurfaceResult): void {
 }
 
 describe('projectCodingSurface multi-layer discovery (route IR, source modules)', () => {
-  it('route-ir.json projects spec documents that failed to parse (never a silent drop)', async () => {
+  it('declared-spec projection counts spec documents that failed to parse (never a silent drop)', async () => {
     const repo = writeRepo({
       'openapi.json': JSON.stringify({
         openapi: '3.0.0',
@@ -82,12 +83,12 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules)'
       'broken.yaml': 'openapi: 3.0.0\ninfo:\n  title: no paths here\n',
     })
     const outDir = join(tmp('kovo-c39-ir-out-'), 'surface')
-    await project(repo, outDir, 'accelerated')
-    const ir = readDoc(outDir, 'route-ir.json') as { diagnostics: { parseFailures: number } }
-    assert.deepEqual(ir.diagnostics, { parseFailures: 1 })
+    const res = await project(repo, outDir, 'accelerated')
+    assert.equal(res.routeIr?.parseFailures, 1)
+    assert.equal(res.routeIr?.records, 1)
   })
 
-  it('declared-spec repo emits route IR + sink-hypotheses document + source modules', async () => {
+  it('declared-spec repo emits advisory openapi-routes.jsonl + source modules, never sink hypotheses', async () => {
     const repo = writeRepo({
       'src/server/files.ts': [
         "import express from 'express'",
@@ -115,29 +116,24 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules)'
     assert.equal(res.routeIr.routeFiles, 1)
     assert.ok(res.sourceModules && res.sourceModules.modules >= 1)
     assert.equal(res.sourceModules.languages['.ts'], 1)
-    for (const f of ['route-ir.json', 'sink-hypotheses.json', 'source-modules.json'])
+    for (const f of ['openapi-routes.jsonl', 'source-modules.json'])
       assert.ok(res.filesWritten.includes(f), f)
+    for (const gone of ['route-ir.json', 'sink-hypotheses.json'])
+      assert.ok(!res.filesWritten.includes(gone), gone)
+    assert.equal(res.routeIr.parseFailures, 0)
 
-    const ir = readDoc(outDir, 'route-ir.json') as {
-      records: { method: string; pathTemplate: string; sourceFile: string }[]
-      diagnostics: { parseFailures: number }
-    }
-    assert.deepEqual(ir.diagnostics, { parseFailures: 0 })
+    const rows = readFileSync(join(outDir, 'openapi-routes.jsonl'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(l => JSON.parse(l) as { method: string; pathTemplate: string; sourceFile: string })
     assert.ok(
-      ir.records.some(
+      rows.some(
         r =>
           r.method === 'GET' &&
           r.pathTemplate === '/files/:name' &&
           r.sourceFile === 'openapi.json',
       ),
-      JSON.stringify(ir.records),
-    )
-    const sinks = readDoc(outDir, 'sink-hypotheses.json') as {
-      hypotheses: Record<string, unknown>[]
-    }
-    assert.ok(
-      sinks.hypotheses.every(h => !('codeSlice' in h) && !('summary' in h)),
-      'locations only, never source text',
+      JSON.stringify(rows),
     )
     const mods = readDoc(outDir, 'source-modules.json') as {
       modules: { rel: string; routeRegistrations: number }[]
@@ -167,7 +163,6 @@ describe('projectCodingSurface multi-layer discovery (route IR, source modules)'
     const res = await project(repo, outDir, 'accelerated')
 
     assert.equal(res.routeIr?.records, 0, 'no declared OpenAPI document => zero route IR records')
-    assert.equal(res.routeIr?.sinkHypotheses, 0)
     assert.ok(
       res.sourceModules && res.sourceModules.modules > 0,
       'white-box denominator is never empty',

@@ -16,15 +16,12 @@ import {
   resolveProviderRuntimePolicy,
   resolveTurnTimeouts,
 } from '../src/server/provider-runtime-policy.ts'
+import { v9SessionKey } from '../src/server/engine/v9-session-key.ts'
 import {
   compactWireSessionKey,
   estimateCostUsd,
-  formatCompactSessionKey,
 } from '../src/server/runtime/llm/provider-core-options.ts'
-import {
-  applyPreLiveCacheBreakpoint,
-  buildModelCompat,
-} from '../src/server/runtime/llm/provider-core-stream.ts'
+import { buildModelCompat } from '../src/server/runtime/llm/provider-core-stream.ts'
 import { SseUsageAccumulator } from '../src/server/runtime/llm/provider-stream-usage.ts'
 import {
   disposeRunTokenTelemetry,
@@ -187,33 +184,6 @@ describe('prefill-aware turn timeouts', () => {
   })
 })
 
-describe('formatCompactSessionKey', () => {
-  test('keys stay <= 48 chars and never collide across hunter / sibling_sweep workers', () => {
-    const runId = 'run-' + 'x'.repeat(60)
-    const assetId = '3f2b8c1e-7d44-4a8e-9b2e-0f1a2b3c4d5e'
-    const keys = new Set<string>()
-    for (let i = 1; i <= 25; i++) {
-      for (const branch of [`hunter-${i}`, `sibling_sweep-${i}`]) {
-        const key = formatCompactSessionKey(runId, assetId, branch)
-        assert.ok(key.length <= 48, `${key} is ${key.length} chars`)
-        assert.match(key, /^kovo:[0-9a-f]{12}:v9:[^:]+:[^:]+$/)
-        keys.add(key)
-      }
-    }
-    assert.equal(keys.size, 50)
-  })
-
-  test('long or unsafe worker ids are digested without collisions', () => {
-    const a = formatCompactSessionKey('r', 'a', 'very-long-worker-name-aaaaaaaaaaaa-1')
-    const b = formatCompactSessionKey('r', 'a', 'very-long-worker-name-aaaaaaaaaaaa-2')
-    const c = formatCompactSessionKey('r', 'a', 'x y')
-    const d = formatCompactSessionKey('r', 'a', 'x_y')
-    assert.notEqual(a, b)
-    assert.notEqual(c, d)
-    for (const key of [a, b, c, d]) assert.ok(key.length <= 48)
-  })
-})
-
 describe('compactWireSessionKey', () => {
   test('short keys (sim servers / cassettes) pass through unchanged', () => {
     for (const key of [
@@ -225,14 +195,14 @@ describe('compactWireSessionKey', () => {
     }
   })
 
-  test('long production v9 keys compact without collisions across workers', () => {
+  test('production v9 keys are already bounded and reach the wire byte-identical', () => {
     const run = '0b8f4c2e-1111-4a8e-9b2e-0f1a2b3c4d5e'
     const asset = '3f2b8c1e-7d44-4a8e-9b2e-0f1a2b3c4d5e'
     const keys = new Set<string>()
     for (let i = 1; i <= 25; i++) {
       for (const branch of [`hunter-${i}`, `sibling_sweep-${i}`]) {
-        const key = compactWireSessionKey(`kovo:${run}:v9:${asset}:${branch}`)!
-        assert.equal(key, formatCompactSessionKey(run, asset, branch))
+        const key = v9SessionKey(run, asset, branch)
+        assert.equal(compactWireSessionKey(key), key)
         keys.add(key)
       }
     }
@@ -306,49 +276,6 @@ describe('buildModelCompat / cache strategy', () => {
       { env: {} },
     )
     assert.equal(policy.cacheStrategy, 'anthropic_ephemeral')
-  })
-})
-
-describe('applyPreLiveCacheBreakpoint', () => {
-  const cc = { type: 'ephemeral' }
-  test('moves the breakpoint from a trailing live blackboard onto the last memorized turn', () => {
-    const messages = [
-      { role: 'system', content: [{ type: 'text', text: 'sys', cache_control: cc }] },
-      { role: 'user', content: 'task' },
-      { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
-      {
-        role: 'user',
-        content: [{ type: 'text', text: 'Live blackboard (turn 3):\n...', cache_control: cc }],
-      },
-    ]
-    applyPreLiveCacheBreakpoint(messages)
-    assert.equal('cache_control' in (messages[3]!.content as Record<string, unknown>[])[0]!, false)
-    assert.deepEqual((messages[2]!.content as Record<string, unknown>[])[0]!.cache_control, cc)
-    assert.deepEqual((messages[0]!.content as Record<string, unknown>[])[0]!.cache_control, cc)
-  })
-
-  test('string content on the previous turn is upgraded to a text block carrying the breakpoint', () => {
-    const messages = [
-      { role: 'user', content: 'task' as unknown },
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: 'Live blackboard (turn 1):', cache_control: cc },
-        ] as unknown,
-      },
-    ]
-    applyPreLiveCacheBreakpoint(messages)
-    assert.deepEqual(messages[0]!.content, [{ type: 'text', text: 'task', cache_control: cc }])
-  })
-
-  test('no-op when the last message is not a live blackboard', () => {
-    const messages = [
-      { role: 'user', content: 'a' },
-      { role: 'user', content: [{ type: 'text', text: 'regular', cache_control: cc }] },
-    ]
-    const before = JSON.stringify(messages)
-    applyPreLiveCacheBreakpoint(messages)
-    assert.equal(JSON.stringify(messages), before)
   })
 })
 

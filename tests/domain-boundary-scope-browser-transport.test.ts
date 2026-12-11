@@ -1721,7 +1721,7 @@ describe('broker transport: h1/h2/ws (formerly v6-transport)', () => {
       new URL(`ws://127.0.0.1:${port}/socket`),
       localAddr,
       {
-        egress: { proxy: null, mtls: null },
+        egress: { proxy: null, mtls: null }, maxBufferedBytes: 64 * 1024,
         cookie: 'sid=v6-session',
         headers: { Origin: `http://127.0.0.1:${port}` },
         timeoutMs: 5_000,

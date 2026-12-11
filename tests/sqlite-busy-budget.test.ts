@@ -218,6 +218,7 @@ class ScriptedExchangeSession extends StoreSessionCore {
       ftsAvailable: false,
       ftsTableExists: false,
       listProjectPersonas: () => [],
+      busyDeadlineMs: undefined,
     })
     this.steps = steps
   }

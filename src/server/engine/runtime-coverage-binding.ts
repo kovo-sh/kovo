@@ -4,15 +4,16 @@
  *
  * Owns the run's `HostCoverageLedger` (which owns the single replay-proof `BlackBoxSaturationEstimator`) and feeds it
  * passively from the host ports — no engine ceremony:
- *   - seeds   projected `route-ir.json` / `sink-hypotheses.json` / `source-modules.json` (white-box) and every
- *             multiplexed (`#<protocol>:<opId>`) projected wire template after every `projectSurface`, or a prior
- *             `exportSnapshot()` for `--resume-run`;
+ *   - seeds   projected `source-modules.json` (white-box) and every multiplexed (`#<protocol>:<opId>`) projected
+ *             wire template after every `projectSurface`, or a prior `exportSnapshot()` for `--resume-run`. The
+ *             advisory declared-spec `openapi-routes.jsonl` is never seeded: a spec row has no live parameter shape, so
+ *             its obligation could never settle against a probe and would hold `coverage_converged` open forever;
  *   - C39-E3  every broker hop and attached-page navigation is mined by `extractResponseDiscoveryEdges`;
  *   - C39-E4  every `kernel.prove` / proof-script verdict is classified (`classifyProveOutcome`) and settled on the
  *             exact attempt signature of its decisive host-recorded exchange;
  *   - C39-E5  `repo.readSlice` and successful workspace reads through `sandbox.execBash` mark source modules inspected.
- * Oracle families seeded per surface come from structural facts only (RFC 9110 method safety, guard-chain presence,
- * a sink hypothesis' compiled oracle), canonicalised through the prove oracle route table.
+ * Oracle families seeded per surface come from structural facts only (RFC 9110 method safety, guard-chain presence),
+ * canonicalised through the prove oracle route table.
  */
 import { isStateChangingMethod } from '../core/http/method-semantics.ts'
 import { readFileSync } from 'node:fs'
@@ -23,8 +24,6 @@ import {
   HostCoverageLedger,
   paramShapeHash,
   type HostCoverageLedgerPorts,
-  type RouteSurfaceSeed,
-  type SinkSurfaceSeed,
 } from '../core/coverage/host-coverage-ledger.ts'
 import { operationProtocolOpId } from '../core/coverage/obligation-priority.ts'
 import type { ProveOutcomeEvidence } from '../core/coverage/prove-outcome-classifier.ts'
@@ -38,7 +37,6 @@ import type {
   RuntimeSurfaceSnapshot,
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
-import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import {
   extractResponseDiscoveryEdges,
@@ -118,7 +116,6 @@ const structuralFamilies: HostCoverageLedgerPorts['oracleFamiliesFor'] = surface
 export interface CoverageProjectionSeed {
   /** The projected `/surface/` directory. */
   readonly dir: string
-  readonly routeIr: object | null
   readonly sourceModules: object | null
 }
 
@@ -131,7 +128,6 @@ function field<T>(row: unknown, key: string, ok: (v: unknown) => v is T, doc: st
 }
 const isStr = (v: unknown): v is string => typeof v === 'string'
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-const isStrList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isStr)
 const isWalkTier = (v: unknown): v is 0 | 1 | 2 => v === 0 || v === 1 || v === 2
 
 function surfaceRows(dir: string, name: string, key: string): readonly unknown[] {
@@ -141,33 +137,6 @@ function surfaceRows(dir: string, name: string, key: string): readonly unknown[]
   return doc[key]
 }
 
-/**
- * Operation path of a route-IR `opKey` (`<protocol>:<METHOD> <path>[#<op>]`): the record's template plus its operation
- * suffix, so distinct Server Actions (`#action:<export>`) on one page stay distinct surfaces (same key shape the sink
- * hypotheses seed). Fails closed when the key does not name the record's own template.
- */
-function opKeyPath(r: unknown): string {
-  const pathTemplate = field(r, 'pathTemplate', isStr, 'route-ir.json')
-  const { path } = splitLeadOperationKey(field(r, 'opKey', isStr, 'route-ir.json'))
-  if (!path.startsWith(pathTemplate))
-    throw new Error(`coverage seed: route-ir.json row has a malformed 'opKey'`)
-  return path
-}
-
-/** `route-ir.json` carries no parameter slots, so every projected route seeds the empty slot shape. */
-const routeSeed = (r: unknown): RouteSurfaceSeed => ({
-  method: field(r, 'method', isStr, 'route-ir.json'),
-  pathTemplate: opKeyPath(r),
-  sourceFile: field(r, 'sourceFile', isStr, 'route-ir.json'),
-  guardChain: field(r, 'guardChain', isStrList, 'route-ir.json'),
-  paramSlots: [],
-})
-const sinkSeed = (h: unknown): SinkSurfaceSeed => ({
-  operationKey: field(h, 'operationKey', isStr, 'sink-hypotheses.json'),
-  entrypointFile: field(h, 'entrypointFile', isStr, 'sink-hypotheses.json'),
-  suggestedOracle: canonicalFamily(field(h, 'suggestedOracle', isStr, 'sink-hypotheses.json')),
-  unboundParams: field(h, 'unboundParams', isStrList, 'sink-hypotheses.json'),
-})
 const moduleSeed = (m: unknown): SourceModuleRank => ({
   rel: field(m, 'rel', isStr, 'source-modules.json'),
   ext: field(m, 'ext', isStr, 'source-modules.json'),
@@ -282,7 +251,7 @@ function shellReadPaths(command: string, cwd?: string): string[] {
 
 /**
  * The ledger's open frontier (`pending` + `blocked`) as one wire template per distinct operation, so engines rank and
- * project the full host-seeded surface (route IR, sink hypotheses, black-box response edges), not only the captured
+ * project the full host-seeded surface (multiplexed wire templates, black-box response edges), not only the captured
  * wire. An operation-suffixed path (`#next-action:<id>`, `#action:<export>`, `#gql:…`) keeps its exact key as `opId`.
  * Operations `wire` (the engine's vault / `/surface/` rows) already carries — compared in ledger-key form, so a
  * concrete-id wire row covers its normalized ledger row — are not re-emitted as id-normalized duplicates.
@@ -343,7 +312,7 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
   const seedWireTemplates = (templates: readonly RuntimeWireTemplate[]): number => {
     let seeded = 0
     for (const t of templates) {
-      if (!operationProtocolOpId(t.pathTemplate, t.opId)) continue // REST rows: route IR / response edges
+      if (!operationProtocolOpId(t.pathTemplate, t.opId)) continue // REST rows: response edges
       const pathTemplate = ledgerTemplatePath(t)
       const method = t.method.trim().toUpperCase()
       const surface: CoverageSurface = {
@@ -398,12 +367,6 @@ export function createRuntimeCoverageBinding(deps: RuntimeCoverageDeps): Runtime
   return {
     port,
     seedFromProjection(result, snapshot) {
-      if (result.routeIr !== null) {
-        const routes = surfaceRows(result.dir, 'route-ir.json', 'records').map(routeSeed)
-        bump('coverage.seeded.route_ir', ledger.seedRouteIr(deps.origin, routes))
-        const sinks = surfaceRows(result.dir, 'sink-hypotheses.json', 'hypotheses').map(sinkSeed)
-        bump('coverage.seeded.sink_hypotheses', ledger.seedSinkHypotheses(deps.origin, sinks))
-      }
       if (result.sourceModules !== null) {
         const modules = surfaceRows(result.dir, 'source-modules.json', 'modules').map(moduleSeed)
         bump('coverage.seeded.source_modules', ledger.seedSourceModules(modules))

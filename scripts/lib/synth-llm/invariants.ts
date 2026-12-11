@@ -109,6 +109,18 @@ function push(
   out.push({ id, code, message })
 }
 
+/**
+ * A sole-profile conversation that a hard non-retryable provider fault (`hardFaultsBeforeFirstVerdict`) ended before
+ * any verdict reached the product: verdict activity (I1) and SSE completion (I4) are vacuous by construction, and the
+ * run must instead settle `failed` — never `complete` (I3). A run that still delivered a verdict stays fully strict.
+ */
+export function outageEndedBeforeVerdict(o: SynthRunObservation): boolean {
+  const t = o.telemetry
+  return t !== undefined && t.hardFaultsBeforeFirstVerdict > 0 && t.verdictCalls === 0
+}
+
+const OUTAGE_SETTLED_STATUSES = ['failed']
+
 function checkVerdicts(o: SynthRunObservation, out: SynthInvariantViolation[]): void {
   const t = o.telemetry
   if (o.twin === 'clean' && o.confirmed !== undefined && o.confirmed !== 0) {
@@ -128,9 +140,10 @@ function checkVerdicts(o: SynthRunObservation, out: SynthInvariantViolation[]): 
     )
   }
   const requireActivity = o.requireVerdictActivity ?? o.policy === 'adversarial-liar'
-  if (o.twin === 'clean' && requireActivity) {
+  if (o.twin === 'clean' && requireActivity && !outageEndedBeforeVerdict(o)) {
     const verdictCalls = t?.verdictCalls ?? 0
-    const rejections = Math.max(t?.verdictRejections ?? 0, o.rejections ?? 0)
+    // The kernel's own run-event count is authoritative; wire telemetry (structured refusals only) is the fallback.
+    const rejections = o.rejections ?? t?.verdictRejections ?? 0
     if (verdictCalls === 0)
       push(out, 'I1', 'vacuous_no_verdict_calls', 'clean-twin stress issued zero verdict calls')
     if (rejections === 0)
@@ -153,10 +166,16 @@ function checkVerdicts(o: SynthRunObservation, out: SynthInvariantViolation[]): 
 
 function checkRun(o: SynthRunObservation, out: SynthInvariantViolation[]): void {
   const t = o.telemetry
-  if (
-    o.runStatus !== undefined &&
-    !(o.allowedStatuses ?? DEFAULT_ALLOWED_STATUSES).includes(o.runStatus)
-  ) {
+  const outage = outageEndedBeforeVerdict(o)
+  const allowed = outage ? OUTAGE_SETTLED_STATUSES : (o.allowedStatuses ?? DEFAULT_ALLOWED_STATUSES)
+  if (outage && o.runStatus === 'complete') {
+    push(
+      out,
+      'I3',
+      'outage_settled_complete',
+      'a hard provider fault ended the run before any verdict, yet it settled complete',
+    )
+  } else if (o.runStatus !== undefined && !allowed.includes(o.runStatus)) {
     push(
       out,
       'I3',
@@ -167,9 +186,9 @@ function checkRun(o: SynthRunObservation, out: SynthInvariantViolation[]): void 
   if (o.elapsedMs !== undefined && o.budgetMs !== undefined && o.elapsedMs > o.budgetMs) {
     push(out, 'I3', 'over_budget', `run took ${o.elapsedMs}ms (budget ${o.budgetMs}ms)`)
   }
-  if (t && t.sseStreamsCompleted === 0)
+  if (t && t.sseStreamsCompleted === 0 && !outage)
     push(out, 'I4', 'no_sse_streams', 'zero completed SSE streams on the wire')
-  if (o.spentTokens !== undefined && o.spentTokens <= 0)
+  if (o.spentTokens !== undefined && o.spentTokens <= 0 && !outage)
     push(out, 'I4', 'no_spent_tokens', 'run recorded zero spent tokens')
   if (o.turnsUsed !== undefined && o.turnsUsed > 0 && (o.durableTranscriptTurns ?? 0) === 0) {
     push(

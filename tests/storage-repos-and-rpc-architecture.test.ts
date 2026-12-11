@@ -30,7 +30,6 @@ import { labRpc } from '../src/server/app/rpc/lab.ts'
 import { reportsRpc } from '../src/server/app/rpc/reports.ts'
 import { runControlsRpc } from '../src/server/app/rpc/run-controls.ts'
 import { triageRpc } from '../src/server/app/rpc/triage.ts'
-import { compositeChainOriginsEquivalent } from '../src/server/core/dedup/composite-chain-dedup.ts'
 import * as dedupIndex from '../src/server/core/dedup/index.ts'
 import {
   createOriginPolicy,
@@ -643,21 +642,6 @@ describe('dedup SPI, storage repos and RPC delegation', () => {
     }
   })
 
-  test('compositeChainOriginsEquivalent is the default D2=B policy (behavior-identical routing)', () => {
-    const pairs: Array<[string | null | undefined, string | null | undefined]> = [
-      ['http://127.0.0.1:4300', 'http://localhost:4300'],
-      ['http://127.0.0.1:4300', 'http://localhost:4301'],
-      ['https://a.example.test', 'https://a.example.test/'],
-      ['https://a.example.test', 'http://a.example.test'],
-      [null, 'https://a.example.test'],
-      ['not a url', 'not a url'],
-    ]
-    for (const [a, b] of pairs) {
-      assert.equal(compositeChainOriginsEquivalent(a, b), DEFAULT_ORIGIN_POLICY.equivalent(a, b), `${a} vs ${b}`)
-    }
-    assert.equal(compositeChainOriginsEquivalent('http://127.0.0.1:4300', 'http://localhost:4301'), false)
-  })
-
   test('agent-proof origin shim is retired; dedup origin equivalence is the single D2=B policy predicate', () => {
     assert.equal('originsEquivalentForAgentProofDedupe' in dedupIndex, false, 'the ignored-endpoint shim is deleted')
     assert.equal('defaultOriginPolicy' in dedupIndex, false, 'the camelCase DEFAULT_ORIGIN_POLICY alias is deleted')
@@ -898,32 +882,15 @@ describe('dedup SPI, storage repos and RPC delegation', () => {
     assert.ok(Object.isFrozen(triageRpc))
   })
 
-  test('runControlsRpc: run commands go through the runs port and wake execution exactly once when required', () => {
-    const commands: Array<Record<string, unknown>> = []
-    let wakes = 0
+  test('runControlsRpc: read handlers go through the runs port, never the raw store', () => {
     const ctx = createActionContext({
       store: () => { throw new Error('run controls must not reach the raw store') },
-      execution: () => ({ wake: () => { wakes += 1 } }) as unknown as Execution,
       runs: () => ({
-        command: (cmd: Record<string, unknown>) => { commands.push(cmd); return { ok: cmd.action } },
         previewApprovalBlastRadius: (runId: string, approvalId: string, opts: unknown) => ({ runId, approvalId, opts }),
         listProjectRunLabels: (projectId: string) => [projectId],
         run: (runId: string) => ({ id: runId }),
       }) as unknown as ReturnType<ActionContext['runs']>,
     })
-    assert.deepEqual(
-      runControlsRpc.decideApproval(ctx, { requestId: 'req_1', runId: 'run_1', approvalId: 'ap_1', decision: 'approved', maxUses: 2 }),
-      { ok: 'decide_approval' },
-    )
-    assert.deepEqual(commands[0], { requestId: 'req_1', runId: 'run_1', action: 'decide_approval', approvalId: 'ap_1', decision: 'approved', maxUses: 2 })
-    assert.equal(wakes, 1)
-    runControlsRpc.revokeApprovalLease(ctx, { runId: 'run_1', leaseId: 'lease_1' })
-    assert.equal(typeof commands[1]!.requestId, 'string', 'a requestId is minted when omitted')
-    assert.ok(String(commands[1]!.requestId).length > 0)
-    assert.equal(wakes, 2)
-    runControlsRpc.renameRun(ctx, { runId: 'run_1', label: 'nightly' })
-    assert.equal(commands[2]!.action, 'rename_run')
-    assert.equal(wakes, 2, 'rename does not wake execution')
     assert.deepEqual(
       runControlsRpc.previewApprovalBlastRadius(ctx, { runId: 'run_1', approvalId: 'ap_1', crossPersona: true }),
       { runId: 'run_1', approvalId: 'ap_1', opts: { crossPersona: true } },

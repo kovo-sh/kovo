@@ -44,6 +44,36 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 // host never drops a slow callback the kernel would accept; the drain returns as soon as every carried live token has
 // called back, so a fast target settles without waiting the window out.
 export const PROVE_OOB_DRAIN_MS = 15_000
+/** This process's drain window: always `PROVE_OOB_DRAIN_MS` in production (only a test suite narrows it). */
+let proveOobDrainWindowMs = PROVE_OOB_DRAIN_MS
+
+/**
+ * The drain window an OOB round settles under (`ms`, read on every round). `narrowForTests(drainMs)` is test-only: it
+ * narrows THIS process's window so a loopback matrix suite's silent clean twin rejects after `drainMs` instead of the
+ * full 15s, returning a `Disposable` that restores the previous window. It can only narrow
+ * (`0 < drainMs <= PROVE_OOB_DRAIN_MS`), never widen or disable the drain, and production never calls it; `node --test`
+ * runs each test file in its own process, so a narrowed window cannot leak into another suite. The canonical full-15s
+ * control stays `tests/seam-oob-custody-and-arena-listener.test.ts`.
+ */
+export const PROVE_OOB_DRAIN_WINDOW = Object.freeze({
+  get ms(): number {
+    return proveOobDrainWindowMs
+  },
+  narrowForTests(drainMs: number): Disposable {
+    if (!Number.isSafeInteger(drainMs) || drainMs <= 0 || drainMs > PROVE_OOB_DRAIN_MS) {
+      throw new RangeError(
+        `OOB drain window can only narrow to (0, ${PROVE_OOB_DRAIN_MS}] ms, got ${drainMs}`,
+      )
+    }
+    const previous = proveOobDrainWindowMs
+    proveOobDrainWindowMs = drainMs
+    return {
+      [Symbol.dispose]: () => {
+        proveOobDrainWindowMs = previous
+      },
+    }
+  },
+})
 /** Broker poll interval while draining (the broker records callbacks in memory; polling is a local read). */
 const PROVE_OOB_POLL_INTERVAL_MS = 25
 /** Kernel `oob_custody` classes; a route mode outside this set is relayed to the kernel unchanged (it rejects). */
@@ -331,8 +361,9 @@ export async function attestRoundOobCustody(args: {
   const facts = factLog.orderedExchanges(args.recordedRefs)
   // Drain every live token the round actually sent (a minted-but-unsent token never calls back); none sent => all.
   const sent = live.filter(m => facts.some(f => carriedMints([m], f).length > 0))
-  const drainSignal = AbortSignal.timeout(PROVE_OOB_DRAIN_MS)
-  const drainDeadlineMs = Date.now() + PROVE_OOB_DRAIN_MS
+  const drainMs = PROVE_OOB_DRAIN_WINDOW.ms
+  const drainSignal = AbortSignal.timeout(drainMs)
+  const drainDeadlineMs = Date.now() + drainMs
   const callbacks = await port.drainOobEvents(
     (sent.length > 0 ? sent : live).map(m => m.token),
     { deadlineMs: drainDeadlineMs, signal: drainSignal },

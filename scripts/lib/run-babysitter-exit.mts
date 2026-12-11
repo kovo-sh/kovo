@@ -1,0 +1,186 @@
+/**
+ * Exit-code + verdict authority for `scripts/run-babysitter.mjs` ($0 LLM, pure). The deterministic Layer-1 signals
+ * outrank the LLM verdict: a clean-twin `twin_fp` anomaly can never be downgraded by a `CONTINUE` (or a missing)
+ * diagnosis, and an operator interrupt keeps its `128 + signal` exit instead of the child's code.
+ */
+import { constants } from 'node:os'
+import { formatInfraErrors, type InfraErrorReport } from './infra-error-counters.mts'
+
+export const BABYSIT_VERDICTS = Object.freeze([
+  'CONTINUE',
+  'ABORT_SYSTEMIC',
+  'ABORT_TWIN_FP',
+] as const)
+export const ABORT_VERDICTS: readonly string[] = Object.freeze(['ABORT_SYSTEMIC', 'ABORT_TWIN_FP'])
+/** A deterministic clean-twin FP the LLM did not classify as ABORT_* (0-FP invariant broken regardless). */
+export const TWIN_FP_OVERRIDDEN = 'TWIN_FP_OVERRIDDEN'
+export const ABORT_EXIT_CODE = 3
+export const INFRA_ERROR_GATE_EXIT_CODE = 4
+export const USAGE_EXIT_CODE = 2
+export const BABYSITTER_ERROR_EXIT_CODE = 1
+
+interface AttemptAnomaly {
+  readonly kind: string
+  readonly code: string
+}
+
+interface AttemptConsult {
+  readonly verdict: { readonly verdict: string } | null
+}
+
+/** The run-scoped attempt fields the verdict / exit authority reads. */
+export interface AttemptOutcomeInput {
+  readonly anomalies: readonly AttemptAnomaly[]
+  readonly consult: AttemptConsult | null
+}
+
+export interface AttemptExitInput {
+  readonly verdict: string
+  readonly childExit: { readonly code: number | null }
+  readonly infraErrors: InfraErrorReport
+}
+
+/** Normalized Layer-2 diagnosis verdict (`isKernelFile` fails closed: anything but an explicit `false` is kernel). */
+export interface BabysitVerdict {
+  readonly verdict: (typeof BABYSIT_VERDICTS)[number]
+  readonly rootCause: string
+  readonly fileLine: string
+  readonly isKernelFile: boolean
+  readonly recommendedFixLease: string[]
+  readonly fixSummary: string
+}
+
+/** Extract + validate the verdict JSON from a babysitter report (raw JSON, or the last fenced/inline block). */
+export function parseVerdictReport(text: string): BabysitVerdict | null {
+  const candidates = [text]
+  for (const m of text.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)) candidates.push(m[1]!)
+  for (const m of text.matchAll(/\{[^{}]*"verdict"[^{}]*(?:\[[^\]]*\][^{}]*)*\}/g))
+    candidates.push(m[0])
+  for (const raw of candidates.reverse()) {
+    let obj: unknown
+    try {
+      obj = JSON.parse(raw.trim())
+    } catch {
+      continue // not this candidate; the next one may parse
+    }
+    const rec = obj && typeof obj === 'object' ? (obj as Record<string, unknown>) : null
+    if (typeof rec?.result === 'string' && rec.verdict === undefined) {
+      const inner = parseVerdictReport(rec.result)
+      if (inner) return inner
+    }
+    const v = rec ? normalizeVerdict(rec) : null
+    if (v) return v
+  }
+  return null
+}
+
+const isBabysitVerdict = (v: unknown): v is BabysitVerdict['verdict'] =>
+  BABYSIT_VERDICTS.some(known => known === v)
+
+function normalizeVerdict(obj: Record<string, unknown>): BabysitVerdict | null {
+  if (!isBabysitVerdict(obj.verdict)) return null
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+  const lease = Array.isArray(obj.recommendedFixLease)
+    ? obj.recommendedFixLease.filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+    : []
+  return {
+    verdict: obj.verdict,
+    rootCause: str(obj.rootCause),
+    fileLine: str(obj.fileLine),
+    isKernelFile: obj.isKernelFile !== false,
+    recommendedFixLease: lease.map(p => p.trim().replace(/^\.\//, '')),
+    fixSummary: str(obj.fixSummary),
+  }
+}
+
+/** Final per-attempt verdict: GREEN, the LLM verdict, BABYSITTER_ERROR, or TWIN_FP_OVERRIDDEN. */
+export function attemptVerdict(attempt: AttemptOutcomeInput): string {
+  const llm = attempt.consult ? (attempt.consult.verdict?.verdict ?? 'BABYSITTER_ERROR') : 'GREEN'
+  if (ABORT_VERDICTS.includes(llm)) return llm
+  return attempt.anomalies.some(a => a.kind === 'twin_fp') ? TWIN_FP_OVERRIDDEN : llm
+}
+
+/** Verdicts that require the surgical abort of the wrapped run. */
+export const isAbortVerdict = (verdict: string): boolean =>
+  ABORT_VERDICTS.includes(verdict) || verdict === TWIN_FP_OVERRIDDEN
+
+export function exitCodeFor(attempt: Pick<AttemptExitInput, 'verdict' | 'childExit'>): number {
+  if (isAbortVerdict(attempt.verdict)) return ABORT_EXIT_CODE
+  if (attempt.childExit.code !== 0) return attempt.childExit.code ?? BABYSITTER_ERROR_EXIT_CODE
+  return attempt.verdict === 'BABYSITTER_ERROR' ? BABYSITTER_ERROR_EXIT_CODE : 0
+}
+
+export interface ExitGate {
+  readonly status: 'off' | 'pass' | 'fail'
+  readonly verdict: string
+  readonly exitCode: number
+}
+
+/** `--fail-on-infra-errors`: infra failures turn an otherwise clean exit into INFRA_ERROR_GATE_FAIL (exit 4). */
+export function infraErrorGate(enabled: boolean, attempt: AttemptExitInput): ExitGate {
+  const exitCode = exitCodeFor(attempt)
+  const status = !enabled ? 'off' : attempt.infraErrors.total > 0 ? 'fail' : 'pass'
+  if (status !== 'fail') return { status, verdict: attempt.verdict, exitCode }
+  process.stderr.write(
+    `[run-babysitter] INFRA_ERROR_GATE_FAIL ${formatInfraErrors(attempt.infraErrors)}\n`,
+  )
+  if (exitCode !== 0) return { status, verdict: attempt.verdict, exitCode }
+  return { status, verdict: 'INFRA_ERROR_GATE_FAIL', exitCode: INFRA_ERROR_GATE_EXIT_CODE }
+}
+
+/**
+ * Operator SIGINT/SIGTERM: report INTERRUPTED with the conventional `128 + signal` exit. An abort verdict (including
+ * a deterministic twin FP) keeps exit 3 so the 0-FP signal is never masked by the interrupt.
+ */
+export function interruptedGate(gate: ExitGate, signal: NodeJS.Signals | null): ExitGate {
+  if (!signal || gate.exitCode === ABORT_EXIT_CODE) return gate
+  return { ...gate, verdict: 'INTERRUPTED', exitCode: 128 + constants.signals[signal] }
+}
+
+interface SummaryAttempt {
+  readonly runTag: string
+  readonly verdict: string
+  readonly logPath: string
+  readonly childExit: { readonly code: number | null }
+  readonly anomalies: readonly AttemptAnomaly[]
+  readonly babysitter: { readonly verdict: { rootCause: string; fileLine: string } | null } | null
+  readonly abort: {
+    readonly scope?: { readonly reason?: string }
+    readonly groupSignals: readonly string[]
+    readonly localSwept: readonly number[]
+    readonly nodes: readonly unknown[]
+  } | null
+}
+
+interface SummaryReport {
+  readonly verdict: string
+  readonly exitCode: number
+  readonly runTag: string
+  readonly babysitterInvocations: number
+  readonly infraErrors: InfraErrorReport
+  readonly autoFix: { readonly autoFixStatus: string } | null
+  readonly attempts: readonly SummaryAttempt[]
+  readonly out: string
+}
+
+export function summarize(report: SummaryReport): string {
+  const last = report.attempts[report.attempts.length - 1]!
+  const first = report.attempts[0]!
+  const firstAnomaly = first.anomalies[0]
+  const lines = [
+    `[run-babysitter] ${report.verdict} exit=${report.exitCode} tag=${report.runTag} ` +
+      `invocations=${report.babysitterInvocations} ${formatInfraErrors(report.infraErrors)}`,
+    `  first anomaly: ${firstAnomaly ? `${firstAnomaly.kind} (${firstAnomaly.code})` : 'none'}`,
+  ]
+  const v = first.babysitter?.verdict
+  if (v) lines.push(`  root cause: ${v.rootCause || '(none)'} @ ${v.fileLine || '?'}`)
+  if (first.abort)
+    lines.push(
+      `  abort: scope=${first.abort.scope?.reason ?? 'n/a'} group=${first.abort.groupSignals.join('+') || 'already-exited'} swept=${first.abort.localSwept.length} nodes=${first.abort.nodes.length}`,
+    )
+  if (report.autoFix) lines.push(`  auto-fix: ${report.autoFix.autoFixStatus}`)
+  if (report.attempts.length > 1)
+    lines.push(`  relaunch: ${last.runTag} -> ${last.verdict} (exit ${last.childExit.code})`)
+  lines.push(`  log: ${last.logPath}`, `  report: ${report.out}`)
+  return lines.join('\n')
+}

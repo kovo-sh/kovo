@@ -1,10 +1,11 @@
 /**
- * Run-scoped v9 WorldState lifecycle (the run's `WireTemplateCatalog` + its `PersonaObjectLedger` feed).
+ * Run-scoped v9 WorldState lifecycle (the run's `WireTemplateCatalog`).
  *
  * `Execution` opens the catalog BEFORE Phase 0 (`prepareRunForV9`) so every run-scoped capture
  * (`getRunWireCatalog(runId)`) lands in the catalog the live v9 seam later adopts. At seam build the catalog is
- * backfilled from the run's host-recorded (already redacted) Phase-0 exchanges and replayed into the ledger, so the
- * engine starts with a populated WorldState instead of waiting for its own traffic.
+ * backfilled from the run's host-recorded (already redacted) Phase-0 exchanges, so the engine starts with a populated
+ * WorldState instead of waiting for its own traffic. The `PersonaObjectLedger` is fed ONLY from the catalog's Plane-1
+ * vault frames (`ingestCapturedFrame`, status-gated), never from the Plane-2 exemplar projection of those same frames.
  *
  * Release is instance-aware: a superseded task can never tear down a newer task's catalog, and catalogs are keyed
  * per run (zero cross-run sharing). The `v9-wire-template-catalog` run disposer remains the final backstop.
@@ -16,7 +17,6 @@ import { STORED_EXCHANGE_BACKFILL_BUDGET } from '../core/budgets/run-safety-budg
 import type { NamedSecret } from '../redact.ts'
 import type { Store } from '../store.ts'
 import type { CapturedWireVault } from './captured-wire-vault.ts'
-import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import { getRunWireCatalog, registerRunWireCatalog, unregisterRunWireCatalog, WireTemplateCatalog } from './wire-template-catalog.ts'
 
 /** Store surface the WorldState backfill reads (and reports truncation through, when it carries a run-event sink). */
@@ -133,21 +133,18 @@ export function hydrateWireCatalogFromStoredExchanges(
 
 /**
  * Seam-side adoption: the live catalog opened before Phase 0 (or a freshly registered one on resume / direct seam
- * builds), backfilled from stored exchanges, replayed into `personaLedger`, then subscribed for live captures.
+ * builds), backfilled from stored exchanges. The session feeds its ledger from `catalog.vault` frames.
  */
 export function adoptV9RunWorldState(input: {
   readonly runId: string
   readonly storage: WorldStateStore
   readonly approvedOrigins: readonly string[]
   readonly secrets: readonly NamedSecret[]
-  readonly personaLedger: PersonaObjectLedger
 }): WireTemplateCatalog {
   const existing = getRunWireCatalog(input.runId)
   const catalog = existing && !existing.disposed ? existing : openV9RunWorldState(input.runId)
   catalog.onTruncated(stats => emitWorldStateEvent(input.storage, input.runId, 'v9.worldstate.catalog_truncated',
     `Wire catalog reached ${stats.maxExemplars} exemplars over ${stats.observedOps} observed op(s).`, { ...stats }))
   hydrateWireCatalogFromStoredExchanges(catalog, input.storage, input.runId, input.approvedOrigins, input.secrets)
-  input.personaLedger.hydrateFromWireExemplars(catalog.snapshot(), input.secrets)
-  catalog.onRecord(ex => { input.personaLedger.hydrateFromWireExemplars([ex], input.secrets) })
   return catalog
 }

@@ -63,8 +63,9 @@ export function isOwnerPidAlive(pid: number): boolean {
  * - `dead`: provably dead in the **same** PID namespace (`ESRCH`, or a recycled PID whose `/proc/<pid>/stat` start
  *   time changed).
  * - `alive`: alive in the **same** PID namespace.
- * - `foreign_ns`: the owner lives in a **foreign** PID namespace (e.g. host CLI vs DooD container), so local
- *   `kill(pid, 0)` proves nothing either way; callers apply the foreign-owner TTL instead.
+ * - `foreign_ns`: the owner lives in a **foreign** PID namespace (e.g. host CLI vs DooD container), or its namespace
+ *   label is missing while ours is known, so local `kill(pid, 0)` proves nothing either way; callers apply the
+ *   foreign-owner TTL instead.
  */
 export type OwnerLiveness = 'dead' | 'alive' | 'foreign_ns'
 
@@ -79,9 +80,9 @@ export function classifyOwnerLiveness(
   const pidNs = normalizeDockerLabel(owner.pidNs ?? undefined)
   const currentNs =
     options.currentPidNs !== undefined ? options.currentPidNs : currentPidNamespace()
-  if (pidNs !== null && (!currentNs || pidNs !== currentNs)) {
-    return 'foreign_ns'
-  }
+  // A missing `pidNs` label while this process knows its own namespace proves nothing about where the owner lives
+  // (legacy/odd label set, or DooD), so it is treated as foreign (TTL-gated) rather than probed locally (fail-closed).
+  if (pidNs === null ? currentNs !== null : !currentNs || pidNs !== currentNs) return 'foreign_ns'
   const checkAlive = options.isPidAlive ?? isOwnerPidAlive
   if (!checkAlive(owner.pid)) return 'dead'
   const expectedStart = normalizeDockerLabel(owner.startTime ?? undefined)

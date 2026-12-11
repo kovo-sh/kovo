@@ -334,7 +334,7 @@ describe('2-tenant parity with the legacy matrix-sweep pairs', () => {
 describe('check-principal-topology guard', () => {
   test('passes on the tree and rejects every legacy singleton-resolver shape', () => {
     assert.equal(checkPrincipalTopology().ok, true)
-    const rules = (src: string, file = 'src/server/engine/autorize-replay.ts'): string[] =>
+    const rules = (src: string, file = 'src/server/engine/live-bootstrap.ts'): string[] =>
       [...new Set(scanPrincipalTopologySource(file, src).map(v => v.rule))].sort()
     const wired = 'resolveMatrixSweepActors(principals)\n'
     assert.deepEqual(

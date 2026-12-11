@@ -21,9 +21,9 @@ import { and, asc, desc, eq, sql, type SQL } from 'drizzle-orm'
 import type { EndpointSource, Finding, OwaspCategory } from '../../../domain.ts'
 import type { FindingProvenance } from '../../../report-summary.ts'
 import {
-  classifyCompositeChainOverlap, compositeChainOriginsEquivalent, compositeChainRichnessScore,
+  classifyCompositeChainOverlap, compositeChainRichnessScore,
   extractCompositeChainDedupSignature, extractRowCompositeSignature, isGenericSharedAuthOrUtilityEndpoint,
-  matchSubstantialUpstreamCompositeOverlap, sortChainDuplicateRows,
+  sortChainDuplicateRows,
   type CompositeChainDedupSignature, type OriginPolicy,
 } from '../../core/dedup/composite-chain-dedup.ts'
 import { isTerminalRunStatus } from '../../run-status.ts'
@@ -44,6 +44,8 @@ import {
   type ResourceHarvestExchange,
 } from '../../resource-harvest.ts'
 import * as tables from '../schema.ts'
+/** Structural twin of the broker's `BrokerRequestBodyProjection` (storage never imports the boundary layer). */
+type ExchangeRequestBodyProjection = { readonly text: string; readonly wireBytes: number; readonly truncated: boolean }
 import { type BrokerExchangeAttribution, brokerExchangeAttributionRow, nextExchangeWireSeq } from '../broker-exchange-attribution.ts'
 import {
   DEFAULT_EXCHANGE_RETENTION_DAYS, InvariantError, capUtf8Bytes, resolvePageLimit,
@@ -71,8 +73,8 @@ export {
 } from './findings-remediation.ts'
 
 export {
-  classifyCompositeChainOverlap, compositeChainOriginsEquivalent, compositeChainRichnessScore, extractCompositeChainDedupSignature,
-  extractRowCompositeSignature, isGenericSharedAuthOrUtilityEndpoint, matchSubstantialUpstreamCompositeOverlap, sortChainDuplicateRows,
+  classifyCompositeChainOverlap, compositeChainRichnessScore, extractCompositeChainDedupSignature,
+  extractRowCompositeSignature, isGenericSharedAuthOrUtilityEndpoint, sortChainDuplicateRows,
   type CompositeChainDedupSignature,
 }
 
@@ -140,6 +142,8 @@ export class FindingsRepository extends FindingsInventoryRepository {
     /** Redacted structural evidence captured pre-scrub by the broker. Fingerprints only. */
     secretMatches?: readonly SecretMatch[]; credentialFingerprint?: string | null // C10 alias-invariant principal fingerprint (broker `principalCredentialFingerprint`)
     attribution?: BrokerExchangeAttribution // C47 attested worker / auth-generation / lease attribution
+    /** Broker's pre-scrubbed, ceiling-clipped request-body projection (`null` = bodyless). Evidence only: never a kernel input. */
+    reqBody?: ExchangeRequestBodyProjection | null
   }): BrokerExchange {
     this.assertTenantRun(input.runId)
     const attribution = brokerExchangeAttributionRow(input.attribution) // fail closed before any blob write
@@ -160,6 +164,9 @@ export class FindingsRepository extends FindingsInventoryRepository {
     } else {
       bodySha256 = createHash('sha256').update('').digest('hex')
     }
+    // Request body rides the same content-addressed blob store (GC counts `req_body_artifact_id` refs); run secrets re-scrub.
+    const reqBodyText = input.reqBody ? redact(input.reqBody.text, secrets) : ''
+    const reqBodyArtifactId = reqBodyText ? this.session.writeBlob(reqBodyText, secrets, input.runId, false).id : null
 
     const row: BrokerExchange = {
       id: randomUUID(),
@@ -177,7 +184,7 @@ export class FindingsRepository extends FindingsInventoryRepository {
       reqHeaders: cleanReqHeaders,
       respHeaders: cleanRespHeaders,
       bodyPreview,
-      bodyArtifactId, reqBodyArtifactId: null, credentialFingerprint: input.credentialFingerprint?.trim() || null,
+      bodyArtifactId, reqBodyArtifactId, credentialFingerprint: input.credentialFingerprint?.trim() || null,
       wireSeq: nextExchangeWireSeq(this.session.client), ...attribution,
       bodySha256,
       secretMatches: sanitizeSecretMatches(input.secretMatches, secrets),
@@ -198,6 +205,8 @@ export class FindingsRepository extends FindingsInventoryRepository {
         finalOrigin: row.finalOrigin,
         status: row.status,
         personaHandle: row.personaHandle,
+        // Request-body ceiling telemetry: wire size + whether the stored projection was clipped.
+        ...(input.reqBody ? { reqBodyWireBytes: input.reqBody.wireBytes, reqBodyTruncated: input.reqBody.truncated } : {}),
       },
     })
     this.rememberRouteStatus(row.runId, row.origin, row.method, input.pathAndQuery, row.status)

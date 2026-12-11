@@ -1,7 +1,7 @@
 /**
  * kovo-dispatch post-job results (extracted from scripts/kovo-dispatch.mjs; never imports it back):
  *   - worker-exec log markers (RESULT / RESCUE / DONE), true-exit resolution and the summary table;
- *   - the run-level `job-done` hook (writes --out, re-creates rescued remote handoffs, auto-merges);
+ *   - the run-level `job-done` hook (writes --out, re-creates rescued remote handoffs, queues auto-merges);
  *   - re-exports the repo-wide merge lock (kovo-dispatch-merge-lock.mjs: held only for mechanical merge gates);
  *   - `merge-stream.sh` / `merge-batch.mjs` runners + merge-batch `--json` verdict parsing;
  *   - `extractMergeErrorSummary()`: concise (<= 60 lines), secret-redacted failure excerpt of a merge log;
@@ -28,9 +28,14 @@ import {
 } from './kovo-dispatch-velocity.mjs'
 import { saveOpusFindings } from './kovo-dispatch-velocity.mjs'
 import { JOB_DONE_RESULT_SCHEMA, parseJobDoneResultV1 } from './harness-contracts.mts'
-import { classifyGatePhases } from './merge-gate-phases.mts'
+import { MERGE_STATUS } from './merge-status.mts'
+import { classifyGatePhases, KERNEL_REVIEW, preEnqueueVerdict } from './merge-gate-phases.mts'
 import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
+import {
+  UNKNOWN_BRANCH_FILES,
+  unrelatedGateFlakeVerdict,
+} from './kovo-dispatch-unrelated-flake.mts'
 
 export const OOM_EXIT_CODE = 137
 export const ABORT_EXIT_CODE = 130
@@ -155,22 +160,44 @@ const MECHANICAL = [
   ['unwired', /check-unwired/],
   ['architecture-ratchets', /check-architecture-ratchets/],
   ['function-growth', /check-function-growth/],
-  ['tsc', /error TS\d+|\btsc\b/],
+  // `tsc=<state>` is the PRE_ENQUEUE_CHECK summary of a PASSING check (ok=1 ... tsc=ok), never a failure signal.
+  ['tsc', /error TS\d+|\btsc\b(?!=)/],
   ['fast-test', /first-failing-test|not ok \d+|✖|tests\/\S+\.test\.(?:ts|mjs|js)/],
 ]
+
+/** Unknown kernel scope: assume the branch touches kernel files (R3-05 hard stops stay armed). */
+const KERNEL_SCOPE_UNKNOWN = Object.freeze({ touchesKernel: true })
 
 /**
  * -> { repairable, reason }: only mechanical gate/rebase failures are hot-resumed by --auto-repair. Hard
  * stops win; then the authoritative `worker-gate: FAILED_PHASES=` phases (merge-gate-phases.mts); only a
  * log without that line (rebase / merge-stream bounce) falls back to the MECHANICAL signal regexes.
+ * `scope.touchesKernel === false` (the branch's own diff touches no kernel-manifest file) never yields
+ * `kernel-review`.
  */
-export function classifyMergeFailure(text) {
+export function classifyMergeFailure(text, scope = KERNEL_SCOPE_UNKNOWN) {
   const s = String(text ?? '')
-  for (const [reason, re] of HARD_STOPS) if (re.test(s)) return { repairable: false, reason }
-  const gate = classifyGatePhases(s)
+  for (const [reason, re] of HARD_STOPS) {
+    if (reason === KERNEL_REVIEW && !scope.touchesKernel) continue
+    if (re.test(s)) return { repairable: false, reason }
+  }
+  const gate = classifyGatePhases(s, scope)
   if (gate) return gate
   for (const [reason, re] of MECHANICAL) if (re.test(s)) return { repairable: true, reason }
   return { repairable: false, reason: 'unknown' }
+}
+
+/**
+ * Verdict of a merge-failed row's `merge` result: a pre-enqueue bounce from its structured
+ * `preEnqueueReason`, any other bounce from its gate / merge text (`classifyMergeFailure`), narrowed to
+ * `unrelated_gate_flake` when only flaky test files the branch never touched failed (`branchFiles` thunk;
+ * unknown files keep the gate verdict).
+ */
+export function classifyMergeResult(merge, scope, branchFiles = () => UNKNOWN_BRANCH_FILES) {
+  if (merge?.preEnqueueReason !== undefined) return preEnqueueVerdict(merge.preEnqueueReason)
+  const text = merge?.summary || merge?.line || ''
+  const verdict = classifyMergeFailure(text, scope)
+  return unrelatedGateFlakeVerdict(text, verdict, branchFiles) ?? verdict
 }
 
 function mergeOutcome(r, prefix) {
@@ -183,11 +210,19 @@ function mergeOutcome(r, prefix) {
 
 /**
  * Merge-failure `detail` of a job row: a red-main block is reported distinctly (`blocked-red-main`) so
- * `--dag` can wait for `main-red.lock` to clear and re-merge instead of skipping every dependent.
+ * `--dag` can wait for `main-red.lock` to clear and re-merge instead of skipping every dependent. A
+ * merge-train ticket still queued at the wait deadline (`still-queued`) is not landed (dependents skip) but
+ * is never `merge-failed`: auto-repair must not re-dispatch a branch the queue still owns.
  */
 export const MERGE_FAILED = 'merge-failed'
 export const BLOCKED_RED_MAIN = 'blocked-red-main'
+export const STILL_QUEUED = 'still-queued'
+/** Wire status token of a merge result line (`merge-stream: <STATUS> ...` / `merge-train: <STATUS> ...`). */
+const MERGE_LINE_STATUS = /^merge-(?:stream|train): ([A-Z_]+)\b/
 export function mergeFailureDetail(merge) {
+  // A merge-train outcome carries `status`; a merge-stream.sh result carries only its status line.
+  const status = merge?.status ?? MERGE_LINE_STATUS.exec(merge?.line ?? '')?.[1]
+  if (status === MERGE_STATUS.STILL_QUEUED) return STILL_QUEUED
   const text = `${merge?.line ?? ''}\n${merge?.summary ?? ''}`
   return classifyMergeFailure(text).reason === 'red-main' ? BLOCKED_RED_MAIN : MERGE_FAILED
 }
@@ -285,14 +320,12 @@ export function parseMergeBatchResult(
 }
 
 /**
- * Land the green branches of a deferred --batch auto-merge run: >= 2 -> ONE merge-batch.mjs under the
- * repo-wide merge lock (one gate + O(log N) bisect); 1 -> merge-stream.sh WITHOUT the outer lock (it
- * pre-gates speculatively and locks only to land). When the repo has no
- * merge-batch.mjs yet, falls back to serial merge-stream.sh calls with an explicit MERGE_BATCH_UNAVAILABLE.
- * `requireBatch` (opus-review repairs) forces merge-batch.mjs even for 1 branch and fails closed without it.
- * Returns `{ [branch]: { exit, line, status?, summary? } }`.
+ * Land one `--auto-repair`ed branch. Default: merge-stream.sh WITHOUT the outer lock (it pre-gates
+ * speculatively and locks only to land, BH7-06). `requireBatch` (opus-review repairs) lands through
+ * merge-batch.mjs under the repo-wide merge lock so the repaired tip re-runs the 8-Rule Opus seam gate,
+ * and fails closed when merge-batch.mjs is missing. Returns `{ exit, line, status?, summary? }`.
  */
-export async function runDeferredMerges(branches, deps = {}) {
+export async function runRepairMerge(branch, deps) {
   const {
     repoRoot,
     lockDir,
@@ -301,44 +334,31 @@ export async function runDeferredMerges(branches, deps = {}) {
     exists = existsSync,
   } = deps
   const { say = () => {}, lockDeps, requireBatch = false } = deps
-  if (branches.length === 0) return {}
   const spawn = (cmd, args, o) => spawnSync(cmd === 'node' ? process.execPath : cmd, args, o)
-  const serial = () =>
-    Object.fromEntries(
-      branches.map(b => [b, runMergeStream(b, { repoRoot, env, spawnSync: spawn, say })]),
-    )
-  const onWait = () => say(`[kovo-dispatch] MERGE_WAIT batch=${branches.length} lock=${lockDir}`)
-  if (branches.length < 2 && !requireBatch) return serial()
+  if (!requireBatch) return runMergeStream(branch, { repoRoot, env, spawnSync: spawn, say })
   if (!exists(join(repoRoot, MERGE_BATCH_SCRIPT))) {
-    if (requireBatch) {
-      // The 8-Rule Opus seam gate lives only in merge-batch.mjs: never fall back to merge-stream.sh here.
-      const line = `merge-batch: UNAVAILABLE ${MERGE_BATCH_SCRIPT} missing (seam review required)`
-      say(
-        `[kovo-dispatch] MERGE_BATCH_REQUIRED_UNAVAILABLE ${MERGE_BATCH_SCRIPT} missing in ${repoRoot}`,
-      )
-      return Object.fromEntries(branches.map(b => [b, { exit: 1, line, summary: line }]))
-    }
+    // The 8-Rule Opus seam gate lives only in merge-batch.mjs: never fall back to merge-stream.sh here.
+    const line = `merge-batch: UNAVAILABLE ${MERGE_BATCH_SCRIPT} missing (seam review required)`
     say(
-      `[kovo-dispatch] MERGE_BATCH_UNAVAILABLE ${MERGE_BATCH_SCRIPT} missing in ${repoRoot}; ` +
-        `falling back to ${branches.length} serial merge-stream.sh runs`,
+      `[kovo-dispatch] MERGE_BATCH_REQUIRED_UNAVAILABLE ${MERGE_BATCH_SCRIPT} missing in ${repoRoot}`,
     )
-    return serial()
+    return { exit: 1, line, summary: line }
   }
+  const onWait = () => say(`[kovo-dispatch] MERGE_WAIT batch=1 lock=${lockDir}`)
   return withMergeLock(
     lockDir,
     () => {
-      const cmd = buildMergeBatchCommand(branches)
-      say(`[kovo-dispatch] MERGE_BATCH_START branches=${branches.length} cmd=${cmd.join(' ')}`)
+      const cmd = buildMergeBatchCommand([branch])
+      say(`[kovo-dispatch] MERGE_BATCH_START branches=1 cmd=${cmd.join(' ')}`)
       const r = spawn(cmd[0], cmd.slice(1), {
         cwd: repoRoot,
         env: ensureKovoTmpEnv(env),
         encoding: 'utf8',
         maxBuffer: 64 << 20,
       })
-      const out = withSavedFindings(parseMergeBatchResult(r, branches), { env, say })
-      const landed = Object.values(out).filter(m => m.exit === 0).length
+      const out = withSavedFindings(parseMergeBatchResult(r, [branch]), { env, say })[branch]
       say(
-        `[kovo-dispatch] MERGE_BATCH_DONE exit=${r.status ?? 'signal'} landed=${landed}/${branches.length}`,
+        `[kovo-dispatch] MERGE_BATCH_DONE exit=${r.status ?? 'signal'} landed=${out.exit === 0 ? 1 : 0}/1`,
       )
       return out
     },
@@ -675,33 +695,28 @@ export async function runJobDone(argv, deps = {}) {
         env,
       })
       if (!pre.ok) {
-        const summary = extractMergeErrorSummary(formatPreEnqueueFailure(job.stream, pre))
+        const text = formatPreEnqueueFailure(job.stream, pre)
+        const head = text.split('\n', 1)[0] // the PRE_ENQUEUE_FAIL line: failed=<files> first_error=...
+        const [body, safeHead] = [extractMergeErrorSummary(text), extractMergeErrorSummary(head)]
+        const summary = body.split('\n').includes(safeHead) ? body : `${safeHead}\n${body}`
         const line = `pre-enqueue: FAIL reason=${pre.reason} elapsed_ms=${pre.elapsedMs}`
-        Object.assign(result, { exit: 1, detail: MERGE_FAILED, merge: { exit: 1, line, summary } })
+        const merge = { exit: 1, line, summary, preEnqueueReason: pre.reason }
+        Object.assign(result, { exit: 1, detail: MERGE_FAILED, merge })
       }
     }
   }
 
-  if (result.exit === 0 && job.autoMerge && !branchMissing && job.deferMerge) {
+  if (result.exit === 0 && job.autoMerge && !branchMissing) {
+    // Every main auto-merge lands through the parent's merge train (kovo-dispatch.mjs mainMergeTrain);
+    // an auto-merge job without one is an illegal ctx: fail the hook closed (job-done-hook-failed).
+    if (!job.deferMerge)
+      throw new Error(
+        `job-done: auto-merge job ${job.stream} has no merge train (deferMerge=false)`,
+      )
     result.mergePending = true
     say(
       `[kovo-dispatch] MERGE_DEFERRED job=${job.stream} branch=${job.branch} (lands with the batch via ${MERGE_BATCH_SCRIPT})`,
     )
-  } else if (result.exit === 0 && job.autoMerge && !branchMissing) {
-    // No outer withMergeLock: merge-stream.sh takes the repo-wide lock itself only to land (BH7-06).
-    const merged = runMergeStream(job.branch, {
-      repoRoot: ctx.repoRoot,
-      env,
-      spawnSync: deps.spawnSync,
-      say,
-      label: `job=${job.stream}`,
-    })
-    result.merge = merged
-    say(`[kovo-dispatch] MERGE_DONE job=${job.stream} exit=${merged.exit} ${merged.line}`)
-    if (merged.exit !== 0) {
-      result.exit = merged.exit
-      result.detail = mergeFailureDetail(merged)
-    }
   }
   const checked = parseJobDoneResultV1(result) // writer-side contract check: never emit an off-contract file
   if (!checked.ok)

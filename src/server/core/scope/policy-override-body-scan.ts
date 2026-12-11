@@ -16,7 +16,7 @@ import {
  * Avoids allocating huge `URLSearchParams` entry arrays on multi-megabyte bodies while
  * matching plain (`_method=...`) and percent-encoded (`%5fmethod=...`) keys identically.
  */
-export function scanFormUrlEncodedMethodOverrides(body: string): string[] {
+function scanFormUrlEncodedMethodOverrides(body: string): string[] {
   const verbs: string[] = []
   const len = body.length
   let pos = 0
@@ -57,6 +57,28 @@ export function scanFormUrlEncodedMethodOverrides(body: string): string[] {
     pos = amp === -1 ? len : amp + 1
   }
 
+  return verbs
+}
+
+/** `%26`-smuggled `_method` pairs the `&`-delimited tokenizer cannot split (bounded value, no backtracking). */
+const PERCENT_AMP_METHOD_PAIR_RE = /(?:^|&|%26)(?:_|%5f)method=([^&#\s]{1,32})/gi
+
+/**
+ * ONE `_method` scanner for every urlencoded carrier (query string and form body): the O(n) tokenizer, plus
+ * `%26`-delimited pairs when the tokenizer found none.
+ */
+export function scanUrlEncodedMethodOverrides(raw: string): string[] {
+  const verbs = scanFormUrlEncodedMethodOverrides(raw)
+  if (verbs.length > 0 || !raw.includes('%26')) return verbs
+  for (const m of raw.matchAll(PERCENT_AMP_METHOD_PAIR_RE)) {
+    let val = m[1]!
+    try {
+      val = decodeURIComponent(val.replaceAll('+', ' '))
+    } catch {
+      /* keep raw */
+    }
+    if (val.trim().length > 0) verbs.push(val)
+  }
   return verbs
 }
 

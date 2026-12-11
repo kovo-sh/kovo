@@ -27,12 +27,6 @@ export const hopActorsOf = (ev: Record<string, unknown> | null | undefined): Hop
   ev?.hopActors && typeof ev.hopActors === 'object' && !Array.isArray(ev.hopActors)
     ? (ev.hopActors as HopActorMap)
     : null
-export const evidenceOf = (
-  f: RootViolationFindingLike | null | undefined,
-): Record<string, unknown> | undefined =>
-  f && typeof (f as { evidence?: unknown }).evidence === 'object' && f.evidence
-    ? f.evidence
-    : undefined
 
 /** Dedup subject for a chain finding (root-violation quotient + blast-radius projection), threading host `hopActors`. */
 export function chainFindingSubject(f: RootViolationFindingLike): RootMintSubject {

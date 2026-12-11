@@ -5,7 +5,7 @@
  * `node worker/bridge.ts` sandboxes over stdin/stdout):
  *  1. Compile-time parity between `worker/protocol.ts`, the types re-exported by
  *     `worker/bridge.ts`, and the documented wire ↔ host-view relationships.
- *  2. Host Zod schema behavior (`src/server/worker-backend.ts` / `ptc-rpc.ts`) on protocol-typed
+ *  2. Host Zod schema behavior (`src/server/runtime/sandbox/worker-backend.ts`) on protocol-typed
  *     payloads: valid payloads accepted (and round-tripped), malformed payloads rejected, and
  *     worker-only / host-injected wire fields stripped by the host view.
  *  3. JSON round-trips of every `SessionMessage` variant.
@@ -13,6 +13,8 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 
@@ -21,8 +23,6 @@ import {
   astVerifyResultSchema,
   offlineScriptRequestSchema,
   offlineScriptResultSchema,
-  ptcExecRequestSchema,
-  ptcExecResultSchema,
   verifyScriptRequestSchema,
   verifyScriptResultSchema,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -40,19 +40,16 @@ assertTrue<Equal<Bridge.OfflineScriptRequest, P.OfflineScriptRequest>>()
 assertTrue<Equal<Bridge.OfflineScriptResult, P.OfflineScriptResult>>()
 assertTrue<Equal<Bridge.VerifyScriptRequest, P.VerifyScriptRequest>>()
 assertTrue<Equal<Bridge.VerifyScriptResult, P.VerifyScriptResult>>()
-assertTrue<Equal<Bridge.PtcExecRequest, P.PtcExecRequest>>()
-assertTrue<Equal<Bridge.PtcExecResult, P.PtcExecResult>>()
 assertTrue<Equal<Bridge.AstVerifyRequest, P.AstVerifyRequest>>()
 assertTrue<Equal<Bridge.AstVerifyResult, P.AstVerifyResult>>()
 
 // Documented wire ↔ host-view relationships.
-assertTrue<Parity<Omit<P.PtcExecRequest, 'clientCode'>, P.HostPtcExecRequest>>()
 assertTrue<Parity<
   Omit<P.VerifyScriptRequest, 'sdkFiles' | 'rpcSocket' | 'rpcTokenFile' | 'rpcContextFile'>,
   Omit<P.HostVerifyScriptRequest, 'title'>
 >>()
 assertTrue<P.WorkerJob extends Extract<P.OneShotInput, { files: unknown }> ? true : false>()
-assertTrue<Equal<P.SessionOp, 'stage' | 'exec' | 'shell_exec' | 'script' | 'verify' | 'ptc' | 'ast_verify' | 'shutdown'>>()
+assertTrue<Equal<P.SessionOp, 'stage' | 'exec' | 'shell_exec' | 'script' | 'verify' | 'ast_verify' | 'shutdown'>>()
 
 // ---------------------------------------------------------------------------
 // 2. Host Zod schema parity
@@ -87,17 +84,6 @@ describe('golden: script schemas', () => {
     const res = { runtime: 'ts', exitCode: 0, result: { claims: [{ kind: 'canary_reflected', ok: true }] }, stdout: '', stderr: '', durationMs: 9, timedOut: false } satisfies P.VerifyScriptResult
     assert.deepEqual(verifyScriptResultSchema.parse(res), res)
     assert.equal(verifyScriptResultSchema.safeParse({ ...res, timedOut: undefined }).success, false)
-  })
-
-  test('ptc request: clientCode is host-injected and stripped by the host view', () => {
-    const wire = { code: 'return 1', clientCode: 'export {}', timeoutMs: 1_000, maxOutputBytes: 1_024 } satisfies P.PtcExecRequest
-    const { clientCode: _clientCode, ...host } = wire
-    assert.deepEqual(ptcExecRequestSchema.parse(wire), host)
-    assert.equal(ptcExecRequestSchema.safeParse({ ...host, maxOutputBytes: 1_023 }).success, false)
-    assert.equal(ptcExecRequestSchema.safeParse({ ...host, code: '' }).success, false)
-    const res = { ok: true, result: [1, 2], stdout: '', stderr: '', exitCode: 0, durationMs: 3 } satisfies P.PtcExecResult
-    assert.deepEqual(ptcExecResultSchema.parse(res), res)
-    assert.deepEqual(ptcExecResultSchema.parse({ ...res, ok: false, timedOut: true, error: 'deadline' }), { ...res, ok: false, timedOut: true, error: 'deadline' })
   })
 })
 
@@ -134,14 +120,13 @@ const SESSION_MESSAGES: { [Op in P.SessionOp]: Extract<P.SessionMessage, { op: O
   shell_exec: { id: 'm-shell', op: 'shell_exec', command: 'true', cwd: '/tmp', timeoutMs: 1_000, maxInlineBytes: 4_096 },
   script: { id: 'm-script', op: 'script', runtime: 'node', code: 'console.log(1)' },
   verify: { id: 'm-verify', op: 'verify', runtime: 'ts', code: 'export {}', nonce: 'a1b2c3d4e5f60718' },
-  ptc: { id: 'm-ptc', op: 'ptc', code: 'return 1', clientCode: 'export {}' },
   ast_verify: { id: 'm-ast', op: 'ast_verify', repo: 'acme/web', file: 'a.ts', startLine: 1, endLine: 1, engine: 'opengrep', ruleOrPattern: 'rule' },
   shutdown: { id: 'm-shutdown', op: 'shutdown' },
 }
 
 describe('golden: session message variants', () => {
   test('every op has exactly one fixture and survives NDJSON serialization', () => {
-    assert.deepEqual(Object.keys(SESSION_MESSAGES), ['stage', 'exec', 'shell_exec', 'script', 'verify', 'ptc', 'ast_verify', 'shutdown'])
+    assert.deepEqual(Object.keys(SESSION_MESSAGES), ['stage', 'exec', 'shell_exec', 'script', 'verify', 'ast_verify', 'shutdown'])
     for (const message of Object.values(SESSION_MESSAGES)) {
       const line = JSON.stringify(message)
       assert.equal(line.includes('\n'), false)
@@ -161,8 +146,8 @@ describe('golden: session message variants', () => {
 
 const BRIDGE = join(import.meta.dirname, '..', 'worker', 'bridge.ts')
 
-function runBridge(args: string[], input: string): { status: number | null; stdout: string } {
-  const out = spawnSync(process.execPath, [BRIDGE, ...args], { input, encoding: 'utf8', timeout: 20_000 })
+function runBridge(args: string[], input: string, env?: NodeJS.ProcessEnv): { status: number | null; stdout: string } {
+  const out = spawnSync(process.execPath, [BRIDGE, ...args], { input, encoding: 'utf8', timeout: 20_000, ...(env ? { env } : {}) })
   return { status: out.status, stdout: out.stdout }
 }
 
@@ -203,6 +188,32 @@ describe('golden: live worker bridge', () => {
     assert.equal(status, 0)
     const result = JSON.parse(stdout) as P.WorkerResult
     assert.deepEqual(result, { exitCode: 0, stdout: '', stderr: '', outputs: { 'r.txt': 'abc' }, timedOut: false })
+  })
+
+  test('session exec output is secret-masked and byte-bounded with an explicit truncation notice', t => {
+    const ipcDir = mkdtempSync(join(tmpdir(), 'kovo-golden-ipc-'))
+    t.after(() => rmSync(ipcDir, { recursive: true, force: true }))
+    const token = 'gh' + 'p_' + 'Ab3dE5gH7jK9mN2pQ4sT6vW8yZ0Ab3dE5gH'
+    const big = `${token}\n${'é'.repeat(200_000)}`
+    const lines = [
+      JSON.stringify({ id: 's1', op: 'stage', name: 'big.txt', content: big } satisfies P.SessionMessage),
+      JSON.stringify({ id: 'e1', op: 'exec', command: 'cat /evidence/big.txt', outputs: [] } satisfies P.SessionMessage),
+      JSON.stringify(SESSION_MESSAGES.shutdown),
+    ]
+    const { status, stdout } = runBridge(['--session'], lines.join('\n') + '\n', { ...process.env, KOVO_IPC_DIR: ipcDir })
+    assert.equal(status, 0)
+    const exec = stdout.trim().split('\n').map(line => JSON.parse(line) as P.SessionResponse).find(r => r.id === 'e1')!
+    const payload = 'resultRef' in exec
+      ? JSON.parse(readFileSync(exec.resultRef.path, 'utf8')) as { result: P.WorkerResult }
+      : exec as { result: P.WorkerResult }
+    const out = payload.result.stdout
+    assert.equal(out.includes(token), false, 'credential shapes are masked in exec stdout')
+    const notice = /\n\[kovo: stdout truncated — showing (\d+) of (\d+) bytes; no spill file\]\n$/.exec(out)
+    assert.ok(notice, 'truncation is never silent')
+    assert.equal(Number(notice[2]), Buffer.byteLength(big), 'notice reports the raw byte total')
+    assert.equal(Number(notice[1]), Buffer.byteLength(out.slice(0, notice.index)), 'notice reports the kept head in bytes')
+    assert.ok(Buffer.byteLength(out) <= 256 * 1024, `exec stdout stays within the byte budget (${Buffer.byteLength(out)} bytes)`)
+    assert.equal(out.includes('\uFFFD'), false, 'the head is cut on a code-point boundary')
   })
 })
 

@@ -10,6 +10,7 @@
  *   - `hasBackup` caps default first-event (15s, planner 20s) and idle (25s) windows; the last candidate and
  *     explicit overrides keep their windows.
  */
+import { testRunHorizon } from './helpers/synth-turn-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -217,7 +218,7 @@ function makeDriver(runId: string, pool: readonly ResolvedModelProfile[], events
     pool,
     secrets: [],
     metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },
-    deadlineMs: Date.now() + 30_000,
+    horizon: testRunHorizon(Date.now() + 30_000),
     turnTimeouts: { firstEventTimeoutMs: 300, idleTimeoutMs: 300, totalTimeoutMs: 1_500 },
     checkRunLimit: () => null,
     assertRunLimit: () => undefined,

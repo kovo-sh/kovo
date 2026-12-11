@@ -1,11 +1,10 @@
 /**
  * Unified host↔worker RPC contract (V9-A6) — worker copy (`worker/` is its own Docker build context).
  *
- * Single source of truth for the wire/type contract between the worker SDKs (`worker/kovo_verify/kovo_verify.ts`,
- * `worker/ptc_client.ts`) and the host (`VerifyRpcServer`; the host `PtcRpcServer` is retired, so `ptc.*` ops are
- * pinned to the worker SDK call sites). Zero dependencies, zero `node:*` imports,
- * no dynamic RegExp. Both SDKs import this file TYPE-ONLY (`import type` / `export type`, erased by Node type
- * stripping), so each SDK still executes standalone when staged alone into a temp dir or container.
+ * Single source of truth for the wire/type contract between the worker SDK (`worker/kovo_verify/kovo_verify.ts`)
+ * and the host (`VerifyRpcServer`). Zero dependencies, zero `node:*` imports, no dynamic RegExp. The SDK imports
+ * this file TYPE-ONLY (`import type` / `export type`, erased by Node type stripping), so it still executes
+ * standalone when staged alone into a temp dir or container.
  *
  * The block between the CANONICAL markers is byte-identical to `src/shared/worker-rpc.ts` (layer rules forbid a
  * cross import in either direction); tests/v9-shared-worker-rpc.test.ts enforces parity — edit both copies together.
@@ -14,14 +13,8 @@
 /** Contract version stamped on every host↔worker RPC surface; bump on any breaking wire/type change. */
 export const WORKER_RPC_CONTRACT_VERSION = 'kovo-worker-rpc/v1'
 
-/* ── PTC (`worker/ptc_client.ts` ↔ `PtcRpcServer`) HTTP + race-burst wire types ── */
-export interface PtcClientOptions { socketPath?: string; tokenFile?: string; timeoutMs?: number }
-export interface PtcHttpOptions {
-  as?: string; persona?: string; origin?: string; headers?: Record<string, string>; body?: unknown; followRedirects?: boolean; timeoutMs?: number
-  [key: string]: unknown
-}
-export interface PtcHttpRequest extends PtcHttpOptions { method?: string; pathAndQuery?: string; path?: string; url?: string }
-export interface PtcHttpResponse {
+/* ── `race.burst` (`ctx.raceBurst` ↔ `VerifyRpcServer`) wire result types ── */
+export interface RaceBurstWireExchange {
   exchangeId?: string; stagedPath?: string | null; origin?: string; finalOrigin?: string; redirectOrigins?: string[]
   /** Host hint when the request was routed to a different in-scope origin than the one asked for (e.g. cross-origin 404). */
   originHint?: string
@@ -34,18 +27,12 @@ export interface PtcHttpResponse {
   text?: string
   [key: string]: unknown
 }
-export interface PtcBatchResponse { count?: number; stagedPath?: string | null; results?: PtcHttpResponse[]; [key: string]: unknown }
-export interface PtcRaceResponse extends PtcBatchResponse { summary?: Record<string, unknown> }
 export type RaceBarrier = 'auto' | 'h2' | 'http1'
 export type RaceBurstMode = 'h2-single-packet' | 'http1-fallback'
-export interface PtcRaceBurstRequest {
-  requests: PtcHttpRequest[]; barrier?: RaceBarrier; session?: string; origin?: string; timeoutMs?: number
-  minDistinctOutcomes?: number; expectAllSuccess?: boolean; readRoute?: string | PtcHttpRequest; readMethod?: string; readPersona?: string
-  balanceField?: string; capField?: string; unitDebit?: number; vulnClass?: string
-}
-export interface PtcRaceBurstResponse {
+export interface RaceBurstWireResponse {
   mode: RaceBurstMode; fallbackReason: string | null; raceBatchId?: string; count?: number; stagedPath?: string | null
-  summary?: Record<string, unknown>; results: PtcHttpResponse[]; exchanges?: PtcHttpResponse[]; baseline?: PtcHttpResponse | null; post?: PtcHttpResponse | null
+  summary?: Record<string, unknown>; results: RaceBurstWireExchange[]; exchanges?: RaceBurstWireExchange[]
+  baseline?: RaceBurstWireExchange | null; post?: RaceBurstWireExchange | null
 }
 
 /* ── kovo_verify (`worker/kovo_verify/kovo_verify.ts` ↔ `VerifyRpcServer`) claims, proofs, exchanges, crypto, async, chains ── */
@@ -140,7 +127,7 @@ export type HttpTargetString = `/${string}` | `http://${string}` | `https://${st
 export type HttpTargetObj = HttpOptions & { exchangeId?: never; url?: string; path?: string; pathAndQuery?: string; endpoint?: string; route?: string; target?: HttpTarget; origin?: string }
 export type HttpTarget = string | (HttpOptions & { url?: string; path?: string; pathAndQuery?: string; endpoint?: string; route?: string; target?: HttpTarget; origin?: string })
 export interface Expectations {
-  status(exchange: { exchangeId: string }, expected: number | number[], message?: string): StatusClaim; statusNot(exchange: { exchangeId: string }, unexpected: number, message?: string): StatusClaim
+  status(exchange: { exchangeId: string }, expected: number | number[], message?: string): StatusClaim
   header(exchange: { exchangeId: string }, name: string, expected?: string | { equals?: string; matches?: string; absent?: boolean }, message?: string): HeaderClaim
   bodyContains(exchange: { exchangeId: string }, text: string, message?: string): BodyClaim; bodyAbsent(exchange: { exchangeId: string }, text: string, message?: string): BodyClaim
   jsonPath(exchange: { exchangeId: string }, path: string, expected?: unknown, message?: string): JsonPathClaim
@@ -177,31 +164,23 @@ export interface PrimitiveOracleSpec { primitive: UniversalEvidencePrimitive; or
 export type CompositeReceiptStep = HopReceiptInput
 export type CompositeCausalEdge = CausalEdgeInput
 export type CompositeCausalEdgeKind = CompositeCausalEdge['kind']
-export const COMPOSITE_CAUSAL_EDGE_KINDS = ['value_binding', 'derived_crypto_binding', 'state_transition_binding', 'async_pivot_binding'] as const satisfies readonly CompositeCausalEdgeKind[]
-export const HOP_SURFACES = ['http', 'graphql', 'ws', 'sse', 'browser', 'webhook', 'async_job', 'idp', 'cdn', 'storage'] as const satisfies readonly HopSurface[]
-export const ASYNC_PIVOT_CHANNELS = ['poll_convergence', 'oob_relay', 'browser_trace', 'async_job'] as const
 
 /* ── Host↔worker RPC actions: logical op → typed args/result, plus the exact wire `op` each one sends ── */
 export const WORKER_RPC_OPS = [
   'http.send', 'http.race_burst', 'browser.visit', 'oob.mint', 'oob.check', 'capability.seal', 'crypto.hmac_sign', 'crypto.hash', 'crypto.jwt_sign', 'async.await',
   'prove.access_boundary', 'prove.persisted_mutation', 'prove.boolean_diff', 'prove.timing_diff', 'prove.oob_callback', 'prove.race_burst', 'prove.injection_diff', 'prove.signed_url_mint', 'composite.verify',
-  'ptc.http', 'ptc.batch', 'ptc.race', 'ptc.browser', 'ptc.oob', 'ptc.probe', 'ptc.searchRun', 'ptc.repo', 'ptc.recordFact', 'ptc.queryCves',
 ] as const
 export type WorkerRpcOp = (typeof WORKER_RPC_OPS)[number]
-export const WORKER_RPC_OP_SET: ReadonlySet<string> = new Set<string>(WORKER_RPC_OPS)
-/** Exact `op` string carried by the `{ op, args }` socket envelope (`ptc.*` → `PtcRpcServer`, everything else → `VerifyRpcServer`). */
+/** Exact `op` string carried by the `{ op, args }` socket envelope (dispatched by `VerifyRpcServer`). */
 export const WORKER_RPC_WIRE_OPS: Readonly<Record<WorkerRpcOp, string>> = {
   'http.send': 'http.send', 'http.race_burst': 'race.burst', 'browser.visit': 'browser', 'oob.mint': 'oob', 'oob.check': 'oob', 'capability.seal': 'capability.seal',
   'crypto.hmac_sign': 'crypto.hmacSign', 'crypto.hash': 'crypto.hash', 'crypto.jwt_sign': 'crypto.jwtSign', 'async.await': 'async.awaitResult',
   'prove.access_boundary': 'prove.accessBoundary', 'prove.persisted_mutation': 'prove.persistedMutation', 'prove.boolean_diff': 'prove.differential', 'prove.timing_diff': 'prove.differential',
   'prove.oob_callback': 'prove.oob', 'prove.race_burst': 'prove.race', 'prove.injection_diff': 'prove.injection', 'prove.signed_url_mint': 'prove.signedUrlMint', 'composite.verify': 'composite.verify',
-  'ptc.http': 'http', 'ptc.batch': 'http', 'ptc.race': 'http', 'ptc.browser': 'browser', 'ptc.oob': 'oob', 'ptc.probe': 'probe',
-  'ptc.searchRun': 'searchRun', 'ptc.repo': 'repo', 'ptc.recordFact': 'recordFact', 'ptc.queryCves': 'queryCves',
 }
 /** Wire args for `capability.seal` (the SDK resolves `exchange`/`hopId`/selector aliases before sending). */
 export interface SealCapabilityArgs { exchangeId: string; slot: string; hopReceiptId?: string; jsonPath?: string; header?: string; cookie?: string; locationQuery?: string; queryParam?: string; regex?: string; value?: string; kind?: SealCapabilityKind; ttlMs?: number | null; defaultHeaderName?: string; defaultCookieName?: string; allowedOrigins?: string[] }
 export interface HttpSendArgs extends HttpOptions { origin?: string; path: string; method: string; sessionGroupRole?: string }
-export type PtcSearchRunTarget = 'endpoints' | 'exchanges' | 'exchange_detail' | 'facts' | 'peer_traces'
 export interface WorkerRpcArgsMap {
   'http.send': HttpSendArgs; 'http.race_burst': { requests: HttpSendArgs[]; barrier?: RaceBarrier }; 'browser.visit': { origin?: string; path: string; as?: string; waitForSelector?: string; timeoutMs?: number }
   'oob.mint': { action: 'mint'; label?: string; origin?: string }; 'oob.check': { action: 'check' | 'wait'; token: string; exchangeId?: string; timeoutMs?: number; immediateMs?: number }
@@ -210,26 +189,22 @@ export interface WorkerRpcArgsMap {
   'prove.boolean_diff': BooleanOrTimingDiffInput & { mode: 'boolean' }; 'prove.timing_diff': BooleanOrTimingDiffInput & { mode: 'timing' }
   'prove.oob_callback': Omit<OobCallbackInput, 'inject'> & { inject?: OobInjectionInput; phase?: 'start' | 'finish' }; 'prove.race_burst': RaceBurstInput
   'prove.injection_diff': InjectionDifferentialInput; 'prove.signed_url_mint': SignedUrlMintInput; 'composite.verify': { receipt: CompositeProofReceiptInput }
-  'ptc.http': PtcHttpRequest; 'ptc.batch': { mode: 'batch'; requests: PtcHttpRequest[]; [key: string]: unknown }; 'ptc.race': Partial<Omit<PtcRaceBurstRequest, 'requests'>> & { mode: 'race'; requests: PtcHttpRequest[] }
-  'ptc.browser': Record<string, unknown>; 'ptc.oob': Record<string, unknown>; 'ptc.probe': Record<string, unknown>
-  'ptc.searchRun': { target?: PtcSearchRunTarget; kind?: string; [key: string]: unknown }; 'ptc.repo': { action?: 'search' | 'read' | 'list'; [key: string]: unknown }
-  'ptc.recordFact': Record<string, unknown>; 'ptc.queryCves': Record<string, unknown>
 }
 export interface WorkerRpcResultMap {
-  'http.send': HttpExchange; 'http.race_burst': PtcRaceBurstResponse; 'browser.visit': BrowserExchange; 'oob.mint': OobHandle; 'oob.check': OobCheck; 'capability.seal': SealedCapabilityResult
+  'http.send': HttpExchange; 'http.race_burst': RaceBurstWireResponse; 'browser.visit': BrowserExchange
+  'oob.mint': OobHandle; 'oob.check': OobCheck; 'capability.seal': SealedCapabilityResult
   'crypto.hmac_sign': HmacSignResult; 'crypto.hash': HashResult; 'crypto.jwt_sign': JwtSignResult; 'async.await': AsyncAwaitResult
   'prove.access_boundary': AccessBoundaryProof; 'prove.persisted_mutation': PersistedMutationProof; 'prove.boolean_diff': DifferentialProof; 'prove.timing_diff': DifferentialProof
   'prove.oob_callback': OobCallbackProof; 'prove.race_burst': RaceBurstProof; 'prove.injection_diff': InjectionDifferentialProof; 'prove.signed_url_mint': SignedUrlMintProof; 'composite.verify': CompositeVerificationResult
-  'ptc.http': PtcHttpResponse; 'ptc.batch': PtcBatchResponse; 'ptc.race': PtcRaceResponse
-  'ptc.browser': unknown; 'ptc.oob': unknown; 'ptc.probe': unknown
-  'ptc.searchRun': unknown; 'ptc.repo': unknown; 'ptc.recordFact': unknown; 'ptc.queryCves': unknown
 }
 /** Discriminated union over every host↔worker RPC action (narrow on `op`). */
 export type WorkerRpcAction = { [O in WorkerRpcOp]: { op: O; args: WorkerRpcArgsMap[O] } }[WorkerRpcOp]
 export type WorkerRpcActionOf<O extends WorkerRpcOp> = Extract<WorkerRpcAction, { op: O }>
 export type WorkerRpcResult<O extends WorkerRpcOp> = WorkerRpcResultMap[O]
 
-/* ── Canonical crypto / binding alias normalizers (pure, zero deps, static regexes only) ── */
+/* ── Canonical crypto alias normalizers (pure, zero deps, static regexes only) ──
+ * The single runtime authority for `crypto.hmacSign` / `crypto.hash` args: the host `VerifyRpcServer` crypto handlers
+ * (`src/server/verify/rpc/verify-rpc-crypto.ts`) run these; the standalone worker SDK keeps a parity-tested mirror. */
 export class WorkerRpcContractError extends Error {
   readonly op: string; readonly field: string
   constructor(op: string, field: string, message: string) { super(`${op}.${field}: ${message}`); this.name = 'WorkerRpcContractError'; this.op = op; this.field = field }
@@ -238,165 +213,112 @@ const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typ
 const optString = (v: unknown): string | undefined => typeof v === 'string' && v.trim() ? v.trim() : undefined
 const typeName = (v: unknown): string => v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v
 /** First alias whose value is neither `undefined` nor `null` — identical to the SDK/host `a ?? b ?? c` precedence. */
-const firstPresent = (r: Record<string, unknown>, keys: readonly string[]): unknown => { for (const k of keys) if (r[k] !== undefined && r[k] !== null) return r[k]; return undefined }
+const firstPresent = (r: Record<string, unknown>, keys: readonly string[]): unknown => {
+  for (const k of keys) if (r[k] !== undefined && r[k] !== null) return r[k]
+  return undefined
+}
 /** Sanitized, bounded key listing for diagnostics (key names only — never values). */
-export function describeArgKeys(raw: unknown): string { return (isRecord(raw) ? Object.keys(raw).slice(0, 12).map(k => k.replace(/[^\w.-]/g, '').slice(0, 32)).filter(Boolean).join(', ') : '') || 'none' }
+const describeArgKeys = (r: Record<string, unknown>): string =>
+  Object.keys(r).slice(0, 12).map(k => k.replace(/[^\w.-]/g, '').slice(0, 32)).filter(Boolean).join(', ') || 'none'
+/** Capability handle: a trimmed string, or the documented string `handle` field of a sealed result; anything else → '' (never guessed). */
+const resolveHandle = (v: unknown): string =>
+  typeof v === 'string' ? v.trim() : isRecord(v) && typeof v.handle === 'string' ? v.handle.trim() : ''
 
-export function isWorkerRpcOp(v: unknown): v is WorkerRpcOp { return typeof v === 'string' && WORKER_RPC_OP_SET.has(v) }
-/** Validate an untyped `{ op, args }` envelope into a typed action (args must be a plain object; per-op fields are host-validated). */
-export function parseWorkerRpcAction(raw: unknown): WorkerRpcAction {
-  if (!isRecord(raw)) throw new WorkerRpcContractError('rpc', 'action', `expected { op, args }; got ${typeName(raw)}.`)
-  if (!isWorkerRpcOp(raw.op)) throw new WorkerRpcContractError('rpc', 'op', `unknown op ${JSON.stringify(String(raw.op ?? '')).slice(0, 48)}; expected one of ${WORKER_RPC_OPS.join(' | ')}.`)
-  const args = raw.args === undefined ? {} : raw.args
-  if (!isRecord(args)) throw new WorkerRpcContractError(raw.op, 'args', `expected a plain object; got ${typeName(args)}.`)
-  return { op: raw.op, args } as WorkerRpcAction
-}
-
-/** Object keys probed (in order) when a capability is passed as an object (sealed result, `{ handle }`, `{ derivedHandle }`, nested capability…). */
-export const CAPABILITY_HANDLE_KEYS = [
-  'handle', 'derivedHandle', 'capability', 'capabilityHandle', 'sealedHandle', 'sealedCapability', 'cap', 'capId', 'capabilityId',
-  'sourceCapabilityId', 'derivedCapabilityId', 'tokenHandle', 'artifactHandle', 'secretHandle', 'keyHandle', 'inputHandle',
-] as const
-/** Unwrap a capability handle: trimmed string, or the first non-blank string under `CAPABILITY_HANDLE_KEYS` in (nested, ≤4 levels) objects / single-element arrays; otherwise the input unchanged. */
-export function unwrapCapabilityHandle(val: unknown, depth = 0): unknown {
-  if (typeof val === 'string') return val.trim() || val
-  if (depth > 4 || val === null || typeof val !== 'object') return val
-  if (Array.isArray(val)) return val.length === 1 ? unwrapCapabilityHandle(val[0], depth + 1) : val
-  for (const k of CAPABILITY_HANDLE_KEYS) {
-    const c = (val as Record<string, unknown>)[k], u = typeof c === 'string' ? c.trim() : c && typeof c === 'object' ? unwrapCapabilityHandle(c, depth + 1) : ''
-    if (typeof u === 'string' && u) return u
-  }
-  return val
-}
-const resolveHandle = (v: unknown): string => { const u = unwrapCapabilityHandle(v); return typeof u === 'string' ? u.trim() : '' }
-
-/** Advertised aliases (diagnostics name exactly these). Tolerated legacy camelCase spellings (never advertised): hmac `secret`/`key`, hash `sourceHandle`, payload `input`, alg `algorithm` (+ hmac `hash`). */
-export const HMAC_SIGN_HANDLE_ALIASES = ['secretHandle', 'handle', 'capability', 'keyHandle'] as const
-export const HASH_HANDLE_ALIASES = ['inputHandle', 'secretHandle', 'handle', 'capability', 'keyHandle'] as const
-export const PAYLOAD_ALIASES = ['payload', 'data', 'body', 'message'] as const
-export const HMAC_SIGN_ALGS = ['sha256', 'sha384', 'sha512'] as const satisfies readonly HmacSignAlg[]
-export const HASH_ALGS = ['sha256', 'sha512', 'sha1'] as const satisfies readonly HashAlg[]
-export const DIGEST_ENCODINGS = ['hex', 'base64', 'base64url'] as const satisfies readonly HmacSignEncoding[]
-const HMAC_HANDLE_PRECEDENCE = [...HMAC_SIGN_HANDLE_ALIASES, 'secret', 'key'] as const
-/** Mirrors host `crypto.hash` precedence (`inputHandle ?? handle ?? capability ?? secretHandle ?? …`). */
+/** Advertised aliases (diagnostics name exactly these). Tolerated legacy spellings (never advertised): hmac `secret`/`key`/`secret_handle`,
+ * hash `sourceHandle`, payload `input`, alg `algorithm` (+ hmac `hash`). */
+const HMAC_SIGN_HANDLE_ALIASES = ['secretHandle', 'handle', 'capability', 'keyHandle'] as const
+const HASH_HANDLE_ALIASES = ['inputHandle', 'secretHandle', 'handle', 'capability', 'keyHandle'] as const
+const PAYLOAD_ALIASES = ['payload', 'data', 'body', 'message'] as const
+const HMAC_SIGN_ALGS = ['sha256', 'sha384', 'sha512'] as const satisfies readonly HmacSignAlg[]
+const HASH_ALGS = ['sha256', 'sha512', 'sha1'] as const satisfies readonly HashAlg[]
+const DIGEST_ENCODINGS = ['hex', 'base64', 'base64url'] as const satisfies readonly HmacSignEncoding[]
+const HMAC_HANDLE_PRECEDENCE = [...HMAC_SIGN_HANDLE_ALIASES, 'secret', 'key', 'secret_handle'] as const
+/** `crypto.hash` precedence: `inputHandle ?? handle ?? capability ?? secretHandle ?? keyHandle ?? sourceHandle`. */
 const HASH_HANDLE_PRECEDENCE = ['inputHandle', 'handle', 'capability', 'secretHandle', 'keyHandle', 'sourceHandle'] as const
 const PAYLOAD_PRECEDENCE = [...PAYLOAD_ALIASES, 'input'] as const
 
-/** Wire payload bytes: strings are kept EXACTLY (no trim / re-encode); JSON objects/arrays are `JSON.stringify`-ed (same bytes the SDK and host sign); anything else → `undefined`. */
-export function serializeRpcPayload(v: unknown): string | undefined { return typeof v === 'string' ? v : v !== null && typeof v === 'object' ? JSON.stringify(v) : undefined }
+/** Wire payload bytes: strings kept EXACTLY (no trim / re-encode); JSON objects/arrays `JSON.stringify`-ed; anything else → `undefined`. */
+const serializeRpcPayload = (v: unknown): string | undefined =>
+  typeof v === 'string' ? v : v !== null && typeof v === 'object' ? JSON.stringify(v) : undefined
 function pickEnum<T extends string>(op: string, field: string, raw: unknown, allowed: readonly T[], fallback: T): T {
   if (raw === undefined || raw === null) return fallback
   const v = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
   if ((allowed as readonly string[]).includes(v)) return v as T
-  throw new WorkerRpcContractError(op, field, `must be one of ${allowed.join(' | ')} (default ${fallback}); got ${typeof raw === 'string' ? JSON.stringify(raw.slice(0, 32)) : typeName(raw)}.`)
+  const got = typeof raw === 'string' ? JSON.stringify(raw.slice(0, 32)) : `(${typeName(raw)})`
+  const hint = `must be one of ${allowed.join(' | ')} (default ${fallback})`
+  throw new WorkerRpcContractError(op, field, `Unsupported ${op} ${field} ${got}; ${hint}.`)
 }
-const slotIds = (r: Record<string, unknown>): { hopReceiptId?: string; slot?: string } => ({ ...(optString(r.hopReceiptId) ? { hopReceiptId: r.hopReceiptId as string } : {}), ...(optString(r.slot) ? { slot: r.slot as string } : {}) })
+const slotIds = (r: Record<string, unknown>): { hopReceiptId?: string; slot?: string } => {
+  const hopReceiptId = optString(r.hopReceiptId), slot = optString(r.slot)
+  return { ...(hopReceiptId ? { hopReceiptId } : {}), ...(slot ? { slot } : {}) }
+}
 function requireArgsObject(op: string, raw: unknown, shape: string): Record<string, unknown> {
   if (isRecord(raw)) return raw
   throw new WorkerRpcContractError(op, 'args', `expected an options object ${shape}; got ${typeName(raw)}.`)
 }
 
-export interface NormalizedHmacSignArgs { secretHandle: string; payload: string; alg: HmacSignAlg; encoding: HmacSignEncoding; hopReceiptId?: string; slot?: string }
+interface NormalizedHmacSignCommon { payload: string; alg: HmacSignAlg; encoding: HmacSignEncoding; hopReceiptId?: string; slot?: string }
+/** Key source: a sealed capability handle, or the host-only explicit non-secret `literalKey` (never advertised by the SDK). */
+export type NormalizedHmacSignArgs = NormalizedHmacSignCommon
+  & ({ keySource: 'sealed'; secretHandle: string } | { keySource: 'literal'; literalKey: string })
 /**
- * Canonical `crypto.hmac_sign` args. Handle: `secretHandle | handle | capability | keyHandle` (cap:... string or a nested sealed
- * `{ handle }` / `{ derivedHandle }` object). Payload: `payload | data | body | message` — strings signed byte-exact, objects/arrays
+ * Canonical `crypto.hmacSign` args. Handle: `secretHandle | handle | capability | keyHandle` (cap:... string or the sealed `{ handle }`
+ * result); exactly one of handle / `literalKey`. Payload: `payload | data | body | message` — strings signed byte-exact, objects/arrays
  * JSON.stringify-ed, missing or non-serializable payloads fail closed. `alg` defaults to sha256, `encoding` to hex.
  */
 export function normalizeHmacSignArgs(raw: unknown): NormalizedHmacSignArgs {
   const op = 'hmac_sign', r = requireArgsObject(op, raw, '{ secretHandle, payload, alg?, encoding? }')
   const secretHandle = resolveHandle(firstPresent(r, HMAC_HANDLE_PRECEDENCE))
-  if (!secretHandle) throw new WorkerRpcContractError(op, 'secretHandle', `missing sealed secret handle — pass one of ${HMAC_SIGN_HANDLE_ALIASES.join(' | ')} (cap:... string or the sealed { handle } result of seal_capability({ ..., kind: 'hmac_key' })); received keys: [${describeArgKeys(r)}].`)
-  const rawPayload = firstPresent(r, PAYLOAD_PRECEDENCE)
-  if (rawPayload === undefined) throw new WorkerRpcContractError(op, 'payload', `missing payload — pass one of ${PAYLOAD_ALIASES.join(' | ')} (strings are signed byte-exact; JSON objects/arrays are JSON.stringify-ed); received keys: [${describeArgKeys(r)}].`)
-  const payload = serializeRpcPayload(rawPayload)
-  if (payload === undefined) throw new WorkerRpcContractError(op, 'payload', `must be a string or a JSON object/array; got ${typeName(rawPayload)}.`)
-  return { secretHandle, payload, alg: pickEnum(op, 'alg', firstPresent(r, ['alg', 'algorithm', 'hash']), HMAC_SIGN_ALGS, 'sha256'), encoding: pickEnum(op, 'encoding', r.encoding, DIGEST_ENCODINGS, 'hex'), ...slotIds(r) }
+  const literalKey = typeof r.literalKey === 'string' ? r.literalKey : ''
+  if (secretHandle && literalKey) throw new WorkerRpcContractError(op, 'literalKey', 'accepts either secretHandle or literalKey, not both.')
+  if (!secretHandle && !literalKey) {
+    const expected = "{ secretHandle: cap.handle, payload: bodyStr, alg: 'sha256', encoding: 'hex' }"
+    const aliases = HMAC_SIGN_HANDLE_ALIASES.join(' | ')
+    throw new WorkerRpcContractError(op, 'secretHandle', `requires secretHandle — expected ${expected} with the sealed handle `
+      + `from seal_capability({ ..., kind: 'hmac_key' }) (string or its sealed { handle } result; aliases: ${aliases}); `
+      + `received keys: [${describeArgKeys(r)}].`)
+  }
+  const rawPayload = firstPresent(r, PAYLOAD_PRECEDENCE), payload = serializeRpcPayload(rawPayload)
+  if (payload === undefined) {
+    const got = rawPayload === undefined ? 'none' : typeName(rawPayload)
+    const aliases = PAYLOAD_ALIASES.join(' | ')
+    throw new WorkerRpcContractError(op, 'payload', `requires a string payload or a JSON object/array to stringify (aliases: ${aliases}; `
+      + `strings are signed byte-exact); got ${got}; received keys: [${describeArgKeys(r)}].`)
+  }
+  const alg = pickEnum(op, 'alg', firstPresent(r, ['alg', 'algorithm', 'hash']), HMAC_SIGN_ALGS, 'sha256')
+  const encoding = pickEnum(op, 'encoding', r.encoding, DIGEST_ENCODINGS, 'hex')
+  const common: NormalizedHmacSignCommon = { payload, alg, encoding, ...slotIds(r) }
+  return secretHandle ? { keySource: 'sealed', secretHandle, ...common } : { keySource: 'literal', literalKey, ...common }
 }
 
 export interface NormalizedHashArgs { inputHandle: string; alg: HashAlg; encoding: HashEncoding; prefix?: string; suffix?: string; hopReceiptId?: string; slot?: string; payload?: string }
 /**
  * Canonical `crypto.hash` args: digest = `alg((prefix ?? '') + sealedValue + (suffix ?? ''))`. Handle: `inputHandle | secretHandle | handle |
- * capability | keyHandle` (nested `{ handle }` objects unwrap). A `payload | data | body | message` value is NOT part of the digest; it is
- * carried through serialized (never silently dropped) so the host can surface it — bind payload bytes with `hmac_sign` instead.
+ * capability | keyHandle` (cap:... string or the sealed `{ handle }` result). A `payload | data | body | message` value is NOT part of the
+ * digest; it is carried through serialized (never silently dropped) — bind payload bytes with `hmac_sign` instead.
  */
 export function normalizeHashArgs(raw: unknown): NormalizedHashArgs {
   const op = 'hash', r = requireArgsObject(op, raw, '{ inputHandle, alg?, encoding?, prefix?, suffix? }')
   const inputHandle = resolveHandle(firstPresent(r, HASH_HANDLE_PRECEDENCE))
-  if (!inputHandle) throw new WorkerRpcContractError(op, 'inputHandle', `missing sealed input handle — pass one of ${HASH_HANDLE_ALIASES.join(' | ')} (cap:... string or the sealed { handle } result of seal_capability); received keys: [${describeArgKeys(r)}].`)
-  for (const k of ['prefix', 'suffix'] as const) if (r[k] !== undefined && typeof r[k] !== 'string') throw new WorkerRpcContractError(op, k, `must be a string; got ${typeName(r[k])}.`)
+  if (!inputHandle) {
+    const expected = "{ inputHandle: cap.handle, alg: 'sha256', encoding: 'hex' }", aliases = HASH_HANDLE_ALIASES.join(' | ')
+    throw new WorkerRpcContractError(op, 'inputHandle', `requires inputHandle — expected ${expected} with the sealed cap:... handle `
+      + `from seal_capability (string or its sealed { handle } result; aliases: ${aliases}); received keys: [${describeArgKeys(r)}].`)
+  }
+  for (const k of ['prefix', 'suffix'] as const) {
+    if (r[k] !== undefined && typeof r[k] !== 'string') {
+      throw new WorkerRpcContractError(op, k, `prefix/suffix must be strings; got ${typeName(r[k])}.`)
+    }
+  }
   const rawPayload = firstPresent(r, PAYLOAD_PRECEDENCE), payload = rawPayload === undefined ? undefined : serializeRpcPayload(rawPayload)
-  if (rawPayload !== undefined && payload === undefined) throw new WorkerRpcContractError(op, 'payload', `must be a string or a JSON object/array; got ${typeName(rawPayload)}.`)
+  if (rawPayload !== undefined && payload === undefined) {
+    throw new WorkerRpcContractError(op, 'payload', `must be a string or a JSON object/array; got ${typeName(rawPayload)}.`)
+  }
   return {
-    inputHandle, alg: pickEnum(op, 'alg', firstPresent(r, ['alg', 'algorithm']), HASH_ALGS, 'sha256'), encoding: pickEnum(op, 'encoding', r.encoding, DIGEST_ENCODINGS, 'hex'),
-    ...(typeof r.prefix === 'string' ? { prefix: r.prefix } : {}), ...(typeof r.suffix === 'string' ? { suffix: r.suffix } : {}), ...slotIds(r), ...(payload !== undefined ? { payload } : {}),
+    inputHandle, alg: pickEnum(op, 'alg', firstPresent(r, ['alg', 'algorithm']), HASH_ALGS, 'sha256'),
+    encoding: pickEnum(op, 'encoding', r.encoding, DIGEST_ENCODINGS, 'hex'),
+    ...(typeof r.prefix === 'string' ? { prefix: r.prefix } : {}), ...(typeof r.suffix === 'string' ? { suffix: r.suffix } : {}),
+    ...slotIds(r), ...(payload !== undefined ? { payload } : {}),
   }
-}
-
-const stringList = (op: string, field: string, v: unknown, unwrap = false): string[] | undefined => {
-  if (v === undefined) return undefined
-  if (!Array.isArray(v)) throw new WorkerRpcContractError(op, field, `must be an array of strings; got ${typeName(v)}.`)
-  const out: string[] = []
-  for (const x of v) { const s = unwrap ? resolveHandle(x) : optString(x) ?? ''; if (s && !out.includes(s)) out.push(s) }
-  return out
-}
-/** Validate + canonicalize one `causalEdges[]` entry (exact canonical `kind` only — no synonyms, no `type` fallback; handle unwrap; required per-kind fields; nothing is guessed). */
-export function normalizeCompositeCausalEdge(raw: unknown, idx = 0): CompositeCausalEdge {
-  const op = 'composite.verify', at = `causalEdges[${idx}]`
-  if (!isRecord(raw)) throw new WorkerRpcContractError(op, at, `must be an object { kind, fromHopId, toHopId, ... }; got ${typeName(raw)}.`)
-  const kindRaw = raw.kind, kindText = typeof kindRaw === 'string' ? kindRaw.trim() : ''
-  const kind = (COMPOSITE_CAUSAL_EDGE_KINDS as readonly string[]).includes(kindText) ? kindText as CompositeCausalEdgeKind : undefined
-  if (!kind) {
-    const got = typeof kindRaw === 'string' ? JSON.stringify(kindRaw.slice(0, 48)) : typeName(kindRaw)
-    const typeHint = kindRaw === undefined && raw.type !== undefined ? ' (the edge field is `kind`; `type` is not accepted)' : ''
-    throw new WorkerRpcContractError(op, `${at}.kind`, `must be one of ${COMPOSITE_CAUSAL_EDGE_KINDS.join(' | ')}; got ${got}${typeHint}.`)
-  }
-  const fromHopId = optString(raw.fromHopId), toHopId = optString(raw.toHopId)
-  if (!fromHopId || !toHopId) throw new WorkerRpcContractError(op, at, `${kind} requires non-empty fromHopId and toHopId.`)
-  const need = (field: string, value: string | undefined, hint: string): string => { if (value) return value; throw new WorkerRpcContractError(op, `${at}.${field}`, `${kind} requires ${hint}.`) }
-  const opt = (field: string): Record<string, string> => { const v = optString(raw[field]); return v ? { [field]: v } : {} }
-  switch (kind) {
-    case 'value_binding': {
-      const capabilityHandle = resolveHandle(firstPresent(raw, ['capabilityHandle', 'capability', 'handle'])), valueDigest = optString(raw.valueDigest), ex = { ...opt('sourceExchangeId'), ...opt('targetExchangeId') }
-      if (capabilityHandle) return { kind, fromHopId, toHopId, capabilityHandle, ...(valueDigest ? { valueDigest } : {}), ...ex }
-      return { kind, fromHopId, toHopId, valueDigest: need('capabilityHandle', valueDigest, 'capabilityHandle (or capability | handle) or valueDigest'), ...ex }
-    }
-    case 'derived_crypto_binding': {
-      const sourceCapabilityId = need('sourceCapabilityId', resolveHandle(firstPresent(raw, ['sourceCapabilityId', 'capability', 'handle'])) || undefined, 'sourceCapabilityId (the sealed signing-key handle)')
-      const derivedCapabilityId = resolveHandle(raw.derivedCapabilityId)
-      return { kind, fromHopId, toHopId, sourceCapabilityId, ...(derivedCapabilityId ? { derivedCapabilityId } : {}), ...opt('alg') }
-    }
-    case 'state_transition_binding': {
-      const entityId = need('entityId', optString(raw.entityId), 'an explicit non-empty entityId (never auto-guessed)'), ablationExchangeIds = stringList(op, `${at}.ablationExchangeIds`, raw.ablationExchangeIds) ?? []
-      if (!ablationExchangeIds.length) throw new WorkerRpcContractError(op, `${at}.ablationExchangeIds`, `${kind} requires explicit non-empty ablationExchangeIds (never auto-guessed).`)
-      return { kind, fromHopId, toHopId, entityId, ablationExchangeIds, ...opt('mutationKind') }
-    }
-    case 'async_pivot_binding': {
-      const correlationId = need('correlationId', optString(raw.correlationId), 'a non-empty correlationId'), channel = raw.channel
-      if (!(ASYNC_PIVOT_CHANNELS as readonly unknown[]).includes(channel)) throw new WorkerRpcContractError(op, `${at}.channel`, `must be one of ${ASYNC_PIVOT_CHANNELS.join(' | ')}.`)
-      return { kind, fromHopId, toHopId, correlationId, channel: channel as (typeof ASYNC_PIVOT_CHANNELS)[number], ...opt('oobEventId'), ...opt('browserTraceId'), ...opt('pollRecordId') }
-    }
-  }
-}
-/** Validate + canonicalize one `hops[]` step (hopId/target/claimedDelta required; id lists de-duplicated; capability lists unwrapped). */
-export function normalizeCompositeReceiptStep(raw: unknown, idx = 0): CompositeReceiptStep {
-  const op = 'composite.verify', at = `hops[${idx}]`
-  if (!isRecord(raw)) throw new WorkerRpcContractError(op, at, `must be an object { hopId, target, claimedDelta, ... }; got ${typeName(raw)}.`)
-  const hopId = optString(raw.hopId)
-  if (!hopId) throw new WorkerRpcContractError(op, `${at}.hopId`, 'requires a non-empty hopId.')
-  const surface = raw.surface ?? 'http'
-  if (!(HOP_SURFACES as readonly unknown[]).includes(surface)) throw new WorkerRpcContractError(op, `${at}.surface`, `must be one of ${HOP_SURFACES.join(' | ')}.`)
-  let target: HopTargetInput
-  if (typeof raw.target === 'string' && raw.target.trim()) target = raw.target.trim()
-  else if (isRecord(raw.target) && optString(raw.target.origin)) {
-    const t = raw.target
-    target = { origin: optString(t.origin)!, ...(optString(t.method) ? { method: optString(t.method)!.toUpperCase() } : {}), ...(typeof t.pathAndQuery === 'string' ? { pathAndQuery: t.pathAndQuery } : {}), ...(optString(t.param) ? { param: optString(t.param)! } : {}) }
-  } else throw new WorkerRpcContractError(op, `${at}.target`, 'requires a non-empty target string or { origin, method?, pathAndQuery?, param? }.')
-  const claimedDelta = optString(raw.claimedDelta)
-  if (!claimedDelta) throw new WorkerRpcContractError(op, `${at}.claimedDelta`, 'requires a non-empty claimedDelta.')
-  const lists: Partial<Record<'exchangeIds' | 'oobEventIds' | 'browserTraceIds' | 'producedCapabilities' | 'consumedCapabilities', string[]>> = {}
-  for (const k of ['exchangeIds', 'oobEventIds', 'browserTraceIds', 'producedCapabilities', 'consumedCapabilities'] as const) { const v = stringList(op, `${at}.${k}`, raw[k], k.endsWith('Capabilities')); if (v) lists[k] = v }
-  const strs: Record<string, string> = {}
-  for (const k of ['method', 'entityId', 'canaryToken'] as const) { const v = optString(raw[k]); if (v) strs[k] = k === 'method' ? v.toUpperCase() : v }
-  return { hopId, surface: surface as HopSurface, target, claimedDelta, ...strs, ...lists, ...(isRecord(raw.proofReceipt) ? { proofReceipt: raw.proofReceipt as unknown as ProofReceiptInput } : {}) }
 }
 // END CANONICAL WORKER-RPC CONTRACT

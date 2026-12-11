@@ -18,10 +18,7 @@ import {
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
 import { mintOperationKey, splitOperationSuffix } from '../src/server/protocol/operation-key.ts'
-import {
-  buildEvidenceFactGraph,
-  verifyControlBeforeProbe,
-} from '../src/server/kernel/fact-graph/index.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/index.ts'
 
 interface PinExchange {
   readonly id: string
@@ -230,7 +227,7 @@ describe('R3-05 review: a decoy frame type never aliases a GraphQL-over-WS subsc
     }
   })
 
-  test('verifyControlBeforeProbe rejects the decoy denial as an operation mismatch', () => {
+  test('fact graph keys the decoy denial to a different operation than the probe', () => {
     const raw = (e: PinExchange, seq: number, arm: 'control' | 'probe', actorPersona: string) => ({
       exchangeId: e.id,
       seq,
@@ -248,11 +245,9 @@ describe('R3-05 review: a decoy frame type never aliases a GraphQL-over-WS subsc
     const graph = buildEvidenceFactGraph({
       exchanges: [raw(decoy, 1, 'control', 'anonymous'), raw(prb, 2, 'probe', 'user_b')],
     })
-    const res = verifyControlBeforeProbe(graph, {
-      controlExchangeId: 'anon_decoy',
-      probeExchangeId: 'hop2_prb',
-    })
-    assert.equal(res.ok, false)
-    if (!res.ok) assert.equal(res.rejectedBy, 'control_operation_mismatch')
+    const control = graph.exchangesById.get('anon_decoy')!
+    const probe = graph.exchangesById.get('hop2_prb')!
+    assert.equal(control.origin, probe.origin)
+    assert.notEqual(control.operationKey, probe.operationKey)
   })
 })

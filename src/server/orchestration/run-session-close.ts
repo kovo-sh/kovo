@@ -5,23 +5,18 @@
  * `Execution`'s backstop for a session that ended without settling its run row.
  */
 import { type LiveRunGraph, type LiveRunSessionClose } from '../engine/live-adapters.ts'
-import type { AutorizeAnomalyDossier } from '../engine/autorize-dossier.ts'
 import {
   persistV9ThreatModel,
   recordV9OriginCoverage,
   settleV9SeededSteps,
-  V9_SWEEP_COVERAGE_CATEGORY,
-  type V9CandidateOutcome,
-  type V9CoverageLedger,
 } from '../engine/live-seam-helpers.ts'
-import { assertNever } from '../../shared/run-status.ts'
-import { isKernelRefutation } from '../verify/leads/reject-lattice.ts'
 import { releaseV9RunWorldState } from '../engine/run-world-state.ts'
 import type { RunCoverageSummary } from '../../domain.ts'
 import { FrontierStore } from '../storage/repos/frontier-store.ts'
 import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
 import { settleRunSessionLeads } from './run-session-leads.ts'
+import { holdsRunRevisions, supersededRevisionDetail } from './run-revision-ownership.ts'
 
 /** Every fallible close step, named so a failure is attributable in `seam.close.step_failed`. */
 type CloseStep =
@@ -140,11 +135,16 @@ export function closeRunSession(
     'seam.frontier.persisted',
     guard('count_persisted_frontier', () => countPersistedFrontier(graph)) ?? 0,
   )
+  // A superseded session (revise / scope edit) never settles the successor's seeded steps (they carry the new goal).
   const settleSeeded =
-    guard(
-      'read_run_status',
-      () => storage.run(run.id).status === 'running' && input.runStatus !== 'budget_paused',
-    ) ?? false
+    guard('read_run_status', () => {
+      const fresh = storage.run(run.id)
+      return (
+        fresh.status === 'running' &&
+        input.runStatus !== 'budget_paused' &&
+        holdsRunRevisions(run, fresh)
+      )
+    }) ?? false
   const threat = input.threatModel
   if (threat)
     guard('persist_threat_model', () =>
@@ -158,13 +158,12 @@ export function closeRunSession(
     )
   const sweep = input.sweep
   if (sweep)
-    guard('close_sweep', () => {
-      noteSweepCandidateAttempts(session.coverage, session.autorizeDossiers)
+    guard('close_sweep', () =>
       session.coverage.closeSweep(session.approvedCandidateOrigins, [...sweep.exchanges], {
         completed: sweep.completed,
         terminationReason: sweep.terminationReason,
-      })
-    })
+      }),
+    )
   if (settleSeeded)
     guard('settle_seeded_steps', () =>
       settleV9SeededSteps(storage, run, assignment.id, threat?.assets ?? null),
@@ -193,37 +192,6 @@ export function closeRunSession(
       },
     ),
   )
-}
-
-/** Kernel outcome of one shared pre-swarm candidate (an Autorize dossier) for the sweep coverage ledger. */
-function dossierCandidateOutcome(
-  d: Pick<AutorizeAnomalyDossier, 'status' | 'rejectedBy'>,
-): V9CandidateOutcome {
-  switch (d.status) {
-    case 'confirmed':
-      return 'confirmed'
-    case 'rejected':
-      // Only an explicitly classified kernel refutation settles the candidate (fail closed: a missing probe arm or an
-      // adjudicator fault is a proof gap, never a clean verdict).
-      return isKernelRefutation(d.rejectedBy ?? '') ? 'refuted' : 'unsettled'
-    case 'unpremised_dossier':
-      return 'not_attempted'
-    default:
-      return assertNever(d.status, 'autorize dossier status')
-  }
-}
-
-/**
- * The `$0` confirm loop's candidates (BOTH turn sources run the shared pre-swarm stage that fills `autorizeDossiers`):
- * every dossier is one formed access-control candidate on its origin, so `closeSweep` only closes an origin clean when
- * >= 1 of them settled on a kernel verdict.
- */
-function noteSweepCandidateAttempts(
-  coverage: Pick<V9CoverageLedger, 'noteAttempt'>,
-  dossiers: readonly AutorizeAnomalyDossier[],
-): void {
-  for (const d of dossiers)
-    coverage.noteAttempt(d.origin, V9_SWEEP_COVERAGE_CATEGORY, dossierCandidateOutcome(d))
 }
 
 /** Durable frontier rows this run persisted on the run DB (`RunGraph.frontierStore`); a throw is a guarded close step. */
@@ -262,7 +230,11 @@ function summarizeRunCoverage(session: RunSession): RunCoverageSummary | null {
   }
 }
 
-/** Settle the run row and write its report; `true` only when a report was written. */
+/**
+ * Settle the run row and write its report; `true` only when a report was written. A session whose opening goal/scope
+ * revisions no longer match the run row was superseded (operator revise or scope edit): the successor task owns the run,
+ * so this settles nothing and records a structured `run.session.superseded` event instead.
+ */
 function settleRunStatus(
   session: RunSession,
   status: NonNullable<LiveRunSessionClose['runStatus']>,
@@ -275,6 +247,19 @@ function settleRunStatus(
   return storage.transaction(() => {
     const fresh = storage.run(runId)
     if (fresh.status !== 'running') return false
+    if (!holdsRunRevisions(session.run, fresh)) {
+      storage.event(
+        runId,
+        'run.session.superseded',
+        'Superseded run session closed without settling the run; the successor task owns it.',
+        {
+          assignmentId: session.assignment.id,
+          requestedStatus: status,
+          ...supersededRevisionDetail(session.run, fresh),
+        },
+      )
+      return false
+    }
     if (status !== 'complete') {
       storage.setStatus(fresh, status)
       storage.writeReport(storage.run(runId), true, extras)

@@ -2,7 +2,10 @@
   "version": 1,
   "escapeCasts": {
     "scripts/bench-ledger.ts": 1,
-    "scripts/benchmark-realistic.ts": 18,
+    "scripts/benchmark-realistic-artifacts.ts": 4,
+    "scripts/benchmark-realistic-cell-support.ts": 10,
+    "scripts/benchmark-realistic-recon-cache.ts": 2,
+    "scripts/benchmark-realistic.ts": 2,
     "scripts/lib/path-aliases.ts": 1,
     "scripts/lib/ts-imports.ts": 1,
     "scripts/synth-llm.ts": 2,
@@ -59,9 +62,7 @@
     "src/server/storage/store-projects.ts": 4,
     "src/server/store.ts": 1,
     "src/server/verify-claims.ts": 4,
-    "src/server/verify/compiler/protocol-input-scope.ts": 1,
     "src/server/verify/replay/kernel-input-snapshot.ts": 2,
-    "src/server/verify/script/verify-runner.ts": 2,
     "src/server/worker-session-reader.ts": 1,
     "src/shared/worker-rpc.ts": 1
   },

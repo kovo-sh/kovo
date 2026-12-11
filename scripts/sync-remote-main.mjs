@@ -21,6 +21,8 @@
  * Low priority: the heavy git work (local `git bundle create` via `lowPriorityArgv`; remote `git fetch`,
  * `reset --hard`, and the detached `npm ci` via `$LP` in the apply script) runs under `nice -n 10 ionice -c 2 -n 7`
  * when those tools exist (bare command otherwise), so background syncs never spike interactive latency.
+ * Bounded: every ssh/scp/git step has a SYNC_STEP_TIMEOUT_MS wall clock and ssh keepalives (a silent peer drops in
+ * ~60s), and the host lock is heartbeated before each step.
  */
 import { spawn } from 'node:child_process'
 import { accessSync, constants as fsConstants } from 'node:fs'
@@ -43,6 +45,9 @@ import { findRemoteNode, remoteLayoutDir, remoteTmpExpr, resolveLocalPath } from
 export const USAGE_EXIT_CODE = 2
 export const DEFAULT_CONNECT_TIMEOUT_SEC = 4
 export const STALE_LOCK_MS = 10 * 60_000
+/** Hard wall clock per ssh/scp/git step, below STALE_LOCK_MS: the holder heartbeats its lock before every step, so a
+ * live sync never looks stale to a peer, and a hung step fails (`timedOut`) instead of pinning the lock forever. */
+export const SYNC_STEP_TIMEOUT_MS = 8 * 60_000
 export const MAX_COALESCE_ROUNDS = 5
 export const LOCK_FILES = Object.freeze(['package-lock.json', 'worker/package-lock.json'])
 /** Bundle stamp (`build/.kovo-build-sha`: full sha the remote build/ was produced from; pool-scheduler reads it). */
@@ -102,8 +107,11 @@ export function resolveTargets(opts, { env = process.env, loadPool = loadPoolCon
   }))
 }
 
-/** Default runner: { code, stdout, stderr }, never rejects. */
-export function defaultRun(cmd, args, { env = process.env } = {}) {
+/**
+ * Default runner: { code, stdout, stderr, timedOut? }, never rejects. Past `timeoutMs` the child is SIGKILLed and the
+ * step settles at once (code null, timedOut) even if a grandchild (scp's ssh) still holds the pipes.
+ */
+export function defaultRun(cmd, args, { env = process.env, timeoutMs = SYNC_STEP_TIMEOUT_MS } = {}) {
   return new Promise((r) => {
     let child
     try {
@@ -113,14 +121,21 @@ export function defaultRun(cmd, args, { env = process.env } = {}) {
       return
     }
     let [stdout, stderr] = ['', '']
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL')
+      for (const s of [child.stdout, child.stderr]) s.destroy()
+      r({ code: null, stdout, stderr: `${stderr}\nstep_timeout after ${timeoutMs}ms`.slice(-4096), timedOut: true })
+    }, timeoutMs)
     child.stdout.on('data', (c) => (stdout += c))
     child.stderr.on('data', (c) => (stderr = (stderr + c).slice(-4096)))
-    child.on('error', (err) => r({ code: null, stdout, stderr: String(err?.code ?? err) }))
-    child.on('close', (code) => r({ code, stdout, stderr }))
+    child.on('error', (err) => (clearTimeout(timer), r({ code: null, stdout, stderr: String(err?.code ?? err) })))
+    child.on('close', (code) => (clearTimeout(timer), r({ code, stdout, stderr })))
   })
 }
 
-const sshOpts = (sec) => ['-o', `ConnectTimeout=${sec}`, '-o', 'BatchMode=yes']
+/** ConnectTimeout bounds the handshake; keepalives (15s x 4) drop a peer that goes silent mid-step. */
+const SSH_KEEPALIVE_OPTS = Object.freeze(['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4'])
+const sshOpts = (sec) => ['-o', `ConnectTimeout=${sec}`, '-o', 'BatchMode=yes', ...SSH_KEEPALIVE_OPTS]
 
 /** Remote shell prelude: `$LP` = `nice -n 10 ionice -c 2 -n 7` when both exist on the node, else empty. */
 export const REMOTE_LOW_PRIORITY_SH =
@@ -305,7 +320,9 @@ export function acquireHostLock(host, { dir, sha = '', now = Date.now(), isAlive
       const fd = openSync(path, 'wx')
       writeFileSync(fd, `${process.pid} ${now}\n`)
       closeSync(fd)
-      return { acquired: true, path, release: () => rmSync(path, { force: true }) }
+      // refresh: heartbeat (fresh ts) so a peer never steals the lock from a live holder mid-sync.
+      const refresh = () => writeFileSync(path, `${process.pid} ${Date.now()}\n`)
+      return { acquired: true, path, refresh, release: () => rmSync(path, { force: true }) }
     } catch (err) {
       if (err?.code !== 'EEXIST') throw err
       const [pid, ts] = readFileSafe(path).trim().split(/\s+/).map(Number)
@@ -421,9 +438,10 @@ export async function syncHostCoalesced(target, ctx) {
   for (;;) {
     const lock = acquireHostLock(target.host, { dir: ctx.lockDir, sha: sha ?? '', recordPending: rounds === 0 })
     if (!lock.acquired) return res
+    const held = { ...ctx, run: (...a) => (lock.refresh(), ctx.run(...a)) }
     try {
       for (; rounds < MAX_COALESCE_ROUNDS; ) {
-        res = { ...(await syncHost(target, { ...ctx, targetSha: await resolveTarget({ ...ctx, sha }) })), rounds: ++rounds }
+        res = { ...(await syncHost(target, { ...held, targetSha: await resolveTarget({ ...held, sha }) })), rounds: ++rounds }
         const pending = takePending(lock.path)
         if (pending === undefined) break
         sha = pending || undefined

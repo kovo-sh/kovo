@@ -1,7 +1,7 @@
 /**
  * Host-side helpers for V10 live tenancy-baseline & intra-tenant RBAC verification (layer `verify`).
  *
- * Keeps `live-tenancy-verifier.ts` compact (<= 800 LOC) while providing strict, pure host-side
+ * Strict, pure host-side
  * extraction of `victim_baseline_id` records, matching `attackerBaselineExchange` collection GETs,
  * benign field-only `PATCH` readback detection, and privileged sibling capability-unlock pairing.
  */
@@ -153,7 +153,7 @@ const isStructuralScalarArg = (key: string, v: unknown): boolean =>
 /** Argument value structurally equal to an attested caller-own tenant / actor scope value (never matched by key name). */
 const isAttestedOwnScopeArg = (v: unknown, ownScope: ReadonlySet<string> | undefined): boolean =>
   !!ownScope && (typeof v === 'string' || typeof v === 'number') && String(v).trim() !== '' && ownScope.has(String(v).trim())
-/** Attested caller-own scope values of a reading persona (one builder: `ownScopeOfRecorded` in live-tenancy-verifier). */
+/** Attested caller-own scope values of a reading persona (one builder: `ownScopeOfRecorded` in host-persona-directory). */
 export type BaselineOwnScopeOf = (persona: string | null | undefined) => ReadonlySet<string> | undefined
 /**
  * Clean unscoped collection read the verifier harvests `victim_baseline_id` anchors from (and the witness planner's

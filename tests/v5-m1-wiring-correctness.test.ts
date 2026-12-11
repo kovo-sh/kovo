@@ -25,8 +25,7 @@ import {
 } from '../src/server/boundary/transport/canary-broker.ts'
 import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { Execution } from '../src/server/execution.ts'
-import { assessBflaImpact } from '../src/server/kernel/floor/engine-verdicts.ts'
-import { buildInlineVerifyFeedback } from '../src/server/verify/replay/replay-verifier.ts'
+import { buildInlineVerifyFeedback } from '../src/server/replay-feedback.ts'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { LinuxWorkerBackend, formatWorkerFailure } from '../src/server/runtime/sandbox/worker-backend.ts'
@@ -347,105 +346,6 @@ test('M1: project schema helper stays usable (guards against accidental import d
 // ============================================================================
 // Precision: vertical BFLA requires impact (not a read-only 2xx)
 // ============================================================================
-
-function bflaSpec(overrides: { cwe?: string; probeMethod?: string; titles?: string } = {}) {
-  return {
-    version: 1 as const,
-    kind: 'http_chain' as const,
-    origin: fakeOrigin,
-    title: overrides.titles ?? 'Viewer role can access admin endpoint',
-    category: 'broken-access-control',
-    cwe: overrides.cwe ?? 'CWE-285',
-    severity: 'high' as const,
-    severityRationale: 'A viewer reached a function reserved for administrators.',
-    impact: 'Vertical privilege escalation.',
-    remediation: 'Enforce a role/function authorization check before the handler runs.',
-    recheckInstructions: 'Replay the actor matrix after the fix.',
-    spaCatchallControl: false,
-    assertionsJq: '{ controlPassed: (.steps.ctrl.status == 200), confirmed: (.steps.prb.status == 200), observed: "ok", expected: "denied" }',
-    steps: [
-      { id: 'ctrl', role: 'control' as const, description: 'Admin call', request: { origin: fakeOrigin, method: 'GET' as const, pathAndQuery: '/api/admin/auditlogs', persona: 'admin', followRedirects: false } },
-      { id: 'prb', role: 'probe' as const, description: 'Viewer call', request: { origin: fakeOrigin, method: (overrides.probeMethod ?? 'GET') as 'GET', pathAndQuery: '/api/admin/auditlogs', persona: 'viewer', followRedirects: false } },
-    ],
-  }
-}
-
-test('M1 precision: read-only BFLA with only a 2xx cannot confirm (impact gate)', () => {
-  const spec = bflaSpec()
-  // Both admin and viewer are allowed to read this route (the reported false positive).
-  const flat = assessBflaImpact(spec, {
-    ctrl: { id: 'ctrl', role: 'control', status: 200, method: 'GET', pathAndQuery: '/api/admin/auditlogs', body: '{"rows":[1,2,3,4,5,6,7,8]}' },
-    prb: { id: 'prb', role: 'probe', status: 200, method: 'GET', pathAndQuery: '/api/admin/auditlogs', body: '{"rows":[1,2,3,4,5,6,7,8]}' },
-  })
-  assert.equal(flat.required, true)
-  assert.equal(flat.satisfied, false)
-  assert.match(flat.reason, /lacks impact evidence/i)
-})
-
-test('M1 precision: BFLA confirms with a denied sibling actor or a persisted privileged mutation', () => {
-  const spec = bflaSpec()
-  const differential = assessBflaImpact(spec, {
-    ctrl: { id: 'ctrl', role: 'control', status: 403, method: 'GET', pathAndQuery: '/api/admin/auditlogs', body: '{"error":"forbidden"}' },
-    prb: { id: 'prb', role: 'probe', status: 200, method: 'GET', pathAndQuery: '/api/admin/auditlogs', body: '{"rows":[{"owner":"admin-user","action":"delete-user","target":"user-42"},{"owner":"admin-user","action":"rotate-key"}]}' },
-  })
-  assert.equal(differential.required, true)
-  assert.equal(differential.satisfied, true)
-  assert.match(differential.reason, /admin|below|disclos|differential/i)
-
-  const mutatingSpec = {
-    ...bflaSpec({ probeMethod: 'DELETE', cwe: 'CWE-269' }),
-    requiredRole: 'admin' as const,
-    steps: [
-      { id: 'before', role: 'control' as const, description: 'Read the target user', request: { origin: fakeOrigin, method: 'GET' as const, pathAndQuery: '/api/admin/users/42', persona: 'admin', followRedirects: false } },
-      { id: 'ctrl', role: 'control' as const, description: 'Admin call', request: { origin: fakeOrigin, method: 'GET' as const, pathAndQuery: '/api/admin/users', persona: 'admin', followRedirects: false } },
-      { id: 'prb', role: 'probe' as const, description: 'Viewer delete', request: { origin: fakeOrigin, method: 'DELETE' as const, pathAndQuery: '/api/admin/users/42', persona: 'viewer', followRedirects: false } },
-      { id: 'after', role: 'control' as const, description: 'Read the target user after the mutation', request: { origin: fakeOrigin, method: 'GET' as const, pathAndQuery: '/api/admin/users/42', persona: 'admin', followRedirects: false } },
-    ],
-    assertionsJq: '{ controlPassed: (.steps.ctrl.status == 200), confirmed: (.steps.prb.status == 204), observed: "deleted", expected: "denied" }',
-  }
-  // A 2xx mutation alone is not impact: the actor must be below the required role *and* a clean
-  // readback must show the row was actually removed.
-  const mutation = assessBflaImpact(mutatingSpec as never, {
-    before: { status: 200, method: 'GET', pathAndQuery: '/api/admin/users/42', body: '{"id":42,"role":"member"}' },
-    ctrl: { status: 200, method: 'GET', pathAndQuery: '/api/admin/users' },
-    prb: { status: 204, method: 'DELETE', pathAndQuery: '/api/admin/users/42', body: '' },
-    after: { status: 404, method: 'GET', pathAndQuery: '/api/admin/users/42', body: '{"error":"not_found"}' },
-  })
-  assert.equal(mutation.required, true)
-  assert.equal(mutation.satisfied, true)
-  assert.match(mutation.reason, /removed|persisted|below/i)
-
-  const echoOnly = assessBflaImpact({ ...mutatingSpec, steps: mutatingSpec.steps.filter(step => step.id !== 'before' && step.id !== 'after') } as never, {
-    ctrl: { status: 200, method: 'GET', pathAndQuery: '/api/admin/users' },
-    prb: { status: 204, method: 'DELETE', pathAndQuery: '/api/admin/users/42', body: '' },
-  })
-  assert.equal(echoOnly.required, true)
-  assert.equal(echoOnly.satisfied, false)
-  assert.match(echoOnly.reason, /readback|persist|echo/i)
-
-  const failedMutation = assessBflaImpact(mutatingSpec as never, {
-    before: { status: 200, method: 'GET', pathAndQuery: '/api/admin/users/42', body: '{"id":42,"role":"member"}' },
-    ctrl: { status: 200, method: 'GET', pathAndQuery: '/api/admin/users' },
-    prb: { status: 403, method: 'DELETE', pathAndQuery: '/api/admin/users/42', body: '{"error":"forbidden"}' },
-    after: { status: 200, method: 'GET', pathAndQuery: '/api/admin/users/42', body: '{"id":42,"role":"member"}' },
-  })
-  assert.equal(failedMutation.satisfied, false)
-})
-
-test('M1 precision: object-level BOLA (CWE-639) is not gated by the BFLA impact rule', () => {
-  const bola = {
-    ...bflaSpec(),
-    cwe: 'CWE-639',
-    title: 'Cross-tenant invoice read',
-    impact: 'Horizontal data exposure.',
-  }
-  const assessment = assessBflaImpact(bola as never, {
-    ctrl: { status: 200, method: 'GET', pathAndQuery: '/api/invoices/1', body: '{"id":1}' },
-    prb: { status: 200, method: 'GET', pathAndQuery: '/api/invoices/1', body: '{"id":1}' },
-  })
-  assert.equal(assessment.required, false)
-  assert.equal(assessment.satisfied, true)
-})
 
 test('M1 precision: BFLA gate feeds the verdict and survives feedback enrichment', () => {
   const feedback = buildInlineVerifyFeedback(

@@ -18,6 +18,11 @@
 import type { KovoEngineConfig } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ScopedBrowserRuntime } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
+import {
+  createProviderStallCreditLedger,
+  type DiscardedProviderAttempt,
+  type ProviderStallCreditGrant,
+} from '../provider-stall-credit.ts'
 import type { WorkerShellPool } from '../worker-shell-pool.ts'
 import type { SwarmLlmPort } from './worker-loop.ts'
 
@@ -30,6 +35,37 @@ export function assertNever(value: never, seam: string): never {
 export type RunTimeHorizon =
   | { readonly kind: 'bounded'; readonly deadlineMs: number; readonly signal: AbortSignal }
   | { readonly kind: 'unbounded_test'; readonly reason: string }
+
+/**
+ * The live run's ONE `bounded` horizon, extended with the host-attested provider-stall credit
+ * (`provider-stall-credit.ts`): `deadlineMs` is a live read (base deadline + credited discarded provider waits), so
+ * the turn driver and every run-limit check that reads it see one clock instead of a frozen base number.
+ */
+export interface StallCreditedRunTimeHorizon extends Extract<RunTimeHorizon, { kind: 'bounded' }> {
+  /** Effective deadline right now (read at call time; never capture it). */
+  readonly deadlineMs: number
+  /** Milliseconds left before the effective deadline (negative once past it). */
+  remainingMs(nowMs?: number): number
+  /** Credit one discarded provider attempt onto the deadline (`null`: not a provider outage). */
+  creditStall(attempt: DiscardedProviderAttempt): ProviderStallCreditGrant | null
+}
+
+export function createStallCreditedRunTimeHorizon(input: {
+  readonly baseDeadlineMs: number
+  readonly maxDurationMs: number | undefined
+  readonly signal: AbortSignal
+}): StallCreditedRunTimeHorizon {
+  const ledger = createProviderStallCreditLedger(input)
+  return {
+    kind: 'bounded',
+    signal: input.signal,
+    get deadlineMs() {
+      return ledger.effectiveDeadlineMs()
+    },
+    remainingMs: (nowMs = Date.now()) => ledger.effectiveDeadlineMs() - nowMs,
+    creditStall: attempt => ledger.credit(attempt),
+  }
+}
 
 /** The run's target: source mounted beside the live target (`whitebox` / `hybrid`), or the live target alone. */
 export type TargetMode =
@@ -111,9 +147,11 @@ export interface CodingSwarmSeamContract {
 const validDeadline = (v: number | undefined): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v > 0
 
+/** The live seam's stall-credited horizon when bound (it supersedes the plain pair), else the declared pair. */
 function resolveRunTimeHorizon(
-  seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal'>,
+  seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal' | 'horizon'>,
 ): RunTimeHorizon {
+  if (seam.horizon !== undefined) return seam.horizon
   const { deadlineMs, signal } = seam
   const hasDeadline = validDeadline(deadlineMs)
   if (hasDeadline && signal) return { kind: 'bounded', deadlineMs, signal }
@@ -151,7 +189,7 @@ function resolveRunBrowserPort(browser: ScopedBrowserRuntime | null): RunBrowser
 
 /** Project the live execution seam onto the required bridge contract (once per run). */
 export function resolveCodingSwarmSeamContract(
-  seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal' | 'browser' | 'v9RepoDir'>,
+  seam: Pick<V9Option7ExecutionSeam, 'deadlineMs' | 'signal' | 'horizon' | 'browser' | 'v9RepoDir'>,
   liveBaseUrl: string,
 ): CodingSwarmSeamContract {
   const repo = resolveRunRepoPort(seam.v9RepoDir)
@@ -164,8 +202,10 @@ export function resolveCodingSwarmSeamContract(
 }
 
 /**
- * The engine config's wall-clock bounds for a horizon: `bounded` hands both over; an incomplete (`unbounded_test`)
- * horizon still forwards whichever half the seam declares, so a deadline or cancellation signal is never dropped.
+ * The engine config's wall-clock bounds for a horizon: `bounded` hands both over, its `deadlineMs` a LIVE read (a
+ * stall-credited horizon's deadline moves with every credited provider stall; copy it by property descriptor, never
+ * by spread); an incomplete (`unbounded_test`) horizon still forwards whichever half the seam declares, so a deadline
+ * or cancellation signal is never dropped.
  */
 export function horizonEngineBounds(
   horizon: RunTimeHorizon,
@@ -173,7 +213,12 @@ export function horizonEngineBounds(
 ): Pick<KovoEngineConfig, 'deadlineMs' | 'signal'> {
   switch (horizon.kind) {
     case 'bounded':
-      return { deadlineMs: horizon.deadlineMs, signal: horizon.signal }
+      return {
+        get deadlineMs() {
+          return horizon.deadlineMs
+        },
+        signal: horizon.signal,
+      }
     case 'unbounded_test': {
       const { deadlineMs, signal } = seam
       return {
