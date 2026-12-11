@@ -82,7 +82,10 @@ export function exchangeAuthHeaderPredicate(
 }
 
 /** Sorted `[name, trimmedValue]` pairs of the exchange's non-empty principal-credential request headers. */
-export function credentialHeaderEntries(ex: FactExchange): Array<[string, string]> {
+/** The request-header plane of an exchange: all that credential and header-parity checks read. */
+export type HeaderPlane = Pick<FactExchange, 'requestHeaders' | 'attestedAuthHeaders'>
+
+export function credentialHeaderEntries(ex: HeaderPlane): Array<[string, string]> {
   const isAuth = exchangeAuthHeaderPredicate(ex)
   return Object.entries(ex.requestHeaders)
     .filter(([h, v]) => isAuth(h) && v.trim())
@@ -94,8 +97,8 @@ export function credentialHeaderEntries(ex: FactExchange): Array<[string, string
  * headers, so a header one side attests but the other merely carries (or any one-sided shaping header such as a mode
  * or role selector) is a mismatch.
  */
-export function nonCredHeadersMatch(a: FactExchange, b: FactExchange): boolean {
-  const collect = (ex: FactExchange): Map<string, string> => {
+export function nonCredHeadersMatch(a: HeaderPlane, b: HeaderPlane): boolean {
+  const collect = (ex: HeaderPlane): Map<string, string> => {
     const isAuth = exchangeAuthHeaderPredicate(ex)
     const out = new Map<string, string>()
     for (const [k, v] of Object.entries(ex.requestHeaders)) {

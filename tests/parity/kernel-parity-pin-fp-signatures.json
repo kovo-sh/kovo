@@ -279,6 +279,20 @@
     "oob-negative-claim-not-oracle-fp"
   ],
   "claims/terminal_impact_unproven": [
+    "c-bind-2g-body-pair-body-digest-fp",
+    "c-bind-2g-body-pair-unbound-operation-fp",
+    "r305-c-bind-2g-cross-origin-same-route-fp",
+    "r305-c-bind-2g-cross-principal-fp",
+    "r305-c-bind-2g-graphql-get-query-split-fp",
+    "r305-c-bind-2g-method-split-same-path-fp",
+    "r305-c-bind-2g-next-action-header-split-fp",
+    "r305-c-bind-2g-rest-query-reflection-fp",
+    "r305-c-bind-2g-reversed-order-fp",
+    "r305-c-bind-2g-rr-accept-negotiation-fp",
+    "r305-c-bind-2g-rr-header-reflection-fp",
+    "r305-c-bind-2g-rr-range-partial-fp",
+    "r305-c-bind-2g-sibling-object-fp",
+    "r305-c-bind-2g-sibling-object-numeric-fp",
     "s1-impact-only-pending-draft-stub-neon-fp",
     "sl2-05-worker-oracle-events-impact-label-fp"
   ],
