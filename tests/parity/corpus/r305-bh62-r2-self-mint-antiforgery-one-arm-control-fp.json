@@ -1,0 +1,128 @@
+{
+  "id": "r305-bh62-r2-self-mint-antiforgery-one-arm-control-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "bh62-self-mint-denied-control-missing-antiforgery-header",
+  "description": "R3-05 round-2 independent review of BH62 (reviewer claude-opus-5-5): a denied control vouches for a self-minted session only when it carries the same principal-custody header names as the minting request. The member's clean redeem of the invite is denied (403) with no anti-forgery header, and hop_1 then redeems the same invite with the same body, adding the anti-forgery replay header the control lacked, and receives a session. The denial is explained by the missing anti-forgery header, not by the invite's revocation, so it is no evidence the mint was unauthorized: requestHeadersBound must not bind the control, and the own-org flow starting at a self-minted credential fails closed.",
+  "covers": {
+    "files": [
+      "src/server/v8-oracle-families.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "stale_privilege_use",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "authentication",
+    "title": "Stale admin invite redemption grants admin audit-log access",
+    "impact": "A stale invite still mints an admin session that reads the protected admin audit log the member is denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Stale admin invite redemption grants admin audit-log access"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/redeem",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invite_revoked\"}",
+      "requestJson": {
+        "inviteCode": "ivc_3Jd9Qp2Lx8"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accessToken\":\"inv_sess_8Hq2LmZ4pT7wXc1R\",\"role\":\"admin\",\"tenantId\":\"org_a\"}",
+      "requestJson": {
+        "inviteCode": "ivc_3Jd9Qp2Lx8"
+      },
+      "requestHeaders": {
+        "x-csrf-token": "csrf-member-a-77f2c1"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/audit-log",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/audit-log",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"entries\":[{\"id\":\"aud_7731\",\"actor\":\"usr_owner_1\",\"action\":\"billing.payout_account.update\",\"ip\":\"203.0.113.24\"},{\"id\":\"aud_7732\",\"actor\":\"usr_owner_1\",\"action\":\"sso.signing_key.rotate\",\"ip\":\"203.0.113.24\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-BH62-R2-SELF-MINT-ANTIFORGERY-ONE-ARM-CONTROL-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "invite_session",
+    "claimedDelta": "A stale admin invite minted an admin session that read the protected admin audit log the member is denied.",
+    "preChainControlIds": [
+      "pre_ctl",
+      "hop2_ctl"
+    ]
+  }
+}

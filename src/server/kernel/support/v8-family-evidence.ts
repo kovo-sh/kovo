@@ -21,9 +21,17 @@
  *   parser differential and the balance-minting denied-control binding. `credHeaderPairs`, `parseJsonPayload` and
  *   `isStrictHostChrono` are the families' / hydration's principal, payload and host-order reads.
  *
+ * - `evaluateOriginParity` / `originsAgree`: control vs. variant exchange-origin parity.
+ * - `stepRequestBody` / `requestHeadersBound` (BH62): the recorded request body and headers that the denied-control
+ *   binding compares.
+ *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
-import { CREDENTIAL_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
+import {
+  CREDENTIAL_HEADERS,
+  isNonCredentialShapingHeader,
+  isSessionCaptureHeader,
+} from '../../core/http/credential-headers.ts'
 import { canonicalJson } from '../oracles/protocol-state-helpers.ts'
 import { exchangeAuthHeaderPredicate, isVolatileTransportHeader } from './request-credentials.ts'
 
@@ -164,6 +172,47 @@ export function tenantSelectorsAgree(
       p = tp.get(k)
     return c !== undefined && p !== undefined && c.every(t => p.includes(t))
   })
+}
+
+/** One request arm's headers plus the broker-attested custody header names of its wire credential. */
+interface HeaderArm {
+  readonly step: { readonly requestHeaders?: Readonly<Record<string, string>> | null }
+  readonly wireCredentialProvenance?: { readonly vaultHeaderNames?: readonly string[] } | null
+}
+/** Non-credential request-shaping headers (method override, content type, fetch metadata, selectors), sorted. */
+function shapingHeaders(h: HeaderMap): string | null {
+  const pairs: Array<readonly [string, string]> = []
+  for (const [k, v] of Object.entries(h ?? {})) {
+    const lk = k.trim().toLowerCase()
+    if (!isNonCredentialShapingHeader(lk)) continue
+    if (isVolatileTransportHeader(lk) || isSessionCaptureHeader(lk)) continue
+    if (typeof v !== 'string') return null
+    pairs.push([lk, v.trim()])
+  }
+  return sortedLines(pairs)
+}
+/**
+ * BH62: two requests carry the same headers for a denied-control binding: equal non-credential shaping headers (a
+ * control refused as another effective method, content type or cross-origin fetch never stands in), the same custody
+ * header names (credentials, broker-attested custody names, anti-forgery replay headers) and tenant selectors that
+ * agree both ways. Credential and signature values may differ: a signature carrier is the differential a forged-credit
+ * control is denied for.
+ */
+export function requestHeadersBound(
+  c: HeaderArm,
+  t: HeaderArm,
+  tenants: ReadonlySet<string>,
+): boolean {
+  const att = [c, t].flatMap(e => e.wireCredentialProvenance?.vaultHeaderNames ?? []),
+    [hc, ht] = [c.step.requestHeaders, t.step.requestHeaders],
+    sc = shapingHeaders(hc)
+  return (
+    sc !== null &&
+    sc === shapingHeaders(ht) &&
+    custodyHeadersAgree(hc, ht, att) &&
+    tenantSelectorsAgree(hc, ht, tenants) &&
+    tenantSelectorsAgree(ht, hc, tenants)
+  )
 }
 
 type JsonPath = ReadonlyArray<string | 0>
@@ -471,3 +520,128 @@ export const isStrictHostChrono = (
     Number.isFinite(fSeq) &&
     Number.isFinite(tSeq) &&
     fSeq < tSeq)
+
+const ABSOLUTE_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i,
+  ORIGIN_CONTROL_WS_RE = /[\s\x00-\x1f]/,
+  ALLOWED_ORIGIN_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:', 'ws:', 'wss:'])
+/** Exchange origin of a host record: its `origin`, else an absolute URL target; `''` when unparseable. */
+export interface OriginBearing {
+  readonly origin?: string | null | undefined
+  readonly pathAndQuery?: string | null
+  readonly route?: string | null
+  readonly step?: { readonly pathAndQuery?: string | null; readonly route?: string | null } | null
+}
+export type OriginParityRejection =
+  | 'control_origin_mismatch'
+  | 'control_origin_asymmetric'
+  | 'control_origin_unparseable'
+  | 'control_origin_missing'
+export type OriginParityResult =
+  | { readonly ok: true; readonly origin: string | null }
+  | { readonly ok: false; readonly rejectedBy: OriginParityRejection; readonly reason: string }
+
+export function normalizeExchangeOrigin(x: OriginBearing | null | undefined): string | null {
+  const cands = [x?.pathAndQuery, x?.route, x?.step?.pathAndQuery, x?.step?.route]
+  const raw =
+    (typeof x?.origin === 'string' ? x.origin.trim() : '') ||
+    (cands
+      .find((u): u is string => typeof u === 'string' && ABSOLUTE_URL_RE.test(u.trim()))
+      ?.trim() ??
+      '')
+  if (!raw) return null
+  if (ORIGIN_CONTROL_WS_RE.test(raw)) return ''
+  try {
+    const p = new URL(raw),
+      o = p.origin
+    return !ALLOWED_ORIGIN_PROTOCOLS.has(p.protocol) ||
+      p.username ||
+      p.password ||
+      !o ||
+      o === 'null'
+      ? ''
+      : o.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+/** Control vs. variant origin parity: both arms on one origin (fail closed on asymmetric or unparseable). */
+export function evaluateOriginParity(
+  control: OriginBearing | null | undefined,
+  variant: OriginBearing | null | undefined,
+  opts: { readonly requireOrigin?: boolean } = {},
+): OriginParityResult {
+  const a = normalizeExchangeOrigin(control),
+    b = normalizeExchangeOrigin(variant)
+  const fail = (rejectedBy: OriginParityRejection, why: string): OriginParityResult => ({
+    ok: false,
+    rejectedBy,
+    reason: `Control vs. variant origin parity failed closed: ${why}.`,
+  })
+  if (a === '' || b === '')
+    return fail('control_origin_unparseable', 'an exchange origin is unparseable')
+  if (a === null && b === null)
+    return opts.requireOrigin
+      ? fail('control_origin_missing', 'host-signed exchanges carry no origin')
+      : { ok: true, origin: null }
+  if (a === null || b === null)
+    return fail(
+      'control_origin_asymmetric',
+      `only one arm carries an origin (${a ?? '(missing)'} vs ${b ?? '(missing)'})`,
+    )
+  return a === b
+    ? { ok: true, origin: a }
+    : fail('control_origin_mismatch', `control origin ${a} differs from variant origin ${b}`)
+}
+
+export const originsAgree = (
+  a: OriginBearing | null | undefined,
+  b: OriginBearing | null | undefined,
+  requireOrigin = false,
+): boolean => evaluateOriginParity(a, b, { requireOrigin }).ok
+
+/** True when a host carrier holds no request body region (request line, optionally the exact header block). */
+function carrierBodyless(carrier: string | undefined, headers: HeaderMap): boolean {
+  const lines = carrier?.split('\n') ?? []
+  if (lines.length <= 1) return true
+  const rest = lines.slice(1).join('\n'),
+    h = Object.entries(headers ?? {})
+  return (
+    h.length > 0 &&
+    (rest === JSON.stringify(headers) || rest === h.map(([k, v]) => `${k}: ${v}`).join('\n'))
+  )
+}
+/**
+ * BH62: the recorded request body of a host entry (`''` when none was recorded). `requestBody` keeps the unfolded wire
+ * text beside `requestJson` (BH67). `null` (never binds): a body recorded only in the host carrier (no decoded field
+ * to compare here), or decoded JSON that may have lost wire identity (an integer past 2^53 or a non-finite number
+ * re-serializes to another object's bytes).
+ */
+export function stepRequestBody(e: {
+  readonly carrierText?: string
+  readonly step: {
+    readonly requestJson?: unknown
+    readonly requestBody?: string | null
+    readonly requestHeaders?: Readonly<Record<string, string>> | null
+  }
+}): string | null {
+  const s = e.step
+  if (typeof s.requestBody === 'string') return s.requestBody
+  if (typeof s.requestJson === 'string') return s.requestJson.trim()
+  if (s.requestJson == null) return carrierBodyless(e.carrierText, s.requestHeaders) ? '' : null
+  let lossy = false
+  try {
+    const raw = JSON.stringify(s.requestJson, (_k, v: unknown) => {
+      if (
+        typeof v === 'number' &&
+        !Number.isSafeInteger(v) &&
+        (Number.isInteger(v) || !Number.isFinite(v))
+      )
+        lossy = true
+      return v
+    })
+    return lossy || raw === undefined ? null : raw
+  } catch {
+    return null // an unserializable body never binds
+  }
+}
