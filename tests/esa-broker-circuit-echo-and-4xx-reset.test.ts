@@ -83,7 +83,14 @@ async function harness(t: { after: (fn: () => unknown) => void }, runId: string)
   }
   const events: BrokerLoadEvent[] = []
   const losses: OriginLivenessLoss[] = []
-  const monitor = new OriginLivenessMonitor(o.origin, l => losses.push(l))
+  const monitor = new OriginLivenessMonitor({
+    target: o.origin,
+    onLost: l => void losses.push(l),
+    // A dead origin never answers the restart grace: the second open settles straight into a loss.
+    awaitRecovery: async () => ({ kind: 'unrecovered', lastError: 'no answer', attempts: 1 }),
+    counter: () => {},
+  })
+  t.after(() => monitor.dispose())
   t.after(
     brokerLoadEventFeed.subscribe(runId, e => {
       events.push(e)
@@ -110,6 +117,7 @@ describe('origin breaker: in-flight echoes never count as a re-open', () => {
     const after = await h.sendSeq(5)
     assert.equal(after[0], 'open', 'the half-open probe failed: the breaker re-opens on it')
     assert.deepEqual(h.opens(), [1, 2])
+    await sleep(0) // the recovery watch settles asynchronously
     assert.equal(h.losses.length, 1)
     assert.equal(h.losses[0]!.consecutiveOpens, 2)
     assert.equal(h.losses[0]!.status, 502)
@@ -139,6 +147,7 @@ describe('origin breaker: an application answer between opens restarts the backo
     await sleep(BACKOFF_MS * 1.5)
     assert.equal(await h.send(), 'open')
     assert.deepEqual(h.opens(), [1, 2])
+    await sleep(0) // the recovery watch settles asynchronously
     assert.equal(h.losses.length, 1)
     assert.equal(h.losses[0]!.status, 503)
   })
