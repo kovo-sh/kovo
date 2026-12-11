@@ -48,6 +48,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { LANDING_GIT_TIMEOUT_MS } from './lib/merge-batch-publish.mts'
 import { acquirePidLock, pidAlive, releasePidLock } from './lib/pid-claim.mts'
 
 // Single-healer lock: the shared single-owner pid-file claim (also used by post-merge P0 dispatch).
@@ -65,6 +66,9 @@ export const HEAL_MODEL_ID = 'claude-opus-5-5'
 const DISPATCH_USAGE_EXIT_CODE = 2
 const MAX_DISPATCH_STDERR_TAIL_CHARS = 16 * 1024 // kovo-cap: render:lane=stderr-diagnostic
 const DISPATCH_EXEC_OPTIONS = { reportStderr: true, maxBuffer: 64 * 1024 * 1024 }
+// Every origin / GitHub round-trip (`git fetch|push`, `gh`) is bounded by the registered landing-git budget: a
+// stalled remote (half-open TCP, credential prompt) must never pin ci-heal.pid + main-red.lock forever.
+export const REMOTE_EXEC_TIMEOUT_MS = LANDING_GIT_TIMEOUT_MS
 // Local re-verification of GHA-only timeouts runs at the LOCAL fast budgets (never the 2x CI ones).
 export const MAX_LOCAL_VERIFY_FILES = 8
 export const LOCAL_CASE_TIMEOUT_MS = 25_000
@@ -166,8 +170,10 @@ export function defaultExec(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, { cwd: opts.cwd, encoding: 'utf8', maxBuffer, stdio, env: opts.env, timeout: opts.timeout, detached })
   if (detached && r.pid) killProcessGroup(r.pid)
   if (opts.reportStderr && r.stderr) process.stderr.write(redact(r.stderr))
-  // A signal kill (incl. `timeout`) has status null: never report it as exit 0.
-  return { code: r.status ?? (r.error || r.signal ? 1 : 0), stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
+  // A signal kill (incl. `timeout`) has status null: never report it as exit 0. A budget kill says so loudly.
+  const timedOut = r.error?.code === 'ETIMEDOUT'
+  const stderr = `${r.stderr ?? ''}${timedOut ? `\nci-auto-heal: ${cmd} ${args[0] ?? ''} timed out after ${opts.timeout}ms` : ''}`
+  return { code: r.status ?? (r.error || r.signal ? 1 : 0), stdout: r.stdout ?? '', stderr, timedOut }
 }
 
 function killProcessGroup(pid) {
@@ -518,11 +524,17 @@ export function runCiAutoHeal(opts, deps = {}) {
   const root = opts.root
   const dry = opts.dryRun
   const event = (e) => { if (!dry) appendEvent(paths, now, e) }
+  const remote = (cmd, args, o = {}) => exec(cmd, args, { ...o, timeout: REMOTE_EXEC_TIMEOUT_MS })
 
-  if (!dry) exec('git', ['-C', root, 'fetch', '--quiet', 'origin', opts.branch])
+  const fetched = dry ? null : remote('git', ['-C', root, 'fetch', '--quiet', 'origin', opts.branch])
+  if (fetched && fetched.code !== 0) { // stale origin/<branch> below fails closed (locks); say why loudly
+    const why = clip(redact(fetched.stderr.trim().split('\n').pop() || `exit ${fetched.code}`), 200)
+    ;(deps.stderr ?? ((t) => process.stderr.write(t)))(`ci-auto-heal: git fetch origin ${opts.branch} failed: ${why}\n`)
+    event({ type: 'origin_fetch_failed', timedOut: Boolean(fetched.timedOut), reason: why })
+  }
   const listFields = 'databaseId,headSha,status,conclusion,createdAt,url,attempt'
   const listArgs = ['run', 'list', '--repo', opts.repo, '--workflow', CI_WORKFLOW, '--branch', opts.branch]
-  const list = exec(gh, [...listArgs, '--event', 'push', '--limit', '20', '--json', listFields])
+  const list = remote(gh, [...listArgs, '--event', 'push', '--limit', '20', '--json', listFields])
   let runs
   try { runs = JSON.parse(list.stdout) } catch { runs = null }
   if (list.code !== 0 || !Array.isArray(runs)) return { code: EXIT.RED, result: { status: 'ERROR', reason: 'gh_run_list_failed' } }
@@ -568,10 +580,10 @@ export function runCiAutoHeal(opts, deps = {}) {
 
   // FAILED: structured dossier only.
   const runId = base.runId
-  const jobsRes = exec(gh, ['run', 'view', runId, '--repo', opts.repo, '--json', 'jobs'])
+  const jobsRes = remote(gh, ['run', 'view', runId, '--repo', opts.repo, '--json', 'jobs'])
   let jobsJson = null
   try { jobsJson = JSON.parse(jobsRes.stdout) } catch {}
-  const logRes = exec(gh, ['run', 'view', runId, '--repo', opts.repo, '--log-failed'], { maxBuffer: MAX_LOG_BYTES })
+  const logRes = remote(gh, ['run', 'view', runId, '--repo', opts.repo, '--log-failed'], { maxBuffer: MAX_LOG_BYTES })
   const dossier = buildDossier({ run, jobsJson, logText: logRes.stdout, suspectCommits: collectSuspects(exec, root, run.headSha, lastGreen?.headSha) })
   const rs = state.runs[runId] ?? { headSha: run.headSha, firstSeenAt: now(), rerunCount: 0, attempts: [] }
   state.runs[runId] = rs
@@ -624,7 +636,7 @@ export function runCiAutoHeal(opts, deps = {}) {
     let rerunQueued = false
     let rerunError = null
     if (opts.mode === 'heal' && runAttempt === 1 && rs.rerunCount < 1 && !dry) {
-      const rr = exec(gh, ['run', 'rerun', runId, '--repo', opts.repo, '--failed'])
+      const rr = remote(gh, ['run', 'rerun', runId, '--repo', opts.repo, '--failed'])
       if (rr.code === 0) {
         rs.rerunCount += 1
         rerunQueued = true
@@ -653,7 +665,7 @@ export function runCiAutoHeal(opts, deps = {}) {
   if (dossier.transient) {
     if (rs.rerunCount >= 1) return escalate(`transient_persisted:${dossier.transientReason}`)
     if (!dry) {
-      const rr = exec(gh, ['run', 'rerun', runId, '--repo', opts.repo, '--failed'])
+      const rr = remote(gh, ['run', 'rerun', runId, '--repo', opts.repo, '--failed'])
       if (rr.code !== 0) return escalate('rerun_failed')
       rs.rerunCount += 1
       persist()
@@ -665,7 +677,7 @@ export function runCiAutoHeal(opts, deps = {}) {
   // (a') pure node:test timeout flake on attempt 1: rerun failed jobs once, no main-red.lock.
   if (timeoutFlake) {
     if (!dry) {
-      const rr = exec(gh, ['run', 'rerun', runId, '--repo', opts.repo, '--failed'])
+      const rr = remote(gh, ['run', 'rerun', runId, '--repo', opts.repo, '--failed'])
       if (rr.code !== 0) {
         ensureLock()
         return escalate('rerun_failed')
@@ -727,8 +739,11 @@ export function runCiAutoHeal(opts, deps = {}) {
         if (VERDICT_FLIP_RE.test(reason) || logMentionsVerdictFlip(mj.log)) return escalate('merge_rejected_verdict_flip')
         continue
       }
-      const p = exec('git', pushArgv, { cwd: root })
-      if (p.code !== 0) { finish('push_failed'); return escalate('push_failed_after_local_merge') }
+      const p = remote('git', pushArgv, { cwd: root })
+      if (p.code !== 0) {
+        finish('push_failed', { timedOut: Boolean(p.timedOut), reason: clip(redact(p.stderr.trim().split('\n').pop() ?? ''), 200) })
+        return escalate(p.timedOut ? 'push_timed_out_after_local_merge' : 'push_failed_after_local_merge')
+      }
       const lockCleared = removeLockIfUnchanged(paths.lockFile, healLock)
       finish('merged', { kernelFiles: kernel.files, lockCleared })
       return { code: EXIT.OK, result: { status: 'HEALED', ...base, attempt, branch: healBranch, kernelReviewed: kernel.files.length > 0 } }
