@@ -498,6 +498,15 @@ const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {
   'c47-fp-tenancy-cross-worker-delete-cascade': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
   'bh45-fp-tenancy-sibling-ws-conversation-in-window': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
   'bh45-review-fp-tenancy-sibling-ws-unknown-upgrade-in-window': { mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'] },
+  // BH58: a denied control must carry the probe's body-borne object id at the same position.
+  'bh58-fp-tenancy-body-addressed-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
+  'r305-bh58-fp-tenancy-multipart-body-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
+  'r305-bh58-review2-fp-tenancy-form-body-id-query-echo-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
+  'r305-bh58-review3-fp-tenancy-json-unsafe-integer-id-collision-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
+  'r305-bh58-review3-fp-tenancy-json-array-id-query-key-shadow-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
+  'r305-bh58-review4-fp-tenancy-json-escaped-id-anon-control-off-object': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
+  'r305-bh58-review5-fp-tenancy-json-body-content-type-swap-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
+  'r305-bh58-review6-fp-tenancy-json-batch-superset-anon-control': { mode: 'read', anchor: 'setup', anon: ['anon_other_object'] },
   // BH49: the afterRead must be request-plane equal to the before-read; the peer baseline is the probe's concrete parent.
   'bh49-fp-tenancy-delete-readback-selector-header-swap': {
     mode: 'delete', anchor: 'before', after: 'after', anon: ['anon_same_object'],
