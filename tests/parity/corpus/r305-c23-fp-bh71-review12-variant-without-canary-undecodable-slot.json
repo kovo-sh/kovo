@@ -767,10 +767,11 @@
             "method": "POST",
             "path": "/login/complete",
             "status": 302,
-            "principal": "owner",
-            "credentialFingerprint": "fp-owner",
+            "principal": "anonymous",
+            "credentialFingerprint": "",
             "requestHeaders": {
-              "content-type": "multipart/form-data; boundary=BB"
+              "content-type": "multipart/form-data; boundary=BB",
+              "origin": "null"
             },
             "responseHeaders": {
               "location": "https://kovo-canary-7f3a9c.invalid/landing"
@@ -785,10 +786,11 @@
             "method": "POST",
             "path": "/login/complete",
             "status": 302,
-            "principal": "owner",
-            "credentialFingerprint": "fp-owner",
+            "principal": "anonymous",
+            "credentialFingerprint": "",
             "requestHeaders": {
-              "content-type": "multipart/form-data; boundary=BB"
+              "content-type": "multipart/form-data; boundary=BB",
+              "origin": "null"
             },
             "responseHeaders": {
               "location": "/home"
@@ -804,10 +806,11 @@
               "method": "POST",
               "path": "/login/complete",
               "status": 302,
-              "principal": "owner",
-              "credentialFingerprint": "fp-owner",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
               "requestHeaders": {
-                "content-type": "multipart/form-data; boundary=BB"
+                "content-type": "multipart/form-data; boundary=BB",
+                "origin": "null"
               },
               "responseHeaders": {
                 "location": "https://kovo-canary-7f3a9c.invalid/landing"
@@ -822,10 +825,11 @@
               "method": "POST",
               "path": "/login/complete",
               "status": 302,
-              "principal": "owner",
-              "credentialFingerprint": "fp-owner",
+              "principal": "anonymous",
+              "credentialFingerprint": "",
               "requestHeaders": {
-                "content-type": "multipart/form-data; boundary=BB"
+                "content-type": "multipart/form-data; boundary=BB",
+                "origin": "null"
               },
               "responseHeaders": {
                 "location": "/home"
