@@ -3,6 +3,7 @@
  * operator-owned `project_assets` rows) and the reclassification input/result contracts.
  */
 import type { DnsSource } from '../../domain.ts'
+import { isDiscoveredSubdomainSource } from '../core/discovery/subdomain-source.ts'
 
 /**
  * Asset classification provenance (no schema column): a `project_assets` row is
@@ -12,16 +13,11 @@ import type { DnsSource } from '../../domain.ts'
  * worker suggestions without DNS evidence, and any row the operator re-classified via
  * `updateProjectAsset`) is operator-owned and is never silently flipped.
  *
- * Writers: `subdomain_discovery` / `phase0_ct_discovery` / `phase0_subdomain_discovery`
- * (`discovery/surface/subdomain-discovery.ts` `isDiscoveredSubdomainSource`) and passive DNS
+ * Writers: the automated subdomain classifiers (canonical `isDiscoveredSubdomainSource` in
+ * `core/discovery/subdomain-source.ts`, shared with discovery scope ranking) and passive DNS
  * import (`shared/passive-dns.ts` `parseDnsInventory` → `DNS export · <types>`). Drift between
  * these writers and this list is pinned by `tests/asset-reconcile-3p.test.ts`.
  */
-const AUTOMATED_CLASSIFIER_SOURCES: ReadonlySet<string> = new Set([
-  'subdomain_discovery',
-  'phase0_ct_discovery',
-  'phase0_subdomain_discovery',
-])
 const AUTOMATED_DNS_IMPORT_SOURCE_PREFIX = 'DNS export · '
 /** Prefix stamped onto `source` when the operator explicitly re-classifies a discovery row. */
 export const OPERATOR_CLASSIFIED_SOURCE_PREFIX = 'Operator classified · '
@@ -32,7 +28,7 @@ export function isDiscoveryClassifiedAsset(asset: {
 }): boolean {
   if (!asset.dnsSource) return false
   return (
-    AUTOMATED_CLASSIFIER_SOURCES.has(asset.source) ||
+    isDiscoveredSubdomainSource(asset.source) ||
     asset.source.startsWith(AUTOMATED_DNS_IMPORT_SOURCE_PREFIX)
   )
 }

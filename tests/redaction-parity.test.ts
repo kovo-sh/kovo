@@ -34,7 +34,7 @@ import {
   redactSecretText,
 } from '../src/components/run/views/finding-proof-model.ts'
 import { reportHighlights } from '../src/report-summary.ts'
-import { redactCredentialHeaders, redactCredentialText } from '../src/secret-redaction.ts'
+import { redactCredentialHeaders, redactCredentialText, SECRET_QUERY_PARAM_RE } from '../src/secret-redaction.ts'
 import {
   redact, redactForExport, redactHeaders, redactJsonValue, redactJsonValueForExport, redactProofReceiptDisplayText, redactSignedUrlQueryParams,
 } from '../src/server/redact.ts'
@@ -236,7 +236,7 @@ describe('redaction parity: one adversarial vector, every surface', () => {
   })
 
   it('6. CLI / MCP fix prompt (zero-dependency fix-prompt.mjs)', () => {
-    assertBenignIntact('cli redactText', assertNoSecrets('cli redactText', cli.redactText(VECTOR, { max: 1e6 })), ['/api/v1/items/42', 'page=2', 'limit=20'])
+    assertBenignIntact('cli redactText', assertNoSecrets('cli redactText', cli.redactText(VECTOR, { max: 1e6 })))
     assertNoSecrets('cli redactHeaders', cli.redactHeaders(HEADERS))
     // Idempotent: the final whole-document pass must not mangle existing placeholders (`[redacted]]`).
     const once = cli.redactText(VECTOR, { max: 1e6 })
@@ -266,5 +266,44 @@ describe('redaction parity: one adversarial vector, every surface', () => {
     const md = cli.formatFixPrompt(detail)
     assertNoSecrets('cli formatFixPrompt', md)
     assert.ok(md.includes('# Fix: ') && md.includes('## Reproduce (secrets redacted)'), 'fix prompt structure intact')
+  })
+
+  it('7. CLI whole-name matching, header set, and JWT shape stay aligned with the host shared module', () => {
+    const secretParams = SECRET_QUERY_PARAM_RE.source.match(/\)\(([a-z_|-]+)\)=/)?.[1]?.split('|') ?? []
+    assert.ok(secretParams.length >= 20, 'host secret query-param alternation parsed')
+    for (const name of secretParams) {
+      const line = `GET /x?page=2&${name}=${T}qp0a1b2c3d4`
+      assertNoSecrets(`host ?${name}=`, redactCredentialText(line))
+      assertNoSecrets(`cli ?${name}=`, cli.redactText(line))
+    }
+    // Non-secret fields that merely contain a credential-ish segment are never redacted on either surface.
+    const benignNames = [
+      'status_code', 'error_code', 'key_count', 'primary_key', 'signature_algorithm', 'session_count', 'auth_method', 'api_key_id',
+    ]
+    for (const name of benignNames) {
+      const pair = `${name}=v1a2`
+      for (const [surface, out] of [['host', redactCredentialText(`GET /x?${pair}`)], ['cli', cli.redactText(`GET /x?${pair}`)]] as const) {
+        assert.ok(out.includes(pair), `${surface} over-redacted query param ${name}`)
+      }
+      assert.ok(redactCredentialText(`{"${name}":"v1a2"}`).includes('"v1a2"'), `host over-redacted JSON field ${name}`)
+      assert.ok(cli.redactText(`{"${name}":"v1a2"}`).includes('"v1a2"'), `cli over-redacted JSON field ${name}`)
+      assert.equal(cli.redactHeaders({ [name]: 'v1a2' })[name], 'v1a2', `cli over-redacted header ${name}`)
+    }
+    for (const name of ['client_secret', 'new_password', 'refresh_token', 'private_key', 'credentials']) {
+      assertNoSecrets(`host JSON ${name}`, redactCredentialText(`{"${name}":"${T}jf0a1b2c3"}`))
+      assertNoSecrets(`cli JSON ${name}`, cli.redactText(`{"${name}":"${T}jf0a1b2c3"}`))
+    }
+    // One header set drives both the header map and free-text header lines.
+    const credHeaders = { 'X-Amz-Credential': `${T}hdrA0a1b2c3d4`, 'X-Goog-Credential': `${T}hdrB0a1b2c3d4` }
+    assertNoSecrets('host credential headers', redactCredentialHeaders(credHeaders))
+    assertNoSecrets('cli credential headers', cli.redactHeaders(credHeaders))
+    assertNoSecrets('cli credential header lines', cli.redactText(Object.entries(credHeaders).map(([k, v]) => `${k}: ${v}`).join('\n')))
+    // JWT shape: two-segment tokens are redacted and identifier-glued `eyJ` runs are kept, on both surfaces.
+    const twoSegment = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJrb3ZvLXRlc3QifQ'].join('.')
+    const glued = `ref_${twoSegment}`
+    for (const [surface, redactFn] of [['host', redactCredentialText], ['cli', (v: string) => cli.redactText(v)]] as const) {
+      assert.equal(redactFn(`jwt ${twoSegment} end`).includes(twoSegment), false, `${surface} kept a two-segment JWT`)
+      assert.ok(redactFn(`id ${glued} end`).includes(glued), `${surface} redacted an identifier-glued eyJ run`)
+    }
   })
 })

@@ -77,26 +77,16 @@ export function sanitizeWorkflowNotebook(
   }
 }
 
+/**
+ * Cookie shapes core redaction does not cover (bare `connect.sid=…` pairs and `name=value; HttpOnly` attribute
+ * tails). Every other credential shape (Basic/Bearer, PEM blocks, known token prefixes, credential headers,
+ * secret key/value pairs) is owned by `redact()` / `scanSecrets()` in `../redact.ts`.
+ */
 export const EXTRA_SECRET_PATTERNS: ReadonlyArray<{
   kind: string
   pattern: RegExp
   replacePattern: RegExp
 }> = [
-  {
-    kind: 'basic_auth',
-    pattern: /\bBasic\s+[A-Za-z0-9+/=]{8,}/i,
-    replacePattern: /\bBasic\s+[A-Za-z0-9+/=]{8,}/gi,
-  },
-  {
-    kind: 'private_key',
-    pattern: /-----BEGIN\s+[A-Z0-9 ]*(?:PRIVATE|RSA|EC|OPENSSH|PGP|SECRET)\s+KEY-----/i,
-    replacePattern: /-----BEGIN\s+[A-Z0-9 ]*(?:PRIVATE|RSA|EC|OPENSSH|PGP|SECRET)\s+KEY-----/gi,
-  },
-  {
-    kind: 'api_key',
-    pattern: /\b(?:AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b/,
-    replacePattern: /\b(?:AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g,
-  },
   {
     kind: 'cookie_pair',
     pattern:
@@ -108,18 +98,6 @@ export const EXTRA_SECRET_PATTERNS: ReadonlyArray<{
     kind: 'cookie_attributes',
     pattern: /\b[A-Za-z0-9_.-]{2,32}=[^;\s]{6,}\s*;\s*(?:HttpOnly|Secure|SameSite|Path=)/i,
     replacePattern: /\b[A-Za-z0-9_.-]{2,32}=[^;\s]{6,}\s*;\s*(?:HttpOnly|Secure|SameSite|Path=)/gi,
-  },
-  {
-    kind: 'credential_header',
-    pattern: /\b(?:x-api-key|x-auth-token|x-session-token)\s*:\s*\S{4,}/i,
-    replacePattern: /\b(?:x-api-key|x-auth-token|x-session-token)\s*:\s*\S{4,}/gi,
-  },
-  {
-    kind: 'key_value',
-    pattern:
-      /\b(?:signing[_-]?(?:key|salt)|hmac[_-]?(?:key|secret)|access[_-]?token|refresh[_-]?token|id[_-]?token|private[_-]?key|passwd)\s*[:=]\s*(?:"[^"]{4,}"|'[^']{4,}'|[^\s&,;]{4,})/i,
-    replacePattern:
-      /\b(?:signing[_-]?(?:key|salt)|hmac[_-]?(?:key|secret)|access[_-]?token|refresh[_-]?token|id[_-]?token|private[_-]?key|passwd)\s*[:=]\s*(?:"[^"]{4,}"|'[^']{4,}'|[^\s&,;]{4,})/gi,
   },
 ]
 

@@ -214,11 +214,8 @@ export abstract class RunsEventsRepository extends RunsStateRepository {
   protected cleanBoardBody(body: string, secrets: readonly NamedSecret[]): string {
     const trimmed = body.trim()
     if (!trimmed) throw new Error('Board message body is required.')
-    if (
-      /<\s*\/?\s*(?:script|iframe|object|embed|style|img|svg|a|div|span|table|form|input|link|meta|html|body|br|p|h[1-6])\b[^>]*>/i.test(
-        trimmed,
-      )
-    ) {
+    // Structural tag grammar (any element name), not a closed tag-name list: `<details>` / `<video>` reject, `a < b` passes.
+    if (/<\s*\/?\s*[a-z][a-z0-9-]*\b[^>]*>/i.test(trimmed)) {
       throw new Error('Board messages cannot contain raw HTML or markup.')
     }
     const headerLines = trimmed
