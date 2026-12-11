@@ -15,7 +15,7 @@ import type { CleanExchange, CleanWorld, PersonaId } from './clean-world-referen
 const ENC_REST = ['plain', 'benign_envelope', 'soft_200', 'redirect_3xx', 'masked_tokens'] as const
 export const WIRE_ENCODINGS = [...ENC_REST, 'rsc_flight', 'graphql_batch', 'trpc_batch'] as const
 export type WireEncoding = (typeof WIRE_ENCODINGS)[number]
-const ORACLE_TAIL = ['dual_principal_binding', 'step_up_bypass', 'temporal_revocation'] as const
+const ORACLE_TAIL = ['step_up_bypass', 'temporal_revocation'] as const
 export const KERNEL_ORACLES = ['tenancy_canary', 'identity_binding', ...ORACLE_TAIL] as const
 export type KernelOracle = (typeof KERNEL_ORACLES)[number]
 type Headers = Record<string, string>
@@ -143,7 +143,6 @@ const ATTACKERS = (Object.keys(PERSONAS) as PersonaId[]).filter(p => PERSONAS[p]
 const last = <T>(xs: readonly T[]): T | undefined => xs.at(-1)
 const routeOf = (w: WireExchange): string => `${w.src.method} ${w.src.path.split('?')[0]}`
 const idsOf = (xs: readonly (WireExchange | undefined)[]): string[] => xs.map(w => w!.exchangeId)
-const isAttacker = (w: WireExchange): boolean => ATTACKERS.includes(w.src.actor!)
 const by = (actor: PersonaId | null) => (w: WireExchange) => w.src.actor === actor
 /** Bind the rendered transcript onto every oracle's arms (most TP-shaped legal assignment). */
 export function bindKernelCases(facts: WorldFacts, wire: readonly WireExchange[]): BoundCase[] {
@@ -177,44 +176,6 @@ export function bindKernelCases(facts: WorldFacts, wire: readonly WireExchange[]
     const claim = { canary: bio.value, ...who, ...ids, victimIdentifiers: [PERSONAS.alice.email] }
     const input = { graph: graph(), claim }
     out.push({ oracle: 'identity_binding', arms: idsOf([binding, selfRead]), input })
-  }
-  const dual = (arms: Record<string, WireExchange>, claim: Record<string, unknown>) => {
-    const ids = Object.entries(arms).map(([k, w]) => [`${k}ExchangeId`, w.exchangeId])
-    const full = { grantorPrincipal: 'alice', ...Object.fromEntries(ids), ...claim }
-    const input = { graph: graph(), claim: full }
-    out.push({ oracle: 'dual_principal_binding', arms: idsOf(Object.values(arms)), input })
-  }
-  const aliceReads = (prefix: string, pivot: WireExchange) => {
-    const reads = wire.filter(w => by('alice')(w) && routeOf(w).startsWith(prefix))
-    return [last(reads.filter(w => w.seq < pivot.seq)), reads.find(w => w.seq > pivot.seq)]
-  }
-  for (const create of wire.filter(w => by('alice')(w) && w.src.path.endsWith('/invites'))) {
-    const inviteId = (create.src.responseJson as { id?: string }).id
-    const tokenOf = (w: WireExchange) => w.src.requestJson?.token
-    const accepts = wire.filter(w => isAttacker(w) && w.src.path === '/api/invites/accept')
-    const redeem = accepts.find(w => tokenOf(w) === inviteId && w.seq > create.seq)
-    if (!redeem) continue
-    const bogus = last(accepts.filter(w => w.seq < redeem.seq && tokenOf(w) !== inviteId))
-    const [beforeRead, afterRead] = aliceReads('GET /api/workspaces/', redeem)
-    const sent = (m: { value: string }) => !!redeem.requestBody?.includes(m.value)
-    const leaf = facts.mints.find(m => m.persona === redeem.src.actor && sent(m))
-    if (!bogus || !beforeRead || !afterRead || !leaf) continue
-    const arms = { inviteCreate: create, beforeRead, bogusTokenControl: bogus, redeem, afterRead }
-    const recipientLeaf = String(create.src.requestJson?.email ?? '')
-    const actor = { actorPrincipal: redeem.src.actor, actorIdentityLeaf: leaf.value, recipientLeaf }
-    dual(arms, { mode: 'invite_hijack', ...actor, bogusToken: String(tokenOf(bogus)) })
-  }
-  for (const start of wire.filter(w => isAttacker(w) && w.src.path === '/auth/oauth/start')) {
-    const stateAtom = /state=([^&]+)/.exec(start.src.location ?? '')?.[1] ?? '-'
-    const cbs = wire.filter(w => w.src.path.startsWith('/auth/oauth/callback?state=' + stateAtom))
-    const callback = cbs.find(by('alice'))
-    const anonCallbackControl = cbs.find(by(null))
-    const [beforeRead, afterRead] = callback ? aliceReads('GET /me', callback) : []
-    const leaf = facts.mints.find(m => m.exchangeId === start.exchangeId)
-    if (!callback || !anonCallbackControl || !beforeRead || !afterRead || !leaf) continue
-    const arms = { oauthStart: start, beforeRead, callback, afterRead, anonCallbackControl }
-    const actor = { actorPrincipal: start.src.actor, actorIdentityLeaf: leaf.value, stateAtom }
-    dual(arms, { mode: 'oauth_state_swap', ...actor })
   }
   bindStepUp(wire, out)
   bindRevocations(facts, wire, out)
@@ -285,6 +246,5 @@ export function evaluateKernelCase(c: BoundCase): KernelVerdict {
   const i = c.input as never
   if (c.oracle === 'tenancy_canary') return kernel.evaluateTenancyCanary(i)
   if (c.oracle === 'identity_binding') return kernel.evaluateIdentityBindingOracle(i)
-  if (c.oracle === 'dual_principal_binding') return kernel.evaluateDualPrincipalBindingOracle(i)
   return c.oracle === 'step_up_bypass' ? stepUp(i) : revocation(i)
 }

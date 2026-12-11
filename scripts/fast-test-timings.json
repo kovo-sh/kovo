@@ -460,7 +460,6 @@
   "tests/kernel-conservation-multiset.test.ts": 100,
   "tests/kernel-context-swap-stepup-tenant-admin.test.ts": 200,
   "tests/kernel-crypto-forgery.test.ts": 100,
-  "tests/kernel-dual-principal-binding.test.ts": 600,
   "tests/kernel-fact-graph-shadow.test.ts": 1200,
   "tests/kernel-fact-graph.test.ts": 200,
   "tests/kernel-file-boundary.test.ts": 100,

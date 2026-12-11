@@ -1,9 +1,10 @@
 /**
  * Retired prod-dead confirmation-kernel cores stay deleted: the agent-script `kovo_verify` verdict core
- * (`kernel/receipts/script-replay.ts`), the multi-hop composite script verdict (`kernel/receipts/composite-script.ts`)
- * and the never-registered rotated-artifact replay oracle (`kernel/oracles/rotated-artifact-replay.ts`) must not
- * reappear on disk, in the kernel manifest / entry roots, on the `createKernel()` facade, or as an import edge
- * from any `src/` or `worker/` module.
+ * (`kernel/receipts/script-replay.ts`), the multi-hop composite script verdict (`kernel/receipts/composite-script.ts`),
+ * the never-registered rotated-artifact replay oracle (`kernel/oracles/rotated-artifact-replay.ts`) and the
+ * never-registered K4 dual-principal binding oracle (`kernel/oracles/dual-principal-binding.ts`) must not reappear
+ * on disk, in the kernel manifest / entry roots, on the `createKernel()` facade, or as an import edge from any `src/`
+ * or `worker/` module.
  */
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync } from 'node:fs'
@@ -22,6 +23,7 @@ const RETIRED = [
   'src/server/kernel/receipts/script-replay.ts',
   'src/server/kernel/receipts/composite-script.ts',
   'src/server/kernel/oracles/rotated-artifact-replay.ts',
+  'src/server/kernel/oracles/dual-principal-binding.ts',
 ] as const
 const RETIRED_SET: ReadonlySet<string> = new Set(RETIRED)
 
@@ -51,8 +53,10 @@ describe('retired dead kernel receipt cores', () => {
     )
   })
 
-  test('the createKernel() facade no longer exposes the rotated-artifact replay oracle', () => {
-    assert.equal(Object.hasOwn(createKernel(), 'evaluateRotatedArtifactReplayOracle'), false)
+  test('the createKernel() facade no longer exposes the retired oracles', () => {
+    const kernel = createKernel()
+    assert.equal(Object.hasOwn(kernel, 'evaluateRotatedArtifactReplayOracle'), false)
+    assert.equal(Object.hasOwn(kernel, 'evaluateDualPrincipalBindingOracle'), false)
   })
 
   test('no src/ or worker/ module imports a retired file (value or type)', () => {
