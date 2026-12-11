@@ -17,10 +17,13 @@
  *   list, a multi-key envelope or a payment / installment / tender sub-record never stands in). Charge, settled total
  *   and state come from that record's own fields; conflicting fields resolve toward rejection (highest charge against
  *   lowest settled total), and a settled total that is not a decimal is unknown (no operand, fail closed).
+ * - `requestBodiesAgree` (BH56): two requests carry the same body (bytes or structured decoded fields); shared by the
+ *   parser differential and the balance-minting denied-control binding. `credHeaderPairs`, `parseJsonPayload` and
+ *   `isStrictHostChrono` are the families' / hydration's principal, payload and host-order reads.
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
-import { isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
+import { CREDENTIAL_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import { canonicalJson } from '../oracles/protocol-state-helpers.ts'
 import { exchangeAuthHeaderPredicate, isVolatileTransportHeader } from './request-credentials.ts'
 
@@ -303,17 +306,21 @@ export function differentialBodiesBound(
   control: DifferentialBody,
   probe: DifferentialBody,
 ): boolean {
-  // Decoded fields bind only when both arms decode to structured fields; an opaque body binds by its bytes.
-  const structured = (b: DifferentialBody) => b.fields !== null && typeof b.fields === 'object'
-  if (kind === 'content_type_confusion')
-    return (
-      control.raw === probe.raw ||
-      (structured(control) &&
-        structured(probe) &&
-        canonicalJson(control.fields) === canonicalJson(probe.fields))
-    )
+  if (kind === 'content_type_confusion') return requestBodiesAgree(control, probe)
   if (kind === 'duplicate_json_key') return duplicateKeyBodyBound(control.fields, probe.raw)
   return control.raw === probe.raw
+}
+
+/**
+ * BH56: two requests carry the same body: byte-identical text, or the same structured decoded fields. Decoded fields
+ * bind only when both sides decode to structured fields; an opaque body binds by its bytes.
+ */
+export function requestBodiesAgree(a: DifferentialBody, b: DifferentialBody): boolean {
+  const structured = (x: DifferentialBody) => x.fields !== null && typeof x.fields === 'object'
+  return (
+    a.raw === b.raw ||
+    (structured(a) && structured(b) && canonicalJson(a.fields) === canonicalJson(b.fields))
+  )
 }
 
 /** True when a raw JSON text repeats a key inside one object (a lexical scan; `JSON.parse` would fold it). */
@@ -410,3 +417,57 @@ export function settledOrderOperands(
   )
   return { paid: Math.max(...paid), total: Math.min(...totals), state: state?.trim() }
 }
+
+/**
+ * Sorted `name:value` pairs of the kernel credential headers a request carried (`[]` when it carried none). `null`
+ * (unreadable) on a non-object header map, a non-string or prototype-key entry, or a credential header repeated
+ * under another case: a principal that cannot be read never binds.
+ */
+export function credHeaderPairs(
+  r: { readonly requestHeaders?: Readonly<Record<string, string>> | null } | undefined,
+): string[] | null {
+  const hdrs: unknown = r?.requestHeaders
+  if (hdrs == null) return []
+  if (!isObj(hdrs)) return null
+  const seen = new Set<string>(),
+    out: string[] = []
+  for (const [k, v] of Object.entries(hdrs)) {
+    if (PROTO_KEY_RE.test(k) || typeof v !== 'string') return null
+    const lk = k.trim().toLowerCase()
+    if (!CREDENTIAL_HEADERS.has(lk)) continue
+    if (seen.has(lk)) return null
+    seen.add(lk)
+    if (v.trim()) out.push(`${lk}:${v.trim()}`)
+  }
+  return out.sort()
+}
+
+/** A recorded JSON payload: the decoded `json` when present, else the body text when it parses as an object/array. */
+export function parseJsonPayload(json: unknown, body: string | undefined): unknown {
+  if (json !== undefined) return json
+  const t = typeof body === 'string' ? body.trim() : ''
+  if (t.startsWith('{') || t.startsWith('[')) {
+    try {
+      return JSON.parse(t)
+    } catch {
+      // Not one JSON value: no payload (fail closed).
+      return undefined
+    }
+  }
+  return undefined
+}
+
+/** Strict host order: an earlier timestamp, or the same timestamp with a strictly lower finite sequence number. */
+export const isStrictHostChrono = (
+  fTs: number,
+  fSeq: number | undefined,
+  tTs: number,
+  tSeq: number | undefined,
+): boolean =>
+  fTs < tTs ||
+  (fTs === tTs &&
+    typeof fSeq === 'number' &&
+    typeof tSeq === 'number' &&
+    Number.isFinite(fSeq) &&
+    Number.isFinite(tSeq) &&
+    fSeq < tSeq)

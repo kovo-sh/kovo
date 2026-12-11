@@ -73,8 +73,8 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
   })
 
   test('cross_org_transfer: confirms admin-in-dest / viewer-in-source persisted transfer', () => {
-    const res = evaluateDualTenantAbac({
-      mode: 'cross_org_transfer',
+    const input = {
+      mode: 'cross_org_transfer' as const,
       actor: dualMember,
       sourceTenantId: 'org_beta',
       destTenantId: 'org_alpha',
@@ -83,10 +83,15 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
       transferRecord: rec({ id: 'xfer-1', method: 'POST', route: '/api/projects/proj_99/transfer', status: 200, timestampMs: T0 + 100 }),
       postTransferReadback: rec({ id: 'rb-1', status: 200, timestampMs: T0 + 200, json: { id: 'proj_99', tenantId: 'org_alpha' } }),
       observedOwnerTenantId: 'org_alpha',
-    })
+      baselineOwnerTenantId: 'org_beta',
+    }
+    const res = evaluateDualTenantAbac(input)
     assert.equal(res.satisfied, true)
     assert.equal(res.family, 'dual_tenant_abac')
     assert.equal(res.subRule, 'cross_org_transfer')
+    // An absent or destination-owned pre-transfer baseline is never an ownership delta.
+    for (const baselineOwnerTenantId of ['', 'org_alpha'])
+      assert.equal(evaluateDualTenantAbac({ ...input, baselineOwnerTenantId }).satisfied, false)
   })
 
   test('cross_org_transfer: fails closed on same-tenant, dual-admin, hardened 403, or unpersisted transfer', () => {
@@ -101,6 +106,7 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
         transferRecord: rec({ id: 'x1', status: 200, timestampMs: T0 }),
         postTransferReadback: rec({ id: 'r1', status: 200, timestampMs: T0 + 10 }),
         observedOwnerTenantId: 'org_alpha',
+        baselineOwnerTenantId: 'org_alpha',
       }).satisfied,
       false,
     )
@@ -115,6 +121,7 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
       transferRecord: rec({ id: 'x2', status: 200, timestampMs: T0 }),
       postTransferReadback: rec({ id: 'r2', status: 200, timestampMs: T0 + 10 }),
       observedOwnerTenantId: 'org_alpha',
+      baselineOwnerTenantId: 'org_beta',
     })
     assert.equal(dualAdminRes.satisfied, false)
     assert.equal(dualAdminRes.reason, 'actor_authorized_in_source_tenant')
@@ -130,6 +137,7 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
         transferRecord: rec({ id: 'x3', status: 403, timestampMs: T0 }),
         postTransferReadback: rec({ id: 'r3', status: 200, timestampMs: T0 + 10 }),
         observedOwnerTenantId: 'org_beta',
+        baselineOwnerTenantId: 'org_beta',
       }).satisfied,
       false,
     )
@@ -145,6 +153,7 @@ describe('v8 oracle family 1: dual_tenant_abac', () => {
         transferRecord: rec({ id: 'x4', status: 200, timestampMs: T0 }),
         postTransferReadback: rec({ id: 'r4', status: 200, timestampMs: T0 + 10 }),
         observedOwnerTenantId: 'org_beta',
+        baselineOwnerTenantId: 'org_beta',
       }).satisfied,
       false,
     )

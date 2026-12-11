@@ -104,9 +104,10 @@ test('1A: hydrates DAG-bound race op sub-exchanges from oracleInput.actionExchan
   }), { seq: 3, timestampMs: 1200, consumedCapabilities: [ordCap] })
 
   const raceEntries = Array.from({ length: 4 }, (_, i) => signedEntry(`ec-race-${i}`, makeStep({
-    id: `ec-race-${i}`, arm: 'probe', method: 'POST', status: i === 0 ? 200 : 409,
+    // Race multiplicity: two captures of one batch are accepted (one 2xx alone is a serialized race).
+    id: `ec-race-${i}`, arm: 'probe', method: 'POST', status: i < 2 ? 200 : 409,
     pathAndQuery: '/v1/orders/ord_101/capture',
-    json: i === 0 ? { order: { id: 'ord_101', amountCents: 5000, status: 'settled' }, capture: 1 } : { error: 'already_settled' },
+    json: i < 2 ? { order: { id: 'ord_101', amountCents: 5000, status: 'settled' }, capture: 1 } : { error: 'already_settled' },
   }), { seq: 4 + i, timestampMs: 1300, op: 'race', raceBatchId: batchId, consumedCapabilities: [ordCap] }))
 
   const finBal = signedEntry('ec-fin', makeStep({
@@ -151,9 +152,9 @@ test('1A: hydrates DAG-bound race op sub-exchanges from oracleInput.actionExchan
     json: { order: { id: 'ord_101', amountCents: 5000, status: 'authorized' } },
   }), { seq: 3, timestampMs: 1200, consumedCapabilities: [ordCap], emittedCapabilities: [rebindCap] })
   const race3 = raceEntries.map((e, i) => signedEntry(`ec3-race-${i}`, makeStep({
-    id: `ec3-race-${i}`, arm: 'probe', method: 'POST', status: i === 0 ? 200 : 409,
+    id: `ec3-race-${i}`, arm: 'probe', method: 'POST', status: i < 2 ? 200 : 409,
     pathAndQuery: '/v1/orders/ord_101/capture',
-    json: i === 0 ? { order: { id: 'ord_101', amountCents: 5000, status: 'settled' }, capture: 1 } : { error: 'already_settled' },
+    json: i < 2 ? { order: { id: 'ord_101', amountCents: 5000, status: 'settled' }, capture: 1 } : { error: 'already_settled' },
   }), { seq: 4 + i, timestampMs: 1300, op: 'race', raceBatchId: 'race_batch_003', consumedCapabilities: [ordCap, rebindCap] }))
 
   const receipt3: CompositeProofReceipt = {

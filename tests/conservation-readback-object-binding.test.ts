@@ -1,0 +1,110 @@
+/**
+ * economic_conservation quantity_conservation: the baseline and final readbacks (and the benign control's own
+ * readbacks) must read the same object. A query-selected read of another object is a different readback even on the
+ * same route, so its difference is never the claim's conservation delta or its control calibration.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  evaluateEconomicConservation,
+  type HostSignedRecord,
+} from '../src/server/v8-oracle-families.ts'
+import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
+
+const SIG = 'host-sig-0123456789abcdef'
+const rec = (id: string, ts: number, o: Partial<HostSignedRecord> = {}): HostSignedRecord => ({
+  id,
+  hostSignature: SIG,
+  timestampMs: ts,
+  status: 200,
+  method: 'GET',
+  route: '/api/inventory',
+  actorId: 'member_a',
+  ...o,
+})
+const inv = (id: string, ts: number, sku: string, qty: number) =>
+  rec(id, ts, { pathAndQuery: `/api/inventory?sku=${sku}`, json: { sku, qty } })
+const buy = rec('buy', 3000, {
+  method: 'POST',
+  route: '/api/purchase',
+  pathAndQuery: '/api/purchase',
+  status: 201,
+})
+const conserve = (base: HostSignedRecord, fin: HostSignedRecord) =>
+  evaluateEconomicConservation({
+    equation: 'quantity_conservation',
+    quantitySelector: '$.qty',
+    controlDelta: -1,
+    baselineReadback: base,
+    actions: [buy],
+    finalReadback: fin,
+  })
+
+test('quantity_conservation: baseline and final reads of different query-selected objects never form a delta', () => {
+  const res = conserve(inv('base', 2000, 'sku_a', 10), inv('fin', 4000, 'sku_b', 2))
+  assert.equal(res.satisfied, false, res.reason)
+})
+
+test('quantity_conservation clean twin: an oversell observed on the same object still confirms', () => {
+  const res = conserve(inv('base', 2000, 'sku_a', 10), inv('fin', 4000, 'sku_a', 2))
+  assert.equal(res.satisfied, true, res.reason)
+  assert.equal(res.reason, 'conservation_violated')
+})
+
+const entry = (
+  id: string,
+  seq: number,
+  arm: 'control' | 'probe',
+  method: string,
+  pq: string,
+  json: unknown,
+): HydratableEntry => ({
+  exchangeId: id,
+  seq,
+  timestampMs: 1000 + seq * 100,
+  actorPersona: 'member_a',
+  hostSignature: SIG,
+  step: {
+    id,
+    arm,
+    method,
+    pathAndQuery: pq,
+    route: pq.split('?')[0],
+    status: method === 'GET' ? 200 : 201,
+    json,
+    actor: { handle: 'member_a', role: 'member', tenant: 'org_a', auth: 'bearer', sameSite: null },
+  } as HydratableEntry['step'],
+})
+
+function hydrateControl(controlSku: string) {
+  const es = [
+    entry('c-base', 1, 'control', 'GET', `/api/inventory?sku=${controlSku}`, { qty: 9 }),
+    entry('c-buy', 2, 'control', 'POST', '/api/purchase', { ok: true }),
+    entry('c-fin', 3, 'control', 'GET', `/api/inventory?sku=${controlSku}`, { qty: 8 }),
+    entry('v-base', 4, 'probe', 'GET', '/api/inventory?sku=sku_a', { qty: 10 }),
+    entry('v-buy', 5, 'probe', 'POST', '/api/purchase', { ok: true }),
+    entry('v-fin', 6, 'probe', 'GET', '/api/inventory?sku=sku_a', { qty: 9 }),
+  ]
+  return hydrateV8OracleInput(
+    'economic_conservation',
+    {
+      equation: 'quantity_conservation',
+      quantitySelector: '$.qty',
+      baselineReadback: 'v-base',
+      finalReadback: 'v-fin',
+      actions: ['v-buy'],
+      controlBaselineReadback: 'c-base',
+      controlFinalReadback: 'c-fin',
+    },
+    { entriesById: new Map(es.map(e => [e.exchangeId, e])) },
+    SIG,
+  )
+}
+
+test('quantity_conservation: control readbacks of another query-selected object never calibrate the claim', () => {
+  assert.equal(hydrateControl('sku_b').controlDelta, undefined)
+})
+
+test('quantity_conservation clean twin: control readbacks of the claim object calibrate the control delta', () => {
+  assert.equal(hydrateControl('sku_a').controlDelta, -1)
+})

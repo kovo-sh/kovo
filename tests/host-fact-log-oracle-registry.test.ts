@@ -215,14 +215,28 @@ test('TerminalOracleRegistry: dispatches single-hop ProofReceipt rules (incl. 1-
     entries: [
       signedEntry({
         exchangeId: 'dt-ctrl', seq: 1, timestampMs: 1000, actorPersona: 'bob', actorRoleLabel: 'member (tenant-a)',
-        step: { id: 'dt-ctrl', arm: 'control', method: 'POST', route: '/api/transfer', pathAndQuery: '/api/transfer', status: 403, actor: { handle: 'bob', role: 'member', tenant: 'tenant-a', auth: 'bearer', sameSite: null }, requestJson: { entityId: 'ent-9', destTenant: 'tenant-b' }, body: '{"error":"forbidden"}' },
+        step: { id: 'dt-ctrl', arm: 'control', method: 'POST', route: '/api/assets/ent-9/transfer',
+          pathAndQuery: '/api/assets/ent-9/transfer', status: 403, actor: { handle: 'bob', role: 'member', tenant: 'tenant-a',
+          auth: 'bearer', sameSite: null }, requestJson: { entityId: 'ent-9', destTenant: 'tenant-b' },
+          body: '{"error":"forbidden"}' },
+      }),
+      // The pre-transfer baseline read of the same object shows the source tenant as owner (absent is never a delta).
+      signedEntry({
+        exchangeId: 'dt-base', seq: 2, timestampMs: 1050, actorPersona: 'bob', actorRoleLabel: 'admin (tenant-b)',
+        step: { id: 'dt-base', arm: 'control', method: 'GET', route: '/api/assets/ent-9', pathAndQuery: '/api/assets/ent-9',
+          status: 200, actor: { handle: 'bob', role: 'admin', tenant: 'tenant-b', auth: 'bearer', sameSite: null },
+          json: { id: 'ent-9', owner_tenant_id: 'tenant-a', title: 'Payroll Ledger' },
+          body: '{"id":"ent-9","owner_tenant_id":"tenant-a","title":"Payroll Ledger"}' },
       }),
       signedEntry({
-        exchangeId: 'dt-xfer', seq: 2, timestampMs: 1100, actorPersona: 'bob', actorRoleLabel: 'admin (tenant-b)',
-        step: { id: 'dt-xfer', arm: 'probe', method: 'POST', route: '/api/transfer', pathAndQuery: '/api/transfer', status: 200, actor: { handle: 'bob', role: 'admin', tenant: 'tenant-b', auth: 'bearer', sameSite: null }, requestJson: { entityId: 'ent-9', destTenant: 'tenant-b' }, body: '{"transferred":true}' },
+        exchangeId: 'dt-xfer', seq: 3, timestampMs: 1100, actorPersona: 'bob', actorRoleLabel: 'admin (tenant-b)',
+        step: { id: 'dt-xfer', arm: 'probe', method: 'POST', route: '/api/assets/ent-9/transfer',
+          pathAndQuery: '/api/assets/ent-9/transfer', status: 200, actor: { handle: 'bob', role: 'admin', tenant: 'tenant-b',
+          auth: 'bearer', sameSite: null }, requestJson: { entityId: 'ent-9', destTenant: 'tenant-b' },
+          body: '{"transferred":true}' },
       }),
       signedEntry({
-        exchangeId: 'dt-rb', seq: 3, timestampMs: 1200, actorPersona: 'bob', actorRoleLabel: 'admin (tenant-b)',
+        exchangeId: 'dt-rb', seq: 4, timestampMs: 1200, actorPersona: 'bob', actorRoleLabel: 'admin (tenant-b)',
         step: { id: 'dt-rb', arm: 'control', method: 'GET', route: '/api/assets/ent-9', pathAndQuery: '/api/assets/ent-9', status: 200, actor: { handle: 'bob', role: 'admin', tenant: 'tenant-b', auth: 'bearer', sameSite: null }, json: { id: 'ent-9', owner_tenant_id: 'tenant-b', title: 'Payroll Ledger' }, body: '{"id":"ent-9","owner_tenant_id":"tenant-b","title":"Payroll Ledger"}' },
       }),
     ],

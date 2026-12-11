@@ -1074,6 +1074,8 @@
     "bh46-r305d-econ-numeric-paid-flag-fp",
     "bh46-r305f-econ-numeric-charged-flag-fp",
     "bh46-r305e-econ-installment-sub-record-charge-fp",
+    "bh56-balance-denied-control-other-amount-fp",
+    "bh56-balance-denied-control-other-wallet-fp",
     "blk-p1-post-probe-denied-control-forged-credit-fp",
     "mk-c4b-unresolvable-econ-action-fp",
     "r305-bh35-bracket-form-key-fp",
