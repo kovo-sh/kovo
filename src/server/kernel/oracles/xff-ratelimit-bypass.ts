@@ -627,8 +627,11 @@ export function evaluateXffRateLimitBypass(
     const method = cleanStr(ex.method).toUpperCase()
     if (!method || !HTTP_METHOD_RE.test(method))
       return rej('invalid_method', 'valid_http_method', `${role} invalid method.`)
-    const path = normalizeCleanPath(ex.path, true)
-    if (!path) return rej('invalid_path', 'valid_normalized_path', `${role} invalid path.`)
+    const norm = normalizeCleanPath(ex.path, true)
+    if (!norm) return rej('invalid_path', 'valid_normalized_path', `${role} invalid path.`)
+    // Query-keyed limiter buckets: the target is the path plus its exact wire query, never the path alone.
+    const pq = cleanStr(ex.path).split('#')[0]!
+    const path = pq.includes('?') ? norm + pq.slice(pq.indexOf('?')) : norm
     const actor = cleanStr(ex.actor).toLowerCase()
     if (!actor || CONTROL_OR_SPACE_RE.test(actor))
       return rej('actor_mismatch', 'host_attested_actor', `${role} missing actor.`, { role })

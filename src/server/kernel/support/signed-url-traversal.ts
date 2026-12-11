@@ -175,73 +175,76 @@ function scanKeyTraversalEscapes(
   let sawHostOrBucketOnly = false
   let sawNoTraversalInput = false
   let sawAblationEscaped = false
+  // A probe URL escapes only when it leaves EVERY same-store control prefix: an unbound pairing would let a probe URL
+  // under one sibling prefix (uploads/) "escape" a control URL under another (thumbs/) in the same bucket.
+  const sameStore = (u: ParsedSignedCloudUrl) =>
+    nonEchoedControlUrls.filter(c => c.host === u.host && c.bucket === u.bucket)
+  const inPrefix = (u: ParsedSignedCloudUrl, peers: readonly ParsedSignedCloudUrl[]) =>
+    peers.some(c => u.normalizedParentDir.startsWith(c.normalizedParentDir))
   for (const prbUrl of nonEchoedProbeUrls) {
-    for (const ctlUrl of nonEchoedControlUrls) {
-      if (ctlUrl.signature === prbUrl.signature) {
-        sawSameSignature = true
-        continue
-      }
-      const hostEscaped = prbUrl.host !== ctlUrl.host
-      const bucketEscaped = prbUrl.bucket !== ctlUrl.bucket
-      if (hostEscaped || bucketEscaped) {
-        sawHostOrBucketOnly = true
-        continue
-      }
-      if (!prbUrl.normalizedParentDir.startsWith(ctlUrl.normalizedParentDir)) {
-        if (!hasBoundTraversalInput) {
-          sawNoTraversalInput = true
-          continue
-        }
-        if (ablationUrls) {
-          const ablationStaysInPrefix = ablationUrls.some(
-            au =>
-              au.host === ctlUrl.host &&
-              au.bucket === ctlUrl.bucket &&
-              au.normalizedParentDir.startsWith(ctlUrl.normalizedParentDir),
-          )
-          if (!ablationStaysInPrefix) {
-            sawAblationEscaped = true
-            continue
-          }
-        }
-        const escape: SignedUrlMintAssessment = {
-          confirmed: true,
-          variant: 'key_traversal',
-          provider: prbUrl.provider,
-          reason: `Server re-signed a canonicalized ${prbUrl.provider} object path (${prbUrl.canonicalPathname}) escaping control prefix (${ctlUrl.parentDir}) via parent_prefix_escape with a distinct server-generated cryptographic signature (${prbUrl.signatureParam}).`,
-          rejectedBy: null,
-          missingEvidence: [],
-          evidence: {
-            variant: 'key_traversal',
-            escapeKind: 'parent_prefix_escape',
-            provider: prbUrl.provider,
-            controlStatus: ctlStatus,
-            probeStatus: prbStatus,
-            controlHost: ctlUrl.host,
-            probeHost: prbUrl.host,
-            controlBucket: ctlUrl.bucket,
-            probeBucket: prbUrl.bucket,
-            controlPathname: ctlUrl.canonicalPathname,
-            probePathname: prbUrl.canonicalPathname,
-            controlParentDir: ctlUrl.parentDir,
-            probeParentDir: prbUrl.parentDir,
-            signatureParam: prbUrl.signatureParam,
-            algorithm: prbUrl.algorithm,
-            signatureDistinct: true,
-            ...(ablationUrls ? { ablationVerifiedInPrefix: true } : {}),
-          },
-        }
-        return {
-          escape,
-          sawSameSignature,
-          sawNoEscape,
-          sawHostOrBucketOnly,
-          sawNoTraversalInput,
-          sawAblationEscaped,
-        }
-      }
-      sawNoEscape = true
+    if (nonEchoedControlUrls.some(c => c.signature === prbUrl.signature)) {
+      sawSameSignature = true
+      continue
     }
+    const peers = sameStore(prbUrl)
+    const ctlUrl = peers[0]
+    if (!ctlUrl) {
+      sawHostOrBucketOnly = true
+      continue
+    }
+    if (!inPrefix(prbUrl, peers)) {
+      if (!hasBoundTraversalInput) {
+        sawNoTraversalInput = true
+        continue
+      }
+      // Ablation is bound the same way: one in-prefix URL, and no URL leaving every same-store control prefix.
+      if (
+        ablationUrls &&
+        !(
+          ablationUrls.some(au => inPrefix(au, peers)) &&
+          ablationUrls.every(au => inPrefix(au, sameStore(au)) || !sameStore(au).length)
+        )
+      ) {
+        sawAblationEscaped = true
+        continue
+      }
+      const escape: SignedUrlMintAssessment = {
+        confirmed: true,
+        variant: 'key_traversal',
+        provider: prbUrl.provider,
+        reason: `Server re-signed a canonicalized ${prbUrl.provider} object path (${prbUrl.canonicalPathname}) escaping control prefix (${ctlUrl.parentDir}) via parent_prefix_escape with a distinct server-generated cryptographic signature (${prbUrl.signatureParam}).`,
+        rejectedBy: null,
+        missingEvidence: [],
+        evidence: {
+          variant: 'key_traversal',
+          escapeKind: 'parent_prefix_escape',
+          provider: prbUrl.provider,
+          controlStatus: ctlStatus,
+          probeStatus: prbStatus,
+          controlHost: ctlUrl.host,
+          probeHost: prbUrl.host,
+          controlBucket: ctlUrl.bucket,
+          probeBucket: prbUrl.bucket,
+          controlPathname: ctlUrl.canonicalPathname,
+          probePathname: prbUrl.canonicalPathname,
+          controlParentDir: ctlUrl.parentDir,
+          probeParentDir: prbUrl.parentDir,
+          signatureParam: prbUrl.signatureParam,
+          algorithm: prbUrl.algorithm,
+          signatureDistinct: true,
+          ...(ablationUrls ? { ablationVerifiedInPrefix: true } : {}),
+        },
+      }
+      return {
+        escape,
+        sawSameSignature,
+        sawNoEscape,
+        sawHostOrBucketOnly,
+        sawNoTraversalInput,
+        sawAblationEscaped,
+      }
+    }
+    sawNoEscape = true
   }
   return {
     escape: null,

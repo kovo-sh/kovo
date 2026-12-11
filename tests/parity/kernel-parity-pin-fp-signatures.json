@@ -416,6 +416,7 @@
   ],
   "proof_receipt/impact:-": [
     "bh39-signed-url-control-only-api-key-header-fp",
+    "bh55-signed-url-sibling-prefix-unbound-control-fp",
     "blk-p0-signed-url-decoy-control-mint-fp",
     "r305-bh39-signed-url-duplicate-header-order-swap-fp",
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp"
@@ -641,7 +642,8 @@
     "r305-c23-fp-revocation-downgrade-control-other-principal",
     "r305-c23-fp-revocation-scoped-403-effect-decoy",
     "r305-fp02-calculator-json-escaped-whitespace",
-    "r305-c23-fp-next-action-nojs-ambiguous-action-id"
+    "r305-c23-fp-next-action-nojs-ambiguous-action-id",
+    "c13-fp-compute-query-bh55-cross-op-control"
   ],
   "proof_receipt/oob:oracle_disagreement": [
     "c10-fp-abuse-oob-cross-run-oob-token",
