@@ -346,6 +346,7 @@
     "c13-fp-protocol-jwt-invalid-control-not-denied",
     "c13-fp-protocol-jwt-open-endpoint",
     "c13-fp-protocol-jwt-shape-mismatch",
+    "c53-stepup-session-elevation-fp",
     "cwe306-fp-public-read-route",
     "mk-c4a-auth-bypass-404-control-fp",
     "r305-fp-unauth-capability-key-path-segment",
@@ -359,7 +360,8 @@
     "r305-review-auth-bypass-3xx-https-upgrade-obfuscated-same-path-fp",
     "r305-review-auth-bypass-3xx-https-upgrade-prefix-stripped-fp",
     "r305-review-auth-bypass-3xx-slug-canonical-redirect-fp",
-    "r305-review-auth-bypass-scheme-flip-both-arms-fp"
+    "r305-review-auth-bypass-scheme-flip-both-arms-fp",
+    "r305-review-stepup-session-elevation-competing-minter-fp"
   ],
   "proof_receipt/boolean:oracle_disagreement": [
     "boolean-base-query-dsl-clause-fp",
