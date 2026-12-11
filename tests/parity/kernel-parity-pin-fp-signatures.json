@@ -421,6 +421,10 @@
     "r305-signed-url-mint-get-presign-forwarded-hoist-fp"
   ],
   "proof_receipt/impact:oracle_disagreement": [
+    "bh48-authz-own-delete-unrelated-tenant-readback-fp",
+    "bh48-disclosure-own-principal-bogus-child-denial-fp",
+    "r305-bh48-disclosure-unattested-api-key-401-peer-fp",
+    "r305-bh48-disclosure-unattested-bearer-401-peer-fp",
     "bl-del-k5-cross-tenant-export-bare-collection-own-tenant-opus-review-fp",
     "bh2-01-host-expr-single-or-late-control-opus-fp",
     "c10-fp-tenancy-anon-control-off-object-read",
@@ -655,6 +659,9 @@
     "r3-05-oob-custody-late-readback-receipt-fp",
     "r3-05-oob-custody-misaligned-encoded-echo-fp",
     "r3-05-oob-custody-readback-imds-fp"
+  ],
+  "proof_receipt/webhook:oracle_disagreement": [
+    "bh48-webhook-control-only-query-param-fp"
   ],
   "proof_receipt/oob:oracle_disagreement:oob_external_blind_webhook_only": [
     "r3-05-oob-receipt-mixed-attestation-fp",

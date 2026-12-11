@@ -17,6 +17,7 @@ import { z } from 'zod'
 import { rawExpressionEchoExplainsOutput } from './kernel/oracles/compute-expr.ts'
 import { isHttp2xx as is2xxStatus } from './kernel/fact-graph/predicates.ts'
 import { exactResourceKey as resourceOf } from './kernel/support/resource-identity.ts'
+import { requestPlaneParityGap } from './kernel/support/signed-url-exchange.ts'
 import {
   foldStatus,
   outcomeIsClientRejection,
@@ -27,6 +28,7 @@ import {
   constructHostEvidence,
   deriveHostObservedDeletionTenant,
   deriveHostObservedRequiredRole,
+  isBoundPeerDenial,
   isHostEvidence,
   type ArmProvenance,
   type HostEvidence,
@@ -53,7 +55,6 @@ import {
   assessImpactEvidence,
   assessInjectionImpact,
   assessStatusOnlyDivergence,
-  deniedControlTenantCompatible,
   flattenJson,
   hasForeignTenantOrOwnerDisclosure,
   isDeniedControlStatus,
@@ -98,8 +99,7 @@ import {
   crossTenantReadBindsVictimRecord,
   evaluateMustBeNonPublicStage,
 } from './proof-kernel/publicness.ts'
-export { normalizeRequestCarrier }
-export type { NormalizedRequestCarrier, RequestCarrierInput }
+export { normalizeRequestCarrier, type NormalizedRequestCarrier, type RequestCarrierInput }
 import { verifyHostRecordSignature } from './kernel/invariants/crypto-forgery.ts'
 import {
   hasBracketingBaselineDelta,
@@ -2206,6 +2206,19 @@ export function verifyReceipt(
     if ((control.step.actor.handle ?? null) !== (probe.step.actor.handle ?? null)) {
       return reject(receipt, rule, 'The webhook control and probe deliveries use different actors.')
     }
+    // BH48: the tampered control must be the accepted delivery's own request on the query and header planes
+    // (the bidirectional BH39 parity primitive), or an extra query parameter or header sent by only one arm
+    // explains the 4xx instead of the signature. The body plane is bound by the delivery comparison below.
+    const webhookPlaneGap = requestPlaneParityGap(
+      entryToSignedUrlMintExchange(control, receipt.target.origin),
+      entryToSignedUrlMintExchange(probe, receipt.target.origin),
+    )
+    if (webhookPlaneGap)
+      return reject(
+        receipt,
+        rule,
+        `The webhook control and probe deliveries differ on the request ${webhookPlaneGap} plane, not only in the signature.`,
+      )
     if (
       receipt.target.method &&
       receipt.target.method.toUpperCase() !== probe.step.method.toUpperCase()
@@ -2444,6 +2457,9 @@ export function verifyReceipt(
     steps: citedEntries.map(winStep),
     allTranscriptSteps,
     requiredRole: deriveHostObservedRequiredRole(steps, impactClass, mutatingProbe, routeOf),
+    // BH48: a deletion's victim tenant comes only from foreign-tenant reads of the deleted object itself
+    // (`exactResourceKey`): a pre-delete 2xx and a post-delete 404/410. A 404 on the id after reading an
+    // unrelated record is tenant isolation, and it must never set crossTenant for the caller's own delete.
     resourceTenant: deriveHostObservedDeletionTenant(steps, mutatingProbe),
     oracleEvents,
     targetOrigin: receipt.target.origin,
@@ -2514,39 +2530,23 @@ export function verifyReceipt(
       Boolean(
         headerValue(s.requestHeaders, 'authorization') || headerValue(s.requestHeaders, 'cookie'),
       )
-    // Authenticated peer denial needs principal/credential headers
-    // on matching route family.
-    // Ignores anonymous default auth enum.
-    const controlHasIdentityAuth = (s: ImpactStep): boolean =>
-      Boolean(s.actor.handle) ||
-      Boolean(s.actor.tenant) ||
-      Boolean(
-        headerValue(s.requestHeaders, 'authorization') || headerValue(s.requestHeaders, 'cookie'),
-      )
     const deniedCtrls = steps.filter(s => s.arm === 'control' && isDeniedControlStatus(s.status))
     const okAuthProbes = steps.filter(
       s => s.arm === 'probe' && is2xxStatus(s.status) && stepHasAuth(s),
     )
-    // Need an authenticated DENIED peer control on a compatible route (same tenant or
-    // untenant-scoped): never a 401 login wall vs an authenticated 200,
-    // a cross-tenant 403, or an unrelated route denial.
-    const hasAuthDeniedCtrl = deniedCtrls.some(
-      c =>
-        controlHasIdentityAuth(c) &&
-        okAuthProbes.some(p => {
-          // B3: the ONE shared denied-control predicate (401/403/404): a cross-tenant denial or an unknown derived
-          // principal is tenant isolation, never a peer denial, on every confirmation path.
-          if (!deniedControlTenantCompatible(c, p)) return false
-          // Route-family compatibility is still required for an authenticated peer denial.
-          const cf = routeFamily(c.route ?? c.pathAndQuery ?? '')
-          const pf = routeFamily(p.route ?? p.pathAndQuery ?? '')
-          return (
-            cf !== '' &&
-            pf !== '' &&
-            (cf === pf || cf.startsWith(`${pf}/`) || pf.startsWith(`${cf}/`))
-          )
-        }),
-    )
+    // An authenticated DENIED peer control must bind the ok probe on every axis, through the one shared predicate
+    // (`isBoundPeerDenial`): never a 401 login wall vs an authenticated 200, a cross-tenant 403, the probe
+    // principal's own denial, or an unrelated route denial.
+    // - Tenant (B3): the ONE shared denied-control predicate (401/403/404). A cross-tenant denial or an unknown
+    //   derived principal is tenant isolation, never a peer denial, on every confirmation path.
+    // - Principal (BH48): another principal, by persona handle or principal-credential headers known on both
+    //   sides. An anonymous 401 proves only that authentication is required. The probe principal's own 404 on a
+    //   bogus child id, or its own 403 on another verb, proves nothing about the object it read or wrote.
+    // - Operation and object (BH48): the probe's own method and decoded protocol operation (with its arguments on
+    //   structured transports) on the probe's exact object (`exactResourceKey`). A route-family or template
+    //   neighbour, a parent/child route, or a sibling id never binds.
+    // Without such a peer denial, the claim below needs a verified boundary differential or foreign disclosure.
+    const hasAuthDeniedCtrl = deniedCtrls.some(c => okAuthProbes.some(p => isBoundPeerDenial(c, p)))
     const authEvidence = assessment.evidence as
       | { crossTenant?: boolean; roleDifferential?: boolean }
       | undefined
