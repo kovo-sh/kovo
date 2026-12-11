@@ -533,7 +533,8 @@ export function hasBracketingBaselineDelta(
  * to `target` that brackets a pre-probe baseline delta (of `fp`'s state slice). Presence alone or an absent baseline
  * is no delta (fail closed). BH38-R9: `target` must be the sole 2xx write bound to `rb` from the last baseline through
  * `rb` (an unordered one counts); another actor's legitimate write in that window owns the delta. BH38-R10: binding is
- * route-shaped, so an alias-route write (GraphQL, other version, body-addressed) of another (or unknown) actor counts.
+ * route-shaped, so an alias-route write (GraphQL, other version, body-addressed) of another (or unknown) actor counts,
+ * at any status (BH38-R11: a 303 post/redirect/get or 5xx write may persist).
  */
 export function isBoundReadbackDelta(
   rb: HydratableEntry,
@@ -559,10 +560,11 @@ export function isBoundReadbackDelta(
     tActor = normKey(guardActorOf(target))
   for (const w of entriesById.values()) {
     if (w.exchangeId === rb.exchangeId || w.exchangeId === target.exchangeId) continue
-    if (!isOk(w.step.status) || stepReadsState(w.step)) continue
+    if (stepReadsState(w.step)) continue
     if (isFiniteTs(w.timestampMs) && (w.timestampMs < from || w.timestampMs > rTs)) continue
-    if (!tActor || normKey(guardActorOf(w)) !== tActor || isReadbackBoundToTarget(rb, w))
-      return false
+    // BH38-R11: another actor's write owns the delta whatever its status (a 3xx/5xx write may persist).
+    if (!tActor || normKey(guardActorOf(w)) !== tActor) return false
+    if (isOk(w.step.status) && isReadbackBoundToTarget(rb, w)) return false
   }
   return true
 }

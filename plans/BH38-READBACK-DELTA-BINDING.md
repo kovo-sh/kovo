@@ -94,3 +94,11 @@
   plus a unit pin in `tests/dual-tenant-batch-readback-persistence.test.ts`. Accepted FN: any unrelated write by
   another persona inside the window. Residual: a same-actor alias write landing on the foreign record is itself a
   cross-tenant write, so it is not a clean-twin case.
+- Independent R3-05 review round 11: the sole-writer window still dropped every non-2xx write, so the foreign
+  tenant's own form update answered by a 303 post/redirect/get (or a 5xx after commit) was skipped and the secure
+  batch was credited with its delta. A write by another (or unknown) actor inside the window now owns the delta at
+  any status; same-actor writes still need a 2xx route-bound exchange, so the attacker's own denied control never
+  blocks a true positive. Pin: `bh38r-review11-batch-redirect-status-victim-write-fp` (confirms on the round-10
+  kernel, rejects now) plus a unit pin in `tests/dual-tenant-batch-readback-persistence.test.ts`. Accepted FN: a
+  denied write by another persona inside the window. Residual: another actor's state change through a safe method
+  (a side-effecting GET) is still not counted as a writer.

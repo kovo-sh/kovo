@@ -222,6 +222,23 @@ test('an alias-route write by another actor inside the bracket window owns the d
   assert.equal(persisted([early, baseline, ctrl, batch, changed]), true)
 })
 
+test("another actor's non-2xx write inside the bracket window owns the delta (no persistence)", () => {
+  // A form update answered by a 303 post/redirect/get (or a 5xx after commit) still persists the victim's value.
+  const at = (status: number, ts: number) =>
+    entry('bh38-rw', 'setup', 'POST', status, '/secrets/sec_foreign_2/edit', ts, {
+      actor: VICTIM,
+      requestJson: { label: 'rotated' },
+    })
+  for (const status of [303, 302, 500]) {
+    const entries = [baseline, ctrl, batch, at(status, 2_500), changed]
+    assert.equal(persisted(entries), false, `victim write status ${status}`)
+    assert.equal(evaluate(entries).confirmed, false)
+  }
+  // Clean twin: the same redirect write before the last baseline is reflected in it; the attacker's own denied
+  // control inside the window never owns the delta.
+  assert.equal(persisted([at(303, 400), baseline, ctrl, batch, changed]), true)
+})
+
 test('an unfingerprinted pre-probe read never narrows the sole-writer window past a bound victim write', () => {
   const victimWrite = entry('bh38-vw', 'setup', 'PATCH', 200, FOREIGN, 700, {
     actor: VICTIM,
