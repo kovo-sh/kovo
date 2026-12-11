@@ -2,7 +2,8 @@
  * Host observations the non-authz custody adapters (`non-authz-dispatch.ts`) forward into the untouched kernel:
  *
  *   serial_twin_race  per-twin fresh-state custody + numeric conserved-state readbacks read from HOST-recorded
- *                     readback exchanges that strictly bracket their batch (never worker-supplied numbers);
+ *                     readback exchanges that strictly bracket their batch (never worker-supplied numbers) and all
+ *                     target one resource (`raceReadbackTargetIdentity`, each twin's own token abstracted);
  *   browser_exec      `HostExecutionAttestor` snapshots (isolated `exposeBinding` sink) of the probe navigation and
  *                     its clean twin, plus the host-minted per-run sink nonce.
  *
@@ -16,6 +17,7 @@ import type {
   BrowserWriteStep,
 } from '../../kernel/oracles/browser-exec.ts'
 import type { TranscriptStore } from '../../verify-claims.ts'
+import { raceReadbackTargetIdentity } from './race-twin-request-identity.ts'
 
 // ===== serial_twin_race: fresh-state custody + conserved-state readbacks =====
 
@@ -90,6 +92,23 @@ function readbackValue(
     : null
 }
 
+/**
+ * Every bracketing readback of both fresh twins targets one resource: a twin's before and after readbacks name the
+ * same object, and both twins read the same resource modulo their own fresh-state token. An unbound readback (another
+ * object, the other twin's object, incomplete custody) forwards no state, so the kernel rejects fail-closed.
+ */
+function readbacksBound(
+  transcript: TranscriptStore,
+  custody: Extract<RaceStateCustody, { kind: 'fresh_twins' }>,
+): boolean {
+  const ids = [custody.parallel, custody.serial].flatMap(twin =>
+    [twin.beforeReadId, twin.afterReadId].map(id =>
+      raceReadbackTargetIdentity(transcript, id, twin.freshStateToken),
+    ),
+  )
+  return ids[0] !== null && ids.every(id => id === ids[0])
+}
+
 /** Kernel state fields of one twin batch from its host custody (`sharedStateId` for `shared_state`). */
 export function raceBatchStateOf(
   transcript: TranscriptStore,
@@ -102,6 +121,9 @@ export function raceBatchStateOf(
     return { freshStateId: sharedStateId, stateBefore: null, stateAfter: null }
   }
   const twin = custody[side]
+  if (!readbacksBound(transcript, custody)) {
+    return { freshStateId: twin.freshStateId, stateBefore: null, stateAfter: null }
+  }
   return {
     freshStateId: twin.freshStateId,
     stateBefore: readbackValue(

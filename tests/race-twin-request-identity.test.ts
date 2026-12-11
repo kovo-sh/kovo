@@ -72,15 +72,34 @@ const gql = (op: string, code: string): Req => ({
   body: JSON.stringify({ operationName: op, variables: { code } }),
 })
 
+/** Readback (path, conserved value) per bracket: parallel before / after, serial before / after. */
+type Reads = readonly [
+  readonly [string, number],
+  readonly [string, number],
+  readonly [string, number],
+  readonly [string, number],
+]
+const WALLET_READS: Reads = [
+  ['/wallet', 100],
+  ['/wallet', 70],
+  ['/wallet', 100],
+  ['/wallet', 90],
+]
+
 /** Burst of 3 (all accepted) on twin `a`, serial twin of 3 (1 accepted, 2 refusals) on twin `b`: a real race. */
-function race(parallel: (i: number) => Req, serial: (i: number) => Req, freshTokens = ['A', 'B']) {
+function race(
+  parallel: (i: number) => Req,
+  serial: (i: number) => Req,
+  freshTokens = ['A', 'B'],
+  reads: Reads = WALLET_READS,
+) {
   const t = new TranscriptStore(undefined, { runId: 'run-bh36' })
-  const read = (n: number, at: number) =>
-    record(t, 'GET', { path: '/wallet' }, 200, { wallet: { balance: n } }, at, 5)
-  const pBefore = read(100, 900)
+  const read = ([path, n]: readonly [string, number], at: number) =>
+    record(t, 'GET', { path }, 200, { wallet: { balance: n } }, at, 5)
+  const pBefore = read(reads[0], 900)
   const burst = [0, 1, 2].map(i => record(t, 'POST', parallel(i), 200, { ok: true }, 1000 + i, 50))
-  const pAfter = read(70, 1100)
-  const sBefore = read(100, 1900)
+  const pAfter = read(reads[1], 1100)
+  const sBefore = read(reads[2], 1900)
   const serialArms = [0, 1, 2].map(i =>
     record(
       t,
@@ -92,7 +111,7 @@ function race(parallel: (i: number) => Req, serial: (i: number) => Req, freshTok
       10,
     ),
   )
-  const sAfter = read(90, 2100)
+  const sAfter = read(reads[3], 2100)
   const state: RaceStateCustody = {
     kind: 'fresh_twins',
     statePath: ['wallet', 'balance'],
@@ -196,5 +215,86 @@ describe('serial_twin_race twin guard binds full request identity', () => {
     assert.equal(out.reasonCode, 'serial_twin_race_missing_arm')
     const t = new TranscriptStore(undefined, { runId: 'run-bh36' })
     assert.equal(raceArmRequestIdentity(t, 'gx-missing', null), null)
+  })
+})
+
+describe('serial_twin_race readbacks bind to their own batch resource', () => {
+  const like = (post: string) => (): Req => ({
+    path: '/posts/like',
+    contentType: JSON_CT,
+    body: JSON.stringify({ post }),
+  })
+
+  it('clean positive: each twin reads back its own fresh object before and after its batch', () => {
+    const out = race(
+      like('A'),
+      like('B'),
+      ['A', 'B'],
+      [
+        ['/posts/A', 0],
+        ['/posts/A', 3],
+        ['/posts/B', 0],
+        ['/posts/B', 1],
+      ],
+    )
+    assert.equal(out.confirmed, true, out.reason)
+    const query = race(
+      like('A'),
+      like('B'),
+      ['A', 'B'],
+      [
+        ['/posts?id=A', 0],
+        ['/posts?id=A', 3],
+        ['/posts?id=B', 0],
+        ['/posts?id=B', 1],
+      ],
+    )
+    assert.equal(query.confirmed, true, query.reason)
+  })
+
+  it('rejects a parallel twin whose before and after readbacks target different objects', () => {
+    const out = race(
+      like('A'),
+      like('B'),
+      ['A', 'B'],
+      [
+        ['/posts/A', 0],
+        ['/posts/C', 3],
+        ['/posts/B', 0],
+        ['/posts/B', 1],
+      ],
+    )
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'serial_twin_race_missing_state_readback')
+  })
+
+  it('rejects twins whose readbacks target an unrelated object instead of their own fresh state', () => {
+    const unrelated = race(
+      like('A'),
+      like('B'),
+      ['A', 'B'],
+      [
+        ['/posts/C', 0],
+        ['/posts/C', 3],
+        ['/posts/B', 0],
+        ['/posts/B', 1],
+      ],
+    )
+    assert.equal(unrelated.confirmed, false)
+    assert.equal(unrelated.reasonCode, 'serial_twin_race_missing_state_readback')
+    // The parallel twin reads back the serial twin's object.
+    const crossed = race(
+      like('A'),
+      like('B'),
+      ['A', 'B'],
+      [
+        ['/posts/B', 0],
+        ['/posts/B', 3],
+        ['/posts/B', 0],
+        ['/posts/B', 1],
+      ],
+    )
+    assert.equal(crossed.confirmed, false)
+    assert.equal(crossed.reasonCode, 'serial_twin_race_missing_state_readback')
   })
 })
