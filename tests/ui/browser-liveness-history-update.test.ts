@@ -17,6 +17,7 @@ import type { PlaywrightStorageState } from '../../src/server/boundary/auth/brow
 import { SessionLivenessError } from '../../src/server/boundary/auth/session-liveness.ts'
 import { readBrowserSessionCredentialFile } from '../../src/server/boundary/custody/vault.ts'
 import { refreshBrowserSessionForTest } from '../helpers/browser-session-test-factory.ts'
+import { assertLayoutGates } from './_gates.ts'
 
 async function chromiumMissing(): Promise<string | null> {
   const executable = (await import('playwright-core')).chromium.executablePath()
@@ -33,6 +34,11 @@ async function loopbackApp(t: { after(fn: () => unknown): void }) {
   const state = { mode: 'handshake_ok' as Mode }
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://loopback.invalid')
+    if (url.pathname === '/' && (req.headers.cookie ?? '').includes(`app_session=${FRESH}`)) {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.end('<html><body><main>Signed-in workspace</main></body></html>')
+      return
+    }
     if (url.pathname === '/' && !url.searchParams.has('handshake')) {
       const location = state.mode === 'redirect_sign_in' ? '/sign-in' : '/idp-handshake'
       res.writeHead(307, { location }).end()
@@ -91,13 +97,13 @@ async function loopbackApp(t: { after(fn: () => unknown): void }) {
       persistBundlePath: bundlePath,
     })
   }
-  return { refresh, dir }
+  return { refresh, dir, origin }
 }
 
 test('Chromium: handshake landing whose query is stripped by replaceState refreshes and persists the fresh cookie', async t => {
   const missing = await chromiumMissing()
   if (missing) return t.skip(missing)
-  const { refresh, dir } = await loopbackApp(t)
+  const { refresh, dir, origin } = await loopbackApp(t)
   const bundlePath = join(dir, 'handshake-ok.json')
   const refreshed = await refresh('handshake_ok', bundlePath)
   const fresh = refreshed.bundle.storageState.cookies.find(cookie => cookie.name === 'app_session')
@@ -105,6 +111,17 @@ test('Chromium: handshake landing whose query is stripped by replaceState refres
   const persisted = readBrowserSessionCredentialFile(bundlePath)
   assert.ok(persisted.bundle.storageState.cookies.some(cookie => cookie.value === FRESH))
   assert.ok(!persisted.bundle.storageState.cookies.some(cookie => cookie.value === STALE))
+
+  // Page checkpoint: the persisted fresh session opens the signed-in workspace directly.
+  const browser = await (await import('playwright-core')).chromium.launch()
+  t.after(() => browser.close())
+  const context = await browser.newContext({ storageState: persisted.bundle.storageState })
+  const page = await context.newPage()
+  const landing = await page.goto(`${origin}/`)
+  assert.equal(landing?.status(), 200)
+  assert.equal(new URL(page.url()).pathname, '/')
+  assert.equal(await page.locator('main').textContent(), 'Signed-in workspace')
+  await assertLayoutGates(page, { label: 'refreshed session landing' })
 })
 
 test('Chromium: sign-in landings (redirect or replaceState) and a 401 handshake still fail closed', async t => {
