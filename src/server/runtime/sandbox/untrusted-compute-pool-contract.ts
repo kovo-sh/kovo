@@ -14,7 +14,6 @@ export type UntrustedTaskKind =
   | 'parse_json'
   | 'parse_json_or_yaml'
   | 'extract_html'
-  | 'search_repo'
 
 export type {
   ComputeWorkerTaskRequest as WorkerTaskRequest,

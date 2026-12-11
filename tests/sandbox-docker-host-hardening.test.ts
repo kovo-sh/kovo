@@ -2,11 +2,10 @@
  * Red-team lens 4 hardening:
  *   - Egress denies Docker control endpoints (`docker-proxy:2375`, configured `DOCKER_HOST`)
  *     unconditionally, even with `allowLocalLab: true`, while ordinary local-lab ports still pass.
- *   - `search_repo` reads files via `O_NOFOLLOW` + `fstat` (symlinks/non-regular files refused).
  *   - Lab crash-recovery state dirs/records that are world-writable are refused fail-closed.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
@@ -17,11 +16,6 @@ import {
 import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
 import * as facade from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { scanTrustedLabRunRecords } from '../src/server/runtime/sandbox/container-supervisor-records.ts'
-import { readRegularFile } from '../src/server/core/fs/read-regular-file.ts'
-import {
-  executeSearchRepoScan,
-  resolveSearchRepoWorkerRequest,
-} from '../src/server/runtime/sandbox/untrusted-compute-pool-search-repo.ts'
 
 function withEnv(key: string, value: string | undefined, fn: () => Promise<void>): Promise<void> {
   const prev = process.env[key]
@@ -100,56 +94,6 @@ describe('egress Docker control-endpoint denylist', () => {
     withEnv('DOCKER_HOST', 'unix:///var/run/docker.sock', async () => {
       assert.deepEqual(dockerControlEndpoints(), [{ host: 'docker-proxy', port: 2375 }])
     }))
-})
-
-describe('search_repo O_NOFOLLOW reads', () => {
-  test(
-    'symlinked file is refused while regular files are scanned',
-    withTmp(dir => {
-      const secret = join(dir, 'outside-secret.txt')
-      writeFileSync(secret, 'needle-outside\n')
-      const repo = join(dir, 'repo')
-      mkdirSync(repo)
-      writeFileSync(join(repo, 'a.txt'), 'needle-inside\n')
-      symlinkSync(secret, join(repo, 'b.txt'))
-      assert.equal(readRegularFile(join(repo, 'b.txt'), { maxBytes: 1024 }).ok, false)
-      const dirRead = readRegularFile(repo, { maxBytes: 1024 })
-      assert.equal(
-        dirRead.ok ? null : dirRead.reason,
-        'not_regular',
-        'directories are not regular files',
-      )
-      const fileRead = readRegularFile(join(repo, 'a.txt'), { maxBytes: 1024 })
-      assert.equal(fileRead.ok ? fileRead.bytes.toString() : null, 'needle-inside\n')
-
-      // Direct-file target that is a symlink is also refused (swap after host canonicalization).
-      const direct = executeSearchRepoScan(
-        resolveSearchRepoWorkerRequest({
-          realTarget: join(repo, 'b.txt'),
-          relPosix: 'b.txt',
-          query: 'needle',
-          regex: false,
-          caseSensitive: false,
-          maxMatches: 10,
-        }),
-      )
-      assert.equal(direct.matchCount, 0)
-      const walk = executeSearchRepoScan(
-        resolveSearchRepoWorkerRequest({
-          realTarget: repo,
-          relPosix: '',
-          query: 'needle',
-          regex: false,
-          caseSensitive: false,
-          maxMatches: 10,
-        }),
-      )
-      assert.deepEqual(
-        walk.matches.map(m => m.path),
-        ['/repos/a.txt'],
-      )
-    }),
-  )
 })
 
 describe('lab state dir trust', () => {
