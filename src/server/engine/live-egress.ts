@@ -710,7 +710,6 @@ function recordV9Exchange(
         headers: res.respHeaders,
         bodyText: stripNamedSecrets(res.body, secrets),
         bodyTruncated: res.bodyTruncated,
-        ...wireCustodyOf(res),
         durationMs: res.durationMs,
         stateMutated:
           MUTATION_METHODS.has(res.method.toUpperCase()) && res.status >= 200 && res.status < 300,
@@ -719,17 +718,6 @@ function recordV9Exchange(
     ),
   )
 }
-
-/** M1/M3 broker wire custody threaded onto the engine response (only the fields the broker attested). */
-const wireCustodyOf = (
-  res: BrokerExchangeResult,
-): Pick<EngineHttpResponse, 'rawResponseBodyBase64' | 'locationCount' | 'headerTruncated'> => ({
-  ...(res.rawResponseBodyBase64 !== undefined
-    ? { rawResponseBodyBase64: res.rawResponseBodyBase64 }
-    : {}),
-  ...(res.locationCount !== undefined ? { locationCount: res.locationCount } : {}),
-  ...(res.headerTruncated !== undefined ? { headerTruncated: res.headerTruncated } : {}),
-})
 
 /** Emit `broker.cross_tenant_self_grant_blocked` (secret-free) for a host-refused self-grant, then rethrow. */
 function buildGuarded<T>(e: V9EgressCtx, build: () => T): T {
