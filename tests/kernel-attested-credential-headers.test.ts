@@ -196,10 +196,21 @@ test('c49-fp-rbac-anti-forgery-header-principal-split: attested anti-forgery nam
       att,
       att,
     )
-    assert.deepEqual(a.attestedAuthHeaders, [TOKEN_HDR], `${h} must be filtered from the attestation`)
+    assert.deepEqual(
+      a.attestedAuthHeaders,
+      [TOKEN_HDR],
+      `${h} must be filtered from the attestation`,
+    )
     assert.equal(exchangeAuthHeaderPredicate(a)(h), false, `${h} is never principal identity`)
-    assert.ok(credKey(a) && credKey(a) === credKey(b), `${h}: rotating values must not split the principal`)
-    assert.equal(nonCredHeadersMatch(a, b), false, `${h} difference stays a request-shaping mismatch`)
+    assert.ok(
+      credKey(a) && credKey(a) === credKey(b),
+      `${h}: rotating values must not split the principal`,
+    )
+    assert.equal(
+      nonCredHeadersMatch(a, b),
+      false,
+      `${h} difference stays a request-shaping mismatch`,
+    )
     const [anon] = facts({
       exchangeId: `anon-${h}`,
       pathAndQuery: '/api/projects/p1',
@@ -207,7 +218,11 @@ test('c49-fp-rbac-anti-forgery-header-principal-split: attested anti-forgery nam
       requestHeaders: { [TOKEN_HDR]: 'bogus', [h]: 'csrf-anon' },
       attestedAuthHeaders: att,
     })
-    assert.equal(anon!.isAnonymous, false, `${h}: the custody token still marks the exchange authenticated`)
+    assert.equal(
+      anon!.isAnonymous,
+      false,
+      `${h}: the custody token still marks the exchange authenticated`,
+    )
   }
 })
 
