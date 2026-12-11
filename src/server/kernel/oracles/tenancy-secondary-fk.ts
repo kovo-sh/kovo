@@ -182,6 +182,7 @@ export interface CanonicalReadChecks {
 }
 
 const isErrorKey = (k: string): boolean => k === 'errors' || k === 'error'
+const OWN = { enumerable: true, writable: true, configurable: true } as const
 /**
  * Data view of a response with every `error` / `errors` subtree removed at any depth. Exact and total (iterative, linear,
  * shared / cyclic nodes memoized): error subtrees never earn positive data credit, and no data ever drops out of a veto view
@@ -199,7 +200,9 @@ export function stripErrorSubtrees(node: unknown): unknown {
   const root = copy(node)
   for (let w = work.pop(); w; w = work.pop()) {
     const arr = Array.isArray(w[0])
-    for (const [k, v] of Object.entries(w[0])) if (arr || !isErrorKey(k)) w[1][k] = copy(v)
+    // Define, never assign: an own `__proto__` key stays an own data key (assignment re-parents the copy, hiding it).
+    for (const [k, v] of Object.entries(w[0]))
+      if (arr || !isErrorKey(k)) Object.defineProperty(w[1], k, { ...OWN, value: copy(v) })
   }
   return root
 }

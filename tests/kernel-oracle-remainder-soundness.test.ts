@@ -660,6 +660,10 @@ test('stripErrorSubtrees: exact data view at every depth / width (dual-use: posi
     dataPayloadContainsCanary(ex, fact({ meta: tooDeep, e: { error: 'x' } }), 'drop'),
     false,
   )
+  // R3-05: an own `__proto__` key stays an own data key (never re-parents the copy out of the veto view).
+  const proto = JSON.parse(`{"row":{"__proto__":{"org_id":"${SFK_MUT}"}}}`) as unknown
+  assert.ok(JSON.stringify(stripErrorSubtrees(proto)).includes(SFK_MUT))
+  assert.equal(dataPayloadContainsCanary(ex, fact(proto), SFK_MUT), true)
   // Shared / cyclic nodes terminate and are stripped once.
   const cyc: Record<string, unknown> = { v: 1, error: SFK_MUT }
   cyc['self'] = cyc

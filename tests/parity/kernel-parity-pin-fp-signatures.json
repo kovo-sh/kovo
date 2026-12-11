@@ -639,6 +639,9 @@
   "tenancy_canary/attacker_already_entitled": [
     "c10-fp-tenancy-review-bypass"
   ],
+  "tenancy_canary/baseline_object_belongs_to_attacker": [
+    "v10-tenancy-canary-r305-sfk-proto-key-attacker-marker-fp"
+  ],
   "tenancy_canary/baseline_object_in_attacker_collection": [
     "v10-kern-public-baseline-not-bola-fp",
     "v10-w7-secfk-child-fk-ref-shared-team-fp",
