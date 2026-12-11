@@ -16,7 +16,7 @@ import {
   type ObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
+import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import {
   evaluateV11Claim,
   hostTenantMembershipsFromFactLog,

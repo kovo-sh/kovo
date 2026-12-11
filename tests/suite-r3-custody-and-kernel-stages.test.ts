@@ -81,12 +81,6 @@ import {
   UnregisteredTerminalOracleError,
 } from '../src/server/terminal-oracle-registry.ts'
 import { evaluateClaim, TranscriptStore } from '../src/server/verify-claims.ts'
-import {
-  handleProveAccessBoundary,
-  handleProveDifferential,
-  handleProveInjection,
-} from '../src/server/verify-prove-handlers.ts'
-import type { ProveHandlerHost, ProveHttpExchangeStamps } from '../src/server/verify-prove-handlers.ts'
 import { verifyBooleanArmBaseParity } from '../src/server/kernel/support/boolean-pair.ts'
 import { InMemoryNonceStore } from './helpers/in-memory-nonce-persistence.ts'
 
@@ -569,7 +563,7 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
       'probe-bound redirect canary host must confirm',
     )
 
-    // (e) Arm provenance tracking in HostFactLog and verify-prove-handlers (N1: absent sessionRole -> worker_selected)
+    // (e) Arm provenance tracking in HostFactLog (N1: absent sessionRole -> worker_selected)
     assert.deepEqual(resolveCanonicalArmWithProvenance('control'), { arm: 'control', provenance: 'worker_selected' })
     assert.deepEqual(resolveCanonicalArmWithProvenance(null), { arm: 'probe', provenance: 'worker_selected' })
     assert.deepEqual(resolveCanonicalArmWithProvenance(undefined), { arm: 'probe', provenance: 'worker_selected' })
@@ -583,84 +577,6 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
     assert.equal(workerFact.armProvenance, 'worker_selected')
     assert.equal(factLog.toReceiptTranscript().entries?.[0]?.armProvenance, 'host_assigned')
     assert.equal(factLog.toReceiptTranscript().entries?.[1]?.armProvenance, 'worker_selected')
-
-    // Verify prove.* handlers pass host_assigned armProvenance and runId-bound stamps
-    const seenStamps: Array<ProveHttpExchangeStamps | undefined> = []
-    const transcript = new TranscriptStore()
-    let seq = 0
-    const mockHost: ProveHandlerHost = {
-      runId: 'run-prove-arm-1',
-      transcript,
-      defaultOrigin: ORIGIN,
-      canaryBroker: undefined,
-      scrubRecord: v => v,
-      async runOob() { return {} },
-      async runRace() { return {} },
-      async runHttpExchange(args, _nonce, stamps) {
-        seenStamps.push(stamps)
-        seq += 1
-        const pathAndQuery = String(args.path ?? '/')
-        const rec = transcript.record({
-          op: 'http', startedAt: 1_000 + seq * 10, durationMs: 25,
-          request: { origin: ORIGIN, method: String(args.method ?? 'GET'), pathAndQuery, headers: {}, bodyBytes: 0, bodySha256: 'abc', nonce: 'n', sessionRole: String(args.sessionGroupRole ?? 'probe') },
-          body: '{"ok":true}',
-          response: { status: 200, headers: { 'content-type': 'application/json' }, bodyBytes: 11, bodySha256: 'abc', mediaType: 'application/json', redirectOrigins: [] },
-          ...(stamps?.hostExpressionChallenge ? { hostExpressionChallenge: stamps.hostExpressionChallenge } : {}),
-          ...(stamps?.hostBooleanPair ? { hostBooleanPair: stamps.hostBooleanPair } : {}),
-        })
-        return { exchangeId: rec.exchangeId, status: 200, method: String(args.method ?? 'GET'), pathAndQuery, headers: {}, body: '{"ok":true}', bodyPreview: '{"ok":true}', bodyBytes: 11, bodySha256: 'abc', durationMs: 25, personaHandle: null }
-      },
-    }
-    await handleProveAccessBoundary(mockHost, { route: '/api/admin' }, 'n1')
-    assert.equal(seenStamps[0]?.armProvenance, 'host_assigned')
-    assert.equal(seenStamps[0]?.hostAssignedArm, 'control')
-    assert.equal(seenStamps[1]?.armProvenance, 'host_assigned')
-    assert.equal(seenStamps[1]?.hostAssignedArm, 'probe')
-
-    seenStamps.length = 0
-    await handleProveDifferential(mockHost, {
-      mode: 'timing', timingFamily: 'timing', rounds: 5,
-      control: '/api/Report?mode={{delayToken}}', variant: '/api/Report?mode={{delayToken}}',
-    }, 'n2')
-    assert.ok(seenStamps.length === 10)
-    const ctlTimingStamps = seenStamps.filter(s => s?.hostAssignedArm === 'control')
-    const prbTimingStamps = seenStamps.filter(s => s?.hostAssignedArm === 'probe')
-    assert.equal(ctlTimingStamps.length, 5)
-    assert.equal(prbTimingStamps.length, 5)
-    for (const st of seenStamps) {
-      const ns = st?.timingChallenge?.nonceStamp
-      assert.equal(st?.armProvenance, 'host_assigned')
-      assert.equal(ns?.runId, 'run-prove-arm-1')
-      assert.equal(ns?.origin, ORIGIN)
-      assert.equal(ns?.method, 'GET')
-      assert.equal(ns?.route, '/api/Report')
-      assert.equal(ns?.param, 'mode')
-      assert.equal(ns?.armRole, st?.hostAssignedArm)
-    }
-    assert.notEqual(
-      ctlTimingStamps[0]?.timingChallenge?.nonceStamp?.stampId,
-      prbTimingStamps[0]?.timingChallenge?.nonceStamp?.stampId,
-      'control and probe timing arms must carry distinct per-arm HMAC stamps',
-    )
-
-    seenStamps.length = 0
-    await handleProveInjection(mockHost, {
-      expressionFamily: 'expression',
-      control: { path: '/api/Calc?expr=1' },
-      probe: { path: '/api/Calc?expr={{expr}}' },
-    }, 'n3')
-    const exprStamps = seenStamps.filter(s => s?.hostExpressionChallenge)
-    assert.equal(exprStamps.length, 2)
-    for (const st of exprStamps) {
-      const ns = st?.hostExpressionChallenge?.nonceStamp
-      assert.equal(st?.armProvenance, 'host_assigned')
-      assert.equal(ns?.runId, 'run-prove-arm-1')
-      assert.equal(ns?.origin, ORIGIN)
-      assert.equal(ns?.method, 'GET')
-      assert.equal(ns?.route, '/api/Calc')
-      assert.equal(ns?.param, 'expr')
-      assert.equal(ns?.armRole, 'probe')
-    }
   })
 
   // ============================================================================
@@ -806,154 +722,10 @@ describe('typed evidence custody, mandatory registry, and per-run nonce ledger',
   })
 
   // ============================================================================
-  // Test 9: B1 End-to-End Handler -> Transcript -> verifyReceipt WITH Real runId
-  //         (Timing, Boolean, Expression, Redirect TPs + Cross-Exchange/Route/Run/No-RunId Negatives)
-  //         + N3' Own-API-Key Self-Service FP Guard + bindStamp(payloadJson=null) Preservation
+  // Test 9: N3' Own-API-Key Self-Service FP Guard + bindStamp(payloadJson=null) Preservation
   // ============================================================================
 
-  test('R3-16 Test 9 (B1 E2E + N3\'): handler->transcript->verifyReceipt with real runId confirms timing/boolean/expression TPs and rejects E2/R2/runB/no-runId reuse', async () => {
-    // Helper: build a ProveHandlerHost wired to a TranscriptStore that records stamps & returns them to HostFactLog
-    const makeE2eHost = (
-      runId: string,
-      responder: (args: Record<string, unknown>) => { status: number; body: string; durationMs?: number; headers?: Record<string, string> },
-    ) => {
-      const transcript = new TranscriptStore()
-      let seq = 0
-      const host: ProveHandlerHost = {
-        runId,
-        transcript,
-        defaultOrigin: ORIGIN,
-        canaryBroker: undefined,
-        scrubRecord: v => v,
-        async runOob() { return {} },
-        async runRace() { return {} },
-        async runHttpExchange(args, nonce, stamps) {
-          seq += 1
-          const method = String(args.method ?? 'GET').toUpperCase()
-          const pathAndQuery = String(args.path ?? '/')
-          const res = responder(args)
-          const durationMs = res.durationMs ?? 25
-          const rec = transcript.record({
-            op: 'http', startedAt: 1_000 + seq * 50, durationMs,
-            request: { origin: ORIGIN, method, pathAndQuery, headers: {}, bodyBytes: 0, bodySha256: '0'.repeat(64), nonce, sessionRole: String(args.sessionGroupRole ?? 'probe') },
-            body: res.body,
-            response: { status: res.status, headers: res.headers ?? { 'content-type': 'application/json' }, bodyBytes: Buffer.byteLength(res.body), bodySha256: '1'.repeat(64), mediaType: 'application/json', redirectOrigins: [] },
-            ...(stamps?.hostExpressionChallenge ? { hostExpressionChallenge: stamps.hostExpressionChallenge } : {}),
-            ...(stamps?.hostBooleanPair ? { hostBooleanPair: stamps.hostBooleanPair } : {}),
-            ...(stamps?.timingChallenge ? { hostTimingStamp: stamps.timingChallenge } : {}),
-          })
-          return { exchangeId: rec.exchangeId, status: res.status, method, pathAndQuery, headers: res.headers ?? { 'content-type': 'application/json' }, body: res.body, bodyPreview: res.body.slice(0, 120), bodyBytes: Buffer.byteLength(res.body), bodySha256: '1'.repeat(64), durationMs, personaHandle: null }
-        },
-      }
-      const toTranscript = () => {
-        const log = HostFactLog.fromTranscriptStore(transcript, { runId })
-        return log.toReceiptTranscript()
-      }
-      return { host, transcript, toTranscript }
-    }
-
-    // 1. TIMING E2E: handleProveDifferential(mode:'timing') -> post-send bindStampToExchange -> verifyReceipt
-    const timingRunId = 'run-e2e-timing-1'
-    const timingHarness = makeE2eHost(timingRunId, (args) => {
-      // Placeholders render into the structured query, URL-encoded once: read the decoded value.
-      const p = new URLSearchParams(String(args.path ?? '').split('?')[1] ?? '').get('mode') ?? ''
-      const isDelay = p.includes('delay=2000')
-      return { status: 200, body: '{"ok":true}', durationMs: isDelay ? 2_100 : 25 }
-    })
-    const timingOut = await handleProveDifferential(timingHarness.host, {
-      mode: 'timing', timingFamily: 'timing', rounds: 5,
-      control: '/api/Report?mode={{delayToken}}', variant: '/api/Report?mode={{delayToken}}',
-    }, 'n-e2e-t') as { ok: boolean; controlIds: string[]; variantIds: string[] }
-    assert.equal(timingOut.ok, true)
-    const timingTx = timingHarness.toTranscript()
-    // Verify post-send exchangeId binding was persisted onto every transcript entry!
-    for (const e of timingTx.entries!) {
-      assert.equal(e.hostTimingChallenge?.nonceStamp?.exchangeId, e.exchangeId, 'timing entry must carry exchangeId-bound child stamp')
-      assert.equal(e.hostTimingChallenge?.nonceStamp?.runId, timingRunId)
-    }
-    const timingIds = timingOut.controlIds.flatMap((cid, i) => [cid, timingOut.variantIds[i]!])
-    const timingReceipt = buildProofReceipt({
-      vulnClass: 'timing',
-      target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/Report', param: 'mode' },
-      exchangeIds: timingIds,
-      claimedDelta: 'E2E timing confirmation with post-send exchange-bound stamps.',
-    })
-    const timingTp = verifyReceipt(timingReceipt, timingTx, { runId: timingRunId })
-    assert.equal(timingTp.confirmed, true, `Timing E2E TP must confirm: ${timingTp.reason}`)
-    // Negatives: cite exact stamp on E2, route R2, run B, or with no runId -> ALL REJECT
-    const swappedTimingEntries = timingTx.entries!.map((e, i) => i === 0 ? { ...e, hostTimingChallenge: timingTx.entries![2]!.hostTimingChallenge } : e)
-    assert.equal(verifyReceipt(timingReceipt, { ...timingTx, entries: swappedTimingEntries }, { runId: timingRunId }).confirmed, false, 'timing stamp reused on E2 must reject')
-    const route2TimingEntries = timingTx.entries!.map(e => ({ ...e, step: { ...e.step, route: '/api/Other', pathAndQuery: e.step.pathAndQuery?.replace('/api/Report', '/api/Other') } }))
-    assert.equal(verifyReceipt(buildProofReceipt({ ...timingReceipt, target: { ...timingReceipt.target, pathAndQuery: '/api/Other' } }), { ...timingTx, entries: route2TimingEntries }, { runId: timingRunId }).confirmed, false, 'timing stamp reused on route R2 must reject')
-    assert.equal(verifyReceipt(timingReceipt, { ...timingTx, runId: 'run-B' }, { runId: 'run-B' }).confirmed, false, 'timing stamp reused on run B must reject')
-    assert.equal(verifyReceipt(timingReceipt, { entries: timingTx.entries }).confirmed, false, 'timing without host runId must reject')
-
-    // 2. BOOLEAN E2E: handleProveDifferential(mode:'boolean') -> post-send bindStampToExchange -> verifyReceipt
-    const boolRunId = 'run-e2e-bool-1'
-    const boolHarness = makeE2eHost(boolRunId, (args) => {
-      const p = new URLSearchParams(String(args.path ?? '').split('?')[1] ?? '').get('id') ?? ''
-      const m = /AND (\d+)=(\d+)/.exec(p)
-      const isFalse = Boolean(m && m[1] !== m[2])
-      return { status: 200, body: isFalse ? '{"id":null,"rows":0,"status":"empty"}' : '{"id":7,"rows":1,"status":"active"}' }
-    })
-    const boolOut = await handleProveDifferential(boolHarness.host, {
-      mode: 'boolean', booleanBase: '7', booleanStyle: 'numeric', rounds: 2,
-      baseline: { path: '/api/Items?id={{boolBase}}' }, control: { path: '/api/Items?id={{boolTrue}}' }, variant: { path: '/api/Items?id={{boolFalse}}' },
-    }, 'n-e2e-b') as { ok: boolean; baselineIds: string[]; controlIds: string[]; variantIds: string[] }
-    assert.equal(boolOut.ok, true)
-    const boolTx = boolHarness.toTranscript()
-    for (const e of boolTx.entries!) {
-      assert.equal(e.hostBooleanPair?.nonceStamp?.exchangeId, e.exchangeId, 'boolean entry must carry exchangeId-bound child stamp')
-      assert.equal(e.hostBooleanPair?.nonceStamp?.runId, boolRunId)
-    }
-    const boolReceipt = buildProofReceipt({
-      vulnClass: 'sqli',
-      target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/Items', param: 'id' },
-      exchangeIds: [...boolOut.baselineIds, ...boolOut.controlIds, ...boolOut.variantIds],
-      claimedDelta: 'E2E boolean confirmation with post-send exchange-bound stamps.',
-    })
-    const boolTp = verifyReceipt(boolReceipt, boolTx, { runId: boolRunId })
-    assert.equal(boolTp.confirmed, true, `Boolean E2E TP must confirm: ${boolTp.reason}`)
-    const swappedBoolEntries = boolTx.entries!.map((e, i) => i === 2 ? { ...e, hostBooleanPair: boolTx.entries![5]!.hostBooleanPair } : e)
-    assert.equal(verifyReceipt(boolReceipt, { ...boolTx, entries: swappedBoolEntries }, { runId: boolRunId }).confirmed, false, 'boolean stamp reused on E2 must reject')
-    const route2BoolEntries = boolTx.entries!.map(e => ({ ...e, step: { ...e.step, route: '/api/Other', pathAndQuery: e.step.pathAndQuery?.replace('/api/Items', '/api/Other') } }))
-    assert.equal(verifyReceipt(buildProofReceipt({ ...boolReceipt, target: { ...boolReceipt.target, pathAndQuery: '/api/Other' } }), { ...boolTx, entries: route2BoolEntries }, { runId: boolRunId }).confirmed, false, 'boolean stamp reused on route R2 must reject')
-    assert.equal(verifyReceipt(boolReceipt, { ...boolTx, runId: 'run-B' }, { runId: 'run-B' }).confirmed, false, 'boolean stamp reused on run B must reject')
-    assert.equal(verifyReceipt(boolReceipt, { entries: boolTx.entries }).confirmed, false, 'boolean without host runId must reject')
-
-    // 3. EXPRESSION E2E: handleProveInjection -> post-send bindStampToExchange -> verifyReceipt
-    const exprRunId = 'run-e2e-expr-1'
-    const exprHarness = makeE2eHost(exprRunId, (args) => {
-      const q = new URL(String(args.path ?? '/'), ORIGIN).searchParams.get('tpl') ?? ''
-      const m = /^(\d+)\*(\d+)$/.exec(q)
-      return { status: 200, body: m ? `Rendered ${Number(m[1]) * Number(m[2])}` : `Rendered ${q}` }
-    })
-    const exprOut = await handleProveInjection(exprHarness.host, {
-      expressionFamily: 'ssti', control: { path: '/api/Render?tpl=hello' }, probe: { path: '/api/Render?tpl={{expr}}' },
-    }, 'n-e2e-e') as { ok: boolean; control: { exchangeId: string }; probe: { exchangeId: string }; probe2: { exchangeId: string }; control2: { exchangeId: string } }
-    assert.equal(exprOut.ok, true)
-    const exprTx = exprHarness.toTranscript()
-    const prbExprEntries = exprTx.entries!.filter(e => e.hostExpressionChallenge)
-    assert.equal(prbExprEntries.length, 2)
-    for (const e of prbExprEntries) {
-      assert.equal(e.hostExpressionChallenge?.nonceStamp?.exchangeId, e.exchangeId, 'expression probe must carry exchangeId-bound child stamp')
-      assert.equal(e.hostExpressionChallenge?.nonceStamp?.runId, exprRunId)
-    }
-    const exprReceipt = buildProofReceipt({
-      vulnClass: 'ssti',
-      target: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/Render', param: 'tpl' },
-      exchangeIds: [exprOut.control.exchangeId, exprOut.probe.exchangeId, exprOut.probe2.exchangeId, exprOut.control2.exchangeId],
-      claimedDelta: 'E2E expression confirmation with post-send exchange-bound stamps.',
-    })
-    const exprTp = verifyReceipt(exprReceipt, exprTx, { runId: exprRunId })
-    assert.equal(exprTp.confirmed, true, `Expression E2E TP must confirm: ${exprTp.reason}`)
-    const swappedExprEntries = exprTx.entries!.map(e => e.exchangeId === exprOut.probe.exchangeId ? { ...e, hostExpressionChallenge: prbExprEntries[1]!.hostExpressionChallenge } : e)
-    assert.equal(verifyReceipt(exprReceipt, { ...exprTx, entries: swappedExprEntries }, { runId: exprRunId }).confirmed, false, 'expression stamp reused on E2 must reject')
-    const route2ExprEntries = exprTx.entries!.map(e => ({ ...e, step: { ...e.step, route: '/api/Other', pathAndQuery: e.step.pathAndQuery?.replace('/api/Render', '/api/Other') } }))
-    assert.equal(verifyReceipt(buildProofReceipt({ ...exprReceipt, target: { ...exprReceipt.target, pathAndQuery: '/api/Other' } }), { ...exprTx, entries: route2ExprEntries }, { runId: exprRunId }).confirmed, false, 'expression stamp reused on route R2 must reject')
-    assert.equal(verifyReceipt(exprReceipt, { ...exprTx, runId: 'run-B' }, { runId: 'run-B' }).confirmed, false, 'expression stamp reused on run B must reject')
-    assert.equal(verifyReceipt(exprReceipt, { entries: exprTx.entries }).confirmed, false, 'expression without host runId must reject')
-
+  test('R3-16 Test 9 (N3\'): own-API-key self-service FP guard, bindStamp(payloadJson=null) preservation, and fail-closed mint without runId', () => {
     // 5. N3' Self-service own-API-key readback (no tenant field, non-admin route, anon 401) -> MUST REJECT
     const selfKeyReceipt = buildProofReceipt({
       vulnClass: 'info_disclosure',

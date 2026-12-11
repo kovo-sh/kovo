@@ -15,7 +15,7 @@ import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { kovoHttpVerbs } from '../src/server/verify/coding-prove/prove-explore.ts'
 import type { CodingProveRejection } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { createHostFactLog } from '../src/server/verify/compiler/trace-to-kernel.ts'
+import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 
 test('kovo.<verb> with a 4th argument fails fast naming the 3-arg signature (never silently dropped)', async () => {
   const calls: unknown[][] = []

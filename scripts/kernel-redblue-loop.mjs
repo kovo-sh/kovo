@@ -4,7 +4,7 @@
  *
  * Drives a confirmation-kernel branch from "author done" to "independently approved" without coordinator turns:
  *
- *   0. Pre-R1 fuzz gate: `node --test <fuzz-test>` ($0 LLM, ~1s, default `tests/kernel-adversarial-fuzz.test.ts`) in
+ *   0. Pre-R1 fuzz gate: `node --test <fuzz-test>` ($0 LLM, ~1s, default `tests/kernel-property-fn-fp-fuzzer.test.ts`) in
  *      the worktree. A red fuzzer dispatches an Author Opus fix (`dispatch-worker.mjs --tier standard`) BEFORE any
  *      review round is spent (re-checked before every round; bounded by `--max-fuzz-fixes`).
  *   1. Round N: a FRESH independent Reviewer Opus session (`dispatch-worker.mjs --tier standard --mode implement`;
@@ -54,7 +54,7 @@ export const USAGE_EXIT_CODE = 2
 export const DEFAULT_MAX_ROUNDS = 5
 export const MAX_ROUNDS_CAP = 20
 export const DEFAULT_MAX_FUZZ_FIXES = 2
-export const DEFAULT_FUZZ_TEST = 'tests/kernel-adversarial-fuzz.test.ts'
+export const DEFAULT_FUZZ_TEST = 'tests/kernel-property-fn-fp-fuzzer.test.ts'
 export const DEFAULT_REVIEWER_MODEL = 'claude-opus-5-5'
 export const CORPUS_DIR = 'tests/parity/corpus'
 /** Files an independent reviewer may commit (bypass corpus + the parity ratchet it may have to prune). */
@@ -300,7 +300,8 @@ export function buildReviewerPrompt({ base, bypassId, round, maxRounds, verdictF
     '   can any benign / clean-twin transcript confirm? Look for adapter-side lossy normalization, ordering/window races,',
     '   attacker-echoed evidence, control/variant binding gaps, and silent fallbacks.',
     '2. Probe suspected bypasses with small throwaway tests OUTSIDE the repo or under a temp dir; run them through the live',
-    '   entrypoints, not only the oracle. Fast suites: `node --test tests/kernel-adversarial-fuzz.test.ts tests/kernel-parity-pin.test.ts`.',
+    '   entrypoints, not only the oracle. Fast suites:',
+    '   `node --test tests/kernel-property-fn-fp-fuzzer.test.ts tests/kernel-parity-pin.test.ts`.',
     '3. Do NOT edit any src/, scripts/, or non-parity test file. Do not fix the author\'s code.',
     '',
     '## If the diff holds (APPROVED)',

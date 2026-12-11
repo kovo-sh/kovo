@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { bindServerActionsToPolicyLeads, extractPolicyModel, type NextServerActionBinding, type PolicyModel } from '../src/server/discovery/audit/policy-model-extractor.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/live-tenancy-verifier.ts'
+import { buildHostRolePremisesFromPolicy } from '../src/server/verify/inline/role-premise-projection.ts'
 import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import { canonicalRoleOperationKey } from '../src/server/discovery/audit/policy-schema-premises.ts'
 

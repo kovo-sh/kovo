@@ -109,7 +109,7 @@ function setup() {
   const root = mkdtempSync(join(tmpdir(), 'kovo-redblue-unit-'))
   const worktree = join(root, 'wt')
   mkdirSync(join(worktree, 'tests'), { recursive: true })
-  writeFileSync(join(worktree, 'tests', 'kernel-adversarial-fuzz.test.ts'), '// stub\n')
+  writeFileSync(join(worktree, 'tests', 'kernel-property-fn-fp-fuzzer.test.ts'), '// stub\n')
   return { root, worktree, logDir: join(root, 'logs'), cleanup: () => rmSync(root, { recursive: true, force: true }) }
 }
 const CORPUS_OK = JSON.stringify({ id: BYPASS, side: 'fp', expected: { confirmed: false } })
@@ -143,7 +143,7 @@ describe('kernel-redblue-loop: arg parsing + pure helpers', () => {
   it('parses required flags and defaults; rejects unsafe/missing values', () => {
     const o = mod.parseArgs(['--worktree', '/w', '--base', 'main', '--bypass-id', BYPASS])
     assert.equal(o.maxRounds, 5)
-    assert.equal(o.fuzzTest, 'tests/kernel-adversarial-fuzz.test.ts')
+    assert.equal(o.fuzzTest, 'tests/kernel-property-fn-fp-fuzzer.test.ts')
     assert.equal(o.reviewerModel, 'claude-opus-5-5')
     assert.equal(mod.parseArgs(['--worktree=/w', '--base=main', `--bypass-id=${BYPASS}`, '--max-rounds=2']).maxRounds, 2)
     assert.equal(o.reviewId, undefined)
@@ -203,7 +203,8 @@ describe('kernel-redblue-loop: arg parsing + pure helpers', () => {
       base: 'main', bypassId: BYPASS, round: 1, maxRounds: 5, verdictFile: '/v.json', reviewerModel: 'claude-opus-5-5', reviewId: REVIEW_ID,
     })
     assert.ok(closing.includes(`Closes-post-review: ${REVIEW_ID}`) && closing.includes('same commit') && closing.includes('--list-pending'))
-    const a = mod.buildAuthorPrompt({ base: 'main', round: 1, findings: [mod.sanitizeFinding(REJECTED.findings[0])], fuzzTest: 'tests/kernel-adversarial-fuzz.test.ts' })
+    const fuzzTest = 'tests/kernel-property-fn-fp-fuzzer.test.ts'
+    const a = mod.buildAuthorPrompt({ base: 'main', round: 1, findings: [mod.sanitizeFinding(REJECTED.findings[0])], fuzzTest })
     assert.ok(a.includes('NEVER add a `Reviewed-by:` trailer'))
     assert.ok(a.includes('live-tenancy-verifier.ts:196') && a.includes('probe class hpp_dup_key'))
     assert.ok(!a.includes('<payload-ish>') && !a.includes('quoted probe'), 'raw probe strings never reach the author')
@@ -387,7 +388,7 @@ describe('kernel-redblue-loop: CLI', () => {
       const plan = JSON.parse(r.stdout) as Record<string, unknown> & { fuzzGate: { args: string[] }; reviewer: { args: string[] }; approvalGates: string[] }
       assert.equal(plan.maxRounds, 3)
       assert.equal(plan.fuzzTestExists, true)
-      assert.deepEqual(plan.fuzzGate.args, ['--test', 'tests/kernel-adversarial-fuzz.test.ts'])
+      assert.deepEqual(plan.fuzzGate.args, ['--test', 'tests/kernel-property-fn-fp-fuzzer.test.ts'])
       assert.ok(plan.reviewer.args.includes('--tier') && plan.reviewer.args.includes('standard') && plan.reviewer.args.includes('implement'))
       assert.ok(plan.approvalGates.some(g => g.includes('check-kernel-review.ts --base main')))
       assert.equal(plan.reviewId, REVIEW_ID)

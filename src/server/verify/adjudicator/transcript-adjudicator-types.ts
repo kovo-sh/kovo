@@ -9,6 +9,7 @@ import type {
   BoundKernel,
   HostCanaryMintRecord,
   IntraTenantRolePremise,
+  TenancyCanaryMode,
 } from '../../kernel/index.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
@@ -17,10 +18,11 @@ import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange
 import type {
   DynamicPremiseEvalHook,
   LiveDynamicDenialWitness,
-  LiveTenancyOracleId,
-  LiveTenancyVerifyMode,
-} from '../inline/live-tenancy-verifier.ts'
+} from '../inline/live-dynamic-role-premises.ts'
 import type { V11KisSink, V11OracleClaim } from './v11-claim-adjudicator.ts'
+
+export type LiveTenancyOracleId = 'tenancy_canary' | 'intra_tenant_rbac_bfla'
+export type LiveTenancyVerifyMode = TenancyCanaryMode
 
 export type AdjudicatorBugClass =
   | 'authz_tenancy'

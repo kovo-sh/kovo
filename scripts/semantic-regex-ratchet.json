@@ -72,11 +72,8 @@
     "verify-claims.ts": {"NO-SEMANTIC-REGEX": 1},
     "verify-fix-predicate.ts": {"NO-SEMANTIC-REGEX": 1},
     "verify/adjudicator/v11-claim-adjudicator.ts": {"NO-SEMANTIC-REGEX": 1},
-    "verify/inline/choreograph-tenant-context.ts": {"NO-SEMANTIC-REGEX": 1, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "verify/inline/live-tenancy-baseline-helpers.ts": {"NO-SEMANTIC-REGEX": 3},
-    "verify/inline/live-tenancy-verifier.ts": {"NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "verify/inline/role-premise-projection.ts": {"NO-SEMANTIC-REGEX": 7, "NO-SEMANTIC-WORDLIST-MATCHER": 2},
-    "verify/inline/verify-auto-choreograph.ts": {"NO-SEMANTIC-REGEX": 1},
     "verify/replay/composite-grant-helpers.ts": {"NO-SEMANTIC-REGEX": 5, "NO-SEMANTIC-WORDLIST-MATCHER": 3},
     "verify/replay/kernel-input-snapshot.ts": {"NO-SEMANTIC-REGEX": 1}
   }

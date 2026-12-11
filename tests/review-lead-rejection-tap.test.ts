@@ -24,7 +24,6 @@ import type {
   StoredVerificationLead,
   VerificationLeadInput,
 } from '../src/server/storage/repos/verification-leads.ts'
-import type { RecordedRequestExchange } from '../src/server/verify/compiler/trace-proof-compiler-types.ts'
 import { createReviewLeadEscrow } from '../src/server/verify/leads/lead-escrow.ts'
 import { bindHostRolePremise } from '../src/server/verify/leads/premise-substitution.ts'
 import { leadOperationKeyCovers } from '../src/server/core/url/lead-operation-key.ts'

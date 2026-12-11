@@ -4,18 +4,6 @@
   "minLines": 6,
   "groups": [
     {
-      "hash": "1b666cd4a0e467c1",
-      "lines": 7,
-      "files": [
-        "src/server/kernel/oracles/anti-abuse-parity.ts",
-        "src/server/verify/compiler/protocol-input-scope.ts"
-      ],
-      "sampleNames": [
-        "safeDecode",
-        "urlDecode"
-      ]
-    },
-    {
       "hash": "251958a0a1e9028e",
       "lines": 7,
       "files": [
@@ -159,18 +147,6 @@
         "decodeCsrfValue",
         "decodeSegmentSafe",
         "tryDecodeSeg"
-      ]
-    },
-    {
-      "hash": "ec156371036d0c6b",
-      "lines": 6,
-      "files": [
-        "src/server/kernel/oracles/signed-url-upload-policy.ts",
-        "src/server/verify/inline/verify-prove-handlers-captured.ts"
-      ],
-      "sampleNames": [
-        "bad",
-        "miss"
       ]
     },
     {

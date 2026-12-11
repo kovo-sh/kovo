@@ -24,7 +24,6 @@ import {
   evaluateTenancyCanary, isCanonicalUnfilteredCollectionRead,
   type TenancyCanaryExchange, type TenancyCanaryInput,
 } from '../src/server/kernel/oracles/tenancy-canary.ts'
-import { evaluateLiveTenancyOrRbac } from '../src/server/verify/inline/live-tenancy-verifier.ts'
 import { decodeProtocolRequest, decodeRequestArgsMeta, graphqlCollectionSelectionMatches } from '../src/server/protocol/operation-ir.ts'
 
 const ORIGIN = 'https://saas.example.test'
@@ -333,32 +332,6 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
     assert.equal(evaluateTenancyCanary(gqlBase({ victimSetupExchange: gqlGetV, attackerBaselineExchange: badGet, transcript: [badGet] })).rejectedBy,
       'missing_attacker_baseline_control')
   }
-  // FP 2c3 (R5-BYPASS-J/J2/K): end-to-end `evaluateLiveTenancyOrRbac` preserves duplicate wire query keys verbatim instead of collapsing last-wins.
-  const livePersonas = new Map([
-    ['org_a_owner', { handle: 'org_a_owner', roleLabel: 'owner', privilege: 'owner', tenantRef: 'org-a' } as never],
-    ['org_b_owner', { handle: 'org_b_owner', roleLabel: 'owner', privilege: 'owner', tenantRef: 'org-b' } as never],
-  ])
-  const liveGqlProbeBody = JSON.stringify(gqlGet)
-  const runLiveGql = (aPathAndQuery: string) => evaluateLiveTenancyOrRbac({
-    oracle: 'tenancy_canary', mode: 'read', personas: livePersonas,
-    hostMintLedger: [{ canary: VICTIM_ID, ownerPersona: 'org_a_owner', ownerTenant: 'org-a', purpose: 'victim_baseline_id', mintedInExchangeId: 'lv' }],
-    terminalExchangeId: 'lp',
-    recordedExchanges: [
-      { exchangeId: 'lv', origin: ORIGIN, method: 'GET', pathAndQuery: '/graphql?query=' + enc(plainGql), status: 200, timestampMs: 1, persona: 'org_a_owner',
-        responseJson: { data: { projects: [{ id: VICTIM_ID, name: 'Acme Q4' }] } } },
-      { exchangeId: 'la', origin: ORIGIN, method: 'GET', pathAndQuery: aPathAndQuery, status: 200, timestampMs: 2, persona: 'org_b_owner',
-        responseJson: { data: { projects: [] } } },
-      { exchangeId: 'lp', origin: ORIGIN, method: 'POST', pathAndQuery: '/graphql', status: 200, timestampMs: 3, persona: 'org_b_owner',
-        requestHeaders: { 'content-type': 'application/json' }, requestBody: liveGqlProbeBody,
-        responseJson: { data: { project: { id: VICTIM_ID, organization_id: 'org-a', name: 'Acme Q4' } } } },
-      { exchangeId: 'lan', origin: ORIGIN, method: 'POST', pathAndQuery: '/graphql', status: 200, timestampMs: 4,
-        requestHeaders: { 'content-type': 'application/json' }, requestBody: liveGqlProbeBody,
-        responseJson: { data: { project: null }, errors: [{ message: 'Unauth', path: ['project'], extensions: { code: 'UNAUTHENTICATED' } }] } },
-    ],
-  })
-  assert.equal(runLiveGql('/graphql?query=' + enc(plainGql)).confirmed, true)
-  assert.equal(runLiveGql(`/graphql?query=${enc(filtGql)}&query=${enc(plainGql)}`).confirmed, false)
-  assert.equal(runLiveGql(`/graphql?query=${enc(multiGql)}&operationName=F&operationName=L`).confirmed, false)
   // FP 2c4 (R6-BYPASS-1/2/3/3B): block-string `\"""` escape, CR `\r` comment + strict `operationName`, op directives, tRPC batch array & extra keys.
   const blockSmuggle = 'query ListProjects($q: String = """\\""") { projects { id name } } #""") { projects(q: $q) { name } }'
   const bsReq = { origin: ORIGIN, method: 'POST', path: '/graphql', body: { query: blockSmuggle } }
@@ -381,23 +354,6 @@ test('2. Protocol-agnostic tenancy baseline read: GraphQL, tRPC, JSON-RPC, Serve
   ]) {
     assert.equal(decodeRequestArgsMeta(badTrpcReq, decodeProtocolRequest(badTrpcReq)).decodeSucceeded, false)
   }
-  const liveTrpcDup = evaluateLiveTenancyOrRbac({
-    oracle: 'tenancy_canary', mode: 'read', personas: livePersonas,
-    hostMintLedger: [{ canary: VICTIM_ID, ownerPersona: 'org_a_owner', ownerTenant: 'org-a', purpose: 'victim_baseline_id', mintedInExchangeId: 'tv' }],
-    terminalExchangeId: 'tp',
-    recordedExchanges: [
-      { exchangeId: 'tv', origin: ORIGIN, method: 'GET', pathAndQuery: `/api/trpc/project.list?input=${trpcEmpty}`, status: 200, timestampMs: 1, persona: 'org_a_owner',
-        responseJson: { result: { data: { json: [{ id: VICTIM_ID, organization_id: 'org-a', name: 'Acme Q4' }] } } } },
-      { exchangeId: 'ta', origin: ORIGIN, method: 'GET',
-        pathAndQuery: `/api/trpc/project.list?input=${enc(JSON.stringify({ json: { status: 'archived' } }))}&input=${trpcEmpty}`,
-        status: 200, timestampMs: 2, persona: 'org_b_owner', responseJson: { result: { data: { json: [] } } } },
-      { exchangeId: 'tp', origin: ORIGIN, method: 'GET', pathAndQuery: `/api/trpc/project.byId?input=${trpcById}`, status: 200, timestampMs: 3, persona: 'org_b_owner',
-        responseJson: { result: { data: { json: { id: VICTIM_ID, organization_id: 'org-a', name: 'Acme Q4' } } } } },
-      { exchangeId: 'tan', origin: ORIGIN, method: 'GET', pathAndQuery: `/api/trpc/project.byId?input=${trpcById}`, status: 200, timestampMs: 4,
-        responseJson: { error: { json: { data: { code: 'UNAUTHORIZED', httpStatus: 401 } } } } },
-    ],
-  })
-  assert.equal(liveTrpcDup.confirmed, false)
 
   // --- Next.js Server Action read probe TP & clean-twin FP ---
   const naHdrs = { 'next-action': ACTION_READ, 'content-type': 'text/plain;charset=UTF-8' }

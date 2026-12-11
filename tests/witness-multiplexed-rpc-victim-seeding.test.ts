@@ -9,13 +9,10 @@
  *     counter, and a by-id `?input=` readback learned from a READ frame attests a non-echoing create.
  *   - GraphQL: a create mutation + query readback learned from the full vault.
  *   - Vault: Phase-0 frames survive probe churn (`vault.phase0_evictions` = 0); `getById` resolves host exchange ids.
- *   - Witness seeding: intra-tenant / anon terminals resolve a highest-privilege same-tenant victim; tRPC GET `?input=`
- *     targets the query slot; junk kind hints are dropped.
  *   - Clean twins (0 FP): a readback that never echoes the canary, and a vault with only read actions, never attest.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { CapturedWireVault } from '../src/server/engine/captured-wire-vault.ts'
 import type { WorldSetupRequest, WorldSetupResponse } from '../src/server/engine/engine-types.ts'
 import {
@@ -34,10 +31,6 @@ import {
   inferEntityKindFromPath,
   PersonaObjectLedger,
 } from '../src/server/engine/persona-object-ledger.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { decodeTemplate } from '../src/server/protocol/request-compiler.ts'
-import { resolveFactorySeed } from '../src/server/verify/compiler/trace-witness-factory-seed.ts'
-import type { TraceStep } from '../src/server/verify/compiler/trace-witness-plan.ts'
 
 const ORIGIN = 'http://multiplexed.test'
 const OWNER_A = 'org_a_owner'
@@ -346,78 +339,6 @@ test('Phase-0 frames stay pinned under probe churn; getById resolves host exchan
   assert.equal(vault.getById('ex_phase0_1')?.captureId, phase0.captureId)
   assert.equal(vault.getById(phase0.captureId)?.captureId, phase0.captureId)
   assert.equal(vault.getById('ex_live_399')?.hostExchangeId, 'ex_live_399')
-})
-
-// ---- witness seeding plan (pure) --------------------------------------------------------------------------------------
-
-const persona = (handle: string, tenantRef: string | null, privilege: string): ResolvedPersona =>
-  ({
-    id: `p_${handle}`,
-    handle,
-    roleLabel: `${handle} (${privilege})`,
-    tenantRef,
-    privilege,
-    originAllowlist: [ORIGIN],
-    authKind: 'bearer',
-    headerName: 'Authorization',
-    secret: `tok-${handle}-0000`,
-    canaryMarkers: [],
-  }) as ResolvedPersona
-
-function terminalStep(
-  personaHandle: string,
-  method: string,
-  path: string,
-  body?: string,
-): TraceStep {
-  const log = new HostFactLog()
-  const headers: Record<string, string> = body ? { ...JSON_CT } : {}
-  const fact = log.recordExchange({
-    exchangeId: 'ex_terminal',
-    origin: ORIGIN,
-    method,
-    pathAndQuery: path,
-    status: 200,
-    requestHeaders: headers,
-    rawRequestBody: body ?? null,
-    responseHeaders: { ...JSON_CT },
-    rawResponseBody: '{}',
-    actor: personaHandle,
-  })
-  return {
-    fact,
-    persona: personaHandle,
-    tpl: decodeTemplate({ origin: ORIGIN, method, path, headers, ...(body ? { body } : {}) }),
-  }
-}
-
-test('intra-tenant / anon terminals factory-seed a highest-privilege same-tenant victim on the tRPC query slot', () => {
-  const personas = new Map([
-    ['org_a_member', persona('org_a_member', 'org-a', 'member')],
-    ['org_a_viewer', persona('org_a_viewer', 'org-a', 'viewer')],
-    ['org_a_admin', persona('org_a_admin', 'org-a', 'admin')],
-  ])
-  const input = encodeURIComponent(JSON.stringify({ '0': { json: { id: 5001 } } }))
-  const terminal = terminalStep('org_a_member', 'GET', `/api/trpc/post.byId?batch=1&input=${input}`)
-  const seed = resolveFactorySeed(personas, terminal, [])
-  assert.ok(seed, 'intra-tenant peer BOLA seeds a victim')
-  assert.equal(seed.victimPersona, 'org_a_admin')
-  assert.equal(seed.intraTenant, true)
-  assert.equal(seed.targetValue, '5001')
-  assert.ok(seed.kindHints.includes('post'))
-  for (const junk of ['trpc', 'api', '0'])
-    assert.ok(!seed.kindHints.includes(junk), `junk hint ${junk}`)
-  // Anon terminal (no tenant): any tenant-scoped persona may be the victim, highest privilege first.
-  const anon = new Map([...personas, ['anon', persona('anon', null, 'anon')]])
-  const anonSeed = resolveFactorySeed(
-    anon,
-    terminalStep('anon', 'GET', `/api/trpc/post.byId?batch=1&input=${input}`),
-    [],
-  )
-  assert.equal(anonSeed?.victimPersona, 'org_a_admin')
-  // Cross-tenant victims still win when present.
-  const cross = new Map([...personas, ['org_b_member', persona('org_b_member', 'org-b', 'member')]])
-  assert.equal(resolveFactorySeed(cross, terminal, [])?.victimPersona, 'org_b_member')
 })
 
 test('oversized factory body decode is counted in fixture.parse_body_truncated, never silent', () => {
