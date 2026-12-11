@@ -5,7 +5,7 @@
  * refactor yet (`cq-10` remains decoupled):
  *   - `IMPACT_CLASS_CWES` (`src/server/oracle-invariants.ts`)
  *   - `cweFamilyForReceiptClass` (`src/server/exec-verify.ts`)
- *   - `inferInjectionFamily` (`src/server/verify-claims.ts`)
+ *   - `injectionFamilyFromTyped` (`src/server/oracle-invariants.ts`)
  *   - `categoryToOwaspCoverageCategory` (`src/server/coverage-category.ts`)
  *   - grader `classKey` (`benchmarks/realistic-bench/grader/match.ts`)
  *
@@ -15,8 +15,7 @@
  *   3. Every deterministic floor spec classifies strictly typed (`classifyImpactDescriptor` accepts
  *      no prose input), specifically ensuring XXE, SSRF, path traversal, and JWT never relabel to
  *      `'authorization'`.
- *   5. `inferInjectionFamily` reads typed signals only (explicit family, CWE, claim vulnClass,
- *      category); worker-authored title/description prose never selects a family.
+ *   5. `injectionFamilyFromTyped` reads typed signals only (CWE, vulnClass, category); there is no prose input.
  *   6. `bindConfirmedFindingIdentity` derives consistent class severity bands (`open_redirect`
  *      -> `'medium'`).
  */
@@ -48,7 +47,6 @@ import {
   isSensitiveRepoRelativePath as safetyIsSensitiveRepoRelativePath,
 } from '../src/server/safety-primitives.ts'
 import { REGISTERED_V8_ORACLE_FAMILIES } from '../src/server/terminal-oracle-registry.ts'
-import { inferInjectionFamily } from '../src/server/verify-claims.ts'
 import {
   CANONICAL_CLASS_TO_OWASP,
   DEDUPE_FAMILY_EXCEPTIONS,
@@ -88,10 +86,10 @@ const IMPACT_CLASS_TO_RECEIPT_CLASS: Readonly<Record<string, string>> = {
 function collectCrossTableDisagreements(): string[] {
   const disagreements: string[] = []
 
-  // 1. Injection CWEs in IMPACT_CLASS_CWES vs `inferInjectionFamily`
+  // 1. Injection CWEs in IMPACT_CLASS_CWES vs `injectionFamilyFromTyped`
   for (const cweNum of IMPACT_CLASS_CWES.injection ?? []) {
     const cwe = `CWE-${cweNum}`
-    const inferred = inferInjectionFamily({ cwe }, [])
+    const inferred = injectionFamilyFromTyped({ cwe })
     if (!inferred) {
       disagreements.push(`infer-injection-missing:${cwe}`)
     }
@@ -408,42 +406,6 @@ test('R2-15 floor specs: typed-only classifyImpactDescriptor', () => {
       `${tc.name}: category ${tc.category} must map to an OWASP coverage category`,
     )
   }
-})
-
-test('R2-15 typed-only inferInjectionFamily: typed override wins over prose, untyped prose never selects a family', () => {
-  // 1. Explicit context.injectionFamily wins over conflicting prose (fails closed to cmdi).
-  const explicitOverride = inferInjectionFamily({
-    injectionFamily: 'cmdi',
-    title: 'SQL injection in diagnostics search',
-    description: 'SQL syntax error triggered by query parameter',
-  }, [])
-  assert.equal(explicitOverride, 'cmdi')
-
-  // 2. Typed CWE wins over conflicting prose (CWE-78 cmdi vs SQLi prose).
-  const typedCweWins = inferInjectionFamily({
-    cwe: 'CWE-78',
-    title: 'SQL injection in diagnostics endpoint',
-    description: 'Database SQL error observed',
-  }, [])
-  assert.equal(typedCweWins, 'cmdi')
-
-  // 3. Typed non-injection CWE (CWE-639 BOLA) is never hijacked into an injection family by prose.
-  assert.equal(
-    inferInjectionFamily({
-      cwe: 'CWE-639',
-      title: 'BOLA reading SQL query audit trail',
-      description: 'Cross-tenant read of path traversal log',
-    }, []),
-    null,
-  )
-
-  // 4. Untyped prose never selects a family (BL-VERIFY-CLAIMS-ORPHANS-AND-PROSE): single- and
-  //    multi-family prose both resolve to null, so only typed signals and host evidence decide.
-  assert.equal(inferInjectionFamily({ title: 'SQL injection in search filter' }, []), null)
-  assert.equal(
-    inferInjectionFamily({ title: 'SQL injection or command injection in diagnostics parameter' }, []),
-    null,
-  )
 })
 
 test('R2-15 severity derivation', () => {

@@ -2,7 +2,6 @@
  * Move A Part 3b (WS-12 + WS-13) regression suite:
  *   - H-5: default-deny `envelopeTrust` on `recipe` and `agentScript` envelopes
  *   - R2-H-29: linear verify-plane normalizers (< 20 ms on adversarial 100 KB inputs)
- *   - H-13: drop declared-auth fallbacks in `verify-claims.ts`
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -10,7 +9,6 @@ import { performance } from 'node:perf_hooks'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { retestReplaySpec, verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
-import { TranscriptStore, evaluateClaims } from '../src/server/verify-claims.ts'
 import { assessStructuralDifferential, normalizeStructuralTokens } from '../src/server/kernel/support/structural-diff.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
@@ -208,80 +206,4 @@ test('R2-H-29: adversarial 100 KB inputs normalize linearly (best-of-N backstop)
   }))
   const drift = assessStructuralDifferential(driftReads)
   assert.equal(drift.kind === 'compared' && drift.normalizedEqual, true)
-})
-
-// ============================================================================
-// 5. H-13: Drop declared fallbacks in verify-claims
-// ============================================================================
-
-test('H-13: verify-claims drops untrusted declared ambient/requestBody/oracleEvents fallbacks even without factLog', () => {
-  const store = new TranscriptStore()
-  const pre = store.record({
-    op: 'http',
-    startedAt: 1,
-    durationMs: 5,
-    request: {
-      origin: ORIGIN,
-      method: 'GET',
-      pathAndQuery: '/api/v1/profile',
-      headers: { authorization: 'Bearer real-tok' },
-      bodyBytes: 0,
-      bodySha256: '',
-      nonce: 'n1',
-      personaHandle: 'member',
-      actorRoleLabel: 'member (acme)',
-    },
-    response: { status: 200, mediaType: 'application/json', headers: { 'content-type': 'application/json' }, bodyBytes: 24, bodySha256: 'h1' },
-    body: '{"email":"old@acme.test"}',
-  })
-  const prb = store.record({
-    op: 'http',
-    startedAt: 2,
-    durationMs: 5,
-    request: {
-      origin: ORIGIN,
-      method: 'POST',
-      pathAndQuery: '/api/v1/profile',
-      headers: { authorization: 'Bearer real-tok', origin: 'https://evil.example' },
-      bodyBytes: 25,
-      bodySha256: 'h2',
-      nonce: 'n1',
-      personaHandle: 'member',
-      actorRoleLabel: 'member (acme)',
-    },
-    response: { status: 200, mediaType: 'application/json', headers: { 'content-type': 'application/json' }, bodyBytes: 24, bodySha256: 'h3' },
-    body: '{"email":"new@acme.test"}',
-    rawRequestBody: '{"email":"new@acme.test"}',
-  })
-  const post = store.record({
-    op: 'http',
-    startedAt: 3,
-    durationMs: 5,
-    request: {
-      origin: ORIGIN,
-      method: 'GET',
-      pathAndQuery: '/api/v1/profile',
-      headers: { authorization: 'Bearer real-tok' },
-      bodyBytes: 0,
-      bodySha256: '',
-      nonce: 'n1',
-      personaHandle: 'member',
-      actorRoleLabel: 'member (acme)',
-    },
-    response: { status: 200, mediaType: 'application/json', headers: { 'content-type': 'application/json' }, bodyBytes: 24, bodySha256: 'h4' },
-    body: '{"email":"new@acme.test"}',
-  })
-
-  // Calling evaluateClaims WITHOUT factLog must STILL ignore claim.ambient, claim.oracleEvents, and claim.requestBody!
-  const result = evaluateClaims(store, [{
-    kind: 'impact',
-    impactClass: 'csrf',
-    beforeExchangeId: pre.exchangeId,
-    probeExchangeId: prb.exchangeId,
-    afterExchangeId: post.exchangeId,
-    ambient: { kind: 'cookie', sameSite: 'None' },
-    oracleEvents: ['csrf_state_change'],
-    requestBody: { email: 'spoofed@evil.example' },
-  }])
-  assert.equal(result.passed, false, 'Bearer request must not pass CSRF via declared ambient/oracleEvents fallbacks')
 })
