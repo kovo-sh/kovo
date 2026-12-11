@@ -30,6 +30,12 @@ export const REFUTED_KERNEL_REJECT_CODES: Readonly<Record<string, true>> = Objec
   // C-BIND-1 (anti_abuse_parity, runtime `anti_abuse_` prefix): burst and control DECODED to different operations, a
   // contradicting observation like `target_mismatch`. An opaque decode is `anti_abuse_operation_unobserved` (lattice F).
   anti_abuse_operation_unbound: true,
+  // C54-K4-ZIP file_boundary archive_entry_traversal: the download is no valid ZIP, has no canary-bound escaping entry,
+  // or the benign control archive escapes too (the server ships traversal regardless of the uploader).
+  archive_canary_missing: true,
+  archive_control_contaminated: true,
+  archive_invalid_zip: true,
+  archive_no_escaping_entry: true,
   arm_reuse: true,
   artifact_not_minted: true,
   artifact_not_server_minted: true,

@@ -253,6 +253,12 @@ const KERNEL_CODE_CLASS: Readonly<Record<string, C>> = Object.freeze({
   variant_identical_to_control: F,
   sentinel_dir_not_empty: F,
   nonce_in_control_request: F,
+  // C54-K4-ZIP archive_entry_traversal: a truncated archive or an echoed client-built archive is integrity; an invalid
+  // benign control or a self / non-distinct downloader is a host-resuppliable arm.
+  archive_body_truncated: I,
+  archive_uploaded_echo: I,
+  archive_control_invalid_zip: F,
+  archive_self_download: F,
 })
 
 /** Host (non-kernel) stage codes -> class; any `preflight_*` code is glue as well. Every key here and in

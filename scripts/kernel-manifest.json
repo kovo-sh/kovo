@@ -73,6 +73,7 @@
     "src/server/kernel/oracles/timing-dose.ts",
     "src/server/kernel/oracles/universal-impact.ts",
     "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
+    "src/server/kernel/oracles/zip-boundary-parse.ts",
     "src/server/kernel/receipts/composite-clean-replay.ts",
     "src/server/kernel/receipts/composite-host.ts",
     "src/server/kernel/spi.ts",
@@ -1328,6 +1329,16 @@
       "reachableFrom": [
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/oracles/zip-boundary-parse.ts",
+      "reasons": [
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessZipDownloadBinding"
+      ],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/receipts/composite-clean-replay.ts",
