@@ -2100,13 +2100,13 @@ function selfMintedCapabilityError(
   const term = p.termEx!,
     up = p.upstreamEntries ?? [],
     subUp = up.some(u => !mintedSession(u) && !isSelfServiceRead(u))
-  // Foreign only when a value IS another host-recorded account's tenant and no value is own (unknown values stay own).
-  const foreign = (vs: readonly string[]): boolean =>
+  // Foreign only when a SERVED value (never an echoed, attacker-authored request value) IS another account's tenant; own wins.
+  const foreign = (m: { resp: string[]; req: string[] }): boolean =>
     own.size > 0 &&
-    !vs.some(v => matchesAnyOwn(v, own)) &&
-    vs.some(v => matchesAnyOwn(v, foreignTenants))
+    ![...m.resp, ...m.req].some(v => matchesAnyOwn(v, own)) &&
+    m.resp.some(v => matchesAnyOwn(v, foreignTenants) && !matchesAnyOwn(v, new Set(m.req)))
   const ownMint = (m: { resp: string[]; req: string[]; verFalse: boolean }): boolean =>
-    m.verFalse || !foreign([...m.resp, ...m.req])
+    m.verFalse || !foreign(m)
   if (
     !((p.hopCount ?? 1) > 2 && subUp) &&
     !p.hasForeignTenantData &&
@@ -2121,7 +2121,7 @@ function selfMintedCapabilityError(
     return SELF_MINT_START_ERR
   }
   const tm = mintedSession(term)
-  if (!tm || foreign(tm.resp)) return null
+  if (!tm || foreign(tm)) return null
   const base = resolvePersonaIdentity({
     roleLabel: term.actorRoleLabel ?? ownStr(p.personaRoleLabels, guardActorOf(term)),
     privilege: term.actorPrivilege ?? term.step.actor.role ?? null,

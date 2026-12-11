@@ -468,6 +468,10 @@ test('own-scope guard: a minted session is foreign only by host-recorded tenant 
   assert.match(evaluateOwnScopeTerminalGuard(guardBase(foreign, { ...ctx, ...index(foreign) })) ?? '', /self-minted session terminal/)
   const mixed = mintTerm({ token: 'sess_own_1234', role: 'admin', account: 'org_b', tenant: 'org_a' })
   assert.match(evaluateOwnScopeTerminalGuard(guardBase(mixed, { ...ctx, ...index(victim, mixed) })) ?? '', /self-minted session terminal/)
+  // R3-05 review: a foreign value the attacker authored in the minting request and the server merely echoed is not custody.
+  const echoed = entry('mint-term', 2, { method: 'POST', pathAndQuery: '/api/v1/invites/accept', requestJson: { code: 'own_code', note: 'org_b' },
+    json: { token: 'sess_own_1234', role: 'admin', note: 'org_b' } })
+  assert.match(evaluateOwnScopeTerminalGuard(guardBase(echoed, { ...ctx, ...index(victim, echoed) })) ?? '', /self-minted session terminal/)
 })
 
 test('R3-05 xhigh x05-02: quantity_conservation handles decreasing quantities (stock/seats_left/balance) without FP on honest or race-defended endpoints, while confirming real oversell', () => {
