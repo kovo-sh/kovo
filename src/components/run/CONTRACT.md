@@ -38,7 +38,6 @@ Selection kinds (each has exactly one inspector; kinds are unique across views):
 | `stack` | stack group id (collapsed sibling workers in the graph) | `StackInspector` |
 | `steps` | `queued` (the queued-steps node: planned chain steps not yet dispatched) | `StepsInspector` |
 | `step` | chain step id (a queued step without a worker) | `StepInspector` |
-| `digest` | cold-graph digest id (highlights the workers it covers) | `DigestInspector` |
 | `cell` | `<origin>\|<category>` (surface matrix cell) | `CellInspector` (`views/surface.tsx`) |
 | `host` | origin | `HostInspector` (`views/surface.tsx`) |
 | `endpoint` | endpoint id (Surface → Endpoints mode) | `EndpointInspector` (`views/surface-endpoints.tsx`) |

@@ -17,7 +17,6 @@ import type {
   ApiDependencyRow,
   BenchmarkRunRow,
   EndpointParamRow,
-  LabTelemetryRow,
   SecondOrderCanaryRow,
 } from '../store-session.ts'
 import { FindingsRemediationRepository } from './findings-remediation.ts'
@@ -308,15 +307,6 @@ export abstract class FindingsInventoryRepository extends FindingsRemediationRep
       },
       { behavior: 'immediate' },
     )
-  }
-
-  listLabTelemetry(runId: string): LabTelemetryRow[] {
-    return this.session.db
-      .select()
-      .from(tables.labTelemetry)
-      .where(eq(tables.labTelemetry.runId, runId))
-      .orderBy(desc(tables.labTelemetry.createdAt))
-      .all()
   }
 
   insertBenchmarkRun(input: {

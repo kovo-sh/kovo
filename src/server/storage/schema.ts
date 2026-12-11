@@ -257,19 +257,6 @@ export const graphEdges = sqliteTable('graph_edges', {
   createdAt: integer('created_at').notNull(),
 }, table => [index('graph_edges_run').on(table.runId, table.fromId), index('graph_edges_to').on(table.runId, table.toId)])
 
-export const graphDigests = sqliteTable('graph_digests', {
-  id: text('id').primaryKey().notNull(),
-  runId: text('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
-  roundNo: integer('round_no').notNull(),
-  level: text('level').$type<'minor' | 'major'>().notNull(),
-  signatureHash: text('signature_hash').notNull(),
-  summary: text('summary').notNull(),
-  coveredFactIds: text('covered_fact_ids', { mode: 'json' }).$type<string[]>().notNull(),
-  coveredAssignmentIds: text('covered_assignment_ids', { mode: 'json' }).$type<string[]>().notNull(),
-  active: integer('active', { mode: 'boolean' }).default(true).notNull(),
-  createdAt: integer('created_at').notNull(),
-}, table => [index('graph_digests_run').on(table.runId, table.active)])
-
 export const brokerExchanges = sqliteTable('broker_exchanges', {
   id: text('id').primaryKey().notNull(),
   runId: text('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
@@ -525,31 +512,6 @@ export const findings = sqliteTable('findings', {
   uniqueIndex('findings_check_case').on(table.runId, table.assetId, table.goalRevision, table.checkId, table.caseId),
 ])
 
-export const sastRuns = sqliteTable('sast_runs', {
-  id: text('id').primaryKey().notNull(),
-  runId: text('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
-  assignmentId: text('assignment_id').notNull().references(() => assignments.id, { onDelete: 'cascade' }),
-  repo: text('repo').notNull(),
-  engine: text('engine').notNull(),
-  rawArtifactId: text('raw_artifact_id'),
-  findingCount: integer('finding_count').default(0).notNull(),
-  durationMs: integer('duration_ms').default(0).notNull(),
-  createdAt: integer('created_at').notNull(),
-}, table => [index('sast_runs_run').on(table.runId)])
-
-export const surfaceProbes = sqliteTable('surface_probes', {
-  id: text('id').primaryKey().notNull(),
-  runId: text('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
-  assignmentId: text('assignment_id').notNull().references(() => assignments.id, { onDelete: 'cascade' }),
-  scopeRevision: integer('scope_revision').notNull(),
-  origin: text('origin').notNull(),
-  probeKind: text('probe_kind').notNull(),
-  requestsSent: integer('requests_sent').default(0).notNull(),
-  anomaliesFound: integer('anomalies_found').default(0).notNull(),
-  baselineSignature: text('baseline_signature'),
-  createdAt: integer('created_at').notNull(),
-}, table => [index('surface_probes_run').on(table.runId, table.origin)])
-
 export const patchProposals = sqliteTable('patch_proposals', {
   id: text('id').primaryKey().notNull(),
   runId: text('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
@@ -677,22 +639,6 @@ export const secondOrderCanaries = sqliteTable('second_order_canaries', {
   surfacedAt: integer('surfaced_at'),
 }, table => [
   index('second_order_canaries_run').on(table.runId, table.status),
-])
-
-export const labTelemetry = sqliteTable('lab_telemetry', {
-  id: text('id').primaryKey().notNull(),
-  runId: text('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
-  exchangeId: text('exchange_id').notNull(),
-  traceId: text('trace_id').notNull(),
-  routesHit: text('routes_hit', { mode: 'json' }).$type<string[]>().default([]).notNull(),
-  newLinesCovered: integer('new_lines_covered').default(0).notNull(),
-  sinkEventsCount: integer('sink_events_count').default(0).notNull(),
-  hasUnhandledException: integer('has_unhandled_exception', { mode: 'boolean' }).default(false).notNull(),
-  artifactId: text('artifact_id').notNull(),
-  createdAt: integer('created_at').notNull(),
-}, table => [
-  index('lab_telemetry_run').on(table.runId, table.createdAt),
-  uniqueIndex('lab_telemetry_trace').on(table.runId, table.traceId),
 ])
 
 export const boardMembers = sqliteTable('board_members', {

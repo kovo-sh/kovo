@@ -509,8 +509,9 @@ function fakeDetail(overrides: Record<string, unknown> = {}): Detail {
       environmentMode: 'prod_readonly', routeDenylist: [], createdAt,
     },
     project: { id: 'proj-1', workspaceId: 'ws-1', tenantId: 'default', name: 'Demo', environment: 'public', seeds: [A], defaultScope: [A], labConfig: null, sandboxWriteAllowlist: [], createdAt },
-    personas: [], specs: [], threatModel: null, chainSteps: [], facts: [], graphEdges: [], digests: [], assignments: [], approvals: [], exchangesSummary: [],
-    coverageEntries: [], endpoints: [], endpointParams: [], apiDependencies: [], labTelemetry: [], openProofGaps: [], sastRuns: [], surfaceProbes: [],
+    personas: [], specs: [], threatModel: null, chainSteps: [], facts: [], graphEdges: [],
+    assignments: [], approvals: [], exchangesSummary: [],
+    coverageEntries: [], endpoints: [], endpointParams: [], apiDependencies: [], openProofGaps: [],
     patchProposals: [], replaySpecs: [], retestRuns: [], findings: [], provenanceCounts: { deterministic_floor: 0, agent_confirmed: 0, static_advisory: 0, open_proof_gap: 0 },
     messages: [], boardMembers: [], boardMessages: [], evidence: [], reports: [], cursor: 0, hasModel: true, labTarget: null, localLabEnvEnabled: false,
   }

@@ -647,7 +647,6 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
   // v6: cold-graph compaction is retired — early facts stay raw, live and retrievable.
   const roundBefore = storage.run(runId).roundNo
   storage.updateRun(runId, { roundNo: roundBefore + 1 })
-  assert.equal(storage.listDigests(runId, true).length, 0)
   assert.ok(storage.listFacts(runId, { includeTainted: false, limit: 500 }).length >= 5)
 
   // Save report v1 BEFORE revoking origin A

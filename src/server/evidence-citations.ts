@@ -3,7 +3,7 @@
  *
  * Shared by:
  *  - `artifact-ttl.ts` (fail-closed TTL evidence protection — zero silent catches, covers all
- *    evidence/artifact citation tables including `sast_runs`, `messages`, and `lab_telemetry`)
+ *    evidence/artifact citation tables including `messages` and `replay_specs`)
  *  - `store-session.ts` (`collectRunCleanupFiles` & `filterUnreferencedFlatArtifacts`)
  *  - `store.ts` (`Store.verifySchema()` schema-walk drift check)
  *
@@ -68,20 +68,6 @@ export const CITING_COLUMNS: readonly EvidenceCitingColumn[] = Object.freeze([
     encoding: 'json_nested',
     protectInTtl: true,
     directArtifactColumn: false,
-  },
-  {
-    table: 'sast_runs',
-    column: 'raw_artifact_id',
-    encoding: 'scalar_id',
-    protectInTtl: true,
-    directArtifactColumn: true,
-  },
-  {
-    table: 'lab_telemetry',
-    column: 'artifact_id',
-    encoding: 'scalar_id',
-    protectInTtl: true,
-    directArtifactColumn: true,
   },
   {
     table: 'retest_runs',

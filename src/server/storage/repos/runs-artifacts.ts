@@ -1,9 +1,9 @@
 /**
  * Runs repository, layer 8 of the class chain behind `RunsRepository` (`./runs.ts`): run artifacts —
- * threat models and graph digests — plus the LLM budget gate and worker provisioning.
+ * threat models — plus the LLM budget gate and worker provisioning.
  */
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 import {
   defaultWorkerMaxTurns,
   type Candidate,
@@ -12,20 +12,14 @@ import {
 } from '../../../domain.ts'
 import { redact } from '../../redact.ts'
 import * as tables from '../schema.ts'
-import {
-  type Assignment,
-  type GraphDigest,
-  type Run,
-  type SerializableFact,
-  type ThreatModel,
-} from '../store-session.ts'
+import { type Assignment, type Run, type ThreatModel } from '../store-session.ts'
 import { RunsApprovalPolicyRepository } from './runs-approval-policy.ts'
 import type { RunsRepository } from './runs.ts'
 
 export abstract class RunsArtifactsRepository extends RunsApprovalPolicyRepository {
   abstract writeReport(run: Run, partial: boolean): ReturnType<RunsRepository['writeReport']>
 
-  // --- Threat Models, Chain Steps, Digests ---
+  // --- Threat Models, Chain Steps ---
 
   saveThreatModel(run: Run, entries: ThreatModelSummary[], summary: string): ThreatModel {
     this.assertTenantRun(run.id)
@@ -73,43 +67,6 @@ export abstract class RunsArtifactsRepository extends RunsApprovalPolicyReposito
         .limit(1)
         .get() ?? null
     )
-  }
-
-  listDigests(runId: string, activeOnly = true): GraphDigest[] {
-    this.assertTenantRun(runId)
-    const where = activeOnly
-      ? and(eq(tables.graphDigests.runId, runId), eq(tables.graphDigests.active, true))
-      : eq(tables.graphDigests.runId, runId)
-    return this.session.db
-      .select()
-      .from(tables.graphDigests)
-      .where(where)
-      .orderBy(desc(tables.graphDigests.createdAt))
-      .all()
-  }
-
-  getDigest(runId: string, digestId: string) {
-    this.run(runId)
-    const digest = this.session.db
-      .select()
-      .from(tables.graphDigests)
-      .where(and(eq(tables.graphDigests.runId, runId), eq(tables.graphDigests.id, digestId)))
-      .get()
-    if (!digest) throw new Error('Graph digest not found.')
-    const coveredFacts = digest.coveredFactIds.length
-      ? this.session.db
-          .select()
-          .from(tables.facts)
-          .where(
-            and(
-              eq(tables.facts.runId, runId),
-              eq(tables.facts.tainted, false),
-              inArray(tables.facts.id, digest.coveredFactIds),
-            ),
-          )
-          .all()
-      : []
-    return { digest, facts: coveredFacts as SerializableFact[] }
   }
 
   checkBudgetExceeded(runId: string): boolean {

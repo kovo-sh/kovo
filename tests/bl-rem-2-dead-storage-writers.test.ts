@@ -45,12 +45,7 @@ test('deleted zero-caller writers are absent from the repositories and the Store
     assert.equal(name in Store.prototype, false, `Store.${name} forwarder resurrected`)
   }
   // Live neighbours of the deleted writers are still served (the cut stayed surgical).
-  for (const name of [
-    'listSastRuns',
-    'listSurfaceProbes',
-    'listLabTelemetry',
-    'insertSecondOrderCanary',
-  ]) {
+  for (const name of ['insertSecondOrderCanary']) {
     assert.equal(
       typeof (FindingsRepository.prototype as unknown as Record<string, unknown>)[name],
       'function',

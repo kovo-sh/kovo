@@ -148,7 +148,7 @@ describe('R2-17 typed persona identity', () => {
       (store.client.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
     )
     assert.equal(version, STORE_SCHEMA_VERSION)
-    assert.equal(STORE_SCHEMA_VERSION, 13)
+    assert.equal(STORE_SCHEMA_VERSION, 14)
     Store.verifySchema(store.client)
 
     const v12Cols = new Set(

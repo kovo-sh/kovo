@@ -199,8 +199,6 @@ const OPTIONAL_ARTIFACT_COLUMNS = [
   ['broker_exchanges', 'body_artifact_id', 'blob'],
   ['broker_exchanges', 'req_body_artifact_id', 'blob'],
   ['replay_specs', 'proof_artifact_id', 'artifact'],
-  ['sast_runs', 'raw_artifact_id', 'artifact'],
-  ['lab_telemetry', 'artifact_id', 'artifact'],
 ] as const
 const OPTIONAL_JSON_REFERENCE_COLUMNS = [
   ['findings', 'finding'],
