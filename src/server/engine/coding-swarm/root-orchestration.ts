@@ -82,6 +82,7 @@ import {
 } from './coordinator-tool-surface.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
+import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 
 // ---- Canonical path-prefix leases ----
 
@@ -401,7 +402,8 @@ export class RootOrchestrator {
       `proves_run=${renderSplit(host.provesRun())} confirmed=${renderSplit(host.confirmed())}` +
         this.transportFact() +
         renderForbiddenShare(host.forbiddenShare()) +
-        renderPersonaExchanges(host.personaExchanges()),
+        renderPersonaExchanges(host.personaExchanges()) +
+        targetSurfaceCollapseFact(this.o.board, n => host.counter(n)),
       `tier0_open=${host.openFrontier().tier0Open.length}`,
       `source_modules=${modules.inspected}/${modules.total}`,
     ].join(' ')
