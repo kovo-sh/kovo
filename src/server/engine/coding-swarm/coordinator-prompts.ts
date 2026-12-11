@@ -4,7 +4,9 @@
  *   - `renderRootBrief()` — the Root's assignment, appended once after its opening facts: target mode, the host floor
  *     result, the resolved sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared
  *     plane pointers the Root slices into parallel worker areas, the run-shared wire index, the compact `$0` repo
- *     topology digest (white-box) and the live-wire-scout pass its first fan-out carries.
+ *     topology digest (white-box), the stage-1 white-box audit lane (`stage1-audit-brief.ts`: audit workers spawned
+ *     beside verify workers whenever source is mounted — brief prose only, never a host-forced spawn) and the
+ *     live-wire-scout pass its first fan-out carries.
  *   - `renderRootWorkerBrief()` — the FULL, untruncated brief a Root-spawned sub-worker reads before its first turn
  *     (`audit`: zero target egress; `verify`: live proof through the broker). Briefs carry only the assignment: the
  *     goal and workflow line already sit in the worker system prompt.
@@ -15,6 +17,8 @@
  */
 import { assertNever, type TargetMode } from './seam-contracts.ts'
 import type { RootWorkerMode } from './coordinator-tool-surface.ts'
+import { STRUCTURAL_INDEX_DOC } from '../../discovery/stage1-structural-index.ts'
+import { STAGE1_AUDIT_LANE_LINE } from './stage1-audit-brief.ts'
 
 /** One raw observed-surface line (`/kovo-shared/observed-surface.jsonl`, published by `shared-plane-surface.ts`). */
 export interface ObservedSurfaceLine {
@@ -69,7 +73,8 @@ export const LIVE_WIRE_SCOUT_LINE =
 /** The shared-plane pointers the Root slices into disjoint worker areas (white-box adds the repo topology docs). */
 function planePointersLine(whitebox: boolean): string {
   const docs = whitebox
-    ? '/kovo-shared/repo-tree.md, /kovo-shared/repo-files.txt, /kovo-shared/surface/'
+    ? '/kovo-shared/repo-tree.md, /kovo-shared/repo-files.txt, ' +
+      `/kovo-shared/${STRUCTURAL_INDEX_DOC}, /kovo-shared/surface/`
     : '/kovo-shared/surface/'
   return (
     `Shared plane pointers: ${docs}, /kovo-shared/observed-surface.jsonl — hand each worker its slice ` +
@@ -82,8 +87,9 @@ export function renderRootBrief(f: RootBriefFacts): string {
   return [
     `[root brief] You are the Root on ${f.target}: split the whole authorized target into disjoint leased areas ` +
       'and fan them out at once — several spawn_worker calls in ONE turn launch concurrently (verify, the default: ' +
-      'source reading plus live probes and kernel proofs; audit, opt-in only for a pure-static dive: source only, no target ' +
-      'egress, no proofs); their reports arrive through wait_for_workers, message_worker steers a running worker.',
+      'source reading plus live probes and kernel proofs; audit: source only, no target egress, no proofs, run ' +
+      'beside verify workers whenever source is mounted); their reports arrive through wait_for_workers, ' +
+      'message_worker steers a running worker.',
     targetModeLine(f.targetMode),
     `Host deterministic floor (already ran): ${f.floorSummary}`,
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +
@@ -95,6 +101,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
     f.repoTopology
       ? `Repository topology ($0 digest, on disk, not inlined): ${f.repoTopology.path} — rg / sed -n it to slice areas.`
       : '',
+    f.repoTopology ? STAGE1_AUDIT_LANE_LINE : '',
     LIVE_WIRE_SCOUT_LINE,
   ]
     .filter(Boolean)

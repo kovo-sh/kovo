@@ -29,6 +29,11 @@ import {
   writeRepoTopologyDocs,
   type RepoTopologyDigest,
 } from '../../discovery/repo-topology.ts'
+import {
+  buildStage1StructuralIndex,
+  bumpStage1StructuralIndex,
+  writeStage1StructuralIndex,
+} from '../../discovery/stage1-structural-index.ts'
 import { extractDeclaredRouteIR } from '../../discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord, RouteIRResult } from '../../discovery/route-ir/types.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
@@ -123,7 +128,17 @@ export interface SeamSurfaceBinding {
 
 export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   const topology = deps.repoRoot === null ? null : buildSurfaceTopology(deps.repoRoot)
-  if (topology) bumpSurfaceTopology(deps.bump, topology)
+  // Stage-1 structural index: a pure projection of the same walk (no second walk, no framework extractor).
+  const index =
+    topology &&
+    buildStage1StructuralIndex({
+      repoFiles: topology.digest.repoFiles.split('\n'),
+      declaredRoutes: topology.openapiRoutes.records,
+    })
+  if (topology && index) {
+    bumpSurfaceTopology(deps.bump, topology)
+    bumpStage1StructuralIndex(deps.bump, index)
+  }
   const read = (): RuntimeSurfaceSnapshot => ({
     templates: deps.listTemplates().map(t => ({ ...t, sources: [] })),
     roleDenials: deps.rolePairs().map(p => ({
@@ -139,8 +154,9 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   return {
     port: { read },
     seedSharedPlane(sharedDir) {
-      if (topology === null) return
+      if (topology === null || index === null) return
       writeSurfaceTopologyDocs(topology, sharedDir, row => row)
+      writeStage1StructuralIndex(index, sharedDir)
       deps.bump('surface.mounted')
     },
   }
