@@ -236,11 +236,7 @@ export const ACTIVE_ENGINE_PRODUCT_SCRIPTS: readonly string[] = ['scripts/cli.ts
  * legacy module, tests, or scripts). A NEW unreachable active-zone module fails the check; once one of these is wired
  * (or deleted) the check prints a prune NOTE — remove it here in the same change.
  */
-export const ACTIVE_ENGINE_UNREACHABLE_BASELINE: readonly string[] = [
-  // DEL-LEGACY Wave 2A-2 deleted `verify/compiler/**` (trace-witness replayer), the only product importer of the
-  // template compiler; ticket DEL-LEGACY-W2A3-CASCADE deletes it with its remaining codec tests.
-  'src/server/protocol/request-compiler.ts',
-]
+export const ACTIVE_ENGINE_UNREACHABLE_BASELINE: readonly string[] = []
 /** Proof-kernel files that must never share a runtime import cycle (resolved through ledger aliases). */
 export const PROOF_KERNEL_CYCLE_PIN: readonly [string, string] = [
   'src/server/composite-receipt.ts',
