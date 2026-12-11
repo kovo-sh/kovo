@@ -91,7 +91,12 @@ import {
 } from './types.ts'
 import { WorkerActivity } from './worker-activity.ts'
 import { createSwarmRunLedger, runMinimalCodingWorker } from './worker-loop.ts'
-import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from './worker-loop.ts'
+import type {
+  MinimalSwarmRuntime,
+  MinimalWorkerStopReason,
+  SwarmLlmPort,
+  SwarmRunLedger,
+} from './worker-loop.ts'
 
 export const CODING_SWARM_COORDINATOR_ID = 'coding-swarm-coordinator'
 const FLOOR_ID = 'floor'
@@ -326,11 +331,24 @@ function terminalDisposition(
   return stopReason === 'deadline' ? 'deadline' : 'inconclusive'
 }
 
+/** How the agentic phase ended: the Root's accepted disposition and its loop exit (`null` = the Root never ran). */
+interface AgenticOutcome {
+  readonly accepted: TerminalDisposition | null
+  readonly rootExit: MinimalWorkerStopReason | null
+}
+
+/** The body's stop reason when no stop gate tripped: a Root that exhausted its empty-turn retries is not `finished`. */
+function unGatedStopReason(failed: boolean, agentic: AgenticOutcome | null): string {
+  if (failed) return 'engine_error'
+  if (agentic === null) return 'floor_complete'
+  return agentic.rootExit === 'empty_response' ? 'root_empty_response' : 'finished'
+}
+
 /**
  * Agentic phase: ONE Universal Root Agent from Turn 0 (the shared worker loop, role `root`) over the run's
- * `RootOrchestrator` + sub-worker pool, inside a run-scoped scratch root. Returns the Root's accepted disposition.
+ * `RootOrchestrator` + sub-worker pool, inside a run-scoped scratch root. Returns the Root's disposition + exit.
  */
-async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | null> {
+async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
   const { srt, cfg, llm, gate, counter } = ctx
   const contextWindow = resolveProfileContextWindow({
     model: llm.model,
@@ -414,7 +432,14 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
     const { maxChildren, source } = orchestrator.topology
     counter(`root.topology.${source}`)
     counter('root.max_children', maxChildren)
-    workspace = srt.openWorkspace ? await srt.openWorkspace(ROOT_ID, gate.signal) : undefined
+    try {
+      workspace = srt.openWorkspace ? await srt.openWorkspace(ROOT_ID, gate.signal) : undefined
+    } catch (err) {
+      // A run stopped mid-provisioning (upstream abort / budget / deadline) is a clean stop, not an engine failure.
+      if (!gate.signal.aborted) throw err
+      counter('agentic.skipped_stopped')
+      return { accepted: null, rootExit: null }
+    }
     const scratchDir = workspace?.scratchDir ?? join(scratchRoot, ROOT_ID)
     await mkdir(scratchDir, { recursive: true })
     const scratch = new WorkerScratch(scratchDir, workspace)
@@ -422,6 +447,7 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
     const brief = renderRootBriefFor({ ctx, scratch, maxChildren })
     const activity = new WorkerActivity()
     const rootDeadline = deadlineMs() // the Root session's progress line (the stop gate enforces the live one)
+    let rootExit: MinimalWorkerStopReason | null = null
     try {
       const root = await runMinimalCodingWorker({
         rt: observeWorkerRuntime(art, activity, counter),
@@ -452,13 +478,14 @@ async function runAgentic(ctx: AgenticContext): Promise<TerminalDisposition | nu
         nowMs: ctx.now,
       })
       counter(`root.stop.${root.stopReason}`)
+      rootExit = root.stopReason
     } catch (err) {
       // A Root throw (non-provider, hard / unabsorbable outage) fails the run closed; sub-workers are drained below.
       ctx.failures.push(err)
       gate.stop('root_failed')
     }
     await p.drain()
-    return orchestrator.disposition
+    return { accepted: orchestrator.disposition, rootExit }
   } catch (err) {
     gate.stop('engine_error') // never leave sub-workers running behind a propagating failure
     throw err
@@ -596,7 +623,7 @@ async function runCodingSwarmCoordinator(
   const settlement = { wireIndexFrames: 0 }
   let bodyCompleted = false
   let summaryError: unknown = null
-  let accepted: TerminalDisposition | null = null
+  let agentic: AgenticOutcome | null = null
   try {
     const floor = await runSwarmDeterministicFloor({
       rt: srt,
@@ -616,10 +643,12 @@ async function runCodingSwarmCoordinator(
     const floorSummary = floorSummaryFact(floor)
     board.postNote(FLOOR_ID, floorSummary)
     if (llm === null) counter('no_llm_floor_only')
+    // Stopped before the Root (pre-aborted upstream, floor-exhausted budget / deadline): skip it cleanly.
+    else if (!gate.open()) counter('agentic.skipped_stopped')
     else {
       const shared = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
       const live = { liveness: liveness.monitor }
-      accepted = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
+      agentic = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
     }
     failures.push(...reconcile(board, ledger))
     bodyCompleted = true
@@ -636,10 +665,9 @@ async function runCodingSwarmCoordinator(
     cfg.signal?.removeEventListener('abort', upstreamAbort)
     // ONE stop reason on every exit path: the gate's first trip, else how the body ended.
     const failed = !bodyCompleted || failures.length > 0
-    const stopReason =
-      gate.first ?? (failed ? 'engine_error' : llm === null ? 'floor_complete' : 'finished')
+    const stopReason = gate.first ?? unGatedStopReason(failed, agentic)
     hostRt.telemetry.recordCounter(`${STOP_REASON_COUNTER_PREFIX}${stopReason}`)
-    const disposition = terminalDisposition(accepted, gate.first)
+    const disposition = terminalDisposition(agentic?.accepted ?? null, gate.first)
     hostRt.telemetry.recordCounter(`${TERMINAL_DISPOSITION_COUNTER_PREFIX}${disposition}`, 1)
     gate.stop('run_end')
     // The host summary runs BEFORE the transcript flush, so a flush error never skips it (or the cleanup below).

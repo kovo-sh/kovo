@@ -221,6 +221,8 @@ export interface InFlightAttempt {
   /** True once the stream produced any content/tool/thinking event (a live stream is never preempted). */
   live: boolean
   preempted: boolean
+  /** When the process-wide AIMD permit was granted (`null` = still queued locally, never reached the provider). */
+  permitAtMs: number | null
 }
 
 const PREEMPTED_MESSAGE = 'Preempted: a sibling turn observed this provider stall; failing over early.'
@@ -297,11 +299,18 @@ async function runCandidateAttempt(
   const preemptedOutcome = (elapsedMs: number): CandidateAttemptOutcome => ({
     ok: false, terminated: false, failureKind: 'stall_timeout', failureMessage: PREEMPTED_MESSAGE, retryable: true, hard: false, preempted: true, elapsedMs,
   })
-  const hardGuardMs = Math.max(100, Math.min(remainingMs, timeouts.totalTimeoutMs + 500))
-  const hardTimer = setTimeout(() => {
-    turnController.abort(new ProviderFailureError('The v9 model turn timed out.', { kind: 'stall', emitted: false, retryable: true, hard: false, profileId: candidate.id }))
-  }, hardGuardMs)
-  hardTimer.unref?.()
+  // The hard guard arms at the AIMD permit grant: time queued behind the local permit is not provider time.
+  let hardTimer: ReturnType<typeof setTimeout> | undefined
+  const onPermitGranted = () => {
+    if (attempt.permitAtMs !== null) return // a same-call transport re-send keeps the first grant's guard
+    attempt.permitAtMs = Date.now()
+    const queuedMs = attempt.permitAtMs - attemptStartMs
+    const hardGuardMs = Math.max(100, Math.min(remainingMs - queuedMs, timeouts.totalTimeoutMs + 500))
+    hardTimer = setTimeout(() => {
+      turnController.abort(new ProviderFailureError('The v9 model turn timed out.', { kind: 'stall', emitted: false, retryable: true, hard: false, profileId: candidate.id }))
+    }, hardGuardMs)
+    hardTimer.unref?.()
+  }
   const attemptSignal = AbortSignal.any(req.signal ? [deps.signal, turnController.signal, req.signal] : [deps.signal, turnController.signal])
   let profileFailureRecorded = false
 
@@ -318,6 +327,7 @@ async function runCandidateAttempt(
       // B2: the sanitized pi-ai stream buffers events until terminal, so liveness flips on the first upstream SSE
       // frame instead; a healthy, actively streaming sibling is never preempted by another turn's stall trip.
       onStreamActivity: () => { attempt.live = true },
+      onPermitGranted,
       onUsage: u => {
         const tokens = u.inputTokens + u.outputTokens
         deps.metrics.costUsd += u.costUsd; deps.metrics.tokens += tokens
@@ -577,7 +587,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       tried.add(candidate.id)
       const attempt: InFlightAttempt = {
         controller: new AbortController(), startedAtMs: Date.now(), preemptible: !oneShotPlanner,
-        failoverProfileIds: single ? [] : plan.slice(i + 1).map(c => c.id), live: false, preempted: false,
+        failoverProfileIds: single ? [] : plan.slice(i + 1).map(c => c.id), live: false, preempted: false, permitAtMs: null,
       }
       const siblings = inFlight.get(candidate.id) ?? new Set<InFlightAttempt>()
       inFlight.set(candidate.id, siblings.add(attempt))
@@ -616,13 +626,17 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       // Only a prompt-size failure (`context_overflow`) on a large one-shot planner turn is isolated from the shared
       // circuit: stalls, rate limits, stream drops and 5xx are provider-health evidence and MUST trip the breaker.
       const isolatePlannerFailure = oneShotPlanner && kind === 'context_overflow'
-      // A preempted attempt is the sibling's stall evidence, already recorded: never double-count it.
+      // A preempted attempt is the sibling's stall evidence, already recorded: never double-count it. An abort while
+      // still queued on the local AIMD permit never reached the provider: neutral, never provider-health evidence.
+      const permitAtMs = attempt.permitAtMs
+      const queuedAbort = permitAtMs === null && kind === 'stall_timeout'
       let siblingsPreempted = 0
-      if (!isolatePlannerFailure && !outcome.preempted) {
+      if (!isolatePlannerFailure && !outcome.preempted && !queuedAbort) {
         const failureAtMs = Date.now()
         circuitRouter.recordFailure(candidate.id, {
           kind, status: outcome.status ?? null, retryAfterMs: outcome.retryAfterMs ?? null,
-          ...(kind === 'stall_timeout' ? { isStallTimeout: true, stallDurationMs: outcome.elapsedMs } : {}),
+          // The stall clock is served time since the permit grant, never local queue time.
+          ...(kind === 'stall_timeout' && permitAtMs !== null ? { isStallTimeout: true, stallDurationMs: failureAtMs - permitAtMs } : {}),
           hard: outcome.hard ?? false,
         }, sessionKey)
         if (kind === 'stall_timeout' && circuitRouter.getProviderState(candidate.id) === 'OPEN') {
@@ -680,6 +694,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
             attemptElapsedMs: outcome.elapsedMs, reason: cleanMsg,
             ...(isolatePlannerFailure ? { oneShotPlannerIsolated: true } : {}),
             ...(outcome.preempted ? { preemptedBySiblingStall: true } : {}),
+            ...(queuedAbort ? { abortedWhileQueued: true } : {}),
             ...(siblingsPreempted > 0 ? { siblingsPreempted } : {}),
           })
         } catch { /* ignore */ }

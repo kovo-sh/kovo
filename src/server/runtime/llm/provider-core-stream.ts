@@ -316,6 +316,7 @@ function governSingleProfileStreams(
     let throttlesAtGrant = 0
     const setup = async () => {
       release = await governor.acquire(options.signal)
+      options.onPermitGranted?.()
       throttlesAtGrant = throttles
       return start()
     }

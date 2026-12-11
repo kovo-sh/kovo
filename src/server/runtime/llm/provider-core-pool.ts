@@ -285,6 +285,7 @@ async function* runPoolRound(
         throw abortErr
       })
       try {
+        options.onPermitGranted?.()
         const attemptTelemetryState = emitTelemetry ? { recorded: false } : undefined
         const attemptFailureState: { error?: ProviderFailureError } = {}
         const attemptBurstCooldownState: { cooldown?: ProviderResponseCooldown } = {}
