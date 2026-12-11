@@ -15,6 +15,8 @@
  * Every family is matched unanchored on operation text and as a whole path segment by {@link segmentNames}.
  */
 const SESSION_END_RE = /(?:log|sign)[-_.\s]?(?:out|off)(?:[-_.\s]?all)?/i
+/** The single-session subset of {@link SESSION_END_RE} (no `-all` variant): ends only the requesting session. */
+const SESSION_END_ONE_RE = /(?:log|sign)[-_.\s]?(?:out|off)/i
 /**
  * Credential / account teardown families, kept narrow (one family per pattern so no single pattern mixes vocabulary):
  * session deletion, token / key / password / MFA rotation, account / org teardown, plan cancellation, ownership transfer.
@@ -79,6 +81,23 @@ export function isSessionDestructiveRequest(
   if (SAFE_METHODS.has(verb)) return false
   if (verb === 'DELETE' && segmentNames([SESSION_RESOURCE_RE], pathOrPathAndQuery)) return true
   return segmentNames(TEARDOWN_FAMILIES, pathOrPathAndQuery)
+}
+
+/**
+ * True when the request ends ONLY the requesting session (a single-session logout route on any method, or `DELETE` on
+ * the session resource), never another session, the account or a credential. A run-isolated persona session (its own
+ * minted login) may do this without touching the shared persona session; every other session-destructive operation
+ * (`-all` session ends, credential rotation, account teardown) reaches the account itself and stays shielded.
+ */
+export function isSessionScopedEndRequest(
+  pathOrPathAndQuery: string | null | undefined,
+  method: string | undefined,
+): boolean {
+  if (segmentNames([SESSION_END_ONE_RE], pathOrPathAndQuery)) return true
+  return (
+    (method ?? 'GET').toUpperCase() === 'DELETE' &&
+    segmentNames([SESSION_RESOURCE_RE], pathOrPathAndQuery)
+  )
 }
 
 /** True when an operation name or control label (never a URL path) names a session-destructive operation. */

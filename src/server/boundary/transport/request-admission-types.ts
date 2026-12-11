@@ -118,6 +118,11 @@ export interface AdmissionRequest {
   authMutation?: BrokerAuthMutation | undefined
   /** Explicit opt-in for deliberate revocation testing: lets a persona request reach a logout / signout path. */
   allowSessionDestructive?: boolean | undefined
+  /**
+   * The request DECLARES a run-isolated persona session (`resolveIsolatedSessionKey`, e.g. a prove round session): it
+   * may end only that session. The exchange stage re-checks the effective (post-mint) isolation fail-closed.
+   */
+  isolatedPersonaSession?: boolean | undefined
   scopeHook?: ScopeHook | null | undefined
   surface?: ScopeSurface | undefined
   redirectHop?: boolean | undefined

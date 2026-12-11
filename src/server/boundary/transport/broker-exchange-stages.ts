@@ -65,6 +65,7 @@ import {
   extractCsrfFromBody,
 } from '../../core/http/csrf-extract.ts'
 import { BrokerWsBase } from './broker-ws.ts'
+import { sessionDestructiveLogoutDenial } from './session-destructive-path.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 
 export { SOFT200_RPC_REAUTH_CHECKED_EVENT } from './persona-auth-custody.ts'
@@ -452,6 +453,19 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     const template = routeCircuitKey(s.url.origin, s.hopRouteTemplate)
     const brick = this.authCustody.selfBrickDenial(brickKey, lease.method, template)
     if (brick) this.denyExchangeHop(s, req, grant, lease.method, brick)
+    // Effective-isolation re-check: admission saw only the DECLARED isolated session; a failed isolated mint rides the
+    // shared persona headers, so its session end is denied here (same shared predicate, post-resolution truth).
+    const ended = sessionDestructiveLogoutDenial(
+      {
+        method: lease.method,
+        personaHandle: s.includePersona ? s.personaHandle : null,
+        authMutation: req.authMutation,
+        allowSessionDestructive: req.allowSessionDestructive,
+        isolatedPersonaSession: s.effectivePersona.isolatedKey !== null,
+      },
+      s.url.pathname,
+    )
+    if (ended) this.denyExchangeHop(s, req, grant, lease.method, ended.reason)
     const quiesce = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
     const waited = (s.quiesceStamp?.lockWaitMs ?? 0) + quiesce.stamp.lockWaitMs
     s.quiesceStamp = { ...quiesce.stamp, lockWaitMs: waited }
